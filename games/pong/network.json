@@ -1,0 +1,23 @@
+{
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "ball":     { "type": "input", "from": "observation.ball" },
+      "paddle":   { "type": "input", "from": "observation.paddle" },
+      "features": { "type": "concat" },
+      "trunk":    { "type": "mlp", "layers": 2, "width": 32, "activation": "tanh" },
+      "move":     { "type": "categorical_head" }
+    },
+    "edges": [ ["ball", "features.in1"], ["paddle", "features.in2"], ["features", "trunk"], ["trunk", "move"] ]
+  },
+  "critic": {
+    "nodes": {
+      "ball":     { "type": "input", "from": "observation.ball" },
+      "paddle":   { "type": "input", "from": "observation.paddle" },
+      "features": { "type": "concat" },
+      "trunk":    { "type": "mlp", "layers": 2, "width": 32, "activation": "tanh" },
+      "value":    { "type": "value" }
+    },
+    "edges": [ ["ball", "features.in1"], ["paddle", "features.in2"], ["features", "trunk"], ["trunk", "value"] ]
+  }
+}

@@ -7,6 +7,7 @@
 #   lib/                       static libraries of the SDK (suffix "d" for Debug)
 #   lib/cmake/PPOStudio/       find_package(PPOStudio) and the CMake helpers (PPOKitTask.cmake)
 #   lib/cmake/RLtools/, share/cmake/nlohmann_json/   the packages of the two SDK dependencies
+#   share/PPOStudio/examples/  pong/: the Pong project with its DLLs, ready to train (games/pong)
 #   share/doc/PPOStudio/       LICENSE, LICENSE-SDK, THIRD_PARTY_NOTICES.md, third_party/<dependency>/,
 #                              html/ (with PPOSTUDIO_BUILD_DOCS)
 #

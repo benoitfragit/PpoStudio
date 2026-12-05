@@ -6,6 +6,8 @@
 # - documentation-only changes do not build;
 # - the fetched dependencies are cached (keyed on cmake/Dependencies.cmake) and the
 #   compilations go through a compiler cache (ccache on Linux, sccache on Windows).
+# Besides the tests, the installed ppokit-run trains the Pong example (games/pong) to a
+# passing evaluation: a few seconds that check the learner still learns.
 name: CI
 
 on:
@@ -125,3 +127,14 @@ jobs:
           cmake -S "$RUNNER_TEMP/consumer" -B "$RUNNER_TEMP/consumer/build" -G Ninja \
             -DCMAKE_BUILD_TYPE=$CONFIGURATION -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/ppostudio"
           cmake --build "$RUNNER_TEMP/consumer/build"
+
+      # The learner still learns: the installed ppokit-run trains the installed Pong example
+      # (a few hundred updates, a few seconds) until its validation suite passes, then the
+      # policy must pass the confirmation suite on other seeds. Both exit non-zero otherwise.
+      - name: Train the Pong example with the installed ppokit-run
+        shell: bash
+        run: |
+          cp -r "$RUNNER_TEMP/ppostudio/share/PPOStudio/examples/pong" "$RUNNER_TEMP/pong"
+          run="$RUNNER_TEMP/ppostudio/bin/ppokit-run"
+          "$run" train --project "$RUNNER_TEMP/pong" --updates 1000 --until-passed pong_validation
+          "$run" eval --project "$RUNNER_TEMP/pong" --suite pong_confirmation

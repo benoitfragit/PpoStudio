@@ -203,6 +203,11 @@ jobs:
           project.write_text(json.dumps(data, indent=2))
           PY
           "$RUNNER_TEMP/$PACKAGE/bin/ppokit-run" train --project "$RUNNER_TEMP/consumer/reach" | tail -3
+          # The shipped Pong example trains from a copy of its folder, to a passing evaluation.
+          cp -r "$RUNNER_TEMP/$PACKAGE/share/PPOStudio/examples/pong" "$RUNNER_TEMP/pong"
+          "$RUNNER_TEMP/$PACKAGE/bin/ppokit-run" train --project "$RUNNER_TEMP/pong" \
+            --updates 1000 --until-passed pong_validation | tail -2
+          "$RUNNER_TEMP/$PACKAGE/bin/ppokit-run" eval --project "$RUNNER_TEMP/pong" --suite pong_confirmation
 
       - name: Archive
         shell: bash
@@ -241,4 +246,4 @@ jobs:
           gh release create "ppostudio-v$VERSION" packages/* \
             --repo "$PUBLIC_REPOSITORY" \
             --title "PPOStudio $VERSION" \
-            --notes "PPOStudio $VERSION: programs (ppokit-studio, ppokit-run, ppokit-viewer, ppokit-new, ppokit-codegen, ppokit-artifact) and SDK for Windows x64 (MSVC, Release and Debug libraries) and Linux x64 (GCC). Free use under the PPOStudio Freeware License; SDK headers and CMake files under MIT (LICENSE-SDK); third-party notices in THIRD_PARTY_NOTICES.md. Check the downloads against SHA256SUMS."
+            --notes "PPOStudio $VERSION: programs (ppokit-studio, ppokit-run, ppokit-viewer, ppokit-new, ppokit-codegen, ppokit-artifact) and SDK for Windows x64 (MSVC, Release and Debug libraries) and Linux x64 (GCC), with a Pong example ready to train (share/PPOStudio/examples/pong). Free use under the PPOStudio Freeware License; SDK headers and CMake files under MIT (LICENSE-SDK); third-party notices in THIRD_PARTY_NOTICES.md. Check the downloads against SHA256SUMS."

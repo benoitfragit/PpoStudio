@@ -18,6 +18,7 @@ Télécharger le paquet de sa plateforme dans les
 | `include/` | les en-têtes du SDK (`ppokit/`), de rl_tools et de nlohmann/json |
 | `lib/` | les bibliothèques statiques du SDK (suffixe `d` : Debug, sous Windows) |
 | `lib/cmake/PPOStudio/` | le paquet CMake et `PPOKitTask.cmake` |
+| `share/PPOStudio/examples/pong/` | l'exemple Pong, prêt à entraîner : `ppokit-run train --project <copie> --until-passed pong_validation` |
 | `share/doc/PPOStudio/` | licences, avis des dépendances et cette documentation (`html/`) |
 
 Le paquet Windows est compilé avec MSVC (x64, `/MD` et `/MDd`), le paquet Linux avec GCC.

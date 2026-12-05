@@ -10,6 +10,7 @@ project(PPOStudio VERSION 0.1.0 LANGUAGES C CXX)
 
 option(PPOSTUDIO_BUILD_DESKTOP "Build the desktop programs (ppokit-studio, ppokit-viewer: ImGui, raylib)" ON)
 option(PPOSTUDIO_BUILD_TESTS "Build the unit and integration tests (CTest)" OFF)
+option(PPOSTUDIO_BUILD_GAMES "Build the mini-games (games/): environment DLLs trained by ppokit-run" ON)
 option(PPOSTUDIO_BUILD_DOCS "Build the HTML documentation (Doxygen), installed in share/doc/PPOStudio/html" OFF)
 set(PPOSTUDIO_PPOTRIAL_DIR "" CACHE PATH
     "Optional PPOTrial checkout: the studio tests then also open its shipped projects")
@@ -479,6 +480,11 @@ if (PPOSTUDIO_BUILD_TESTS)
         PPOKIT_TEAM_LINE_GRAPH_ENVIRONMENT="$<TARGET_FILE:team_line_graph_environment>"
         PPOKIT_TEST_COMPONENTS="$<TARGET_FILE:ppokit_test_components>")
     add_test(NAME PPOKitRunTests COMMAND PPOKitRunTests)
+endif()
+
+# --- Mini-games: projects trained by ppokit-run, played in the CI and shipped as examples ---
+if (PPOSTUDIO_BUILD_GAMES)
+    add_subdirectory(games/pong)
 endif()
 
 # --- Desktop programs ---------------------------------------------------------
