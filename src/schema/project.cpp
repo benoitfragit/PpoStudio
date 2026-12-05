@@ -570,6 +570,35 @@ std::filesystem::path FindProgram(Project const& project, ProjectCommand command
 
 namespace {
 
+/** @brief Extension of the libraries of this platform: .dll on Windows, .so on Linux. */
+constexpr char const* PlatformLibraryExtension() noexcept
+{
+#if defined(_WIN32)
+    return ".dll";
+#elif defined(__APPLE__)
+    return ".dylib";
+#else
+    return ".so";
+#endif
+}
+
+/**
+ * @brief The library file `name` of `folder`: the file itself, else, for a name without
+ *        extension, the name with this platform's library extension.
+ * @return Absolute path, or empty when the folder has neither.
+ */
+std::filesystem::path LibraryFileIn(std::filesystem::path const& folder, std::filesystem::path const& name)
+{
+    std::filesystem::path const exact = AbsoluteFile(folder / name);
+    if (!exact.empty() || name.has_extension())
+    {
+        return exact;
+    }
+    std::filesystem::path withExtension = folder / name;
+    withExtension += PlatformLibraryExtension();
+    return AbsoluteFile(withExtension);
+}
+
 /** @brief Name of a library file without its "lib" prefix and its extension. */
 std::string LibraryName(std::filesystem::path const& file)
 {
@@ -591,7 +620,7 @@ std::filesystem::path FindLibrary(Project const& project, std::string const& nam
     {
         return AbsoluteFile(written);
     }
-    std::filesystem::path const local = AbsoluteFile(project.root / written);
+    std::filesystem::path const local = LibraryFileIn(project.root, written);
     if (!local.empty())
     {
         return local;

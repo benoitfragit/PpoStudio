@@ -1,7 +1,8 @@
 /**
  * @file tests/project_tests.cpp
  * @brief Project folders: project.json round trip, commands with the folder substituted,
- *        programs found in the folder, the registry or not at all, and plain-word checks.
+ *        programs and libraries found in the folder, the registry or not at all, and plain-word
+ *        checks.
  */
 #include "ppokit/schema/project.hpp"
 #include "ppokit/tools/scaffold.hpp"
@@ -237,6 +238,26 @@ int main()
     auto const relativeRegistry = schema::ReadProgramRegistry(root / "relative-registry.txt");
     Check(relativeRegistry.size() == 1 && relativeRegistry.front() == registered,
         "relative registry entries resolve beside the registry");
+
+    // A library installed beside the project: project.json names it without its extension.
+#if defined(_WIN32)
+    std::string const extension = ".dll";
+    std::string const otherExtension = ".so";
+#else
+    std::string const extension = ".so";
+    std::string const otherExtension = ".dll";
+#endif
+    WriteText(folder / ("lander_network" + otherExtension), "");
+    Check(schema::FindLibrary(loaded, "lander_network", {}).empty(),
+        "a library of another platform is not taken");
+    WriteText(folder / ("lander_environment" + extension), "");
+    Check(schema::FindLibrary(loaded, "lander_environment", {}) == folder / ("lander_environment" + extension),
+        "a library of the project folder is found by its name with this platform's extension");
+    WriteText(folder / "lander_environment", "");
+    Check(schema::FindLibrary(loaded, "lander_environment", {}) == folder / "lander_environment",
+        "a file with the name itself comes first");
+    Check(schema::FindLibrary(loaded, "lander_environment.dylib", {}).empty(),
+        "a name with an extension is looked for as written only");
 
     auto const remarks = schema::CheckProject(loaded);
     Check(remarks.size() == 4, "missing task, network, training and evaluation are reported");
