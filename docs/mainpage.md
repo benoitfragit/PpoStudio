@@ -29,7 +29,7 @@ Le paquet Windows est compilé avec MSVC (x64, `/MD` et `/MDd`), le paquet Linux
 cmake_minimum_required(VERSION 3.21)
 project(MonJeu LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
-find_package(PPOStudio 0.1 CONFIG REQUIRED)
+find_package(PPOStudio 0.2 CONFIG REQUIRED)
 
 add_library(mon_jeu_environment SHARED environment.cpp)
 target_link_libraries(mon_jeu_environment PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)
