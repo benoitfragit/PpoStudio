@@ -74,12 +74,14 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .deps
-          key: deps-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
+          key: deps-v2-ninja-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
       - name: Doxygen
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq doxygen
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq doxygen ninja-build
       - name: HTML documentation (the same for every package)
+        # Ninja like the other jobs: the cached sub-builds of the dependencies keep their generator.
         run: |
-          cmake -S . -B build/docs -DPPOSTUDIO_BUILD_DESKTOP=OFF -DPPOSTUDIO_BUILD_DOCS=ON \
+          cmake -S . -B build/docs -G Ninja -DPPOSTUDIO_BUILD_DESKTOP=OFF -DPPOSTUDIO_BUILD_DOCS=ON \
+            -DFETCHCONTENT_UPDATES_DISCONNECTED=ON \
             -DFETCHCONTENT_BASE_DIR="$DEPS_DIR"
           cmake --build build/docs --target docs
       - uses: actions/upload-artifact@v4
@@ -112,7 +114,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .deps
-          key: deps-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
+          key: deps-v2-ninja-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
 
       - name: Linux packages (raylib's X11 and OpenGL headers)
         if: runner.os == 'Linux'
