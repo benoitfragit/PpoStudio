@@ -1,0 +1,46 @@
+MIT License
+
+Copyright (c) 2026 benoitfragit
+
+The following files of PPOStudio are licensed under the MIT License below: the C ABI and
+SDK headers needed to write an environment, a view, a network or a component library, and
+the CMake files a project uses to build against PPOStudio.
+
+  include/ppokit/abi/step_end.h
+  include/ppokit/abi/task_contract.h
+  include/ppokit/component/abi.h
+  include/ppokit/component/sdk.hpp
+  include/ppokit/environment/environment_abi.h
+  include/ppokit/environment/run_profile.h
+  include/ppokit/environment/sdk.hpp
+  include/ppokit/network/network_abi.h
+  include/ppokit/network/team_sdk.hpp
+  include/ppokit/view/view_abi.h
+  include/ppokit/view/sdk.hpp
+  include/ppokit/core/gae.hpp            (included by the SDK headers above)
+  include/ppokit/live/datagram.hpp       (included by the SDK headers above)
+  include/ppokit/runtime/advantages.hpp  (included by the SDK headers above)
+  include/ppokit/runtime/rollout.hpp     (included by the SDK headers above)
+  include/ppokit/view/frames.hpp         (included by the SDK headers above)
+  lib/cmake/PPOStudio/PPOKitTask.cmake
+  lib/cmake/PPOStudio/PPOStudioConfig.cmake
+  lib/cmake/PPOStudio/PPOStudioConfigVersion.cmake
+  lib/cmake/PPOStudio/module_task_contract.cpp
+
+Every other file of PPOStudio is licensed under LICENSE (PPOStudio Freeware License).
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of these files
+(the "SDK Files"), to deal in the SDK Files without restriction, including without
+limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+sell copies of the SDK Files, and to permit persons to whom the SDK Files are furnished to
+do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or
+substantial portions of the SDK Files.
+
+THE SDK FILES ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SDK FILES OR THE USE OR OTHER
+DEALINGS IN THE SDK FILES.

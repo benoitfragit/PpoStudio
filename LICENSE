@@ -1,0 +1,47 @@
+PPOStudio Freeware License
+Version 1.0, December 2026
+
+Copyright (c) 2026 benoitfragit. All rights reserved.
+
+This license applies to the PPOStudio software distributed in binary form: the programs
+(ppokit-run, ppokit-studio, ppokit-viewer, ppokit-new, ppokit-codegen, ppokit-artifact),
+the libraries (static libraries, ppokit_graph_network and any other shared library), the
+header files and the documentation shipped with them (the "Software"), except the files
+listed in LICENSE-SDK, which are licensed under the MIT License, and the third-party
+components listed in THIRD_PARTY_NOTICES.md, which remain under their own licenses.
+
+1. Grant. The copyright holder grants you, free of charge, a worldwide, non-exclusive,
+   non-transferable license to install and use the Software for any purpose, including
+   commercial purposes, and to build, train, run and distribute your own projects,
+   environments, policies, checkpoints and other works made with the Software.
+
+2. Your works. You own what you create with the Software: your source code, the libraries
+   you build against the Software, your trained models and your data. This license claims
+   no right over them.
+
+3. Redistribution. You may redistribute copies of the Software, free of charge or as part
+   of your own product, provided that each copy is complete and unmodified as distributed
+   by the copyright holder, and includes this LICENSE, LICENSE-SDK and
+   THIRD_PARTY_NOTICES.md.
+
+4. Restrictions. Except to the extent applicable law expressly permits it notwithstanding
+   this limitation, you may not:
+   a. sell or rent the Software itself, or charge a fee for it as a standalone product;
+   b. modify the Software's binaries, or distribute modified copies of them;
+   c. reverse engineer, decompile or disassemble the Software;
+   d. remove or alter any copyright notice or license file of the Software.
+
+5. No source code. This license does not give you access to, or any right over, the source
+   code of the Software, other than the files listed in LICENSE-SDK.
+
+6. Termination. This license terminates automatically if you fail to comply with it.
+   You must then stop using and distributing the Software. Sections 2, 7 and 8 survive.
+
+7. No warranty. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+   PARTICULAR PURPOSE AND NONINFRINGEMENT.
+
+8. Limitation of liability. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM,
+   DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+   FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.

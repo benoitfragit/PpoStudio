@@ -1,7 +1,7 @@
 # Third-party dependencies of PPOStudio, fetched at configure time and pinned.
 #
 #   Always:  nlohmann_json (MIT), rl_tools (MIT, header-only, CPU backend).
-#   Desktop: Dear ImGui (MIT), ImPlot (MIT), imnodes (MIT), raylib (zlib), rlImGui (zlib).
+#   Desktop: Dear ImGui (MIT), ImPlot (MIT), imnodes (MIT), raylib (zlib, with GLFW: zlib), rlImGui (zlib).
 #
 # Each dependency records its license file in PPOSTUDIO_THIRD_PARTY_LICENSES
 # ("<name>|<file>" entries); cmake/Install.cmake ships them beside THIRD_PARTY_NOTICES.md.
@@ -88,6 +88,7 @@ FetchContent_Declare(raylib GIT_REPOSITORY https://github.com/raysan5/raylib.git
     EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(raylib)
 ppostudio_record_license(raylib "${raylib_SOURCE_DIR}/LICENSE")
+ppostudio_record_license(GLFW "${raylib_SOURCE_DIR}/src/external/glfw/LICENSE.md")
 
 # Frozen at the rlImGui implementation for Dear ImGui 1.92.1. Do not follow main: it now
 # requires newer ImFontConfig APIs.
