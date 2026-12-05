@@ -9,6 +9,10 @@
 #   lib/cmake/RLtools/, share/cmake/nlohmann_json/   the packages of the two SDK dependencies
 #   share/doc/PPOStudio/       LICENSE, THIRD_PARTY_NOTICES.md, third_party/<dependency>/
 #
+# Component sdk_libraries holds the static libraries and their export: a Windows package
+# installs it from a Debug build too (cmake --install <debug build> --component sdk_libraries),
+# beside the Release install, so that Debug projects link the /MDd libraries.
+#
 # A project uses it with find_package(PPOStudio CONFIG REQUIRED): the libraries keep their
 # PPOKit:: names and the programs their own names (ppokit-run, ppokit_graph_network...).
 include(CMakePackageConfigHelpers)
@@ -40,9 +44,9 @@ foreach(_index RANGE 0 ${_ppostudio_last} 2)
     list(APPEND _ppostudio_sdk_targets ${_target})
 endforeach()
 install(TARGETS ${_ppostudio_sdk_targets} EXPORT PPOStudioTargets
-    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT sdk_libraries
     INCLUDES DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
-install(EXPORT PPOStudioTargets NAMESPACE PPOKit:: DESTINATION "${PPOSTUDIO_CMAKE_DIR}")
+install(EXPORT PPOStudioTargets NAMESPACE PPOKit:: DESTINATION "${PPOSTUDIO_CMAKE_DIR}" COMPONENT sdk_libraries)
 
 # The SDK headers; editor/ and tools/ are the studio's own and stay out.
 install(DIRECTORY include/ppokit DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
@@ -54,10 +58,10 @@ if (PPOSTUDIO_BUILD_DESKTOP)
     list(APPEND PPOSTUDIO_PROGRAMS ppokit-studio ppokit-viewer)
 endif()
 install(TARGETS ${PPOSTUDIO_PROGRAMS} EXPORT PPOStudioPrograms
-    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT programs
     # The graph network library sits beside the programs.
-    LIBRARY DESTINATION "${CMAKE_INSTALL_BINDIR}")
-install(EXPORT PPOStudioPrograms DESTINATION "${PPOSTUDIO_CMAKE_DIR}")
+    LIBRARY DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT programs)
+install(EXPORT PPOStudioPrograms DESTINATION "${PPOSTUDIO_CMAKE_DIR}" COMPONENT programs)
 
 # --- CMake package ------------------------------------------------------------
 configure_package_config_file(cmake/PPOStudioConfig.cmake.in

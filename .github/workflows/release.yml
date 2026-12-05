@@ -1,0 +1,210 @@
+# Release of PPOStudio: push a tag v<major>.<minor>.<patch> on a commit of main whose CI is green.
+#
+# The binaries are published in the public releases of PPOTrial (tag ppostudio-v<version>):
+# the PpoStudio repository is private, its own releases would not be downloadable.
+# This needs the PPOTRIAL_RELEASE_TOKEN secret: a fine-grained token on PPOTrial only,
+# with "Contents: Read and write".
+#
+# A pull request that changes the packaging runs everything but the publication.
+#
+# Minutes: no test run here (the pull request CI ran them on the same code); each package is
+# checked by building the scaffold project against it. Windows builds the SDK libraries in
+# Debug too, without the programs.
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+  # A dry run (packages built and checked, nothing published) when the packaging changes.
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'cmake/Install.cmake'
+      - 'cmake/PPOStudioConfig.cmake.in'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DEPS_DIR: ${{ github.workspace }}/.deps
+  PUBLIC_REPOSITORY: benoitfragit/PPOTrial
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag matches project(PPOStudio VERSION ...)
+        id: version
+        run: |
+          declared=$(sed -n 's/^project(PPOStudio VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            tag="$declared"
+          fi
+          if [ "$tag" != "$declared" ]; then
+            echo "::error::tag v$tag but CMakeLists.txt declares $declared"
+            exit 1
+          fi
+          echo "version=$tag" >> "$GITHUB_OUTPUT"
+      - name: The publication token is set
+        if: github.event_name == 'push'
+        env:
+          TOKEN: ${{ secrets.PPOTRIAL_RELEASE_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::secret PPOTRIAL_RELEASE_TOKEN is missing (Settings > Secrets and variables > Actions)"
+            exit 1
+          fi
+
+  package:
+    needs: check
+    name: package (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-2022
+            archive: zip
+          - name: linux-x64
+            os: ubuntu-24.04
+            archive: tar.gz
+    env:
+      PACKAGE: ppostudio-${{ needs.check.outputs.version }}-${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache the fetched dependencies
+        id: deps
+        uses: actions/cache@v4
+        with:
+          path: .deps
+          key: deps-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Linux packages (raylib's X11 and OpenGL headers)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxi-dev libgl1-mesa-dev
+
+      - name: Compiler cache (Windows)
+        if: runner.os == 'Windows'
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: MSVC x64 environment (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build and install Release
+        shell: bash
+        env:
+          SCCACHE_GHA_ENABLED: ${{ runner.os == 'Windows' && 'true' || '' }}
+        run: |
+          launcher=""
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            launcher="-DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache"
+          fi
+          cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DFETCHCONTENT_BASE_DIR="$DEPS_DIR" \
+            -DFETCHCONTENT_FULLY_DISCONNECTED=${{ steps.deps.outputs.cache-hit == 'true' && 'ON' || 'OFF' }} \
+            $launcher
+          cmake --build build/release --parallel
+          cmake --install build/release --prefix "$RUNNER_TEMP/$PACKAGE"
+
+      - name: Build and install the Debug SDK libraries (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          SCCACHE_GHA_ENABLED: 'true'
+        run: |
+          # Debug information inside the .lib files (/Z7): sccache cannot share a .pdb between
+          # compilations, and the libraries then carry their debug information to the user.
+          cmake -S . -B build/debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DPPOSTUDIO_BUILD_DESKTOP=OFF \
+            -DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded \
+            -DFETCHCONTENT_BASE_DIR="$DEPS_DIR" -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+          cmake --build build/debug --parallel --target ppokit_component ppokit_artifacts ppokit_schema \
+            ppokit_training ppokit_network ppokit_live ppokit_view
+          cmake --install build/debug --prefix "$RUNNER_TEMP/$PACKAGE" --component sdk_libraries
+
+      - name: Check the package with a project built against it
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/consumer"
+          cp -r tests/scaffold/reach "$RUNNER_TEMP/consumer/reach"
+          cat > "$RUNNER_TEMP/consumer/CMakeLists.txt" <<'CMAKE'
+          cmake_minimum_required(VERSION 3.21)
+          project(PPOStudioConsumer LANGUAGES CXX)
+          set(CMAKE_CXX_STANDARD 17)
+          find_package(PPOStudio CONFIG REQUIRED)
+          add_subdirectory(reach)
+          CMAKE
+          configurations="Release"
+          if [ "$RUNNER_OS" = "Windows" ]; then configurations="Release Debug"; fi
+          for configuration in $configurations; do
+            cmake -S "$RUNNER_TEMP/consumer" -B "$RUNNER_TEMP/consumer/build-$configuration" -G Ninja \
+              -DCMAKE_BUILD_TYPE=$configuration -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/$PACKAGE"
+            cmake --build "$RUNNER_TEMP/consumer/build-$configuration"
+          done
+          # The installed ppokit-run trains the project (libraries named by path in project.json).
+          python - "$RUNNER_TEMP" "$PACKAGE" <<'PY'
+          import json, pathlib, sys
+          temp, package = pathlib.Path(sys.argv[1]), sys.argv[2]
+          suffix = ".dll" if sys.platform == "win32" else ".so"
+          project = temp / "consumer/reach/project.json"
+          data = json.loads(project.read_text())
+          data["libraries"] = {
+              "environment": str(temp / "consumer/build-Release/reach" / ("reach_environment" + suffix)),
+              "network": str(temp / package / "bin" / ("ppokit_graph_network" + suffix))}
+          project.write_text(json.dumps(data, indent=2))
+          PY
+          "$RUNNER_TEMP/$PACKAGE/bin/ppokit-run" train --project "$RUNNER_TEMP/consumer/reach" | tail -3
+
+      - name: Archive
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            7z a -tzip "$PACKAGE.zip" "$PACKAGE" > /dev/null
+          else
+            tar -czf "$PACKAGE.tar.gz" "$PACKAGE"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PACKAGE }}
+          path: ${{ runner.temp }}/${{ env.PACKAGE }}.${{ matrix.archive }}
+          retention-days: 3
+
+  publish:
+    needs: [check, package]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Checksums
+        working-directory: packages
+        run: sha256sum ppostudio-* > SHA256SUMS && cat SHA256SUMS
+      - name: Publish in the releases of PPOTrial
+        env:
+          GH_TOKEN: ${{ secrets.PPOTRIAL_RELEASE_TOKEN }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          gh release create "ppostudio-v$VERSION" packages/* \
+            --repo "$PUBLIC_REPOSITORY" \
+            --title "PPOStudio $VERSION" \
+            --notes "PPOStudio $VERSION: programs (ppokit-studio, ppokit-run, ppokit-viewer, ppokit-new, ppokit-codegen, ppokit-artifact) and SDK for Windows x64 (MSVC, Release and Debug libraries) and Linux x64 (GCC). Free use under the PPOStudio Freeware License; SDK headers and CMake files under MIT (LICENSE-SDK); third-party notices in THIRD_PARTY_NOTICES.md. Check the downloads against SHA256SUMS."
