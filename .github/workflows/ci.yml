@@ -95,7 +95,7 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=$CONFIGURATION \
             -DPPOSTUDIO_BUILD_TESTS=ON \
             -DFETCHCONTENT_BASE_DIR="$DEPS_DIR" \
-            -DFETCHCONTENT_FULLY_DISCONNECTED=${{ steps.deps.outputs.cache-hit == 'true' && 'ON' || 'OFF' }} \
+            -DFETCHCONTENT_UPDATES_DISCONNECTED=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=$launcher -DCMAKE_CXX_COMPILER_LAUNCHER=$launcher $debug_information
 
       - name: Build

@@ -68,8 +68,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Cache the fetched dependencies
-        uses: actions/cache@v4
+      # Restore only: this job fetches the dependencies without the desktop ones, and a cache it
+      # saved under the shared key would lack ImGui and raylib for the package jobs.
+      - name: Restore the fetched dependencies
+        uses: actions/cache/restore@v4
         with:
           path: .deps
           key: deps-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
@@ -140,7 +142,7 @@ jobs:
           fi
           cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DFETCHCONTENT_BASE_DIR="$DEPS_DIR" \
-            -DFETCHCONTENT_FULLY_DISCONNECTED=${{ steps.deps.outputs.cache-hit == 'true' && 'ON' || 'OFF' }} \
+            -DFETCHCONTENT_UPDATES_DISCONNECTED=ON \
             $launcher
           cmake --build build/release --parallel
           cmake --install build/release --prefix "$RUNNER_TEMP/$PACKAGE"
