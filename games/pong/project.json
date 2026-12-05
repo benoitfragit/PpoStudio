@@ -1,0 +1,18 @@
+{
+  "schema": "ppokit.project/1",
+  "name": "pong",
+  "controlProtocol": "udp/1",
+  "program": {
+    "executable": "ppokit-run",
+    "train": ["train", "--project", "{project}"],
+    "evaluate": ["eval", "--project", "{project}"],
+    "inference": ["play", "--project", "{project}"]
+  },
+  "libraries": {
+    "environment": "pong_environment",
+    "network": "ppokit_graph_network"
+  },
+  "externalCurriculum": "curriculum.json",
+  "externalCurriculumProgress": "checkpoints/curriculum-status.json",
+  "curriculumEnabled": false
+}
