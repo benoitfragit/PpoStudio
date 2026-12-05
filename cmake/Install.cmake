@@ -1,0 +1,88 @@
+# Installation of PPOStudio: programs, SDK (headers, static libraries, CMake package) and the
+# license files. `cmake --install <build> --prefix <dir>` lays out:
+#
+#   bin/                       ppokit-run, ppokit-studio, ppokit-viewer, ppokit-new, ppokit-codegen,
+#                              ppokit-artifact and the ppokit_graph_network library
+#   include/                   ppokit/ (SDK headers), rl_tools/ and nlohmann/ (their own install rules)
+#   lib/                       static libraries of the SDK (suffix "d" for Debug)
+#   lib/cmake/PPOStudio/       find_package(PPOStudio) and the CMake helpers (PPOKitTask.cmake)
+#   lib/cmake/RLtools/, share/cmake/nlohmann_json/   the packages of the two SDK dependencies
+#   share/doc/PPOStudio/       LICENSE, THIRD_PARTY_NOTICES.md, third_party/<dependency>/
+#
+# A project uses it with find_package(PPOStudio CONFIG REQUIRED): the libraries keep their
+# PPOKit:: names and the programs their own names (ppokit-run, ppokit_graph_network...).
+include(CMakePackageConfigHelpers)
+
+set(PPOSTUDIO_CMAKE_DIR "${CMAKE_INSTALL_LIBDIR}/cmake/PPOStudio")
+set(PPOSTUDIO_DOC_DIR "${CMAKE_INSTALL_DATAROOTDIR}/doc/PPOStudio")
+
+# --- SDK libraries: PPOKit::<Name> --------------------------------------------
+set(PPOSTUDIO_SDK_LIBRARIES
+    ppokit_core Core
+    ppokit_component_sdk ComponentSdk
+    ppokit_component Component
+    ppokit_artifacts Artifacts
+    ppokit_schema Schema
+    ppokit_training Training
+    ppokit_network Network
+    ppokit_live Live
+    ppokit_view View
+    ppokit_backend_rltools BackendRltools)
+set(_ppostudio_sdk_targets)
+list(LENGTH PPOSTUDIO_SDK_LIBRARIES _ppostudio_count)
+math(EXPR _ppostudio_last "${_ppostudio_count} - 1")
+foreach(_index RANGE 0 ${_ppostudio_last} 2)
+    math(EXPR _next "${_index} + 1")
+    list(GET PPOSTUDIO_SDK_LIBRARIES ${_index} _target)
+    list(GET PPOSTUDIO_SDK_LIBRARIES ${_next} _name)
+    # Release and Debug libraries side by side (MSVC: /MD and /MDd cannot be mixed).
+    set_target_properties(${_target} PROPERTIES EXPORT_NAME ${_name} DEBUG_POSTFIX d)
+    list(APPEND _ppostudio_sdk_targets ${_target})
+endforeach()
+install(TARGETS ${_ppostudio_sdk_targets} EXPORT PPOStudioTargets
+    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    INCLUDES DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(EXPORT PPOStudioTargets NAMESPACE PPOKit:: DESTINATION "${PPOSTUDIO_CMAKE_DIR}")
+
+# The SDK headers; editor/ and tools/ are the studio's own and stay out.
+install(DIRECTORY include/ppokit DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+    PATTERN "editor" EXCLUDE PATTERN "tools" EXCLUDE)
+
+# --- Programs: imported under their own names ----------------------------------
+set(PPOSTUDIO_PROGRAMS ppokit-run ppokit-new ppokit-codegen ppokit-artifact ppokit_graph_network)
+if (PPOSTUDIO_BUILD_DESKTOP)
+    list(APPEND PPOSTUDIO_PROGRAMS ppokit-studio ppokit-viewer)
+endif()
+install(TARGETS ${PPOSTUDIO_PROGRAMS} EXPORT PPOStudioPrograms
+    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+    # The graph network library sits beside the programs.
+    LIBRARY DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(EXPORT PPOStudioPrograms DESTINATION "${PPOSTUDIO_CMAKE_DIR}")
+
+# --- CMake package ------------------------------------------------------------
+configure_package_config_file(cmake/PPOStudioConfig.cmake.in
+    "${CMAKE_BINARY_DIR}/install/PPOStudioConfig.cmake"
+    INSTALL_DESTINATION "${PPOSTUDIO_CMAKE_DIR}")
+# 0.x: a minor version may break the SDK; from 1.0 on, the major version does.
+write_basic_package_version_file("${CMAKE_BINARY_DIR}/install/PPOStudioConfigVersion.cmake"
+    VERSION ${PROJECT_VERSION} COMPATIBILITY SameMinorVersion)
+install(FILES
+    "${CMAKE_BINARY_DIR}/install/PPOStudioConfig.cmake"
+    "${CMAKE_BINARY_DIR}/install/PPOStudioConfigVersion.cmake"
+    cmake/PPOKitTask.cmake
+    src/component/module_task_contract.cpp
+    DESTINATION "${PPOSTUDIO_CMAKE_DIR}")
+
+# --- Licenses -----------------------------------------------------------------
+foreach(_file LICENSE LICENSE-SDK THIRD_PARTY_NOTICES.md)
+    if (EXISTS "${PROJECT_SOURCE_DIR}/${_file}")
+        install(FILES "${PROJECT_SOURCE_DIR}/${_file}" DESTINATION "${PPOSTUDIO_DOC_DIR}")
+    endif()
+endforeach()
+foreach(_entry IN LISTS PPOSTUDIO_THIRD_PARTY_LICENSES)
+    string(REPLACE "|" ";" _parts "${_entry}")
+    list(GET _parts 0 _name)
+    list(GET _parts 1 _file)
+    string(REPLACE " " "_" _folder "${_name}")
+    install(FILES "${_file}" DESTINATION "${PPOSTUDIO_DOC_DIR}/third_party/${_folder}")
+endforeach()

@@ -1,0 +1,33 @@
+# find_package(PPOStudio CONFIG REQUIRED)
+#
+#   Libraries:  PPOKit::Core, PPOKit::ComponentSdk, PPOKit::Component, PPOKit::Artifacts,
+#               PPOKit::Schema (alias PPOKit::Evaluation), PPOKit::Training, PPOKit::Network,
+#               PPOKit::Live, PPOKit::View, PPOKit::BackendRltools
+#   Programs:   ppokit-run, ppokit-new, ppokit-codegen, ppokit-artifact, ppokit_graph_network,
+#               and with the desktop build ppokit-studio and ppokit-viewer
+#   Helpers:    ppokit_bind_task_contract, ppokit_generate_task_layout, ppokit_generate_networks,
+#               ppokit_embed_files, ppokit_register_program, ppokit_write_program_registry
+#
+# A build that loads its own libraries through ppokit-run writes its registry with
+# ppokit_write_program_registry() and names it in the PPOKIT_PROGRAM_REGISTRY variable when it
+# runs ppokit-run or ppokit-studio (see the documentation).
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+if (NOT TARGET nlohmann_json::nlohmann_json)
+    # The copy installed with PPOStudio, unless the project already has one.
+    find_dependency(nlohmann_json 3.12 CONFIG PATHS "${PACKAGE_PREFIX_DIR}" NO_DEFAULT_PATH)
+endif()
+if (NOT TARGET RLtools::Core)
+    find_dependency(RLtools CONFIG PATHS "${PACKAGE_PREFIX_DIR}" NO_DEFAULT_PATH)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/PPOStudioTargets.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/PPOStudioPrograms.cmake")
+if (NOT TARGET PPOKit::Evaluation)
+    add_library(PPOKit::Evaluation ALIAS PPOKit::Schema)
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/PPOKitTask.cmake")
+
+check_required_components(PPOStudio)
