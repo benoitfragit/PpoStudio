@@ -228,6 +228,19 @@ std::filesystem::path FindProgram(Project const& project, ProjectCommand command
 /** @brief Program paths of a registry file, relative entries resolved beside it. */
 std::vector<std::filesystem::path> ReadProgramRegistry(std::filesystem::path const& registry);
 
+/** @brief Name of the environment variable that adds a registry file at run time. */
+inline constexpr char const* ProgramRegistryVariable = "PPOKIT_PROGRAM_REGISTRY";
+
+/**
+ * @brief Programs and libraries a project may name: those of the registry file named by the
+ * PPOKIT_PROGRAM_REGISTRY environment variable when it is set, otherwise those of the registry
+ * compiled into the program. An installed PPOStudio finds a client build's DLLs this way: the
+ * compiled registry names the files of the build that compiled it.
+ * @param builtRegistry Registry file of the build that compiled the program.
+ * @return Program paths; a missing registry file gives none.
+ */
+std::vector<std::filesystem::path> ReadKnownPrograms(std::filesystem::path const& builtRegistry);
+
 /**
  * @brief The file of a library named in project.json: a path, a file of the project folder,
  *        or a library the build registered whose name is `name` (prefix "lib" and extension

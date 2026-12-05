@@ -504,7 +504,7 @@ fs::path RequireLibrary(schema::Project const& project, std::string const& name,
         throw std::runtime_error(project.Manifest().string() + ": \"libraries\" has no " + role
             + " (e.g. \"libraries\": {\"environment\": \"reach_environment\", \"network\": \"reach_network\"})");
     }
-    fs::path const found = schema::FindLibrary(project, name, schema::ReadProgramRegistry(PPOKIT_PROGRAM_REGISTRY));
+    fs::path const found = schema::FindLibrary(project, name, schema::ReadKnownPrograms(PPOKIT_PROGRAM_REGISTRY));
     if (found.empty())
     {
         throw std::runtime_error(std::string(role) + " library '" + name
@@ -541,7 +541,7 @@ RunSetup Prepare(Options& options)
     setup.project = schema::LoadProject(options.project);
     ApplyProjectPolicy(setup.project, options);
     // Component libraries of network.json (the Visualiseurs) may be named like the project's libraries.
-    component::SetKnownModules(schema::ReadProgramRegistry(PPOKIT_PROGRAM_REGISTRY));
+    component::SetKnownModules(schema::ReadKnownPrograms(PPOKIT_PROGRAM_REGISTRY));
     setup.task = schema::LoadTaskSchema(setup.project.Task());
     // A team's networks may live entirely in their DLL: network.json then only adds observers, if any.
     if (fs::exists(setup.project.Network()))
