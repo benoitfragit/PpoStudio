@@ -1,0 +1,124 @@
+# Build and test PPOStudio on every pull request, on Linux and on Windows.
+#
+# The repository is private, so every minute counts (Windows minutes count double):
+# - one Release job per system on pull requests; Debug runs on demand (workflow_dispatch);
+# - a superseded run of the same pull request is cancelled;
+# - documentation-only changes do not build;
+# - the fetched dependencies are cached (keyed on cmake/Dependencies.cmake) and the
+#   compilations go through a compiler cache (ccache on Linux, sccache on Windows).
+name: CI
+
+on:
+  pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - 'LICENSE*'
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: "Configuration to build and test"
+        type: choice
+        options: [Release, Debug]
+        default: Release
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CONFIGURATION: ${{ inputs.configuration || 'Release' }}
+  DEPS_DIR: ${{ github.workspace }}/.deps
+
+jobs:
+  build:
+    name: ${{ matrix.name }} (${{ inputs.configuration || 'Release' }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux GCC
+            os: ubuntu-24.04
+          - name: Windows MSVC
+            os: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache the fetched dependencies
+        id: deps
+        uses: actions/cache@v4
+        with:
+          path: .deps
+          key: deps-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Linux packages (raylib's X11 and OpenGL headers, ccache)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build ccache libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxi-dev libgl1-mesa-dev
+
+      - name: Compiler cache (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ env.CONFIGURATION }}-${{ github.sha }}
+          restore-keys: ccache-${{ env.CONFIGURATION }}-
+
+      - name: Compiler cache (Windows)
+        if: runner.os == 'Windows'
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: MSVC x64 environment (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            launcher=sccache
+            export SCCACHE_GHA_ENABLED=true
+          else
+            launcher=ccache
+          fi
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=$CONFIGURATION \
+            -DPPOSTUDIO_BUILD_TESTS=ON \
+            -DFETCHCONTENT_BASE_DIR="$DEPS_DIR" \
+            -DFETCHCONTENT_FULLY_DISCONNECTED=${{ steps.deps.outputs.cache-hit == 'true' && 'ON' || 'OFF' }} \
+            -DCMAKE_C_COMPILER_LAUNCHER=$launcher -DCMAKE_CXX_COMPILER_LAUNCHER=$launcher
+
+      - name: Build
+        shell: bash
+        env:
+          SCCACHE_GHA_ENABLED: ${{ runner.os == 'Windows' && 'true' || '' }}
+        run: cmake --build build --parallel
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --parallel 2
+
+      - name: Install and build a project against the installation
+        shell: bash
+        env:
+          SCCACHE_GHA_ENABLED: ${{ runner.os == 'Windows' && 'true' || '' }}
+        run: |
+          cmake --install build --prefix "$RUNNER_TEMP/ppostudio"
+          mkdir -p "$RUNNER_TEMP/consumer"
+          cp -r tests/scaffold/reach "$RUNNER_TEMP/consumer/reach"
+          cat > "$RUNNER_TEMP/consumer/CMakeLists.txt" <<'CMAKE'
+          cmake_minimum_required(VERSION 3.21)
+          project(PPOStudioConsumer LANGUAGES CXX)
+          set(CMAKE_CXX_STANDARD 17)
+          find_package(PPOStudio CONFIG REQUIRED)
+          add_subdirectory(reach)
+          CMAKE
+          cmake -S "$RUNNER_TEMP/consumer" -B "$RUNNER_TEMP/consumer/build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=$CONFIGURATION -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/ppostudio"
+          cmake --build "$RUNNER_TEMP/consumer/build"
