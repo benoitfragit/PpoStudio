@@ -97,3 +97,9 @@ foreach(_entry IN LISTS PPOSTUDIO_THIRD_PARTY_LICENSES)
     string(REPLACE " " "_" _folder "${_name}")
     install(FILES "${_file}" DESTINATION "${PPOSTUDIO_DOC_DIR}/third_party/${_folder}")
 endforeach()
+# The OpenGL loader that raylib compiles into the desktop programs (glad) derives from the
+# Khronos specification, under Apache-2.0: its text goes with them.
+if (PPOSTUDIO_BUILD_DESKTOP)
+    install(FILES licenses/Apache-2.0.txt DESTINATION "${PPOSTUDIO_DOC_DIR}/third_party/Khronos"
+        RENAME LICENSE-2.0.txt)
+endif()

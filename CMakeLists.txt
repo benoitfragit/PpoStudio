@@ -405,6 +405,10 @@ if (PPOSTUDIO_BUILD_TESTS)
         COMMAND "${CMAKE_COMMAND}" -DGENERATOR=$<TARGET_FILE:ppokit-new>
             -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/scaffold -DEXPECTED=${_ppokit_reach}
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CompareScaffold.cmake")
+    # The headers that this output and the MIT headers include are all MIT (LICENSE-SDK).
+    add_test(NAME PPOKitSdkLicense
+        COMMAND "${CMAKE_COMMAND}" -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckSdkLicense.cmake")
     # The reach project's network DLL against the in-process learner.
     ppokit_add_network_library(TARGET reach_network TASK "${_ppokit_reach}/task.json")
     add_executable(PPOKitNetworkLibraryTests tests/network_library_tests.cpp)

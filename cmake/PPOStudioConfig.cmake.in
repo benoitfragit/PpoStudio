@@ -8,9 +8,10 @@
 #   Helpers:    ppokit_bind_task_contract, ppokit_generate_task_layout, ppokit_generate_networks,
 #               ppokit_embed_files, ppokit_register_program, ppokit_write_program_registry
 #
-# A build that loads its own libraries through ppokit-run writes its registry with
-# ppokit_write_program_registry() and names it in the PPOKIT_PROGRAM_REGISTRY variable when it
-# runs ppokit-run or ppokit-studio (see the documentation).
+# The installed ppokit-run and ppokit-studio do not read the registry that
+# ppokit_write_program_registry() writes in a project's build tree: project.json names each
+# library by its path, or by its name when the library is installed beside project.json
+# (ppokit-run adds .dll on Windows, .so on Linux).
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
