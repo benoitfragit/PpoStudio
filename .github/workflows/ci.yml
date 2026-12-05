@@ -83,9 +83,12 @@ jobs:
       - name: Configure
         shell: bash
         run: |
+          debug_information=""
           if [ "$RUNNER_OS" = "Windows" ]; then
             launcher=sccache
             export SCCACHE_GHA_ENABLED=true
+            # /Z7 in Debug: sccache cannot share a .pdb between compilations.
+            debug_information="-DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded"
           else
             launcher=ccache
           fi
@@ -93,7 +96,7 @@ jobs:
             -DPPOSTUDIO_BUILD_TESTS=ON \
             -DFETCHCONTENT_BASE_DIR="$DEPS_DIR" \
             -DFETCHCONTENT_FULLY_DISCONNECTED=${{ steps.deps.outputs.cache-hit == 'true' && 'ON' || 'OFF' }} \
-            -DCMAKE_C_COMPILER_LAUNCHER=$launcher -DCMAKE_CXX_COMPILER_LAUNCHER=$launcher
+            -DCMAKE_C_COMPILER_LAUNCHER=$launcher -DCMAKE_CXX_COMPILER_LAUNCHER=$launcher $debug_information
 
       - name: Build
         shell: bash

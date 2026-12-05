@@ -128,7 +128,10 @@ jobs:
         env:
           SCCACHE_GHA_ENABLED: 'true'
         run: |
+          # Debug information inside the .lib files (/Z7): sccache cannot share a .pdb between
+          # compilations, and the libraries then carry their debug information to the user.
           cmake -S . -B build/debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DPPOSTUDIO_BUILD_DESKTOP=OFF \
+            -DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded \
             -DFETCHCONTENT_BASE_DIR="$DEPS_DIR" -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           cmake --build build/debug --parallel --target ppokit_component ppokit_artifacts ppokit_schema \
