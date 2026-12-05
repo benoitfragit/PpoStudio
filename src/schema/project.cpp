@@ -9,7 +9,6 @@
 #include "ppokit/artifacts/atomic_file.hpp"
 
 #include <cstdlib>
-#include <cstring>
 #include <fstream>
 #include <stdexcept>
 #include <string_view>
@@ -571,20 +570,6 @@ std::filesystem::path FindProgram(Project const& project, ProjectCommand command
 
 namespace {
 
-/** @brief The registry file named by PPOKIT_PROGRAM_REGISTRY, empty when the variable is unset. */
-std::filesystem::path RegistryFromEnvironment()
-{
-#if defined(_WIN32)
-    // The wide variant keeps a non-ASCII path intact whatever the code page.
-    std::wstring const name(ProgramRegistryVariable, ProgramRegistryVariable + std::strlen(ProgramRegistryVariable));
-    wchar_t const* value = _wgetenv(name.c_str());
-    return value == nullptr ? std::filesystem::path{} : std::filesystem::path(value);
-#else
-    char const* value = std::getenv(ProgramRegistryVariable);
-    return value == nullptr ? std::filesystem::path{} : std::filesystem::u8path(value);
-#endif
-}
-
 /** @brief Name of a library file without its "lib" prefix and its extension. */
 std::string LibraryName(std::filesystem::path const& file)
 {
@@ -648,12 +633,6 @@ std::vector<std::filesystem::path> ReadProgramRegistry(std::filesystem::path con
         }
     }
     return programs;
-}
-
-std::vector<std::filesystem::path> ReadKnownPrograms(std::filesystem::path const& builtRegistry)
-{
-    std::filesystem::path const named = RegistryFromEnvironment();
-    return ReadProgramRegistry(named.empty() ? builtRegistry : named);
 }
 
 std::vector<ProjectRemark> CheckProjectParts(Project const& project)

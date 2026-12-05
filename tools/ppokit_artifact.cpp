@@ -77,7 +77,7 @@ int main(int argc, char** argv)
 {
     try
     {
-        ppokit::component::SetKnownModules(ppokit::schema::ReadKnownPrograms(PPOKIT_PROGRAM_REGISTRY));
+        ppokit::component::SetKnownModules(ppokit::schema::ReadProgramRegistry(PPOKIT_PROGRAM_REGISTRY));
         std::string const command = argc > 1 ? argv[1] : "";
         if (command == "inspect" && argc == 3)
         {

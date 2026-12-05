@@ -71,7 +71,7 @@ void CloseWindowAndContexts()
 /** @brief Programs the projects may launch: those the build registered, and those beside the studio. */
 std::vector<std::filesystem::path> KnownPrograms()
 {
-    std::vector<std::filesystem::path> programs = ppokit::schema::ReadKnownPrograms(PPOKIT_PROGRAM_REGISTRY);
+    std::vector<std::filesystem::path> programs = ppokit::schema::ReadProgramRegistry(PPOKIT_PROGRAM_REGISTRY);
     for (std::filesystem::path& program : ppokit::studio::ProgramsIn(GetApplicationDirectory()))
     {
         programs.push_back(std::move(program));

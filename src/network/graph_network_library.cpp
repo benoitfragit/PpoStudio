@@ -87,7 +87,7 @@ ProjectNetworks ReadProject(std::filesystem::path const& folder, std::uint64_t e
     // Initialize the module's registry once; multiple projects can open this DLL concurrently.
     static std::once_flag registryOnce;
     std::call_once(registryOnce, [] {
-        ppokit::component::SetKnownModules(ppokit::schema::ReadKnownPrograms(PPOKIT_PROGRAM_REGISTRY));
+        ppokit::component::SetKnownModules(ppokit::schema::ReadProgramRegistry(PPOKIT_PROGRAM_REGISTRY));
     });
 #endif
     project.graphs = ppokit::schema::LoadBlockGraph(files.Network(), project.task);

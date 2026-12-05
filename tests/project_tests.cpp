@@ -1,8 +1,7 @@
 /**
  * @file tests/project_tests.cpp
  * @brief Project folders: project.json round trip, commands with the folder substituted,
- *        programs found in the folder, the registry (compiled or named by PPOKIT_PROGRAM_REGISTRY)
- *        or not at all, and plain-word checks.
+ *        programs found in the folder, the registry or not at all, and plain-word checks.
  */
 #include "ppokit/schema/project.hpp"
 #include "ppokit/tools/scaffold.hpp"
@@ -28,23 +27,6 @@ void Check(bool condition, std::string const& description)
         std::cerr << "FAILED: " << description << '\n';
         ++failures;
     }
-}
-
-/** @brief Sets the PPOKIT_PROGRAM_REGISTRY environment variable, or removes it for an empty value. */
-void SetRegistryVariable(std::string const& value)
-{
-#if defined(_WIN32)
-    _putenv_s(schema::ProgramRegistryVariable, value.c_str());
-#else
-    if (value.empty())
-    {
-        unsetenv(schema::ProgramRegistryVariable);
-    }
-    else
-    {
-        setenv(schema::ProgramRegistryVariable, value.c_str(), 1);
-    }
-#endif
 }
 
 void WriteText(std::filesystem::path const& path, std::string const& text)
@@ -255,14 +237,6 @@ int main()
     auto const relativeRegistry = schema::ReadProgramRegistry(root / "relative-registry.txt");
     Check(relativeRegistry.size() == 1 && relativeRegistry.front() == registered,
         "relative registry entries resolve beside the registry");
-    SetRegistryVariable("");
-    Check(schema::ReadKnownPrograms(root / "registry.txt").size() == 2,
-        "without PPOKIT_PROGRAM_REGISTRY, the known programs are those of the compiled registry");
-    SetRegistryVariable((root / "relative-registry.txt").string());
-    auto const fromVariable = schema::ReadKnownPrograms(root / "registry.txt");
-    Check(fromVariable.size() == 1 && fromVariable.front() == registered,
-        "PPOKIT_PROGRAM_REGISTRY names the registry in place of the compiled one");
-    SetRegistryVariable("");
 
     auto const remarks = schema::CheckProject(loaded);
     Check(remarks.size() == 4, "missing task, network, training and evaluation are reported");
