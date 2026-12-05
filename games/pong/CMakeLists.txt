@@ -8,17 +8,13 @@ ppokit_register_program(pong_environment)
 
 # --- Installed example: share/PPOStudio/examples/pong ---------------------------
 # A self-contained project folder: the environment DLL and a copy of the graph network
-# library sit inside it, and the installed project.json names them by file name. ppokit-run
-# looks in the project folder first, so the installed ppokit-run trains the folder, or a copy
-# of it anywhere, without the build tree's program registry.
+# library sit beside project.json, which names them (ppokit-run looks in the project folder
+# first, adding the platform's extension). The installed ppokit-run trains the folder, or a
+# copy of it anywhere, without the build tree's program registry.
 set(PONG_EXAMPLE_DIR "${CMAKE_INSTALL_DATAROOTDIR}/PPOStudio/examples/pong")
-set(PONG_ENVIRONMENT_FILE "pong_environment${CMAKE_SHARED_LIBRARY_SUFFIX}")
-set(PONG_NETWORK_FILE "ppokit_graph_network${CMAKE_SHARED_LIBRARY_SUFFIX}")
-configure_file(project.install.json.in "${CMAKE_CURRENT_BINARY_DIR}/install/project.json" @ONLY)
 install(TARGETS pong_environment ppokit_graph_network
     RUNTIME DESTINATION "${PONG_EXAMPLE_DIR}" COMPONENT examples
     LIBRARY DESTINATION "${PONG_EXAMPLE_DIR}" COMPONENT examples)
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/install/project.json"
-    task.json network.json training.json curriculum.json README.md
+install(FILES project.json task.json network.json training.json curriculum.json README.md
     DESTINATION "${PONG_EXAMPLE_DIR}" COMPONENT examples)
 install(DIRECTORY eval DESTINATION "${PONG_EXAMPLE_DIR}" COMPONENT examples)
