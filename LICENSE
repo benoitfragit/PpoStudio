@@ -19,17 +19,16 @@ components listed in THIRD_PARTY_NOTICES.md, which remain under their own licens
    you build against the Software, your trained models and your data. This license claims
    no right over them.
 
-3. Redistribution. You may redistribute copies of the Software, free of charge or as part
-   of your own product, provided that each copy is complete and unmodified as distributed
-   by the copyright holder, and includes this LICENSE, LICENSE-SDK and
-   THIRD_PARTY_NOTICES.md.
+3. Redistribution and resale. You may redistribute copies of the Software, free of charge
+   or for a fee, on their own or as part of your own product, provided that each copy is
+   complete and unmodified as distributed by the copyright holder, and includes this
+   LICENSE, LICENSE-SDK and THIRD_PARTY_NOTICES.md.
 
 4. Restrictions. Except to the extent applicable law expressly permits it notwithstanding
    this limitation, you may not:
-   a. sell or rent the Software itself, or charge a fee for it as a standalone product;
-   b. modify the Software's binaries, or distribute modified copies of them;
-   c. reverse engineer, decompile or disassemble the Software;
-   d. remove or alter any copyright notice or license file of the Software.
+   a. modify the Software's binaries, or distribute modified copies of them;
+   b. reverse engineer, decompile or disassemble the Software;
+   c. remove or alter any copyright notice or license file of the Software.
 
 5. No source code. This license does not give you access to, or any right over, the source
    code of the Software, other than the files listed in LICENSE-SDK.
