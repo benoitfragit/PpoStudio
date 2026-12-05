@@ -1,0 +1,66 @@
+# Documentation of PPOStudio as it is installed: the guide pages and the reference of the
+# installed headers. Adapted from PPOTrial's docs/doxygen/Doxyfile, without the sources:
+# no source browser, no inlined bodies, no private members (the .cpp files are not shipped).
+DOXYFILE_ENCODING       = UTF-8
+PROJECT_NAME            = "PPOStudio"
+PROJECT_NUMBER          = "@PROJECT_VERSION@"
+PROJECT_BRIEF           = "Outils PPO et MAPPO : studio, runner, SDK"
+OUTPUT_DIRECTORY        = "@PPOSTUDIO_DOCS_OUTPUT@"
+ALLOW_UNICODE_NAMES     = YES
+OUTPUT_LANGUAGE         = French
+MARKDOWN_SUPPORT        = YES
+AUTOLINK_SUPPORT        = YES
+JAVADOC_AUTOBRIEF       = YES
+BUILTIN_STL_SUPPORT     = YES
+FULL_PATH_NAMES         = YES
+STRIP_FROM_PATH         = "@PROJECT_SOURCE_DIR@"
+STRIP_FROM_INC_PATH     = "@PROJECT_SOURCE_DIR@/include"
+CASE_SENSE_NAMES        = YES
+INPUT                   = "@PROJECT_SOURCE_DIR@/docs/mainpage.md" \
+                          "@PROJECT_SOURCE_DIR@/README.md" \
+                          "@PROJECT_SOURCE_DIR@/docs/models-and-projects.md" \
+                          "@PROJECT_SOURCE_DIR@/docs/graph-blocks.md" \
+                          "@PROJECT_SOURCE_DIR@/include/ppokit"
+FILE_PATTERNS           = *.hpp *.h *.md
+RECURSIVE               = YES
+# The studio's own headers are not installed.
+EXCLUDE                 = "@PROJECT_SOURCE_DIR@/include/ppokit/editor" \
+                          "@PROJECT_SOURCE_DIR@/include/ppokit/tools"
+USE_MDFILE_AS_MAINPAGE  = "@PROJECT_SOURCE_DIR@/docs/mainpage.md"
+EXTRACT_ALL             = YES
+EXTRACT_PRIVATE         = NO
+EXTRACT_STATIC          = YES
+EXTRACT_LOCAL_CLASSES   = NO
+EXTRACT_ANON_NSPACES    = NO
+INTERNAL_DOCS           = NO
+HIDE_UNDOC_MEMBERS      = NO
+HIDE_UNDOC_CLASSES      = NO
+SHOW_INCLUDE_FILES      = YES
+SHOW_FILES              = YES
+SHOW_NAMESPACES         = YES
+SOURCE_BROWSER          = NO
+INLINE_SOURCES          = NO
+VERBATIM_HEADERS        = NO
+REFERENCED_BY_RELATION  = NO
+REFERENCES_RELATION     = NO
+ENABLE_PREPROCESSING    = YES
+MACRO_EXPANSION         = NO
+QUIET                   = YES
+WARNINGS                = YES
+WARN_IF_UNDOCUMENTED    = NO
+WARN_AS_ERROR           = NO
+WARN_LOGFILE            = "@PPOSTUDIO_DOCS_OUTPUT@/doxygen-warnings.log"
+GENERATE_HTML           = YES
+HTML_OUTPUT             = html
+HTML_EXTRA_STYLESHEET   = "@PROJECT_SOURCE_DIR@/docs/theme/ppo-theme.css"
+HTML_COLORSTYLE         = LIGHT
+HTML_DYNAMIC_MENUS      = YES
+HTML_DYNAMIC_SECTIONS   = YES
+GENERATE_TREEVIEW       = YES
+TREEVIEW_WIDTH          = 360
+SEARCHENGINE            = YES
+GENERATE_LATEX          = NO
+GENERATE_XML            = NO
+GENERATE_RTF            = NO
+GENERATE_MAN            = NO
+HAVE_DOT                = NO

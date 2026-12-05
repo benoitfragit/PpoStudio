@@ -63,8 +63,31 @@ jobs:
             exit 1
           fi
 
-  package:
+  docs:
     needs: check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache the fetched dependencies
+        uses: actions/cache@v4
+        with:
+          path: .deps
+          key: deps-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
+      - name: Doxygen
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq doxygen
+      - name: HTML documentation (the same for every package)
+        run: |
+          cmake -S . -B build/docs -DPPOSTUDIO_BUILD_DESKTOP=OFF -DPPOSTUDIO_BUILD_DOCS=ON \
+            -DFETCHCONTENT_BASE_DIR="$DEPS_DIR"
+          cmake --build build/docs --target docs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ppostudio-docs
+          path: build/docs/docs/html
+          retention-days: 3
+
+  package:
+    needs: [check, docs]
     name: package (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -138,6 +161,12 @@ jobs:
             ppokit_training ppokit_network ppokit_live ppokit_view
           cmake --install build/debug --prefix "$RUNNER_TEMP/$PACKAGE" --component sdk_libraries
 
+      - name: Documentation
+        uses: actions/download-artifact@v4
+        with:
+          name: ppostudio-docs
+          path: ${{ runner.temp }}/${{ env.PACKAGE }}/share/doc/PPOStudio/html
+
       - name: Check the package with a project built against it
         shell: bash
         run: |
@@ -195,6 +224,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: packages
+          pattern: ppostudio-*-*
           merge-multiple: true
       - name: Checksums
         working-directory: packages

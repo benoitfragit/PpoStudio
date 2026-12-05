@@ -10,6 +10,7 @@ project(PPOStudio VERSION 0.1.0 LANGUAGES C CXX)
 
 option(PPOSTUDIO_BUILD_DESKTOP "Build the desktop programs (ppokit-studio, ppokit-viewer: ImGui, raylib)" ON)
 option(PPOSTUDIO_BUILD_TESTS "Build the unit and integration tests (CTest)" OFF)
+option(PPOSTUDIO_BUILD_DOCS "Build the HTML documentation (Doxygen), installed in share/doc/PPOStudio/html" OFF)
 set(PPOSTUDIO_PPOTRIAL_DIR "" CACHE PATH
     "Optional PPOTrial checkout: the studio tests then also open its shipped projects")
 
@@ -484,6 +485,18 @@ endif()
 if (PPOSTUDIO_BUILD_DESKTOP)
     add_subdirectory(studio)
     add_subdirectory(viewer)
+endif()
+
+# --- Documentation (Doxygen): guide pages and the reference of the installed headers ---
+if (PPOSTUDIO_BUILD_DOCS)
+    find_package(Doxygen REQUIRED)
+    set(PPOSTUDIO_DOCS_OUTPUT "${CMAKE_BINARY_DIR}/docs")
+    configure_file(docs/Doxyfile.in "${CMAKE_BINARY_DIR}/Doxyfile" @ONLY)
+    add_custom_target(docs ALL
+        COMMAND Doxygen::doxygen "${CMAKE_BINARY_DIR}/Doxyfile"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+        COMMENT "Generating the HTML documentation"
+        VERBATIM)
 endif()
 
 include(cmake/Install.cmake)
