@@ -53,7 +53,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .deps
-          key: deps-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
+          key: deps-v2-ninja-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
 
       - name: Linux packages (raylib's X11 and OpenGL headers, ccache)
         if: runner.os == 'Linux'
@@ -95,7 +95,7 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=$CONFIGURATION \
             -DPPOSTUDIO_BUILD_TESTS=ON \
             -DFETCHCONTENT_BASE_DIR="$DEPS_DIR" \
-            -DFETCHCONTENT_FULLY_DISCONNECTED=${{ steps.deps.outputs.cache-hit == 'true' && 'ON' || 'OFF' }} \
+            -DFETCHCONTENT_UPDATES_DISCONNECTED=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=$launcher -DCMAKE_CXX_COMPILER_LAUNCHER=$launcher $debug_information
 
       - name: Build

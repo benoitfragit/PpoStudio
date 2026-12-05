@@ -5,8 +5,8 @@ bibliothèques, `ppokit-run`, `ppokit-studio`, `ppokit-viewer`, `ppokit-new`, `p
 `ppokit-artifact` et leurs tests. Le code des exemples reste dans PPOTrial.
 `tests/scaffold/reach` est la sortie de référence de `ppokit-new`.
 
-La suite de ce fichier est le README de PPOKit, inchangé : ses liens `../docs/` pointent vers PPOTrial.
-Il sera réécrit avec la documentation installable.
+La suite de ce fichier est le guide de PPOKit, repris de PPOTrial ; ses liens vers `docs/` pointent vers PPOTrial.
+Il fait partie de la documentation HTML installée (`share/doc/PPOStudio/html`, option `PPOSTUDIO_BUILD_DOCS`).
 
 ## Construire, tester, installer
 
@@ -19,6 +19,7 @@ cmake --install build/release --config Release --prefix <dossier>
 
 - `PPOSTUDIO_BUILD_DESKTOP` (ON) : `ppokit-studio` et `ppokit-viewer` (ImGui, raylib). Sous Linux il faut
   les en-têtes X11 et OpenGL (`libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev`).
+- `PPOSTUDIO_BUILD_DOCS` (OFF) : la documentation HTML (Doxygen) : guide, pages et référence des en-têtes installés.
 - `PPOSTUDIO_PPOTRIAL_DIR` : chemin d'un checkout de PPOTrial ; les tests du Studio ouvrent alors aussi ses projets.
 - Un projet client : `find_package(PPOStudio 0.1 CONFIG REQUIRED)`, puis les cibles `PPOKit::*`, les programmes
   `ppokit-run`, `ppokit_graph_network`… et les fonctions de `PPOKitTask.cmake` (`ppokit_bind_task_contract`…).
@@ -35,14 +36,14 @@ Il héberge trois démonstrateurs : RLMission (PPO 2D), Blue MAPPO
 complémentaire du monde Airspace.
 
 > Conception :
-> [`docs/architecture/ppokit-framework-design.md`](../docs/architecture/ppokit-framework-design.md).
+> [`docs/architecture/ppokit-framework-design.md`](https://github.com/benoitfragit/PPOTrial/blob/master/docs/architecture/ppokit-framework-design.md).
 > Les constats de migration et leurs validations sont conservés dans
-> [`docs/audits/ppokit-integration/`](../docs/audits/ppokit-integration/README.md).
+> [`docs/audits/ppokit-integration/`](https://github.com/benoitfragit/PPOTrial/blob/master/docs/audits/ppokit-integration/README.md).
 > La phase corrective courante est consignée dans
-> [`docs/audits/ppokit-stabilization-2026-11-27.md`](../docs/audits/ppokit-stabilization-2026-11-27.md).
+> [`docs/audits/ppokit-stabilization-2026-11-27.md`](https://github.com/benoitfragit/PPOTrial/blob/master/docs/audits/ppokit-stabilization-2026-11-27.md).
 > La qualification finale de la mutualisation est décrite dans
-> [`docs/audits/ppokit-mutualization-final-2026-11-27.md`](../docs/audits/ppokit-mutualization-final-2026-11-27.md)
-> et son état synthétique dans [`PROGRESS.md`](PROGRESS.md).
+> [`docs/audits/ppokit-mutualization-final-2026-11-27.md`](https://github.com/benoitfragit/PPOTrial/blob/master/docs/audits/ppokit-mutualization-final-2026-11-27.md)
+> et son état synthétique dans `PROGRESS.md` (dépôt PPOStudio).
 
 ## Disponible aujourd'hui
 
@@ -385,8 +386,8 @@ FlightControl3D et BlueDefense utilisent exactement ces fonctions.
 Un fichier `task.json` décrit la forme de ce que l'agent observe et fait :
 groupes d'observation (champs nommés, vecteurs, ensembles d'entités masqués),
 entrée du critique, groupes d'actions, canaux de récompense. Exemples complets :
-[`Examples/FlightControl3D/task.json`](../Examples/FlightControl3D/task.json),
-[`Examples/BlueDefense/projects/BluePatrol/task.json`](../Examples/BlueDefense/projects/BluePatrol/task.json).
+[`Examples/FlightControl3D/task.json`](https://github.com/benoitfragit/PPOTrial/blob/master/Examples/FlightControl3D/task.json),
+[`Examples/BlueDefense/projects/BluePatrol/task.json`](https://github.com/benoitfragit/PPOTrial/blob/master/Examples/BlueDefense/projects/BluePatrol/task.json).
 
 ```json
 {

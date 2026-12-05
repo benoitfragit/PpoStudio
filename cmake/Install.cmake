@@ -7,7 +7,8 @@
 #   lib/                       static libraries of the SDK (suffix "d" for Debug)
 #   lib/cmake/PPOStudio/       find_package(PPOStudio) and the CMake helpers (PPOKitTask.cmake)
 #   lib/cmake/RLtools/, share/cmake/nlohmann_json/   the packages of the two SDK dependencies
-#   share/doc/PPOStudio/       LICENSE, THIRD_PARTY_NOTICES.md, third_party/<dependency>/
+#   share/doc/PPOStudio/       LICENSE, LICENSE-SDK, THIRD_PARTY_NOTICES.md, third_party/<dependency>/,
+#                              html/ (with PPOSTUDIO_BUILD_DOCS)
 #
 # Component sdk_libraries holds the static libraries and their export: a Windows package
 # installs it from a Debug build too (cmake --install <debug build> --component sdk_libraries),
@@ -76,6 +77,11 @@ install(FILES
     cmake/PPOKitTask.cmake
     src/component/module_task_contract.cpp
     DESTINATION "${PPOSTUDIO_CMAKE_DIR}")
+
+# --- Documentation (PPOSTUDIO_BUILD_DOCS) ---------------------------------------
+if (PPOSTUDIO_BUILD_DOCS)
+    install(DIRECTORY "${PPOSTUDIO_DOCS_OUTPUT}/html" DESTINATION "${PPOSTUDIO_DOC_DIR}")
+endif()
 
 # --- Licenses -----------------------------------------------------------------
 foreach(_file LICENSE LICENSE-SDK THIRD_PARTY_NOTICES.md)

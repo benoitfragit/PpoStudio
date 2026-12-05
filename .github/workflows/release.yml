@@ -63,8 +63,35 @@ jobs:
             exit 1
           fi
 
-  package:
+  docs:
     needs: check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # Restore only: this job fetches the dependencies without the desktop ones, and a cache it
+      # saved under the shared key would lack ImGui and raylib for the package jobs.
+      - name: Restore the fetched dependencies
+        uses: actions/cache/restore@v4
+        with:
+          path: .deps
+          key: deps-v2-ninja-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
+      - name: Doxygen
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq doxygen ninja-build
+      - name: HTML documentation (the same for every package)
+        # Ninja like the other jobs: the cached sub-builds of the dependencies keep their generator.
+        run: |
+          cmake -S . -B build/docs -G Ninja -DPPOSTUDIO_BUILD_DESKTOP=OFF -DPPOSTUDIO_BUILD_DOCS=ON \
+            -DFETCHCONTENT_UPDATES_DISCONNECTED=ON \
+            -DFETCHCONTENT_BASE_DIR="$DEPS_DIR"
+          cmake --build build/docs --target docs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ppostudio-docs
+          path: build/docs/docs/html
+          retention-days: 3
+
+  package:
+    needs: [check, docs]
     name: package (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -87,7 +114,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .deps
-          key: deps-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
+          key: deps-v2-ninja-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
 
       - name: Linux packages (raylib's X11 and OpenGL headers)
         if: runner.os == 'Linux'
@@ -117,7 +144,7 @@ jobs:
           fi
           cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DFETCHCONTENT_BASE_DIR="$DEPS_DIR" \
-            -DFETCHCONTENT_FULLY_DISCONNECTED=${{ steps.deps.outputs.cache-hit == 'true' && 'ON' || 'OFF' }} \
+            -DFETCHCONTENT_UPDATES_DISCONNECTED=ON \
             $launcher
           cmake --build build/release --parallel
           cmake --install build/release --prefix "$RUNNER_TEMP/$PACKAGE"
@@ -137,6 +164,12 @@ jobs:
           cmake --build build/debug --parallel --target ppokit_component ppokit_artifacts ppokit_schema \
             ppokit_training ppokit_network ppokit_live ppokit_view
           cmake --install build/debug --prefix "$RUNNER_TEMP/$PACKAGE" --component sdk_libraries
+
+      - name: Documentation
+        uses: actions/download-artifact@v4
+        with:
+          name: ppostudio-docs
+          path: ${{ runner.temp }}/${{ env.PACKAGE }}/share/doc/PPOStudio/html
 
       - name: Check the package with a project built against it
         shell: bash
@@ -195,6 +228,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: packages
+          pattern: ppostudio-*-*
           merge-multiple: true
       - name: Checksums
         working-directory: packages
