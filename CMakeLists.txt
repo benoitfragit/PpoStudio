@@ -6,7 +6,7 @@
 # The examples that use PPOStudio live in PPOTrial; tests/scaffold/reach is the reference
 # output of ppokit-new, regenerated and compared by the tests.
 cmake_minimum_required(VERSION 3.21)
-project(PPOStudio VERSION 0.2.0 LANGUAGES C CXX)
+project(PPOStudio VERSION 0.2.1 LANGUAGES C CXX)
 
 option(PPOSTUDIO_BUILD_DESKTOP "Build the desktop programs (ppokit-studio, ppokit-viewer: ImGui, raylib)" ON)
 option(PPOSTUDIO_BUILD_TESTS "Build the unit and integration tests (CTest)" OFF)
