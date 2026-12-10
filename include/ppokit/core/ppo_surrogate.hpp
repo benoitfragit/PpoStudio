@@ -71,4 +71,53 @@ ClippedSurrogate<Scalar> EvaluateClippedSurrogate(Scalar logProbability, Scalar 
     return result;
 }
 
+/** @brief Squared value error of one sample, possibly clipped, and its derivative. */
+template<typename Scalar>
+struct ValueError final
+{
+    /** @brief v - target, unclipped: a learner refuses a non-finite one. */
+    Scalar error{};
+    /** @brief The loss term of the sample. */
+    Scalar loss{};
+    /** @brief Its derivative with respect to the critic output. */
+    Scalar gradient{};
+    /** @brief The clipped term was the larger one: the sample no longer pulls the critic. */
+    bool clipped = false;
+};
+
+/**
+ * @brief Squared error of a critic output to its target, with the optional value clipping of
+ *        PPO2 (Dhariwal et al., OpenAI Baselines; training.json "value_clip").
+ * @details Without clipping (`clip` 0) the loss is (v - target)^2. With it, the loss is
+ *
+ *     max((v - target)^2, (v_old + clamp(v - v_old, -clip, clip) - target)^2)
+ *
+ * where v_old is the critic's value at collection, in the same scale as v and the target
+ * (normalized when value normalization is on). The clipped term is larger only when v left
+ * [v_old - clip, v_old + clip]; its derivative is then 0.
+ * @param value Critic output v.
+ * @param target Regression target.
+ * @param oldValue v_old; ignored without clipping.
+ * @param clip Half-width of the trust region; 0 turns the clipping off.
+ */
+template<typename Scalar>
+ValueError<Scalar> EvaluateValueError(Scalar value, Scalar target, Scalar oldValue, Scalar clip) noexcept
+{
+    Scalar const error = value - target;
+    ValueError<Scalar> result{error, error * error, Scalar(2) * error, false};
+    // Inside the clip range the clipped term is the value itself: decided on the range, not by
+    // rebuilding old + (value - old), whose rounding could make it differ from the value.
+    if (clip <= Scalar(0) || std::abs(value - oldValue) <= clip)
+    {
+        return result;
+    }
+    Scalar const clippedError = oldValue + std::clamp(value - oldValue, -clip, clip) - target;
+    Scalar const clippedLoss = clippedError * clippedError;
+    if (clippedLoss > result.loss)
+    {
+        result = {error, clippedLoss, Scalar(0), true};
+    }
+    return result;
+}
+
 } // namespace ppokit::core

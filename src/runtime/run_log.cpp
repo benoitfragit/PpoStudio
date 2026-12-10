@@ -126,6 +126,7 @@ void ReadEvent(Json const& event, RunLog& log, bool first)
         record.update = event.at("update").get<std::uint64_t>();
         record.elapsedSeconds = ReadNumber(event.at("elapsed_s"));
         record.ppo = ReadValues(event.at("ppo"));
+        if (event.contains("timing")) record.timing = ReadValues(event.at("timing"));
         record.rewards.steps = event.at("steps").get<std::size_t>();
         record.rewards.episodes = event.at("episodes").get<std::size_t>();
         record.rewards.episodeReturnMean = ReadNumber(event.at("episode_return_mean"));
@@ -133,10 +134,27 @@ void ReadEvent(Json const& event, RunLog& log, bool first)
         for (RunChannel const& channel : log.header.channels)
         {
             Json const& entry = rewards.at(channel.name);
-            record.rewards.channels.push_back({ReadNumber(entry.at("step_mean")),
-                ReadNumber(entry.at("weighted_step_mean")), ReadNumber(entry.at("episode_mean")),
-                ReadNumber(entry.at("cumulative"))});
+            ChannelSummary summary;
+            summary.stepMean = ReadNumber(entry.at("step_mean"));
+            summary.weightedStepMean = ReadNumber(entry.at("weighted_step_mean"));
+            summary.episodeMean = ReadNumber(entry.at("episode_mean"));
+            summary.cumulative = ReadNumber(entry.at("cumulative"));
+            // Journals written before the reward analyzer have none of the following.
+            auto const optional = [&entry](char const* key, double& value) {
+                if (entry.contains(key)) value = ReadNumber(entry.at(key));
+            };
+            optional("step_variance", summary.stepVariance);
+            optional("step_min", summary.stepMinimum);
+            optional("step_max", summary.stepMaximum);
+            optional("active_share", summary.activeShare);
+            optional("abs_step_mean", summary.absoluteStepMean);
+            optional("discounted_episode_mean", summary.discountedEpisodeMean);
+            optional("return_correlation", summary.returnCorrelation);
+            if (entry.contains("non_finite")) summary.nonFinite = entry.at("non_finite").get<std::size_t>();
+            record.rewards.analyzed = record.rewards.analyzed && entry.contains("active_share");
+            record.rewards.channels.push_back(summary);
         }
+        if (event.contains("stage")) record.stage = event.at("stage").get<std::string>();
         log.updates.push_back(std::move(record));
         return;
     }
@@ -202,7 +220,14 @@ NamedValues PpoMetrics(core::UpdateStatistics const& statistics)
     return {{"policy_loss", statistics.policyLoss}, {"value_loss", statistics.valueLoss},
         {"entropy", statistics.entropy}, {"approx_kl", statistics.approximateKl},
         {"clip_fraction", statistics.clipFraction}, {"explained_variance", statistics.explainedVariance},
-        {"actor_kl_skips", static_cast<double>(statistics.actorKlSkips)}};
+        {"actor_kl_skips", static_cast<double>(statistics.actorKlSkips)},
+        {"actor_gradient_norm", statistics.actorGradientNorm},
+        {"critic_gradient_norm", statistics.criticGradientNorm},
+        {"effective_actor_learning_rate", statistics.actorLearningRate},
+        {"effective_critic_learning_rate", statistics.criticLearningRate},
+        {"effective_entropy_coefficient", statistics.entropyCoefficient},
+        {"value_clip_fraction", statistics.valueClipFraction}, {"value_mean", statistics.valueMean},
+        {"value_deviation", statistics.valueDeviation}, {"normalization_kl", statistics.normalizationKl}};
 }
 
 NamedValues PpoMetrics(TeamUpdateStatistics const& statistics)
@@ -213,7 +238,18 @@ NamedValues PpoMetrics(TeamUpdateStatistics const& statistics)
         {"advantage_abs_mean", statistics.advantageAbsMean}, {"action_std_mean", statistics.actionStdMean},
         {"actor_kl_skips", static_cast<double>(statistics.actorKlSkips)},
         {"learnable_rows", static_cast<double>(statistics.learnableRows)},
-        {"critic_rows", static_cast<double>(statistics.criticRows)}};
+        {"critic_rows", static_cast<double>(statistics.criticRows)},
+        {"effective_entropy_coefficient", statistics.entropyCoefficient},
+        {"value_clip_fraction", statistics.valueClipFraction}, {"value_mean", statistics.valueMean},
+        {"value_deviation", statistics.valueDeviation}, {"normalization_kl", statistics.normalizationKl}};
+}
+
+NamedValues OptimizerMetrics(double actorGradientNorm, double criticGradientNorm, double actorLearningRate,
+    double criticLearningRate)
+{
+    return {{"actor_gradient_norm", actorGradientNorm}, {"critic_gradient_norm", criticGradientNorm},
+        {"effective_actor_learning_rate", actorLearningRate},
+        {"effective_critic_learning_rate", criticLearningRate}};
 }
 
 NamedValues PpoSettingsValues(core::PpoSettings const& settings)
@@ -226,14 +262,27 @@ NamedValues PpoSettingsValues(core::PpoSettings const& settings)
         {"minibatch", static_cast<double>(settings.minibatch)}, {"initial_log_std", settings.initialLogStd},
         {"minimum_log_std", settings.minimumLogStd}, {"maximum_log_std", settings.maximumLogStd},
         {"target_kl", settings.targetKl},
-        {"seed", static_cast<double>(settings.seed)}};
+        {"seed", static_cast<double>(settings.seed)},
+        {"learning_rate_schedule", static_cast<double>(settings.learningRateSchedule)},
+        {"minimum_actor_learning_rate", settings.minimumActorLearningRate},
+        {"maximum_actor_learning_rate", settings.maximumActorLearningRate},
+        {"entropy_schedule", static_cast<double>(settings.entropySchedule)},
+        {"final_entropy_coefficient", settings.finalEntropyCoefficient},
+        {"entropy_schedule_updates", static_cast<double>(settings.entropyScheduleUpdates)},
+        {"value_normalization", static_cast<double>(settings.valueNormalization)},
+        {"value_clip", settings.valueClip}};
 }
 
 NamedValues PpoSettingsValues(TeamPpoSettings const& settings)
 {
     return {{"gamma", settings.gamma}, {"lambda", settings.lambda}, {"clip", settings.clip},
         {"entropy_coefficient", settings.entropyCoefficient}, {"epochs", static_cast<double>(settings.epochs)},
-        {"minibatch", static_cast<double>(settings.minibatch)}};
+        {"minibatch", static_cast<double>(settings.minibatch)},
+        {"entropy_schedule", static_cast<double>(settings.entropySchedule)},
+        {"final_entropy_coefficient", settings.finalEntropyCoefficient},
+        {"entropy_schedule_updates", static_cast<double>(settings.entropyScheduleUpdates)},
+        {"value_normalization", static_cast<double>(settings.valueNormalization)},
+        {"value_clip", settings.valueClip}};
 }
 
 RunLogWriter::RunLogWriter(std::filesystem::path path, RunHeader const& header) : path_(std::move(path))
@@ -443,7 +492,11 @@ void RunLogWriter::WriteUpdate(UpdateRecord const& record)
         ChannelSummary const& summary = record.rewards.channels[channel];
         rewards[channelNames_[channel]] = Json{{"step_mean", Number(summary.stepMean)},
             {"weighted_step_mean", Number(summary.weightedStepMean)}, {"episode_mean", Number(summary.episodeMean)},
-            {"cumulative", Number(summary.cumulative)}};
+            {"cumulative", Number(summary.cumulative)}, {"step_variance", Number(summary.stepVariance)},
+            {"step_min", Number(summary.stepMinimum)}, {"step_max", Number(summary.stepMaximum)},
+            {"active_share", Number(summary.activeShare)}, {"abs_step_mean", Number(summary.absoluteStepMean)},
+            {"non_finite", summary.nonFinite}, {"discounted_episode_mean", Number(summary.discountedEpisodeMean)},
+            {"return_correlation", Number(summary.returnCorrelation)}};
     }
     Json event = Json::object();
     event["event"] = "update";
@@ -454,6 +507,8 @@ void RunLogWriter::WriteUpdate(UpdateRecord const& record)
     event["episode_return_mean"] = Number(record.rewards.episodeReturnMean);
     event["ppo"] = Values(record.ppo);
     event["rewards"] = std::move(rewards);
+    if (!record.timing.empty()) event["timing"] = Values(record.timing);
+    if (!record.stage.empty()) event["stage"] = record.stage;
     WriteLine(event.dump());
 }
 

@@ -467,6 +467,10 @@ GraphDocument GraphDocument::Open(std::string_view graphText, std::string_view l
     {
         document.teamCritic_ = root.at("team_critic");
     }
+    if (root.contains("initialization"))
+    {
+        document.initialization_ = root.at("initialization");
+    }
     if (root.contains("components") && root.at("components").is_array())
     {
         for (Json const& reference : root.at("components"))
@@ -519,6 +523,10 @@ std::string GraphDocument::GraphJson() const
     if (!teamCritic_.is_null())
     {
         root["team_critic"] = teamCritic_;
+    }
+    if (!initialization_.is_null())
+    {
+        root["initialization"] = initialization_;
     }
     return root.dump(2) + "\n";
 }

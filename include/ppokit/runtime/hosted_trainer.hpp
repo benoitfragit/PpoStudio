@@ -32,6 +32,12 @@
  * void CriticBackwardAndStep(float const* valueGradients);
  * @endcode
  *
+ * Optional stabilizations of the settings (off by default, the update is then the historical
+ * one): value normalization and value clipping of the critic (core::ValueNormalizer: the
+ * baselines are read in the environment's scale, the critic learns in its normalized scale)
+ * and an entropy schedule (core::ScheduledEntropyCoefficient), shared with the single-agent
+ * learner. The actor learning rate belongs to the models: their owner adapts it.
+ *
  * Models may also provide `void BeginUpdate()` and `void RollbackUpdate() noexcept`
  * (TeamGraphModels does): the trainer then calls the first before an update and the second
  * when the update throws, so that a failed update changes no weight (see Observe).
@@ -68,6 +74,8 @@
 
 #include "ppokit/core/ppo_surrogate.hpp"
 #include "ppokit/core/kl.hpp"
+#include "ppokit/core/ppo_schedules.hpp"
+#include "ppokit/core/value_normalizer.hpp"
 #include "ppokit/heads/action_distribution.hpp"
 #include "ppokit/runtime/team_rollout.hpp"
 #include "ppokit/runtime/ppo_update_engine.hpp"
@@ -113,6 +121,24 @@ struct HasUpdateRollback<Models,
 };
 
 /**
+ * @brief Whether the client's models normalize the actor's observations with running
+ *        statistics published at update boundaries (graph::TeamGraphModels): the trainer then
+ *        publishes them after each update and measures the policy shift they cause.
+ */
+template<typename Models, typename = void>
+struct HasObservationStatistics : std::false_type
+{
+};
+
+template<typename Models>
+struct HasObservationStatistics<Models,
+    std::void_t<decltype(std::declval<Models&>().PublishObservationStatistics(
+                    std::declval<float const* const*>(), std::size_t{})),
+        decltype(std::declval<Models&>().ObservationStatistics().Running())>> : std::true_type
+{
+};
+
+/**
  * @brief Whether the client's actor can run sequences from given states:
  *        `ActorForwardSequences(observations, states, rows, outputs)` (see the file comment).
  */
@@ -153,6 +179,14 @@ struct TeamPpoSettings final
     float entropyCoefficient = 0.F;
     /** @brief Sampled KL target; zero disables the actor-step guard. */
     float targetKl = 0.F;
+    /** @brief Entropy coefficient schedule (core/ppo_schedules.hpp); Constant by default. */
+    core::EntropySchedule entropySchedule = core::EntropySchedule::Constant;
+    float finalEntropyCoefficient = 0.F;
+    std::size_t entropyScheduleUpdates = 1000;
+    /** @brief Scale of the critic's targets (core/value_normalizer.hpp); None by default. */
+    core::ValueNormalization valueNormalization = core::ValueNormalization::None;
+    /** @brief Half-width of the value clipping, in the critic's scale; 0 turns it off. */
+    float valueClip = 0.F;
     /** @brief Passes over each rollout. */
     std::size_t epochs = 4;
     /** @brief Rows per minibatch (the models' batch size). */
@@ -182,6 +216,15 @@ struct TeamUpdateStatistics final
     std::size_t criticRows = 0;
     /** @brief Minibatches whose actor step was skipped by the KL guard. */
     std::size_t actorKlSkips = 0;
+    /** @brief Entropy coefficient the update used (the schedule's). */
+    float entropyCoefficient = 0.F;
+    /** @brief Fraction of the critic rows whose value clipping held them (0 without value clipping). */
+    float valueClipFraction = 0.F;
+    /** @brief Mean and deviation of the value targets after the update (0 and 1 without value normalization). */
+    float valueMean = 0.F;
+    float valueDeviation = 1.F;
+    /** @brief Policy shift caused by publishing new observation statistics (0 without running normalization). */
+    float normalizationKl = 0.F;
 };
 
 /**
@@ -241,7 +284,8 @@ public:
           batchCritics_(settings.minibatch, nullptr), batchRows_(settings.minibatch, nullptr),
           batchOutputs_(settings.minibatch * outputSize_), outputGradients_(settings.minibatch * outputSize_),
           logStd_(distribution_.GaussianSize()), logStdGradients_(distribution_.GaussianSize()),
-          batchValues_(settings.minibatch), valueGradients_(settings.minibatch), teamOutputs_(agents * outputSize_)
+          batchValues_(settings.minibatch), valueGradients_(settings.minibatch), teamOutputs_(agents * outputSize_),
+          valueNormalizer_(settings.valueNormalization), entropyCoefficient_(settings.entropyCoefficient)
     {
         bool const drawsUniform = distribution_.BernoulliSize() != 0 || distribution_.CategoricalLogits() != 0;
         if (drawsUniform && !HasUniformDraw<Random>::value)
@@ -263,10 +307,18 @@ public:
     /** @brief True between updates: no team step collected, none pending (safe to save or evaluate). */
     bool AtUpdateBoundary() const noexcept { return !pending_ && rollout_.Collected() == 0; }
     std::uint64_t CompletedUpdates() const noexcept { return updates_; }
+    /**
+     * @brief Continues the schedules (entropy) of a run resumed at `completed` updates: the
+     *        coefficient then follows the run's update count, not this trainer's.
+     */
+    void ResumeSchedules(std::uint64_t completed) noexcept { scheduleOffset_ = static_cast<std::int64_t>(completed - updates_); }
     TeamUpdateStatistics const& LastUpdate() const noexcept { return statistics_; }
     TeamPpoSettings const& Settings() const noexcept { return settings_; }
     /** @brief Phase notifications of the following updates. */
     void SetHooks(HostedUpdateHooks hooks) { hooks_ = std::move(hooks); }
+    /** @brief Statistics of the value targets, for the owner's checkpoint. */
+    core::ValueNormalizer& ValueStatistics() noexcept { return valueNormalizer_; }
+    core::ValueNormalizer const& ValueStatistics() const noexcept { return valueNormalizer_; }
 
     /**
      * @brief Actors with a memory: the following updates train on sequences of `length`
@@ -457,7 +509,11 @@ private:
             && settings.lambda <= 1.F && settings.clip > 0.F && std::isfinite(settings.clip)
             && settings.entropyCoefficient >= 0.F && std::isfinite(settings.entropyCoefficient)
             && std::isfinite(settings.targetKl) && settings.targetKl >= 0.F && settings.epochs > 0
-            && settings.minibatch > 0;
+            && settings.minibatch > 0 && settings.finalEntropyCoefficient >= 0.F
+            && std::isfinite(settings.finalEntropyCoefficient) && settings.valueClip >= 0.F
+            && std::isfinite(settings.valueClip) && settings.entropyScheduleUpdates > 0
+            && (settings.entropySchedule != core::EntropySchedule::Exponential
+                || (settings.entropyCoefficient > 0.F && settings.finalEntropyCoefficient > 0.F));
         if (!valid)
         {
             throw std::invalid_argument("PPOKit hosted trainer: invalid PPO settings");
@@ -472,6 +528,7 @@ private:
         {
             models_.BeginUpdate();
         }
+        core::RunningMoments const valueStatisticsBefore = valueNormalizer_.Moments();
         try
         {
             RunUpdate();
@@ -482,6 +539,7 @@ private:
             {
                 models_.RollbackUpdate();
             }
+            valueNormalizer_.Restore(valueStatisticsBefore);
             statistics_ = {};
             throw;
         }
@@ -506,6 +564,11 @@ private:
                 statistics_.learnableRows = learnable;
                 statistics_.criticRows = rollout_.MemberCount();
             });
+        entropyCoefficient_ = static_cast<float>(core::ScheduledEntropyCoefficient(settings_.entropySchedule,
+            settings_.entropyCoefficient, settings_.finalEntropyCoefficient, settings_.entropyScheduleUpdates,
+            static_cast<std::uint64_t>(static_cast<std::int64_t>(updates_) + scheduleOffset_)));
+        PublishValueTargets();
+        clippedValues_ = 0;
         Notify(hooks_.advantagesDone);
         PpoSampleCounts const counts = sequenceLength_ != 0
             ? RunSequenceEpochs()
@@ -517,8 +580,80 @@ private:
         PpoUpdateEngine::Finalize(statistics_, counts);
         ReportApproximateKl(counts.actor);
         MeasureActionStd();
+        statistics_.entropyCoefficient = entropyCoefficient_;
+        statistics_.valueClipFraction =
+            counts.critic == 0 ? 0.F : static_cast<float>(clippedValues_) / static_cast<float>(counts.critic);
+        statistics_.valueMean = static_cast<float>(valueNormalizer_.Mean());
+        statistics_.valueDeviation = static_cast<float>(valueNormalizer_.Deviation());
+        if constexpr (HasObservationStatistics<Models>::value && HasUpdateRollback<Models>::value)
+        {
+            if (models_.ObservationStatistics().Running())
+            {
+                statistics_.normalizationKl = static_cast<float>(PublishObservationStatistics());
+            }
+        }
         statistics_.update = ++updates_;
         Notify(hooks_.finished, statistics_);
+    }
+
+    /**
+     * @brief After the epochs: adds the observations of the learnable rows to the models'
+     *        running statistics and publishes them (HasObservationStatistics).
+     * @return The approximate KL, over the learnable rows, between the updated policy reading
+     *         the statistics of the collection and the same policy reading the new ones (the
+     *         estimator of approx_kl, on the actions taken).
+     */
+    double PublishObservationStatistics()
+    {
+        std::size_t const rows = rollout_.Size();
+        if (normalizationRows_.size() != rows)
+        {
+            // Once, at the first update that normalizes.
+            normalizationRows_.assign(rows, nullptr);
+            normalizationOutputs_.assign(rows * outputSize_, 0.F);
+            normalizationLogProbabilities_.assign(rows, 0.0);
+        }
+        for (std::size_t row = 0; row < rows; ++row)
+        {
+            normalizationRows_[row] = rollout_[row].learnable ? rollout_[row].observation.data() : nullptr;
+        }
+        ReadLogStd();
+        models_.ActorMeans(normalizationRows_.data(), rows, normalizationOutputs_.data());
+        for (std::size_t row = 0; row < rows; ++row)
+        {
+            if (normalizationRows_[row] != nullptr)
+            {
+                normalizationLogProbabilities_[row] = RowLogProbability(row);
+            }
+        }
+        models_.PublishObservationStatistics(normalizationRows_.data(), rows);
+        models_.ActorMeans(normalizationRows_.data(), rows, normalizationOutputs_.data());
+        double shift = 0.0;
+        std::size_t samples = 0;
+        for (std::size_t row = 0; row < rows; ++row)
+        {
+            if (normalizationRows_[row] != nullptr)
+            {
+                double const change = RowLogProbability(row) - normalizationLogProbabilities_[row];
+                shift += std::expm1(change) - change;
+                ++samples;
+            }
+        }
+        double const kl = samples == 0 ? 0.0 : shift / static_cast<double>(samples);
+        if (!std::isfinite(kl))
+        {
+            throw std::runtime_error("PPOKit hosted trainer: non-finite policy shift of the observation statistics");
+        }
+        return kl;
+    }
+
+    /** @brief Log-probability of the action of rollout row `row` from normalizationOutputs_. */
+    double RowLogProbability(std::size_t row)
+    {
+        auto const& transition = rollout_[row];
+        distribution_.Bind(distribution_.RowOutputs(&normalizationOutputs_[row * outputSize_], logStd_.data()),
+            transition.observation.data());
+        return static_cast<double>(distribution_.LogProbability(transition.action.data()));
     }
 
     /**
@@ -739,7 +874,9 @@ private:
                     auto* const transition = batchRows_[row];
                     if (transition != nullptr)
                     {
-                        (next ? transition->nextValue : transition->value) = batchValues_[row];
+                        // The GAE and the bootstrap read values in the environment's scale.
+                        (next ? transition->nextValue : transition->value) =
+                            static_cast<float>(valueNormalizer_.Denormalize(batchValues_[row]));
                     }
                 }
             }
@@ -787,7 +924,7 @@ private:
         std::fill(logStdGradients_.begin(), logStdGradients_.end(), 0.F);
         ReadLogStd();
         // Mean over the learnable samples of the minibatch, for the surrogate and the entropy bonus.
-        float const entropyWeight = settings_.entropyCoefficient / static_cast<float>(batchLearnable);
+        float const entropyWeight = entropyCoefficient_ / static_cast<float>(batchLearnable);
         float sampledKl = 0.F;
         for (std::size_t row = 0; row < settings_.minibatch; ++row)
         {
@@ -881,17 +1018,43 @@ private:
             {
                 continue;
             }
-            float const difference = batchValues_[row] - transition->valueTarget;
-            if (!std::isfinite(difference))
+            // The output, the target and the baseline, all in the critic's scale.
+            core::ValueError<float> const error = core::EvaluateValueError(batchValues_[row],
+                CriticScale(transition->valueTarget), CriticScale(transition->value), settings_.valueClip);
+            if (!std::isfinite(error.error))
             {
                 throw std::runtime_error("PPOKit hosted trainer: non-finite value error");
             }
-            statistics_.valueLoss += difference * difference;
-            float const gradient = 2.F * difference / static_cast<float>(criticRows);
+            statistics_.valueLoss += error.loss;
+            clippedValues_ += error.clipped ? 1 : 0;
+            float const gradient = error.gradient / static_cast<float>(criticRows);
             valueGradients_[row] = gradient;
             statistics_.criticDerivativeL1 += std::abs(gradient);
         }
         models_.CriticBackwardAndStep(valueGradients_.data());
+    }
+
+    /** @brief A value of the environment's scale in the critic's (itself without value normalization). */
+    float CriticScale(float value) const noexcept
+    {
+        return static_cast<float>(valueNormalizer_.Normalize(value));
+    }
+
+    /**
+     * @brief Value normalization: the targets of the member rows join the statistics before
+     *        the first epoch, so that the critic learns, and the next baselines read, one scale.
+     */
+    void PublishValueTargets()
+    {
+        if (!valueNormalizer_.Enabled())
+        {
+            return;
+        }
+        for (std::size_t member = 0; member < rollout_.MemberCount(); ++member)
+        {
+            valueNormalizer_.Observe(rollout_[rollout_.Member(member)].valueTarget);
+        }
+        valueNormalizer_.Publish();
     }
 
     /**
@@ -947,11 +1110,17 @@ private:
     std::vector<float> batchValues_;
     std::vector<float> valueGradients_;
     std::vector<float> teamOutputs_;
+    /** @brief Rows, actor outputs and log-probabilities of PublishObservationStatistics. */
+    std::vector<float const*> normalizationRows_;
+    std::vector<float> normalizationOutputs_;
+    std::vector<double> normalizationLogProbabilities_;
     TeamUpdateStatistics statistics_;
     /** @brief Sum of the approximate KL terms of the update in progress (ReportApproximateKl). */
     double approximateKlSum_ = 0.0;
     HostedUpdateHooks hooks_;
     std::uint64_t updates_ = 0;
+    /** @brief Run update count minus this trainer's (ResumeSchedules): the schedules follow the run. */
+    std::int64_t scheduleOffset_ = 0;
     bool pending_ = false;
     /** @brief Steps of a sequence of an actor with memory; 0: rows are shuffled one by one. */
     std::size_t sequenceLength_ = 0;
@@ -964,6 +1133,12 @@ private:
     std::vector<std::size_t> sequences_;
     /** @brief Rows of the sequence minibatches trained by the update in progress. */
     std::size_t sequenceRowsTrained_ = 0;
+    /** @brief Statistics of the critic's targets (TeamPpoSettings::valueNormalization). */
+    core::ValueNormalizer valueNormalizer_;
+    /** @brief Entropy coefficient of the update in progress (the schedule's). */
+    float entropyCoefficient_;
+    /** @brief Critic rows whose value clipping held them, in the update in progress. */
+    std::size_t clippedValues_ = 0;
 };
 
 } // namespace ppokit::runtime

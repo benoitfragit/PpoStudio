@@ -72,15 +72,20 @@ constexpr char NetworkJson[] = R"({
 }
 )";
 
+// The profile recommended for a new project (docs/stabilization.md).
 constexpr char TrainingJson[] = R"({
   "schema": "ppokit.train/1",
   "ppo": {
     "rollout_steps": 512,
     "minibatch": 64,
     "epochs": 4,
+    "clip": 0.2,
+    "lambda": 0.95,
     "actor_learning_rate": 0.0003,
-    "critic_learning_rate": 0.001,
-    "target_kl": 0.02,
+    "critic_learning_rate": 0.0003,
+    "target_kl": 0.01,
+    "max_gradient_norm": 0.5,
+    "entropy_coefficient": 0.01,
     "seed": 1
   },
   "probes": { "every": 10 }

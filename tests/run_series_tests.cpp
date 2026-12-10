@@ -120,6 +120,23 @@ void Help()
     {
         covered = covered && editor::FindHelp(name) != nullptr;
     }
+    for (auto const& [name, value] : runtime::PpoMetrics(ppokit::core::UpdateStatistics{}))
+    {
+        covered = covered && editor::FindHelp(name) != nullptr;
+    }
+    for (auto const& [name, value] : runtime::OptimizerMetrics(0.0, 0.0, 0.0, 0.0))
+    {
+        covered = covered && editor::FindHelp(name) != nullptr;
+    }
+    for (char const* name : {"decide_seconds", "environment_seconds", "record_seconds", "collection_seconds",
+             "update_seconds", "environment_steps_per_second"})
+    {
+        covered = covered && editor::FindHelp(name) != nullptr;
+    }
+    for (auto const& [name, value] : runtime::PpoSettingsValues(runtime::TeamPpoSettings{}))
+    {
+        covered = covered && editor::FindHelp(name) != nullptr;
+    }
     for (editor::RewardView view : {editor::RewardView::WeightedStepMean, editor::RewardView::EpisodeMean,
              editor::RewardView::Cumulative, editor::RewardView::StepMean})
     {

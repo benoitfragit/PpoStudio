@@ -60,6 +60,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -77,6 +78,11 @@ inline runtime::TeamPpoSettings TeamSettingsOf(core::PpoSettings const& settings
     team.targetKl = static_cast<float>(settings.targetKl);
     team.epochs = settings.epochs;
     team.minibatch = settings.minibatch;
+    team.entropySchedule = settings.entropySchedule;
+    team.finalEntropyCoefficient = static_cast<float>(settings.finalEntropyCoefficient);
+    team.entropyScheduleUpdates = settings.entropyScheduleUpdates;
+    team.valueNormalization = settings.valueNormalization;
+    team.valueClip = static_cast<float>(settings.valueClip);
     return team;
 }
 
@@ -194,7 +200,7 @@ public:
         std::size_t sequenceLength = DefaultSequenceLength)
         : capacity_(RequireTeam(task, graphs)), environments_(RequireEnvironments(teamSteps, environments)),
           rows_(capacity_ * environments_), observationSize_(task.observation.size),
-          criticSize_(task.critic->size), actionSize_(task.actionSize), seed_(settings.seed),
+          criticSize_(task.critic->size), actionSize_(task.actionSize), seed_(settings.seed), schedule_(settings),
           models_(schema::BuildGraph(graphs.actor), schema::BuildGraph(graphs.critic),
               schema::MakeInputSlices(graphs.actor, "actor", task), schema::MakeCriticInputSlices(graphs.critic, task),
               settings, observationSize_, criticSize_, actionSize_, schema::MakeActionHeads(task)),
@@ -215,6 +221,7 @@ public:
                                         "its gru block. Put the memory in the actor; the critic reads the actor "
                                         "block named by \"team_critic\", which may follow it");
         }
+        models_.NormalizeObservations(schema::ObservationNormalization(task));
         if (stateSize_ != 0)
         {
             ReserveMemory(teamSteps / environments_, sequenceLength);
@@ -247,7 +254,16 @@ public:
     /** @brief Environments stepped together. */
     std::size_t Environments() const noexcept { return environments_; }
     runtime::TeamUpdateStatistics const& LastUpdate() const noexcept { return trainer_.LastUpdate(); }
+    /** @brief Learning rates and gradient norms of the last update (the models' side of its statistics). */
+    TeamOptimizerReport const& LastOptimization() const noexcept { return lastOptimization_; }
+    /** @brief Statistics of the value targets (identity while fewer than two were seen). */
+    core::ValueNormalizer const& ValueStatistics() const noexcept { return trainer_.ValueStatistics(); }
+
+    /** @brief The observation normalization the actor reads through (task.json "normalize"). */
+    core::ObservationNormalizer const& ObservationStatistics() const noexcept { return models_.ObservationStatistics(); }
     runtime::TeamPpoSettings const& Settings() const noexcept { return trainer_.Settings(); }
+    /** @brief The settings of the actor learning rate schedule (learning_rate_schedule and its bounds). */
+    core::PpoSettings const& ScheduleSettings() const noexcept { return schedule_; }
     TeamGraphModels& Models() noexcept { return models_; }
     /** @brief True between two rollouts: nothing collected, nothing pending (save, evaluate). */
     bool AtUpdateBoundary() const noexcept { return trainer_.AtUpdateBoundary(); }
@@ -344,7 +360,11 @@ public:
         {
             episodeStarts_[environment] = runtime::EndsEpisode(ends[environment]);
         }
-        updates_ += updated ? 1 : 0;
+        if (updated)
+        {
+            ++updates_;
+            AdaptActorLearningRate();
+        }
         return updated;
     }
 
@@ -669,6 +689,11 @@ private:
             [&](std::ostream& out) {
                 out << artifacts::HeaderLine(header);
                 checkpoint::WriteTensors(out, "actor", models_.Actor().Parameters());
+                if (models_.ObservationStatistics().Running())
+                {
+                    // The policy reads its observations through them: they belong to the policy too.
+                    checkpoint::WriteStatistics(out, "observation_statistics", models_.ObservationStatistics().Moments());
+                }
                 if (!training)
                 {
                     return;
@@ -677,6 +702,7 @@ private:
                 checkpoint::WriteAdam(out, "actor_adam", models_.ActorOptimizer().Save());
                 checkpoint::WriteAdam(out, "critic_adam", models_.CriticOptimizer().Save());
                 checkpoint::WriteRandomState(out, random_.Engine());
+                WriteStabilization(out);
             },
             artifacts::AtomicWriteOptions{}, "PPOKit team learner checkpoint");
     }
@@ -694,12 +720,18 @@ private:
         std::vector<Parameter*> const actorParameters = models_.Actor().Parameters();
         checkpoint::Tensors const actor =
             checkpoint::ReadTensors(in, "actor", checkpoint::SizesOf(actorParameters), source);
+        // Present exactly when the task normalizes with running statistics (part of the identity checked above).
+        core::ObservationNormalizer const& normalizer = models_.ObservationStatistics();
+        std::vector<core::RunningMoments> const observationStatistics = normalizer.Running()
+            ? checkpoint::ReadStatistics(in, "observation_statistics", normalizer.Moments().size(), source)
+            : std::vector<core::RunningMoments>{};
         if (!training)
         {
             if (header.kind == artifacts::ArtifactKind::Policy)
             {
                 artifacts::RequirePayloadEnd(in, source);
             }
+            RestoreObservationStatistics(observationStatistics, source);
             checkpoint::Apply(actor, actorParameters);
             return;
         }
@@ -709,9 +741,10 @@ private:
         Adam::State actorState = checkpoint::ReadAdam(in, "actor_adam", actorParameters, source);
         Adam::State criticState = checkpoint::ReadAdam(in, "critic_adam", criticParameters, source);
         std::mt19937 const engine = checkpoint::ReadRandomState(in, source);
-        artifacts::RequirePayloadEnd(in, source);
+        Stabilization const stabilization = ReadStabilization(in, source);
         models_.ActorOptimizer().ValidateState(actorState);
         models_.CriticOptimizer().ValidateState(criticState);
+        RestoreObservationStatistics(observationStatistics, source);
         checkpoint::Apply(actor, actorParameters);
         checkpoint::Apply(critic, criticParameters);
         models_.ActorOptimizer().Restore(std::move(actorState));
@@ -719,6 +752,105 @@ private:
         random_.Engine() = engine;
         seed_ = header.seed;
         updates_ = header.updates;
+        trainer_.ResumeSchedules(updates_);
+        ApplyStabilization(stabilization);
+    }
+
+    /** @brief Statistics read with a model (nothing without running normalization). */
+    void RestoreObservationStatistics(std::vector<core::RunningMoments> const& statistics, std::string const& source)
+    {
+        if (!models_.ObservationStatistics().Running())
+        {
+            return;
+        }
+        try
+        {
+            models_.RestoreObservationStatistics(statistics);
+        }
+        catch (std::invalid_argument const& failure)
+        {
+            throw std::runtime_error(source + ": damaged checkpoint: " + failure.what());
+        }
+    }
+
+    /**
+     * @brief The KL-adaptive schedule (core/ppo_schedules.hpp): the actor rate of the next
+     *        update from the mean approximate KL of the one just made; the critic's is kept.
+     */
+    void AdaptActorLearningRate()
+    {
+        runtime::TeamUpdateStatistics const& statistics = trainer_.LastUpdate();
+        lastOptimization_ = models_.Optimization();
+        if (schedule_.learningRateSchedule != core::LearningRateSchedule::KlAdaptive || statistics.learnableRows == 0)
+        {
+            return;
+        }
+        models_.SetActorLearningRate(core::AdaptLearningRate(lastOptimization_.actorLearningRate,
+            static_cast<double>(statistics.approximateKl) + static_cast<double>(statistics.normalizationKl),
+            schedule_.targetKl, schedule_.minimumActorLearningRate,
+            schedule_.maximumActorLearningRate));
+    }
+
+    /** @brief The sections after the generator: written only for a stabilization in use. */
+    void WriteStabilization(std::ostream& out) const
+    {
+        if (trainer_.ValueStatistics().Enabled())
+        {
+            checkpoint::WriteStatistics(out, "value_statistics", {trainer_.ValueStatistics().Moments()});
+        }
+        if (schedule_.learningRateSchedule == core::LearningRateSchedule::KlAdaptive)
+        {
+            checkpoint::WriteNumber(out, "actor_learning_rate", models_.Optimization().actorLearningRate);
+        }
+    }
+
+    /** @brief What the optional sections of a training checkpoint hold, staged before anything is applied. */
+    struct Stabilization final
+    {
+        std::optional<core::RunningMoments> valueStatistics;
+        std::optional<double> actorLearningRate;
+    };
+
+    /**
+     * @brief Reads the optional sections that end a training checkpoint, then its end (see
+     *        GraphLearnerCore: the same sections, the same rules).
+     */
+    Stabilization ReadStabilization(std::istream& in, std::string const& source) const
+    {
+        Stabilization read;
+        while (std::optional<std::string> const label = checkpoint::ReadOptionalLabel(in))
+        {
+            if (*label == "value_statistics" && !read.valueStatistics)
+            {
+                read.valueStatistics = checkpoint::ReadStatisticsAfterLabel(in, "value_statistics", 1, source).front();
+            }
+            else if (*label == "actor_learning_rate" && !read.actorLearningRate)
+            {
+                read.actorLearningRate = checkpoint::ReadNumber(in, "actor_learning_rate", source);
+            }
+            else
+            {
+                throw std::runtime_error(source + ": damaged checkpoint: unexpected section '" + *label + "'");
+            }
+        }
+        artifacts::RequirePayloadEnd(in, source);
+        if (read.valueStatistics && !trainer_.ValueStatistics().Enabled())
+        {
+            throw std::runtime_error(source + ": its critic learned normalized values (value_normalization "
+                                              "\"running\"); training.json no longer normalizes them");
+        }
+        return read;
+    }
+
+    void ApplyStabilization(Stabilization const& read)
+    {
+        trainer_.ValueStatistics().Restore(read.valueStatistics.value_or(core::RunningMoments{}));
+        if (schedule_.learningRateSchedule == core::LearningRateSchedule::KlAdaptive)
+        {
+            double const rate = read.actorLearningRate.value_or(schedule_.actorLearningRate);
+            models_.SetActorLearningRate(
+                std::clamp(rate, schedule_.minimumActorLearningRate, schedule_.maximumActorLearningRate));
+        }
     }
 
     std::size_t capacity_;
@@ -729,6 +861,8 @@ private:
     std::size_t criticSize_;
     std::size_t actionSize_;
     std::uint64_t seed_;
+    /** @brief The settings of the learning rate schedule (training.json). */
+    core::PpoSettings schedule_;
     TeamGraphModels models_;
     StandardTeamRandom random_;
     runtime::HostedTrainer<TeamGraphModels, StandardTeamRandom> trainer_;
@@ -763,6 +897,7 @@ private:
     std::vector<float const*> stateRows_;
     std::vector<float const*> playRows_;
     std::uint64_t updates_ = 0;
+    TeamOptimizerReport lastOptimization_;
 };
 
 } // namespace ppokit::graph

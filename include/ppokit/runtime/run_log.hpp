@@ -59,6 +59,14 @@ struct UpdateRecord final
     double elapsedSeconds = 0.0;
     NamedValues ppo;
     RewardSummary rewards;
+    /**
+     * @brief Wall-clock measures of the update ("timing": decide, environment, record,
+     *        collection and update seconds, environment steps per second). Like elapsed_s they
+     *        depend on the machine: a journal compared between runs leaves them out.
+     */
+    NamedValues timing;
+    /** @brief Curriculum stage the update trained in ("stage"; empty without curriculum). */
+    std::string stage;
 };
 
 /** @brief One `weights` event: the new weights apply from update `fromUpdate`. */
@@ -112,6 +120,9 @@ struct RunLog final
 NamedValues PpoMetrics(core::UpdateStatistics const& statistics);
 /** @brief Stable names of the hosted MAPPO statistics, the same names plus the team ones. */
 NamedValues PpoMetrics(TeamUpdateStatistics const& statistics);
+/** @brief A team update's optimizer diagnostics, under the names a single agent's update uses. */
+NamedValues OptimizerMetrics(double actorGradientNorm, double criticGradientNorm, double actorLearningRate,
+    double criticLearningRate);
 /** @brief The PPO hyper-parameters as journal settings (gamma, lambda, clip...). */
 NamedValues PpoSettingsValues(core::PpoSettings const& settings);
 NamedValues PpoSettingsValues(TeamPpoSettings const& settings);

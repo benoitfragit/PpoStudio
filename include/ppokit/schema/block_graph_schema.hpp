@@ -205,6 +205,12 @@ struct BlockNetworkSpec final
      *        head, then the categorical head for an actor; the value head for a critic.
      */
     std::vector<std::string> outputs;
+    /**
+     * @brief How a new network draws its weights (graph.json root "initialization": "uniform",
+     *        the default, or "orthogonal"; see graph::Initialization). Not part of the
+     *        artifact identity: a checkpoint replaces every weight it draws.
+     */
+    graph::Initialization initialization = graph::Initialization::Uniform;
 };
 
 /** @brief Signal of an environment step that an observer port reads. */

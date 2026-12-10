@@ -297,6 +297,8 @@ private:
     std::vector<std::string> components_;
     /** @brief The "team_critic" section, kept as written (null when absent); follows actor renames. */
     nlohmann::ordered_json teamCritic_;
+    /** @brief graph.json "initialization", kept as written (absent: uniform). */
+    nlohmann::ordered_json initialization_;
     std::filesystem::path directory_;
     std::vector<Snapshot> undo_;
     std::vector<Snapshot> redo_;

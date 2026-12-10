@@ -102,6 +102,10 @@ Json IdentityJson(ArtifactIdentity const& identity)
     {
         json["semantic_v1"] = Hex(*identity.semanticHash);
     }
+    if (identity.normalizationHash)
+    {
+        json["normalization_v1"] = Hex(*identity.normalizationHash);
+    }
     // Written only when known, so the headers of tasks without one keep their form.
     if (!identity.contract.empty())
     {
@@ -119,6 +123,10 @@ ArtifactIdentity ReadIdentity(Json const& json)
     if (json.contains("semantic_v1"))
     {
         identity.semanticHash = FromHex(json.at("semantic_v1"));
+    }
+    if (json.contains("normalization_v1"))
+    {
+        identity.normalizationHash = FromHex(json.at("normalization_v1"));
     }
     identity.backend = json.at("backend").get<std::string>();
     identity.scalar = json.at("scalar").get<std::string>();
@@ -268,6 +276,13 @@ void RequireCompatible(ArtifactIdentity const& saved, ArtifactIdentity const& cu
     if (saved.semanticHash && current.semanticHash && saved.semanticHash != current.semanticHash)
     {
         reasons.emplace_back("policy semantics differ (observation convention, action mapping, bounds or masks)");
+    }
+    if (saved.normalizationHash != current.normalizationHash)
+    {
+        reasons.emplace_back(!saved.normalizationHash
+                ? "it reads raw observations, task.json now normalizes some (\"normalize\")"
+                : !current.normalizationHash ? "it reads normalized observations, task.json no longer normalizes them"
+                                             : "task.json normalizes the observations otherwise (\"normalize\")");
     }
     if (saved.graphHash != current.graphHash)
     {

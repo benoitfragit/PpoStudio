@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -102,6 +103,25 @@ void RequireSharedRollout(core::PpoParameterValues const& values, ErrorReporter 
         + ", or a number of environments that divides the rollout");
 }
 
+/** @brief A parameter with choices: one of their names, as a string. @return Its index. */
+double ReadChoice(core::PpoParameter parameter, Json const& value, std::string const& path, ErrorReporter const& errors)
+{
+    core::PpoParameterSpec const& spec = core::SpecOf(parameter);
+    std::optional<std::size_t> const choice =
+        value.is_string() ? core::FindChoice(parameter, value.get<std::string>()) : std::nullopt;
+    if (!choice)
+    {
+        std::string expected;
+        for (std::size_t index = 0; index < spec.choiceCount; ++index)
+        {
+            expected += std::string(index == 0 ? "" : (index + 1 == spec.choiceCount ? " or " : ", ")) + "\""
+                + spec.choices[index] + "\"";
+        }
+        errors.Fail(path, "expected " + expected);
+    }
+    return static_cast<double>(*choice);
+}
+
 /** @brief The "ppo" object: known names only, each value finite, in range and whole when needed. */
 core::PpoParameterValues ReadPpoSection(Json const& section, ErrorReporter const& errors)
 {
@@ -116,6 +136,11 @@ core::PpoParameterValues ReadPpoSection(Json const& section, ErrorReporter const
             errors.Fail(path, UnknownParameterMessage(name));
         }
         core::PpoParameterSpec const& spec = core::SpecOf(*parameter);
+        if (spec.choices != nullptr)
+        {
+            values.Set(*parameter, ReadChoice(*parameter, value, path, errors));
+            continue;
+        }
         double const number = RequireFiniteNumber(value, path, errors);
         if (number < spec.minimum || number > spec.maximum)
         {

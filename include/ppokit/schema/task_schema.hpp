@@ -61,6 +61,8 @@
  */
 #pragma once
 
+#include "ppokit/core/observation_normalizer.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -101,6 +103,39 @@ private:
     std::string detail_;
 };
 
+/**
+ * @brief Normalization of an observation group before the networks read it (task.json
+ *        "normalize", see ppokit/core/observation_normalizer.hpp).
+ * @details Written as "none" (the default), "running", or an object:
+ *
+ * @code
+ * "speed":  { "fields": ["airspeed", "climb"], "normalize": "running" },
+ * "red":    { "set": { "capacity": 4, "fields": ["x", "y", "alive"], "mask": "alive" },
+ *             "normalize": { "mode": "running", "clip": 5 } },
+ * "flags":  { "fields": ["gear", "range", "heading"],
+ *             "normalize": { "mode": "fixed", "center": [0, 5000, 0], "scale": [1, 2500, 3.1416],
+ *                            "exclude": ["gear"] } }
+ * @endcode
+ *
+ * "clip" (default 10) bounds the normalized value; "epsilon" (default 1e-8, running only) is
+ * added to the variance. "center" and "scale" (fixed) give one number for every feature or
+ * one per feature. "exclude" names the features (or their indices) left raw, such as
+ * booleans and categories: they are never detected automatically. A set never normalizes
+ * its presence flag. Only actor observations are normalized: "critic" and "world" groups,
+ * and the groups that hold an action mask, refuse it.
+ */
+struct GroupNormalization final
+{
+    core::ObservationNormalization mode = core::ObservationNormalization::None;
+    /** @brief Fixed: per feature of an element (one value repeated when one was given). */
+    std::vector<double> center;
+    std::vector<double> scale;
+    double clip = 10.0;
+    double epsilon = 1e-8;
+    /** @brief Per feature of an element: true when it stays raw. */
+    std::vector<bool> excluded;
+};
+
 /** @brief Contiguous block of the observation (or critic input) vector. */
 struct ObservationGroup final
 {
@@ -120,6 +155,8 @@ struct ObservationGroup final
     std::string convention;
     /** @brief Offset of the group in the flat vector. */
     std::size_t offset = 0;
+    /** @brief "normalize" of the group (none by default). */
+    GroupNormalization normalization;
 
     /** @brief Number of values of the group: capacity x features. */
     std::size_t Size() const noexcept { return capacity * features; }
@@ -223,6 +260,12 @@ struct RewardChannel final
     std::string label;
     /** @brief Default weight of the channel. */
     double weight = 1.0;
+    /**
+     * @brief task.json `"potential": true`: the environment reports the potential of the state
+     *        reached, and training rewards gamma Phi(s') - Phi(s) instead
+     *        (runtime/potential_shaping.hpp). Not part of any hash: it changes no tensor.
+     */
+    bool potential = false;
 };
 
 /** @brief Kind of an episode metric. */
@@ -342,5 +385,19 @@ std::uint64_t ShapeHash(TaskSchema const& schema);
 
 /** @brief Version 1 of the policy contract: tensor order, masks, action semantics and observation conventions. */
 std::uint64_t SemanticHash(TaskSchema const& schema);
+
+/**
+ * @brief Hash of the observation normalization ("normalize" of the observation groups), or
+ *        nothing when no group is normalized.
+ * @details Not part of SemanticHash: the environment does not see what the networks read, so
+ * normalizing needs no rebuild of it. A checkpoint records it (ArtifactIdentity) and is
+ * refused by a task that normalizes otherwise.
+ */
+std::optional<std::uint64_t> NormalizationHash(TaskSchema const& schema);
+
+/**
+ * @brief The observation normalization of a task, value by value (empty when no group asks for one).
+ */
+core::ObservationNormalizationSpec ObservationNormalization(TaskSchema const& schema);
 
 } // namespace ppokit::schema

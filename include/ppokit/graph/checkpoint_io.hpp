@@ -1,6 +1,7 @@
 /**
  * @file include/ppokit/graph/checkpoint_io.hpp
- * @brief Text sections of a graph checkpoint: parameter tensors, Adam moments, a counter.
+ * @brief Text sections of a graph checkpoint: parameter tensors, Adam moments, a counter,
+ *        and the statistics and schedule state of the optional stabilizations.
  * @details Floats are written with 9 significant digits, enough to read back the same
  * float bit for bit on every IEEE platform; the file stays readable and diffable. A
  * section starts with its label, so a damaged or foreign file is reported with the
@@ -10,6 +11,7 @@
 #pragma once
 
 #include "ppokit/artifacts/random_state.hpp"
+#include "ppokit/core/running_moments.hpp"
 #include "ppokit/graph/adam.hpp"
 #include "ppokit/graph/blocks.hpp"
 
@@ -19,6 +21,7 @@
 #include <iomanip>
 #include <istream>
 #include <limits>
+#include <optional>
 #include <ostream>
 #include <random>
 #include <stdexcept>
@@ -175,6 +178,84 @@ inline Adam::State ReadAdam(std::istream& in, char const* label, std::vector<Par
     state.first = ReadTensors(in, "first", sizes, source);
     state.second = ReadTensors(in, "second", sizes, source);
     return state;
+}
+
+/**
+ * @brief Writes running statistics as section `label`: their number, then count, mean and
+ *        m2 of each, with every digit of a double.
+ */
+inline void WriteStatistics(std::ostream& out, char const* label, std::vector<core::RunningMoments> const& statistics)
+{
+    out << label << ' ' << statistics.size() << '\n' << std::setprecision(std::numeric_limits<double>::max_digits10);
+    for (core::RunningMoments const& moments : statistics)
+    {
+        out << moments.count << ' ' << moments.mean << ' ' << moments.m2 << '\n';
+    }
+}
+
+/** @brief ReadStatistics of a section whose label was already read (ReadOptionalLabel). */
+inline std::vector<core::RunningMoments> ReadStatisticsAfterLabel(std::istream& in, char const* label,
+    std::size_t expected, std::string const& source)
+{
+    std::size_t count = 0;
+    in >> count;
+    if (!in || count != expected)
+    {
+        throw std::runtime_error(source + ": damaged checkpoint: '" + label + "' holds " + std::to_string(count)
+            + " statistics, " + std::to_string(expected) + " expected");
+    }
+    std::vector<core::RunningMoments> statistics(count);
+    for (core::RunningMoments& moments : statistics)
+    {
+        if (!(in >> moments.count >> moments.mean >> moments.m2) || !moments.Valid())
+        {
+            throw std::runtime_error(source + ": damaged checkpoint: invalid statistics in '" + label + "'");
+        }
+    }
+    return statistics;
+}
+
+/**
+ * @brief Reads section `label` written by WriteStatistics, holding `expected` statistics.
+ * @throws std::runtime_error naming `source` for a missing, damaged or impossible section.
+ */
+inline std::vector<core::RunningMoments> ReadStatistics(std::istream& in, char const* label, std::size_t expected,
+    std::string const& source)
+{
+    RequireLabel(in, label, source);
+    return ReadStatisticsAfterLabel(in, label, expected, source);
+}
+
+/** @brief Writes one number as section `label`, with every digit of a double. */
+inline void WriteNumber(std::ostream& out, char const* label, double value)
+{
+    out << label << ' ' << std::setprecision(std::numeric_limits<double>::max_digits10) << value << '\n';
+}
+
+/** @brief Reads the finite number of a section whose label was already read. */
+inline double ReadNumber(std::istream& in, char const* label, std::string const& source)
+{
+    double value = 0.0;
+    if (!(in >> value) || !std::isfinite(value))
+    {
+        throw std::runtime_error(source + ": damaged checkpoint: invalid number in '" + label + "'");
+    }
+    return value;
+}
+
+/**
+ * @brief Label of the next optional section at the end of a payload, or nothing at its end.
+ * @details A checkpoint written without the optional stabilizations ends where it always
+ * ended: reading it finds no label, and artifacts::RequirePayloadEnd still holds.
+ */
+inline std::optional<std::string> ReadOptionalLabel(std::istream& in)
+{
+    std::string label;
+    if (in >> label)
+    {
+        return label;
+    }
+    return std::nullopt;
 }
 
 } // namespace ppokit::graph::checkpoint

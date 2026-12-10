@@ -386,6 +386,18 @@ void CurriculumProgressSurvivesAPause(fs::path const& root)
     Check(staged.code == 0 && before.at("stage") == "second" && before.at("stage_start_update") == 2
             && !PublishedState(project).contains("curriculum_paused_since"),
         "the curriculum reaches its second stage at update 2: " + staged.output);
+    {
+        // The journal names the stage each update trained in: the promoting update is still "first".
+        std::ifstream journal(project / "checkpoints" / "metrics.jsonl");
+        std::map<std::uint64_t, std::string> stages;
+        for (std::string line; std::getline(journal, line);)
+        {
+            Json const event = Json::parse(line);
+            if (event.value("event", "") == "update") stages[event.at("update").get<std::uint64_t>()] = event.value("stage", "");
+        }
+        Check(stages[1] == "first" && stages[2] == "first" && stages[3] == "second",
+            "the journal gives each update the stage it trained in");
+    }
 
     SwitchCurriculum(project, false);
     Outcome const standard = Run("train --updates 4" + at);
@@ -1414,7 +1426,7 @@ std::string CheckpointWithoutDate(fs::path const& path)
     return ppokit::artifacts::HeaderLine(header) + CheckpointBody(path);
 }
 
-/** @brief The events of a run journal without their wall-clock time. */
+/** @brief The events of a run journal without their wall-clock measures (elapsed_s, timing). */
 std::vector<std::string> JournalEvents(fs::path const& project)
 {
     std::ifstream journal(project / "checkpoints" / "metrics.jsonl");
@@ -1423,6 +1435,7 @@ std::vector<std::string> JournalEvents(fs::path const& project)
     {
         Json event = Json::parse(line);
         event.erase("elapsed_s");
+        event.erase("timing");
         events.push_back(event.dump());
     }
     return events;
@@ -2054,6 +2067,76 @@ void ModelRoles(fs::path const& project, std::string const& at)
 
 } // namespace
 
+/** @brief Files of a folder with their contents, to check that a command left it as it was. */
+std::map<std::string, std::string> Snapshot(fs::path const& folder)
+{
+    std::map<std::string, std::string> files;
+    for (fs::directory_entry const& entry : fs::recursive_directory_iterator(folder))
+    {
+        if (entry.is_regular_file())
+        {
+            std::ifstream in(entry.path(), std::ios::binary);
+            files[fs::relative(entry.path(), folder).generic_string()] =
+                std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+    }
+    return files;
+}
+
+/** @brief ppokit-run sweep trains generated copies, ranks them on a suite; ppokit-run rewards reads a journal. */
+void SweepAndRewards(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "sweep-source", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    auto const before = Snapshot(project);
+    fs::path const spec = root / "lr.json";
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 2}, {"seeds", {1, 2}}, {"suite", "smoke"},
+                        {"rank_by", "mean_return"},
+                        {"settings", Json::array({{{"name", "base"}},
+                                         {{"name", "fast"}, {"ppo", {{"actor_learning_rate", 0.001}}}}})}});
+    Outcome const sweep = Run("sweep --parallel 2 --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
+    Check(sweep.code == 0 && Contains(sweep.output, "4 runs (2 settings x 1 weight sets x 2 seeds)"),
+        "sweep: two settings, two seeds: " + sweep.output);
+    fs::path const output = root / "lr.sweep";
+    Json const summary = ReadJson(output / "summary.json");
+    bool complete = summary.at("configurations").size() == 2;
+    for (Json const& configuration : summary.at("configurations"))
+    {
+        complete = complete && configuration.at("evaluated") == 2 && configuration.at("transitions").get<double>() > 0.0;
+    }
+    Check(complete, "sweep: every configuration trained and evaluated on its two seeds: " + summary.dump());
+    Json const fast = ReadJson(output / "fast__base__seed2" / "project" / "training.json");
+    Check(fast.at("ppo").at("actor_learning_rate") == 0.001 && fast.at("ppo").at("seed") == 2,
+        "sweep: the copy carries the settings and the seed of its run");
+    Check(Snapshot(project) == before, "sweep: the source project is left as it was");
+    Outcome const again = Run("sweep --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
+    Check(again.code == 1 && Contains(again.output, "--resume"), "sweep: an existing output needs --resume: " + again.output);
+    fs::remove(output / "base__base__seed1" / "result.json");
+    Outcome const resumed =
+        Run("sweep --resume --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
+    Check(resumed.code == 0 && Contains(resumed.output, "1 to run"), "sweep: --resume runs only the unfinished: " + resumed.output);
+
+    Outcome const rewards =
+        Run("rewards --journal \"" + (output / "fast__base__seed1" / "project" / "checkpoints" / "metrics.jsonl").string() + "\"");
+    Check(rewards.code == 0 && Contains(rewards.output, "Updates 1-2") && Contains(rewards.output, "share"),
+        "rewards: the analyzer reads a journal: " + rewards.output);
+    Check(Run("rewards").code == 2, "rewards: a journal or a project is required");
+
+    // A spec kept in the project would write its output there: refused, the project unchanged.
+    fs::path const inside = project / "sweeps" / "inside.json";
+    fs::create_directories(inside.parent_path());
+    WriteJson(inside, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1}}, {"suite", "smoke"}});
+    auto const withSpec = Snapshot(project);
+    Outcome const refused = Run("sweep --project \"" + project.string() + "\" --spec \"" + inside.string() + "\"");
+    Check(refused.code == 1 && Contains(refused.output, "inside the project") && Snapshot(project) == withSpec
+            && !fs::exists(project / "sweeps" / "inside.sweep"),
+        "sweep: an output inside the project is refused: " + refused.output);
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {5000000000ULL}}, {"suite", "smoke"}});
+    Outcome const seed = Run("sweep --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
+    Check(seed.code == 1 && Contains(seed.output, "4294967295"), "sweep: a seed beyond 32 bits is refused: " + seed.output);
+    Check(!fs::exists(output / "base__base__seed5000000000"), "sweep: nothing is run for a refused spec");
+}
+
 int main()
 {
     fs::path const root = fs::temp_directory_path() / "ppokit_run_tests";
@@ -2125,6 +2208,7 @@ int main()
             "the observer is called with the world and switched off when it fails: " + watched.output);
 
         DecisionBootstrap(root);
+        SweepAndRewards(root);
         Evaluations(root);
         CurriculumEndsTraining(root);
         CurriculumIsOptional(root);

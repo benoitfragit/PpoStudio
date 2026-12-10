@@ -60,6 +60,11 @@ struct ArtifactIdentity final
     std::string contract;
     /** @brief Versioned semantic identity, absent in historical format-1 headers. */
     std::optional<std::uint64_t> semanticHash;
+    /**
+     * @brief Observation normalization the networks read through (schema::NormalizationHash),
+     *        absent without one: the headers of every model trained without keep their form.
+     */
+    std::optional<std::uint64_t> normalizationHash;
 };
 
 struct ArtifactHeader final

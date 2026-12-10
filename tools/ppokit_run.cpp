@@ -63,6 +63,7 @@
  * is full. A team's learner saves only between rollouts, so a stop asked during a
  * collection takes effect at the next update.
  */
+#include "ppokit_run_tools.hpp"
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/component/native_module.hpp"
@@ -71,6 +72,7 @@
 #include "ppokit/eval/evaluation.hpp"
 #include "ppokit/ipc/control.hpp"
 #include "ppokit/network/network_library.hpp"
+#include "ppokit/runtime/potential_shaping.hpp"
 #include "ppokit/runtime/observers.hpp"
 #include "ppokit/view/replay.hpp"
 #include "ppokit/runtime/curriculum.hpp"
@@ -223,7 +225,7 @@ Options ParseOptions(int argc, char** argv)
 {
     if (argc < 2)
     {
-        throw UsageError("give a command: train, eval, play or transfer");
+        throw UsageError("give a command: train, eval, play, transfer, rewards or sweep");
     }
     Options options;
     options.command = argv[1];
@@ -430,6 +432,7 @@ void PrintUsage(std::ostream& stream)
               "                 [--realtime [--step-seconds S]] [--curriculum-stage NAME]\n"
               "ppokit-run transfer --project DIR --from FILE\n"
               "train, eval, play: [--control PORT/SESSION] from the Studio\n";
+    tools::PrintToolUsage(stream);
 }
 
 /** @brief A project, its task and observers, and its two libraries, checked together. */
@@ -774,6 +777,36 @@ std::vector<double> WeightsInForce(fs::path const& journal, std::uint64_t update
     return weights;
 }
 
+/**
+ * @brief Where the wall time of one update went. A team learner optimizes inside the Record
+ *        of its last step: its record time then holds its update.
+ */
+struct CollectionTimes final
+{
+    std::chrono::steady_clock::duration decide{};
+    std::chrono::steady_clock::duration environment{};
+    std::chrono::steady_clock::duration record{};
+    std::chrono::steady_clock::duration collection{};
+    std::chrono::steady_clock::duration update{};
+    std::uint64_t environmentSteps = 0;
+};
+
+/** @brief The times of an update as journal metrics (seconds, environment steps per second). */
+void AppendTimes(runtime::NamedValues& metrics, CollectionTimes const& times)
+{
+    auto const seconds = [](std::chrono::steady_clock::duration duration) {
+        return std::chrono::duration<double>(duration).count();
+    };
+    double const total = seconds(times.collection) + seconds(times.update);
+    metrics.emplace_back("decide_seconds", seconds(times.decide));
+    metrics.emplace_back("environment_seconds", seconds(times.environment));
+    metrics.emplace_back("record_seconds", seconds(times.record));
+    metrics.emplace_back("collection_seconds", seconds(times.collection));
+    metrics.emplace_back("update_seconds", seconds(times.update));
+    metrics.emplace_back("environment_steps_per_second",
+        total > 0.0 ? static_cast<double>(times.environmentSteps) / total : 0.0);
+}
+
 /** @brief A single agent's update, in the journal's names. */
 runtime::NamedValues Metrics(PpokitUpdateStatistics const& statistics)
 {
@@ -786,6 +819,15 @@ runtime::NamedValues Metrics(PpokitUpdateStatistics const& statistics)
     converted.clipFraction = statistics.clipFraction;
     converted.explainedVariance = statistics.explainedVariance;
     converted.actorKlSkips = static_cast<std::size_t>(statistics.actorKlSkips);
+    converted.actorGradientNorm = statistics.actorGradientNorm;
+    converted.criticGradientNorm = statistics.criticGradientNorm;
+    converted.actorLearningRate = statistics.actorLearningRate;
+    converted.criticLearningRate = statistics.criticLearningRate;
+    converted.entropyCoefficient = statistics.entropyCoefficient;
+    converted.valueClipFraction = statistics.valueClipFraction;
+    converted.valueMean = statistics.valueMean;
+    converted.valueDeviation = statistics.valueDeviation;
+    converted.normalizationKl = statistics.normalizationKl;
     return runtime::PpoMetrics(converted);
 }
 
@@ -805,7 +847,16 @@ runtime::NamedValues TeamMetrics(PpokitUpdateStatistics const& statistics)
     converted.actionStdMean = static_cast<float>(statistics.actionStdMean);
     converted.learnableRows = static_cast<std::size_t>(statistics.learnableRows);
     converted.criticRows = static_cast<std::size_t>(statistics.criticRows);
-    return runtime::PpoMetrics(converted);
+    converted.entropyCoefficient = static_cast<float>(statistics.entropyCoefficient);
+    converted.valueClipFraction = static_cast<float>(statistics.valueClipFraction);
+    converted.valueMean = static_cast<float>(statistics.valueMean);
+    converted.valueDeviation = static_cast<float>(statistics.valueDeviation);
+    converted.normalizationKl = static_cast<float>(statistics.normalizationKl);
+    runtime::NamedValues metrics = runtime::PpoMetrics(converted);
+    runtime::NamedValues const optimizer = runtime::OptimizerMetrics(statistics.actorGradientNorm,
+        statistics.criticGradientNorm, statistics.actorLearningRate, statistics.criticLearningRate);
+    metrics.insert(metrics.end(), optimizer.begin(), optimizer.end());
+    return metrics;
 }
 
 /** @brief A team learner's settings, in the journal's names. */
@@ -818,7 +869,17 @@ runtime::NamedValues TeamSettingsValues(PpokitTeamSettings const& settings)
     converted.entropyCoefficient = static_cast<float>(settings.entropyCoefficient);
     converted.epochs = settings.epochs;
     converted.minibatch = settings.minibatch;
-    return runtime::PpoSettingsValues(converted);
+    converted.entropySchedule = static_cast<core::EntropySchedule>(settings.entropySchedule);
+    converted.valueNormalization = static_cast<core::ValueNormalization>(settings.valueNormalization);
+    converted.finalEntropyCoefficient = static_cast<float>(settings.finalEntropyCoefficient);
+    converted.entropyScheduleUpdates = static_cast<std::size_t>(settings.entropyScheduleUpdates);
+    converted.valueClip = static_cast<float>(settings.valueClip);
+    runtime::NamedValues values = runtime::PpoSettingsValues(converted);
+    // The actor rate schedule belongs to the team learner, not to the hosted trainer.
+    values.emplace_back("learning_rate_schedule", static_cast<double>(settings.learningRateSchedule));
+    values.emplace_back("minimum_actor_learning_rate", settings.minimumActorLearningRate);
+    values.emplace_back("maximum_actor_learning_rate", settings.maximumActorLearningRate);
+    return values;
 }
 
 /** @brief Probes of an update grouped by network, as `probes` events (actor first). */
@@ -1058,8 +1119,17 @@ struct TrainedEnvironment final
 {
     TrainedEnvironment(RunSetup const& setup, std::uint64_t seed)
         : environment(setup.environment, setup.project.root, seed), signals(setup.environment->Info()),
-          acted(setup.environment->Info().agentCapacity, 0)
+          acted(setup.environment->Info().agentCapacity, 0),
+          shaping(PotentialChannels(setup.task), setup.environment->Info().agentCapacity, setup.settings.gamma)
     {
+    }
+
+    /** @brief Per reward channel: whether task.json makes it a potential (runtime/potential_shaping.hpp). */
+    static std::vector<bool> PotentialChannels(schema::TaskSchema const& task)
+    {
+        std::vector<bool> potential;
+        for (schema::RewardChannel const& channel : task.rewards) potential.push_back(channel.potential);
+        return potential;
     }
 
     environment::Environment environment;
@@ -1074,6 +1144,8 @@ struct TrainedEnvironment final
     bool stagePending = false;
     /** @brief Number of the curriculum stage change the episode in progress began under. */
     std::uint64_t episodeStage = 0;
+    /** @brief Potential-based shaping of the channels task.json marks as potentials (none: nothing). */
+    runtime::PotentialShaping shaping;
 };
 
 /**
@@ -1192,6 +1264,12 @@ public:
                 }
                 throw;
             }
+        }
+        // The last potential was reported with the old weight: shaping starts again from the
+        // next state, as at the start of an episode (a term that depends on that state alone).
+        for (auto& entry : environments_)
+        {
+            entry->shaping.Reset();
         }
     }
 
@@ -1997,6 +2075,7 @@ void AbandonEpisodes(Trainee& trainee, runtime::RewardLedger& ledger, TrainingEn
             ledger.AbandonEpisode(index * entry.acted.size() + agent);
             entry.acted[agent] = 0;
         }
+        entry.shaping.Reset();
     }
     environments.RestartEpisodes();
 }
@@ -2442,6 +2521,22 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         header.settings.emplace_back("environments", static_cast<double>(environments.Count()));
     std::size_t const agents = setup.environment->Info().agentCapacity;
     runtime::RewardLedger ledger(weights, agents * environments.Count());
+    // The discount the learner trains with (a team library may own its settings): the ledger's
+    // discounted sums and the potential shaping must use it.
+    double trainedGamma = setup.settings.gamma;
+    for (auto const& [name, value] : header.settings)
+    {
+        if (name == "gamma") trainedGamma = value;
+    }
+    ledger.SetDiscount(trainedGamma);
+    bool const potentials = std::any_of(setup.task.rewards.begin(), setup.task.rewards.end(),
+        [](schema::RewardChannel const& channel) { return channel.potential; });
+    if (potentials && std::abs(trainedGamma - setup.settings.gamma) > 1e-6)
+    {
+        throw std::runtime_error("\"potential\" reward channels are shaped with training.json's gamma "
+            + std::to_string(setup.settings.gamma) + ", but the learner trains with " + std::to_string(trainedGamma)
+            + ": set the same discount");
+    }
     auto observers = std::make_unique<runtime::ObserverSet>(setup.task, setup.graphs.observers, agents,
         setup.settings.seed);
     // The environment the observers watch: the first, until the Studio chooses another.
@@ -2484,6 +2579,8 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             std::cout << "Stopped on request at update " << updates << "." << std::endl;
             return 0;
         }
+        CollectionTimes times;
+        auto const collectionStarted = std::chrono::steady_clock::now();
         while (!trainee->Ready())
         {
             // One step of every environment: the learner decides for all of them, they step
@@ -2491,10 +2588,29 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             if (control && environments.Count() > 1)
                 WatchRequestedEnvironment(*control, setup, environments.Count(), observed, observers);
             environments.ResetEnded();
+            auto const decideStarted = std::chrono::steady_clock::now();
             trainee->Decide(environments);
+            auto const stepStarted = std::chrono::steady_clock::now();
             // Without observers nobody watches: every environment then prepares its next step itself.
             environments.Step(*observers, observers->Size() != 0 ? observed : environments.Count());
+            for (std::size_t index = 0; index < environments.Count(); ++index)
+            {
+                // Potential channels become gamma Phi(s') - Phi(s) before the learner and the ledger read them.
+                TrainedEnvironment& entry = environments.At(index);
+                if (entry.shaping.Enabled())
+                {
+                    StepSignals& signals = entry.signals;
+                    entry.shaping.Apply(signals.rewards.data(), signals.channels.data(), signals.currentAvailable.data(),
+                        signals.available.data(), entry.end);
+                }
+            }
+            auto const recordStarted = std::chrono::steady_clock::now();
             trainee->Record(environments);
+            auto const recorded = std::chrono::steady_clock::now();
+            times.decide += stepStarted - decideStarted;
+            times.environment += recordStarted - stepStarted;
+            times.record += recorded - recordStarted;
+            times.environmentSteps += environments.Count();
             for (std::size_t index = 0; index < environments.Count(); ++index)
             {
                 TrainedEnvironment& entry = environments.At(index);
@@ -2520,10 +2636,15 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             // Stop is latched. Publish only after all collected transitions have been optimized.
             if (control) (void)control->Continue();
         }
+        auto const updateStarted = std::chrono::steady_clock::now();
         PpokitUpdateStatistics const statistics = trainee->Update();
+        times.update = std::chrono::steady_clock::now() - updateStarted;
+        times.collection = updateStarted - collectionStarted;
         updates = statistics.updates;
         // Before the save of this update: the common engine owns promotion and rehearsal.
         bool curriculumEnded = false;
+        // The stage this update trained in (and collected its rewards in), before any promotion.
+        std::string const trainedStage = curriculum ? curriculum->ActiveStageName() : std::string();
         if (curriculum)
         {
             std::size_t const active = curriculum->ActiveStage();
@@ -2540,7 +2661,10 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         }
         double const elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         runtime::RewardSummary const rewards = ledger.Summarize();
-        journal.WriteUpdate({updates, elapsed, trainee->UpdateMetrics(statistics), rewards});
+        runtime::UpdateRecord record{updates, elapsed, trainee->UpdateMetrics(statistics), rewards, {}, {}};
+        record.stage = trainedStage;
+        AppendTimes(record.timing, times);
+        journal.WriteUpdate(record);
         for (runtime::ProbeRecord const& probes : trainee->UpdateProbes(updates))
         {
             journal.WriteProbes(probes);
@@ -3041,6 +3165,10 @@ int main(int argc, char** argv)
     std::unique_ptr<ipc::Worker> control;
     try
     {
+        if (tools::IsTool(argc, argv))
+        {
+            return tools::RunTool(argc, argv);
+        }
         Options options = ParseOptions(argc, argv);
         if (!options.controlEndpoint.empty())
             control = std::make_unique<ipc::Worker>(options.controlEndpoint, options.command == "train");
@@ -3063,6 +3191,12 @@ int main(int argc, char** argv)
     catch (UsageError const& error)
     {
         if (control) control->Fail(error.what());
+        std::cerr << "ppokit-run: " << error.what() << "\n";
+        PrintUsage(std::cerr);
+        return 2;
+    }
+    catch (tools::ToolUsageError const& error)
+    {
         std::cerr << "ppokit-run: " << error.what() << "\n";
         PrintUsage(std::cerr);
         return 2;

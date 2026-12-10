@@ -8,20 +8,28 @@ FlightControl3D, Cloudbreak…) sont dans [PPOTrial](https://github.com/benoitfr
 
 ## Installer
 
-Télécharger le paquet de sa plateforme dans les
-[releases de PPOTrial](https://github.com/benoitfragit/PPOTrial/releases) (tags
-`ppostudio-v<version>`), vérifier son empreinte dans `SHA256SUMS`, puis le décompresser.
+PPOStudio se construit depuis ses sources, à un tag de version `v<version>` (chaque tag crée une
+release de ce dépôt, sans binaires) ou à `main`, puis s'installe dans un dossier :
+
+```sh
+cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
+cmake --build build/release --config Release
+cmake --install build/release --config Release --prefix <dossier>
+```
+
+Un client peut aussi le construire dans son propre build avec `FetchContent` (c'est ce que fait
+PPOTrial, `cmake/PPOStudio.cmake`). Le dossier installé contient :
 
 | Dossier | Contenu |
 | --- | --- |
 | `bin/` | les programmes et la bibliothèque `ppokit_graph_network` |
 | `include/` | les en-têtes du SDK (`ppokit/`), de rl_tools et de nlohmann/json |
-| `lib/` | les bibliothèques statiques du SDK (suffixe `d` : Debug, sous Windows) |
+| `lib/` | les bibliothèques statiques du SDK (suffixe `d` : Debug sous Windows, quand un build Debug est aussi installé) |
 | `lib/cmake/PPOStudio/` | le paquet CMake et `PPOKitTask.cmake` |
 | `share/PPOStudio/examples/pong/` | l'exemple Pong, prêt à entraîner : `ppokit-run train --project <copie> --until-passed pong_validation` |
-| `share/doc/PPOStudio/` | licences, avis des dépendances et cette documentation (`html/`) |
+| `share/doc/PPOStudio/` | licences, avis des dépendances et cette documentation (`html/`, avec `-DPPOSTUDIO_BUILD_DOCS=ON`) |
 
-Le paquet Windows est compilé avec MSVC (x64, `/MD` et `/MDd`), le paquet Linux avec GCC.
+Plateformes vérifiées par la CI : Windows x64 avec MSVC (`/MD` et `/MDd`) et Linux x64 avec GCC.
 
 ## Construire un projet contre PPOStudio
 
@@ -29,7 +37,7 @@ Le paquet Windows est compilé avec MSVC (x64, `/MD` et `/MDd`), le paquet Linux
 cmake_minimum_required(VERSION 3.21)
 project(MonJeu LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
-find_package(PPOStudio 0.2 CONFIG REQUIRED)
+find_package(PPOStudio 0.3 CONFIG REQUIRED)
 
 add_library(mon_jeu_environment SHARED environment.cpp)
 target_link_libraries(mon_jeu_environment PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)
@@ -60,6 +68,8 @@ Le paquet CMake fournit :
 - [Guide de PPOKit](../README.md) : projets, studio, runner, SDK, checkpoints, évaluation, curriculum.
 - [Projets, agents et modèles](models-and-projects.md) : LATEST et BEST, qui possède quoi.
 - [Graphes de blocs](graph-blocks.md) : encodeurs, attention, pooling du réseau.
+- [Stabilisation de l'apprentissage](stabilization.md) : normalisations, pas d'apprentissage, entropie,
+  initialisation, récompenses, balayage, profil recommandé.
 - **Files / Classes** : la référence des en-têtes installés.
 
 ## Licences

@@ -88,6 +88,14 @@ public:
         settings.minimumLogStd = (*this)[PpoParameter::MinimumLogStd];
         settings.maximumLogStd = (*this)[PpoParameter::MaximumLogStd];
         settings.seed = static_cast<std::uint32_t>((*this)[PpoParameter::Seed]);
+        settings.learningRateSchedule = static_cast<LearningRateSchedule>(Whole(PpoParameter::LearningRateSchedule));
+        settings.minimumActorLearningRate = (*this)[PpoParameter::MinimumActorLearningRate];
+        settings.maximumActorLearningRate = (*this)[PpoParameter::MaximumActorLearningRate];
+        settings.entropySchedule = static_cast<EntropySchedule>(Whole(PpoParameter::EntropySchedule));
+        settings.finalEntropyCoefficient = (*this)[PpoParameter::FinalEntropyCoefficient];
+        settings.entropyScheduleUpdates = Whole(PpoParameter::EntropyScheduleUpdates);
+        settings.valueNormalization = static_cast<ValueNormalization>(Whole(PpoParameter::ValueNormalization));
+        settings.valueClip = (*this)[PpoParameter::ValueClip];
         settings.adamArithmetic = adamArithmetic_;
         settings.adamEpsilon = adamEpsilon_;
         return settings;
