@@ -23,7 +23,8 @@
  *       (also "select" with "indices": [0, 3] to pick features, "concat_sets" to stack sets,
  *        "conv1d" with "filters", "kernel" and "padding" to convolve a vector laid out as a line,
  *        "conv2d" with "height" and "width" for a vector laid out as a grid, and "gru" with
- *        "width" for a memory of the earlier steps of the episode)
+ *        "width" for a memory of the earlier steps of the episode; "layer_norm" and "add" for
+ *        normalized and residual layers: docs/guides/blocks.md lists every block)
  *       "trunk":  { "type": "mlp", "layers": 2, "width": 128, "activation": "tanh" },
  *       "policy": { "type": "gaussian_head" }
  *     },
@@ -71,6 +72,7 @@
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/component/library.hpp"
 #include "ppokit/graph/graph.hpp"
+#include "ppokit/graph/nodes_extra.hpp"
 #include "ppokit/graph/policy_layout.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
@@ -105,6 +107,20 @@ enum class BlockType : std::uint8_t
     Value,
     /** @brief A black-box block of a component DLL ("component:<name>@<version>"). */
     Component,
+    // --- blocks of ppokit/graph/blocks_extra.hpp (appended: the values above are unchanged) ---
+    /** @brief "layer_norm": a vector normalized, with a learned gain and bias. */
+    LayerNorm,
+    /** @brief "add": the sum of vectors of the same width (ports in1, in2...). */
+    Add,
+    /** @brief "embedding": a learned vector for each category number of a vector. */
+    Embedding,
+    /** @brief "pool2d": maximum or mean over the windows of a grid, after a conv2d. */
+    Pool2d,
+    /** @brief "lstm": a recurrent memory whose state is its output and a cell (2 x width values). */
+    Lstm,
+    /** @brief "set_attention": each present entity of a set attends over the present entities. */
+    SetAttention,
+    // --- end of the blocks of blocks_extra.hpp ---
 };
 
 /** @brief Name of a block type in `graph.json`, e.g. "masked_attention". */
@@ -113,11 +129,12 @@ char const* BlockTypeName(BlockType type) noexcept;
 /** @brief Block type written `name` in `graph.json`, if there is one. */
 std::optional<BlockType> BlockTypeFromName(std::string_view name) noexcept;
 
-/** @brief True for blocks whose ports are numbered in1, in2... (concat, concat_sets). */
+/** @brief True for blocks whose ports are numbered in1, in2... (concat, concat_sets, add). */
 bool HasNumberedPorts(BlockType type) noexcept;
 
 /**
  * @brief Input ports of a block, in order.
+ * @param type The block type.
  * @param numberedPorts Number of ports of a concatenation (ignored for other blocks).
  */
 std::vector<std::string> BlockInputPorts(BlockType type, std::size_t numberedPorts);
@@ -163,7 +180,10 @@ struct BlockSpec final
     BlockType type = BlockType::Input;
     /** @brief Group read by an input block. */
     InputSource source;
-    /** @brief Output width of dense, mlp and entity_encoder blocks; size of the state of a gru block. */
+    /**
+     * @brief Output width of dense, mlp and entity_encoder blocks; size of the state of a gru
+     *        block; output of an lstm block (its state holds twice as many values).
+     */
     std::size_t width = 0;
     /** @brief Number of layers of an mlp block. */
     std::size_t layers = 0;
@@ -171,7 +191,10 @@ struct BlockSpec final
     std::vector<std::size_t> indices;
     graph::Activation activation = graph::Activation::Tanh;
     graph::PoolMode pool = graph::PoolMode::Mean;
-    /** @brief Sizes of a convolution block; its activation is `activation`. */
+    /**
+     * @brief Sizes of a convolution block; its activation is `activation`. Also the grid of a
+     *        pool2d block (channels, height, width, kernel, stride), whose mode is `pool`.
+     */
     ConvolutionSpec convolution;
     /** @brief Attention whose scores read a separate set of keys (port "keys"). */
     bool keys = false;
@@ -183,6 +206,12 @@ struct BlockSpec final
     bool encodeAbsent = false;
     /** @brief Gaussian head: learned log-std, or computed from the state within bounds. */
     graph::LogStdSettings logStd;
+    /** @brief embedding: categories of each feature of its input ("categories"); its vectors have `width` values. */
+    std::size_t categories = 0;
+    /** @brief set_attention: each entity is added to its output ("residual", false by default). */
+    bool residual = false;
+    /** @brief layer_norm: added to the variance before the square root ("epsilon", 1e-5 by default). */
+    float epsilon = graph::DefaultLayerNormEpsilon;
     /** @brief Critic block that uses the parameters of this actor block (empty: its own). */
     std::string share;
     /** @brief Source block of each input port, in port order (in1, in2... for concat). */
@@ -326,6 +355,8 @@ BlockGraphSchema LoadBlockGraph(std::filesystem::path const& path, TaskSchema co
  * @brief The identity checkpoints of these networks carry (ppokit/artifacts/artifact.hpp).
  * @details The graph hash covers every block's type, parameters, wiring and shape, and the
  * hash of every component: anything that changes what the saved numbers mean.
+ * @param task The validated task.
+ * @param graphs The validated networks.
  * @param backend Engine of the networks, e.g. "graph".
  */
 artifacts::ArtifactIdentity ArtifactIdentityOf(TaskSchema const& task, BlockGraphSchema const& graphs,
@@ -339,7 +370,9 @@ graph::Graph BuildGraph(BlockNetworkSpec const& network);
 
 /**
  * @brief Observation slices bound to the inputs of one network, in graph input order.
+ * @param network The actor or critic of the graph file.
  * @param networkName "actor" or "critic", for the error message.
+ * @param task The task whose observation groups the inputs read.
  * @throws SchemaError when the network reads a critic group (not part of the observation).
  */
 std::vector<graph::InputSlice> MakeInputSlices(BlockNetworkSpec const& network, std::string_view networkName,

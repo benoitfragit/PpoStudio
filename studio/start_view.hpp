@@ -5,6 +5,8 @@
  */
 #pragma once
 
+#include <imgui.h>
+
 #include <array>
 #include <filesystem>
 #include <optional>
@@ -28,6 +30,8 @@ struct StartChoice final
     std::string name;
     /** @brief Create: whether Train follows the generated curriculum (off: standard training). */
     bool enableCurriculum = false;
+    /** @brief Create: name of the template the project starts from (tools::ProjectTemplates). */
+    std::string projectTemplate = "reach";
 };
 
 class StartView final
@@ -49,6 +53,38 @@ public:
 
     std::vector<std::filesystem::path> const& Recent() const noexcept { return recent_; }
 
+    /** @brief Shows the "New project" form, as the "New project" tile does. */
+    void OpenCreateForm();
+    /** @brief Whether the "New project" form is shown. */
+    bool Creating() const noexcept { return creating_; }
+    /**
+     * @brief Selects the template of the project being created, as a click on its card does.
+     * @return False, and nothing changes, when no template has this name.
+     */
+    bool ChooseTemplate(std::string const& name);
+    /** @brief Name of the template selected in the form: the default one until a card is chosen. */
+    std::string const& ChosenTemplate() const;
+    /** @brief Fills the name and the parent folder of the form, as typing them does. */
+    void FillCreateForm(std::string const& name, std::filesystem::path const& parent);
+    /**
+     * @brief Asks for the project of the form, as the Create button does: the choice is ready
+     *        for TakeChoice and the form closes.
+     * @return False, and nothing is asked, while the name is not valid or the parent folder is empty.
+     */
+    bool RequestCreate();
+
+    /** @brief Where the last frame drew what a user clicks, in pixels; (-1, -1) for what it did not draw. */
+    struct Hotspots final
+    {
+        /** @brief Centre of the "New project" tile. */
+        ImVec2 newProject{-1.F, -1.F};
+        /** @brief Centre of each template card, in tools::ProjectTemplates() order; empty while the form is closed. */
+        std::vector<ImVec2> cards;
+        /** @brief Centre of the Create button of the form. */
+        ImVec2 create{-1.F, -1.F};
+    };
+    Hotspots const& LastHotspots() const noexcept { return hotspots_; }
+
 private:
     /** @brief Height of the content, to center it in the window. */
     float EstimatedHeight() const;
@@ -57,6 +93,8 @@ private:
     void OpenFolder();
     void DrawOpenByPath(float width);
     void DrawCreate(float width);
+    void DrawTemplateCards(float width);
+    bool DrawTemplateCard(std::size_t index, ImVec2 size);
     void DrawRecent(float width);
     bool DrawRecentRow(std::filesystem::path const& folder, float width);
 
@@ -67,8 +105,11 @@ private:
     bool creating_ = false;
     /** @brief "Use a curriculum" of the project being created; off by default. */
     bool enableCurriculum_ = false;
+    /** @brief Position in tools::ProjectTemplates() of the card selected in the form. */
+    std::size_t template_ = 0;
     /** @brief Without a native folder picker, "Open project" shows a path field. */
     bool typingPath_ = false;
+    Hotspots hotspots_;
     std::array<char, 512> pathBuffer_{};
     std::array<char, 64> nameBuffer_{};
     std::array<char, 512> locationBuffer_{};

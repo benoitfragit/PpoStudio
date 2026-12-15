@@ -185,6 +185,11 @@ Scalar CategoricalEntropy(float const* logits, float const* mask, std::size_t ca
 /**
  * @brief d log p(chosen | logits) / d l_i = [i == chosen] - p_i of a normalized decision,
  *        zero for a forbidden category.
+ * @param logits `categories` raw logits.
+ * @param mask Allowed-category flags (> 0.5: allowed), or null when every category is.
+ * @param categories Number of categories.
+ * @param chosen The category whose log-probability is differentiated.
+ * @param normalization NormalizeCategorical of the same logits and mask.
  * @param gradient Receives `categories` values; they sum to zero.
  */
 template<typename Scalar>
@@ -205,6 +210,10 @@ void CategoricalLogProbabilityGradient(float const* logits, float const* mask, s
 
 /**
  * @brief d log p(chosen | logits) / d l_i = [i == chosen] - p_i, zero for a forbidden category.
+ * @param logits `categories` raw logits.
+ * @param mask Allowed-category flags (> 0.5: allowed), or null when every category is.
+ * @param categories Number of categories.
+ * @param chosen The category whose log-probability is differentiated.
  * @param gradient Receives `categories` values.
  */
 template<typename Scalar>
@@ -218,6 +227,10 @@ void CategoricalLogProbabilityGradient(float const* logits, float const* mask, s
 /**
  * @brief d entropy / d l_i = -p_i (log p_i + entropy) of a normalized decision, zero for a
  *        forbidden category and for a category of probability zero.
+ * @param logits `categories` raw logits.
+ * @param mask Allowed-category flags (> 0.5: allowed), or null when every category is.
+ * @param categories Number of categories.
+ * @param normalization NormalizeCategorical of the same logits and mask.
  * @param entropy Entropy of the decision (CategoricalEntropy of the same normalization).
  * @param gradient Receives `categories` values; they sum to zero (the entropy does not
  *        change when every logit moves by the same amount).
@@ -243,6 +256,9 @@ void CategoricalEntropyGradient(float const* logits, float const* mask, std::siz
 
 /**
  * @brief d entropy / d l_i = -p_i (log p_i + entropy), zero for a forbidden category.
+ * @param logits `categories` raw logits.
+ * @param mask Allowed-category flags (> 0.5: allowed), or null when every category is.
+ * @param categories Number of categories.
  * @param gradient Receives `categories` values; they sum to zero.
  */
 template<typename Scalar>
@@ -256,6 +272,9 @@ void CategoricalEntropyGradient(float const* logits, float const* mask, std::siz
 
 /**
  * @brief Category drawn by inverting the cumulative distribution at `uniform`.
+ * @param logits `categories` raw logits.
+ * @param mask Allowed-category flags (> 0.5: allowed), or null when every category is.
+ * @param categories Number of categories.
  * @param uniform A draw in [0, 1).
  * @details Walks the allowed categories until their cumulated probability exceeds the
  * draw. Rounding may leave the total slightly below one: the last allowed category of

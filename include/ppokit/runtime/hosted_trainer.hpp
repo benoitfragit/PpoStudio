@@ -261,6 +261,7 @@ public:
      * @param random Generator for sampling and shuffling; must outlive the trainer.
      * @param agents Team size, fixed for the trainer's life.
      * @param teamSteps Team steps collected per update.
+     * @param settings PPO settings of the updates.
      * @throws std::invalid_argument for zero sizes or inconsistent settings.
      */
     HostedTrainer(Models& models, Random& random, std::size_t agents, std::size_t teamSteps,
@@ -270,6 +271,7 @@ public:
     }
 
     /**
+     * @param models, random, agents, teamSteps, settings As in the constructor above.
      * @param heads Component of each actor output, for actions that are not all Gaussian.
      * @throws std::invalid_argument also when the heads do not cover the models' actions, or
      *         need a `Uniform()` draw the generator does not provide.
@@ -306,6 +308,14 @@ public:
     bool HasPendingAction() const noexcept { return pending_; }
     /** @brief True between updates: no team step collected, none pending (safe to save or evaluate). */
     bool AtUpdateBoundary() const noexcept { return !pending_ && rollout_.Collected() == 0; }
+    /**
+     * @brief True from an update that failed until the next one that succeeds.
+     * @details With models that can undo an update (HasUpdateRollback) the weights, optimizers
+     * and value statistics are then those of the last completed update, and the rollout the
+     * update could not learn from is still held: it is not part of that state, which a client
+     * may save before it gives up (it restores its own generator, see Observe).
+     */
+    bool UpdateFailed() const noexcept { return updateFailed_; }
     std::uint64_t CompletedUpdates() const noexcept { return updates_; }
     /**
      * @brief Continues the schedules (entropy) of a run resumed at `completed` updates: the
@@ -331,6 +341,7 @@ public:
      * @param states The actor state each row of the rollout started from, `stateSize` values
      *        per row in rollout order (team step x Agents() + agent); the client fills the rows
      *        of a step before its ChooseActions and keeps the storage alive.
+     * @param stateSize Values of the actor state of one row.
      * @throws std::logic_error when the models have no ActorForwardSequences.
      * @throws std::invalid_argument for a length of zero or above the minibatch, or no states.
      */
@@ -459,12 +470,14 @@ public:
      * @throws std::logic_error without a pending ChooseActions.
      * @throws std::runtime_error when the update meets a non-finite objective, actor gradient
      *         or value error; the minibatch that met it sends nothing to the models.
-     * @details An update that throws (a non-finite value, a hook) is not counted and its
-     * statistics are cleared. With models that can undo an update (HasUpdateRollback), the
+     * @details An update that throws (a non-finite value, a hook, memory), wherever it fails,
+     * is not counted, its statistics are cleared and the value statistics and schedules are
+     * those of before it. With models that can undo an update (HasUpdateRollback), the
      * minibatches already applied are undone too: weights and optimizers are those of before
      * the update, so the host may still save or serve the last good policy. Other models keep
-     * the steps already applied. Either way the rollout stays full and the client's random
-     * generator has advanced: the trainer is not meant to resume after such a failure.
+     * the steps already applied. Either way the rollout stays full, UpdateFailed() tells so,
+     * and the client's random generator has advanced (the client may put it back): the trainer
+     * is not meant to collect again after such a failure.
      */
     bool Observe(float const* const* nextCritics, float const* rewards, StepEnd const* ends)
     {
@@ -502,6 +515,9 @@ public:
     Rollout const& RolloutRows() const noexcept { return rollout_; }
 
 private:
+    /** @brief The snapshot of UpdatedValues an update is undone with (shared with the PPO learner). */
+    using UpdatedState = UpdateSnapshot<core::ValueNormalizer, float, std::uint64_t>;
+
     static TeamPpoSettings Checked(TeamPpoSettings const& settings)
     {
         // Comparisons are written so that a NaN fails them.
@@ -521,27 +537,62 @@ private:
         return settings;
     }
 
-    /** @brief Runs one update; a failure leaves no counted update, no statistics and, when the models allow it, no weight change. */
+    /**
+     * @brief Runs one update as a transaction: a failure, wherever it happens (the models'
+     *        BeginUpdate, a phase, a hook, the publication of the observation statistics),
+     *        leaves no counted update, no statistics, the value statistics and the entropy
+     *        coefficient of before and, when the models allow it, no weight change.
+     */
     void Update()
+    {
+        try
+        {
+            BeginUpdate();
+            RunUpdate();
+        }
+        catch (...)
+        {
+            RollbackUpdate();
+            throw;
+        }
+        beforeUpdate_.Release();
+        updateFailed_ = false;
+    }
+
+    /** @brief The trainer's own values an update changes, in the order of UpdatedState. */
+    UpdatedState::References UpdatedValues() noexcept
+    {
+        return {valueNormalizer_, entropyCoefficient_, updates_};
+    }
+
+    /**
+     * @brief Takes what an update may change, before its first change: the models' weights
+     *        and optimizers (HasUpdateRollback), then UpdatedValues.
+     * @throws std::bad_alloc at the first update (the copies take their size): nothing has
+     *         changed, and RollbackUpdate puts nothing back.
+     */
+    void BeginUpdate()
     {
         if constexpr (HasUpdateRollback<Models>::value)
         {
             models_.BeginUpdate();
         }
-        core::RunningMoments const valueStatisticsBefore = valueNormalizer_.Moments();
-        try
+        // Last: a snapshot that is restorable is complete, the models' included.
+        beforeUpdate_.Capture(UpdatedValues());
+    }
+
+    /** @brief Undoes the update in progress: what BeginUpdate took is put back, the failure remembered. */
+    void RollbackUpdate() noexcept
+    {
+        statistics_ = {};
+        updateFailed_ = true;
+        if (!beforeUpdate_.Restore(UpdatedValues()))
         {
-            RunUpdate();
+            return;
         }
-        catch (...)
+        if constexpr (HasUpdateRollback<Models>::value)
         {
-            if constexpr (HasUpdateRollback<Models>::value)
-            {
-                models_.RollbackUpdate();
-            }
-            valueNormalizer_.Restore(valueStatisticsBefore);
-            statistics_ = {};
-            throw;
+            models_.RollbackUpdate();
         }
     }
 
@@ -1122,6 +1173,10 @@ private:
     /** @brief Run update count minus this trainer's (ResumeSchedules): the schedules follow the run. */
     std::int64_t scheduleOffset_ = 0;
     bool pending_ = false;
+    /** @brief The last update threw and was undone; its rollout is still held (UpdateFailed). */
+    bool updateFailed_ = false;
+    /** @brief UpdatedValues before the update in progress (BeginUpdate), restorable until it completes. */
+    UpdatedState beforeUpdate_;
     /** @brief Steps of a sequence of an actor with memory; 0: rows are shuffled one by one. */
     std::size_t sequenceLength_ = 0;
     /** @brief The client's recorded actor states, `actorStateSize_` values per row of the rollout. */

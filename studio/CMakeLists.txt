@@ -3,7 +3,7 @@
 
 add_library(ppokit_studio_view STATIC file_dialogs.cpp graph_editor_view.cpp help_tooltip.cpp
     evaluation_view.cpp scenario_view.cpp settings_form.cpp launch_settings.cpp overview_view.cpp project_window.cpp start_view.cpp studio_app.cpp studio_icons.cpp studio_theme.cpp
-    training_dashboard_view.cpp train_settings_view.cpp view_layout.cpp)
+    time_machine_view.cpp training_dashboard_view.cpp train_settings_view.cpp tune_panel.cpp view_layout.cpp)
 target_include_directories(ppokit_studio_view PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ppokit_studio_view PUBLIC PPOKit::Editor PPOKit::Live PPOKit::Artifacts PPOKit::Scaffold PPOKit::Network imgui imnodes implot)
 if (WIN32)
@@ -19,7 +19,7 @@ target_compile_definitions(ppokit-studio PRIVATE
     PPOKIT_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
 
 if (PPOSTUDIO_BUILD_TESTS)
-    # A copy of the BluePatrol task and graph of PPOTrial: a real team graph to edit.
+    # A copy of the BluePatrol task and graph (tests/fixtures, taken from PPOTrial): a real team graph to edit.
     set(_ppokit_blue "${PROJECT_SOURCE_DIR}/tests/fixtures/blue_patrol")
     set(_ppokit_blue_task "${_ppokit_blue}/task.json")
     # The view runs headless: ImGui and imnodes frames without a renderer.
@@ -40,6 +40,10 @@ if (PPOSTUDIO_BUILD_TESTS)
     add_executable(PPOKitStudioSettingsTests tests/train_settings_view_tests.cpp)
     target_link_libraries(PPOKitStudioSettingsTests PRIVATE ppokit_studio_view)
     add_test(NAME PPOKitStudioSettingsTests COMMAND PPOKitStudioSettingsTests)
+    # "Find good settings", the section of the Training page, headless on a scratch summary.
+    add_executable(PPOKitStudioTuneTests tests/tune_panel_tests.cpp)
+    target_link_libraries(PPOKitStudioTuneTests PRIVATE ppokit_studio_view)
+    add_test(NAME PPOKitStudioTuneTests COMMAND PPOKitStudioTuneTests)
     # The project window and its overview run headless on a copy of the reach project.
     add_executable(PPOKitStudioProjectTests tests/project_window_tests.cpp)
     target_link_libraries(PPOKitStudioProjectTests PRIVATE ppokit_studio_view nlohmann_json::nlohmann_json)
@@ -52,10 +56,12 @@ if (PPOSTUDIO_BUILD_TESTS)
         PPOKIT_REACH_ENVIRONMENT="$<TARGET_FILE:reach_environment>"
         PPOKIT_REACH_NETWORK="$<TARGET_FILE:reach_network>"
         PPOKIT_RUN_PROGRAM="$<TARGET_FILE:ppokit-run>"
-        PPOKIT_TEST_COMPONENTS="$<TARGET_FILE:ppokit_test_components>")
-    add_dependencies(PPOKitStudioProjectTests ppokit-run reach_environment reach_network ppokit_test_components)
+        PPOKIT_TEST_COMPONENTS="$<TARGET_FILE:ppokit_test_components>"
+        PPOKIT_TEST_VIEW="$<TARGET_FILE:ppokit_test_view>")
+    add_dependencies(PPOKitStudioProjectTests ppokit-run reach_environment reach_network ppokit_test_components
+        ppokit_test_view)
     if (PPOSTUDIO_PPOTRIAL_DIR)
-        # The projects PPOTrial ships, opened read-only by the navigation tests.
+        # With a PPOTrial checkout (optional), its projects are also opened read-only by the navigation tests.
         target_compile_definitions(PPOKitStudioProjectTests PRIVATE PPOKIT_REPOSITORY_ROOT="${PPOSTUDIO_PPOTRIAL_DIR}")
     endif()
     if (TARGET flight_environment)
@@ -70,10 +76,20 @@ if (PPOSTUDIO_BUILD_TESTS)
     endif()
     add_test(NAME PPOKitStudioProjectTests COMMAND PPOKitStudioProjectTests)
 
+    # The start screen's "New project" form, headless: the template cards and what Create writes.
+    add_executable(PPOKitStudioStartTests tests/start_view_tests.cpp)
+    target_link_libraries(PPOKitStudioStartTests PRIVATE ppokit_studio_view)
+    add_test(NAME PPOKitStudioStartTests COMMAND PPOKitStudioStartTests)
+
     # The evaluation suites editor, headless, on a scratch eval/ folder.
     add_executable(PPOKitStudioEvaluationTests tests/evaluation_view_tests.cpp)
     target_link_libraries(PPOKitStudioEvaluationTests PRIVATE ppokit_studio_view)
     add_test(NAME PPOKitStudioEvaluationTests COMMAND PPOKitStudioEvaluationTests)
+
+    # The Time machine page, headless, on a scratch checkpoints folder.
+    add_executable(PPOKitStudioTimeMachineTests tests/time_machine_view_tests.cpp)
+    target_link_libraries(PPOKitStudioTimeMachineTests PRIVATE ppokit_studio_view)
+    add_test(NAME PPOKitStudioTimeMachineTests COMMAND PPOKitStudioTimeMachineTests)
 
     # The settings form (scenario, curriculum file), headless, on a sample file.
     add_executable(PPOKitStudioFormTests tests/settings_form_tests.cpp)

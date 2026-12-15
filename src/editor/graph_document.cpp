@@ -65,9 +65,31 @@ std::vector<BlockInfo> MakeCatalog()
             Json{{"width", 64}, {"activation", "tanh"}}},
         {BlockType::Mlp, "Dense", "MLP", "Stack of dense layers of the same width and activation.",
             Json{{"layers", 2}, {"width", 64}, {"activation", "tanh"}}},
+        {BlockType::LayerNorm, "Dense", "Layer norm",
+            "Normalizes a vector: subtracts its mean, divides by its standard deviation, then applies a learned "
+            "gain and bias per value. Use it between the layers of a deep network (three layers or more), or "
+            "after an Add, when training is unstable or sensitive to the scale of the inputs. Each row is "
+            "normalized alone, so the block behaves the same in training and when the policy plays. A shallow "
+            "network (one or two layers) rarely needs it.",
+            Json::object()},
+        {BlockType::Embedding, "Dense", "Embedding",
+            "Learned vector for each category number of its input. Use it when features of the observation are "
+            "the number of a kind, a mode or a phase (0, 1, 2...) and not a quantity: a dense layer would read 2 "
+            "as twice 1, the embedding learns what each category means. Categories is how many values a feature "
+            "can take (numbered from 0); Width is the size of the vector of a category. The output holds one "
+            "vector per feature, one after the other. Wire it to an input of task.json (through Select to keep "
+            "the category features only) that is not normalized; a value that is not a category number stops "
+            "the run with a message.",
+            Json{{"categories", 4}, {"width", 8}}},
         {BlockType::Concat, "Combine", "Concat", "Joins vectors end to end, in port order in1, in2...", Json::object()},
         {BlockType::Select, "Combine", "Select", "Keeps some features of a vector, by index (e.g. one scalar of a group).",
             Json{{"indices", Json::array({0})}}},
+        {BlockType::Add, "Combine", "Add",
+            "Sums vectors of the same width, value by value (ports in1, in2...). Use it for a residual "
+            "connection: wire a signal to in1 and, to in2, the output of one or two layers that read the same "
+            "signal and end with the same width. The layers then learn a correction to the signal, which makes "
+            "deep networks easier to train. To join vectors of different widths, use Concat.",
+            Json::object()},
         {BlockType::ConcatSets, "Sets", "Concat sets",
             "Stacks sets of the same width into one set (e.g. friendly tracks then the objective). Masks follow.",
             Json::object()},
@@ -78,6 +100,15 @@ std::vector<BlockInfo> MakeCatalog()
             "One query attends over the present entities (score q.e/sqrt(d), softmax). Zero for an empty set. "
             "With keys, the scores use a separate keys set and the output averages the set.",
             Json::object()},
+        {BlockType::SetAttention, "Sets", "Set attention",
+            "Self-attention: every present entity of a set looks at all the present entities and takes from them "
+            "what matters to it; the output is a set of the same shape, with the same mask. Use it after an "
+            "Entity encoder when what an entity means depends on the others (which threat is the closest, who "
+            "already covers a target), before a Masked attention or a Masked pool that summarizes the set. "
+            "Residual adds each entity to its output, so the block starts close to doing nothing and learns a "
+            "correction: keep it on unless you have a reason. If each entity can be judged alone, an Entity "
+            "encoder is enough and cheaper: the cost grows with the square of the number of entities.",
+            Json{{"residual", true}}},
         {BlockType::MaskedPool, "Sets", "Masked pool",
             "Mean or maximum over the present entities, so the output ignores their order and number.",
             Json{{"mode", "mean"}}},
@@ -98,12 +129,29 @@ std::vector<BlockInfo> MakeCatalog()
             "in azimuth).",
             Json{{"channels", 1}, {"height", 3}, {"width", 3}, {"filters", 8}, {"kernel", 3}, {"stride", 1},
                 {"padding", "zero"}, {"activation", "tanh"}}},
+        {BlockType::Pool2d, "Convolution", "Pool 2D",
+            "Shrinks the grids a Conv 2D gives: each output is the maximum (or the mean) of a small square of "
+            "values, channel by channel. Use it after a Conv 2D to keep whether a pattern is there while "
+            "forgetting exactly where, and to divide the number of values the next layers read (a kernel and a "
+            "stride of 2 keep one value out of four). Set Channels to the Filters of the Conv 2D before it, and "
+            "Height and Width to the rows and columns of its output. max keeps the strongest detection; mean "
+            "smooths. On a small grid (a few rows), a Conv 2D with a stride does the same with fewer blocks.",
+            Json{{"mode", "max"}, {"channels", 1}, {"height", 3}, {"width", 3}, {"kernel", 2}, {"stride", 2}}},
         {BlockType::Gru, "Memory", "GRU (memory)",
             "Recurrent memory: its output depends on the earlier steps of the episode, not only on the current "
             "input. Use it when one observation does not tell the whole state (a target that leaves the sensors, "
             "a speed to infer from positions); with complete observations a Dense is cheaper and learns faster. "
             "Width is the size of the memory. The memory is cleared at the start of every episode; the training "
             "setting sequence_length is how many consecutive steps it learns through.",
+            Json{{"width", 32}}},
+        {BlockType::Lstm, "Memory", "LSTM (memory)",
+            "Recurrent memory with a cell: besides its output, it carries from step to step a cell that it "
+            "writes, keeps or forgets through three gates. Use it instead of a GRU when the policy must remember "
+            "something for many steps (an event seen long ago, a count), or when a GRU of the same width does "
+            "not learn the task; a GRU has fewer weights and is the one to try first. With complete "
+            "observations, neither is needed. Width is the size of the output and of the cell. The memory is "
+            "cleared at the start of every episode; the training setting sequence_length is how many "
+            "consecutive steps it learns through.",
             Json{{"width", 32}}},
         {BlockType::GaussianHead, "Outputs", "Gaussian head",
             "Means of the Gaussian actions of task.json; the log-std is a learned parameter, or a clamped "
@@ -269,6 +317,18 @@ std::map<std::string, std::string> Layouts(schema::BlockNetworkSpec const& netwo
                 convolution.stride, graph::VerticalPadding(convolution.gridPadding));
             layouts[block.name] = std::to_string(convolution.filters) + " filters x " + std::to_string(rows)
                 + " rows x " + std::to_string(block.output.width / convolution.filters / rows) + " columns";
+        }
+        if (block.type == schema::BlockType::Pool2d) // block of blocks_extra.hpp
+        {
+            std::size_t const rows =
+                graph::ConvOutputLength(convolution.height, convolution.kernel, convolution.stride, graph::ConvPadding::None);
+            layouts[block.name] = std::to_string(convolution.channels) + " channels x " + std::to_string(rows)
+                + " rows x " + std::to_string(block.output.width / convolution.channels / rows) + " columns";
+        }
+        if (block.type == schema::BlockType::Lstm) // block of blocks_extra.hpp
+        {
+            layouts[block.name] = "memory of " + std::to_string(2 * block.width) + " values (output and cell of "
+                + std::to_string(block.width) + "), cleared at each episode";
         }
         if (block.type == schema::BlockType::Gru)
         {

@@ -36,6 +36,8 @@ class ComponentNode final : public graph::Node
 {
 public:
     /**
+     * @param component The component the node runs, from a loaded Library.
+     * @param configJson Its complete configuration as JSON text, as ValidateConfig returns it.
      * @param inputs Shapes wired to the float input ports, in manifest order.
      * @param seed Seed of the instance (its initial parameters).
      * @throws std::invalid_argument naming the port when the wiring does not fit the manifest.

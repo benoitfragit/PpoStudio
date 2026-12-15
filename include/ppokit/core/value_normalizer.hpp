@@ -22,7 +22,7 @@
  * The weights of the critic are not rescaled when the statistics move (PopArt, van Hasselt
  * et al., 2016): with Adam its exact form would also have to transform the optimizer's
  * moments, which PPOKit does not do; the move is small once many targets have been seen.
- * See docs/stabilization.md.
+ * See docs/guides/training-stability.md.
  */
 #pragma once
 

@@ -9,12 +9,19 @@
  * @verbatim
  * ppokit-viewer --view LIBRARY [--view-name NAME] [--port 47000] [--config JSON]
  * ppokit-viewer --view LIBRARY --replay FILE [--replay-rate FRAMES_PER_SECOND]
+ * ppokit-viewer --view LIBRARY --replay FILE --replay-label TEXT --replay FILE ... [--replay-start INDEX]
  * @endverbatim
  * With --replay it plays back a file recorded by ppokit-run eval --replay instead of
  * listening: Space pauses and resumes, Right and Left step one frame, Up and Down double and
- * halve the speed, Home starts again.
+ * halve the speed, Home starts again. With several --replay (the snapshots of a training
+ * timeline, `ppokit-run timeline`), PageDown and PageUp go to the next and the previous one
+ * at the same episode and step, and the status line names the one shown (its --replay-label).
+ * The command line is read by viewer_options.hpp.
  */
 #include "raylib_draw.hpp"
+#include "replay_switch.hpp"
+#include "viewer_options.hpp"
+#include "xray_panel.hpp"
 
 #include "ppokit/view/replay.hpp"
 #include "ppokit/view/view_library.hpp"
@@ -22,70 +29,74 @@
 #include <raylib.h>
 
 #include "ppokit/ipc/control.hpp"
-#include <memory>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <exception>
 #include <iostream>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace {
 
-struct Options final
+using ppokit::viewer::ViewerOptions;
+
+/** @brief The command line as the options reader takes it: without the program name. */
+std::vector<std::string> ArgumentsOf(int argc, char** argv)
 {
-    std::string library;
-    std::string controlEndpoint;
-    std::string viewName;
-    std::uint16_t port = 47000;
-    std::string config = "{}";
-    /** @brief Replay file to play back; empty to listen to a run. */
-    std::string replay;
-    /** @brief Recorded steps shown per second at speed 1. */
-    double replayRate = 10.0;
+    return std::vector<std::string>(argv + std::min(argc, 1), argv + argc);
+}
+
+/** @brief The replays of a playback, the one shown and its player. */
+struct Playback final
+{
+    /** @brief The frames of each replay of the command line, all read before the window opens. */
+    std::vector<std::vector<ppokit::view::ReplayFrame>> replays;
+    /** @brief Position of the replay shown. */
+    std::size_t current = 0;
+    std::unique_ptr<ppokit::view::ReplayPlayer> player;
+
+    std::vector<ppokit::view::ReplayFrame> const& Frames() const noexcept { return replays[current]; }
 };
 
-Options ParseOptions(int argc, char** argv)
+/** @brief Reads every replay of the command line; no player when it names none. */
+Playback OpenPlayback(ViewerOptions const& options)
 {
-    Options options;
-    for (int index = 1; index + 1 < argc; index += 2)
+    Playback playback;
+    for (ppokit::viewer::ReplaySource const& source : options.replays)
     {
-        std::string const option = argv[index];
-        std::string const value = argv[index + 1];
-        if (option == "--view")
-        {
-            options.library = value;
-        }
-        else if (option == "--control") options.controlEndpoint = value;
-        else if (option == "--view-name")
-        {
-            options.viewName = value;
-        }
-        else if (option == "--port")
-        {
-            options.port = static_cast<std::uint16_t>(std::stoul(value));
-        }
-        else if (option == "--config")
-        {
-            options.config = value;
-        }
-        else if (option == "--replay")
-        {
-            options.replay = value;
-        }
-        else if (option == "--replay-rate")
-        {
-            options.replayRate = std::stod(value);
-        }
-        else
-        {
-            throw std::invalid_argument("unknown option '" + option + "'");
-        }
+        playback.replays.push_back(ppokit::view::ReadReplay(source.file));
     }
-    if (options.library.empty())
+    if (!playback.replays.empty())
     {
-        throw std::invalid_argument("--view LIBRARY is required (the example's Visualiseur DLL)");
+        playback.current = options.replayStart;
+        playback.player = std::make_unique<ppokit::view::ReplayPlayer>(playback.Frames().size(), options.replayRate);
     }
-    return options;
+    return playback;
+}
+
+/**
+ * @brief PageDown and PageUp: goes to the next or the previous replay, at the episode and
+ *        step shown.
+ * @return True when the replay shown changed.
+ */
+bool ReadSwitchKeys(Playback& playback, double replayRate)
+{
+    int const direction = (IsKeyPressed(KEY_PAGE_DOWN) ? 1 : 0) - (IsKeyPressed(KEY_PAGE_UP) ? 1 : 0);
+    if (direction == 0 || playback.replays.size() < 2)
+    {
+        return false;
+    }
+    ppokit::view::ReplayFrame const& shown = playback.Frames()[playback.player->Index()];
+    std::uint32_t const episode = shown.episode;
+    std::uint32_t const step = shown.step;
+    playback.current = ppokit::viewer::NeighbourReplay(playback.current, playback.replays.size(), direction);
+    std::size_t const frame = ppokit::viewer::FrameFor(playback.Frames(), episode, step);
+    *playback.player = ppokit::viewer::ContinuePlayer(*playback.player, playback.Frames().size(), replayRate, frame);
+    return true;
 }
 
 /** @brief The mouse since the previous frame, for the view's camera. */
@@ -162,14 +173,33 @@ void ReadReplayKeys(ppokit::view::ReplayPlayer& player) noexcept
     }
 }
 
-/** @brief One line at the bottom: where the playback is, and its keys. */
-void DrawReplayStatus(ppokit::view::ReplayPlayer const& player, ppokit::view::ReplayFrame const& frame)
+/**
+ * @brief One line at the bottom: where the playback is, and its keys.
+ * @param name Start of the line: "replay", or the replay shown among several (ReplayStatusName).
+ * @param several True with more than one replay: PageUp and PageDown are then among the keys.
+ */
+void DrawReplayStatus(ppokit::view::ReplayPlayer const& player, ppokit::view::ReplayFrame const& frame,
+    std::string const& name, std::string const& keys)
 {
-    char text[200];
-    std::snprintf(text, sizeof(text), "replay  |  episode %u step %u  |  frame %zu/%zu  |  %s x%.3g  |  Space, arrows, Home",
-        static_cast<unsigned>(frame.episode + 1), static_cast<unsigned>(frame.step), player.Index() + 1, player.Count(),
-        player.Paused() ? "paused" : (player.AtEnd() ? "ended" : "playing"), player.Speed());
+    char text[400];
+    std::snprintf(text, sizeof(text), "%s  |  episode %u step %u  |  frame %zu/%zu  |  %s x%.3g  |  %s",
+        name.c_str(), static_cast<unsigned>(frame.episode + 1), static_cast<unsigned>(frame.step), player.Index() + 1,
+        player.Count(), player.Paused() ? "paused" : (player.AtEnd() ? "ended" : "playing"), player.Speed(),
+        keys.c_str());
     DrawText(text, 10, GetScreenHeight() - 24, 16, Color{200, 200, 200, 255});
+}
+
+/** @brief Shows the X-ray beside the replay switched to, when it has one; says why on the console otherwise. */
+void SwitchXray(ppokit::viewer::XrayOverlay& xray, std::string const& replay)
+{
+    try
+    {
+        xray.Switch(replay);
+    }
+    catch (std::exception const& error)
+    {
+        std::cerr << "ppokit-viewer: no X-ray for " << replay << ": " << error.what() << '\n';
+    }
 }
 
 } // namespace
@@ -178,7 +208,12 @@ int main(int argc, char** argv)
 {
     try
     {
-        Options const options = ParseOptions(argc, argv);
+        ViewerOptions const options = ppokit::viewer::ParseViewerOptions(ArgumentsOf(argc, argv));
+        if (options.help)
+        {
+            std::cout << ppokit::viewer::ViewerUsage();
+            return 0;
+        }
         std::unique_ptr<ppokit::ipc::Worker> control;
         if (!options.controlEndpoint.empty()) control = std::make_unique<ppokit::ipc::Worker>(options.controlEndpoint, false);
         auto const library = ppokit::view::ViewLibrary::Open(options.library);
@@ -186,30 +221,35 @@ int main(int argc, char** argv)
         InitWindow(1280, 720, "PPOKit viewer");
         SetTargetFPS(60);
         {
-            // A replay is read before the window opens; it listens on no fixed port.
-            std::vector<ppokit::view::ReplayFrame> replay;
+            // The replays are read before the window opens; a playback listens on no fixed port.
+            Playback playback = OpenPlayback(options);
             std::vector<unsigned char> replayBytes;
-            std::unique_ptr<ppokit::view::ReplayPlayer> player;
-            if (!options.replay.empty())
-            {
-                replay = ppokit::view::ReadReplay(options.replay);
-                player = std::make_unique<ppokit::view::ReplayPlayer>(replay.size(), options.replayRate);
-            }
-            std::uint16_t const port = player ? std::uint16_t{0} : options.port;
+            bool const replaying = playback.player != nullptr;
+            std::string const firstReplay = replaying ? options.replays[playback.current].file : std::string();
+            // X shows the panel, Tab changes the agent; nothing without a file beside the replay.
+            ppokit::viewer::XrayOverlay xray(options.xray, firstReplay);
+            std::uint16_t const port = replaying ? std::uint16_t{0} : options.port;
             ppokit::view::ViewerSession session(library, options.viewName, port, options.config);
             SetWindowTitle((std::string("PPOKit viewer - ") + session.ViewName()).c_str());
             ppokit::viewer::RaylibDrawing drawing;
-            std::size_t shown = replay.size();
+            // The frame the view was given last; none yet.
+            std::optional<std::size_t> shown;
             while (!WindowShouldClose() && (!control || control->Continue()))
             {
-                if (player)
+                if (replaying)
                 {
-                    ReadReplayKeys(*player);
-                    player->Advance(GetFrameTime());
-                    if (player->Index() != shown)
+                    ReadReplayKeys(*playback.player);
+                    if (ReadSwitchKeys(playback, options.replayRate))
                     {
-                        shown = player->Index();
-                        replay[shown].Unpack(replayBytes);
+                        shown.reset();
+                        SwitchXray(xray, options.replays[playback.current].file);
+                    }
+                    xray.ReadKeys();
+                    playback.player->Advance(GetFrameTime());
+                    if (shown != playback.player->Index())
+                    {
+                        shown = playback.player->Index();
+                        playback.Frames()[*shown].Unpack(replayBytes);
                         session.Show(replayBytes.data(), replayBytes.size());
                     }
                 }
@@ -222,9 +262,12 @@ int main(int argc, char** argv)
                 PpokitDraw const draw =
                     drawing.Table(static_cast<float>(GetScreenWidth()), static_cast<float>(GetScreenHeight()));
                 session.Render(draw);
-                if (player)
+                if (replaying)
                 {
-                    DrawReplayStatus(*player, replay[shown]);
+                    ppokit::view::ReplayFrame const& frame = playback.Frames()[*shown];
+                    DrawReplayStatus(*playback.player, frame, ppokit::viewer::ReplayStatusName(options, playback.current),
+                        ppokit::viewer::ReplayKeysHint(playback.replays.size() > 1, xray.Loaded(), xray.Agents()));
+                    xray.Draw(frame.episode, frame.step);
                 }
                 else
                 {

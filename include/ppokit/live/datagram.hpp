@@ -22,6 +22,7 @@ class DatagramSender final
 public:
     /**
      * @param host IPv4 address, e.g. "127.0.0.1".
+     * @param port UDP port of the receiver.
      * @throws std::runtime_error when the address or the socket is not valid.
      */
     DatagramSender(std::string const& host, std::uint16_t port);

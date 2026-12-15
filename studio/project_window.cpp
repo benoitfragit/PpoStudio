@@ -10,9 +10,12 @@
 
 #include "ppokit/editor/console_lines.hpp"
 #include "ppokit/editor/graph_document.hpp"
+#include "ppokit/editor/learning_guide.hpp"
 #include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/task_actions.hpp"
+#include "ppokit/editor/tune_document.hpp"
 #include "ppokit/artifacts/artifact.hpp"
+#include "ppokit/component/native_module.hpp"
 #include "ppokit/eval/best_store.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/task_schema.hpp"
@@ -29,6 +32,7 @@
 #include <fstream>
 #include <random>
 #include <optional>
+#include <thread>
 #include <utility>
 
 namespace ppokit::studio {
@@ -46,8 +50,32 @@ constexpr float ConsoleSearchWidthInEms = 16.F;
 constexpr auto InteractiveStopTimeout = std::chrono::seconds(2);
 /** @brief How often the "where Train starts from" line is read again from the disk. */
 constexpr auto TrainStartPeriod = std::chrono::seconds(1);
+/** @brief How often the Time machine checks again that the project has a viewer and a Visualiseur. */
+constexpr auto ReplayViewerPeriod = std::chrono::seconds(2);
+/** @brief Folder of an installed PPOStudio, under its prefix, that find_package(PPOStudio) reads. */
+constexpr char InstalledConfigFolder[] = "lib/cmake/PPOStudio";
 /** @brief How often the Overview reads the journal and the checkpoints again. */
 constexpr auto OverviewPeriod = std::chrono::seconds(1);
+
+/** @brief The component libraries network.json names ("components"); none when it does not read. */
+std::vector<std::string> NetworkComponents(std::filesystem::path const& network)
+{
+    std::vector<std::string> components;
+    std::ifstream stream(network);
+    nlohmann::json const json = nlohmann::json::parse(stream, nullptr, false);
+    if (!json.is_object() || !json.contains("components") || !json.at("components").is_array())
+    {
+        return components;
+    }
+    for (nlohmann::json const& component : json.at("components"))
+    {
+        if (component.is_string())
+        {
+            components.push_back(component.get<std::string>());
+        }
+    }
+    return components;
+}
 
 /** @brief One entry of the menu. */
 struct SectionInfo final
@@ -74,8 +102,23 @@ constexpr SectionInfo Sections[] = {
         "Evaluation suites (eval/): seeds, gates on the metrics, campaigns during training, the BEST policy.", nullptr},
     {ProjectWindow::Section::Run, "Run",
         "Curves of the last training, live while it runs: rewards, PPO statistics, probes, reward weights.", "Follow"},
+    {ProjectWindow::Section::TimeMachine, "Time machine",
+        "The same episodes replayed by the policy of update 0, 10, 100...: how the agent learned, and where it "
+        "clicked. Needs \"Keep learning history\" during the training.",
+        nullptr},
     {ProjectWindow::Section::Console, "Console", "What the program writes while it trains, evaluates or plays.", nullptr},
 };
+
+/** @brief What the state of the run says while `ppokit-run timeline` runs. */
+constexpr char TimelineVerb[] = "Building timeline";
+/** @brief How the console echoes the command of a timeline: the start of the line and the command word. */
+constexpr char ConsoleCommandPrefix[] = "> ";
+constexpr char TimelineCommandWord[] = " timeline ";
+constexpr char TuneVerb[] = "Searching settings";
+/** @brief The word of a console command line that says it started a search of settings. */
+constexpr char TuneCommandWord[] = " tune ";
+/** @brief Share of the threads of the PC a search trains on at the same time: the studio stays responsive. */
+constexpr std::size_t TuneThreadDivisor = 2;
 
 /** @brief Height of a menu entry, in text lines. */
 constexpr float NavigationEntryLines = 1.7F;
@@ -235,7 +278,8 @@ std::string PlainReason(std::string const& error)
 } // namespace
 
 ProjectWindow::ProjectWindow(std::filesystem::path const& folder, std::vector<std::filesystem::path> programs)
-    : project_(schema::LoadProject(std::filesystem::absolute(folder))), scenario_(project_, programs), programs_(std::move(programs))
+    : project_(schema::LoadProject(std::filesystem::absolute(folder))), scenario_(project_, programs),
+      timeMachine_(project_.Checkpoints()), programs_(std::move(programs))
 {
     Open();
 }
@@ -295,6 +339,7 @@ void ProjectWindow::Open()
             bool const separateTeamNetworks = task_ && task_->maximumAgents > 1
                 && std::filesystem::path(project_.networkLibrary).stem() == "ppokit_graph_network";
             training_ = std::make_unique<TrainSettingsView>(project_.Training(), separateTeamNetworks);
+            training_->ShowTune(project_.Checkpoints());
         }
     }
     catch (std::exception const& error)
@@ -496,6 +541,10 @@ bool ProjectWindow::Launch(schema::ProjectCommand command)
             true);
         return false;
     }
+    if (RefuseWithoutLibraries())
+    {
+        return false;
+    }
     ApplyEditingPolicy();
     bool const unsaved = Unsaved();
     if (!SaveAll())
@@ -525,6 +574,8 @@ bool ProjectWindow::Launch(schema::ProjectCommand command)
         return false;
     }
     running_ = command;
+    timelineRunning_ = false;
+    tuneRunning_ = false;
     // A training starts with its observers on environment 0; the saved settings say how many it steps.
     runEnvironments_ = command == schema::ProjectCommand::Train && training_
         ? training_->Document().Values().Environments() : 1;
@@ -536,6 +587,7 @@ bool ProjectWindow::Launch(schema::ProjectCommand command)
     stopRequested_ = false;
     savingAt_.reset();
     escalated_ = false;
+    userStopped_ = false;
     console_.push_back("> " + publicCommand);
     loadedModel_.StartRun();
     Report(std::string(Verb(command)) + (unsaved ? " (changes saved first)." : "."), false);
@@ -549,6 +601,164 @@ bool ProjectWindow::Launch(schema::ProjectCommand command)
         && !viewer_.Running())
     {
         OpenViewer(true);
+    }
+    return true;
+}
+
+bool ProjectWindow::LaunchTimeline(std::string const& suite)
+{
+    Poll();
+    if (ConfigurationLocked())
+    {
+        Report("A program is already running: stop it first.", true);
+        return false;
+    }
+    if (!TrainsWithRunner())
+    {
+        Report("Timelines are built by ppokit-run: this project trains with its own program.", true);
+        return false;
+    }
+    std::filesystem::path const program = schema::FindProgram(project_, schema::ProjectCommand::Train, programs_);
+    if (program.empty())
+    {
+        Report("Program 'ppokit-run' not found: build it (cmake --build ... --target ppokit-run), or put it in "
+               "the project folder.",
+            true);
+        return false;
+    }
+    if (RefuseWithoutLibraries())
+    {
+        return false;
+    }
+    ApplyEditingPolicy();
+    bool const unsaved = Unsaved();
+    if (!SaveAll())
+    {
+        return false;
+    }
+    try
+    {
+        std::vector<std::string> arguments = TimelineArguments(project_.root, suite);
+        std::string const publicCommand = editor::QuoteCommandLine(program, arguments);
+        std::unique_ptr<ipc::Supervisor> session = std::make_unique<ipc::Supervisor>();
+        arguments.insert(arguments.end(), {"--control", session->Endpoint()});
+        process_.Start(program, arguments, project_.root);
+        control_ = std::move(session);
+        dashboard_->SetSupervisor(nullptr);
+        console_.push_back(ConsoleCommandPrefix + publicCommand);
+    }
+    catch (std::exception const& error)
+    {
+        Report(error.what(), true);
+        return false;
+    }
+    // A timeline is a read-only campaign, as an evaluation is: it is stopped and ended like one.
+    timelineRunning_ = true;
+    BeginReadOnlyRun();
+    Report(std::string("Building the timeline") + (unsaved ? " (changes saved first)." : "."), false);
+    return true;
+}
+
+void ProjectWindow::BeginReadOnlyRun()
+{
+    running_ = schema::ProjectCommand::Evaluate;
+    runEnvironments_ = 1;
+    runObserved_ = false;
+    watchedEnvironment_ = 0;
+    requestedEnvironment_ = 0;
+    ApplyEditingPolicy();
+    started_ = std::chrono::steady_clock::now();
+    stopRequested_ = false;
+    savingAt_.reset();
+    escalated_ = false;
+    userStopped_ = false;
+    loadedModel_.StartRun();
+}
+
+bool ProjectWindow::LaunchTune(std::uint64_t budgetUpdates)
+{
+    Poll();
+    if (ConfigurationLocked())
+    {
+        Report("A program is already running: stop it first.", true);
+        return false;
+    }
+    if (!TrainsWithRunner())
+    {
+        Report("Settings are searched by ppokit-run: this project trains with its own program.", true);
+        return false;
+    }
+    std::filesystem::path const program = schema::FindProgram(project_, schema::ProjectCommand::Train, programs_);
+    if (program.empty())
+    {
+        Report("Program 'ppokit-run' not found: build it (cmake --build ... --target ppokit-run), or put it in "
+               "the project folder.",
+            true);
+        return false;
+    }
+    if (RefuseWithoutLibraries())
+    {
+        return false;
+    }
+    ApplyEditingPolicy();
+    bool const unsaved = Unsaved();
+    if (!SaveAll())
+    {
+        return false;
+    }
+    try
+    {
+        std::size_t const parallel = std::thread::hardware_concurrency() / TuneThreadDivisor;
+        std::vector<std::string> const arguments = TuneArguments(project_.root, parallel, budgetUpdates);
+        // The search supervises its own trainings: the studio has no session with it, and Stop ends it.
+        process_.Start(program, arguments, project_.root);
+        control_.reset();
+        dashboard_->SetSupervisor(nullptr);
+        console_.push_back(ConsoleCommandPrefix + editor::QuoteCommandLine(program, arguments));
+    }
+    catch (std::exception const& error)
+    {
+        Report(error.what(), true);
+        return false;
+    }
+    // A search trains copies: the project is read, as by an evaluation, and its settings are not touched.
+    tuneRunning_ = true;
+    BeginReadOnlyRun();
+    Report(std::string("Searching for good settings") + (unsaved ? " (changes saved first)." : "."), false);
+    return true;
+}
+
+bool ProjectWindow::ApplyTune()
+{
+    Poll();
+    if (ConfigurationLocked())
+    {
+        Report("A program is running: apply the settings when it has ended.", true);
+        return false;
+    }
+    if (!training_)
+    {
+        Report("This project keeps its training configuration itself: there is nothing to apply.", true);
+        return false;
+    }
+    // Unsaved edits are written first: the winner is applied to the file, which is then read again.
+    if (!SaveAll())
+    {
+        return false;
+    }
+    try
+    {
+        editor::TuneApplied const applied = editor::ApplyTuneWinner(project_, programs_);
+        training_->Revert();
+        training_->Tune()->Refresh();
+        Report("Applied the settings of '" + applied.winner + "' to training.json (the former file is kept as "
+                + applied.backup.filename().string() + ").",
+            false);
+    }
+    catch (std::exception const& error)
+    {
+        Report(std::string("Not applied: ") + error.what() + ".", true);
+        return false;
     }
     return true;
 }
@@ -583,6 +793,7 @@ void ProjectWindow::RequestStop()
     }
     control_->Request(ipc::Command::Stop);
     stopRequested_ = true;
+    userStopped_ = true;
     stopAt_ = std::chrono::steady_clock::now();
     savingAt_.reset();
     if (viewerForRun_) RequestViewerStop();
@@ -600,6 +811,7 @@ void ProjectWindow::RequestViewerStop()
 
 void ProjectWindow::Kill()
 {
+    userStopped_ = userStopped_ || process_.Running();
     if (viewerForRun_) RequestViewerStop();
     process_.Kill();
     Poll();
@@ -656,6 +868,7 @@ void ProjectWindow::Poll()
     if (viewerStopAt_ && std::chrono::steady_clock::now() - *viewerStopAt_ >= InteractiveStopTimeout)
         viewer_.Kill();
     if (!viewer_.Running()) { viewerControl_.reset(); viewerStopAt_.reset(); }
+    StartPendingReplayViewer();
     auto const timeout = running_ == schema::ProjectCommand::Train
         ? std::chrono::seconds(launchSettings_.stopTimeoutSeconds) : InteractiveStopTimeout;
     if (stopRequested_ && control_ && control_->LastState() == ipc::State::Saving && !savingAt_)
@@ -689,15 +902,22 @@ void ProjectWindow::Poll()
             console_.push_back(std::move(line));
         }
         console_.push_back("< exit code " + std::to_string(code));
-        std::string const what = schema::CommandName(*running_);
-        Report(code == 0 ? what + " finished." : what + " ended with exit code " + std::to_string(code) + ": see the Console.",
-            code != 0);
+        std::string const what = timelineRunning_ ? "The timeline build"
+            : (tuneRunning_ ? "The search of settings" : schema::CommandName(*running_));
+        ReportEnd(what, code);
         if (escalated_) Report(what + " exceeded its stop timeout and was terminated.", true);
         if (viewerForRun_) RequestViewerStop();
         viewerForRun_ = false;
         dashboard_->SetSupervisor(nullptr);
         control_.reset();
-        if (evaluation_ && *running_ != schema::ProjectCommand::Inference) evaluation_->RefreshResults();
+        if (evaluation_ && *running_ != schema::ProjectCommand::Inference && !timelineRunning_ && !tuneRunning_)
+            evaluation_->RefreshResults();
+        // A search just wrote its summary: the Training page reads it again.
+        if (tuneRunning_ && training_ && training_->Tune() != nullptr) training_->Tune()->Refresh();
+        tuneRunning_ = false;
+        // A training may have kept snapshots, a timeline has new scores: the Time machine reads again.
+        timeMachine_.Refresh();
+        timelineRunning_ = false;
         running_.reset();
         stopRequested_ = false;
         savingAt_.reset();
@@ -707,13 +927,18 @@ void ProjectWindow::Poll()
     ApplyEditingPolicy();
 }
 
-OverviewFigure ProjectWindow::BestOfProject() const
+OverviewFigure ProjectWindow::BestOfProject(std::optional<runtime::EvaluationRecord> const& lastEvaluation) const
 {
+    std::vector<std::string> bestSuites;
     if (evaluation_)
     {
         // The first suite that keeps a BEST speaks for the project.
         for (editor::EditableSuite const& suite : evaluation_->Document().Suites())
         {
+            if (!suite.ranking.empty())
+            {
+                bestSuites.push_back(suite.name);
+            }
             try
             {
                 if (std::optional<eval::BestRecord> const best = eval::ReadBest(project_.Checkpoints(), suite.name))
@@ -727,7 +952,80 @@ OverviewFigure ProjectWindow::BestOfProject() const
             }
         }
     }
-    return BestFigure(std::nullopt, {});
+    return NoBestFigure(bestSuites, lastEvaluation);
+}
+
+std::vector<std::string> ProjectWindow::MissingLibraries() const
+{
+    std::vector<std::string> missing;
+    if (!TrainsWithRunner())
+    {
+        // A project run by its own program finds its libraries itself.
+        return missing;
+    }
+    for (std::string const& name : {project_.environmentLibrary, project_.networkLibrary})
+    {
+        if (!name.empty() && schema::FindLibrary(project_, name, programs_).empty())
+        {
+            missing.push_back(name);
+        }
+    }
+    for (std::string const& component : NetworkComponents(project_.Network()))
+    {
+        try
+        {
+            component::ResolveNativeModule(component, project_.root, "component library");
+        }
+        catch (std::exception const&)
+        {
+            missing.push_back(component);
+        }
+    }
+    return missing;
+}
+
+std::string ProjectWindow::BuildHint() const
+{
+    std::filesystem::path const runner = schema::FindProgram(project_, schema::ProjectCommand::Train, programs_);
+    std::filesystem::path prefix = runner.parent_path().parent_path();
+    std::error_code error;
+    if (runner.empty() || !std::filesystem::is_directory(prefix / InstalledConfigFolder, error))
+    {
+        prefix.clear();
+    }
+    return BuildFirstText(MissingLibraries(), project_.root.filename().u8string(), prefix,
+        std::filesystem::exists(project_.root / "CMakeLists.txt", error));
+}
+
+bool ProjectWindow::RefuseWithoutLibraries()
+{
+    std::string const hint = BuildHint();
+    if (hint.empty())
+    {
+        return false;
+    }
+    Report(hint, true);
+    return true;
+}
+
+OverviewGuide ProjectWindow::GuideOfProject(runtime::RunLog const& log) const
+{
+    std::size_t teamAgents = 0;
+    if (task_)
+    {
+        // A graph the studio reads says whether it has a team critic; a compiled network leaves it to the task.
+        nlohmann::ordered_json const* const teamCritic = network_ ? &network_->Document().TeamCritic() : nullptr;
+        if (editor::IsTeamProject(task_->maximumAgents, task_->critic.has_value(), teamCritic))
+        {
+            teamAgents = task_->maximumAgents;
+        }
+    }
+    if (training_)
+    {
+        return GuideOf(editor::NumbersOf(training_->Document().Values()), teamAgents,
+            "Numbers from training.json: the settings of the next training.");
+    }
+    return GuideOf(editor::NumbersOf(log), teamAgents, "Numbers from the journal of the last training.");
 }
 
 OverviewModel ProjectWindow::Overview() const
@@ -736,6 +1034,9 @@ OverviewModel ProjectWindow::Overview() const
     runtime::RunLog const* const log = dashboard_->Log();
     if (log == nullptr || log->updates.empty())
     {
+        // Never trained: the next step, and the guide with the numbers of the next training.
+        model.guide = GuideOfProject(runtime::RunLog{});
+        model.buildHint = BuildHint();
         return model;
     }
     model.trained = true;
@@ -750,9 +1051,11 @@ OverviewModel ProjectWindow::Overview() const
     }
     model.duration = editor::FormatDuration(log->updates.back().elapsedSeconds);
     model.meanReturn = editor::ReturnSeries(*log);
-    model.best = BestOfProject();
+    model.best = BestOfProject(log->evaluations.empty() ? std::nullopt
+                                                        : std::optional<runtime::EvaluationRecord>(log->evaluations.back()));
     model.latest = LatestFigure(editor::ReadTrainCheckpoint(project_.LatestCheckpoint()), trainStartMode_);
     model.evaluation = EvaluationFigure(*log);
+    model.guide = GuideOfProject(*log);
     // A curriculum that is switched off is not part of where the project stands.
     if (!project_.externalCurriculum.empty() && project_.curriculumEnabled)
     {
@@ -863,7 +1166,7 @@ std::string ProjectWindow::RunStateText() const
 {
     if (running_)
     {
-        char const* verb = Verb(*running_);
+        char const* verb = timelineRunning_ ? TimelineVerb : (tuneRunning_ ? TuneVerb : Verb(*running_));
         if (stopRequested_)
         {
             verb = "Stopping";
@@ -1017,7 +1320,12 @@ void ProjectWindow::DrawRunningActions()
 
 void ProjectWindow::DrawMessages()
 {
-    if (!status_.empty())
+    // The line of the status is kept when there is none, so that a message does not push the page down.
+    if (status_.empty())
+    {
+        ImGui::Dummy(ImVec2(0.F, ImGui::GetTextLineHeight()));
+    }
+    else
     {
         if (statusIsError_)
         {
@@ -1135,7 +1443,7 @@ void ProjectWindow::OpenViewer(bool const quietWithoutVisualiseur)
                 return;
             }
             auto session = std::make_unique<ipc::Supervisor>();
-            viewer_.Start(viewer, {"--view", observer.component.library->Path().string(), "--port", std::to_string(*port),
+            viewer_.Start(viewer, {"--view", observer.component.library->Path().u8string(), "--port", std::to_string(*port),
                 "--control", session->Endpoint()}, project_.root);
             viewerControl_ = std::move(session);
             viewerStopAt_.reset();
@@ -1159,8 +1467,30 @@ void ProjectWindow::OpenViewer(bool const quietWithoutVisualiseur)
 
 char const* ProjectWindow::StopLabel() const noexcept
 {
-    bool const unmanaged = running_ && !control_;
+    // A search of settings has no session but ends cleanly when stopped: it is a Stop for the user.
+    bool const unmanaged = running_ && !control_ && !tuneRunning_;
     return stopRequested_ || unmanaged ? "Kill" : "Stop";
+}
+
+void ProjectWindow::ReportEnd(std::string const& what, int code)
+{
+    if (code == 0)
+    {
+        Report(what + " finished.", false);
+    }
+    else if (userStopped_ && tuneRunning_)
+    {
+        // Ended at the user's request: the exit code of a killed program is not an error.
+        Report("Search stopped; your settings are unchanged.", false);
+    }
+    else if (userStopped_)
+    {
+        Report(what + " stopped.", false);
+    }
+    else
+    {
+        Report(what + " ended with exit code " + std::to_string(code) + ": see the Console.", true);
+    }
 }
 
 void ProjectWindow::StopOrKill()
@@ -1340,6 +1670,9 @@ void ProjectWindow::DrawSection()
     case Section::Run:
         DrawRun();
         break;
+    case Section::TimeMachine:
+        DrawTimeMachine();
+        break;
     case Section::Console:
         DrawConsole();
         break;
@@ -1358,7 +1691,7 @@ void ProjectWindow::DrawOverview()
         scenario_.ReloadCurriculumStatus();
         overview_ = Overview();
     }
-    if (studio::DrawOverview(overview_))
+    if (studio::DrawOverview(overview_, overviewState_))
     {
         section_ = Section::Run;
     }
@@ -1486,7 +1819,18 @@ void ProjectWindow::DrawTraining()
 {
     if (training_)
     {
-        training_->Draw();
+        TuneContext context = TuneState();
+        std::vector<std::string> const console = tuneRunning_ ? ConsoleSince(TuneCommandWord) : std::vector<std::string>();
+        context.console = tuneRunning_ ? &console : nullptr;
+        std::optional<TuneAction> const asked = training_->Draw(context);
+        if (asked == std::optional<TuneAction>(TuneAction::Search))
+        {
+            LaunchTune();
+        }
+        else if (asked == std::optional<TuneAction>(TuneAction::Apply))
+        {
+            ApplyTune();
+        }
         return;
     }
     // A program that keeps its own training configuration: the page shows it, read only.
@@ -1852,6 +2196,207 @@ void ProjectWindow::DrawRun()
         DrawLastConsoleLine();
     }
     EndViewColumn();
+}
+
+std::vector<std::string> ProjectWindow::TimelineConsole() const
+{
+    // From the last command line of a timeline on: what the build in progress wrote.
+    return ConsoleSince(TimelineCommandWord);
+}
+
+std::vector<std::string> ProjectWindow::ConsoleSince(char const* commandWord) const
+{
+    std::size_t start = console_.size();
+    for (std::size_t line = console_.size(); line-- > 0;)
+    {
+        if (console_[line].rfind(ConsoleCommandPrefix, 0) == 0 && console_[line].find(commandWord) != std::string::npos)
+        {
+            start = line + 1;
+            break;
+        }
+    }
+    return std::vector<std::string>(console_.begin() + static_cast<std::ptrdiff_t>(start), console_.end());
+}
+
+TuneContext ProjectWindow::TuneState() const
+{
+    TuneContext context;
+    context.runner = TrainsWithRunner();
+    context.hasSuite = evaluation_ && !evaluation_->Document().Suites().empty();
+    context.idle = !ConfigurationLocked();
+    context.searching = tuneRunning_;
+    return context;
+}
+
+std::filesystem::path ProjectWindow::VisualiseurLibrary(std::string& problem) const
+{
+    if (!task_)
+    {
+        problem = "The project's task.json must be valid to find its Visualiseur.";
+        return {};
+    }
+    try
+    {
+        schema::BlockGraphSchema const graphs = schema::LoadBlockGraph(project_.Network(), *task_);
+        for (schema::ObserverSpec const& observer : graphs.observers)
+        {
+            if (ObserverPort(observer) && observer.component.library)
+            {
+                return observer.component.library->Path();
+            }
+        }
+        problem = "Play needs a Visualiseur: an observer of the Observers canvas (Network) that draws the world "
+                  "of the task.";
+    }
+    catch (std::exception const& error)
+    {
+        problem = std::string("The network does not load: ") + error.what();
+    }
+    return {};
+}
+
+TimeMachineContext ProjectWindow::TimeMachineState() const
+{
+    TimeMachineContext context;
+    if (evaluation_)
+    {
+        // Build timeline saves the suites first: the suites as edited are what a build plays.
+        editor::EvaluationDocument const& suites = evaluation_->Document();
+        for (std::size_t index = 0; index < suites.Suites().size(); ++index)
+        {
+            context.suites.push_back(suites.Suites()[index].name);
+            context.sources.suiteSha256[suites.Suites()[index].name] = suites.Sha256(index);
+        }
+    }
+    if (task_)
+    {
+        context.sources.taskContract = task_->contract;
+    }
+    context.runner = TrainsWithRunner();
+    context.canBuild = !ConfigurationLocked();
+    context.building = timelineRunning_;
+    context.viewerProblem = replayViewerProblem_;
+    return context;
+}
+
+void ProjectWindow::RefreshReplayViewerProblem()
+{
+    // Finding the Visualiseur loads network.json: not at every frame.
+    auto const now = std::chrono::steady_clock::now();
+    if (replayViewerCheckedAt_ && now - *replayViewerCheckedAt_ < ReplayViewerPeriod)
+    {
+        return;
+    }
+    replayViewerCheckedAt_ = now;
+    replayViewerProblem_.clear();
+    if (FindViewer(programs_).empty())
+    {
+        replayViewerProblem_ = "ppokit-viewer not found: build it (cmake --build ... --target ppokit-viewer).";
+        return;
+    }
+    (void)VisualiseurLibrary(replayViewerProblem_);
+}
+
+bool ProjectWindow::OpenReplayViewer(ReplayRequest const& request)
+{
+    if (request.replays.empty())
+    {
+        Report("This snapshot has no replay to play.", true);
+        return false;
+    }
+    if (FindViewer(programs_).empty())
+    {
+        Report("ppokit-viewer not found: build it (cmake --build ... --target ppokit-viewer).", true);
+        return false;
+    }
+    std::string problem;
+    if (VisualiseurLibrary(problem).empty())
+    {
+        Report(problem, true);
+        return false;
+    }
+    if (!viewer_.Running())
+    {
+        pendingReplay_.reset();
+        return StartReplayViewer(request);
+    }
+    // A viewer holds nothing to save: the one open, on a run or on other replays, is replaced.
+    // Kill does not wait for the exit: the new viewer starts at a later poll, once it is over.
+    viewer_.Kill();
+    viewerControl_.reset();
+    viewerStopAt_.reset();
+    viewerForRun_ = false;
+    pendingReplay_ = request;
+    Report("Closing the previous viewer: the replays open in a moment.", false);
+    return true;
+}
+
+void ProjectWindow::StartPendingReplayViewer()
+{
+    if (!pendingReplay_ || viewer_.Running())
+    {
+        return;
+    }
+    ReplayRequest const request = std::move(*pendingReplay_);
+    pendingReplay_.reset();
+    StartReplayViewer(request);
+}
+
+bool ProjectWindow::StartReplayViewer(ReplayRequest const& request)
+{
+    std::filesystem::path const viewer = FindViewer(programs_);
+    std::string problem;
+    std::filesystem::path const library = VisualiseurLibrary(problem);
+    if (viewer.empty() || library.empty())
+    {
+        Report(problem.empty() ? "ppokit-viewer not found: build it (cmake --build ... --target ppokit-viewer)." : problem,
+            true);
+        return false;
+    }
+    try
+    {
+        std::vector<std::string> arguments = {"--view", library.u8string()};
+        std::vector<std::string> const replays = ViewerReplayArguments(request);
+        arguments.insert(arguments.end(), replays.begin(), replays.end());
+        std::unique_ptr<ipc::Supervisor> session = std::make_unique<ipc::Supervisor>();
+        arguments.insert(arguments.end(), {"--control", session->Endpoint()});
+        viewer_.Start(viewer, arguments, project_.root);
+        viewerControl_ = std::move(session);
+        viewerStopAt_.reset();
+        viewerForRun_ = false;
+    }
+    catch (std::exception const& error)
+    {
+        Report(error.what(), true);
+        return false;
+    }
+    Report("Viewer opened on " + request.replays[request.first].label + " ("
+            + std::to_string(request.replays.size()) + (request.replays.size() == 1 ? " replay" : " replays")
+            + "): PageDown and PageUp change snapshot at the same step (the last wraps to the first); X shows the "
+              "X-ray when it was recorded.",
+        false);
+    return true;
+}
+
+void ProjectWindow::DrawTimeMachine()
+{
+    RefreshReplayViewerProblem();
+    TimeMachineContext context = TimeMachineState();
+    std::vector<std::string> const console = timelineRunning_ ? TimelineConsole() : std::vector<std::string>();
+    context.buildConsole = timelineRunning_ ? &console : nullptr;
+    std::optional<TimeMachineAction> const action = timeMachine_.Draw(launchSettings_, context);
+    if (!action)
+    {
+        return;
+    }
+    if (action->kind == TimeMachineAction::Kind::BuildTimeline)
+    {
+        LaunchTimeline(action->suite);
+    }
+    else
+    {
+        OpenReplayViewer(action->replay);
+    }
 }
 
 void ProjectWindow::DrawCommandLineRun()

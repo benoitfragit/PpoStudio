@@ -189,6 +189,19 @@ public:
     /** @brief Forgets what was observed since the last Publish. */
     void DiscardPending() noexcept { std::fill(pending_.begin(), pending_.end(), RunningMoments{}); }
 
+    /** @brief What is normalized and how, as given at construction. */
+    ObservationNormalizationSpec const& Spec() const noexcept { return spec_; }
+
+    /**
+     * @brief Whether Normalize transforms the values of feature `feature` of Spec().features
+     *        (false while a running feature has fewer than two observed values: they pass raw).
+     */
+    bool Known(std::size_t feature) const { return known_.at(feature) != 0; }
+    /** @brief Center subtracted by Normalize for `feature`, from the published statistics. */
+    double Center(std::size_t feature) const { return center_.at(feature); }
+    /** @brief Scale Normalize divides by for `feature`, from the published statistics. */
+    double Scale(std::size_t feature) const { return scale_.at(feature); }
+
     /** @brief Published statistics of the running features, in feature order (saved with the model). */
     std::vector<RunningMoments> const& Moments() const noexcept { return moments_; }
 

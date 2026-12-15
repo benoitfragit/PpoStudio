@@ -143,6 +143,8 @@ constexpr int WidthFastStep = 32;
 /** @brief How the real-number fields show their value. */
 constexpr char const* MaskFillFormat = "%.10g";
 constexpr char const* LogStdFormat = "%.3f";
+/** @brief Text of the epsilon of a layer normalization, e.g. 1.0e-05. */
+constexpr char const* EpsilonFormat = "%.1e";
 /** @brief Longest text of a number shown by a field (a float written with "%.3f" has at most 43 characters). */
 constexpr std::size_t NumberTextSize = 64;
 
@@ -219,7 +221,7 @@ float DistanceToWire(ImVec2 point, ImVec2 start, ImVec2 end) noexcept
     return nearest;
 }
 
-char const* const Activations[] = {"tanh", "relu", "identity"};
+char const* const Activations[] = {"tanh", "relu", "identity", "elu", "leaky_relu", "gelu", "sigmoid"};
 char const* const PoolModes[] = {"mean", "max"};
 char const* const ConvPaddings[] = {"none", "zero", "circular"};
 char const* const GridPaddings[] = {"none", "zero", "circular_width"};
@@ -363,6 +365,7 @@ bool IsSetPort(schema::BlockType type, std::string const& port) noexcept
     case schema::BlockType::EntityEncoder:
     case schema::BlockType::MaskedPool:
     case schema::BlockType::ConcatSets:
+    case schema::BlockType::SetAttention: // block of blocks_extra.hpp
         return true;
     case schema::BlockType::MaskedAttention:
         return port == "set";
@@ -1801,15 +1804,32 @@ void GraphEditorView::DrawNodeEditing(editor::EditorNode const& node)
     std::string const shape = ShapeText(validation_, network_, node.name);
     ImGui::Text("Output: %s", shape.empty() ? "(graph not valid yet)" : shape.c_str());
     std::string const layout = LayoutText(validation_, network_, node.name);
-    bool const memory = node.type == schema::BlockTypeName(schema::BlockType::Gru);
-    if (!layout.empty() && memory)
+    bool const cell = node.type == schema::BlockTypeName(schema::BlockType::Lstm); // block of blocks_extra.hpp
+    bool const memory = node.type == schema::BlockTypeName(schema::BlockType::Gru) || cell;
+    if (!layout.empty() && cell)
+    {
+        ImGui::Text("State: %s", layout.c_str());
+        Explain("This block remembers: its memory is its output and a cell of the same size, which the next step "
+                 "of the same episode starts from. Only the output is sent to the next blocks. The memory starts "
+                 "from zeros at every episode, in training and when the policy plays. The training setting "
+                 "sequence_length sets how many consecutive steps it learns through.");
+    }
+    if (!layout.empty() && memory && !cell)
     {
         ImGui::Text("State: %s", layout.c_str());
         Explain("This block remembers: its output is its memory, which the next step of the same episode "
                  "starts from. The memory starts from zeros at every episode, in training and when the policy "
                  "plays. The training setting sequence_length sets how many consecutive steps it learns through.");
     }
-    if (!layout.empty() && !memory)
+    bool const pooled = node.type == schema::BlockTypeName(schema::BlockType::Pool2d);
+    if (!layout.empty() && pooled)
+    {
+        ImGui::Text("Layout: %s", layout.c_str());
+        Explain("How to read the output vector: the channels one after the other, each one row after row. A "
+                 "Conv 2D or a Pool 2D wired after this block takes these channels, rows and columns as its "
+                 "Channels, Height and Width.");
+    }
+    if (!layout.empty() && !memory && !pooled)
     {
         ImGui::Text("Layout: %s", layout.c_str());
         Explain("How to read the output vector: the filters one after the other, each with one value per "
@@ -1885,6 +1905,7 @@ void GraphEditorView::DrawParameters(editor::EditorNode const& node)
             "memory holds more of the past and costs more at every step (about width x (width + inputs) x 3 "
             "weights).");
     }
+    DrawExtraParameters(node, info->type); // the blocks of ppokit/graph/blocks_extra.hpp
     DrawMaskParameters(node, info->type);
     if (info->type == schema::BlockType::MaskedPool)
     {
@@ -1959,7 +1980,96 @@ void GraphEditorView::DrawActivation(editor::EditorNode const& node)
         }
         ImGui::EndCombo();
     }
-    Explain("tanh: bounded, smooth. relu: unbounded, sparse. identity: linear.");
+    Explain("tanh: bounded, smooth; the usual choice for control. relu: zero below zero, unbounded above; cheap, but "
+            "a unit that always receives negative values stops learning. leaky_relu: relu that keeps a small "
+            "slope (0.01) below zero, so no unit dies. elu: relu that bends smoothly towards -1 below zero. gelu: "
+            "a smooth relu, common in attention networks. sigmoid: between 0 and 1, for a gate or a proportion; "
+            "it saturates, so avoid stacking it. identity: linear, no activation.");
+}
+
+void GraphEditorView::DrawExtraParameters(editor::EditorNode const& node, schema::BlockType type)
+{
+    if (type == schema::BlockType::LayerNorm)
+    {
+        float const shown = NumberParameter(node, "epsilon", graph::DefaultLayerNormEpsilon);
+        nlohmann::ordered_json const* const held = HeldNumber(node, "epsilon");
+        float epsilon = held != nullptr ? held->get<float>() : shown;
+        BeginNumberField(node);
+        if (ImGui::InputFloat("Epsilon", &epsilon, 0.F, 0.F, EpsilonFormat))
+        {
+            bool const positive = std::isfinite(epsilon) && epsilon > 0.F;
+            HoldNumber(node, "epsilon", shown, ShowsTheSame(EpsilonFormat, epsilon, shown) ? shown : epsilon,
+                positive ? std::string() : std::string("Epsilon: a positive number, e.g. 1e-5"));
+        }
+        EndNumberField();
+        Explain("Small number added to the variance before the division, so that a constant input does not "
+                "divide by zero. Default 1e-5; there is rarely a reason to change it.");
+    }
+    if (type == schema::BlockType::Embedding)
+    {
+        DrawCount(node, "Categories", "categories", 0,
+            "Required. How many categories each feature of the input can take: the input holds whole numbers "
+            "from 0 to Categories - 1. Count the largest of the features; a category that never comes costs "
+            "nothing but its unused vector.");
+        DrawCount(node, "Width", "width", 0,
+            "Required. Size of the learned vector of a category: 4 to 16 is usual, less than the number of "
+            "categories. The output has features x Width values.");
+    }
+    if (type == schema::BlockType::SetAttention)
+    {
+        std::string const name = node.name;
+        bool residual = FlagParameter(node, "residual");
+        if (ImGui::Checkbox("Residual", &residual))
+        {
+            nlohmann::ordered_json const value = residual ? nlohmann::ordered_json(true) : nlohmann::ordered_json();
+            Apply("changed " + name, [&]() { document_.SetParameter(network_, name, "residual", value); });
+        }
+        Explain("On: the output of an entity is the entity plus what it took from the others, so the block "
+                "learns a correction and a new one barely changes the set. Off: the output is only what was "
+                "taken from the entities. A block added from the palette starts with it on; a graph.json that "
+                "does not write residual means off.");
+    }
+    if (type == schema::BlockType::Lstm)
+    {
+        DrawCount(node, "Width", "width", 0,
+            "Required. Size of the output and of the cell: 16 to 64 is usual. A larger memory holds more of the "
+            "past and costs more at every step (about width x (width + inputs) x 4 weights, a third more than a "
+            "GRU).");
+    }
+    if (type == schema::BlockType::Pool2d)
+    {
+        std::string const name = node.name;
+        std::string const mode = TextParameter(node, "mode", "max");
+        if (ImGui::BeginCombo("Mode", mode.c_str()))
+        {
+            for (char const* choice : PoolModes)
+            {
+                if (ImGui::Selectable(choice, mode == choice))
+                {
+                    Apply("changed " + name, [&]() { document_.SetParameter(network_, name, "mode", choice); });
+                }
+            }
+            ImGui::EndCombo();
+        }
+        Explain("max: the strongest value of each window (is the pattern there?). mean: their average (smoother).");
+        DrawCount(node, "Channels", "channels", 1,
+            "Grids in the input vector, one after the other: the Filters of the Conv 2D wired before. Default 1.");
+        DrawCount(node, "Height", "height", 0,
+            "Rows of each grid of the input: the rows of the output of the Conv 2D before (its Layout). Required: "
+            "Channels x Height x Width must be the width of the input vector.");
+        DrawCount(node, "Width", "width", 0,
+            "Columns of each grid of the input: the columns of the output of the Conv 2D before. Required.");
+        DrawCount(node, "Kernel", "kernel", 0,
+            "Side of the square window an output reads. Required; 2 is usual. At most the height and the width "
+            "of a grid.");
+        DrawCount(node, "Stride", "stride", CountParameter(node, "kernel", 1),
+            "Rows and columns between two windows. Equal to Kernel (the default), the windows are side by side "
+            "and the grid is divided by it; smaller, they overlap.");
+    }
+    if (type == schema::BlockType::Add)
+    {
+        ImGui::TextWrapped("Sums its inputs, which must have the same width. A free port appears for each new wire.");
+    }
 }
 
 void GraphEditorView::DrawWholeNumber(editor::EditorNode const& node, char const* label, char const* key, int fallback,

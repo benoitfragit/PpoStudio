@@ -103,6 +103,7 @@ public:
     void EpisodeMetrics(double* metrics) const;
     /**
      * @brief One step of the agents present.
+     * @param actions, observations, available, world As ppokit_environment_step (environment_abi.h).
      * @param rewards agentCapacity rewards; @param rewardChannels agentCapacity x channels.
      * @return How the step ended, for the team.
      */

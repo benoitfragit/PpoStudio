@@ -16,7 +16,7 @@
  * gradients and accumulated parameter gradients (see ppokit/graph/blocks.hpp).
  *
  * Inputs bound with Forward must stay valid until Backward returns, as for the blocks.
- * Design: docs/architecture/ppokit-graph-blocks.md.
+ * User guide: docs/guides/blocks.md.
  */
 #pragma once
 
@@ -123,6 +123,12 @@ public:
      *        Graph::BindStates); `offset` is the place of this node's state in them.
      */
     virtual void BindStates(float const* const* /*states*/, std::size_t /*offset*/) noexcept {}
+    /**
+     * @brief Recurrent nodes whose state is not their output (an lstm, whose state is its
+     *        output and its cell): the StateSize() values of the state after row `row` of the
+     *        last Forward. Null, the default: the state is the output of the row (a gru).
+     */
+    virtual float const* NextState(std::size_t /*row*/) const noexcept { return nullptr; }
 
     /** @brief Random initial parameters; nodes without parameters do nothing. */
     virtual void Initialize(std::mt19937& /*rng*/) {}
@@ -516,7 +522,13 @@ private:
 class EntityEncoderNode final : public Node
 {
 public:
-    /** @param encodeAbsent Encode absent entities too (see EntityEncoder). */
+    /**
+     * @param capacity Entities per set.
+     * @param features Values per entity in the input.
+     * @param width Values per encoded entity.
+     * @param activation Activation of the dense layer shared by the entities.
+     * @param encodeAbsent Encode absent entities too (see EntityEncoder).
+     */
     EntityEncoderNode(std::size_t capacity, std::size_t features, std::size_t width, Activation activation,
         bool encodeAbsent = false)
         : capacity_(capacity), features_(features), encoder_(capacity, features, width, activation, encodeAbsent)
@@ -561,7 +573,12 @@ private:
 class MaskedAttentionNode final : public Node
 {
 public:
-    /** @param fill Score added to absent entities, the softmax over every entity (see MaskedAttention). */
+    /**
+     * @param capacity Entities per set.
+     * @param width Values per entity and per query.
+     * @param separateKeys True to read the scores from a separate "keys" input (see the class).
+     * @param fill Score added to absent entities, the softmax over every entity (see MaskedAttention).
+     */
     MaskedAttentionNode(std::size_t capacity, std::size_t width, bool separateKeys = false,
         std::optional<float> fill = std::nullopt)
         : capacity_(capacity), width_(width), separateKeys_(separateKeys), attention_(capacity, width, fill)
@@ -619,7 +636,12 @@ private:
 class MaskedPoolNode final : public Node
 {
 public:
-    /** @param fill Value of absent entities in a maximum (see MaskedPool). */
+    /**
+     * @param capacity Entities per set.
+     * @param width Values per entity.
+     * @param mode Mean or maximum over the present entities.
+     * @param fill Value of absent entities in a maximum (see MaskedPool).
+     */
     MaskedPoolNode(std::size_t capacity, std::size_t width, PoolMode mode, std::optional<float> fill = std::nullopt)
         : capacity_(capacity), width_(width), pool_(capacity, width, mode, fill)
     {
@@ -655,6 +677,12 @@ class Conv1dNode final : public Node
 public:
     /**
      * @param inputs Width of the input vector: `channels` lines of the same length.
+     * @param channels Input channels.
+     * @param filters Output channels.
+     * @param kernel Positions a filter reads.
+     * @param stride Positions between two outputs.
+     * @param padding How the ends of a line are padded (ConvPadding).
+     * @param activation Activation of the outputs.
      * @throws std::invalid_argument when the vector does not split into `channels` lines, or
      *         the kernel is longer than a line.
      */
@@ -712,6 +740,13 @@ class Conv2dNode final : public Node
 public:
     /**
      * @param inputs Width of the input vector: `channels` grids of `height` rows of `width` values.
+     * @param channels Input channels.
+     * @param height, width Rows and columns of each grid.
+     * @param filters Output channels.
+     * @param kernel Side of the square kernel.
+     * @param stride Rows and columns between two outputs.
+     * @param padding How the borders of a grid are padded (GridPadding).
+     * @param activation Activation of the outputs.
      * @throws std::invalid_argument when the vector is not `channels x height x width` values,
      *         or the kernel is larger than a grid.
      */
@@ -1012,8 +1047,8 @@ using NodeId = std::size_t;
  * @brief How a new graph draws its weights (network.json "initialization").
  * @details Uniform, the default: every layer uniform in +/- 1 / sqrt(inputs) (Dense::Initialize).
  * Orthogonal: the dense layers of "dense" and "mlp" blocks get orthogonal weights scaled by
- * the gain of their activation (identity 1, relu sqrt(2), tanh 5/3, as
- * torch.nn.init.calculate_gain), the policy heads (Gaussian means, Bernoulli and categorical
+ * the gain of their activation (identity and sigmoid 1, relu, elu and gelu sqrt(2), leaky_relu
+ * sqrt(2 / (1 + 0.01^2)), tanh 5/3, as torch.nn.init.calculate_gain where it lists them), the policy heads (Gaussian means, Bernoulli and categorical
  * logits) 0.01, the value head 1; their biases are zero. Every other block (entity encoders,
  * attention, convolutions, gru, components) and a state-dependent log-std keep the uniform
  * initialization, and a learned log-std its initial value. Only a new network is initialized:
@@ -1034,6 +1069,15 @@ inline double OrthogonalGain(Activation activation) noexcept
         return std::sqrt(2.0);
     case Activation::Tanh:
         return 5.0 / 3.0;
+    // --- added activations: leaky relu as torch.nn.init.calculate_gain; elu and gelu, which it
+    // does not list, take the gain of relu, the function they smooth; sigmoid 1 ---
+    case Activation::LeakyRelu:
+        return std::sqrt(2.0 / (1.0 + static_cast<double>(LeakyReluSlope) * static_cast<double>(LeakyReluSlope)));
+    case Activation::Elu:
+    case Activation::Gelu:
+        return std::sqrt(2.0);
+    case Activation::Sigmoid:
+    // --- end of added activations ---
     case Activation::Identity:
         break;
     }
@@ -1174,8 +1218,10 @@ public:
     {
         for (NodeId const node : recurrent_)
         {
-            std::size_t const size = nodes_[node].outputSize;
-            states = std::copy_n(nodes_[node].output.values + row * size, size, states);
+            // The state of a node is its output (a gru) unless the node holds it apart (NextState: an lstm).
+            float const* const held = nodes_[node].node->NextState(row);
+            std::size_t const size = held != nullptr ? nodes_[node].node->StateSize() : nodes_[node].outputSize;
+            states = std::copy_n(held != nullptr ? held : nodes_[node].output.values + row * size, size, states);
         }
     }
 
@@ -1258,6 +1304,7 @@ public:
 
     /**
      * @brief Forward pass; `inputs` follows the order of AddInput.
+     * @param inputs One signal per graph input, in the order of AddInput.
      * @param rows Rows held by every input, one after the other; at most ReservedRows().
      * @return The first output, valid until the next Forward (see Output for the others).
      */

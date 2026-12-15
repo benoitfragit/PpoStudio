@@ -2,6 +2,7 @@
 
 #include <set>
 #include <stdexcept>
+#include <string>
 #include <system_error>
 #if defined(_WIN32)
 #include <Windows.h>
@@ -25,6 +26,20 @@ struct WriterLock::Handle final
 #endif
 };
 
+namespace {
+
+/**
+ * @brief Names the lock of `directory` in a message; built only when a message is needed.
+ * @details UTF-8 (`u8string`): on Windows, `string()` throws for a path the code page cannot
+ *          spell, and a lock that works must not fail for its message.
+ */
+std::string LockPlace(std::filesystem::path const& directory)
+{
+    return "training writer lock in " + directory.u8string();
+}
+
+} // namespace
+
 WriterLock::WriterLock(std::vector<std::filesystem::path> const& outputs)
 {
     namespace fs = std::filesystem;
@@ -37,27 +52,46 @@ WriterLock::WriterLock(std::vector<std::filesystem::path> const& outputs)
     }
     for (auto const& directory : directories)
     {
-        auto const lock = directory / ".ppokit-writer.lock";
+        auto const lock = directory / WriterLockFileName;
         auto handle = std::make_unique<Handle>();
 #if defined(_WIN32)
         handle->file = CreateFileW(lock.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
             nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle->file == INVALID_HANDLE_VALUE)
+        {
+            DWORD const error = GetLastError();
+            throw std::system_error(static_cast<int>(error), std::system_category(),
+                "cannot open the " + LockPlace(directory));
+        }
         OVERLAPPED position{};
-        bool const acquired = handle->file != INVALID_HANDLE_VALUE && LockFileEx(handle->file,
-            LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &position);
+        if (!LockFileEx(handle->file, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &position))
+        {
+            DWORD const error = GetLastError();
+            if (error == ERROR_LOCK_VIOLATION)
+            {
+                throw WriterLockHeld("cannot acquire " + LockPlace(directory) + ": another process holds it");
+            }
+            throw std::system_error(static_cast<int>(error), std::system_category(), "cannot acquire the " + LockPlace(directory));
+        }
 #else
         handle->file = ::open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+        if (handle->file < 0)
+        {
+            int const error = errno;
+            throw std::system_error(error, std::generic_category(), "cannot open the " + LockPlace(directory));
+        }
         int result = -1;
-        if (handle->file >= 0)
+        do { result = ::flock(handle->file, LOCK_EX | LOCK_NB); } while (result < 0 && errno == EINTR);
+        if (result != 0)
         {
-            do { result = ::flock(handle->file, LOCK_EX | LOCK_NB); } while (result < 0 && errno == EINTR);
+            int const error = errno;
+            if (error == EWOULDBLOCK)
+            {
+                throw WriterLockHeld("cannot acquire " + LockPlace(directory) + ": another process holds it");
+            }
+            throw std::system_error(error, std::generic_category(), "cannot acquire the " + LockPlace(directory));
         }
-        bool const acquired = result == 0;
 #endif
-        if (!acquired)
-        {
-            throw std::runtime_error("cannot acquire training writer lock in " + directory.string());
-        }
         held_.push_back(std::move(handle));
     }
 }

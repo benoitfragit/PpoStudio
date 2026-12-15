@@ -18,6 +18,7 @@ class PromotionWindow final
 public:
     /**
      * @brief Counts one episode of the current level.
+     * @param success Whether the episode succeeded.
      * @param window Episodes per decision.
      * @param promotionRate Success rate over a full window that promotes.
      * @return True when this episode completes a window that promotes.

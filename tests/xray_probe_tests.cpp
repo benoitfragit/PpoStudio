@@ -1,0 +1,962 @@
+/**
+ * @file tests/xray_probe_tests.cpp
+ * @brief The decision X-ray probe (tools/xray_probe.hpp) against the network DLL it shadows.
+ * @details For PPO (the reach project, the categorical pong project, the switch task with a
+ * gru block) and MAPPO (tests/fixtures/team_graph, and team_line_graph with a gru block):
+ * the shadow's deterministic action equals the action of ppokit_policy_act /
+ * ppokit_team_policy_act bit for bit, the recorded distribution is the one that action comes
+ * from, the value equals the learner's own (de-normalized when the critic learns normalized
+ * targets), and the read-only accessors the probe relies on change nothing of a training:
+ * the checkpoint after N updates is the same with and without calling them.
+ */
+#include "xray_probe.hpp"
+
+#include "ppokit/artifacts/sha256.hpp"
+#include "ppokit/component/native_module.hpp"
+#include "ppokit/graph/graph_learner.hpp"
+#include "ppokit/graph/team_graph_learner.hpp"
+#include "ppokit/network/network_library.hpp"
+#include "ppokit/schema/block_graph_schema.hpp"
+#include "ppokit/schema/task_schema.hpp"
+#include "ppokit/schema/train_schema.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace ppokit;
+
+/** @brief Sizes of the trainings of the tests: small rollouts, a few updates. */
+constexpr std::size_t RolloutSteps = 32;
+constexpr std::size_t Minibatch = 16;
+constexpr std::size_t Epochs = 2;
+constexpr std::uint64_t Updates = 3;
+constexpr std::size_t EpisodeSteps = 6;
+constexpr std::size_t TeamCapacity = 3;
+constexpr std::size_t TeamObservationSize = 2;
+/** @brief Step of an episode from which agent 1 of the team is destroyed; agent 2 never exists. */
+constexpr std::size_t DestroyedAt = 3;
+constexpr double ProbabilityTolerance = 1e-12;
+
+int failures = 0;
+
+void Check(bool condition, std::string const& description)
+{
+    if (!condition)
+    {
+        std::cerr << "FAILED: " << description << '\n';
+        ++failures;
+    }
+}
+
+bool Contains(std::string const& text, std::string const& part)
+{
+    return text.find(part) != std::string::npos;
+}
+
+bool SameBits(float const* left, float const* right, std::size_t count)
+{
+    return std::memcmp(left, right, count * sizeof(float)) == 0;
+}
+
+std::string TextOf(std::filesystem::path const& path)
+{
+    std::ifstream in(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+void WriteText(std::filesystem::path const& path, std::string const& text)
+{
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << text;
+}
+
+/** @brief A checkpoint without its header line, which holds the time it was written. */
+std::string PayloadOf(std::filesystem::path const& path)
+{
+    std::string const text = TextOf(path);
+    return text.substr(text.find('\n') + 1);
+}
+
+std::filesystem::path Folder(std::string const& name)
+{
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_xray_probe_tests" / name;
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    return folder;
+}
+
+/** @brief The files of a project folder, with the small training sizes of these tests. */
+struct TestProject final
+{
+    explicit TestProject(std::filesystem::path const& folder)
+        : root(folder), task(schema::LoadTaskSchema(folder / "task.json")),
+          graphs(schema::LoadBlockGraph(folder / "network.json", task))
+    {
+        if (std::filesystem::exists(folder / "training.json"))
+        {
+            schema::TrainingPlan const plan = schema::LoadTrainingPlan(folder / "training.json");
+            settings = plan.ppo.Settings();
+            sequenceLength = plan.ppo.SequenceLength();
+        }
+        settings.minibatch = Minibatch;
+        settings.epochs = Epochs;
+    }
+
+    tools::XrayProbeSetup Setup(std::filesystem::path const& policy, std::filesystem::path const& training) const
+    {
+        tools::XrayProbeSetup setup;
+        setup.task = &task;
+        setup.graphs = &graphs;
+        setup.settings = settings;
+        setup.sequenceLength = sequenceLength;
+        setup.policyFile = policy;
+        setup.trainingFile = training;
+        return setup;
+    }
+
+    artifacts::ArtifactIdentity Identity() const { return schema::ArtifactIdentityOf(task, graphs); }
+
+    std::filesystem::path root;
+    schema::TaskSchema task;
+    schema::BlockGraphSchema graphs;
+    core::PpoSettings settings;
+    std::size_t sequenceLength = tools::XrayProbeSetup::DefaultSequenceLength;
+};
+
+/** @brief A project folder written for a test: a task file and the text of its networks. */
+std::filesystem::path WriteProject(std::string const& name, std::filesystem::path const& taskFile,
+    std::string const& networkText)
+{
+    std::filesystem::path const folder = Folder(name);
+    std::filesystem::copy_file(taskFile, folder / "task.json");
+    WriteText(folder / "network.json", networkText);
+    return folder;
+}
+
+graph::GraphLearnerCore MakeSingle(TestProject const& project)
+{
+    graph::GraphLearnerCore learner(schema::BuildGraph(project.graphs.actor), schema::BuildGraph(project.graphs.critic),
+        schema::MakePolicyLayout(project.graphs, project.task), project.settings, project.task.observation.size,
+        project.task.actionSize);
+    learner.SetSequenceLength(project.sequenceLength);
+    learner.ReserveRollout(RolloutSteps);
+    return learner;
+}
+
+/** @brief Observation of step `step` of the scripted single-agent episodes: bounded, never repeated. */
+std::vector<float> ObservationAt(std::size_t step, std::size_t size)
+{
+    std::vector<float> observation(size);
+    for (std::size_t index = 0; index < size; ++index)
+    {
+        observation[index] = std::sin(0.37F * static_cast<float>(step) + static_cast<float>(index));
+    }
+    return observation;
+}
+
+/** @brief Reads every output the distribution exposes; what a tool that inspects a decision does. */
+double ReadDistribution(graph::GraphLearnerCore const& learner)
+{
+    heads::ActionDistribution<double> const& distribution = learner.Distribution();
+    heads::HeadOutputs const& outputs = distribution.Outputs();
+    double sum = 0.0;
+    for (std::size_t component = 0; component < distribution.GaussianSize(); ++component)
+    {
+        sum += outputs.gaussianMeans[component] + outputs.gaussianLogStd[component];
+    }
+    for (std::size_t component = 0; component < distribution.BernoulliSize(); ++component)
+    {
+        sum += outputs.bernoulliLogits[component];
+    }
+    for (std::size_t logit = 0; logit < distribution.CategoricalLogits(); ++logit)
+    {
+        sum += outputs.categoricalLogits[logit];
+    }
+    return sum;
+}
+
+/**
+ * @brief Trains a single-agent learner on scripted episodes of EpisodeSteps steps.
+ * @param inspect True to read the distribution accessors after every decision.
+ * @param rewardOffset Added to every reward: returns far from zero for the value normalization.
+ * @return The statistics of each update.
+ */
+std::vector<core::UpdateStatistics> TrainSingle(graph::GraphLearnerCore& learner, TestProject const& project,
+    std::uint64_t updates, bool inspect, double rewardOffset = 0.0)
+{
+    std::size_t const observationSize = project.task.observation.size;
+    runtime::DynamicRolloutBuffer buffer(RolloutSteps, observationSize, project.task.actionSize, 1);
+    runtime::DynamicTransition row;
+    row.action.resize(project.task.actionSize);
+    std::vector<core::UpdateStatistics> statistics;
+    std::uint64_t const target = learner.Updates() + updates;
+    std::size_t step = 0;
+    double inspected = 0.0;
+    while (learner.Updates() < target)
+    {
+        row.observation = ObservationAt(step, observationSize);
+        learner.Decide(row.observation.data(), row.action.data(), row.logProbability, row.value);
+        if (inspect)
+        {
+            inspected += ReadDistribution(learner);
+        }
+        bool const last = step % EpisodeSteps == EpisodeSteps - 1;
+        row.reward = rewardOffset + 0.25 * row.observation[0] - 0.1 * row.action[0];
+        row.nextValue = learner.Value(ObservationAt(step + 1, observationSize).data());
+        row.end = last ? runtime::StepEnd::Truncated : runtime::StepEnd::Running;
+        buffer.Append(row, 0);
+        if (learner.Recurrent())
+        {
+            learner.RecordStep(buffer.Size() - 1, 0, row.end);
+        }
+        if (buffer.Full())
+        {
+            statistics.push_back(learner.Update(buffer));
+        }
+        ++step;
+    }
+    Check(!inspect || std::isfinite(inspected), "accessors: the distribution outputs are readable after a decision");
+    return statistics;
+}
+
+bool SameStatistics(std::vector<core::UpdateStatistics> const& left, std::vector<core::UpdateStatistics> const& right)
+{
+    bool same = left.size() == right.size();
+    for (std::size_t index = 0; same && index < left.size(); ++index)
+    {
+        same = left[index].policyLoss == right[index].policyLoss && left[index].valueLoss == right[index].valueLoss
+            && left[index].entropy == right[index].entropy && left[index].approximateKl == right[index].approximateKl
+            && left[index].explainedVariance == right[index].explainedVariance;
+    }
+    return same;
+}
+
+/** @brief A trained single-agent learner and its two files. */
+struct TrainedSingle final
+{
+    TrainedSingle(TestProject const& project, std::filesystem::path const& folder, double rewardOffset = 0.0)
+        : learner(MakeSingle(project)), training(folder / "training.ppokit"), policy(folder / "policy.ppokit")
+    {
+        statistics = TrainSingle(learner, project, Updates, true, rewardOffset);
+        learner.SaveTraining(training, project.Identity());
+        learner.SavePolicy(policy, project.Identity());
+    }
+
+    graph::GraphLearnerCore learner;
+    std::filesystem::path training;
+    std::filesystem::path policy;
+    std::vector<core::UpdateStatistics> statistics;
+};
+
+/** @brief What building a probe throws, or "". */
+std::string ProbeError(tools::XrayProbeSetup const& setup)
+{
+    try
+    {
+        tools::XrayProbe probe(setup);
+    }
+    catch (std::exception const& failure)
+    {
+        return failure.what();
+    }
+    return "";
+}
+
+void BackendsWithAShadow()
+{
+    Check(tools::XrayBackendSupported(PPOKIT_GRAPH_DYNAMIC_BACKEND) && tools::XrayBackendSupported("graph"),
+        "the graph backends have a shadow");
+    Check(!tools::XrayBackendSupported("native") && !tools::XrayBackendSupported(""),
+        "a native backend has none: X-ray unavailable");
+    Check(Contains(ProbeError(tools::XrayProbeSetup{}), "a task and its networks"),
+        "a probe without project is refused in words");
+}
+
+/** @brief Reading the distribution after every decision leaves the training as it was, bit for bit. */
+void SingleAccessorsChangeNothing(TestProject const& project, TrainedSingle const& inspected,
+    std::filesystem::path const& folder)
+{
+    graph::GraphLearnerCore plain = MakeSingle(project);
+    std::vector<core::UpdateStatistics> const statistics = TrainSingle(plain, project, Updates, false);
+    plain.SaveTraining(folder / "plain.ppokit", project.Identity());
+    Check(SameStatistics(statistics, inspected.statistics),
+        "PPO accessors: the update statistics are the same with and without reading the distribution");
+    Check(PayloadOf(folder / "plain.ppokit") == PayloadOf(inspected.training),
+        "PPO accessors: the training checkpoint is the same, byte for byte");
+}
+
+/** @brief The reach project: Gaussian actions, the value of the learner, the records of an episode. */
+void ShadowOfAGaussianPolicy()
+{
+    TestProject const project(PPOKIT_REACH_DIR);
+    std::filesystem::path const folder = Folder("reach");
+    TrainedSingle trained(project, folder);
+    SingleAccessorsChangeNothing(project, trained, folder);
+
+    auto const library = network::NetworkLibrary::Open(PPOKIT_SHARED_GRAPH_NETWORK, {}, &project.task);
+    network::Policy policy(library, project.root, trained.policy);
+    tools::XrayProbe probe(project.Setup(trained.policy, trained.training));
+    view::XrayHeader const& header = probe.Header();
+    Check(header.hasValue && probe.ValueNote().empty() && !header.recurrent && !header.hasCriticInput
+            && header.agentCapacity == 1 && header.update == Updates
+            && header.policySha256 == artifacts::Sha256OfFile(trained.policy)
+            && header.gamma == project.settings.gamma && header.lambda == project.settings.lambda,
+        "PPO probe: the header tells the policy, its update and that the value is recorded");
+    Check(header.observationGroups.size() == 2 && header.observationGroups[0].name == "target"
+            && header.observationGroups[0].featureNames == std::vector<std::string>({"dx", "dy"})
+            && header.observationGroups[1].offset == 2 && header.action == std::vector<std::string>({"vx", "vy"})
+            && header.heads.gaussianAxes == std::vector<std::size_t>({0, 1}) && header.rewardChannels.size() == 3
+            && header.rewardChannels[2] == "Goal" && header.criticGroups.empty(),
+        "PPO probe: the header names the observation groups, actions, heads and reward channels of task.json");
+
+    std::filesystem::path const file = folder / "episode.xray";
+    view::XrayWriter writer(file, header);
+    probe.RecordTo(&writer);
+    view::XrayLayout const layout = probe.Layout();
+    std::size_t const observationSize = project.task.observation.size;
+    constexpr std::uint32_t Episode = 7;
+    bool sameAction = true;
+    bool sameMean = true;
+    bool sameLogStd = true;
+    bool sameValue = true;
+    policy.StartEpisode();
+    probe.StartEpisode(Episode);
+    for (std::size_t step = 0; step < EpisodeSteps; ++step)
+    {
+        std::vector<float> const observation = ObservationAt(100 + step, observationSize);
+        std::array<float, 2> action{};
+        policy.Act(observation.data(), action.data(), true);
+        probe.Decide(observation.data(), nullptr, action.data());
+        float const* const row = probe.Rows();
+        sameAction = sameAction && SameBits(probe.ShadowActions(), action.data(), 2);
+        sameMean = sameMean && SameBits(row + layout.GaussianMean(), action.data(), 2)
+            && SameBits(row + layout.Action(), action.data(), 2)
+            && SameBits(row + view::XrayLayout::Observation, observation.data(), observationSize);
+        sameLogStd = sameLogStd && row[layout.GaussianLogStd()] == static_cast<float>(trained.learner.LogStd(0))
+            && row[layout.GaussianLogStd() + 1] == static_cast<float>(trained.learner.LogStd(1));
+        sameValue = sameValue
+            && row[layout.Value()] == static_cast<float>(trained.learner.Value(observation.data()));
+        double const reward = 0.5 + static_cast<double>(step);
+        std::array<double, 3> const channels{reward, -1.0, 0.25};
+        bool const last = step + 1 == EpisodeSteps;
+        probe.Close(&reward, channels.data(), last ? runtime::StepEnd::Truncated : runtime::StepEnd::Running,
+            ObservationAt(101 + step, observationSize).data(), nullptr);
+    }
+    Check(sameAction, "PPO probe: the shadow's action equals the action of ppokit_policy_act, bit for bit");
+    Check(sameMean, "PPO probe: the recorded means are the deterministic action; observation and action are recorded");
+    Check(sameLogStd, "PPO probe: the recorded log standard deviations are the learner's");
+    Check(sameValue, "PPO probe: the recorded value equals the learner's own value");
+    Check(probe.Verified() && probe.Decisions() == EpisodeSteps && probe.Mismatches() == 0 && probe.Finish(),
+        "PPO probe: deterministic play is verified");
+
+    view::Xray const xray = view::ReadXray(file);
+    std::vector<float> const finalObservation = ObservationAt(100 + EpisodeSteps, observationSize);
+    Check(xray.header.verified && xray.records.size() == EpisodeSteps + 1 && xray.episodes.size() == 1
+            && xray.episodes[0].episode == Episode && xray.records[EpisodeSteps].terminal
+            && xray.records[EpisodeSteps].end == PPOKIT_STEP_TRUNCATED && xray.records[2].end == PPOKIT_STEP_RUNNING,
+        "PPO probe: one record per step and a terminal record, as the frames of a replay");
+    Check(xray.records[3].rows[layout.Reward()] == 3.5F && xray.records[3].rows[layout.Channels() + 1] == -1.F
+            && xray.records[3].rows[layout.Channels() + 2] == 0.25F
+            && xray.records[3].rows[view::XrayLayout::Available] == 1.F,
+        "PPO probe: the reward and its channels are recorded with the step");
+    float const* const terminal = xray.records[EpisodeSteps].rows.data();
+    Check(SameBits(terminal + view::XrayLayout::Observation, finalObservation.data(), observationSize)
+            && terminal[layout.Value()] == static_cast<float>(trained.learner.Value(finalObservation.data())),
+        "PPO probe: the terminal record of a truncated episode holds its last state and its value");
+
+    // A sampled or foreign action is told apart.
+    std::vector<float> const observation = ObservationAt(300, observationSize);
+    std::array<float, 2> action{};
+    policy.Act(observation.data(), action.data(), true);
+    action[1] = std::nextafter(action[1], 2.F);
+    probe.StartEpisode(Episode + 1);
+    probe.Decide(observation.data(), nullptr, action.data());
+    Check(!probe.Verified() && probe.Mismatches() == 1, "PPO probe: an action that is not the shadow's is counted");
+}
+
+/** @brief Whether the probe of `policy` with `training` records no value, for the other generation, and still acts as the policy. */
+bool OtherGeneration(TestProject const& project, std::filesystem::path const& policy,
+    std::filesystem::path const& training, std::vector<float> const& observation, std::array<float, 2> const& action)
+{
+    tools::XrayProbe probe(project.Setup(policy, training));
+    probe.StartEpisode(0);
+    probe.Decide(observation.data(), nullptr, action.data());
+    return !probe.Header().hasValue && probe.ValueNote() == tools::XrayOtherGenerationNote
+        && probe.Rows()[probe.Layout().Value()] == 0.F && probe.Verified();
+}
+
+/**
+ * @brief Training artifacts that hold the very actor of the policy file, beside the critic
+ *        and statistics of another update, or of another run at the same update: the actor
+ *        does not tell them apart, the generation does.
+ */
+void OtherGenerationsWithTheSameActor(TestProject const& project, TrainedSingle& trained,
+    std::filesystem::path const& folder, std::vector<float> const& observation, std::array<float, 2> const& action)
+{
+    // Its own later update, with the actor of the policy file put back over it.
+    trained.learner.LoadPolicy(trained.policy, project.Identity());
+    trained.learner.SaveTraining(folder / "later-critic.ppokit", project.Identity());
+    Check(OtherGeneration(project, trained.policy, folder / "later-critic.ppokit", observation, action),
+        "PPO probe: the critic of another update beside the same actor gives no value");
+
+    // Another run (another seed) at the same update, with the same actor.
+    TestProject otherRun = project;
+    otherRun.settings.seed = project.settings.seed + 1;
+    graph::GraphLearnerCore other = MakeSingle(otherRun);
+    (void)TrainSingle(other, otherRun, Updates, false);
+    other.LoadPolicy(trained.policy, project.Identity());
+    other.SaveTraining(folder / "other-run.ppokit", project.Identity());
+    Check(artifacts::ReadArtifactHeader(folder / "other-run.ppokit").updates
+                == artifacts::ReadArtifactHeader(trained.policy).updates
+            && OtherGeneration(project, trained.policy, folder / "other-run.ppokit", observation, action),
+        "PPO probe: the critic of another run at the same update beside the same actor gives no value");
+}
+
+void ValueNeedsAMatchingTrainingArtifact()
+{
+    TestProject const project(PPOKIT_REACH_DIR);
+    std::filesystem::path const folder = Folder("reach_value");
+    TrainedSingle trained(project, folder);
+    std::vector<float> const observation = ObservationAt(5, project.task.observation.size);
+    std::array<float, 2> action{};
+    trained.learner.Mean(observation.data(), action.data());
+
+    tools::XrayProbe alone(project.Setup(trained.policy, {}));
+    alone.StartEpisode(0);
+    alone.Decide(observation.data(), nullptr, action.data());
+    Check(!alone.Header().hasValue && Contains(alone.ValueNote(), "no training artifact")
+            && alone.Rows()[alone.Layout().Value()] == 0.F && alone.Verified(),
+        "PPO probe: a policy artifact alone gives the distribution and no value");
+
+    // One more update: the training artifact is of another generation than the policy file.
+    (void)TrainSingle(trained.learner, project, 1, false);
+    trained.learner.SaveTraining(folder / "later.ppokit", project.Identity());
+    tools::XrayProbe other(project.Setup(trained.policy, folder / "later.ppokit"));
+    other.StartEpisode(0);
+    other.Decide(observation.data(), nullptr, action.data());
+    Check(!other.Header().hasValue && other.ValueNote() == tools::XrayOtherGenerationNote && other.Verified(),
+        "PPO probe: a training artifact of another generation gives no value, and the actor stays the policy's");
+    OtherGenerationsWithTheSameActor(project, trained, folder, observation, action);
+
+    tools::XrayProbe damaged(project.Setup(trained.policy, folder / "missing.ppokit"));
+    Check(!damaged.Header().hasValue && Contains(damaged.ValueNote(), "does not load"),
+        "PPO probe: a training artifact that does not load gives no value and the reason");
+
+    bool refused = false;
+    try
+    {
+        tools::XrayProbe probe(project.Setup(trained.policy, {}));
+        probe.Decide(observation.data(), nullptr, action.data());
+    }
+    catch (std::logic_error const&)
+    {
+        refused = true;
+    }
+    Check(refused, "PPO probe: a decision outside an episode is refused");
+    refused = false;
+    try
+    {
+        double const reward = 0.0;
+        alone.Close(&reward, nullptr, runtime::StepEnd::Running);
+        alone.Close(&reward, nullptr, runtime::StepEnd::Running);
+    }
+    catch (std::logic_error const&)
+    {
+        refused = true;
+    }
+    Check(refused, "PPO probe: a step is closed once");
+}
+
+/** @brief With value normalization the critic outputs normalized values: the probe records returns. */
+void NormalizedCriticIsRecordedInReturnUnits()
+{
+    constexpr double RewardOffset = 5.0;
+    TestProject project(PPOKIT_REACH_DIR);
+    project.settings.valueNormalization = core::ValueNormalization::Running;
+    std::filesystem::path const folder = Folder("reach_normalized");
+    TrainedSingle trained(project, folder, RewardOffset);
+    core::ValueNormalizer const& statistics = trained.learner.ValueStatistics();
+    Check(statistics.Enabled() && statistics.Mean() > 1.0 && statistics.Deviation() != 1.0,
+        "value normalization: the critic of the fixture learns normalized targets");
+    tools::XrayProbe probe(project.Setup(trained.policy, trained.training));
+    std::vector<float> const observation = ObservationAt(11, project.task.observation.size);
+    std::array<float, 2> action{};
+    trained.learner.Mean(observation.data(), action.data());
+    probe.StartEpisode(0);
+    probe.Decide(observation.data(), nullptr, action.data());
+    float const recorded = probe.Rows()[probe.Layout().Value()];
+    double const own = trained.learner.Value(observation.data());
+    Check(probe.Header().hasValue && recorded == static_cast<float>(own),
+        "value normalization: the recorded value is the learner's de-normalized value");
+    // The raw critic output is (V - mean) / deviation: the recorded value is not it.
+    Check(std::abs(static_cast<double>(recorded) - statistics.Normalize(own)) > 0.5,
+        "value normalization: the recorded value is in the unit of the returns, not the critic's scale");
+}
+
+/** @brief The pong project: a categorical action, probabilities that sum to 1. */
+void ShadowOfACategoricalPolicy()
+{
+    TestProject const project(PPOKIT_PONG_DIR);
+    std::filesystem::path const folder = Folder("pong");
+    TrainedSingle trained(project, folder);
+    SingleAccessorsChangeNothing(project, trained, folder);
+
+    auto const library = network::NetworkLibrary::Open(PPOKIT_SHARED_GRAPH_NETWORK, {}, &project.task);
+    network::Policy policy(library, project.root, trained.policy);
+    tools::XrayProbe probe(project.Setup(trained.policy, trained.training));
+    view::XrayLayout const layout = probe.Layout();
+    Check(probe.Header().heads.categorical.size() == 1 && probe.Header().heads.categorical[0].categories == 3
+            && layout.categoricalLogits == 3 && layout.gaussianSize == 0 && probe.Header().hasValue,
+        "categorical probe: the header describes the categorical head");
+    bool sameAction = true;
+    bool sumsToOne = true;
+    bool mostLikely = true;
+    bool sameValue = true;
+    probe.StartEpisode(0);
+    for (std::size_t step = 0; step < 2 * EpisodeSteps; ++step)
+    {
+        std::vector<float> const observation = ObservationAt(40 + step, project.task.observation.size);
+        float action = -1.F;
+        policy.Act(observation.data(), &action, true);
+        probe.Decide(observation.data(), nullptr, &action);
+        float const* const row = probe.Rows();
+        std::vector<double> const probabilities =
+            view::CategoricalProbabilities(row + layout.CategoricalLogit(), nullptr, 3);
+        double const sum = probabilities[0] + probabilities[1] + probabilities[2];
+        std::size_t const best = static_cast<std::size_t>(
+            std::max_element(probabilities.begin(), probabilities.end()) - probabilities.begin());
+        sameAction = sameAction && SameBits(probe.ShadowActions(), &action, 1);
+        sumsToOne = sumsToOne && std::abs(sum - 1.0) < ProbabilityTolerance;
+        mostLikely = mostLikely && action == static_cast<float>(best);
+        sameValue = sameValue && row[layout.Value()] == static_cast<float>(trained.learner.Value(observation.data()));
+        double const reward = 1.0;
+        probe.Close(&reward, nullptr, runtime::StepEnd::Running);
+    }
+    Check(sameAction && probe.Verified(), "categorical probe: the shadow's category equals the DLL's, bit for bit");
+    Check(sumsToOne, "categorical probe: the probabilities of the recorded logits sum to 1");
+    Check(mostLikely, "categorical probe: the category taken is the most likely one");
+    Check(sameValue, "categorical probe: the recorded value equals the learner's own value");
+}
+
+/** @brief Networks of the switch task with a gru block in the actor, and in the critic when asked. */
+std::string SwitchNetworks(bool criticMemory)
+{
+    std::string const criticMiddle = criticMemory ? R"({ "type": "gru", "width": 5 })"
+                                                  : R"({ "type": "dense", "width": 5, "activation": "tanh" })";
+    return R"({
+      "schema": "ppokit.graph/2",
+      "actor": {
+        "nodes": {
+          "state":  { "type": "input", "from": "observation.state" },
+          "seen":   { "type": "dense", "width": 8, "activation": "tanh" },
+          "middle": { "type": "gru", "width": 6 },
+          "move":   { "type": "gaussian_head" },
+          "press":  { "type": "bernoulli_head" }
+        },
+        "edges": [ ["state", "seen"], ["seen", "middle"], ["middle", "move"], ["middle", "press"] ]
+      },
+      "critic": {
+        "nodes": {
+          "state":  { "type": "input", "from": "observation.state" },
+          "middle": )" + criticMiddle + R"(,
+          "value":  { "type": "value" }
+        },
+        "edges": [ ["state", "middle"], ["middle", "value"] ]
+      }
+    })";
+}
+
+/** @brief A policy with memory: the shadow follows the episodes with its own memory. */
+void ShadowOfAPolicyWithMemory(bool criticMemory)
+{
+    std::string const name = criticMemory ? "switch_critic_memory" : "switch_actor_memory";
+    TestProject const project(WriteProject(name, PPOKIT_SWITCH_TASK, SwitchNetworks(criticMemory)));
+    std::filesystem::path const folder = project.root / "files";
+    std::filesystem::create_directories(folder);
+    TrainedSingle trained(project, folder);
+
+    auto const library = network::NetworkLibrary::Open(PPOKIT_SHARED_GRAPH_NETWORK, {}, &project.task);
+    network::Policy policy(library, project.root, trained.policy);
+    tools::XrayProbe probe(project.Setup(trained.policy, trained.training));
+    view::XrayLayout const layout = probe.Layout();
+    Check(probe.Header().recurrent && probe.Header().hasValue == !criticMemory
+            && Contains(probe.ValueNote(), criticMemory ? "critic has a memory" : ""),
+        name + ": the header flags the memory, and the value only of a critic without one");
+    bool sameAction = true;
+    bool decisionFollowsLogit = true;
+    for (std::uint32_t episode = 0; episode < 2; ++episode)
+    {
+        policy.StartEpisode();
+        probe.StartEpisode(episode);
+        for (std::size_t step = 0; step < EpisodeSteps; ++step)
+        {
+            std::vector<float> const observation = ObservationAt(9 * episode + step, project.task.observation.size);
+            std::array<float, 2> action{};
+            policy.Act(observation.data(), action.data(), true);
+            probe.Decide(observation.data(), nullptr, action.data());
+            sameAction = sameAction && SameBits(probe.ShadowActions(), action.data(), 2);
+            decisionFollowsLogit = decisionFollowsLogit
+                && (action[1] == 1.F) == (probe.Rows()[layout.BernoulliLogit()] > 0.F)
+                && SameBits(probe.Rows() + layout.GaussianMean(), action.data(), 1);
+            double const reward = 0.0;
+            bool const last = step + 1 == EpisodeSteps;
+            probe.Close(&reward, nullptr, last ? runtime::StepEnd::Terminated : runtime::StepEnd::Running);
+        }
+    }
+    Check(sameAction && probe.Verified(),
+        name + ": the shadow's action equals the DLL's over two episodes, bit for bit");
+    Check(decisionFollowsLogit, name + ": the Bernoulli decision follows the recorded logit");
+}
+
+/** @brief One step of the scripted team: agents 0 and 1 present, agent 1 destroyed half-way. */
+struct TeamStep final
+{
+    std::array<float, TeamCapacity * TeamObservationSize> observations{};
+    std::array<std::uint8_t, TeamCapacity> available{};
+};
+
+TeamStep TeamStepOf(std::size_t episodeStep, std::size_t episode)
+{
+    TeamStep step;
+    for (std::size_t agent = 0; agent < TeamCapacity; ++agent)
+    {
+        step.observations[agent * TeamObservationSize] =
+            std::sin(0.3F * static_cast<float>(episodeStep + 7 * episode) + static_cast<float>(agent));
+        step.observations[agent * TeamObservationSize + 1] = 0.1F * static_cast<float>(episodeStep);
+    }
+    step.available = {1, static_cast<std::uint8_t>(episodeStep < DestroyedAt ? 1 : 0), 0};
+    return step;
+}
+
+/** @brief The members of every scripted episode: the agents present at its first step. */
+constexpr std::array<std::uint8_t, TeamCapacity> TeamMembers{1, 1, 0};
+
+/**
+ * @brief Trains a team learner on the scripted episodes.
+ * @param inspect True to call Means and PeekCritic between every Act and its Observe.
+ */
+void TrainTeam(graph::TeamGraphLearner& learner, std::uint64_t updates, bool inspect, double rewardOffset = 0.0)
+{
+    std::uint64_t const target = learner.Updates() + updates;
+    std::size_t clock = 0;
+    std::array<float, TeamCapacity> values{};
+    double inspected = 0.0;
+    while (learner.Updates() < target)
+    {
+        std::size_t const episode = clock / EpisodeSteps;
+        std::size_t const episodeStep = clock % EpisodeSteps;
+        TeamStep const now = TeamStepOf(episodeStep, episode);
+        std::array<float, TeamCapacity> chosen{};
+        learner.Act(now.observations.data(), now.available.data(), chosen.data(), false);
+        if (inspect && !learner.Recurrent())
+        {
+            learner.PeekCritic(now.observations.data(), now.available.data(), TeamMembers.data(), values.data(), nullptr);
+            inspected += static_cast<double>(values[0]) + static_cast<double>(learner.Means()[0]);
+        }
+        TeamStep const next = TeamStepOf(episodeStep + 1, episode);
+        std::array<double, TeamCapacity> const rewards{rewardOffset + 0.5 + chosen[0], rewardOffset + 0.5 - chosen[1], 0.0};
+        bool const last = episodeStep + 1 == EpisodeSteps;
+        (void)learner.Observe(next.observations.data(), next.available.data(), rewards.data(),
+            last ? runtime::StepEnd::Truncated : runtime::StepEnd::Running);
+        ++clock;
+    }
+    Check(std::isfinite(inspected), "team accessors: the values and means are finite");
+}
+
+/** @brief The value and critic input of each member, computed from the models as Observe does. */
+struct TeamReference final
+{
+    std::array<float, TeamCapacity> values{};
+    std::vector<float> critics;
+    std::vector<float> means;
+};
+
+TeamReference ReferenceOf(graph::TeamGraphLearner& learner, TestProject const& project, TeamStep const& step)
+{
+    graph::TeamGraphModels& models = learner.Models();
+    std::size_t const width = project.graphs.teamCritic->width;
+    std::size_t const criticSize = project.task.critic->size;
+    std::array<float const*, TeamCapacity> rows{};
+    std::vector<bool> members(TeamCapacity);
+    std::vector<bool> alive(TeamCapacity);
+    for (std::size_t agent = 0; agent < TeamCapacity; ++agent)
+    {
+        members[agent] = TeamMembers[agent] != 0;
+        alive[agent] = step.available[agent] != 0;
+        rows[agent] = members[agent] ? step.observations.data() + agent * TeamObservationSize : nullptr;
+    }
+    TeamReference reference;
+    reference.means.assign(TeamCapacity * models.OutputSize(), 0.F);
+    reference.critics.assign(TeamCapacity * criticSize, 0.F);
+    std::vector<float> features(TeamCapacity * width, 0.F);
+    models.ActorMeansAndFeatures(rows.data(), TeamCapacity, reference.means.data(),
+        models.Actor().Find(project.graphs.teamCritic->features), width, features.data());
+    graph::TeamCriticBuilder builder(*project.graphs.teamCritic, *project.task.critic, TeamCapacity);
+    builder.Build(features.data(), members, alive, reference.critics.data());
+    std::array<float const*, TeamCapacity> criticRows{};
+    for (std::size_t agent = 0; agent < TeamCapacity; ++agent)
+    {
+        criticRows[agent] = members[agent] ? reference.critics.data() + agent * criticSize : nullptr;
+    }
+    models.CriticValues(criticRows.data(), TeamCapacity, reference.values.data());
+    for (std::size_t agent = 0; agent < TeamCapacity; ++agent)
+    {
+        if (members[agent])
+        {
+            reference.values[agent] = static_cast<float>(learner.ValueStatistics().Denormalize(reference.values[agent]));
+        }
+    }
+    return reference;
+}
+
+/** @brief Means and PeekCritic between Act and Observe leave the training as it was, bit for bit. */
+void TeamAccessorsChangeNothing(TestProject const& project, std::filesystem::path const& folder)
+{
+    graph::TeamGraphLearner plain(project.task, project.graphs, project.settings, RolloutSteps);
+    graph::TeamGraphLearner inspected(project.task, project.graphs, project.settings, RolloutSteps);
+    TrainTeam(plain, Updates, false);
+    TrainTeam(inspected, Updates, true);
+    plain.SaveTraining(folder / "plain.ppokit", project.Identity());
+    inspected.SaveTraining(folder / "inspected.ppokit", project.Identity());
+    Check(plain.LastUpdate().policyLoss == inspected.LastUpdate().policyLoss
+            && plain.LastUpdate().valueLoss == inspected.LastUpdate().valueLoss,
+        "MAPPO accessors: the update statistics are the same with and without Means and PeekCritic");
+    Check(PayloadOf(folder / "plain.ppokit") == PayloadOf(folder / "inspected.ppokit"),
+        "MAPPO accessors: the training checkpoint is the same, byte for byte");
+
+    // A peek names its team: it neither needs nor disturbs the learner's episode.
+    TeamStep const step = TeamStepOf(1, 0);
+    std::array<std::uint8_t, TeamCapacity> const joined{1, 1, 1};
+    std::array<float, TeamCapacity> values{};
+    bool refused = false;
+    try
+    {
+        inspected.PeekCritic(step.observations.data(), joined.data(), TeamMembers.data(), values.data(), nullptr);
+    }
+    catch (std::invalid_argument const&)
+    {
+        refused = true;
+    }
+    Check(refused, "PeekCritic: an available agent that is not a member is refused");
+    inspected.PeekCritic(step.observations.data(), step.available.data(), nullptr, values.data(), nullptr);
+    Check(values[2] == 0.F && std::isfinite(values[0]), "PeekCritic: without members, the available agents are the team");
+}
+
+/** @brief tests/fixtures/team_graph: the team policy, the centralized critic input and its value. */
+void ShadowOfATeam(bool normalizedValues)
+{
+    constexpr double RewardOffset = 5.0;
+    TestProject project(PPOKIT_TEAM_GRAPH_PROJECT);
+    if (normalizedValues)
+    {
+        project.settings.valueNormalization = core::ValueNormalization::Running;
+    }
+    std::string const name = normalizedValues ? "team_normalized" : "team";
+    std::filesystem::path const folder = Folder(name);
+    if (!normalizedValues)
+    {
+        TeamAccessorsChangeNothing(project, folder);
+    }
+    graph::TeamGraphLearner learner(project.task, project.graphs, project.settings, RolloutSteps);
+    TrainTeam(learner, Updates, true, normalizedValues ? RewardOffset : 0.0);
+    learner.SaveTraining(folder / "training.ppokit", project.Identity());
+    learner.SavePolicy(folder / "policy.ppokit", project.Identity());
+    Check(learner.ValueStatistics().Enabled() == normalizedValues,
+        name + ": the critic learns normalized targets only when training.json asks");
+
+    auto const library = network::NetworkLibrary::Open(PPOKIT_SHARED_GRAPH_NETWORK, {}, &project.task);
+    network::TeamPolicy policy(library, project.root, folder / "policy.ppokit");
+    tools::XrayProbe probe(project.Setup(folder / "policy.ppokit", folder / "training.ppokit"));
+    view::XrayHeader const& header = probe.Header();
+    view::XrayLayout const layout = probe.Layout();
+    std::size_t const criticSize = project.task.critic->size;
+    Check(header.agentCapacity == TeamCapacity && header.hasValue && header.hasCriticInput && !header.recurrent
+            && header.criticGroups.size() == 5 && layout.criticSize == criticSize && header.update == Updates,
+        name + ": the header describes the team and its centralized critic input");
+
+    std::filesystem::path const file = folder / "episode.xray";
+    view::XrayWriter writer(file, header);
+    probe.RecordTo(&writer);
+    bool sameAction = true;
+    bool sameDistribution = true;
+    bool sameValue = true;
+    bool sameCritic = true;
+    bool absentIsEmpty = true;
+    bool returnUnits = true;
+    policy.StartEpisode();
+    probe.StartEpisode(0);
+    for (std::size_t step = 0; step < EpisodeSteps; ++step)
+    {
+        TeamStep const now = TeamStepOf(step, 2);
+        std::array<float, TeamCapacity> actions{};
+        policy.Act(now.observations.data(), now.available.data(), actions.data());
+        probe.Decide(now.observations.data(), now.available.data(), actions.data());
+        TeamReference const reference = ReferenceOf(learner, project, now);
+        sameAction = sameAction && SameBits(probe.ShadowActions(), actions.data(), TeamCapacity);
+        for (std::size_t agent = 0; agent < TeamCapacity; ++agent)
+        {
+            float const* const row = probe.Rows() + agent * layout.RowFloats();
+            bool const present = now.available[agent] != 0;
+            sameDistribution = sameDistribution && row[view::XrayLayout::Available] == (present ? 1.F : 0.F)
+                && row[layout.GaussianMean()] == (present ? actions[agent] : 0.F)
+                && row[layout.GaussianLogStd()] == (present ? learner.Models().LogStd(0) : 0.F);
+            sameValue = sameValue && row[layout.Value()] == reference.values[agent];
+            sameCritic = sameCritic
+                && SameBits(row + layout.CriticInput(), reference.critics.data() + agent * criticSize, criticSize);
+        }
+        float const* const absent = probe.Rows() + 2 * layout.RowFloats();
+        absentIsEmpty = absentIsEmpty && absent[layout.Value()] == 0.F && absent[layout.CriticInput()] == 0.F
+            && absent[layout.Action()] == 0.F;
+        // The raw critic output of agent 0, in the critic's scale.
+        double const raw = learner.ValueStatistics().Normalize(reference.values[0]);
+        returnUnits = returnUnits
+            && (std::abs(raw - static_cast<double>(probe.Rows()[layout.Value()])) > 0.5) == normalizedValues;
+        TeamStep const next = TeamStepOf(step + 1, 2);
+        std::array<double, TeamCapacity> const rewards{1.0, 2.0, 0.0};
+        std::array<double, TeamCapacity> const channels{1.0, 2.0, 0.0};
+        bool const last = step + 1 == EpisodeSteps;
+        probe.Close(rewards.data(), channels.data(), last ? runtime::StepEnd::Truncated : runtime::StepEnd::Running,
+            next.observations.data(), next.available.data());
+    }
+    Check(sameAction && probe.Verified(),
+        name + ": the shadow's actions equal those of ppokit_team_policy_act, bit for bit");
+    Check(sameDistribution, name + ": each present agent's mean is its action; absent and destroyed agents have none");
+    Check(sameValue, name + ": the recorded value of each member equals the centralized critic's own, de-normalized");
+    Check(sameCritic, name + ": the recorded critic input is the one the critic reads");
+    Check(absentIsEmpty, name + ": the row of an agent that never existed is empty");
+    Check(returnUnits, name + ": the value is recorded in the unit of the returns");
+    Check(probe.Finish(), name + ": the file is finished");
+
+    view::Xray const xray = view::ReadXray(file);
+    TeamReference const last = ReferenceOf(learner, project, TeamStepOf(EpisodeSteps, 2));
+    float const* const terminal = xray.records[EpisodeSteps].rows.data();
+    Check(xray.header.verified && xray.records.size() == EpisodeSteps + 1
+            && terminal[layout.Value()] == last.values[0]
+            && terminal[layout.RowFloats() + layout.Value()] == last.values[1]
+            && xray.records[1].rows[layout.RowFloats() + layout.Reward()] == 2.F
+            && xray.records[1].rows[layout.RowFloats() + layout.Channels()] == 2.F,
+        name + ": the file holds the team's rewards and the value of the state a truncated episode ended in");
+    // After its destruction agent 1 is still a member: no decision, but a value.
+    float const* const destroyed = xray.records[DestroyedAt].rows.data() + layout.RowFloats();
+    Check(destroyed[view::XrayLayout::Available] == 0.F && destroyed[layout.GaussianMean()] == 0.F
+            && destroyed[layout.Value()] != 0.F,
+        name + ": a destroyed member keeps a value and has no distribution");
+}
+
+/** @brief team_line_graph with a gru block in the actor: actions verified, no value (version 1). */
+void ShadowOfATeamWithMemory()
+{
+    std::string text = TextOf(std::filesystem::path(PPOKIT_TEAM_LINE_GRAPH_PROJECT) / "network.json");
+    std::string const dense = R"("embed": { "type": "dense", "width": 4, "activation": "tanh" })";
+    std::size_t const at = text.find(dense);
+    Check(at != std::string::npos, "team with memory: the fixture has the block to replace");
+    if (at == std::string::npos)
+    {
+        return;
+    }
+    text.replace(at, dense.size(), R"("embed": { "type": "gru", "width": 4 })");
+    std::filesystem::path const root = WriteProject("team_memory",
+        std::filesystem::path(PPOKIT_TEAM_LINE_GRAPH_PROJECT) / "task.json", text);
+    std::filesystem::copy_file(std::filesystem::path(PPOKIT_TEAM_LINE_GRAPH_PROJECT) / "training.json",
+        root / "training.json");
+    TestProject const project(root);
+    graph::TeamGraphLearner learner(project.task, project.graphs, project.settings, RolloutSteps, 1,
+        project.sequenceLength);
+    TrainTeam(learner, 1, true);
+    learner.SaveTraining(root / "training.ppokit", project.Identity());
+    learner.SavePolicy(root / "policy.ppokit", project.Identity());
+
+    auto const library = network::NetworkLibrary::Open(PPOKIT_SHARED_GRAPH_NETWORK, {}, &project.task);
+    network::TeamPolicy policy(library, root, root / "policy.ppokit");
+    tools::XrayProbe probe(project.Setup(root / "policy.ppokit", root / "training.ppokit"));
+    view::XrayLayout const layout = probe.Layout();
+    Check(probe.Header().recurrent && !probe.Header().hasValue && !probe.Header().hasCriticInput
+            && Contains(probe.ValueNote(), "memory"),
+        "team with memory: the header flags the limits of version 1 (no value, no critic input)");
+    bool sameAction = true;
+    bool sameMean = true;
+    for (std::uint32_t episode = 0; episode < 2; ++episode)
+    {
+        policy.StartEpisode();
+        probe.StartEpisode(episode);
+        for (std::size_t step = 0; step < EpisodeSteps; ++step)
+        {
+            TeamStep const now = TeamStepOf(step, episode);
+            std::array<float, TeamCapacity> actions{};
+            policy.Act(now.observations.data(), now.available.data(), actions.data());
+            probe.Decide(now.observations.data(), now.available.data(), actions.data());
+            sameAction = sameAction && SameBits(probe.ShadowActions(), actions.data(), TeamCapacity);
+            sameMean = sameMean && probe.Rows()[layout.GaussianMean()] == actions[0]
+                && probe.Rows()[layout.Value()] == 0.F;
+            std::array<double, TeamCapacity> const rewards{0.0, 0.0, 0.0};
+            std::array<double, 2 * TeamCapacity> const channels{};
+            bool const last = step + 1 == EpisodeSteps;
+            TeamStep const next = TeamStepOf(step + 1, episode);
+            probe.Close(rewards.data(), channels.data(), last ? runtime::StepEnd::Truncated : runtime::StepEnd::Running,
+                next.observations.data(), next.available.data());
+        }
+    }
+    Check(sameAction && probe.Verified(),
+        "team with memory: the shadow's actions equal the DLL's over two episodes, bit for bit");
+    Check(sameMean, "team with memory: the distribution is recorded, the value is not");
+    bool refused = false;
+    try
+    {
+        std::array<float, TeamCapacity> values{};
+        TeamStep const step = TeamStepOf(0, 0);
+        learner.PeekCritic(step.observations.data(), step.available.data(), nullptr, values.data(), nullptr);
+    }
+    catch (std::logic_error const&)
+    {
+        refused = true;
+    }
+    Check(refused, "PeekCritic: an actor with memory is refused, its memory is not moved");
+}
+
+} // namespace
+
+int main()
+{
+    try
+    {
+        // games/pong/network.json names the Visualiseur of its observers: found in the build.
+        component::SetKnownModules({PPOKIT_PONG_VISUALISER});
+        BackendsWithAShadow();
+        ShadowOfAGaussianPolicy();
+        ValueNeedsAMatchingTrainingArtifact();
+        NormalizedCriticIsRecordedInReturnUnits();
+        ShadowOfACategoricalPolicy();
+        ShadowOfAPolicyWithMemory(false);
+        ShadowOfAPolicyWithMemory(true);
+        ShadowOfATeam(false);
+        ShadowOfATeam(true);
+        ShadowOfATeamWithMemory();
+    }
+    catch (std::exception const& failure)
+    {
+        std::cerr << "FAILED: unexpected exception: " << failure.what() << '\n';
+        ++failures;
+    }
+    std::filesystem::remove_all(std::filesystem::temp_directory_path() / "ppokit_xray_probe_tests");
+    if (failures != 0)
+    {
+        std::cerr << failures << " check(s) failed\n";
+        return EXIT_FAILURE;
+    }
+    std::cout << "PPOKit X-ray probe tests passed\n";
+    return EXIT_SUCCESS;
+}

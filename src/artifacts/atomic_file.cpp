@@ -9,10 +9,12 @@
 #include <chrono>
 #include <cstdint>
 #include <cwctype>
+#include <exception>
 #if defined(_WIN32)
 #include <iomanip>
 #include <sstream>
 #endif
+#include <string>
 #include <system_error>
 #include <thread>
 
@@ -201,23 +203,62 @@ void SynchronizeDirectory(fs::path const& path, char const* context)
 #endif
 }
 
+#if defined(_WIN32)
+static_assert(detail::UnableToRemoveReplaced == static_cast<std::uint32_t>(ERROR_UNABLE_TO_REMOVE_REPLACED)
+        && detail::UnableToMoveReplacement == static_cast<std::uint32_t>(ERROR_UNABLE_TO_MOVE_REPLACEMENT)
+        && detail::UnableToMoveReplacement2 == static_cast<std::uint32_t>(ERROR_UNABLE_TO_MOVE_REPLACEMENT_2),
+    "the ReplaceFileW codes named for every platform are those of winerror.h");
+
+/** @brief The error Windows reports for the call that just failed. */
+std::error_code LastSystemError()
+{
+    return std::error_code(static_cast<int>(GetLastError()), std::system_category());
+}
+
+/**
+ * @brief One attempt to install `source` over `target`: ReplaceFileW over an existing file (it
+ *        keeps the target's attributes), MoveFileExW onto a free name.
+ * @details A ReplaceFileW failure that left the target's name free (ReplaceFileLeft) makes
+ * `source` the only copy: it takes the name in the same attempt, and a later attempt finds no
+ * target and moves it again.
+ */
+std::error_code ReplaceOnce(fs::path const& source, fs::path const& target)
+{
+    std::error_code inspection;
+    bool const present = fs::exists(target, inspection);
+    if (inspection)
+    {
+        return inspection;
+    }
+    if (present)
+    {
+        if (ReplaceFileW(target.c_str(), source.c_str(), nullptr, REPLACEFILE_WRITE_THROUGH, nullptr, nullptr) != FALSE)
+        {
+            return {};
+        }
+        DWORD const code = GetLastError();
+        if (detail::WhereReplaceFileLeft(static_cast<std::uint32_t>(code)) == detail::ReplaceFileLeft::BothInPlace)
+        {
+            return std::error_code(static_cast<int>(code), std::system_category());
+        }
+    }
+    bool const moved =
+        MoveFileExW(source.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+    return moved ? std::error_code() : LastSystemError();
+}
+#endif
+
 /** @brief Atomically installs `source` over `target`; both paths are siblings. */
 void ReplacePath(fs::path const& source, fs::path const& target, char const* context)
 {
 #if defined(_WIN32)
-    bool const targetExists = fs::exists(target);
-    if (targetExists)
+    // A scanner, or a reader that does not share delete access, holds a fresh file for a moment.
+    std::error_code const error =
+        RetryWhileHeld([&source, &target] { return ReplaceOnce(source, target); }, &HeldForAMoment);
+    if (error)
     {
-        if (ReplaceFileW(target.c_str(), source.c_str(), nullptr, REPLACEFILE_WRITE_THROUGH, nullptr, nullptr) != FALSE)
-            return;
-        DWORD const code = GetLastError();
-        throw ArtifactWriteError(FileFailure(context, "atomically replace", target,
-            std::error_code(static_cast<int>(code), std::system_category()).message()));
+        throw ArtifactWriteError(FileFailure(context, "atomically replace", target, error.message()));
     }
-    if (MoveFileExW(source.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH) != FALSE) return;
-    DWORD const code = GetLastError();
-    throw ArtifactWriteError(FileFailure(context, "atomically install", target,
-        std::error_code(static_cast<int>(code), std::system_category()).message()));
 #else
     if (::rename(source.c_str(), target.c_str()) != 0)
     {
@@ -225,6 +266,17 @@ void ReplacePath(fs::path const& source, fs::path const& target, char const* con
             std::error_code(errno, std::generic_category()).message()));
     }
 #endif
+}
+
+/**
+ * @brief Whether a failed commit left its temporary as the only copy of the artifact: the
+ *        target existed before the commit and is gone (or cannot be told to be there).
+ */
+bool TemporaryIsOnlyCopy(fs::path const& path, bool hadPrevious) noexcept
+{
+    std::error_code error;
+    bool const present = fs::exists(path, error);
+    return hadPrevious && (error || !present);
 }
 
 /** @brief Copies the current target to its durable previous-generation path. */
@@ -358,13 +410,14 @@ void CommitTemporaryFile(fs::path const& temporary, fs::path const& path,
             "atomic replacement requires sibling paths"));
     }
 
+    bool hadPrevious = false;
     try
     {
         detail::SynchronizeFile(temporary, context);
         detail::ScopedPathLock const lock(path, context);
         auto const backup = SuffixedPath(path, options.backupSuffix);
         std::error_code existenceError;
-        bool const hadPrevious = fs::exists(path, existenceError);
+        hadPrevious = fs::exists(path, existenceError);
         if (existenceError)
         {
             throw ArtifactWriteError(FileFailure(context, "inspect current generation", path,
@@ -382,11 +435,69 @@ void CommitTemporaryFile(fs::path const& temporary, fs::path const& path,
         ReplacePath(temporary, path, context);
         SynchronizeDirectory(path, context);
     }
+    catch (std::exception const& failure)
+    {
+        if (TemporaryIsOnlyCopy(path, hadPrevious))
+        {
+            throw ArtifactWriteError(std::string(failure.what()) + "; '" + path.u8string()
+                + "' is gone, its new content is kept in '" + temporary.u8string() + "'");
+        }
+        RemoveQuietly(temporary);
+        throw;
+    }
     catch (...)
     {
         RemoveQuietly(temporary);
         throw;
     }
 }
+
+bool HeldForAMoment(std::error_code const& error) noexcept
+{
+#if defined(_WIN32)
+    if (error.category() != std::system_category())
+    {
+        return false;
+    }
+    switch (error.value())
+    {
+    case ERROR_SHARING_VIOLATION:
+    case ERROR_LOCK_VIOLATION:
+    case ERROR_ACCESS_DENIED:
+    case ERROR_UNABLE_TO_REMOVE_REPLACED:
+        return true;
+    default:
+        return false;
+    }
+#else
+    (void)error;
+    return false;
+#endif
+}
+
+void RenameWhileHeld(fs::path const& from, fs::path const& to)
+{
+    std::error_code const error = RetryWhileHeld(
+        [&from, &to] {
+            std::error_code failure;
+            fs::rename(from, to, failure);
+            return failure;
+        },
+        &HeldForAMoment);
+    if (error)
+    {
+        throw fs::filesystem_error("cannot rename", from, to, error);
+    }
+}
+
+namespace detail {
+
+ReplaceFileLeft WhereReplaceFileLeft(std::uint32_t windowsError) noexcept
+{
+    bool const nameFree = windowsError == UnableToMoveReplacement || windowsError == UnableToMoveReplacement2;
+    return nameFree ? ReplaceFileLeft::TargetNameFree : ReplaceFileLeft::BothInPlace;
+}
+
+} // namespace detail
 
 } // namespace ppokit::artifacts

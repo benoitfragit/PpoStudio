@@ -1,14 +1,50 @@
 /**
  * @file tools/ppokit_run_tools.hpp
- * @brief The commands of ppokit-run that need no library of the project: `rewards` and `sweep`.
+ * @brief The commands of ppokit-run that need no library of the project: `rewards`, `report`, `sweep`,
+ *        `export` and `tune`; and the project copy and file writer they share with `bench`.
  */
 #pragma once
 
+#include "ppokit/schema/project.hpp"
+
+#include <filesystem>
 #include <ostream>
 #include <stdexcept>
 #include <string>
 
 namespace ppokit::tools {
+
+/**
+ * @brief Copies the project in `project` into the new or empty folder `target` as a
+ *        throw-away project that is whole by itself: the one copy of `sweep`, `tune` and
+ *        `bench`.
+ * @details Left out: the project's checkpoints folder (wherever project.json puts it, whatever
+ * path or link reaches it), the copy itself, links to nothing (with a note on the standard
+ * output), and the folders at the top of the project that no run reads: hidden folders
+ * (version control: .git, .svn, .hg; editors: .vs, .idea...) and build trees (build,
+ * build-*, build_*, cmake-build-*), unless they hold a file project.json names (its
+ * libraries, settings, learnerSettings, externalCurriculum). Symbolic links are copied as
+ * what they point to. The copy must hold every file project.json names, and keep every file
+ * a run writes inside itself (checkpoints, journal, curriculum progress), or it is refused,
+ * the key of project.json named.
+ * @return The copy, as loaded from `target`.
+ * @throws std::runtime_error for a link that loops, a file project.json names that is reached
+ *         through a link to nothing or lies in the checkpoints folder (refused before anything
+ *         is copied), or a file of a run that would be written outside the copy; schema errors
+ *         of project.json. The original is never written.
+ */
+schema::Project CopyProject(std::filesystem::path const& project, std::filesystem::path const& target);
+
+/**
+ * @brief Writes `text` into `path` atomically (artifacts::WriteFileAtomically): a reader finds the
+ *        former file or the new one, whole, flushed to disk; a file named like its backup is the
+ *        user's and is left alone.
+ * @param path File to write; its folder is created.
+ * @param text Its whole content, written byte for byte.
+ * @param what What the file is, in the messages.
+ * @throws artifacts::ArtifactWriteError when the file cannot be written or replaced.
+ */
+void WriteText(std::filesystem::path const& path, std::string const& text, char const* what);
 
 /** @brief A mistake on the command line of a tool command (usage printed, exit code 2). */
 class ToolUsageError final : public std::runtime_error
@@ -17,7 +53,7 @@ public:
     explicit ToolUsageError(std::string const& message);
 };
 
-/** @brief True when argv names a tool command (rewards, sweep). */
+/** @brief True when argv names a tool command (rewards, report, sweep, export, tune). */
 bool IsTool(int argc, char** argv);
 
 /** @brief Runs the tool command; its exit code. @throws ToolUsageError, std::exception. */

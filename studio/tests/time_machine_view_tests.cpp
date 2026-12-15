@@ -1,0 +1,476 @@
+/**
+ * @file studio/tests/time_machine_view_tests.cpp
+ * @brief The Time machine page, run headless: the launch arguments with and without "Keep
+ *        learning history", what the page shows for a project without history, with a
+ *        history, with a timeline (where it clicked, the points, an outdated timeline, a task
+ *        without replay), and what its controls ask for (Build timeline, Play on every
+ *        snapshot, Flip A/B on two).
+ */
+#include "time_machine_view.hpp"
+#include "view_layout.hpp"
+
+#include "ppokit/artifacts/sha256.hpp"
+#include "ppokit/runtime/history.hpp"
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <cstdlib>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace {
+
+namespace fs = std::filesystem;
+using namespace ppokit;
+using studio::LaunchSettings;
+using studio::TimeMachineAction;
+using studio::TimeMachineContext;
+using studio::TimeMachineModel;
+using studio::TimeMachineView;
+using Arguments = std::vector<std::string>;
+
+int failures = 0;
+
+void Check(bool condition, std::string const& description)
+{
+    if (!condition)
+    {
+        std::cerr << "FAILED: " << description << '\n';
+        ++failures;
+    }
+}
+
+bool Has(std::string const& text, char const* part)
+{
+    return text.find(part) != std::string::npos;
+}
+
+void WriteText(fs::path const& file, std::string const& text)
+{
+    fs::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary) << text;
+}
+
+/** @brief What every snapshot of these tests holds as its policy file. */
+constexpr char KeptPolicy[] = "policy";
+
+/** @brief Keeps a snapshot of each of these updates, one every 5 updates, as the trainer does. */
+void KeepHistory(fs::path const& checkpoints, std::vector<std::uint64_t> const& updates)
+{
+    for (std::uint64_t const update : updates)
+    {
+        fs::path const stage = runtime::BeginSnapshot(checkpoints, update);
+        WriteText(stage / runtime::HistoryPolicyFile, KeptPolicy);
+        runtime::WriteSnapshotContext(stage, "state", {1.0});
+        runtime::CommitSnapshot(checkpoints, update, runtime::HistorySettings{5, 32});
+    }
+}
+
+/** @brief One snapshot of a timeline.json; `replay` true names its replay, false writes null. */
+std::string Entry(std::uint64_t update, double meanReturn, bool passed, bool replay)
+{
+    std::string const name = replay ? "\"" + runtime::HistorySnapshotName(update) + ".ppkr\"" : std::string("null");
+    return "{\"update\": " + std::to_string(update) + ", \"policy_sha256\": \"" + artifacts::Sha256Hex(KeptPolicy)
+        + "\", \"replay\": " + name + ", \"mean_return\": " + std::to_string(meanReturn) + ", \"mean_length\": 62.0, \"passed\": "
+        + (passed ? "true" : "false") + ", \"report\": {}}";
+}
+
+std::string TimelineText(std::string const& suite, std::vector<std::string> const& entries)
+{
+    std::string text = "{\"schema\": \"ppokit.timeline/1\", \"suite\": \"" + suite
+        + "\", \"suite_sha256\": \"cd\", \"task_contract\": \"\", \"recorded_episodes\": 1, \"snapshots\": [";
+    for (std::size_t index = 0; index < entries.size(); ++index)
+    {
+        text += (index == 0 ? "" : ", ") + entries[index];
+    }
+    return text + "]}\n";
+}
+
+/** @brief The suite and the task the timelines of these tests record (TimelineText): those of the project. */
+editor::TimelineSources Recorded()
+{
+    return editor::TimelineSources{{{"validation", "cd"}, {"confirmation", "cd"}}, std::string()};
+}
+
+/** @brief The timeline the tests draw: updates 0, 5, 10 and 15; the suite is passed from update 10 on. */
+void WriteValidationTimeline(fs::path const& checkpoints, bool replays)
+{
+    WriteText(runtime::TimelineFolder(checkpoints, "validation") / runtime::TimelineFile,
+        TimelineText("validation", {Entry(0, -0.5, false, replays), Entry(5, -0.25, false, replays),
+                                       Entry(10, 1.0625, true, replays), Entry(15, 1.75, true, replays)}));
+}
+
+/** @brief What Frame draws with, and what it was asked. */
+struct Page final
+{
+    TimeMachineView view;
+    LaunchSettings launch;
+    TimeMachineContext context;
+    /** @brief The last action the page asked for. */
+    std::optional<TimeMachineAction> asked;
+
+    explicit Page(fs::path const& checkpoints) : view(checkpoints)
+    {
+        context.suites = {"validation"};
+        context.sources = Recorded();
+    }
+};
+
+/** @brief Draws one frame of the page; returns its text, as ImGui logs it. */
+std::string Frame(Page& page)
+{
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.F, 0.F));
+    ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
+    ImGui::Begin("time machine", nullptr, ImGuiWindowFlags_NoDecoration);
+    ImGui::LogToBuffer(2);
+    if (std::optional<TimeMachineAction> action = page.view.Draw(page.launch, page.context))
+    {
+        page.asked = std::move(action);
+    }
+    std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+    ImGui::LogFinish();
+    ImGui::End();
+    ImGui::Render();
+    return text;
+}
+
+/** @brief A left click at `point`: the pointer moves, presses, then releases. */
+void Click(Page& page, ImVec2 point)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(point.x, point.y);
+    Frame(page);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    Frame(page);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    Frame(page);
+    io.AddMousePosEvent(-1.F, -1.F);
+    Frame(page);
+}
+
+std::string Joined(Arguments const& arguments)
+{
+    std::string text;
+    for (std::string const& argument : arguments)
+    {
+        text += (text.empty() ? "" : " ") + argument;
+    }
+    return text;
+}
+
+void LaunchArguments()
+{
+    Arguments const manifest = {"train", "--project", "p"};
+    LaunchSettings settings;
+    Check(!settings.keepHistory && settings.historyEvery == LaunchSettings::DefaultHistoryEvery,
+        "the learning history is not kept by default; its period is ready (10 updates)");
+    Check(settings.Arguments(schema::ProjectCommand::Train, manifest) == manifest,
+        "unchecked, Train runs the command of the project as it is");
+    Arguments const own = {"train", "--project", "p", "--history-every", "3"};
+    Check(settings.Arguments(schema::ProjectCommand::Train, own) == own,
+        "unchecked, a --history-every of the project itself is left alone");
+
+    settings.keepHistory = true;
+    Check(Joined(settings.Arguments(schema::ProjectCommand::Train, manifest)) == "train --project p --history-every 10",
+        "checked, Train gets --history-every with the default period: "
+            + Joined(settings.Arguments(schema::ProjectCommand::Train, manifest)));
+    settings.historyEvery = 25;
+    Check(Joined(settings.Arguments(schema::ProjectCommand::Train, own)) == "train --project p --history-every 25",
+        "checked, the period chosen replaces the one of the project");
+    settings.historyEvery = 0;
+    Check(Joined(settings.Arguments(schema::ProjectCommand::Train, manifest)) == "train --project p --history-every 1",
+        "a period below one update is raised to one");
+    Arguments const eval = {"eval", "--project", "p"};
+    Check(settings.Arguments(schema::ProjectCommand::Evaluate, eval) == eval
+            && settings.Arguments(schema::ProjectCommand::Inference, {"play"}) == Arguments({"play"}),
+        "the history is a choice of Train only");
+
+    Check(Joined(studio::TimelineArguments("proj", "validation"))
+            == "timeline --project proj --suite validation --episodes 3 --xray",
+        "Build timeline runs ppokit-run timeline on the suite chosen, with clips of three episodes and their X-ray");
+    Check(Joined(studio::TimelineArguments("proj", "")) == "timeline --project proj --episodes 3 --xray",
+        "without a suite, every suite of the project is played");
+}
+
+void Requests(fs::path const& root)
+{
+    fs::path const folder = root / "requests";
+    editor::Timeline const timeline = editor::ParseTimeline(
+        TimelineText("validation", {Entry(0, -0.5, false, true), Entry(5, 0.0, false, false), Entry(10, 1.0, true, true),
+                                       Entry(15, 2.0, true, true)}),
+        folder, "timeline.json");
+    studio::ReplayRequest const play = studio::PlayRequest(timeline, 2);
+    Check(play.replays.size() == 3 && play.first == 1 && play.replays[0].label == "update 0"
+            && play.replays[1].label == "update 10" && play.replays[1].file == folder / "00000010.ppkr"
+            && play.replays[2].label == "update 15",
+        "Play opens every snapshot that has a replay, in order, on the chosen one");
+    Check(studio::PlayRequest(timeline, 1).replays.empty() && studio::PlayRequest(timeline, 9).replays.empty(),
+        "a snapshot without replay, or that does not exist, has nothing to play");
+    studio::ReplayRequest const flip = studio::FlipRequest(timeline, 3, 0);
+    Check(flip.replays.size() == 2 && flip.first == 0 && flip.replays[0].label == "update 15"
+            && flip.replays[1].label == "update 0",
+        "Flip A/B opens the two snapshots only, A first");
+    Check(studio::FlipRequest(timeline, 2, 2).replays.empty() && studio::FlipRequest(timeline, 2, 1).replays.empty(),
+        "nothing to flip with itself, or with a snapshot without replay");
+    Arguments const viewer = studio::ViewerReplayArguments(flip);
+    Check(viewer == Arguments({"--replay", (folder / "00000015.ppkr").u8string(), "--replay-label", "update 15",
+                         "--replay", (folder / "00000000.ppkr").u8string(), "--replay-label", "update 0",
+                         "--replay-start", "0"}),
+        "the viewer gets each replay with its label, then the one shown first: " + Joined(viewer));
+    Check(studio::ViewerReplayArguments(play).back() == "1", "Play starts the viewer on the chosen snapshot");
+    Check(studio::DescribeSnapshot(timeline, 2)
+            == "Update 10: mean return 1 on 'validation', passed. Episodes last 62 steps on average.",
+        "a snapshot is told in one sentence: " + studio::DescribeSnapshot(timeline, 2));
+    Check(Has(studio::DescribeSnapshot(timeline, 0), "Update 0 (before any learning): mean return -0.5")
+            && Has(studio::DescribeSnapshot(timeline, 0), "not passed"),
+        "update 0 is the policy before any learning");
+    Check(studio::DescribeSnapshot(timeline, 9).empty(), "a snapshot that does not exist has no sentence");
+}
+
+void Models(fs::path const& root)
+{
+    fs::path const checkpoints = root / "models" / "checkpoints";
+    TimeMachineModel const none =
+        studio::BuildTimeMachineModel(editor::ReadTimelineDocument(checkpoints), {"validation"}, Recorded(), "");
+    Check(none.state == TimeMachineModel::State::NoHistory && none.headline == "No learning history yet."
+            && Has(none.detail, "Keep learning history") && none.points.empty() && none.SuiteName() == "validation",
+        "without history the page says how to get one");
+
+    KeepHistory(checkpoints, {0, 5, 10, 15});
+    editor::TimelineDocument const history = editor::ReadTimelineDocument(checkpoints);
+    TimeMachineModel const kept =
+        studio::BuildTimeMachineModel(history, {"validation", "confirmation"}, Recorded(), "confirmation");
+    Check(kept.state == TimeMachineModel::State::NoTimeline
+            && kept.headline == "4 snapshots kept, from update 0 to update 15 (one every 5 updates). No timeline of "
+                                "'confirmation' yet."
+            && Has(kept.detail, "Build timeline plays the suite with each snapshot"),
+        "with a history and no timeline the page says what was kept and offers to build: " + kept.headline);
+    TimeMachineModel const noSuite = studio::BuildTimeMachineModel(history, {}, Recorded(), "");
+    Check(noSuite.state == TimeMachineModel::State::NoTimeline && Has(noSuite.headline, "no evaluation suite")
+            && Has(noSuite.detail, "Create a suite in Evaluation") && noSuite.SuiteName().empty(),
+        "a project without suite is told to create one");
+
+    WriteValidationTimeline(checkpoints, true);
+    editor::TimelineDocument const built = editor::ReadTimelineDocument(checkpoints);
+    TimeMachineModel const ready = studio::BuildTimeMachineModel(built, {"confirmation", "validation"}, Recorded(), "");
+    Check(ready.state == TimeMachineModel::State::Ready && ready.SuiteName() == "validation",
+        "without a choice, the first suite that has a timeline is shown");
+    Check(ready.points.size() == 4 && ready.points[2].update == 10 && ready.points[2].score == 1.0625
+            && ready.points[2].passed && !ready.points[1].passed && ready.points[0].hasReplay,
+        "one point per snapshot: its update, its score, whether it passed");
+    Check(ready.clickPoint == std::optional<std::size_t>(2) && Has(ready.click, "It clicked at update 10")
+            && ready.headline == ready.click,
+        "the headline is where it clicked: " + ready.headline);
+    Check(ready.detail == "4 snapshots played on 'validation', 1 episode recorded for each.",
+        "the detail says what was played: " + ready.detail);
+    Check(!ready.Outdated() && ready.outdatedReason.empty() && ready.replayNote.empty() && ready.problems.empty(),
+        "a timeline with the snapshots of the history, played from the suite and task of now, has nothing to remark");
+    editor::TimelineSources edited = Recorded();
+    edited.suiteSha256["validation"] = "ef";
+    TimeMachineModel const changed = studio::BuildTimeMachineModel(built, {"validation"}, edited, "");
+    Check(changed.staleness == editor::TimelineStaleness::SuiteChanged
+            && Has(changed.outdatedReason, "The suite 'validation' changed since this timeline was built"),
+        "a timeline of a suite edited since is outdated, and says why: " + changed.outdatedReason);
+    Check(studio::BuildTimeMachineModel(built, {"confirmation", "validation"}, Recorded(), "confirmation").state
+            == TimeMachineModel::State::NoTimeline,
+        "the suite the user chose is shown even without a timeline");
+    Check(studio::BuildTimeMachineModel(built, {}, Recorded(), "").suites == std::vector<std::string>({"validation"}),
+        "a timeline whose suite the project no longer has is still offered");
+
+    KeepHistory(checkpoints, {20});
+    WriteValidationTimeline(checkpoints, false);
+    WriteText(runtime::TimelineFolder(checkpoints, "broken") / runtime::TimelineFile, "{");
+    TimeMachineModel const later =
+        studio::BuildTimeMachineModel(
+            editor::ReadTimelineDocument(checkpoints), {"validation"}, Recorded(), "validation");
+    Check(later.staleness == editor::TimelineStaleness::HistoryChanged
+            && later.outdatedReason == "The training kept snapshots this timeline does not show.",
+        "a training that went on since makes the timeline outdated");
+    Check(Has(later.replayNote, "no \"world\" section") && !later.points[0].hasReplay,
+        "a timeline without replay says that the task has no world");
+    Check(later.problems.size() == 1 && Has(later.problems[0], "The timeline of 'broken' does not read"),
+        "a file that does not read is a problem of the page");
+}
+
+void EmptyProject(fs::path const& root)
+{
+    Page page(root / "empty" / "checkpoints");
+    std::string text = Frame(page);
+    text = Frame(page);
+    Check(Has(text, "Time machine") && Has(text, "Replays the same episodes with the policy of update 0, 10, 100"),
+        "the page says in one line what it is: " + text);
+    Check(Has(text, "No learning history yet.") && Has(text, "Keep learning history") && Has(text, "Build timeline"),
+        "without history: how to get one, the box, and Build timeline (dimmed)");
+    Check(page.view.Model().state == TimeMachineModel::State::NoHistory && page.view.LastHotspots().points.empty(),
+        "no strip without a timeline");
+    Click(page, studio::ViewActionCenter(0));
+    Check(!page.asked.has_value(), "Build timeline does nothing without a history");
+
+    Check(!page.launch.keepHistory, "the box starts unchecked");
+    Click(page, page.view.LastHotspots().keepHistory);
+    Check(page.launch.keepHistory, "a click on the box keeps the learning history");
+    Check(Joined(page.launch.Arguments(schema::ProjectCommand::Train, {"train"})) == "train --history-every 10",
+        "the next Train then asks for the history");
+    text = Frame(page);
+    Check(Has(text, "The next Train keeps a snapshot of the policy"), "the page says what the box does: " + text);
+
+    page.context.runner = false;
+    text = Frame(page);
+    Check(Has(text, "This project trains with its own program") && !Has(text, "Keep learning history"),
+        "a project with its own program is told that only ppokit-run keeps a history");
+}
+
+void HistoryThenTimeline(fs::path const& root)
+{
+    fs::path const checkpoints = root / "full" / "checkpoints";
+    KeepHistory(checkpoints, {0, 5, 10, 15});
+    Page page(checkpoints);
+    std::string text = Frame(page);
+    Check(Has(text, "4 snapshots kept, from update 0 to update 15") && Has(text, "No timeline of 'validation' yet."),
+        "with a history the page says what was kept: " + text);
+    page.context.canBuild = false;
+    Frame(page);
+    Click(page, studio::ViewActionCenter(0));
+    Check(!page.asked.has_value(), "Build timeline waits while another program runs");
+    page.context.canBuild = true;
+    Frame(page);
+    Click(page, studio::ViewActionCenter(0));
+    Check(page.asked && page.asked->kind == TimeMachineAction::Kind::BuildTimeline && page.asked->suite == "validation",
+        "Build timeline asks for the timeline of the suite shown");
+    page.asked.reset();
+
+    // The build runs: its progress, read from its console.
+    std::vector<std::string> const console = {"Timeline of 'validation': 4 snapshots, 32 episodes each.",
+        "update 0: mean return -0.5, not passed", "update 5: mean return -0.25, not passed"};
+    page.context.building = true;
+    page.context.buildConsole = &console;
+    text = Frame(page);
+    Check(Has(text, "Building the timeline of 'validation': snapshot 3 of 4.")
+            && Has(text, "update 5: mean return -0.25, not passed"),
+        "a build in progress says how far it is and shows its last line: " + text);
+    Click(page, studio::ViewActionCenter(0));
+    Check(!page.asked.has_value(), "Build timeline is not offered twice");
+    page.context.building = false;
+    page.context.buildConsole = nullptr;
+
+    // The build ended: the page reads the timeline.
+    WriteValidationTimeline(checkpoints, true);
+    page.view.Refresh();
+    text = Frame(page);
+    text = Frame(page);
+    Check(page.view.Model().state == TimeMachineModel::State::Ready && Has(text, "It clicked at update 10"),
+        "with a timeline the page says where it clicked: " + text);
+    Check(page.view.LastHotspots().points.size() == 4, "the strip has one point per snapshot");
+    Check(page.view.Selected() == 2 && Has(text, "Update 10: mean return 1.06 on 'validation', passed."),
+        "the page starts on the snapshot where it clicked: " + text);
+    Check(Has(text, "Play") && Has(text, "Compare with") && Has(text, "Flip A/B"), "Play, Compare with and Flip A/B are offered");
+    Check(!Has(text, "this timeline does not show"), "an up-to-date timeline has no remark");
+
+    // The task changed since: the page says so, and why; back to the task it played, no remark.
+    page.context.sources.taskContract = "another task";
+    text = Frame(page);
+    Check(Has(text, "The task changed since this timeline was built") && Has(text, "Build timeline again"),
+        "a timeline of another task is outdated, and the page says why: " + text);
+    page.context.sources = Recorded();
+    text = Frame(page);
+    Check(!Has(text, "changed since"), "the task it played: no remark");
+
+    Click(page, page.view.LastHotspots().points[0]);
+    text = Frame(page);
+    Check(page.view.Selected() == 0 && Has(text, "Update 0 (before any learning): mean return -0.5"),
+        "a click on a point chooses its snapshot: " + text);
+    Click(page, page.view.LastHotspots().play);
+    Check(page.asked && page.asked->kind == TimeMachineAction::Kind::Play && page.asked->replay.replays.size() == 4
+            && page.asked->replay.first == 0
+            && page.asked->replay.replays[3].file == runtime::TimelineFolder(checkpoints, "validation") / "00000015.ppkr",
+        "Play asks for the viewer on the chosen snapshot, with every snapshot");
+    page.asked.reset();
+
+    Click(page, page.view.LastHotspots().flip);
+    Check(!page.asked.has_value(), "Flip A/B waits for a second snapshot");
+    page.view.Compare(3);
+    text = Frame(page);
+    Check(Has(text, "B: Update 15: mean return 1.75"), "the snapshot compared with is told too: " + text);
+    Click(page, page.view.LastHotspots().flip);
+    Check(page.asked && page.asked->kind == TimeMachineAction::Kind::Play && page.asked->replay.replays.size() == 2
+            && page.asked->replay.replays[0].label == "update 0" && page.asked->replay.replays[1].label == "update 15",
+        "Flip A/B asks for the viewer on A and B only");
+    page.asked.reset();
+
+    // Without a viewer, Play says why and does nothing.
+    page.context.viewerProblem = "ppokit-viewer not found: build it.";
+    text = Frame(page);
+    Check(Has(text, "ppokit-viewer not found: build it."), "a missing viewer is said on the page");
+    Click(page, page.view.LastHotspots().play);
+    Check(!page.asked.has_value(), "Play does nothing without a viewer");
+    page.context.viewerProblem.clear();
+
+    // The training went on: the timeline is outdated, and the selection survives the reread.
+    page.view.Select(3);
+    KeepHistory(checkpoints, {20});
+    page.view.Refresh();
+    text = Frame(page);
+    Check(Has(text, "The training kept snapshots this timeline does not show.") && page.view.Selected() == 3,
+        "an outdated timeline is said so, and the chosen snapshot stays chosen: " + text);
+
+    // A task without world: scores, no Play.
+    WriteValidationTimeline(checkpoints, false);
+    page.view.Refresh();
+    text = Frame(page);
+    Check(Has(text, "no \"world\" section") && page.view.LastHotspots().points.size() == 4
+            && page.view.LastHotspots().play.x == 0.F,
+        "without replay the strip stays and Play is not drawn: " + text);
+    Check(!page.view.Compared().has_value() || *page.view.Compared() < 4, "the comparison stays within the snapshots");
+}
+
+int Run()
+{
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1400.F, 1000.F);
+    io.DeltaTime = 1.F / 60.F;
+    io.IniFilename = nullptr;
+    unsigned char* pixels = nullptr;
+    int width = 0;
+    int height = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+
+    fs::path const root = fs::temp_directory_path() / "ppokit_time_machine_view";
+    fs::remove_all(root);
+    LaunchArguments();
+    Requests(root);
+    Models(root);
+    EmptyProject(root);
+    HistoryThenTimeline(root);
+    fs::remove_all(root);
+    ImGui::DestroyContext();
+    if (failures != 0)
+    {
+        std::cerr << failures << " check(s) failed\n";
+        return EXIT_FAILURE;
+    }
+    std::cout << "time machine view tests passed\n";
+    return EXIT_SUCCESS;
+}
+
+} // namespace
+
+int main()
+{
+    try
+    {
+        return Run();
+    }
+    catch (std::exception const& error)
+    {
+        std::cerr << "FAILED: " << error.what() << '\n';
+        return 1;
+    }
+}

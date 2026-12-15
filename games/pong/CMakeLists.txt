@@ -6,13 +6,20 @@ set_target_properties(pong_environment PROPERTIES CXX_VISIBILITY_PRESET hidden P
 ppokit_bind_task_contract(TARGET pong_environment TASK task.json HEADER pong_layout.hpp)
 ppokit_register_program(pong_environment)
 
+# The Visualiseur of the court: the observer block "watch" of network.json, and the view
+# ppokit-viewer draws (live, replays of `eval --replay`, the studio's Time machine).
+add_library(pong_visualiser MODULE visualiser.cpp)
+target_link_libraries(pong_visualiser PRIVATE PPOKit::ComponentSdk PPOKit::Live)
+set_target_properties(pong_visualiser PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON PREFIX "")
+ppokit_register_program(pong_visualiser)
+
 # --- Installed example: share/PPOStudio/examples/pong ---------------------------
-# A self-contained project folder: the environment DLL and a copy of the graph network
-# library sit beside project.json, which names them (ppokit-run looks in the project folder
+# A self-contained project folder: the environment DLL, the Visualiseur and a copy of the
+# graph network library sit beside project.json, which names them (ppokit-run looks in the project folder
 # first, adding the platform's extension). The installed ppokit-run trains the folder, or a
 # copy of it anywhere, without the build tree's program registry.
 set(PONG_EXAMPLE_DIR "${CMAKE_INSTALL_DATAROOTDIR}/PPOStudio/examples/pong")
-install(TARGETS pong_environment ppokit_graph_network
+install(TARGETS pong_environment pong_visualiser ppokit_graph_network
     RUNTIME DESTINATION "${PONG_EXAMPLE_DIR}" COMPONENT examples
     LIBRARY DESTINATION "${PONG_EXAMPLE_DIR}" COMPONENT examples)
 install(FILES project.json task.json network.json training.json curriculum.json README.md

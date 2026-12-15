@@ -582,23 +582,6 @@ constexpr char const* PlatformLibraryExtension() noexcept
 #endif
 }
 
-/**
- * @brief The library file `name` of `folder`: the file itself, else, for a name without
- *        extension, the name with this platform's library extension.
- * @return Absolute path, or empty when the folder has neither.
- */
-std::filesystem::path LibraryFileIn(std::filesystem::path const& folder, std::filesystem::path const& name)
-{
-    std::filesystem::path const exact = AbsoluteFile(folder / name);
-    if (!exact.empty() || name.has_extension())
-    {
-        return exact;
-    }
-    std::filesystem::path withExtension = folder / name;
-    withExtension += PlatformLibraryExtension();
-    return AbsoluteFile(withExtension);
-}
-
 /** @brief Name of a library file without its "lib" prefix and its extension. */
 std::string LibraryName(std::filesystem::path const& file)
 {
@@ -612,6 +595,22 @@ std::string LibraryName(std::filesystem::path const& file)
 
 } // namespace
 
+std::vector<std::filesystem::path> LocalLibraryFiles(Project const& project, std::string const& name)
+{
+    std::filesystem::path const written(name);
+    if (name.empty() || written.is_absolute())
+    {
+        return {};
+    }
+    std::vector<std::filesystem::path> files{project.root / written};
+    if (!written.has_extension())
+    {
+        files.push_back(project.root / written);
+        files.back() += PlatformLibraryExtension();
+    }
+    return files;
+}
+
 std::filesystem::path FindLibrary(Project const& project, std::string const& name,
     std::vector<std::filesystem::path> const& knownPrograms)
 {
@@ -620,10 +619,13 @@ std::filesystem::path FindLibrary(Project const& project, std::string const& nam
     {
         return AbsoluteFile(written);
     }
-    std::filesystem::path const local = LibraryFileIn(project.root, written);
-    if (!local.empty())
+    for (std::filesystem::path const& file : LocalLibraryFiles(project, name))
     {
-        return local;
+        std::filesystem::path const local = AbsoluteFile(file);
+        if (!local.empty())
+        {
+            return local;
+        }
     }
     if (written.has_parent_path())
     {

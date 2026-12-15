@@ -1008,13 +1008,14 @@ void AddsBlocksFromThePanel(HeadlessImGui& imgui, schema::TaskSchema const& task
     }
     Check(titles == "Inputs Dense Combine Sets Convolution Memory Outputs Custom- ",
         "the blocks are listed by family, Custom folded: " + titles);
-    Check(families[1].blocks == std::vector<std::string>{"Dense", "MLP"}, "the Dense family lists the dense blocks");
+    Check(families[1].blocks == (std::vector<std::string>{"Dense", "MLP", "Layer norm", "Embedding"}), "the Dense family lists the dense blocks");
     view.SetBlockSearch("conv");
     std::vector<studio::GraphEditorView::OfferedCategory> const found = view.OfferedBlocks();
-    Check(found.size() == 1 && found[0].title == "Convolution" && found[0].blocks == std::vector<std::string>{"Conv 1D", "Conv 2D"},
+    Check(found.size() == 1 && found[0].title == "Convolution" && found[0].blocks == (std::vector<std::string>{"Conv 1D", "Conv 2D", "Pool 2D"}),
         "the search keeps the blocks that match, whatever the case");
     view.SetBlockSearch("memory");
-    Check(view.OfferedBlocks().size() == 1 && view.OfferedBlocks()[0].blocks.size() == 1, "the search also matches a family");
+    Check(view.OfferedBlocks().size() == 1 && (view.OfferedBlocks()[0].blocks == std::vector<std::string>{"GRU (memory)", "LSTM (memory)"}),
+        "the search also matches a family");
     view.SetBlockSearch("");
     view.SetCategoryCollapsed("Sets", true);
     imgui.Frame(view);

@@ -3,6 +3,7 @@
  * @brief pong simulation adapter for the common ppokit-run learner.
  */
 #include "task.hpp"
+#include "world.hpp"
 
 #include "ppokit/environment/sdk.hpp"
 
@@ -16,6 +17,40 @@
 namespace {
 using namespace pong_game;
 
+/**
+ * @brief World floats published for the viewer and the replays: the court as world.hpp lays
+ *        it out (ball, paddle, score). The variant the tests build with PONG_TEST_WORLD
+ *        publishes the observation instead (ball and paddle as the policy sees them).
+ */
+#if defined(PONG_TEST_WORLD)
+constexpr std::size_t WorldSize = ObservationSize;
+#else
+constexpr std::size_t WorldSize = pong_world::Size;
+#endif
+
+/**
+ * @brief Writes the world of a host that asked for one. The world is read from the task and
+ *        changes nothing in it: observations, rewards and dynamics are the same with or
+ *        without a viewer.
+ */
+void WriteWorld(PongTask const& task, Observation const& observation, float* world)
+{
+    if (world == nullptr) return;
+#if defined(PONG_TEST_WORLD)
+    (void)task;
+    std::copy(observation.begin(), observation.end(), world);
+#else
+    (void)observation;
+    world[pong_world::BallOffset + pong_world::BallX] = static_cast<float>(task.BallX());
+    world[pong_world::BallOffset + pong_world::BallY] = static_cast<float>(task.BallY());
+    world[pong_world::PaddleOffset + pong_world::PaddleX] = static_cast<float>(task.PaddleX());
+    world[pong_world::PaddleOffset + pong_world::PaddleHalfWidth] = static_cast<float>(PongTask::PaddleHalfWidth);
+    world[pong_world::ScoreOffset + pong_world::Hits] = static_cast<float>(task.Hits());
+    world[pong_world::ScoreOffset + pong_world::GoalHits] = static_cast<float>(PongTask::GoalHits);
+    world[pong_world::ScoreOffset + pong_world::Missed] = task.Missed() ? 1.F : 0.F;
+#endif
+}
+
 class PongEnvironment final
 {
 public:
@@ -27,11 +62,12 @@ public:
     }
 
     /** @brief Start an episode and publish its first observation. */
-    void Reset(float* observation, float* /*world*/)
+    void Reset(float* observation, float* world)
     {
         task_.Configure({std::uniform_real_distribution<double>(minimumSpeed_, maximumSpeed_)(scenarioRng_)});
         Observation const value = task_.Reset();
         std::copy(value.begin(), value.end(), observation);
+        WriteWorld(task_, value, world);
     }
 
     /** @brief Report the stage promotion metric declared by task.json. */
@@ -53,7 +89,7 @@ public:
     }
 
     /** @brief Apply one action through the task without owning any PPO logic. */
-    ppokit::runtime::StepEnd Step(float const* action, float* observation, float* /*world*/,
+    ppokit::runtime::StepEnd Step(float const* action, float* observation, float* world,
         double* rewardChannels)
     {
         Action applied{};
@@ -61,6 +97,7 @@ public:
         Observation next{};
         auto const outcome = task_.Step(applied, next);
         std::copy(next.begin(), next.end(), observation);
+        WriteWorld(task_, next, world);
         std::copy_n(task_.LastRewardChannels(), Layout::Reward::Count, rewardChannels);
         return outcome.end;
     }
@@ -86,4 +123,4 @@ private:
 };
 } // namespace
 
-PPOKIT_ENVIRONMENT(PongEnvironment, "pong", ObservationSize, ActionSize, Layout::Reward::Count, 0)
+PPOKIT_ENVIRONMENT(PongEnvironment, "pong", ObservationSize, ActionSize, Layout::Reward::Count, WorldSize)

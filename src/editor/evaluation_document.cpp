@@ -209,6 +209,11 @@ std::string EvaluationDocument::Text(std::size_t index) const
     return eval::SuiteToJson(ToSuite(suites_.at(index)));
 }
 
+std::string EvaluationDocument::Sha256(std::size_t index) const
+{
+    return eval::SuiteSha256(ToSuite(suites_.at(index)));
+}
+
 std::string EvaluationDocument::Problem(std::size_t index) const
 {
     EditableSuite const& suite = suites_.at(index);

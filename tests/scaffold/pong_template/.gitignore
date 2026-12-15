@@ -1,0 +1,6 @@
+# Training output of this project.
+checkpoints/
+# Libraries copied beside project.json by a build against an installed PPOStudio.
+*.so
+*.dll
+*.dylib

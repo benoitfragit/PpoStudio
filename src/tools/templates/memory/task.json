@@ -1,0 +1,25 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "@NAME@",
+  "namespace": "@NAME@_example",
+  "observation": {
+    "lamp": { "fields": ["lamp_left", "lamp_right"] },
+    "corridor": { "fields": ["progress", "at_doors"] }
+  },
+  "world": {
+    "runner": { "fields": ["runner_cell", "corridor_cells", "lamp_side", "lamp_lit", "door_taken", "door_correct"] }
+  },
+  "actions": {
+    "door": { "head": "categorical", "names": ["door"], "categories": 2 }
+  },
+  "rewards": {
+    "Right": { "label": "The door the lamp showed", "weight": 1.0 },
+    "Wrong": { "label": "The other door", "weight": 1.0 }
+  },
+  "metrics": {
+    "success": { "kind": "flag" }
+  },
+  "scenario": {
+    "corridor_length": { "type": "int", "range": [1, 12], "default": 8 }
+  }
+}

@@ -8,10 +8,12 @@
  * are solved by any working PPO within a few updates. The frozen corridor policy is
  * evaluated on independent seeds by the corridor_smoke suite.
  */
+#include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/eval/evaluator.hpp"
 #include "ppokit/graph/graph_learner.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
 #include "support/corridor_task.hpp"
+#include "support/test_threads.hpp"
 
 #include <array>
 #include <chrono>
@@ -21,6 +23,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <new>
 #include <random>
 #include <sstream>
 #include <string>
@@ -288,7 +291,12 @@ void SharedResumeIsExact()
     SwitchTask resumedTask = straightTask;
     run(straight, straightTask);
     auto resumed = LoadLearner<SwitchLearner>(PPOKIT_SWITCH_TASK, PPOKIT_SWITCH_SHARED_GRAPH, SharedSettings());
-    resumed.LoadTraining(checkpoint, identity);
+    ppokit::artifacts::ArtifactHeader const loaded = resumed.LoadTraining(checkpoint, identity);
+    ppokit::artifacts::ArtifactHeader const written = ppokit::artifacts::ReadArtifactHeader(checkpoint);
+    Check(loaded.kind == ppokit::artifacts::ArtifactKind::Training && loaded.updates == 1
+            && loaded.seed == written.seed && loaded.created == written.created
+            && loaded.identity.graphHash == identity.graphHash,
+        "a load gives the header it read with the weights: no second reading of a file a publication may replace");
     run(resumed, resumedTask);
     Check(TensorsOf(resumed.Actor()) == TensorsOf(straight.Actor())
             && TensorsOf(resumed.Critic()) == TensorsOf(straight.Critic()) && resumed.Updates() == 2,
@@ -311,13 +319,15 @@ struct TrainingTrace final
 
 /**
  * @brief Two updates of the switch task, the minibatches (64 rows, the last one 8) going
- *        through the graphs `batchRows` rows at a time.
+ *        through the graphs `batchRows` rows at a time, their passes offered `threads`.
  */
-TrainingTrace TrainInBatches(char const* graphPath, PpoSettings const& settings, std::size_t batchRows)
+TrainingTrace TrainInBatches(char const* graphPath, PpoSettings const& settings, std::size_t batchRows,
+    ppokit::graph::Parallel* threads = nullptr)
 {
     SwitchTask task(settings.seed);
     auto learner = LoadLearner<SwitchLearner>(PPOKIT_SWITCH_TASK, graphPath, settings);
     learner.ReserveBatch(batchRows);
+    learner.SetParallel(threads);
     SwitchLearner::Buffer buffer(200);
     RolloutCollector<SwitchTask, SwitchLearner, SwitchLearner::Buffer> collector(task, learner);
     TrainingTrace trace;
@@ -834,6 +844,240 @@ void FailedUpdateIsRetryable(char const* graphPath)
     std::filesystem::remove(path);
 }
 
+/** @brief The switch networks with two layers of 128: passes large enough to be shared between threads. */
+std::filesystem::path WriteWideGraph(std::filesystem::path const& folder)
+{
+    std::filesystem::create_directories(folder);
+    std::filesystem::path const path = folder / "graph.json";
+    std::ofstream(path) << R"({
+      "schema": "ppokit.graph/2",
+      "actor": {
+        "nodes": {
+          "state": { "type": "input", "from": "observation.state" },
+          "trunk": { "type": "mlp", "layers": 2, "width": 128, "activation": "tanh" },
+          "move":  { "type": "gaussian_head" },
+          "press": { "type": "bernoulli_head" }
+        },
+        "edges": [ ["state", "trunk"], ["trunk", "move"], ["trunk", "press"] ]
+      },
+      "critic": {
+        "nodes": {
+          "state": { "type": "input", "from": "observation.state" },
+          "trunk": { "type": "mlp", "layers": 2, "width": 128, "activation": "tanh" },
+          "value": { "type": "value" }
+        },
+        "edges": [ ["state", "trunk"], ["trunk", "value"] ]
+      }
+    })";
+    return path;
+}
+
+/**
+ * @brief Threads the system refuses, some or all, change nothing: the caller computes their
+ *        shares, and the training is the one of a single thread, bit for bit.
+ */
+void RefusedThreadsChangeNothing()
+{
+    using ppokit::runtime::UpdateThreads;
+    std::string const graphPath = WriteWideGraph(std::filesystem::temp_directory_path() / "ppokit_wide_threads").string();
+    TrainingTrace const alone = TrainInBatches(graphPath.c_str(), SwitchSettings(), 64);
+    UpdateThreads refused(4, &ppokit::tests::RefuseEveryThread);
+    UpdateThreads partial(4, &ppokit::tests::GiveOneThread);
+    UpdateThreads started(4);
+    Check(TrainInBatches(graphPath.c_str(), SwitchSettings(), 64, refused.Parallel()) == alone
+            && TrainInBatches(graphPath.c_str(), SwitchSettings(), 64, partial.Parallel()) == alone
+            && TrainInBatches(graphPath.c_str(), SwitchSettings(), 64, started.Parallel()) == alone,
+        "threads: refused threads, some or all, train as one thread, bit for bit");
+    Check(refused.Started() == 0 && partial.Started() == 1 && started.Started() == 3,
+        "threads: the passes of the wide networks asked for the threads");
+}
+
+/**
+ * @brief Memory that runs out when the threads start fails the update, which is undone:
+ *        weights, Adam states, random state and update count are those of before, the rollout
+ *        stays full, and the learner then trains on as if nothing had happened. A training
+ *        save meanwhile writes update N (here the initialization), before the rollout's draws.
+ */
+void FailedThreadStartIsRolledBack()
+{
+    using ppokit::runtime::UpdateThreads;
+    std::string const graphPath = WriteWideGraph(std::filesystem::temp_directory_path() / "ppokit_wide_rollback").string();
+    PpoSettings const settings = SwitchSettings();
+    auto const task = ppokit::schema::LoadTaskSchema(PPOKIT_SWITCH_TASK);
+    auto const identity = ppokit::schema::ArtifactIdentityOf(task, ppokit::schema::LoadBlockGraph(graphPath, task));
+    auto subject = LoadLearner<SwitchLearner>(PPOKIT_SWITCH_TASK, graphPath.c_str(), settings);
+    auto control = LoadLearner<SwitchLearner>(PPOKIT_SWITCH_TASK, graphPath.c_str(), settings);
+    SwitchTask subjectTask(settings.seed);
+    SwitchTask controlTask(settings.seed);
+    SwitchLearner::Buffer rollout(200);
+    SwitchLearner::Buffer expected(200);
+    auto const path = std::filesystem::temp_directory_path() / "ppokit-thread-start-rollback.ppokit";
+    std::string const atLastUpdate = TrainingPayload(control, identity, path);
+    RolloutCollector<SwitchTask, SwitchLearner, SwitchLearner::Buffer>(subjectTask, subject).Collect(rollout);
+    RolloutCollector<SwitchTask, SwitchLearner, SwitchLearner::Buffer>(controlTask, control).Collect(expected);
+
+    UpdateThreads starved(2, &ppokit::tests::NoMemoryForThreads);
+    subject.SetParallel(starved.Parallel());
+    bool thrown = false;
+    try
+    {
+        subject.Update(rollout);
+    }
+    catch (std::bad_alloc const&)
+    {
+        thrown = true;
+    }
+    Check(thrown && rollout.Full() && subject.Updates() == 0 && subject.UpdateFailed()
+            && TrainingPayload(subject, identity, path) == atLastUpdate,
+        "threads: a failed start-up fails the update, which is undone, and a save is update N");
+    subject.SetParallel(nullptr);
+    subject.Update(rollout);
+    control.Update(expected);
+    Check(!subject.UpdateFailed() && TrainingPayload(subject, identity, path) == TrainingPayload(control, identity, path),
+        "threads: after a failed start-up the learner trains on as if nothing had happened");
+    std::filesystem::remove(path);
+}
+
+/**
+ * @brief The wide switch learner with every option that keeps a state from one update to the
+ *        next: running observation statistics (both values), running value statistics, an
+ *        entropy schedule; minibatches of 8 rows and batches of 64.
+ * @param observationStatistics False for the same learner without observation statistics.
+ */
+SwitchLearner StabilizedWideSwitch(std::string const& graphPath, bool observationStatistics = true)
+{
+    auto const task = ppokit::schema::LoadTaskSchema(PPOKIT_SWITCH_TASK);
+    auto const graphs = ppokit::schema::LoadBlockGraph(graphPath, task);
+    ppokit::graph::PolicyLayout layout = ppokit::schema::MakePolicyLayout(graphs, task);
+    if (observationStatistics)
+    {
+        layout.observationNormalization.featureOf = {0, 1};
+        layout.observationNormalization.presenceOf.assign(2, ppokit::core::ObservationNormalizationSpec::Raw);
+        layout.observationNormalization.features.assign(2, ppokit::core::NormalizedFeature{});
+    }
+    PpoSettings settings = SwitchSettings();
+    settings.gamma = 0.99;
+    // Passes of 8 rows stay on the calling thread; the passes of 64 rows ask for the threads.
+    settings.minibatch = 8;
+    settings.epochs = 1;
+    settings.valueNormalization = ppokit::core::ValueNormalization::Running;
+    settings.entropyCoefficient = 0.01;
+    settings.entropySchedule = ppokit::core::EntropySchedule::Linear;
+    settings.finalEntropyCoefficient = 0.001;
+    settings.entropyScheduleUpdates = 10;
+    SwitchLearner learner(ppokit::schema::BuildGraph(graphs.actor), ppokit::schema::BuildGraph(graphs.critic),
+        std::move(layout), settings);
+    learner.ReserveBatch(64);
+    return learner;
+}
+
+/** @brief Whether the first update of `learner` on `rollout` asks the threads for one of its passes. */
+bool UpdateUsesThreads(SwitchLearner& learner, SwitchLearner::Buffer& rollout)
+{
+    ppokit::runtime::UpdateThreads threads(2);
+    learner.SetParallel(threads.Parallel());
+    learner.Update(rollout);
+    learner.SetParallel(nullptr);
+    return threads.Started() != 0;
+}
+
+/**
+ * @brief An update is undone wherever it stops, with every option that keeps a state from one
+ *        update to the next: when its advantages overflow, before anything is trained, and
+ *        when its threads cannot start at the first pass large enough for them, which is here
+ *        the measure of the policy shift, after the observation statistics are published. The
+ *        learner is then as before the call (a save is update N, the values kept are kept), and
+ *        trains on as a learner that never failed, bit for bit.
+ */
+void FailedUpdateIsUndoneWhereverItStops()
+{
+    using ppokit::runtime::UpdateThreads;
+    using Collector = RolloutCollector<SwitchTask, SwitchLearner, SwitchLearner::Buffer>;
+    std::string const graphPath = WriteWideGraph(std::filesystem::temp_directory_path() / "ppokit_wide_undone").string();
+    auto const task = ppokit::schema::LoadTaskSchema(PPOKIT_SWITCH_TASK);
+    auto const identity = ppokit::schema::ArtifactIdentityOf(task, ppokit::schema::LoadBlockGraph(graphPath, task));
+    auto const path = std::filesystem::temp_directory_path() / "ppokit-undone-wherever.ppokit";
+    std::uint32_t const seed = SwitchSettings().seed;
+
+    // Where the threads start: only the passes of the publication are large enough for them.
+    SwitchTask plainTask(seed);
+    SwitchTask normalizedTask(seed);
+    SwitchLearner plain = StabilizedWideSwitch(graphPath, false);
+    SwitchLearner normalized = StabilizedWideSwitch(graphPath);
+    SwitchLearner::Buffer plainRollout(200);
+    SwitchLearner::Buffer normalizedRollout(200);
+    Collector(plainTask, plain).Collect(plainRollout);
+    Collector(normalizedTask, normalized).Collect(normalizedRollout);
+    Check(!UpdateUsesThreads(plain, plainRollout) && UpdateUsesThreads(normalized, normalizedRollout),
+        "undone wherever: the epochs stay on one thread, the measure of the policy shift asks for the threads");
+
+    SwitchLearner subject = StabilizedWideSwitch(graphPath);
+    SwitchLearner control = StabilizedWideSwitch(graphPath);
+    std::string const atLastUpdate = TrainingPayload(control, identity, path);
+    SwitchTask subjectTask(seed);
+    SwitchTask controlTask(seed);
+    SwitchLearner::Buffer rollout(200);
+    SwitchLearner::Buffer expected(200);
+    Collector(subjectTask, subject).Collect(rollout);
+    Collector(controlTask, control).Collect(expected);
+    // A value kept for environment 0: a learner as before the call answers it without the critic.
+    std::array<float, 2> const kept{0.25F, -0.5F};
+    (void)subject.Value(kept);
+    (void)control.Value(kept);
+    std::uint64_t const evaluations = subject.CriticEvaluations();
+    auto const checkUndone = [&](std::string const& where) {
+        Check(subject.UpdateFailed() && subject.Updates() == 0, where + ": the update is not made");
+        Check(TrainingPayload(subject, identity, path) == atLastUpdate,
+            where + ": weights, Adam states, value and observation statistics are those of before, a save is update N");
+        Check(subject.Value(kept) == control.Value(kept) && subject.CriticEvaluations() == evaluations,
+            where + ": the values kept are kept");
+    };
+
+    // Rewards whose returns overflow: the advantages are refused before anything is trained.
+    SwitchLearner::Buffer overflowing(rollout.Size());
+    for (std::size_t row = 0; row < rollout.Size(); ++row)
+    {
+        SwitchLearner::Buffer::Row transition = rollout[row];
+        transition.reward = 1.5e308;
+        transition.end = row + 1 == rollout.Size() ? StepEnd::Terminated : StepEnd::Running;
+        overflowing.Append(transition);
+    }
+    bool refused = false;
+    try
+    {
+        subject.Update(overflowing);
+    }
+    catch (std::invalid_argument const& error)
+    {
+        refused = std::string(error.what()).find("non-finite advantage") != std::string::npos;
+    }
+    Check(refused && overflowing.Full(), "undone wherever: overflowing advantages fail the update");
+    checkUndone("undone wherever, advantages");
+
+    UpdateThreads starved(2, &ppokit::tests::NoMemoryForThreads);
+    subject.SetParallel(starved.Parallel());
+    bool thrown = false;
+    try
+    {
+        subject.Update(rollout);
+    }
+    catch (std::bad_alloc const&)
+    {
+        thrown = true;
+    }
+    subject.SetParallel(nullptr);
+    Check(thrown && rollout.Full(), "undone wherever: threads that cannot start fail the publication");
+    checkUndone("undone wherever, publication");
+
+    auto const retried = subject.Update(rollout);
+    auto const uninterrupted = control.Update(expected);
+    Check(!subject.UpdateFailed() && retried.policyLoss == uninterrupted.policyLoss
+            && retried.normalizationKl == uninterrupted.normalizationKl
+            && TrainingPayload(subject, identity, path) == TrainingPayload(control, identity, path),
+        "undone wherever: the learner then trains as one that never failed, bit for bit");
+    std::filesystem::remove(path);
+}
+
 /**
  * @brief Inactive components (task.json "active") are 0, draw no random number, add nothing
  *        to the log-probability, and an update on inactive samples leaves the actor as it is.
@@ -1211,7 +1455,9 @@ void SharedBlocksFollowLoads()
     ppokit::artifacts::ArtifactIdentity identity;
     identity.task = "shared-kept-value";
     learner.SavePolicy(path, identity);
-    learner.LoadPolicy(path, identity);
+    ppokit::artifacts::ArtifactHeader const header = learner.LoadPolicy(path, identity);
+    Check(header.kind == ppokit::artifacts::ArtifactKind::Policy && header.identity.task == "shared-kept-value",
+        "a policy load gives the header of the file it loaded");
     untouched.LoadPolicy(path, identity);
     std::filesystem::remove(path);
     double const loaded = learner.Value(state);
@@ -1242,6 +1488,9 @@ int main()
         IncompleteRollouts();
         FailedUpdateIsRetryable(PPOKIT_SWITCH_GRAPH);
         FailedUpdateIsRetryable(PPOKIT_SWITCH_SHARED_GRAPH);
+        RefusedThreadsChangeNothing();
+        FailedThreadStartIsRolledBack();
+        FailedUpdateIsUndoneWhereverItStops();
         BernoulliTies();
         ActivityErrors();
         NonLearnableRowsDoNotDiluteTheActor();

@@ -47,6 +47,16 @@ using ppokit::runtime::StepEnd;
 namespace schema = ppokit::schema;
 namespace graph = ppokit::graph;
 
+/**
+ * @brief The memory block of the networks under test: "gru", or the block the build names
+ *        (PPOKitGraphMemoryLstmTests is this file built with "lstm"). The learners, the
+ *        checkpoints and the policy treat every memory through the same states.
+ */
+#ifndef PPOKIT_MEMORY_BLOCK
+#define PPOKIT_MEMORY_BLOCK "gru"
+#endif
+std::string const MemoryBlock = PPOKIT_MEMORY_BLOCK;
+
 int failures = 0;
 
 void Check(bool condition, std::string const& description)
@@ -75,9 +85,9 @@ struct Memories final
  */
 std::string GraphText(Memories memories)
 {
-    std::string const actorMiddle = memories.actor ? R"({ "type": "gru", "width": 6 })"
+    std::string const actorMiddle = memories.actor ? R"({ "type": ")" + MemoryBlock + R"(", "width": 6 })"
                                                    : R"({ "type": "dense", "width": 6, "activation": "tanh" })";
-    std::string const criticMiddle = memories.critic ? R"({ "type": "gru", "width": 5 })"
+    std::string const criticMiddle = memories.critic ? R"({ "type": ")" + MemoryBlock + R"(", "width": 5 })"
                                                      : R"({ "type": "dense", "width": 5, "activation": "tanh" })";
     return R"({
       "schema": "ppokit.graph/2",
@@ -761,11 +771,11 @@ struct TeamNetworks final
         std::ifstream file(std::string(PPOKIT_TEAM_LINE_GRAPH_PROJECT) + "/network.json");
         std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
         Replace(text, R"("embed": { "type": "dense", "width": 4, "activation": "tanh" })",
-            R"("embed": { "type": "gru", "width": 4 })");
+            R"("embed": { "type": ")" + MemoryBlock + R"(", "width": 4 })");
         if (criticMemory)
         {
             Replace(text, R"("trunk": { "type": "mlp", "layers": 1, "width": 16, "activation": "relu" })",
-                R"("trunk": { "type": "gru", "width": 16 })");
+                R"("trunk": { "type": ")" + MemoryBlock + R"(", "width": 16 })");
         }
         return text;
     }
@@ -1055,6 +1065,6 @@ int main()
         std::cerr << failures << " graph memory check(s) failed\n";
         return EXIT_FAILURE;
     }
-    std::cout << "PPOKit graph memory tests passed\n";
+    std::cout << "PPOKit graph memory tests passed (" << MemoryBlock << ")\n";
     return EXIT_SUCCESS;
 }

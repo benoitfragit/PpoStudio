@@ -152,6 +152,9 @@ public:
      * kept history is rewritten atomically before appending. The training time of the kept
      * history is added to the elapsed time of every new update, so the journal holds the
      * total training time of the run.
+     * @param path Journal file.
+     * @param header Header of the resumed run.
+     * @param resumedUpdates Update of the checkpoint the run resumes from.
      * @param ledger Optional newly started ledger. Its cumulative channels continue from
      * the exact saved update, or are unknown if that update's journal entry is unavailable.
      */

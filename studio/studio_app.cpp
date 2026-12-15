@@ -47,10 +47,16 @@ bool StudioApp::OpenProject(std::filesystem::path const& folder)
 
 bool StudioApp::CreateProject(std::string const& name, std::filesystem::path const& parent, bool enableCurriculum)
 {
+    return CreateProject(name, parent, enableCurriculum, tools::DefaultProjectTemplate);
+}
+
+bool StudioApp::CreateProject(std::string const& name, std::filesystem::path const& parent, bool enableCurriculum,
+    std::string const& projectTemplate)
+{
     std::filesystem::path folder;
     try
     {
-        folder = tools::WriteNewProject(name, parent, enableCurriculum);
+        folder = tools::WriteNewProject(name, parent, enableCurriculum, projectTemplate);
     }
     catch (std::exception const& error)
     {
@@ -108,7 +114,7 @@ void StudioApp::Draw()
             }
             else
             {
-                CreateProject(choice->name, choice->folder, choice->enableCurriculum);
+                CreateProject(choice->name, choice->folder, choice->enableCurriculum, choice->projectTemplate);
             }
         }
         return;

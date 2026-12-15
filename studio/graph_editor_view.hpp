@@ -362,6 +362,8 @@ private:
      * @param grid True for a Conv 2D: also the height and width of its input grid.
      */
     void DrawConvolution(editor::EditorNode const& node, bool grid);
+    /** @brief The settings of the blocks of ppokit/graph/blocks_extra.hpp (layer_norm, add...). */
+    void DrawExtraParameters(editor::EditorNode const& node, schema::BlockType type);
     /** @brief Historical entity-mask semantics used by Airspace encoders, pools and attention. */
     void DrawMaskParameters(editor::EditorNode const& node, schema::BlockType type);
     /** @brief "Separate keys" of a masked attention: adds or removes its keys port. */

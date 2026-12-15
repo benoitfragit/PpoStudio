@@ -186,6 +186,8 @@ class TeamGraphLearner final
 {
 public:
     /**
+     * @param task Validated task.json of a team task.
+     * @param graphs Validated network.json, with its "team_critic" section.
      * @param settings Learner settings (train.json); its seed seeds the weights and sampling.
      * @param teamSteps Team steps collected per update, all environments together.
      * @param environments Environments stepped together (1: a single environment).
@@ -222,6 +224,7 @@ public:
                                         "block named by \"team_critic\", which may follow it");
         }
         models_.NormalizeObservations(schema::ObservationNormalization(task));
+        randomAtLastUpdate_ = random_.Engine();
         if (stateSize_ != 0)
         {
             ReserveMemory(teamSteps / environments_, sequenceLength);
@@ -251,6 +254,16 @@ public:
     TeamGraphLearner& operator=(TeamGraphLearner&&) = delete;
 
     std::uint64_t Updates() const noexcept { return updates_; }
+
+    /**
+     * @brief Threads the passes of the following updates may share their rows between
+     *        (ppokit/graph/parallel.hpp); null, as after construction, for the calling thread alone.
+     * @details They change the time an update takes and nothing it computes. They start at
+     * the first pass large enough for them: a start-up that throws (memory) fails that update,
+     * which is undone as any failed update. `threads` must outlive the learner or be
+     * withdrawn (null) first.
+     */
+    void SetParallel(Parallel* threads) noexcept { parallel_ = threads; }
     /** @brief Environments stepped together. */
     std::size_t Environments() const noexcept { return environments_; }
     runtime::TeamUpdateStatistics const& LastUpdate() const noexcept { return trainer_.LastUpdate(); }
@@ -267,6 +280,16 @@ public:
     TeamGraphModels& Models() noexcept { return models_; }
     /** @brief True between two rollouts: nothing collected, nothing pending (save, evaluate). */
     bool AtUpdateBoundary() const noexcept { return trainer_.AtUpdateBoundary(); }
+    /**
+     * @brief True after an update that failed (a non-finite objective, gradient or value error).
+     * @details The learner undid it: in memory, weights, optimizers, statistics and generator
+     * are as before the call (the generator after the draws of the rollout, which stays
+     * full), and Updates() still counts the last completed update, N. SaveTraining then
+     * accepts to write and publishes update N, byte for byte what a save at N wrote (the
+     * generator kept at N, before the draws of the failed rollout): a host saves it before
+     * it gives up, as it does for a single agent.
+     */
+    bool UpdateFailed() const noexcept { return trainer_.UpdateFailed(); }
     /**
      * @brief Rows of the rollout being collected, for diagnostics and tests: one stream per
      *        environment and agent (stream = environment x agentCapacity + agent).
@@ -291,6 +314,7 @@ public:
      * @brief Actions of the agents of every environment's episode.
      * @param observations, available, actions One buffer per environment, in environment order,
      *        each as the single-environment Act takes it.
+     * @param deterministic True for the means (nothing recorded), false to sample.
      */
     void Act(float const* const* observations, std::uint8_t const* const* available, float* const* actions,
         bool deterministic)
@@ -342,6 +366,8 @@ public:
      * @param observations, available, rewards One buffer per environment, in environment order.
      * @param ends The episode end of each environment's team.
      * @return True when an update was made.
+     * @throws std::runtime_error when the update this step triggers fails; it is then undone
+     *         (UpdateFailed).
      */
     bool Observe(float const* const* observations, std::uint8_t const* const* available,
         double const* const* rewards, runtime::StepEnd const* ends)
@@ -355,7 +381,7 @@ public:
         {
             ReadRewards(environment, rewards[environment], ends[environment]);
         }
-        bool const updated = trainer_.Observe(criticRows_.data(), rewards_.data(), ends_.data());
+        bool const updated = ObserveStep();
         for (std::size_t environment = 0; environment < environments_; ++environment)
         {
             episodeStarts_[environment] = runtime::EndsEpisode(ends[environment]);
@@ -383,10 +409,82 @@ public:
         StartEpisodes();
     }
 
-    /** @brief Writes the training state (resumable): networks, both Adams, generator, updates. */
+    /**
+     * @brief Actor outputs of the last actor pass this learner ran, one row of
+     *        Models().OutputSize() values per agent row (Gaussian means, then Bernoulli
+     *        logits, then categorical logits: heads::ActionDistribution::RowOutputs).
+     * @details Read-only, for inspection tools (the decision X-ray). The rows are those of the
+     * last sampled Act, Observe or PeekCritic, and of the last deterministic Act of an actor
+     * with memory. The deterministic Act of an actor without memory computes its outputs
+     * inside the trainer and leaves these rows as they were: call PeekCritic on the same
+     * observations to read them. Rows of agents that were not given are zero.
+     * @return Environments() x agentCapacity rows, in environment then agent order.
+     */
+    float const* Means() const noexcept { return means_.data(); }
+
+    /**
+     * @brief Values of the centralized critic for one state of the team, in the unit of the
+     *        returns, without recording anything: no rollout row, no random number, no memory
+     *        and no episode of the learner changes.
+     * @details ReadTeam, BuildCritics and TeamGraphModels::CriticValues as Observe runs them,
+     * on a team given by the caller instead of the learner's episode, which is restored
+     * before returning. The critic output is de-normalized (ValueStatistics): with
+     * training.json "value_normalization" the critic learns normalized targets, and its raw
+     * output is not a return. Means() then holds the actor outputs of these observations.
+     * @param observations agentCapacity rows of observations.
+     * @param available Per agent row: non-zero when the agent is alive in this state.
+     * @param members Per agent row: non-zero for the members of the episode (the agents
+     *        present at its first step), which a destroyed agent remains; null when the
+     *        available agents are the whole team.
+     * @param values Receives agentCapacity values; 0 for a row that is not a member.
+     * @param inputs Receives agentCapacity rows of the critic input (task.json "critic"), zero
+     *        for a row that is not a member; null to leave them out.
+     * @throws std::logic_error for a learner of several environments, or an actor with memory
+     *         (the critic input follows the memory, which a peek must not move).
+     * @throws std::invalid_argument for an available agent that is not a member.
+     */
+    void PeekCritic(float const* observations, std::uint8_t const* available, std::uint8_t const* members,
+        float* values, float* inputs)
+    {
+        RequireSingleEnvironment();
+        if (stateSize_ != 0)
+        {
+            throw std::logic_error("PPOKit team learner: the critic of an actor with memory cannot be peeked "
+                                   "(its input follows the memory of the actor)");
+        }
+        std::vector<bool> const membersBefore = members_;
+        std::vector<bool> const aliveBefore = alive_;
+        std::uint8_t const* const team = members != nullptr ? members : available;
+        for (std::size_t agent = 0; agent < capacity_; ++agent)
+        {
+            members_[agent] = team[agent] != 0;
+        }
+        try
+        {
+            PeekTeam(observations, available, values, inputs);
+        }
+        catch (...)
+        {
+            members_ = membersBefore;
+            alive_ = aliveBefore;
+            throw;
+        }
+        members_ = membersBefore;
+        alive_ = aliveBefore;
+    }
+
+    /**
+     * @brief Writes the training state (resumable): networks, both Adams, generator, updates.
+     * @throws std::logic_error during a rollout. After a failed update (UpdateFailed) it writes
+     *         update N, the last completed one, byte for byte what a save at N wrote: the
+     *         rollout that update could not learn from, and the draws it made, are not part of it.
+     */
     void SaveTraining(std::filesystem::path const& path, artifacts::ArtifactIdentity const& identity)
     {
-        RequireBoundary("save a training state");
+        if (!trainer_.UpdateFailed())
+        {
+            RequireBoundary("save a training state");
+        }
         Write(path, identity, artifacts::ArtifactKind::Training);
     }
 
@@ -398,21 +496,29 @@ public:
 
     /**
      * @brief Resumes from a training state of the same networks; unchanged on failure.
+     * @return The header of the checkpoint, read with the bytes loaded (one opening of the file).
      * @throws artifacts::ArtifactMismatch for other networks; std::runtime_error for a
      *         policy or a damaged file.
      */
-    void LoadTraining(std::filesystem::path const& path, artifacts::ArtifactIdentity const& expected)
+    artifacts::ArtifactHeader LoadTraining(
+        std::filesystem::path const& path, artifacts::ArtifactIdentity const& expected)
     {
         RequireBoundary("load a training state");
-        Read(path, expected, true);
+        artifacts::ArtifactHeader header = Read(path, expected, true);
         ClearMemory();
+        return header;
     }
 
-    /** @brief Loads the actor of a policy or training checkpoint. */
-    void LoadPolicy(std::filesystem::path const& path, artifacts::ArtifactIdentity const& expected)
+    /**
+     * @brief Loads the actor of a policy or training checkpoint.
+     * @return The header of the checkpoint, read with the bytes loaded (one opening of the file).
+     */
+    artifacts::ArtifactHeader LoadPolicy(
+        std::filesystem::path const& path, artifacts::ArtifactIdentity const& expected)
     {
-        Read(path, expected, false);
+        artifacts::ArtifactHeader header = Read(path, expected, false);
         ClearMemory();
+        return header;
     }
 
 private:
@@ -514,6 +620,64 @@ private:
             std::size_t const first = environment * capacity_;
             critics_.Build(features_.data() + first * featureWidth_, members_, alive_,
                 criticValues_.data() + first * criticSize_, first);
+        }
+    }
+
+    /** @brief PeekCritic once members_ names the team: critic inputs, then de-normalized values. */
+    void PeekTeam(float const* observations, std::uint8_t const* available, float* values, float* inputs)
+    {
+        ReadTeam(0, observations, available);
+        BuildCritics();
+        std::vector<float const*> rows(capacity_, nullptr);
+        for (std::size_t agent = 0; agent < capacity_; ++agent)
+        {
+            rows[agent] = members_[agent] ? criticRows_[agent] : nullptr;
+        }
+        models_.CriticValues(rows.data(), capacity_, values);
+        for (std::size_t agent = 0; agent < capacity_; ++agent)
+        {
+            if (members_[agent])
+            {
+                values[agent] = static_cast<float>(trainer_.ValueStatistics().Denormalize(values[agent]));
+            }
+        }
+        if (inputs != nullptr)
+        {
+            std::copy_n(criticValues_.data(), capacity_ * criticSize_, inputs);
+        }
+    }
+
+    /**
+     * @brief Gives the step to the trainer, which updates when it fills the rollout.
+     * @details The update shuffles with the learner's generator. When it fails, the trainer
+     * undoes the models and this puts the generator back where the update found it, so that
+     * the learner in memory is as before the call (consistent with the rollout it keeps).
+     * After an update, it keeps a copy of the generator for the save after a failure.
+     * @return True when an update was made.
+     */
+    bool ObserveStep()
+    {
+        bool const fillsRollout = trainer_.CollectedTeamSteps() + 1 == trainer_.TeamSteps();
+        if (!fillsRollout)
+        {
+            return trainer_.Observe(criticRows_.data(), rewards_.data(), ends_.data());
+        }
+        std::mt19937 const generatorBefore = random_.Engine();
+        // This step runs the update: its passes may share their rows between the learner's threads.
+        ParallelScope const threads(parallel_);
+        try
+        {
+            bool const updated = trainer_.Observe(criticRows_.data(), rewards_.data(), ends_.data());
+            randomAtLastUpdate_ = random_.Engine();
+            return updated;
+        }
+        catch (...)
+        {
+            if (trainer_.UpdateFailed())
+            {
+                random_.Engine() = generatorBefore;
+            }
+            throw;
         }
     }
 
@@ -674,6 +838,16 @@ private:
         }
     }
 
+    /**
+     * @brief The generator a training checkpoint holds: the one in memory, or after a failed
+     *        update the copy kept at the last completed update (randomAtLastUpdate_).
+     */
+    std::mt19937 const& SavedGenerator() noexcept
+    {
+        return trainer_.UpdateFailed() ? randomAtLastUpdate_ : random_.Engine();
+    }
+
+    /** @brief Writes a checkpoint of `kind` atomically; a training one holds SavedGenerator(). */
     void Write(std::filesystem::path const& path, artifacts::ArtifactIdentity const& identity,
         artifacts::ArtifactKind kind)
     {
@@ -701,13 +875,15 @@ private:
                 checkpoint::WriteTensors(out, "critic", models_.Critic().Parameters());
                 checkpoint::WriteAdam(out, "actor_adam", models_.ActorOptimizer().Save());
                 checkpoint::WriteAdam(out, "critic_adam", models_.CriticOptimizer().Save());
-                checkpoint::WriteRandomState(out, random_.Engine());
+                checkpoint::WriteRandomState(out, SavedGenerator());
                 WriteStabilization(out);
             },
             artifacts::AtomicWriteOptions{}, "PPOKit team learner checkpoint");
     }
 
-    void Read(std::filesystem::path const& path, artifacts::ArtifactIdentity const& expected, bool training)
+    /** @brief Loads a checkpoint (all or nothing) and returns its header, read from the same stream. */
+    artifacts::ArtifactHeader Read(
+        std::filesystem::path const& path, artifacts::ArtifactIdentity const& expected, bool training)
     {
         std::string const source = path.filename().string();
         std::ifstream in(path, std::ios::binary);
@@ -733,7 +909,7 @@ private:
             }
             RestoreObservationStatistics(observationStatistics, source);
             checkpoint::Apply(actor, actorParameters);
-            return;
+            return header;
         }
         std::vector<Parameter*> const criticParameters = models_.Critic().Parameters();
         checkpoint::Tensors const critic =
@@ -750,10 +926,12 @@ private:
         models_.ActorOptimizer().Restore(std::move(actorState));
         models_.CriticOptimizer().Restore(std::move(criticState));
         random_.Engine() = engine;
+        randomAtLastUpdate_ = engine;
         seed_ = header.seed;
         updates_ = header.updates;
         trainer_.ResumeSchedules(updates_);
         ApplyStabilization(stabilization);
+        return header;
     }
 
     /** @brief Statistics read with a model (nothing without running normalization). */
@@ -865,6 +1043,12 @@ private:
     core::PpoSettings schedule_;
     TeamGraphModels models_;
     StandardTeamRandom random_;
+    /**
+     * @brief The generator as the last completed update (or the construction, or the
+     *        checkpoint read) left it. Never used to train: SaveTraining writes it after a
+     *        failed update, so that what is published then is update N, byte for byte.
+     */
+    std::mt19937 randomAtLastUpdate_;
     runtime::HostedTrainer<TeamGraphModels, StandardTeamRandom> trainer_;
     TeamCriticBuilder critics_;
     NodeId featureNode_;
@@ -897,6 +1081,8 @@ private:
     std::vector<float const*> stateRows_;
     std::vector<float const*> playRows_;
     std::uint64_t updates_ = 0;
+    /** @brief Threads offered to the passes of an update (SetParallel); null for none. */
+    Parallel* parallel_ = nullptr;
     TeamOptimizerReport lastOptimization_;
 };
 

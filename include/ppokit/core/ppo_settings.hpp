@@ -36,7 +36,7 @@ enum class AdamArithmetic : std::uint8_t
 /** @brief Adam epsilon of rl_tools' default parameters (TensorFlow's). */
 inline constexpr double RlToolsAdamEpsilon = 1e-7;
 
-/** @brief PPO hyper-parameters; see docs/architecture/ppokit-framework-design.md §13.4 for their effect. */
+/** @brief PPO hyper-parameters; docs/guides/project-files.md (training.json) lists them with their defaults. */
 struct PpoSettings final
 {
     /** @brief Discount factor: weight of future rewards. */

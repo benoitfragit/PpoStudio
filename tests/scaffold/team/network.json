@@ -1,0 +1,63 @@
+{
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "own":            { "type": "input", "from": "observation.own" },
+      "mates":          { "type": "input", "from": "observation.mates" },
+      "targets":        { "type": "input", "from": "observation.targets" },
+      "mates_embed":    { "type": "entity_encoder", "width": 16, "activation": "tanh" },
+      "mates_mean":     { "type": "masked_pool", "mode": "mean" },
+      "targets_embed":  { "type": "entity_encoder", "width": 16, "activation": "tanh" },
+      "targets_query":  { "type": "dense", "width": 16, "activation": "tanh" },
+      "targets_attend": { "type": "masked_attention" },
+      "targets_max":    { "type": "masked_pool", "mode": "max" },
+      "features":       { "type": "concat" },
+      "summary":        { "type": "dense", "width": 32, "activation": "tanh" },
+      "trunk":          { "type": "mlp", "layers": 1, "width": 32, "activation": "tanh" },
+      "policy":         { "type": "gaussian_head" }
+    },
+    "edges": [
+      ["mates", "mates_embed"], ["mates_embed", "mates_mean"],
+      ["targets", "targets_embed"], ["own", "targets_query"],
+      ["targets_query", "targets_attend.query"], ["targets_embed", "targets_attend.set"],
+      ["targets_embed", "targets_max"],
+      ["own", "features.in1"], ["mates_mean", "features.in2"],
+      ["targets_attend", "features.in3"], ["targets_max", "features.in4"],
+      ["features", "summary"], ["summary", "trunk"], ["trunk", "policy"]
+    ]
+  },
+  "critic": {
+    "nodes": {
+      "own":             { "type": "input", "from": "critic.own" },
+      "team_mean":       { "type": "input", "from": "critic.team_mean" },
+      "team_max":        { "type": "input", "from": "critic.team_max" },
+      "living_fraction": { "type": "input", "from": "critic.living_fraction" },
+      "team_fraction":   { "type": "input", "from": "critic.team_fraction" },
+      "all":             { "type": "concat" },
+      "trunk":           { "type": "mlp", "layers": 2, "width": 64, "activation": "tanh" },
+      "value":           { "type": "value" }
+    },
+    "edges": [
+      ["own", "all.in1"], ["team_mean", "all.in2"], ["team_max", "all.in3"],
+      ["living_fraction", "all.in4"], ["team_fraction", "all.in5"], ["all", "trunk"], ["trunk", "value"]
+    ]
+  },
+  "team_critic": {
+    "features": "summary",
+    "own": "critic.own",
+    "mean": "critic.team_mean",
+    "max": "critic.team_max",
+    "living_fraction": "critic.living_fraction",
+    "team_fraction": "critic.team_fraction"
+  },
+  "components": ["team_visualiser"],
+  "observers": {
+    "nodes": {
+      "agent":   { "type": "input", "from": "world.agent" },
+      "targets": { "type": "input", "from": "world.targets" },
+      "score":   { "type": "input", "from": "world.score" },
+      "watch":   { "type": "component:team_watch@1", "config": { "port": 47000, "rate": 30 } }
+    },
+    "edges": [ ["agent", "watch.agent"], ["targets", "watch.targets"], ["score", "watch.score"] ]
+  }
+}

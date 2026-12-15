@@ -1,79 +1,62 @@
-\mainpage PPOStudio
+# PPOStudio documentation
 
-PPOStudio regroupe les outils PPO et MAPPO de PPOKit : le studio (`ppokit-studio`), le runner
-(`ppokit-run`), le viewer (`ppokit-viewer`), le générateur de projets (`ppokit-new`), le
-générateur de code (`ppokit-codegen`), l'outil d'artefacts (`ppokit-artifact`) et le SDK
-(en-têtes, bibliothèques statiques, paquet CMake). Les exemples (mini-jeux, BluePatrol,
-FlightControl3D, Cloudbreak…) sont dans [PPOTrial](https://github.com/benoitfragit/PPOTrial).
+PPOStudio is a C++17 toolkit to learn and use PPO and MAPPO reinforcement learning:
+the PPOKit libraries, the command line `ppokit-run`, the project generator `ppokit-new`,
+the desktop application `ppokit-studio` and the replay viewer `ppokit-viewer`.
+Start with the [README](../README.md): build, install, and see an agent learn in 10
+minutes.
 
-## Installer
+## Tutorials
 
-PPOStudio se construit depuis ses sources, à un tag de version `v<version>` (chaque tag crée une
-release de ce dépôt, sans binaires) ou à `main`, puis s'installe dans un dossier :
+- [PPO step by step on Pong](tutorial-ppo.md): observation, actions, reward channels,
+  collect, GAE, clipped update, critic; reading the health verdicts; what to change when
+  it does not learn.
+- [MAPPO step by step on the team template](tutorial-mappo.md): shared actor, centralized
+  critic, sets and attention, the Time machine.
 
-```sh
-cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
-cmake --build build/release --config Release
-cmake --install build/release --config Release --prefix <dossier>
-```
+## Guides
 
-Un client peut aussi le construire dans son propre build avec `FetchContent` (c'est ce que fait
-PPOTrial, `cmake/PPOStudio.cmake`). Le dossier installé contient :
+| Guide | For |
+|---|---|
+| [Command line](guides/cli.md) | every `ppokit-run` command and flag, with real outputs |
+| [Studio](guides/studio.md) | each page of `ppokit-studio` and the question it answers |
+| [Templates](guides/templates.md) | `ppokit-new --template reach\|pong\|team\|memory`, measured training times |
+| [Project files](guides/project-files.md) | `project.json`, `task.json`, `training.json`, curricula, evaluation suites, checkpoints |
+| [Network blocks](guides/blocks.md) | every block of `network.json`, when to use it |
+| [Training stability](guides/training-stability.md) | normalization, schedules, clipping, reward analysis, sweeps |
+| [Ship your agent](guides/ship-your-agent.md) | `ppokit-run export`: the policy as one C99 header |
+| [Performance](guides/performance.md) | `ppokit-run bench`, `--threads`, measured gains |
+| [Troubleshooting](guides/troubleshooting.md) | error messages, their cause and the fix |
 
-| Dossier | Contenu |
-| --- | --- |
-| `bin/` | les programmes et la bibliothèque `ppokit_graph_network` |
-| `include/` | les en-têtes du SDK (`ppokit/`), de rl_tools et de nlohmann/json |
-| `lib/` | les bibliothèques statiques du SDK (suffixe `d` : Debug sous Windows, quand un build Debug est aussi installé) |
-| `lib/cmake/PPOStudio/` | le paquet CMake et `PPOKitTask.cmake` |
-| `share/PPOStudio/examples/pong/` | l'exemple Pong, prêt à entraîner : `ppokit-run train --project <copie> --until-passed pong_validation` |
-| `share/doc/PPOStudio/` | licences, avis des dépendances et cette documentation (`html/`, avec `-DPPOSTUDIO_BUILD_DOCS=ON`) |
+## API reference
 
-Plateformes vérifiées par la CI : Windows x64 avec MSVC (`/MD` et `/MDd`) et Linux x64 avec GCC.
+The **Files**, **Namespaces** and **Classes** tabs list the installed headers under
+`include/ppokit/`.
 
-## Construire un projet contre PPOStudio
+| Folder | Content |
+|---|---|
+| `abi/`, `environment/`, `network/`, `view/`, `component/` | the C ABIs of the libraries `ppokit-run` loads, their loaders, and the header-only C++ SDKs (`sdk.hpp`, `team_sdk.hpp`) |
+| `core/` | PPO arithmetic: GAE, the clipped surrogate, KL, schedules, normalizers, the PPO settings |
+| `heads/` | action distributions: Gaussian, Bernoulli, categorical |
+| `runtime/` | rollouts, advantages, the update engine, curriculum, run journal, learning history |
+| `graph/` | the block-graph engine, its learners (PPO and MAPPO) and Adam |
+| `schema/` | readers of `project.json`, `task.json`, `network.json`, `training.json` |
+| `eval/` | evaluation suites, the evaluator, the BEST store |
+| `artifacts/` | checkpoint files, atomic writes, SHA-256, random state |
+| `view/`, `live/`, `ipc/` | replays, Decision X-ray files, frames sent to the viewer, the control session of the Studio |
+| `backend/rltools/` | the rl_tools Gaussian MLP learner |
 
-```cmake
-cmake_minimum_required(VERSION 3.21)
-project(MonJeu LANGUAGES CXX)
-set(CMAKE_CXX_STANDARD 17)
-find_package(PPOStudio 0.3 CONFIG REQUIRED)
+The CMake package (`find_package(PPOStudio 0.4 CONFIG REQUIRED)`) provides `PPOKit::Core`
+(header-only), `PPOKit::ComponentSdk`, `PPOKit::Component`, `PPOKit::Artifacts`,
+`PPOKit::Schema` (alias `PPOKit::Evaluation`), `PPOKit::Training`, `PPOKit::Network`,
+`PPOKit::Live`, `PPOKit::View` and `PPOKit::BackendRltools`.
 
-add_library(mon_jeu_environment SHARED environment.cpp)
-target_link_libraries(mon_jeu_environment PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)
-set_target_properties(mon_jeu_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
-ppokit_bind_task_contract(TARGET mon_jeu_environment TASK task.json HEADER mon_jeu_layout.hpp)
-```
-
-```
-cmake -S . -B build -DCMAKE_PREFIX_PATH=<dossier de PPOStudio>
-cmake --build build --config Release
-```
-
-`ppokit-new <nom> --curriculum` écrit un projet complet de ce type, prêt à entraîner.
-
-Le paquet CMake fournit :
-
-- les bibliothèques `PPOKit::Core`, `PPOKit::ComponentSdk`, `PPOKit::Component`,
-  `PPOKit::Artifacts`, `PPOKit::Schema` (alias `PPOKit::Evaluation`), `PPOKit::Training`,
-  `PPOKit::Network`, `PPOKit::Live`, `PPOKit::View`, `PPOKit::BackendRltools` ;
-- les programmes importés sous leur nom : `ppokit-run`, `ppokit-new`, `ppokit-codegen`,
-  `ppokit-artifact`, `ppokit_graph_network`, `ppokit-studio`, `ppokit-viewer` ;
-- les fonctions de `PPOKitTask.cmake` : `ppokit_bind_task_contract`,
-  `ppokit_generate_task_layout`, `ppokit_generate_networks`, `ppokit_embed_files`,
-  `ppokit_register_program`, `ppokit_write_program_registry`.
-
-## Lire la suite
-
-- [Guide de PPOKit](../README.md) : projets, studio, runner, SDK, checkpoints, évaluation, curriculum.
-- [Projets, agents et modèles](models-and-projects.md) : LATEST et BEST, qui possède quoi.
-- [Graphes de blocs](graph-blocks.md) : encodeurs, attention, pooling du réseau.
-- [Stabilisation de l'apprentissage](stabilization.md) : normalisations, pas d'apprentissage, entropie,
-  initialisation, récompenses, balayage, profil recommandé.
-- **Files / Classes** : la référence des en-têtes installés.
+The headers of `editor/` (the Studio's documents) and `tools/` (`ppokit-new`,
+`ppokit-run export`) are installed for the programs but not described here.
 
 ## Licences
 
-Les programmes, les bibliothèques et les en-têtes sont sous la licence freeware de PPOStudio
-(`LICENSE`) ; les en-têtes C ABI et SDK et les fichiers CMake sous MIT (`LICENSE-SDK`) ; les
-dépendances sous leurs propres licences (`THIRD_PARTY_NOTICES.md`).
+Programs, libraries, headers and documentation: the PPOStudio Freeware License
+(`LICENSE`). The C ABI and SDK headers a project needs, and the CMake files it uses: MIT
+(`LICENSE-SDK` lists the files). Dependencies: their own licences
+(`THIRD_PARTY_NOTICES.md`).

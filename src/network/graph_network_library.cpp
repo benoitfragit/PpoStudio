@@ -17,6 +17,9 @@
 #if defined(PPOKIT_DYNAMIC_GRAPH)
 #include "ppokit/graph/team_graph_learner.hpp"
 #endif
+#if defined(PPOKIT_DYNAMIC_GRAPH)
+#include "ppokit/runtime/update_threads.hpp"
+#endif
 #include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/schema/task_schema.hpp"
@@ -192,6 +195,10 @@ struct PpokitLearner final
     Rollout buffer;
     Transition row;
     std::string error;
+#if defined(PPOKIT_DYNAMIC_GRAPH)
+    /** @brief Threads of the updates (ppokit_learner_set_threads); none until the host asks. */
+    std::unique_ptr<ppokit::runtime::UpdateThreads> threads;
+#endif
 };
 
 #if defined(PPOKIT_DYNAMIC_GRAPH)
@@ -261,6 +268,8 @@ struct PpokitTeamLearner final
     bool probing = false;
     /** @brief The step end of each environment, converted for the learner at each Observe. */
     std::vector<ppokit::runtime::StepEnd> ends;
+    /** @brief Threads of the updates (ppokit_team_learner_set_threads); none until the host asks. */
+    std::unique_ptr<ppokit::runtime::UpdateThreads> threads;
     /** @brief Message of the last failed call; also set by the const probe query. */
     mutable std::string error;
 };
@@ -395,6 +404,21 @@ PPOKIT_NETWORK_EXPORT int ppokit_learner_value(PpokitLearner* learner, std::uint
     return Guarded(learner->error, [&] { *value = learner->learner.Value(observation, environment); });
 }
 
+PPOKIT_NETWORK_EXPORT int ppokit_learner_decide_all(PpokitLearner* learner, float const* const* observations,
+    float* const* actions, double* logProbabilities, double* values)
+{
+    return Guarded(learner->error, [&] {
+        learner->learner.DecideAll(observations, actions, logProbabilities, values, learner->buffer.Streams());
+    });
+}
+
+PPOKIT_NETWORK_EXPORT int ppokit_learner_value_all(PpokitLearner* learner, std::uint32_t count,
+    std::uint32_t const* environments, float const* const* observations, double* values)
+{
+    return Guarded(learner->error,
+        [&] { learner->learner.ValueAll(environments, observations, values, count); });
+}
+
 PPOKIT_NETWORK_EXPORT int ppokit_learner_append(PpokitLearner* learner, std::uint32_t environment,
     PpokitTransition const* transition)
 {
@@ -465,7 +489,8 @@ PPOKIT_NETWORK_EXPORT int ppokit_learner_save(PpokitLearner* learner, char const
     return Guarded(learner->error, [&] {
         if (trainingFile != nullptr)
         {
-            if (learner->buffer.Size() != 0)
+            // The rollout of a failed update is not part of the state: SaveTraining writes update N, the last completed one.
+            if (learner->buffer.Size() != 0 && !learner->learner.UpdateFailed())
             {
                 throw std::logic_error("PPOKit graph learner: training checkpoint requires an empty rollout (update boundary)");
             }
@@ -505,6 +530,25 @@ PPOKIT_NETWORK_EXPORT void ppokit_learner_destroy(PpokitLearner* learner)
 }
 
 #if defined(PPOKIT_DYNAMIC_GRAPH)
+PPOKIT_NETWORK_EXPORT int ppokit_learner_set_threads(PpokitLearner* learner, std::uint32_t threads)
+{
+    return Guarded(learner->error, [&] {
+        // The learner must never keep threads that are gone: withdrawn first, offered once made.
+        learner->learner.SetParallel(nullptr);
+        learner->threads = std::make_unique<ppokit::runtime::UpdateThreads>(ppokit::runtime::UpdateThreadCount(threads));
+        learner->learner.SetParallel(learner->threads->Parallel());
+    });
+}
+
+PPOKIT_NETWORK_EXPORT int ppokit_team_learner_set_threads(PpokitTeamLearner* learner, std::uint32_t threads)
+{
+    return Guarded(learner->error, [&] {
+        learner->learner.SetParallel(nullptr);
+        learner->threads = std::make_unique<ppokit::runtime::UpdateThreads>(ppokit::runtime::UpdateThreadCount(threads));
+        learner->learner.SetParallel(learner->threads->Parallel());
+    });
+}
+
 PPOKIT_NETWORK_EXPORT PpokitTeamPolicy* ppokit_graph_team_policy_open(char const* project, char const* policyFile,
     std::uint64_t expectedContract, char* error, std::size_t errorSize)
 {

@@ -13,6 +13,9 @@
  *   setting a verdict says to change; the other statistics behind a link;
  * - Probes: the network and the statistic as segmented choices, a status line or one
  *   remark per block in plain words, one curve per block;
+ * - Speed: where the wall-clock time goes (decisions, environment, record, rest of the
+ *   collection, update) for the last update and the whole run as stacked bars, what would
+ *   make the training faster in one sentence, and the environment steps per second;
  * - Settings: the run's hyper-parameters, read only.
  * Every curve, statistic and parameter has a help tooltip (ppokit/editor/ppo_help.hpp).
  *
@@ -23,6 +26,7 @@
  */
 #pragma once
 
+#include "ppokit/editor/learning_guide.hpp"
 #include "ppokit/editor/live_weights.hpp"
 #include "ppokit/editor/probe_series.hpp"
 #include "ppokit/editor/run_health.hpp"
@@ -46,6 +50,7 @@ public:
         Rewards,
         Learning,
         Probes,
+        Speed,
         Settings,
     };
 
@@ -131,6 +136,10 @@ private:
     void DrawNoProbes() const;
     void DrawProbeRemarks(std::string const& network);
     void DrawProbePlot(std::string const& network);
+    /** @brief "Where the time goes": the shares of the last update and of the run, the hint, the steps per second. */
+    void DrawSpeed();
+    /** @brief The legend of the time bars: each part, its share of the whole run (as the hint says it), its help on hover. */
+    void DrawTimeLegend(editor::TimeShares const& shares);
     void DrawSettings();
     void RebuildSeries();
 
@@ -151,6 +160,10 @@ private:
     editor::RunSummary summary_;
     std::vector<editor::LearningQuestion> questions_;
     std::vector<editor::ChannelShare> breakdown_;
+    /** @brief Time of the last update that has a timing, and of the whole run (Speed). */
+    std::optional<editor::TimeShares> lastTime_;
+    std::optional<editor::TimeShares> runTime_;
+    editor::Series stepsPerSecond_;
     bool curvesShown_ = false;
     bool historyShown_ = false;
     bool otherStatisticsShown_ = false;

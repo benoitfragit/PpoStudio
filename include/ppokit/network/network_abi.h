@@ -233,6 +233,8 @@ PPOKIT_NETWORK_EXPORT void ppokit_network_info(PpokitNetworkInfo* info);
  * @brief Opens a policy for inference.
  * @param project Folder of task.json and network.json (the networks' structure).
  * @param policyFile policy.ppokit (or a training checkpoint) holding the weights.
+ * @param error Receives the reason on failure; may be NULL.
+ * @param errorSize Bytes of `error`; a longer message is cut to fit.
  * @return The policy, or NULL with the reason in `error`.
  */
 PPOKIT_NETWORK_EXPORT PpokitPolicy* ppokit_policy_open(const char* project, const char* policyFile, char* error,
@@ -254,6 +256,8 @@ PPOKIT_NETWORK_EXPORT void ppokit_policy_close(PpokitPolicy* policy);
  * @brief Creates a learner with new networks, PPO settings from training.json.
  * @param project Folder of task.json, network.json and training.json.
  * @param seed 0 for the seed of training.json, else this one.
+ * @param error Receives the reason on failure; may be NULL.
+ * @param errorSize Bytes of `error`; a longer message is cut to fit.
  */
 PPOKIT_NETWORK_EXPORT PpokitLearner* ppokit_learner_create(const char* project, uint64_t seed, char* error,
     size_t errorSize);
@@ -264,7 +268,12 @@ PPOKIT_NETWORK_EXPORT PpokitLearner* ppokit_learner_create(const char* project, 
 PPOKIT_NETWORK_EXPORT uint32_t ppokit_learner_environments(const PpokitLearner* learner);
 /**
  * @brief Samples an action; writes its log-probability and the critic value.
+ * @param learner The learner.
  * @param environment Environment the observation comes from (below ppokit_learner_environments).
+ * @param observation The observation (observationSize values).
+ * @param action Receives the sampled action (actionSize values).
+ * @param logProbability Receives its log-probability.
+ * @param value Receives the critic value of the observation.
  */
 PPOKIT_NETWORK_EXPORT int ppokit_learner_decide(PpokitLearner* learner, uint32_t environment,
     const float* observation, float* action, double* logProbability, double* value);
@@ -300,6 +309,39 @@ PPOKIT_NETWORK_EXPORT uint64_t ppokit_learner_updates(const PpokitLearner* learn
 PPOKIT_NETWORK_EXPORT const char* ppokit_learner_error(const PpokitLearner* learner);
 PPOKIT_NETWORK_EXPORT void ppokit_learner_destroy(PpokitLearner* learner);
 
+/* ---- Optional functions --------------------------------------------------------------- */
+/* A library may leave these out (the ABI version is the same with and without them): a host
+   looks each one up and does without the ones it does not find. */
+
+/**
+ * @brief Optional. Threads the following updates of the learner may compute on, the caller's
+ *        included: 1 for the calling thread alone (as before any call), 0 for one per processor.
+ * @details The threads change the time an update takes and nothing it computes: weights,
+ * optimizer states and statistics are the same, bit for bit, whatever their number.
+ */
+PPOKIT_NETWORK_EXPORT int ppokit_learner_set_threads(PpokitLearner* learner, uint32_t threads);
+/**
+ * @brief Optional. ppokit_learner_decide for every environment at once, environment 0 first:
+ *        the same actions, log-probabilities and values as the calls in turn, bit for bit (the
+ *        sampling draws in environment order), from one pass of the networks.
+ * @param learner The learner.
+ * @param observations, actions One buffer per environment (ppokit_learner_environments of them).
+ * @param logProbabilities, values One value per environment.
+ */
+PPOKIT_NETWORK_EXPORT int ppokit_learner_decide_all(PpokitLearner* learner, const float* const* observations,
+    float* const* actions, double* logProbabilities, double* values);
+/**
+ * @brief Optional. ppokit_learner_value for `count` observations at once, each of another
+ *        environment: the same values as the calls in turn, bit for bit.
+ * @param learner The learner.
+ * @param count Number of observations.
+ * @param environments The environment of each observation.
+ * @param observations One observation per entry.
+ * @param values Receives `count` values.
+ */
+PPOKIT_NETWORK_EXPORT int ppokit_learner_value_all(PpokitLearner* learner, uint32_t count,
+    const uint32_t* environments, const float* const* observations, double* values);
+
 /* ---- Team (agentCapacity above 1) ---------------------------------------------------- */
 
 /** @brief Opens a team policy for inference (deterministic actions). */
@@ -318,7 +360,10 @@ PPOKIT_NETWORK_EXPORT void ppokit_team_policy_close(PpokitTeamPolicy* policy);
 
 /**
  * @brief Creates a team learner with new networks, settings from the project.
+ * @param project Folder of task.json, network.json and training.json.
  * @param seed 0 for the seed of the project, else this one.
+ * @param error Receives the reason on failure; may be NULL.
+ * @param errorSize Bytes of `error`; a longer message is cut to fit.
  */
 PPOKIT_NETWORK_EXPORT PpokitTeamLearner* ppokit_team_learner_create(const char* project, uint64_t seed,
     char* error, size_t errorSize);
@@ -330,7 +375,9 @@ PPOKIT_NETWORK_EXPORT uint32_t ppokit_team_learner_environments(const PpokitTeam
 /**
  * @brief Actions of the present agents. `deterministic` 0: sampled, and the step awaits its
  *        observation; 1: the means, nothing recorded (only between two updates' rollouts).
+ * @param learner The learner.
  * @param observations, available, actions One buffer per environment, in environment order.
+ * @param deterministic 0 to sample, 1 for the means (see above).
  */
 PPOKIT_NETWORK_EXPORT int ppokit_team_learner_act(PpokitTeamLearner* learner, const float* const* observations,
     const uint8_t* const* available, float* const* actions, int deterministic);
@@ -338,6 +385,7 @@ PPOKIT_NETWORK_EXPORT int ppokit_team_learner_act(PpokitTeamLearner* learner, co
  * @brief Records the step after the sampled actions: next decision observations and availability (after
  *        begin_step for a continuing episode, before reset at an episode boundary),
  *        each agent's reward, the team's end. Updates when the rollout is full.
+ * @param learner The learner.
  * @param observations, available, rewards One buffer per environment, in environment order.
  * @param ends The end of each environment's team.
  * @param updated Receives 1 when an update was made.
@@ -373,6 +421,8 @@ PPOKIT_NETWORK_EXPORT int ppokit_team_learner_load(PpokitTeamLearner* learner, c
 PPOKIT_NETWORK_EXPORT uint64_t ppokit_team_learner_updates(const PpokitTeamLearner* learner);
 PPOKIT_NETWORK_EXPORT const char* ppokit_team_learner_error(const PpokitTeamLearner* learner);
 PPOKIT_NETWORK_EXPORT void ppokit_team_learner_destroy(PpokitTeamLearner* learner);
+/** @brief Optional (see ppokit_learner_set_threads): the threads of a team learner's updates. */
+PPOKIT_NETWORK_EXPORT int ppokit_team_learner_set_threads(PpokitTeamLearner* learner, uint32_t threads);
 
 #ifdef __cplusplus
 }

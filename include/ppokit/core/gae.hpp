@@ -38,6 +38,11 @@ constexpr Scalar TemporalDifference(Scalar reward, Scalar value, Scalar nextValu
 
 /**
  * @brief Advantage of one transition given the advantage of the next one.
+ * @param reward Reward of the transition.
+ * @param value Critic estimate V(s) of the state where the action was taken.
+ * @param nextValue Critic estimate V(s') of the following state; ignored when `terminated`.
+ * @param gamma Discount factor, in [0, 1].
+ * @param terminated True when the episode really ended at this transition.
  * @param followingAdvantage Advantage of the next transition in the same trajectory;
  *        ignored when this transition ends the episode (terminated or truncated).
  * @param lambda GAE bias/variance trade-off, in [0, 1].

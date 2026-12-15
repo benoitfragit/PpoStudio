@@ -1,5 +1,5 @@
 /**
- * @file include/ppokit/component/sdk.hpp
+ * @file ppokit/component/sdk.hpp
  * @brief C++ SDK to write PPOKit components: a class in, the C ABI table out.
  * @details Header-only, C++17, no dependency. Write a class deriving from Component, with
  * a static Describe() giving its ports, capabilities and configuration, then list the

@@ -1,0 +1,10 @@
+{
+  "schema": "ppokit.eval/1",
+  "suite": "@NAME@_confirmation",
+  "seeds": { "first": 7001, "count": 32 },
+  "episodes": 4,
+  "policy": "deterministic",
+  "gates": {
+    "success.rate": ">= 0.95"
+  }
+}

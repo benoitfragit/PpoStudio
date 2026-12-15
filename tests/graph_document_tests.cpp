@@ -276,7 +276,7 @@ void Catalog()
         documented = documented && std::string(info.help).size() > 20 && std::string(info.title).size() > 2
             && std::string(info.category).size() > 2;
     }
-    Check(editor::BlockCatalog().size() == 16 && documented, "every block type has a family, a title and a tooltip");
+    Check(editor::BlockCatalog().size() == 22 && documented, "every block type has a family, a title and a tooltip");
     Check(std::string(editor::FindBlock("mlp")->category) == "Dense" && std::string(editor::FindBlock("gru")->category) == "Memory"
             && std::string(editor::FindBlock("conv1d")->category) == std::string(editor::FindBlock("conv2d")->category),
         "blocks of the same kind share a family");

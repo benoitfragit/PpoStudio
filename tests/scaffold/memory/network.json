@@ -1,0 +1,33 @@
+{
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "lamp":     { "type": "input", "from": "observation.lamp" },
+      "corridor": { "type": "input", "from": "observation.corridor" },
+      "features": { "type": "concat" },
+      "seen":     { "type": "dense", "width": 16, "activation": "tanh" },
+      "memory":   { "type": "gru", "width": 16 },
+      "door":     { "type": "categorical_head" }
+    },
+    "edges": [ ["lamp", "features.in1"], ["corridor", "features.in2"], ["features", "seen"], ["seen", "memory"], ["memory", "door"] ]
+  },
+  "critic": {
+    "nodes": {
+      "lamp":     { "type": "input", "from": "observation.lamp" },
+      "corridor": { "type": "input", "from": "observation.corridor" },
+      "features": { "type": "concat" },
+      "seen":     { "type": "dense", "width": 16, "activation": "tanh" },
+      "memory":   { "type": "gru", "width": 16 },
+      "value":    { "type": "value" }
+    },
+    "edges": [ ["lamp", "features.in1"], ["corridor", "features.in2"], ["features", "seen"], ["seen", "memory"], ["memory", "value"] ]
+  },
+  "components": ["memory_visualiser"],
+  "observers": {
+    "nodes": {
+      "runner": { "type": "input", "from": "world.runner" },
+      "watch":  { "type": "component:memory_watch@1", "config": { "port": 47000, "rate": 30 } }
+    },
+    "edges": [ ["runner", "watch.runner"] ]
+  }
+}

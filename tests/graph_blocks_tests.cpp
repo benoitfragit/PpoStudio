@@ -15,8 +15,15 @@
  * differences on a whole sequence (inputs and parameters), a sequence that starts again
  * from a given state in its middle, and several sequences in a pass equal to the sequences
  * one by one, bit for bit.
+ *
+ * Threads: a dense layer and an entity encoder whose passes are shared between 2, 3, 4 or 7
+ * threads (ppokit/graph/parallel.hpp) give the outputs, the input gradients and the
+ * accumulated parameter gradients of one thread, byte for byte; and one row of a dense layer
+ * is the plain sum of each output, byte for byte.
  */
 #include "ppokit/graph/blocks.hpp"
+
+#include "support/test_threads.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -1176,6 +1183,187 @@ void GruBatches()
     Check(stepwise, "gru: a sequence in one pass gives the states of its steps taken one at a time");
 }
 
+/** @brief Whether two buffers hold the same bytes over their first `count` values. */
+bool SameBytes(std::vector<float> const& first, std::vector<float> const& second, std::size_t count)
+{
+    return first.size() >= count && second.size() >= count
+        && std::memcmp(first.data(), second.data(), count * sizeof(float)) == 0;
+}
+
+/** @brief What two passes of a dense layer leave: outputs, input gradients, accumulated parameter gradients. */
+struct DensePasses final
+{
+    std::vector<float> output;
+    std::vector<float> inputGradient;
+    std::vector<float> weightGradient;
+    std::vector<float> biasGradient;
+
+    bool operator==(DensePasses const& other) const
+    {
+        return SameBytes(output, other.output, output.size()) && output.size() == other.output.size()
+            && SameBytes(inputGradient, other.inputGradient, inputGradient.size())
+            && SameBytes(weightGradient, other.weightGradient, weightGradient.size())
+            && SameBytes(biasGradient, other.biasGradient, biasGradient.size());
+    }
+};
+
+/**
+ * @brief Two forward and backward passes of a dense layer on `rows` rows (the gradients of the
+ *        second add to those of the first), with `threads` offered to them (null: none).
+ */
+DensePasses RunDense(std::size_t inputs, std::size_t outputs, Activation activation, std::size_t rows,
+    Parallel* threads)
+{
+    std::mt19937 rng(11);
+    Dense dense(inputs, outputs, activation);
+    dense.Initialize(rng);
+    dense.Reserve(rows);
+    DensePasses passes;
+    ParallelScope const scope(threads);
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        std::vector<float> const input = RandomVector(rows * inputs, rng);
+        std::vector<float> const gradient = RandomVector(rows * outputs, rng, 0.1F);
+        std::vector<float> const& output = dense.Forward(input.data(), rows);
+        passes.output.insert(passes.output.end(), output.begin(), output.begin() + rows * outputs);
+        std::vector<float> const& inputGradient = dense.Backward(gradient.data());
+        passes.inputGradient.insert(passes.inputGradient.end(), inputGradient.begin(),
+            inputGradient.begin() + rows * inputs);
+    }
+    passes.weightGradient = dense.Weights().gradient;
+    passes.biasGradient = dense.Biases().gradient;
+    return passes;
+}
+
+/**
+ * @brief A dense layer shared between threads computes, byte for byte, what it computes on one:
+ *        every activation, rows and outputs that the threads cannot share equally, and a pass
+ *        too small for threads, which stays on the caller's.
+ */
+void DenseOnThreads()
+{
+    struct Case final
+    {
+        std::size_t inputs;
+        std::size_t outputs;
+        std::size_t rows;
+        Activation activation;
+    };
+    bool same = true;
+    bool shared = true;
+    for (Case const& item : {Case{96, 80, 64, Activation::Tanh}, Case{131, 67, 37, Activation::Relu},
+             Case{5, 300, 200, Activation::Identity}, Case{300, 3, 301, Activation::Tanh}})
+    {
+        DensePasses const alone = RunDense(item.inputs, item.outputs, item.activation, item.rows, nullptr);
+        for (std::size_t const shares : {std::size_t{2}, std::size_t{3}, std::size_t{4}, std::size_t{7}})
+        {
+            ppokit::tests::TestThreads threads(shares);
+            same = same && RunDense(item.inputs, item.outputs, item.activation, item.rows, &threads) == alone;
+            // Each pass: the transposition and the rows of the forward, the two chains of the backward.
+            shared = shared && threads.Runs() == 8;
+        }
+    }
+    Check(same, "dense on threads: outputs, input gradients and parameter gradients are those of one thread, byte for byte");
+    Check(shared, "dense on threads: a large pass is shared between the threads");
+
+    ppokit::tests::TestThreads idle(4);
+    DensePasses const small = RunDense(32, 32, Activation::Tanh, 64, &idle);
+    Check(idle.Runs() == 0 && small == RunDense(32, 32, Activation::Tanh, 64, nullptr),
+        "dense on threads: a pass too small for threads to pay stays on the calling thread");
+    {
+        // Outside a scope nothing is offered, and a scope ends with its block.
+        ppokit::tests::TestThreads unused(4);
+        {
+            ParallelScope const scope(&unused);
+            Check(ParallelFor(ParallelWorkThreshold) == &unused && ParallelFor(ParallelWorkThreshold - 1) == nullptr,
+                "parallel: a scope offers its threads to the passes large enough");
+        }
+        Check(ParallelFor(ParallelWorkThreshold) == nullptr, "parallel: nothing is offered outside a scope");
+    }
+}
+
+/** @brief One row of a dense layer is, byte for byte, the plain sum of each output over the inputs in their order. */
+void DenseRowIsThePlainSum()
+{
+    std::mt19937 rng(23);
+    bool same = true;
+    for (std::size_t const inputs : {std::size_t{1}, std::size_t{6}, std::size_t{33}, std::size_t{128}})
+    {
+        for (std::size_t const outputs : {std::size_t{1}, std::size_t{3}, std::size_t{4}, std::size_t{5},
+                 std::size_t{7}, std::size_t{8}, std::size_t{9}, std::size_t{130}})
+        {
+            for (Activation const activation : {Activation::Tanh, Activation::Relu, Activation::Identity})
+            {
+                Dense dense(inputs, outputs, activation);
+                dense.Initialize(rng);
+                std::vector<float> const input = RandomVector(inputs, rng);
+                std::vector<float> preActivation(outputs);
+                std::vector<float> output(outputs);
+                dense.ForwardRow(input.data(), preActivation.data(), output.data());
+                std::vector<float> expectedPreActivation(outputs);
+                std::vector<float> expectedOutput(outputs);
+                for (std::size_t out = 0; out < outputs; ++out)
+                {
+                    float sum = dense.Biases().value[out];
+                    for (std::size_t in = 0; in < inputs; ++in)
+                    {
+                        sum += dense.Weights().value[out * inputs + in] * input[in];
+                    }
+                    expectedPreActivation[out] = sum;
+                    expectedOutput[out] = Activate(activation, sum);
+                }
+                same = same && SameBytes(preActivation, expectedPreActivation, outputs)
+                    && SameBytes(output, expectedOutput, outputs)
+                    && SameBytes(dense.Forward(input.data()), expectedOutput, outputs);
+            }
+        }
+    }
+    Check(same, "dense: a row is the plain sum of each output, byte for byte, whatever the number of outputs");
+}
+
+/** @brief An entity encoder (absent entities skipped) shared between threads: the bytes of one thread. */
+void EntityEncoderOnThreads()
+{
+    std::size_t const capacity = 9;
+    std::size_t const features = 40;
+    std::size_t const width = 128;
+    std::size_t const rows = 21;
+    auto const run = [&](Parallel* threads, bool encodeAbsent) {
+        std::mt19937 rng(31);
+        EntityEncoder encoder(capacity, features, width, Activation::Tanh, encodeAbsent);
+        encoder.Initialize(rng);
+        encoder.Reserve(rows);
+        std::vector<float> const input = RandomVector(rows * capacity * features, rng);
+        std::vector<float> const gradient = RandomVector(rows * capacity * width, rng, 0.1F);
+        std::vector<std::uint8_t> mask(rows * capacity);
+        for (std::size_t entity = 0; entity < mask.size(); ++entity)
+        {
+            mask[entity] = entity % 3 == 1 || entity / capacity == 4 ? 0 : 1;
+        }
+        ParallelScope const scope(threads);
+        std::vector<float> values = encoder.Forward(input.data(), mask.data(), rows);
+        std::vector<float> const& inputGradient = encoder.Backward(gradient.data());
+        values.insert(values.end(), inputGradient.begin(), inputGradient.end());
+        values.insert(values.end(), encoder.Layer().Weights().gradient.begin(), encoder.Layer().Weights().gradient.end());
+        values.insert(values.end(), encoder.Layer().Biases().gradient.begin(), encoder.Layer().Biases().gradient.end());
+        return values;
+    };
+    bool same = true;
+    bool shared = true;
+    for (bool const encodeAbsent : {false, true})
+    {
+        std::vector<float> const alone = run(nullptr, encodeAbsent);
+        for (std::size_t const shares : {std::size_t{2}, std::size_t{4}, std::size_t{7}})
+        {
+            ppokit::tests::TestThreads threads(shares);
+            std::vector<float> const together = run(&threads, encodeAbsent);
+            same = same && together.size() == alone.size() && SameBytes(together, alone, alone.size());
+            shared = shared && threads.Runs() != 0;
+        }
+    }
+    Check(same && shared, "entity encoder on threads: the encoded sets and the gradients are those of one thread, byte for byte");
+}
+
 int main()
 {
     DenseGradients();
@@ -1197,6 +1385,9 @@ int main()
     GruByHand();
     GruGradients();
     GruBatches();
+    DenseOnThreads();
+    DenseRowIsThePlainSum();
+    EntityEncoderOnThreads();
     if (failures != 0)
     {
         std::cerr << failures << " graph block check(s) failed\n";

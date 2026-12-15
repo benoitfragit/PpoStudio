@@ -1,14 +1,24 @@
 /**
  * @file src/tools/scaffold.cpp
- * @brief The project ppokit-new and the studio's "New project" write: a small task that
- *        already trains (a point that moves to a target), with every file of a project.
- * @details tests/scaffold/reach is this output for the name "reach"; PPOKitScaffold
- * regenerates it and compares, so the two cannot drift apart.
+ * @brief The projects ppokit-new and the studio's "New project" write: small tasks that
+ *        already train, with every file of a project.
+ * @details The default template "reach" (a point that moves to a target) is written from
+ * the texts below; the others (pong, team, memory) from the files of
+ * src/tools/templates/<template>/, embedded at build time. tests/scaffold/<template> is the
+ * output of each for the name of the template; the PPOKitScaffold tests regenerate them and
+ * compare, so the two cannot drift apart.
  */
 #include "ppokit/tools/scaffold.hpp"
 
+// The files of the other templates (src/tools/templates/<template>/), embedded at build time.
+#include "scaffold_memory.hpp"
+#include "scaffold_pong.hpp"
+#include "scaffold_team.hpp"
+
+#include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <system_error>
 
@@ -72,7 +82,7 @@ constexpr char NetworkJson[] = R"({
 }
 )";
 
-// The profile recommended for a new project (docs/stabilization.md).
+// The profile recommended for a new project (docs/guides/training-stability.md).
 constexpr char TrainingJson[] = R"({
   "schema": "ppokit.train/1",
   "ppo": {
@@ -391,12 +401,47 @@ set_target_properties(@NAME@_environment PROPERTIES CXX_VISIBILITY_PRESET hidden
 # Sizes, channel and scenario names of task.json, regenerated whenever task.json changes.
 ppokit_bind_task_contract(TARGET @NAME@_environment TASK task.json HEADER @NAME@_layout.hpp)
 ppokit_register_program(@NAME@_environment)
+
+# Built against an installed PPOStudio (find_package(PPOStudio)), the two libraries of the
+# project are copied beside project.json after each build: the installed ppokit-run and
+# ppokit-studio look for them there.
+get_target_property(_@NAME@_installed_sdk PPOKit::Core IMPORTED)
+if (_@NAME@_installed_sdk)
+    add_custom_command(TARGET @NAME@_environment POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:@NAME@_environment>" "$<TARGET_FILE:ppokit_graph_network>" "${CMAKE_CURRENT_SOURCE_DIR}"
+        COMMENT "Copying the libraries of @NAME@ beside project.json"
+        VERBATIM)
+endif()
 )";
 
 constexpr char ReadmeMd[] = R"(# @NAME@
 
 A PPOKit project created by `ppokit-new @NAME@` (or "New project" in the studio). It
 already trains: a point in a plane moves to a target. Change it into your own task.
+
+## Build it once
+
+The task is C++ (`task.hpp`), so its library is built once. With an installed PPOStudio,
+from the folder that contains `@NAME@/`:
+
+```cmake
+# CMakeLists.txt
+cmake_minimum_required(VERSION 3.21)
+project(MyProjects LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+find_package(PPOStudio CONFIG REQUIRED)
+add_subdirectory(@NAME@)
+```
+
+```
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=<where PPOStudio is installed>
+cmake --build build
+```
+
+The build copies `@NAME@_environment` and `ppokit_graph_network` beside `project.json`: the
+folder is then ready for `ppokit-run` and `ppokit-studio`. Build again after each change
+of `task.hpp` or `task.json`.
 
 ## Use it
 
@@ -474,7 +519,7 @@ constexpr char GitIgnore[] = R"(# Training output of this project.
 checkpoints/
 )";
 
-constexpr TemplateFile Templates[] = {
+constexpr TemplateFile ReachFiles[] = {
     {"project.json", ProjectJson},
     {"task.json", TaskJson},
     {"network.json", NetworkJson},
@@ -488,6 +533,72 @@ constexpr TemplateFile Templates[] = {
     {"README.md", ReadmeMd},
     {".gitignore", GitIgnore},
 };
+
+/**
+ * @brief The files of a template that can be watched: a task with a world, its Visualiseur,
+ *        a validation and a confirmation suite. `T` is the namespace of its embedded files.
+ */
+#define PPOKIT_WATCHABLE_TEMPLATE_FILES(T)                                                                            \
+    {"project.json", T::ProjectJson}, {"task.json", T::TaskJson}, {"network.json", T::NetworkJson},                   \
+        {"network.layout.json", T::NetworkLayoutJson}, {"training.json", T::TrainingJson},                           \
+        {"eval/validation.json", T::ValidationJson}, {"eval/confirmation.json", T::ConfirmationJson},                \
+        {"components/README.md", ComponentsReadme}, {"task.hpp", T::TaskHpp}, {"world.hpp", T::WorldHpp},            \
+        {"environment.cpp", T::EnvironmentCpp}, {"visualiser.cpp", T::VisualiserCpp},                                \
+        {"CMakeLists.txt", T::CMakeListsTxt}, {"README.md", T::ReadmeMd}, {".gitignore", T::GitIgnore}
+
+constexpr TemplateFile PongFiles[] = {
+    PPOKIT_WATCHABLE_TEMPLATE_FILES(pong_template),
+    {"curriculum.json", pong_template::CurriculumJson},
+};
+
+constexpr TemplateFile TeamFiles[] = {
+    PPOKIT_WATCHABLE_TEMPLATE_FILES(team_template),
+    {"curriculum.json", team_template::CurriculumJson},
+};
+
+constexpr TemplateFile MemoryFiles[] = {
+    PPOKIT_WATCHABLE_TEMPLATE_FILES(memory_template),
+    {"curriculum.json", memory_template::CurriculumJson},
+};
+
+#undef PPOKIT_WATCHABLE_TEMPLATE_FILES
+
+/** @brief The files of one template. */
+struct TemplateFiles final
+{
+    TemplateFile const* first;
+    std::size_t count;
+};
+
+/** @brief The files of the template at `index` of ProjectTemplates(). */
+TemplateFiles FilesOf(std::size_t index) noexcept
+{
+    static constexpr TemplateFiles Files[] = {
+        {ReachFiles, std::size(ReachFiles)},
+        {PongFiles, std::size(PongFiles)},
+        {TeamFiles, std::size(TeamFiles)},
+        {MemoryFiles, std::size(MemoryFiles)},
+    };
+    return Files[index];
+}
+
+/** @brief The names of the templates, for a message: "reach, pong, team, memory". */
+std::string TemplateNames()
+{
+    std::string names;
+    for (ProjectTemplate const& known : ProjectTemplates())
+    {
+        names += (names.empty() ? "" : ", ") + known.name;
+    }
+    return names;
+}
+
+/** @brief `text` without carriage returns: a template checked out with CRLF writes the same bytes. */
+std::string WithoutCarriageReturns(std::string text)
+{
+    text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+    return text;
+}
 
 /** @brief Replaces every `placeholder` in `text` by `value`. */
 std::string Replace(std::string text, std::string const& placeholder, std::string const& value)
@@ -536,13 +647,66 @@ std::string ProjectTypeName(std::string const& name)
     return type;
 }
 
+std::string ProjectTemplate::ValidationSuite(std::string const& project) const
+{
+    return watchable ? project + "_validation" : std::string();
+}
+
+std::vector<ProjectTemplate> const& ProjectTemplates()
+{
+    static std::vector<ProjectTemplate> const templates = {
+        {"reach", "Reach", "PPO: continuous actions",
+            "A point moves to a target. The smallest project that trains: start here to write your own task.", true,
+            false},
+        {"pong", "Pong", "PPO: discrete actions",
+            "A paddle returns a bouncing ball by choosing left, stay or right. Watch it miss, then follow the ball.",
+            true, true},
+        {"team", "Team", "MAPPO: teamwork",
+            "Three agents must each cover a different target, with one reward for the team. Watch them stop "
+            "crowding one target and spread out.",
+            true, true},
+        {"memory", "Memory", "PPO with memory (gru)",
+            "A lamp lit at the first step only tells which door to take at the end of a corridor. Watch the "
+            "runner stop guessing and take the right door.",
+            true, true},
+    };
+    return templates;
+}
+
+ProjectTemplate const* FindProjectTemplate(std::string const& name) noexcept
+{
+    for (ProjectTemplate const& known : ProjectTemplates())
+    {
+        if (known.name == name)
+        {
+            return &known;
+        }
+    }
+    return nullptr;
+}
+
 std::filesystem::path WriteNewProject(std::string const& name, std::filesystem::path const& into,
     bool enableCurriculum)
+{
+    return WriteNewProject(name, into, enableCurriculum, DefaultProjectTemplate);
+}
+
+std::filesystem::path WriteNewProject(std::string const& name, std::filesystem::path const& into,
+    bool enableCurriculum, std::string const& projectTemplate)
 {
     if (!ValidProjectName(name))
     {
         throw std::invalid_argument("'" + name + "' is not a valid project name: use lowercase letters, digits and "
                                     "'_', starting with a letter (e.g. lander, patrol_2d)");
+    }
+    ProjectTemplate const* const chosen = FindProjectTemplate(projectTemplate);
+    if (chosen == nullptr)
+    {
+        throw std::invalid_argument("'" + projectTemplate + "' is not a template: choose one of " + TemplateNames());
+    }
+    if (enableCurriculum && !chosen->hasCurriculum)
+    {
+        throw std::invalid_argument("the template '" + chosen->name + "' has no curriculum to switch on");
     }
     std::filesystem::path const folder = into / name;
     std::error_code error;
@@ -551,14 +715,16 @@ std::filesystem::path WriteNewProject(std::string const& name, std::filesystem::
         throw std::runtime_error(folder.string() + " already exists and is not empty: nothing written");
     }
     std::string const type = ProjectTypeName(name);
-    for (TemplateFile const& file : Templates)
+    TemplateFiles const files = FilesOf(static_cast<std::size_t>(chosen - ProjectTemplates().data()));
+    for (std::size_t index = 0; index < files.count; ++index)
     {
+        TemplateFile const& file = files.first[index];
         std::filesystem::path const path = folder / file.path;
         std::filesystem::create_directories(path.parent_path(), error);
         // Binary mode: the same bytes on every platform (the committed example is compared to them).
         std::ofstream stream(path, std::ios::binary);
-        stream << Replace(Replace(Replace(file.text, "@NAME@", name), "@TYPE@", type), "@CURRICULUM_SWITCH@",
-            enableCurriculum ? "" : CurriculumSwitchedOff);
+        stream << Replace(Replace(Replace(WithoutCarriageReturns(file.text), "@NAME@", name), "@TYPE@", type),
+            "@CURRICULUM_SWITCH@", enableCurriculum ? "" : CurriculumSwitchedOff);
         if (!stream)
         {
             throw std::runtime_error("cannot write " + path.string());

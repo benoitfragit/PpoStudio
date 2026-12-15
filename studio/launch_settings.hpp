@@ -33,6 +33,17 @@ struct LaunchSettings final
      */
     int collectionThreads = 0;
 
+    /**
+     * @brief "Keep learning history": the training keeps a snapshot of its policy every
+     *        `historyEvery` updates (ppokit-run --history-every), for the Time machine. Off by
+     *        default: the command of the project is then left as it is.
+     */
+    bool keepHistory = false;
+    /** @brief Updates between two snapshots of the learning history, when it is kept. */
+    int historyEvery = DefaultHistoryEvery;
+    /** @brief Updates between two snapshots unless the user says otherwise. */
+    static constexpr int DefaultHistoryEvery = 10;
+
     /** @brief Apply only explicit choices, preserving manifest arguments unrelated to this launch. */
     std::vector<std::string> Arguments(schema::ProjectCommand command, std::vector<std::string> args) const;
     /**
@@ -45,6 +56,13 @@ struct LaunchSettings final
      */
     void Draw(schema::Project const& project, std::vector<schema::PolicyReference> const& references,
         bool runnerOptions);
+
+    /**
+     * @brief Draws "Keep learning history" and its period: in the launch settings, and on the
+     *        Time machine page of a project that has no history yet.
+     * @return True when the choice changed in this frame.
+     */
+    bool DrawHistory();
 
 private:
     /** @brief Choices that become ppokit-run arguments: training start, budget, policies. */

@@ -25,6 +25,7 @@ std::string ToPascalCase(std::string_view identifier);
 
 /**
  * @brief Generates the layout header of `schema`.
+ * @param schema The validated task.
  * @param sourceName Task file name quoted in the "generated from" comment.
  * @throws SchemaError when two names map to the same C++ identifier.
  */

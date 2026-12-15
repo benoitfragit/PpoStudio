@@ -138,6 +138,7 @@ inline std::string StandardRandomText(std::mt19937 const& engine)
 
 /**
  * @brief An engine from the text of its state, in the standard form or the libstdc++ form.
+ * @param text The state: 624 numbers (standard form) or 625 (libstdc++ form).
  * @param source Named in the error of a damaged state.
  * @throws std::runtime_error for anything else than 624 or 625 numbers.
  */

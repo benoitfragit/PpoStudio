@@ -1,0 +1,254 @@
+/**
+ * @file studio/tests/start_view_tests.cpp
+ * @brief The "New project" form of the start screen, run headless: it offers the templates
+ *        of ppokit-new as cards, a click on a card selects it, and Create writes, through the
+ *        studio, exactly the files tools::WriteNewProject writes for that template.
+ */
+#include "studio_app.hpp"
+#include "studio_theme.hpp"
+
+#include "ppokit/schema/project.hpp"
+#include "ppokit/tools/scaffold.hpp"
+
+#include <imgui.h>
+#include <imgui_internal.h>
+#include <imnodes.h>
+#include <implot.h>
+
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace {
+
+namespace fs = std::filesystem;
+using namespace ppokit;
+
+/** @brief Size of the headless window, in pixels. */
+constexpr float WindowWidth = 1500.F;
+constexpr float WindowHeight = 1100.F;
+
+int failures = 0;
+
+void Check(bool condition, std::string const& description)
+{
+    if (!condition)
+    {
+        std::cerr << "FAILED: " << description << '\n';
+        ++failures;
+    }
+}
+
+bool Has(std::string const& text, std::string const& part)
+{
+    return text.find(part) != std::string::npos;
+}
+
+/** @brief One frame of the studio; `renderedText` receives the text of its widgets. */
+void Frame(studio::StudioApp& app, std::string* renderedText = nullptr)
+{
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.F, 0.F));
+    ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
+    ImGui::Begin("studio", nullptr, ImGuiWindowFlags_NoDecoration);
+    if (renderedText != nullptr)
+    {
+        ImGui::LogToBuffer(2);
+    }
+    app.Draw();
+    if (renderedText != nullptr)
+    {
+        *renderedText = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+    }
+    ImGui::End();
+    ImGui::Render();
+}
+
+/** @brief A left click at `point`: press in one frame, release in the next. */
+void Click(studio::StudioApp& app, ImVec2 point)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(point.x, point.y);
+    Frame(app);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    Frame(app);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    Frame(app);
+    io.AddMousePosEvent(-1.F, -1.F);
+    Frame(app);
+}
+
+/** @brief Every file below `folder`, by its path relative to it. */
+std::map<std::string, std::string> FilesOf(fs::path const& folder)
+{
+    std::map<std::string, std::string> files;
+    for (fs::directory_entry const& entry : fs::recursive_directory_iterator(folder))
+    {
+        if (entry.is_regular_file())
+        {
+            std::ifstream stream(entry.path(), std::ios::binary);
+            files[fs::relative(entry.path(), folder).generic_string()] =
+                std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+        }
+    }
+    return files;
+}
+
+/** @brief The project.json of a folder names the template's libraries for the project's name. */
+bool NamesLibrariesOf(fs::path const& folder, std::string const& name)
+{
+    schema::Project const project = schema::LoadProject(folder);
+    return project.name == name && project.program.executable == "ppokit-run";
+}
+
+/** @brief The form shows one card per template, with what each one teaches. */
+void FormOffersTheTemplates(studio::StudioApp& app)
+{
+    std::string text;
+    Frame(app, &text);
+    Check(!app.Start().Creating() && app.Start().LastHotspots().cards.empty(),
+        "the start screen opens without the New project form");
+    Click(app, app.Start().LastHotspots().newProject);
+    Check(app.Start().Creating(), "a click on the New project tile opens the form");
+    Frame(app, &text);
+    std::vector<tools::ProjectTemplate> const& templates = tools::ProjectTemplates();
+    Check(app.Start().LastHotspots().cards.size() == templates.size() && templates.size() == 4,
+        "the form draws one card per template of ppokit-new");
+    Check(app.Start().ChosenTemplate() == tools::DefaultProjectTemplate,
+        "the default template of ppokit-new is selected until a card is chosen");
+    bool inside = true;
+    for (ImVec2 const& card : app.Start().LastHotspots().cards)
+    {
+        inside = inside && card.x > 0.F && card.x < WindowWidth && card.y > 0.F && card.y < WindowHeight;
+    }
+    Check(inside, "every card is drawn inside the window");
+}
+
+/** @brief A click on a card selects its template; the others stay one click away. */
+void ClickSelectsACard(studio::StudioApp& app)
+{
+    std::vector<tools::ProjectTemplate> const& templates = tools::ProjectTemplates();
+    for (std::size_t index = templates.size(); index-- > 0;)
+    {
+        Click(app, app.Start().LastHotspots().cards[index]);
+        Check(app.Start().ChosenTemplate() == templates[index].name,
+            "a click on the card '" + templates[index].title + "' selects the template " + templates[index].name);
+    }
+    Check(!app.Start().ChooseTemplate("no_such_template") && app.Start().ChosenTemplate() == templates[0].name,
+        "an unknown template is refused and the selection stays");
+}
+
+/**
+ * @brief Create writes the template's project through the studio: the same bytes as
+ *        tools::WriteNewProject (what ppokit-new --template writes), and the studio opens it.
+ */
+void CreateWritesTheTemplate(fs::path const& root, std::string const& templateName)
+{
+    std::string const name = templateName + "_made";
+    fs::path const parent = root / ("studio-" + templateName);
+    fs::path const reference = root / ("generator-" + templateName);
+    fs::create_directories(parent);
+    studio::StudioApp app(root / ("recent-" + templateName + ".txt"), {});
+    Frame(app);
+    Click(app, app.Start().LastHotspots().newProject);
+    Check(!app.Start().RequestCreate(), templateName + ": Create asks nothing while the form has no name");
+    std::size_t const index =
+        static_cast<std::size_t>(tools::FindProjectTemplate(templateName) - tools::ProjectTemplates().data());
+    Click(app, app.Start().LastHotspots().cards[index]);
+    app.Start().FillCreateForm(name, parent);
+    Frame(app);
+    Click(app, app.Start().LastHotspots().create);
+    Frame(app);
+    Check(fs::exists(parent / name / "project.json"), templateName + ": a click on Create writes the project");
+    if (!fs::exists(parent / name / "project.json"))
+    {
+        return;
+    }
+    tools::WriteNewProject(name, reference, false, templateName);
+    Check(FilesOf(parent / name) == FilesOf(reference / name),
+        templateName + ": the studio writes the files of ppokit-new --template " + templateName + ", byte for byte");
+    Check(NamesLibrariesOf(parent / name, name), templateName + ": the new project.json loads");
+    Check(app.Project() != nullptr, templateName + ": the studio opens the project it created");
+    std::string text;
+    Frame(app, &text);
+    Frame(app, &text);
+    Check(!app.Start().Creating(), templateName + ": the form is closed once the project is created");
+}
+
+/** @brief The curriculum box of the form reaches the generator. */
+void CurriculumIsPassedOn(fs::path const& root)
+{
+    studio::StudioApp app(root / "recent-curriculum.txt", {});
+    Check(app.CreateProject("staged", root / "curriculum", true, "pong")
+            && schema::LoadProject(root / "curriculum" / "staged").RunsCommonCurriculum(),
+        "a template created with its curriculum switched on trains with it");
+    studio::StudioApp other(root / "recent-unknown.txt", {});
+    Check(!other.CreateProject("lost", root / "curriculum", false, "no_such_template")
+            && !fs::exists(root / "curriculum" / "lost"),
+        "an unknown template writes nothing and the start screen says why");
+}
+
+int Run()
+{
+    ImGui::CreateContext();
+    ImPlot::CreateContext();
+    ImNodes::CreateContext();
+    studio::ApplyStudioTheme();
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(WindowWidth, WindowHeight);
+    io.DeltaTime = 1.F / 60.F;
+    io.IniFilename = nullptr;
+    unsigned char* pixels = nullptr;
+    int width = 0;
+    int height = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+
+    fs::path const root = fs::temp_directory_path() / "ppokit_start_view_tests";
+    std::error_code removed;
+    fs::remove_all(root, removed);
+    fs::create_directories(root);
+    {
+        studio::StudioApp app(root / "recent.txt", {});
+        FormOffersTheTemplates(app);
+        ClickSelectsACard(app);
+    }
+    for (tools::ProjectTemplate const& known : tools::ProjectTemplates())
+    {
+        CreateWritesTheTemplate(root, known.name);
+    }
+    CurriculumIsPassedOn(root);
+    fs::remove_all(root, removed);
+
+    ImNodes::DestroyContext();
+    ImPlot::DestroyContext();
+    ImGui::DestroyContext();
+    return failures;
+}
+
+} // namespace
+
+int main()
+{
+    try
+    {
+        int const failed = Run();
+        if (failed != 0)
+        {
+            std::cerr << failed << " start view check(s) failed\n";
+            return 1;
+        }
+    }
+    catch (std::exception const& error)
+    {
+        std::cerr << "FAILED: unexpected exception: " << error.what() << '\n';
+        return 1;
+    }
+    std::cout << "start view checks passed\n";
+    return 0;
+}

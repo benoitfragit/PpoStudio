@@ -13,15 +13,6 @@
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <system_error>
-#include <chrono>
-#include <thread>
-
-#if defined(_WIN32)
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <Windows.h>
-#endif
 
 namespace ppokit::runtime {
 namespace {
@@ -30,28 +21,6 @@ namespace fs = std::filesystem;
 using Json = nlohmann::json;
 constexpr char Schema[] = "ppokit.generation/2";
 constexpr char Manifest[] = "generation.json";
-
-/** @brief Atomically renames a prepared directory, tolerating short Windows scanner handles. */
-void RenameDirectory(fs::path const& source, fs::path const& target)
-{
-#if defined(_WIN32)
-    auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    for (;;)
-    {
-        if (MoveFileExW(source.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH)) return;
-        DWORD const error = GetLastError();
-        if ((error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION)
-            || std::chrono::steady_clock::now() >= deadline)
-        {
-            throw std::system_error(static_cast<int>(error), std::system_category(),
-                "cannot commit publication directory " + source.u8string());
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-#else
-    fs::rename(source, target);
-#endif
-}
 
 /** @brief A generation carries the coefficients effective at its next collection boundary. */
 void CheckWeights(std::vector<double> const& weights)
@@ -137,7 +106,7 @@ void RecoverPublicationUnlocked(schema::Project const& project)
     // Retire by rename before deleting. An interruption during removal leaves no incomplete ready directory.
     auto const retired = root / ".publication-retired";
     fs::remove_all(retired);
-    RenameDirectory(pending, retired);
+    artifacts::RenameWhileHeld(pending, retired);
     std::error_code ignored;
     fs::remove_all(retired, ignored);
 }
@@ -164,7 +133,7 @@ void PublishGeneration(schema::Project const& project, std::uint64_t update, std
     Write(stage / Manifest, {{"schema", Schema}, {"update", update}, {"state", state}, {"reward_weights", weights},
         {"destinations", Destinations(project)}, {"training_sha256", artifacts::Sha256OfFile(stage / "training")},
         {"policy_sha256", artifacts::Sha256OfFile(stage / "policy")}});
-    RenameDirectory(stage, root / ".publication-ready");
+    artifacts::RenameWhileHeld(stage, root / ".publication-ready");
     RecoverPublicationUnlocked(project);
 }
 

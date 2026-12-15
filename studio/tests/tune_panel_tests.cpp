@@ -1,0 +1,373 @@
+/**
+ * @file studio/tests/tune_panel_tests.cpp
+ * @brief "Find good settings" on the Training page, run headless: what the section shows
+ *        before a search, while it runs and after it (a winner, the current settings best,
+ *        a search stopped before its end), its two buttons, and the page without the section.
+ */
+#include "train_settings_view.hpp"
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace {
+
+namespace fs = std::filesystem;
+using namespace ppokit;
+using core::PpoParameter;
+using studio::TuneAction;
+using studio::TuneModel;
+
+int failures = 0;
+
+void Check(bool condition, std::string const& description)
+{
+    if (!condition)
+    {
+        std::cerr << "FAILED: " << description << '\n';
+        ++failures;
+    }
+}
+
+bool Has(std::string const& text, char const* part)
+{
+    return text.find(part) != std::string::npos;
+}
+
+void WriteText(fs::path const& file, std::string const& text)
+{
+    fs::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary) << text;
+}
+
+editor::TuneRungResult Ranked(std::size_t rung, std::uint64_t updates, double score, std::size_t rank, bool kept)
+{
+    editor::TuneRungResult result;
+    result.rung = rung;
+    result.updates = updates;
+    // Two seeds that agree: one seed alone leaves the noise unmeasured, and the current settings would stay.
+    result.seeds = {{1, score, score}, {2, score, score}};
+    result.rank = rank;
+    result.kept = kept;
+    editor::SummarizeTuneRung(result);
+    return result;
+}
+
+editor::TuneEntry Entry(std::string name, std::vector<editor::TuneChange> changes, std::vector<editor::TuneRungResult> rungs)
+{
+    editor::TuneEntry entry;
+    entry.candidate.name = std::move(name);
+    entry.candidate.intent = "what " + entry.candidate.name + " tries";
+    entry.candidate.changes = std::move(changes);
+    entry.rungs = std::move(rungs);
+    return entry;
+}
+
+/** @brief A search of seven candidates on two rungs; `lr_high` wins unless `currentWins`. */
+editor::TuneDocument Search(bool currentWins, bool complete)
+{
+    editor::TuneDocument document;
+    document.present = true;
+    document.suite = "validation";
+    document.rankBy = "success_rate";
+    document.budgetUpdates = 6;
+    document.seeds = {1, 2};
+    document.rungUpdates = {2, 6};
+    document.rungsDone = complete ? 2 : 1;
+    document.complete = complete;
+    document.candidates.push_back(Entry("current", {}, {Ranked(1, 2, 0.25, 2, true)}));
+    document.candidates.push_back(Entry("lr_high",
+        {{PpoParameter::ActorLearningRate, 0.0003, 0.0009}, {PpoParameter::CriticLearningRate, 0.0003, 0.0009}},
+        {Ranked(1, 2, 0.5, 1, true)}));
+    if (complete)
+    {
+        document.candidates[0].rungs.push_back(Ranked(2, 6, currentWins ? 0.9 : 0.5, currentWins ? 1 : 2, false));
+        document.candidates[1].rungs.push_back(Ranked(2, 6, 0.75, currentWins ? 2 : 1, false));
+    }
+    char const* const others[] = {"epochs_low", "epochs_high", "clip_low", "clip_high", "lambda_low"};
+    std::size_t rank = 3;
+    for (char const* name : others)
+    {
+        document.candidates.push_back(Entry(name, {{PpoParameter::Epochs, 4.0, 2.0}}, {Ranked(1, 2, 0.125, rank++, false)}));
+    }
+    editor::RankTuneDocument(document);
+    return document;
+}
+
+/** @brief The Training page with its section, the context it is drawn with and what it asked. */
+struct Page final
+{
+    studio::TrainSettingsView view;
+    studio::TuneContext context;
+    std::optional<TuneAction> asked;
+
+    Page(fs::path const& training, fs::path const& checkpoints) : view(training) { view.ShowTune(checkpoints); }
+};
+
+/** @brief Draws one frame of the page; returns its text, as ImGui logs it. */
+std::string Frame(Page& page)
+{
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.F, 0.F));
+    ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
+    ImGui::Begin("training", nullptr, ImGuiWindowFlags_NoDecoration);
+    ImGui::LogToBuffer(2);
+    if (std::optional<TuneAction> const action = page.view.Draw(page.context))
+    {
+        page.asked = action;
+    }
+    std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+    ImGui::LogFinish();
+    ImGui::End();
+    ImGui::Render();
+    return text;
+}
+
+/** @brief A left click at `point`: the pointer moves, presses, then releases. */
+void Click(Page& page, ImVec2 point)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(point.x, point.y);
+    Frame(page);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    Frame(page);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    Frame(page);
+    io.AddMousePosEvent(-1.F, -1.F);
+    Frame(page);
+}
+
+bool Drawn(ImVec2 point)
+{
+    return point.x != 0.F || point.y != 0.F;
+}
+
+void Models()
+{
+    TuneModel const none = studio::BuildTuneModel(editor::TuneDocument{}, false);
+    Check(none.state == TuneModel::State::NotSearched && none.rows.empty() && !none.canApply
+            && Has(none.detail, "only when you click Apply"),
+        "before a search the section says what it does and that nothing changes by itself");
+
+    TuneModel const winner = studio::BuildTuneModel(Search(false, true), false);
+    Check(winner.state == TuneModel::State::WinnerReady && winner.canApply && Has(winner.headline, "Winner: lr_high"),
+        "a winner is named and can be applied: " + winner.headline);
+    Check(winner.changes.size() == 2 && Has(winner.changes[0], "0.0003 -> 0.0009") && Has(winner.changes[0], "3x larger")
+            && !Has(winner.changes[0], "actor_learning_rate"),
+        "its changes are in plain words, with the help text of each setting");
+    Check(winner.columns == std::vector<std::string>({"@2 upd", "@6 upd"}), "one score column per rung");
+    Check(winner.rows.size() == 7 && winner.rows[0].name == "lr_high" && winner.rows[0].winner && winner.rows[0].rank == "1"
+            && winner.rows[0].scores == std::vector<std::string>({"0.5", "0.75"}),
+        "the leaderboard starts with the winner and its score at each rung");
+    Check(winner.rows[1].current && !winner.rows[1].winner && winner.rows[2].scores.back() == "-",
+        "the current settings are marked, a candidate eliminated early has no later score");
+    editor::TuneDocument failing = Search(false, true);
+    editor::TuneRungResult& first = failing.candidates.back().rungs.front();
+    first.seeds = {{1, 0.125, 0.125}, {2, std::nullopt, 0.0}};
+    editor::SummarizeTuneRung(first);
+    Check(studio::BuildTuneModel(failing, false).rows.back().scores.front() == "0.125 (1 failed)",
+        "a score over fewer seeds than the search ran says how many failed");
+
+    // The verdict of the search: a lead within the margin is no winner; an unknown margin is said with caution.
+    Check(!Has(winner.detail, "does not say by how much") || winner.canApply,
+        "without a verdict the winner stays applicable");
+    Check(Has(winner.detail, "does not say by how much") && !winner.clearLead,
+        "a summary without margin is phrased cautiously, Apply not highlighted: " + winner.detail);
+    studio::TuneVerdict narrow;
+    narrow.winnerIsCurrent = false;
+    narrow.margin = 1.0 / 128.0;
+    TuneModel const noise = studio::BuildTuneModel(Search(false, true), false, narrow);
+    Check(noise.state == TuneModel::State::NoClearWinner && !noise.canApply && noise.changes.empty()
+            && Has(noise.headline, "No clear winner") && Has(noise.detail, "lr_high"),
+        "a lead of one episode in 128 is not offered: " + noise.headline + " " + noise.detail);
+    studio::TuneVerdict clear;
+    clear.winnerIsCurrent = false;
+    clear.margin = 0.25;
+    TuneModel const clearWinner = studio::BuildTuneModel(Search(false, true), false, clear);
+    Check(clearWinner.state == TuneModel::State::WinnerReady && clearWinner.canApply && clearWinner.clearLead
+            && !Has(clearWinner.detail, "does not say by how much"),
+        "a clear lead is offered without caution: " + clearWinner.detail);
+    studio::TuneVerdict currentVerdict;
+    currentVerdict.winnerIsCurrent = true;
+    Check(studio::BuildTuneModel(Search(false, true), false, currentVerdict).state == TuneModel::State::CurrentWon,
+        "the search saying the current settings won is believed");
+    studio::TuneVerdict const parsed = studio::ParseTuneVerdict(R"({"schema": "ppokit.tune/1", "winner_is_current": false, "difference": 0.05, "margin": 1e-06})");
+    Check(parsed.winnerIsCurrent == std::optional<bool>(false) && parsed.margin == std::optional<double>(0.05),
+        "the verdict is read from summary.json");
+    studio::TuneVerdict const nested = studio::ParseTuneVerdict(
+        R"({"schema": "ppokit.tune/1", "winner": {"name": "lr_high", "winner_is_current": false, "margin": 0.25}})");
+    Check(nested.winnerIsCurrent == std::optional<bool>(false) && nested.margin == std::optional<double>(0.25),
+        "the verdict is also read from the winner object");
+    studio::TuneVerdict const older = studio::ParseTuneVerdict(R"({"schema": "ppokit.tune/1"})");
+    Check(!older.winnerIsCurrent && !older.margin && !studio::ParseTuneVerdict("not json").margin,
+        "an older summary, or no summary, gives an unknown verdict");
+
+    TuneModel const current = studio::BuildTuneModel(Search(true, true), false);
+    Check(current.state == TuneModel::State::CurrentWon && !current.canApply && current.changes.empty()
+            && Has(current.headline, "nothing to change"),
+        "when the current settings are the best there is nothing to apply: " + current.headline);
+
+    TuneModel const stopped = studio::BuildTuneModel(Search(false, false), false);
+    Check(stopped.state == TuneModel::State::Unfinished && !stopped.canApply && !stopped.rows.empty(),
+        "a search stopped before its end has no winner, its first scores stay shown");
+
+    TuneModel const searching = studio::BuildTuneModel(Search(false, false), true);
+    Check(searching.state == TuneModel::State::Searching && !searching.canApply, "a running search offers no Apply");
+
+    editor::TuneDocument damaged;
+    damaged.present = true;
+    damaged.problem = "summary.json is not a ppokit.tune/1 file.";
+    TuneModel const unreadable = studio::BuildTuneModel(damaged, false);
+    Check(unreadable.state == TuneModel::State::Unfinished && Has(unreadable.detail, "not a ppokit.tune/1"),
+        "a summary that does not read is said, with the reason");
+
+    Check(studio::TuneArguments("/p", 0) == std::vector<std::string>({"tune", "--project", "/p", "--parallel", "1"}),
+        "the search is ppokit-run tune on the project, at least one training at a time");
+    Check(studio::TuneArguments("/p", 3, 9)
+            == std::vector<std::string>({"tune", "--project", "/p", "--parallel", "3", "--budget-updates", "9"}),
+        "another budget is passed on");
+    editor::TuneProgress progress;
+    Check(Has(studio::DescribeTuneProgress(progress), "starting"), "before the first rung the program is starting");
+    progress.rung = 2;
+    progress.rungs = 3;
+    progress.done = 3;
+    progress.total = 10;
+    Check(studio::DescribeTuneProgress(progress) == "Searching: rung 2 of 3, run 4 of 10.", "the progress in one sentence");
+}
+
+void Section(fs::path const& folder)
+{
+    fs::path const training = folder / "training.json";
+    fs::path const checkpoints = folder / "checkpoints";
+    WriteText(training, R"({ "schema": "ppokit.train/1", "ppo": { "epochs": 4 } })");
+
+    {
+        // Drawn as before, the page has no section.
+        studio::TrainSettingsView plain(training);
+        ImGui::NewFrame();
+        ImGui::Begin("plain", nullptr, ImGuiWindowFlags_NoDecoration);
+        ImGui::LogToBuffer(2);
+        plain.Draw();
+        std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+        ImGui::End();
+        ImGui::Render();
+        Check(!Has(text, "Find good settings") && plain.Tune() == nullptr, "without ShowTune the page is as it was");
+    }
+
+    Page page(training, checkpoints);
+    Frame(page);
+    std::string text = Frame(page);
+    Check(Has(text, "Find good settings") && Has(text, "Main settings") && Has(text, "Trains about fifteen variations"),
+        "the section is on the Training page and says what the search does: " + text);
+    Check(Drawn(page.view.Tune()->LastHotspots().search) && !Drawn(page.view.Tune()->LastHotspots().apply),
+        "before a search there is one button");
+    Click(page, page.view.Tune()->LastHotspots().search);
+    Check(page.asked == std::optional<TuneAction>(TuneAction::Search), "the button asks for a search");
+
+    // Without a suite nothing ranks: the button is dimmed and says why.
+    page.asked.reset();
+    page.context.hasSuite = false;
+    text = Frame(page);
+    Click(page, page.view.Tune()->LastHotspots().search);
+    Check(!page.asked && Has(text, "Add an evaluation suite first"), "without a suite the search is not offered: " + text);
+    page.context.hasSuite = true;
+    page.context.runner = false;
+    Click(page, page.view.Tune()->LastHotspots().search);
+    Check(!page.asked && Has(Frame(page), "trains with its own program"), "nor for a project ppokit-run does not train");
+    page.context.runner = true;
+
+    // While the search runs: the progress read from its console, no button, the settings read-only.
+    std::vector<std::string> const console{editor::TuneRungLine(1, 2, 7, 7, 2), editor::TuneRunLine(3, 7, "clip_low", 1, 0.125)};
+    page.context.searching = true;
+    page.context.idle = false;
+    page.context.console = &console;
+    page.view.SetEditingAllowed(false);
+    text = Frame(page);
+    Check(page.view.Tune()->Model().state == TuneModel::State::Searching && Has(text, "Searching: rung 1 of 2, run 4 of 7.")
+            && Has(text, "clip_low seed 1: 0.125"),
+        "a running search shows how far it is and its last line: " + text);
+    Check(!Drawn(page.view.Tune()->LastHotspots().search) && !Drawn(page.view.Tune()->LastHotspots().apply),
+        "no button while the search runs");
+
+    // The search ended with a winner.
+    WriteText(editor::TuneSummaryPath(checkpoints), editor::TuneSummaryText(Search(false, true)));
+    page.context = studio::TuneContext{};
+    page.view.SetEditingAllowed(true);
+    page.view.Tune()->Refresh();
+    text = Frame(page);
+    Check(page.view.Tune()->Model().state == TuneModel::State::WinnerReady && Has(text, "Winner: lr_high")
+            && Has(text, "3x larger") && Has(text, "Apply these settings") && Has(text, "your current settings"),
+        "the winner, its changes in plain words and the leaderboard are shown: " + text);
+    Check(Has(text, "Show all 7 candidates") && !Has(text, "lambda_low"), "the leaderboard shows the best first");
+    page.view.Tune()->SetAllShown(true);
+    Check(Has(Frame(page), "lambda_low"), "and every candidate on request");
+    Click(page, page.view.Tune()->LastHotspots().apply);
+    Check(page.asked == std::optional<TuneAction>(TuneAction::Apply), "Apply asks the owner to apply the winner");
+    page.asked.reset();
+    Click(page, page.view.Tune()->LastHotspots().search);
+    Check(page.asked == std::optional<TuneAction>(TuneAction::Search), "searching again stays possible");
+    page.asked.reset();
+    page.context.idle = false;
+    Click(page, page.view.Tune()->LastHotspots().apply);
+    Check(!page.asked, "nothing is applied while a program runs");
+    page.context.idle = true;
+
+    // The current settings won: nothing to apply.
+    WriteText(editor::TuneSummaryPath(checkpoints), editor::TuneSummaryText(Search(true, true)));
+    page.view.Tune()->Refresh();
+    text = Frame(page);
+    Check(page.view.Tune()->Model().state == TuneModel::State::CurrentWon && Has(text, "nothing to change")
+            && !Drawn(page.view.Tune()->LastHotspots().apply),
+        "when the current settings won, Apply is not offered: " + text);
+}
+
+int Run()
+{
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1400.F, 2400.F);
+    io.DeltaTime = 1.F / 60.F;
+    io.IniFilename = nullptr;
+    unsigned char* pixels = nullptr;
+    int width = 0;
+    int height = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+
+    fs::path const folder = fs::temp_directory_path() / "ppokit_tune_panel";
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
+    fs::create_directories(folder);
+    Models();
+    Section(folder);
+    fs::remove_all(folder, ignored);
+    ImGui::DestroyContext();
+    if (failures != 0)
+    {
+        std::cerr << failures << " tune panel check(s) failed\n";
+        return 1;
+    }
+    std::cout << "PPOKit studio tune panel tests passed\n";
+    return 0;
+}
+
+} // namespace
+
+int main()
+{
+    try
+    {
+        return Run();
+    }
+    catch (std::exception const& error)
+    {
+        std::cerr << "FAILED: " << error.what() << '\n';
+        return 1;
+    }
+}

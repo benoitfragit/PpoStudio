@@ -3,7 +3,7 @@
  * @brief What a training run keeps beside its checkpoint besides the networks: the
  *        environment's training state (a curriculum, its windows, its random stream), and the
  *        archive of a run that a fresh run replaces (and puts back if it cannot start).
- * @details checkpoints/environment_state/<update>.json holds the environment's state at an
+ * @details `checkpoints/environment_state/<update>.json` holds the environment's state at an
  * update the run saved. ppokit-run writes the state of an update, then the checkpoint of that
  * update, then removes the other states: whatever interrupts it, the checkpoint on disk finds
  * the state of its own update.
@@ -52,9 +52,10 @@ std::optional<std::string> TrainingStateOfUpdate(std::vector<SavedTrainingState>
 
 /**
  * @brief Moves the files of a finished run that exist out of the way, into
- *        checkpoints/archive/run-<UTC date and time>[-n]/, keeping their paths relative to
+ *        `checkpoints/archive/run-<UTC date and time>[-n]/`, keeping their paths relative to
  *        `checkpoints` (the file name for a file elsewhere), so that a fresh run starts
  *        without them and nothing is lost.
+ * @param checkpoints The project's checkpoints folder.
  * @param files Files or folders (absent ones are skipped).
  * @return The archive folder, or nothing when none of them existed.
  * @throws std::runtime_error when one cannot be moved; completed moves are rolled back in reverse order.
@@ -65,6 +66,8 @@ std::optional<std::filesystem::path> ArchiveRun(std::filesystem::path const& che
 /**
  * @brief Puts the files ArchiveRun moved into `archive` back where they were, for a fresh run
  *        that could not start after archiving the former one.
+ * @param checkpoints The project's checkpoints folder.
+ * @param archive The folder ArchiveRun returned.
  * @param files The list given to ArchiveRun.
  * @details A file written meanwhile at one of the paths (the start of a journal) is replaced
  * by the archived one. The emptied archive folder is removed.
