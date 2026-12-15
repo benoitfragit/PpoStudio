@@ -448,6 +448,15 @@ PPOKIT_NETWORK_EXPORT int ppokit_learner_update(PpokitLearner* learner, PpokitUp
         statistics->clipFraction = result.clipFraction;
         statistics->explainedVariance = result.explainedVariance;
         statistics->actorKlSkips = result.actorKlSkips;
+        statistics->actorGradientNorm = result.actorGradientNorm;
+        statistics->criticGradientNorm = result.criticGradientNorm;
+        statistics->actorLearningRate = result.actorLearningRate;
+        statistics->criticLearningRate = result.criticLearningRate;
+        statistics->entropyCoefficient = result.entropyCoefficient;
+        statistics->valueClipFraction = result.valueClipFraction;
+        statistics->valueMean = result.valueMean;
+        statistics->valueDeviation = result.valueDeviation;
+        statistics->normalizationKl = result.normalizationKl;
     });
 }
 
@@ -599,6 +608,16 @@ PPOKIT_NETWORK_EXPORT int ppokit_team_learner_statistics(PpokitTeamLearner const
     statistics->actionStdMean = last.actionStdMean;
     statistics->learnableRows = last.learnableRows;
     statistics->criticRows = last.criticRows;
+    ppokit::graph::TeamOptimizerReport const& optimizer = learner->learner.LastOptimization();
+    statistics->actorGradientNorm = optimizer.actorGradientNorm;
+    statistics->criticGradientNorm = optimizer.criticGradientNorm;
+    statistics->actorLearningRate = optimizer.actorLearningRate;
+    statistics->criticLearningRate = optimizer.criticLearningRate;
+    statistics->entropyCoefficient = last.entropyCoefficient;
+    statistics->valueClipFraction = last.valueClipFraction;
+    statistics->valueMean = last.valueMean;
+    statistics->valueDeviation = last.valueDeviation;
+    statistics->normalizationKl = last.normalizationKl;
     return 0;
 }
 
@@ -612,6 +631,15 @@ PPOKIT_NETWORK_EXPORT int ppokit_team_learner_settings(PpokitTeamLearner const* 
     settings->entropyCoefficient = team.entropyCoefficient;
     settings->epochs = static_cast<std::uint32_t>(team.epochs);
     settings->minibatch = static_cast<std::uint32_t>(team.minibatch);
+    settings->entropySchedule = static_cast<std::uint32_t>(team.entropySchedule);
+    settings->valueNormalization = static_cast<std::uint32_t>(team.valueNormalization);
+    settings->finalEntropyCoefficient = team.finalEntropyCoefficient;
+    settings->entropyScheduleUpdates = team.entropyScheduleUpdates;
+    settings->valueClip = team.valueClip;
+    ppokit::core::PpoSettings const& schedule = learner->learner.ScheduleSettings();
+    settings->learningRateSchedule = static_cast<std::uint32_t>(schedule.learningRateSchedule);
+    settings->minimumActorLearningRate = schedule.minimumActorLearningRate;
+    settings->maximumActorLearningRate = schedule.maximumActorLearningRate;
     return 0;
 }
 

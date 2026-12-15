@@ -6,7 +6,7 @@
 # The examples that use PPOStudio live in PPOTrial; tests/scaffold/reach is the reference
 # output of ppokit-new, regenerated and compared by the tests.
 cmake_minimum_required(VERSION 3.21)
-project(PPOStudio VERSION 0.2.1 LANGUAGES C CXX)
+project(PPOStudio VERSION 0.3.0 LANGUAGES C CXX)
 
 option(PPOSTUDIO_BUILD_DESKTOP "Build the desktop programs (ppokit-studio, ppokit-viewer: ImGui, raylib)" ON)
 option(PPOSTUDIO_BUILD_TESTS "Build the unit and integration tests (CTest)" OFF)
@@ -75,7 +75,7 @@ target_link_libraries(ppokit_schema PUBLIC PPOKit::Component PPOKit::Artifacts P
 # --- ppokit::editor : editable block graphs behind the network editor (no GUI) ---
 add_library(ppokit_editor STATIC src/editor/graph_document.cpp src/editor/ppo_help.cpp src/editor/run_series.cpp
     src/editor/train_settings_document.cpp src/editor/live_weights.cpp src/editor/probe_series.cpp
-    src/editor/run_health.cpp src/editor/recent_projects.cpp
+    src/editor/run_health.cpp src/editor/reward_analyzer.cpp src/editor/recent_projects.cpp
     src/editor/process.cpp src/editor/evaluation_document.cpp src/editor/loaded_model.cpp
     src/editor/settings_layout.cpp src/editor/train_start.cpp src/editor/task_actions.cpp
     src/editor/console_lines.cpp)
@@ -142,8 +142,9 @@ target_compile_features(ppokit_view PUBLIC cxx_std_17)
 target_link_libraries(ppokit_view PUBLIC PPOKit::Live PPOKit::Component)
 
 # ppokit-run: trains, evaluates and plays a project from its environment and network DLLs.
-add_executable(ppokit-run tools/ppokit_run.cpp)
-target_link_libraries(ppokit-run PRIVATE nlohmann_json::nlohmann_json PPOKit::Network PPOKit::Live PPOKit::Training PPOKit::Schema)
+add_executable(ppokit-run tools/ppokit_run.cpp tools/ppokit_run_tools.cpp)
+target_link_libraries(ppokit-run PRIVATE nlohmann_json::nlohmann_json PPOKit::Network PPOKit::Live PPOKit::Training PPOKit::Schema
+    PPOKit::Editor)
 target_compile_definitions(ppokit-run PRIVATE PPOKIT_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
 ppokit_register_program(ppokit-run)
 add_dependencies(ppokit-run ppokit_graph_network)
@@ -314,6 +315,16 @@ if (PPOSTUDIO_BUILD_TESTS)
         PPOKIT_BLUE_TASK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/blue_patrol/task.json"
         PPOKIT_BLUE_ATTENTION_GRAPH="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/blue_attention/graph.json")
     add_test(NAME PPOKitGraphLearnerTests COMMAND PPOKitGraphLearnerTests)
+
+    # Optional stabilizations: normalizations, schedules, value clipping, in PPO and MAPPO.
+    add_executable(PPOKitStabilizationTests tests/stabilization_tests.cpp)
+    target_link_libraries(PPOKitStabilizationTests PRIVATE PPOKit::Schema PPOKit::Core PPOKit::Editor
+        nlohmann_json::nlohmann_json)
+    target_compile_definitions(PPOKitStabilizationTests PRIVATE
+        PPOKIT_CORRIDOR_TASK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/corridor/task.json"
+        PPOKIT_CORRIDOR_BLOCKS="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/corridor/graph_blocks.json"
+        PPOKIT_TEAM_GRAPH_PROJECT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/team_graph")
+    add_test(NAME PPOKitStabilizationTests COMMAND PPOKitStabilizationTests)
 
     # Networks with a memory (gru block): states, sequences, checkpoints and inference.
     add_executable(PPOKitGraphMemoryTests tests/graph_memory_tests.cpp)

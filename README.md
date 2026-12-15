@@ -21,7 +21,7 @@ cmake --install build/release --config Release --prefix <dossier>
   les en-têtes X11 et OpenGL (`libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev`).
 - `PPOSTUDIO_BUILD_DOCS` (OFF) : la documentation HTML (Doxygen) : guide, pages et référence des en-têtes installés.
 - `PPOSTUDIO_PPOTRIAL_DIR` : chemin d'un checkout de PPOTrial ; les tests du Studio ouvrent alors aussi ses projets.
-- Un projet client : `find_package(PPOStudio 0.2 CONFIG REQUIRED)`, puis les cibles `PPOKit::*`, les programmes
+- Un projet client : `find_package(PPOStudio 0.3 CONFIG REQUIRED)`, puis les cibles `PPOKit::*`, les programmes
   `ppokit-run`, `ppokit_graph_network`… et les fonctions de `PPOKitTask.cmake` (`ppokit_bind_task_contract`…).
 
 ---

@@ -89,6 +89,29 @@ std::string Shown(double value)
     return text.str();
 }
 
+/**
+ * @brief Why a parameter does nothing with the other values (the schedule it belongs to is
+ *        off), or null when it is used.
+ */
+char const* UnusedBecause(PpoParameter parameter, core::PpoParameterValues const& values) noexcept
+{
+    bool const adaptiveRate = values[PpoParameter::LearningRateSchedule]
+        == static_cast<double>(core::LearningRateSchedule::KlAdaptive);
+    bool const entropySchedule =
+        values[PpoParameter::EntropySchedule] != static_cast<double>(core::EntropySchedule::Constant);
+    switch (parameter)
+    {
+    case PpoParameter::MinimumActorLearningRate:
+    case PpoParameter::MaximumActorLearningRate:
+        return adaptiveRate ? nullptr : "Bounds of the KL-adaptive learning rate: learning_rate_schedule is constant.";
+    case PpoParameter::FinalEntropyCoefficient:
+    case PpoParameter::EntropyScheduleUpdates:
+        return entropySchedule ? nullptr : "Used by an entropy schedule: entropy_schedule is constant.";
+    default:
+        return nullptr;
+    }
+}
+
 /** @brief Sizes that are usually powers of two get halve/double buttons. */
 bool IsSize(PpoParameter parameter) noexcept
 {
@@ -98,6 +121,16 @@ bool IsSize(PpoParameter parameter) noexcept
 /** @brief "key gamma · default 0.99 · range [0, 1]", the footer of a parameter's tooltip. */
 std::string Footer(core::PpoParameterSpec const& spec, char const* gesture)
 {
+    if (spec.choices != nullptr)
+    {
+        std::string choices;
+        for (std::size_t index = 0; index < spec.choiceCount; ++index)
+        {
+            choices += (index == 0 ? "" : ", ") + std::string(spec.choices[index]);
+        }
+        return std::string("train.json key: ") + spec.name + "\nDefault "
+            + spec.choices[static_cast<std::size_t>(spec.defaultValue)] + ", one of: " + choices + "\n" + gesture;
+    }
     return std::string("train.json key: ") + spec.name + "\nDefault " + Shown(spec.defaultValue) + ", range ["
         + Shown(spec.minimum) + ", " + Shown(spec.maximum) + "]\n" + gesture;
 }
@@ -105,6 +138,10 @@ std::string Footer(core::PpoParameterSpec const& spec, char const* gesture)
 char const* GestureHint(PpoParameter parameter) noexcept
 {
     core::PpoParameterSpec const& spec = core::SpecOf(parameter);
+    if (spec.choices != nullptr)
+    {
+        return "Pick one in the list.";
+    }
     if (IsSize(parameter))
     {
         return "Type a whole number, or halve / double it with the buttons.";
@@ -267,8 +304,10 @@ std::string TrainSettingsView::AdvancedSummary() const
         {
             continue;
         }
+        double const value = document_.Values()[parameter];
+        char const* const choice = core::ChoiceName(parameter, value);
         summary += (summary.empty() ? "" : " \xC2\xB7 ") + std::string(core::SpecOf(parameter).name) + " "
-            + Shown(document_.Values()[parameter]);
+            + (choice != nullptr ? std::string(choice) : Shown(value));
     }
     return summary;
 }
@@ -375,6 +414,16 @@ void TrainSettingsView::DrawRow(PpoParameter parameter)
         ImGui::PopID();
         return;
     }
+    // A value the file sets stays visible and resettable, even when its schedule is off.
+    char const* const unused = UnusedBecause(parameter, document_.Values());
+    if (unused != nullptr && !document_.IsSet(parameter))
+    {
+        ImGui::TextDisabled("Not applicable");
+        ImGui::SetItemTooltip("%s", unused);
+        SettingState(SettingMark::None);
+        ImGui::PopID();
+        return;
+    }
     double value = document_.Values()[parameter];
     if (DrawValue(parameter, value))
     {
@@ -392,7 +441,8 @@ void TrainSettingsView::DrawRow(PpoParameter parameter)
     // State: the default applies, or the file sets the value and Reset removes it from the file.
     if (document_.IsSet(parameter))
     {
-        std::string const fallback = "default " + Shown(spec.defaultValue);
+        char const* const choice = core::ChoiceName(parameter, spec.defaultValue);
+        std::string const fallback = "default " + (choice != nullptr ? std::string(choice) : Shown(spec.defaultValue));
         if (SettingState(SettingMark::Changed, fallback.c_str()))
         {
             document_.Reset(parameter);
@@ -415,6 +465,17 @@ bool TrainSettingsView::DrawValue(PpoParameter parameter, double& value)
 {
     core::PpoParameterSpec const& spec = core::SpecOf(parameter);
     float const width = ImGui::GetFontSize() * ValueWidthInEms;
+    if (spec.choices != nullptr)
+    {
+        int choice = static_cast<int>(value);
+        ImGui::SetNextItemWidth(width);
+        if (!ImGui::Combo("##value", &choice, spec.choices, static_cast<int>(spec.choiceCount)))
+        {
+            return false;
+        }
+        value = static_cast<double>(choice);
+        return true;
+    }
     if (spec.logarithmic)
     {
         ImGui::SetNextItemWidth(width);

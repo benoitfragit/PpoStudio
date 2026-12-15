@@ -125,8 +125,8 @@ int Run()
         }
         Check(panel.find("How far ahead the agent plans: about 100 steps.") != std::string::npos,
             "the horizon is said in steps: " + panel);
-        Check(panel.find("Show 14 advanced settings") != std::string::npos && panel.find("lambda 0.95") != std::string::npos
-                && panel.find("seed 7") != std::string::npos,
+        Check(panel.find("Show 22 advanced settings") != std::string::npos && panel.find("lambda 0.95") != std::string::npos
+                && panel.find("seed 7") != std::string::npos && panel.find("learning_rate_schedule constant") != std::string::npos,
             "the advanced settings are hidden, counted and summed up on one line");
         Check(panel.find("Clip") == std::string::npos && panel.find("Probe the network blocks") == std::string::npos,
             "hidden, an advanced setting is not drawn");

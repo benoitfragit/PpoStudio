@@ -8,6 +8,7 @@
  */
 #pragma once
 
+#include "ppokit/core/observation_normalizer.hpp"
 #include "ppokit/graph/graph.hpp"
 #include "ppokit/heads/action_distribution.hpp"
 
@@ -54,6 +55,11 @@ struct PolicyLayout final
     heads::ActionHeads heads;
     /** @brief Critic blocks trained with the actor blocks whose parameters they share. */
     std::vector<SharedBlock> sharedBlocks;
+    /**
+     * @brief What the networks read instead of the raw observation (task.json "normalize");
+     *        empty: the raw observation, as before.
+     */
+    core::ObservationNormalizationSpec observationNormalization;
 };
 
 /**

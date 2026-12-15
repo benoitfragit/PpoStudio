@@ -79,8 +79,10 @@ extern "C" {
  * the first step of each episode a policy plays, ppokit_learner_restart_episode when it
  * abandons the episodes a learner was following (a learner sees the other episode ends in
  * the steps it is given). Networks without memory accept these calls and do nothing.
+ * Version 6: PpokitUpdateStatistics also reports the optimizer (gradient norms, learning
+ * rates, entropy coefficient), value clipping and the normalization statistics.
  */
-#define PPOKIT_NETWORK_ABI 5u
+#define PPOKIT_NETWORK_ABI 6u
 
 /**
  * @brief Shared graph module with contract-checked creation functions (version 2: also the
@@ -145,6 +147,23 @@ typedef struct PpokitUpdateStatistics
     double actionStdMean;
     uint64_t learnableRows;
     uint64_t criticRows;
+    /* Optimizer diagnostics (version 6), the same definitions for PPO and MAPPO. */
+    /** @brief Mean global L2 norm of the actor gradients before clipping, over the minibatches. */
+    double actorGradientNorm;
+    /** @brief Mean global L2 norm of the critic gradients before clipping (0 when one loss trains both). */
+    double criticGradientNorm;
+    /** @brief Learning rates the update stepped with (0 when the learner does not report them). */
+    double actorLearningRate;
+    double criticLearningRate;
+    /** @brief Entropy coefficient the update used (its schedule applied). */
+    double entropyCoefficient;
+    /** @brief Fraction of the critic samples held by value clipping (0 without it). */
+    double valueClipFraction;
+    /** @brief Value target statistics (0 and 1 without value normalization). */
+    double valueMean;
+    double valueDeviation;
+    /** @brief Policy shift caused by publishing new observation statistics (0 without running normalization). */
+    double normalizationKl;
 } PpokitUpdateStatistics;
 
 /** @brief PPO settings a team learner trains with (its own settings file). */
@@ -156,6 +175,19 @@ typedef struct PpokitTeamSettings
     double entropyCoefficient;
     uint32_t epochs;
     uint32_t minibatch;
+    /* Version 6. A learner without these options may leave them: the host presets their defaults
+       (constant schedules, no value normalization, entropyScheduleUpdates 1000, rate bounds 1e-6 and 1e-2). */
+    /** @brief Entropy schedule: 0 constant, 1 linear, 2 exponential. */
+    uint32_t entropySchedule;
+    /** @brief Value normalization: 0 none, 1 running. */
+    uint32_t valueNormalization;
+    double finalEntropyCoefficient;
+    uint64_t entropyScheduleUpdates;
+    double valueClip;
+    /** @brief Actor learning rate schedule: 0 constant, 1 KL-adaptive, within the two bounds. */
+    uint32_t learningRateSchedule;
+    double minimumActorLearningRate;
+    double maximumActorLearningRate;
 } PpokitTeamSettings;
 
 /** @brief Activity of one block of a network during a probed update (see ppokit/runtime/probe_record.hpp). */

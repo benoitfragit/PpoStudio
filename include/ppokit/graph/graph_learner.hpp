@@ -54,6 +54,14 @@
  * values of the collection bit for bit. The states are not saved: a load clears them, and the
  * host starts new episodes after it. A graph without memory takes none of these paths.
  *
+ * Optional stabilizations of training.json (all off by default, the update is then the
+ * historical one bit for bit): value normalization and value clipping of the critic
+ * (core::ValueNormalizer, core::EvaluateValueError), a KL-adaptive actor learning rate and an
+ * entropy schedule (ppokit/core/ppo_schedules.hpp). The rate in force and the value statistics
+ * are part of the training checkpoint, in sections after the generator that a checkpoint
+ * without them does not have. With shared blocks (one Adam for both networks) the
+ * KL-adaptive rate is refused: it would move the critic's rate with the actor's KL.
+ *
  * Checkpoints are versioned artifacts (ppokit/artifacts/artifact.hpp): SaveTraining keeps
  * everything a resume needs (the next update gives the same weights, bit for bit, as if
  * training had not stopped); SavePolicy keeps the actor. Loading refuses a checkpoint of
@@ -85,6 +93,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -138,14 +147,30 @@ public:
           settings_(core::ValidatePpoSettings(settings)), actor_(std::move(actor)), critic_(std::move(critic)),
           distribution_(std::move(layout.heads), actionSize_, observationSize_),
           actorInputs_(std::move(layout.actorInputs), observationSize_),
-          criticInputs_(std::move(layout.criticInputs), observationSize_), rng_(settings.seed)
+          criticInputs_(std::move(layout.criticInputs), observationSize_), rng_(settings.seed),
+          valueNormalizer_(settings.valueNormalization), actorLearningRate_(settings.actorLearningRate),
+          entropyCoefficient_(settings.entropyCoefficient),
+          observationNormalizer_(std::move(layout.observationNormalization))
     {
+        if (observationNormalizer_.Enabled() && observationNormalizer_.Size() != observationSize_)
+        {
+            throw std::invalid_argument("PPOKit graph learner: the observation normalization covers "
+                + std::to_string(observationNormalizer_.Size()) + " values, the observation has "
+                + std::to_string(observationSize_));
+        }
+        normalizedObservation_.assign(observationNormalizer_.Enabled() ? observationSize_ : 0, 0.F);
         actorStateSize_ = actor_.StateSize();
         criticStateSize_ = critic_.StateSize();
         recurrent_ = actorStateSize_ != 0 || criticStateSize_ != 0;
         ReserveEnvironments(1);
         CheckLayout();
         TieSharedBlocks(layout.sharedBlocks);
+        if (Joint() && settings_.learningRateSchedule == core::LearningRateSchedule::KlAdaptive)
+        {
+            throw std::invalid_argument("PPOKit graph learner: learning_rate_schedule \"kl_adaptive\" changes the "
+                                        "actor's rate alone, and a critic that shares actor blocks is optimized with "
+                                        "the actor (one Adam): use \"constant\"");
+        }
         Initialize();
         ReserveBatch(DefaultBatchRows);
         if (Joint())
@@ -271,6 +296,10 @@ public:
         core::UpdateStatistics statistics;
         statistics.explainedVariance = runtime::PpoUpdateEngine::Prepare(buffer, settings_.gamma, settings_.lambda,
             [](std::size_t) {});
+        entropyCoefficient_ = core::ScheduledEntropyCoefficient(settings_.entropySchedule,
+            settings_.entropyCoefficient, settings_.finalEntropyCoefficient, settings_.entropyScheduleUpdates, updates_);
+        core::RunningMoments const valueStatisticsBefore = valueNormalizer_.Moments();
+        PublishValueTargets(buffer);
         updateEngine_.ResetOrder(buffer.Size());
         // The critic changes from the first minibatch on, and stays changed if the update fails.
         ForgetKeptValues();
@@ -282,9 +311,15 @@ public:
         auto const randomBefore = rng_;
         runtime::PpoSampleCounts counts;
         ResetProbes();
+        ResetStepMeasures();
         try
         {
             counts = recurrent_ ? TrainSequenceEpochs(buffer, statistics) : TrainEpochs(buffer, statistics);
+            // Inside the rollback: a failed publication undoes the whole update, never half of it.
+            if (observationNormalizer_.Running())
+            {
+                statistics.normalizationKl = PublishObservationStatistics(buffer);
+            }
         }
         catch (...)
         {
@@ -292,17 +327,29 @@ public:
             criticBackup_.Restore();
             CopySharedValues();
             rng_ = randomBefore;
+            valueNormalizer_.Restore(valueStatisticsBefore);
             probing_ = false;
             ResetProbes();
             throw;
         }
         probing_ = false;
         runtime::PpoUpdateEngine::Finalize(statistics, counts);
+        ReportStabilization(statistics, counts);
         buffer.Clear();
         recordedSteps_ = 0;
         statistics.updates = ++updates_;
+        AdaptActorLearningRate(statistics, counts);
         return statistics;
     }
+
+    /** @brief Actor learning rate the next update steps with (the schedule's when it adapts). */
+    double ActorLearningRate() const noexcept { return actorLearningRate_; }
+
+    /** @brief Statistics of the value targets (identity while fewer than two were seen). */
+    core::ValueNormalizer const& ValueStatistics() const noexcept { return valueNormalizer_; }
+
+    /** @brief The observation normalization the networks read through (task.json "normalize"). */
+    core::ObservationNormalizer const& ObservationStatistics() const noexcept { return observationNormalizer_; }
 
     /** @brief True when the actor or the critic has a memory (a gru block): see RecordStep. */
     bool Recurrent() const noexcept { return recurrent_; }
@@ -434,6 +481,9 @@ public:
         batchRows_ = rows;
         batchIndices_.assign(rows, 0);
         batchObservations_.assign(rows, nullptr);
+        networkObservations_.assign(rows, nullptr);
+        normalizedBatch_.assign(observationNormalizer_.Enabled() ? rows * observationSize_ : 0, 0.F);
+        rowLogProbabilities_.assign(2 * rows, 0.0);
         gaussianGradient_.assign(rows * distribution_.GaussianSize(), 0.F);
         bernoulliGradient_.assign(rows * distribution_.BernoulliSize(), 0.F);
         categoricalGradient_.assign(rows * distribution_.CategoricalLogits(), 0.F);
@@ -671,7 +721,8 @@ private:
     {
         RequireFinite(observation);
         ++criticEvaluations_;
-        return RequireFiniteValue(critic_.Forward(criticInputs_.Bind(observation)).values[0]);
+        // Collection, the GAE and the bootstrap read values in the environment's scale.
+        return RequireFiniteValue(valueNormalizer_.Denormalize(critic_.Forward(criticInputs_.Bind(NetworkInput(observation))).values[0]));
     }
 
     static double RequireFiniteValue(double value)
@@ -698,7 +749,7 @@ private:
     void RunActor(float const* observation)
     {
         RequireFinite(observation);
-        actor_.Forward(actorInputs_.Bind(observation));
+        actor_.Forward(actorInputs_.Bind(NetworkInput(observation)));
         RequireFiniteActorOutputs();
         BindDistribution(0, observation);
     }
@@ -901,11 +952,11 @@ private:
         // Without any learnable row the actor has no gradient: stepping would only apply momentum.
         if (actorAllowed && actorSamples != 0)
         {
-            ClipGradients(*actorOptimizer_);
+            actorSteps_.Add(ClipGradients(*actorOptimizer_));
             actorOptimizer_->Step();
             ClampLogStd();
         }
-        ClipGradients(*criticOptimizer_);
+        criticSteps_.Add(ClipGradients(*criticOptimizer_));
         criticOptimizer_->Step();
         return actorSamples;
     }
@@ -932,19 +983,23 @@ private:
                 actorParameter->gradient[index] += criticParameter->gradient[index];
             }
         }
-        ClipGradients(*jointOptimizer_);
+        actorSteps_.Add(ClipGradients(*jointOptimizer_));
         jointOptimizer_->Step();
         ClampLogStd();
         CopySharedValues();
     }
 
-    /** @brief Applies max_gradient_norm to the tensors of one optimizer (one loss), if set. */
-    void ClipGradients(Adam& optimizer) const
+    /**
+     * @brief Applies max_gradient_norm to the tensors of one optimizer (one loss), if set.
+     * @return The global norm of their gradients before clipping, for the update's statistics.
+     */
+    double ClipGradients(Adam& optimizer) const
     {
         if (settings_.maxGradientNorm > 0.0)
         {
-            optimizer.ClipGradientNorm(settings_.maxGradientNorm);
+            return optimizer.ClipGradientNorm(settings_.maxGradientNorm);
         }
+        return optimizer.GradientNorm();
     }
 
     /**
@@ -967,6 +1022,7 @@ private:
             RequireFinite(transition.observation.data());
             batchIndices_[rows] = index;
             batchObservations_[rows] = transition.observation.data();
+            networkObservations_[rows] = NetworkRow(rows, transition.observation.data());
             ++rows;
         }
         return rows;
@@ -986,7 +1042,7 @@ private:
         {
             return;
         }
-        actor_.Forward(actorInputs_.BindRows(batchObservations_.data(), rows), rows);
+        actor_.Forward(actorInputs_.BindRows(networkObservations_.data(), rows), rows);
         RequireFiniteActorOutputs();
         if (probing_ && actorProbes_ != nullptr)
         {
@@ -1018,9 +1074,9 @@ private:
         }
         double entropy = 0;
         distribution_.Differentiate(transition.action.data(), surrogate.logProbabilityGradient,
-            settings_.entropyCoefficient, actorSamples, entropy);
+            entropyCoefficient_, actorSamples, entropy);
         SendHeadGradients(row);
-        statistics.policyLoss += -surrogate.objective - settings_.entropyCoefficient * entropy;
+        statistics.policyLoss += -surrogate.objective - entropyCoefficient_ * entropy;
         statistics.entropy += entropy;
         statistics.approximateKl += core::ApproximateKl(surrogate.logRatio);
         minibatchSampledKl_ += core::SampledKl(surrogate.logRatio) / actorSamples;
@@ -1069,7 +1125,7 @@ private:
         core::UpdateStatistics& statistics)
     {
         std::size_t const rows = SelectBatch(buffer, start, end, false);
-        std::vector<Signal> const& inputs = criticInputs_.BindRows(batchObservations_.data(), rows);
+        std::vector<Signal> const& inputs = criticInputs_.BindRows(networkObservations_.data(), rows);
         float const* const values = critic_.Forward(inputs, rows).values;
         if (probing_ && criticProbes_ != nullptr)
         {
@@ -1091,13 +1147,18 @@ private:
         double const weight = Joint() ? settings_.valueCoefficient : 1.0;
         for (std::size_t row = 0; row < rows; ++row)
         {
-            double const error = RequireFiniteValue(values[row]) - buffer[batchIndices_[row]].valueTarget;
-            if (!std::isfinite(error))
+            auto const& transition = buffer[batchIndices_[row]];
+            // The output, the target and the collection value, all in the critic's scale.
+            core::ValueError<double> const error = core::EvaluateValueError(RequireFiniteValue(values[row]),
+                valueNormalizer_.Normalize(transition.valueTarget), valueNormalizer_.Normalize(transition.value),
+                settings_.valueClip);
+            if (!std::isfinite(error.error))
             {
                 throw std::runtime_error("PPOKit graph learner: non-finite value error");
             }
-            valueGradient_[row] = static_cast<float>(weight * 2.0 * error / minibatchSize);
-            statistics.valueLoss += error * error;
+            valueGradient_[row] = static_cast<float>(weight * error.gradient / minibatchSize);
+            statistics.valueLoss += error.loss;
+            clippedValues_ += error.clipped ? 1 : 0;
         }
     }
 
@@ -1218,6 +1279,7 @@ private:
                 RequireFinite(transition.observation.data());
                 batchIndices_[rows] = index;
                 batchObservations_[rows] = transition.observation.data();
+                networkObservations_[rows] = NetworkRow(rows, transition.observation.data());
                 // A row continues the row before it, except the first of a sequence and the
                 // first of an episode, which start from the states recorded at collection.
                 bool const starts = step == 0 || runtime::EndsEpisode(buffer[index - streams].end);
@@ -1239,7 +1301,7 @@ private:
         core::UpdateStatistics& statistics)
     {
         actor_.BindStates(actorStateRows_.data());
-        actor_.Forward(actorInputs_.BindRows(batchObservations_.data(), rows), rows);
+        actor_.Forward(actorInputs_.BindRows(networkObservations_.data(), rows), rows);
         RequireFiniteActorOutputs();
         if (probing_ && actorProbes_ != nullptr)
         {
@@ -1277,13 +1339,282 @@ private:
         core::UpdateStatistics& statistics)
     {
         critic_.BindStates(criticStateRows_.data());
-        float const* const values = critic_.Forward(criticInputs_.BindRows(batchObservations_.data(), rows), rows).values;
+        float const* const values = critic_.Forward(criticInputs_.BindRows(networkObservations_.data(), rows), rows).values;
         if (probing_ && criticProbes_ != nullptr)
         {
             criticProbes_->ObserveForward();
         }
         AccumulateValueErrors(buffer, values, rows, minibatchSize, statistics);
         critic_.Backward(valueGradient_.data());
+    }
+
+    void ResetStepMeasures() noexcept
+    {
+        actorSteps_ = core::RunningMean{};
+        criticSteps_ = core::RunningMean{};
+        clippedValues_ = 0;
+    }
+
+    /**
+     * @brief Value normalization: the targets of the rollout join the statistics before the
+     *        first epoch, so that the critic learns, and the next collection reads, one scale.
+     */
+    template<typename Buffer>
+    void PublishValueTargets(Buffer const& buffer)
+    {
+        if (!valueNormalizer_.Enabled())
+        {
+            return;
+        }
+        for (std::size_t row = 0; row < buffer.Size(); ++row)
+        {
+            valueNormalizer_.Observe(buffer[row].valueTarget);
+        }
+        valueNormalizer_.Publish();
+    }
+
+    /** @brief What the networks read for `observation`: itself, or its normalization (valid until the next call). */
+    float const* NetworkInput(float const* observation) noexcept
+    {
+        if (!observationNormalizer_.Enabled())
+        {
+            return observation;
+        }
+        observationNormalizer_.Normalize(observation, normalizedObservation_.data());
+        return normalizedObservation_.data();
+    }
+
+    /** @brief NetworkInput for row `row` of a batch pass (valid until that row is selected again). */
+    float const* NetworkRow(std::size_t row, float const* observation) noexcept
+    {
+        if (!observationNormalizer_.Enabled())
+        {
+            return observation;
+        }
+        float* const normalized = normalizedBatch_.data() + row * observationSize_;
+        observationNormalizer_.Normalize(observation, normalized);
+        return normalized;
+    }
+
+    /**
+     * @brief After an update: adds the observations of the rollout to the running statistics
+     *        and publishes them; the next collection reads them.
+     * @return The approximate KL, over the learnable rows, between the updated policy reading
+     *         the statistics of the collection and the same policy reading the new ones (the
+     *         estimator of approx_kl, on the actions taken). A network with memory starts each
+     *         row from the state recorded at its collection.
+     * @details On failure the statistics are those of the collection.
+     */
+    template<typename Buffer>
+    double PublishObservationStatistics(Buffer const& buffer)
+    {
+        collectionNormalizer_ = observationNormalizer_;
+        try
+        {
+            for (std::size_t index = 0; index < buffer.Size(); ++index)
+            {
+                observationNormalizer_.Observe(buffer[index].observation.data());
+            }
+            observationNormalizer_.Publish();
+            double shift = 0.0;
+            std::size_t samples = 0;
+            for (std::size_t first = 0; first < buffer.Size();)
+            {
+                std::size_t rows = 0;
+                for (; first < buffer.Size() && rows < batchRows_; ++first)
+                {
+                    if (!buffer[first].learnable)
+                    {
+                        continue;
+                    }
+                    batchIndices_[rows] = first;
+                    batchObservations_[rows] = buffer[first].observation.data();
+                    if (recurrent_)
+                    {
+                        actorStateRows_[rows] = rolloutActorStates_.data() + first * actorStateSize_;
+                    }
+                    ++rows;
+                }
+                if (rows == 0)
+                {
+                    continue;
+                }
+                ActorLogProbabilities(buffer, rows, collectionNormalizer_, 0);
+                ActorLogProbabilities(buffer, rows, observationNormalizer_, rows);
+                for (std::size_t row = 0; row < rows; ++row)
+                {
+                    double const change = rowLogProbabilities_[rows + row] - rowLogProbabilities_[row];
+                    shift += std::expm1(change) - change;
+                }
+                samples += rows;
+            }
+            if (recurrent_)
+            {
+                actor_.BindStates(nullptr);
+            }
+            ForgetKeptValues();
+            double const kl = samples == 0 ? 0.0 : shift / static_cast<double>(samples);
+            if (!std::isfinite(kl))
+            {
+                throw std::runtime_error("PPOKit graph learner: non-finite policy shift of the observation statistics");
+            }
+            return kl;
+        }
+        catch (...)
+        {
+            if (recurrent_)
+            {
+                actor_.BindStates(nullptr);
+            }
+            observationNormalizer_ = collectionNormalizer_;
+            throw;
+        }
+    }
+
+    /**
+     * @brief Log-probability of the action of each selected row with the observations
+     *        normalized by `normalizer`, into rowLogProbabilities_ from `at`.
+     */
+    template<typename Buffer>
+    void ActorLogProbabilities(Buffer const& buffer, std::size_t rows, core::ObservationNormalizer const& normalizer,
+        std::size_t at)
+    {
+        for (std::size_t row = 0; row < rows; ++row)
+        {
+            float* const normalized = normalizedBatch_.data() + row * observationSize_;
+            normalizer.Normalize(batchObservations_[row], normalized);
+            networkObservations_[row] = normalized;
+        }
+        if (recurrent_)
+        {
+            actor_.BindStates(actorStateRows_.data());
+        }
+        actor_.Forward(actorInputs_.BindRows(networkObservations_.data(), rows), rows);
+        RequireFiniteActorOutputs();
+        for (std::size_t row = 0; row < rows; ++row)
+        {
+            BindDistribution(row, batchObservations_[row]);
+            rowLogProbabilities_[at + row] = distribution_.LogProbability(buffer[batchIndices_[row]].action.data());
+        }
+    }
+
+    /** @brief The settings in force during the update and what the stabilizations measured. */
+    void ReportStabilization(core::UpdateStatistics& statistics, runtime::PpoSampleCounts counts) const noexcept
+    {
+        statistics.actorGradientNorm = actorSteps_.Mean();
+        statistics.criticGradientNorm = criticSteps_.Mean();
+        statistics.actorLearningRate = actorLearningRate_;
+        statistics.criticLearningRate = Joint() ? actorLearningRate_ : settings_.criticLearningRate;
+        statistics.entropyCoefficient = entropyCoefficient_;
+        statistics.valueClipFraction =
+            counts.critic == 0 ? 0.0 : static_cast<double>(clippedValues_) / static_cast<double>(counts.critic);
+        statistics.valueMean = valueNormalizer_.Mean();
+        statistics.valueDeviation = valueNormalizer_.Deviation();
+    }
+
+    /**
+     * @brief The KL-adaptive schedule: the rate of the next update from this update's mean KL
+     *        (an update without actor sample keeps the rate).
+     */
+    void AdaptActorLearningRate(core::UpdateStatistics const& statistics, runtime::PpoSampleCounts counts)
+    {
+        if (settings_.learningRateSchedule != core::LearningRateSchedule::KlAdaptive || counts.actor == 0)
+        {
+            return;
+        }
+        SetActorLearningRate(core::AdaptLearningRate(actorLearningRate_,
+            statistics.approximateKl + statistics.normalizationKl, settings_.targetKl,
+            settings_.minimumActorLearningRate, settings_.maximumActorLearningRate));
+    }
+
+    void SetActorLearningRate(double rate) noexcept
+    {
+        actorLearningRate_ = rate;
+        actorOptimizer_->SetLearningRate(rate);
+    }
+
+    /** @brief The sections after the generator: written only for a stabilization in use. */
+    void WriteStabilization(std::ostream& out) const
+    {
+        if (valueNormalizer_.Enabled())
+        {
+            checkpoint::WriteStatistics(out, "value_statistics", {valueNormalizer_.Moments()});
+        }
+        if (settings_.learningRateSchedule == core::LearningRateSchedule::KlAdaptive)
+        {
+            checkpoint::WriteNumber(out, "actor_learning_rate", actorLearningRate_);
+        }
+    }
+
+    /** @brief What the optional sections of a training checkpoint hold, staged before anything is applied. */
+    struct Stabilization final
+    {
+        std::optional<core::RunningMoments> valueStatistics;
+        std::optional<double> actorLearningRate;
+    };
+
+    /**
+     * @brief Reads the optional sections that end a training checkpoint, then its end.
+     * @details A checkpoint saved without value normalization is resumed with fresh statistics
+     * (identity), and one saved without the adaptive schedule from actor_learning_rate. A
+     * checkpoint whose critic learned normalized values is refused when the normalization is
+     * off: its outputs would be read in the wrong scale. A saved rate is ignored when the
+     * schedule is constant.
+     */
+    Stabilization ReadStabilization(std::istream& in, std::string const& source) const
+    {
+        Stabilization read;
+        while (std::optional<std::string> const label = checkpoint::ReadOptionalLabel(in))
+        {
+            if (*label == "value_statistics" && !read.valueStatistics)
+            {
+                read.valueStatistics = checkpoint::ReadStatisticsAfterLabel(in, "value_statistics", 1, source).front();
+            }
+            else if (*label == "actor_learning_rate" && !read.actorLearningRate)
+            {
+                read.actorLearningRate = checkpoint::ReadNumber(in, "actor_learning_rate", source);
+            }
+            else
+            {
+                throw std::runtime_error(source + ": damaged checkpoint: unexpected section '" + *label + "'");
+            }
+        }
+        artifacts::RequirePayloadEnd(in, source);
+        if (read.valueStatistics && !valueNormalizer_.Enabled())
+        {
+            throw std::runtime_error(source + ": its critic learned normalized values (value_normalization "
+                                              "\"running\"); training.json no longer normalizes them");
+        }
+        return read;
+    }
+
+    /** @brief Statistics read with a model (nothing without running normalization). */
+    void RestoreObservationStatistics(std::vector<core::RunningMoments> const& statistics, std::string const& source)
+    {
+        if (!observationNormalizer_.Running())
+        {
+            return;
+        }
+        try
+        {
+            observationNormalizer_.Restore(statistics);
+        }
+        catch (std::invalid_argument const& failure)
+        {
+            throw std::runtime_error(source + ": damaged checkpoint: " + failure.what());
+        }
+        ForgetKeptValues();
+    }
+
+    /** @brief Applies the sections ReadStabilization staged. */
+    void ApplyStabilization(Stabilization const& read)
+    {
+        valueNormalizer_.Restore(read.valueStatistics.value_or(core::RunningMoments{}));
+        if (settings_.learningRateSchedule == core::LearningRateSchedule::KlAdaptive)
+        {
+            double const rate = read.actorLearningRate.value_or(settings_.actorLearningRate);
+            SetActorLearningRate(std::clamp(rate, settings_.minimumActorLearningRate, settings_.maximumActorLearningRate));
+        }
     }
 
     void Write(std::filesystem::path const& path, artifacts::ArtifactIdentity const& identity,
@@ -1301,6 +1632,11 @@ private:
             [&](std::ostream& out) {
                 out << artifacts::HeaderLine(header);
                 checkpoint::WriteTensors(out, "actor", actor_.Parameters());
+                if (observationNormalizer_.Running())
+                {
+                    // The policy reads its observations through them: they belong to the policy too.
+                    checkpoint::WriteStatistics(out, "observation_statistics", observationNormalizer_.Moments());
+                }
                 if (!training)
                 {
                     return;
@@ -1310,11 +1646,13 @@ private:
                 {
                     checkpoint::WriteAdam(out, "adam", jointOptimizer_->Save());
                     checkpoint::WriteRandomState(out, rng_);
+                    WriteStabilization(out);
                     return;
                 }
                 checkpoint::WriteAdam(out, "actor_adam", actorOptimizer_->Save());
                 checkpoint::WriteAdam(out, "critic_adam", criticOptimizer_->Save());
                 checkpoint::WriteRandomState(out, rng_);
+                WriteStabilization(out);
             },
             artifacts::AtomicWriteOptions{}, "PPOKit graph learner checkpoint");
     }
@@ -1332,12 +1670,18 @@ private:
         std::vector<Parameter*> const actorParameters = actor_.Parameters();
         checkpoint::Tensors const actor =
             checkpoint::ReadTensors(in, "actor", checkpoint::SizesOf(actorParameters), source);
+        // Present exactly when the task normalizes with running statistics: the task's
+        // "normalize" is part of the identity the header was checked against.
+        std::vector<core::RunningMoments> const observationStatistics = observationNormalizer_.Running()
+            ? checkpoint::ReadStatistics(in, "observation_statistics", observationNormalizer_.Moments().size(), source)
+            : std::vector<core::RunningMoments>{};
         if (!training)
         {
             if (header.kind == artifacts::ArtifactKind::Policy)
             {
                 artifacts::RequirePayloadEnd(in, source);
             }
+            RestoreObservationStatistics(observationStatistics, source);
             checkpoint::Apply(actor, actorParameters);
             CopySharedValues();
             return;
@@ -1349,8 +1693,9 @@ private:
         {
             Adam::State state = checkpoint::ReadAdam(in, "adam", JointParameters(), source);
             std::mt19937 const rng = checkpoint::ReadRandomState(in, source);
-            artifacts::RequirePayloadEnd(in, source);
+            Stabilization const stabilization = ReadStabilization(in, source);
             jointOptimizer_->ValidateState(state);
+            RestoreObservationStatistics(observationStatistics, source);
             checkpoint::Apply(actor, actorParameters);
             checkpoint::Apply(critic, criticParameters);
             CopySharedValues();
@@ -1358,14 +1703,16 @@ private:
             rng_ = rng;
             settings_.seed = header.seed;
             updates_ = header.updates;
+            ApplyStabilization(stabilization);
             return;
         }
         Adam::State actorState = checkpoint::ReadAdam(in, "actor_adam", actorParameters, source);
         Adam::State criticState = checkpoint::ReadAdam(in, "critic_adam", criticParameters, source);
         std::mt19937 const rng = checkpoint::ReadRandomState(in, source);
-        artifacts::RequirePayloadEnd(in, source);
+        Stabilization const stabilization = ReadStabilization(in, source);
         actorOptimizer_->ValidateState(actorState);
         criticOptimizer_->ValidateState(criticState);
+        RestoreObservationStatistics(observationStatistics, source);
         checkpoint::Apply(actor, actorParameters);
         checkpoint::Apply(critic, criticParameters);
         actorOptimizer_->Restore(std::move(actorState));
@@ -1373,6 +1720,7 @@ private:
         rng_ = rng;
         settings_.seed = header.seed;
         updates_ = header.updates;
+        ApplyStabilization(stabilization);
     }
 
     /** @brief Parameters of one block, in the order the graph lists them. */
@@ -1505,6 +1853,13 @@ private:
     /** @brief Rollout index and observation of each row of the batch being trained. */
     std::vector<std::size_t> batchIndices_;
     std::vector<float const*> batchObservations_;
+    /** @brief What the networks read for each row of the batch: batchObservations_ or their normalization. */
+    std::vector<float const*> networkObservations_;
+    /** @brief Normalized observations: of one decision, and of each row of a batch (empty without normalization). */
+    std::vector<float> normalizedObservation_;
+    std::vector<float> normalizedBatch_;
+    /** @brief Per row of a pass, twice: log-probabilities measured by PublishObservationStatistics. */
+    std::vector<double> rowLogProbabilities_;
     /** @brief Gradient of each head output and of the value, one row per row of the batch. */
     std::vector<float> gaussianGradient_;
     std::vector<float> bernoulliGradient_;
@@ -1551,6 +1906,21 @@ private:
     std::vector<float const*> criticStateRows_;
     /** @brief Rows of the sequence minibatches trained by the update in progress. */
     std::size_t sequenceRowsTrained_ = 0;
+    /** @brief Statistics of the critic's targets (training.json "value_normalization"). */
+    core::ValueNormalizer valueNormalizer_;
+    /** @brief Actor learning rate in force (actor_learning_rate, or the KL-adaptive schedule's). */
+    double actorLearningRate_;
+    /** @brief Entropy coefficient of the update in progress (entropy_schedule). */
+    double entropyCoefficient_;
+    /** @brief What the networks read instead of the raw observation (task.json "normalize"). */
+    core::ObservationNormalizer observationNormalizer_;
+    /** @brief The statistics of the last collection, while PublishObservationStatistics measures the shift. */
+    core::ObservationNormalizer collectionNormalizer_;
+    /** @brief Gradient norms of the optimizer steps of the update in progress. */
+    core::RunningMean actorSteps_;
+    core::RunningMean criticSteps_;
+    /** @brief Critic samples whose value clipping held them, in the update in progress. */
+    std::size_t clippedValues_ = 0;
 };
 
 /**
@@ -1610,6 +1980,9 @@ public:
     using GraphLearnerCore::LoadTraining;
     using GraphLearnerCore::LoadPolicy;
     using GraphLearnerCore::Updates;
+    using GraphLearnerCore::ActorLearningRate;
+    using GraphLearnerCore::ValueStatistics;
+    using GraphLearnerCore::ObservationStatistics;
 };
 
 } // namespace ppokit::graph

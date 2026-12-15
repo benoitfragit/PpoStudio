@@ -1786,6 +1786,7 @@ artifacts::ArtifactIdentity ArtifactIdentityOf(TaskSchema const& task, BlockGrap
     identity.task = task.name;
     identity.taskHash = ShapeHash(task);
     identity.semanticHash = SemanticHash(task);
+    identity.normalizationHash = NormalizationHash(task);
     identity.contract = task.contract;
     identity.backend = std::move(backend);
     identity.observationSize = task.observation.size;
@@ -1836,7 +1837,8 @@ BlockGraphSchema ParseBlockGraph(std::string_view text, std::string_view sourceN
 {
     ErrorReporter const errors(sourceName);
     Json const root = detail::ParseRootObject(text, errors);
-    RequireKnownKeys(root, {"schema", "components", "actor", "critic", "observers", "team_critic"}, "", errors);
+    RequireKnownKeys(
+        root, {"schema", "components", "actor", "critic", "observers", "team_critic", "initialization"}, "", errors);
     if (!root.contains("schema") || root.at("schema") != BlockGraphSchemaVersion)
     {
         errors.Fail("schema", std::string("expected \"") + BlockGraphSchemaVersion + "\"");
@@ -1878,6 +1880,19 @@ BlockGraphSchema ParseBlockGraph(std::string_view text, std::string_view sourceN
     if (root.contains("observers"))
     {
         schema.observers = ReadObservers(root.at("observers"), task, libraries, errors);
+    }
+    if (root.contains("initialization"))
+    {
+        Json const& initialization = root.at("initialization");
+        std::string const name = initialization.is_string() ? initialization.get<std::string>() : std::string();
+        if (name != "uniform" && name != "orthogonal")
+        {
+            errors.Fail("initialization", "expected \"uniform\" (the default) or \"orthogonal\"");
+        }
+        graph::Initialization const kind =
+            name == "orthogonal" ? graph::Initialization::Orthogonal : graph::Initialization::Uniform;
+        schema.actor.initialization = kind;
+        schema.critic.initialization = kind;
     }
     return schema;
 }
@@ -2017,6 +2032,7 @@ graph::PolicyLayout MakePolicyLayout(BlockGraphSchema const& graphs, TaskSchema 
     layout.actorInputs = MakeInputSlices(graphs.actor, "actor", task);
     layout.criticInputs = MakeInputSlices(graphs.critic, "critic", task);
     layout.heads = MakeActionHeads(task);
+    layout.observationNormalization = ObservationNormalization(task);
     for (BlockSpec const& block : graphs.critic.blocks)
     {
         if (!block.share.empty())
@@ -2030,6 +2046,7 @@ graph::PolicyLayout MakePolicyLayout(BlockGraphSchema const& graphs, TaskSchema 
 graph::Graph BuildGraph(BlockNetworkSpec const& network)
 {
     graph::Graph result;
+    result.SetInitialization(network.initialization);
     std::map<std::string, graph::NodeId> ids;
     std::map<std::string, graph::Shape> shapes;
     for (BlockSpec const& block : network.blocks)

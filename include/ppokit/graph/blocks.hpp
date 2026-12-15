@@ -40,6 +40,99 @@ namespace ppokit::graph {
 
 namespace detail {
 
+/**
+ * @brief Writes into `matrix` (`rows x columns`, row-major) an orthogonal matrix times `gain`:
+ *        orthonormal rows when rows <= columns, orthonormal columns otherwise.
+ * @details A standard normal matrix (drawn row by row) is factorized A = QR by Householder
+ * reflections in double precision, the columns of Q multiplied by the signs of the diagonal of
+ * R (the unique factorization with a positive diagonal); a wide matrix is factorized transposed.
+ */
+template<typename Engine>
+void FillOrthogonal(std::vector<float>& matrix, std::size_t rows, std::size_t columns, double gain, Engine& rng)
+{
+    std::normal_distribution<double> normal(0.0, 1.0);
+    std::vector<double> drawn(rows * columns);
+    for (double& value : drawn)
+    {
+        value = normal(rng);
+    }
+    bool const wide = rows < columns;
+    std::size_t const m = wide ? columns : rows;
+    std::size_t const n = wide ? rows : columns;
+    // a: m x n, column-major (column k is a[k * m .. k * m + m)).
+    std::vector<double> a(m * n);
+    for (std::size_t row = 0; row < rows; ++row)
+    {
+        for (std::size_t column = 0; column < columns; ++column)
+        {
+            double const value = drawn[row * columns + column];
+            if (wide)
+            {
+                a[row * m + column] = value; // element (column, row) of the transpose
+            }
+            else
+            {
+                a[column * m + row] = value;
+            }
+        }
+    }
+    std::vector<double> reflectors(m * n, 0.0);
+    std::vector<double> sign(n, 1.0);
+    for (std::size_t k = 0; k < n; ++k)
+    {
+        double* const column = &a[k * m];
+        double norm = 0.0;
+        for (std::size_t i = k; i < m; ++i) norm += column[i] * column[i];
+        norm = std::sqrt(norm);
+        double const alpha = column[k] >= 0.0 ? -norm : norm;
+        double* const v = &reflectors[k * m];
+        for (std::size_t i = k; i < m; ++i) v[i] = column[i];
+        v[k] -= alpha;
+        double length = 0.0;
+        for (std::size_t i = k; i < m; ++i) length += v[i] * v[i];
+        length = std::sqrt(length);
+        // R[k][k] is alpha; a zero column (probability zero) leaves the reflector empty.
+        sign[k] = alpha >= 0.0 ? 1.0 : -1.0;
+        if (length == 0.0)
+        {
+            continue;
+        }
+        for (std::size_t i = k; i < m; ++i) v[i] /= length;
+        for (std::size_t j = k; j < n; ++j)
+        {
+            double* const target = &a[j * m];
+            double dot = 0.0;
+            for (std::size_t i = k; i < m; ++i) dot += v[i] * target[i];
+            for (std::size_t i = k; i < m; ++i) target[i] -= 2.0 * dot * v[i];
+        }
+    }
+    // Q = H_0 H_1 ... H_{n-1} applied to the first n columns of the identity.
+    std::vector<double> q(m * n, 0.0);
+    for (std::size_t k = 0; k < n; ++k) q[k * m + k] = 1.0;
+    for (std::size_t k = n; k-- > 0;)
+    {
+        double const* const v = &reflectors[k * m];
+        for (std::size_t j = 0; j < n; ++j)
+        {
+            double* const target = &q[j * m];
+            double dot = 0.0;
+            for (std::size_t i = k; i < m; ++i) dot += v[i] * target[i];
+            for (std::size_t i = k; i < m; ++i) target[i] -= 2.0 * dot * v[i];
+        }
+    }
+    matrix.assign(rows * columns, 0.F);
+    for (std::size_t row = 0; row < rows; ++row)
+    {
+        for (std::size_t column = 0; column < columns; ++column)
+        {
+            // Element (row, column) of Q (tall) or of Q transposed (wide), column of Q times its sign.
+            std::size_t const i = wide ? column : row;
+            std::size_t const k = wide ? row : column;
+            matrix[row * columns + column] = static_cast<float>(gain * sign[k] * q[k * m + i]);
+        }
+    }
+}
+
 /** @brief Checks the rows of a pass against the rows a block reserved storage for. */
 inline void RequireReservedRows(std::size_t rows, std::size_t reserved)
 {
@@ -149,8 +242,24 @@ public:
         }
     }
 
+    /**
+     * @brief Orthogonal weights scaled by `gain` (Saxe et al., 2014, as torch.nn.init.orthogonal_)
+     *        and zero biases: the rows (or, for a wide layer, the columns) of the weight matrix
+     *        are orthonormal, then multiplied by `gain`.
+     * @details The matrix is drawn from a standard normal distribution, row by row, then
+     *          factorized by Householder QR in double precision; the signs of the diagonal of R
+     *          make the factorization unique. The same generator gives the same weights.
+     */
+    template<typename Engine>
+    void InitializeOrthogonal(Engine& rng, double gain)
+    {
+        detail::FillOrthogonal(weights_.value, outputs_, inputs_, gain, rng);
+        std::fill(biases_.value.begin(), biases_.value.end(), 0.F);
+    }
+
     std::size_t Inputs() const noexcept { return inputs_; }
     std::size_t Outputs() const noexcept { return outputs_; }
+    Activation ActivationKind() const noexcept { return activation_; }
 
     /** @brief Storage for passes of up to `rows` rows (one after construction); forgets the last pass. */
     void Reserve(std::size_t rows)

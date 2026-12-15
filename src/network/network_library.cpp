@@ -275,6 +275,8 @@ bool Learner::Full() const
 PpokitUpdateStatistics Learner::Update()
 {
     PpokitUpdateStatistics statistics{};
+    // The neutral values of the version-6 fields, for a library that does not fill them.
+    statistics.valueDeviation = 1.0;
     Require(library_->Functions().learnerUpdate(learner_, &statistics), "update");
     return statistics;
 }
@@ -429,6 +431,8 @@ void TeamLearner::RestartEpisode()
 PpokitUpdateStatistics TeamLearner::Statistics() const
 {
     PpokitUpdateStatistics statistics{};
+    // The neutral values of the version-6 fields, for a library that does not fill them.
+    statistics.valueDeviation = 1.0;
     Require(library_->Functions().teamLearnerStatistics(learner_, &statistics), "statistics");
     return statistics;
 }
@@ -436,6 +440,10 @@ PpokitUpdateStatistics TeamLearner::Statistics() const
 PpokitTeamSettings TeamLearner::Settings() const
 {
     PpokitTeamSettings settings{};
+    // The neutral values of the version-6 fields, for a library that does not fill them.
+    settings.entropyScheduleUpdates = 1000;
+    settings.minimumActorLearningRate = 1e-6;
+    settings.maximumActorLearningRate = 1e-2;
     Require(library_->Functions().teamLearnerSettings(learner_, &settings), "settings");
     return settings;
 }

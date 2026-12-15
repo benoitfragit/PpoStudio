@@ -1009,6 +1009,43 @@ private:
 using NodeId = std::size_t;
 
 /**
+ * @brief How a new graph draws its weights (network.json "initialization").
+ * @details Uniform, the default: every layer uniform in +/- 1 / sqrt(inputs) (Dense::Initialize).
+ * Orthogonal: the dense layers of "dense" and "mlp" blocks get orthogonal weights scaled by
+ * the gain of their activation (identity 1, relu sqrt(2), tanh 5/3, as
+ * torch.nn.init.calculate_gain), the policy heads (Gaussian means, Bernoulli and categorical
+ * logits) 0.01, the value head 1; their biases are zero. Every other block (entity encoders,
+ * attention, convolutions, gru, components) and a state-dependent log-std keep the uniform
+ * initialization, and a learned log-std its initial value. Only a new network is initialized:
+ * a loaded checkpoint replaces every weight.
+ */
+enum class Initialization : std::uint8_t
+{
+    Uniform,
+    Orthogonal,
+};
+
+/** @brief Gain of an orthogonal layer followed by `activation`. */
+inline double OrthogonalGain(Activation activation) noexcept
+{
+    switch (activation)
+    {
+    case Activation::Relu:
+        return std::sqrt(2.0);
+    case Activation::Tanh:
+        return 5.0 / 3.0;
+    case Activation::Identity:
+        break;
+    }
+    return 1.0;
+}
+
+/** @brief Gain of the orthogonal output layer of a policy head (near-uniform first actions). */
+inline constexpr double PolicyHeadGain = 0.01;
+/** @brief Gain of the orthogonal output layer of the value head. */
+inline constexpr double ValueHeadGain = 1.0;
+
+/**
  * @brief Nodes in topological order with their connections.
  * @details Build it with AddInput and AddNode: a node may only read nodes added before it,
  * so the graph is acyclic by construction (the JSON loader sorts the nodes first). Shapes
@@ -1170,11 +1207,22 @@ public:
     NodeId OutputId(std::size_t output) const { return OutputNode(output); }
     Shape OutputShape(std::size_t output = 0) const { return nodes_.at(OutputNode(output)).node->OutputShape(); }
 
-    /** @brief Initializes every parameter from one generator, in node order. */
+    /** @brief How Initialize draws the weights (Uniform unless network.json says otherwise). */
+    void SetInitialization(graph::Initialization initialization) noexcept { initialization_ = initialization; }
+    graph::Initialization InitializationKind() const noexcept { return initialization_; }
+
+    /** @brief Initializes every parameter from one generator, in node order (see Initialization). */
     void Initialize(std::mt19937& rng)
     {
         for (auto& entry : nodes_)
         {
+            if (initialization_ == graph::Initialization::Orthogonal)
+            {
+                if (InitializeOrthogonal(*entry.node, rng))
+                {
+                    continue;
+                }
+            }
             entry.node->Initialize(rng);
         }
     }
@@ -1298,6 +1346,35 @@ public:
     std::vector<float> const& OutputGradient(NodeId node) const { return nodes_.at(node).outputGradient; }
 
 private:
+    /** @brief Orthogonal initialization of a dense, mlp or head block; false for any other block. */
+    static bool InitializeOrthogonal(Node& node, std::mt19937& rng)
+    {
+        if (auto* const dense = dynamic_cast<DenseNode*>(&node))
+        {
+            dense->Layer().InitializeOrthogonal(rng, OrthogonalGain(dense->Layer().ActivationKind()));
+            return true;
+        }
+        if (auto* const mlp = dynamic_cast<MlpNode*>(&node))
+        {
+            for (Dense& layer : mlp->Layers())
+            {
+                layer.InitializeOrthogonal(rng, OrthogonalGain(layer.ActivationKind()));
+            }
+            return true;
+        }
+        if (auto* const head = dynamic_cast<HeadNode*>(&node))
+        {
+            head->Layer().InitializeOrthogonal(rng, head->Kind() == HeadKind::Value ? ValueHeadGain : PolicyHeadGain);
+            if (head->LogStdLayer() != nullptr)
+            {
+                head->LogStdLayer()->Initialize(rng);
+            }
+            return true;
+        }
+        return false;
+    }
+
+
     struct Entry final
     {
         std::string name;
@@ -1364,6 +1441,7 @@ private:
     }
 
     std::vector<Entry> nodes_;
+    graph::Initialization initialization_ = graph::Initialization::Uniform;
     std::size_t reservedRows_ = 1;
     /** @brief Rows of the last Forward, which Backward differentiates. */
     std::size_t rows_ = 1;

@@ -24,9 +24,16 @@ using core::PpoParameter;
 
 constexpr char const* TrainingSchemaVersion = "ppokit.train/1";
 
-/** @brief A value as JSON: an integer for whole-number parameters, so the file reads 4096, not 4096.0. */
+/**
+ * @brief A value as JSON: the name of a choice ("kl_adaptive"), an integer for whole-number
+ *        parameters, so the file reads 4096, not 4096.0, or a number.
+ */
 Json ValueJson(PpoParameter parameter, double value)
 {
+    if (char const* const choice = core::ChoiceName(parameter, value))
+    {
+        return Json(choice);
+    }
     if (core::SpecOf(parameter).integral)
     {
         return Json(static_cast<std::int64_t>(value));

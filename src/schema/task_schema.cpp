@@ -112,6 +112,156 @@ void ReadFeatures(Json const& object, char const* countKey, ObservationGroup& gr
     }
 }
 
+/** @brief "center" or "scale" of a fixed normalization: one number for every feature, or one per feature. */
+std::vector<double> ReadPerFeature(Json const& value, std::size_t features, bool positive, std::string const& path,
+    ErrorReporter const& errors)
+{
+    std::vector<double> numbers;
+    if (value.is_array())
+    {
+        if (value.size() != features)
+        {
+            errors.Fail(path, "expected " + std::to_string(features) + " numbers (one per feature) or one number");
+        }
+        for (std::size_t index = 0; index < value.size(); ++index)
+        {
+            numbers.push_back(RequireFiniteNumber(value[index], path + "[" + std::to_string(index) + "]", errors));
+        }
+    }
+    else
+    {
+        numbers.assign(features, RequireFiniteNumber(value, path, errors));
+    }
+    for (double const number : numbers)
+    {
+        if (positive && number <= 0.0)
+        {
+            errors.Fail(path, "a scale is positive");
+        }
+    }
+    return numbers;
+}
+
+/** @brief Reads a group's "normalize" (see GroupNormalization); its features must already be read. */
+GroupNormalization ReadNormalization(Json const& value, ObservationGroup const& group, std::string const& path,
+    ErrorReporter const& errors)
+{
+    GroupNormalization normalization;
+    normalization.excluded.assign(group.features, false);
+    Json const* settings = nullptr;
+    std::string mode;
+    if (value.is_string())
+    {
+        mode = value.get<std::string>();
+    }
+    else if (value.is_object())
+    {
+        settings = &value;
+        RequireKnownKeys(value, {"mode", "center", "scale", "clip", "epsilon", "exclude"}, path, errors);
+        if (!value.contains("mode") || !value.at("mode").is_string())
+        {
+            errors.Fail(path + ".mode", "expected \"none\", \"fixed\" or \"running\"");
+        }
+        mode = value.at("mode").get<std::string>();
+    }
+    else
+    {
+        errors.Fail(path, "expected \"none\", \"running\" or an object with a \"mode\"");
+    }
+    std::string const modePath = settings != nullptr ? path + ".mode" : path;
+    if (mode == "none")
+    {
+        if (settings != nullptr && settings->size() != 1)
+        {
+            errors.Fail(path, "\"none\" takes no other setting");
+        }
+        return normalization;
+    }
+    if (mode == "fixed")
+    {
+        normalization.mode = core::ObservationNormalization::Fixed;
+    }
+    else if (mode == "running")
+    {
+        normalization.mode = core::ObservationNormalization::Running;
+    }
+    else
+    {
+        errors.Fail(modePath, "expected \"none\", \"fixed\" or \"running\"");
+    }
+    bool const fixed = normalization.mode == core::ObservationNormalization::Fixed;
+    if (fixed && (settings == nullptr || !settings->contains("center") || !settings->contains("scale")))
+    {
+        errors.Fail(path, "a fixed normalization gives \"center\" and \"scale\"");
+    }
+    if (settings == nullptr)
+    {
+        return normalization;
+    }
+    if (fixed)
+    {
+        normalization.center = ReadPerFeature(settings->at("center"), group.features, false, path + ".center", errors);
+        normalization.scale = ReadPerFeature(settings->at("scale"), group.features, true, path + ".scale", errors);
+    }
+    else if (settings->contains("center") || settings->contains("scale"))
+    {
+        errors.Fail(path, "\"center\" and \"scale\" belong to a fixed normalization");
+    }
+    if (settings->contains("clip"))
+    {
+        normalization.clip = RequireFiniteNumber(settings->at("clip"), path + ".clip", errors);
+        if (normalization.clip <= 0.0)
+        {
+            errors.Fail(path + ".clip", "expected a positive bound");
+        }
+    }
+    if (settings->contains("epsilon"))
+    {
+        if (fixed)
+        {
+            errors.Fail(path + ".epsilon", "\"epsilon\" belongs to a running normalization");
+        }
+        normalization.epsilon = RequireFiniteNumber(settings->at("epsilon"), path + ".epsilon", errors);
+        if (normalization.epsilon <= 0.0)
+        {
+            errors.Fail(path + ".epsilon", "expected a positive number");
+        }
+    }
+    if (settings->contains("exclude"))
+    {
+        Json const& exclude = settings->at("exclude");
+        if (!exclude.is_array())
+        {
+            errors.Fail(path + ".exclude", "expected an array of feature names or indices");
+        }
+        for (std::size_t index = 0; index < exclude.size(); ++index)
+        {
+            std::string const itemPath = path + ".exclude[" + std::to_string(index) + "]";
+            Json const& item = exclude[index];
+            std::size_t feature = group.features;
+            if (item.is_string())
+            {
+                auto const found = std::find(group.featureNames.begin(), group.featureNames.end(), item.get<std::string>());
+                if (found == group.featureNames.end())
+                {
+                    errors.Fail(itemPath, "'" + item.get<std::string>() + "' is not a feature of the group");
+                }
+                feature = static_cast<std::size_t>(found - group.featureNames.begin());
+            }
+            else if (item.is_number_unsigned())
+            {
+                feature = item.get<std::size_t>();
+            }
+            if (feature >= group.features)
+            {
+                errors.Fail(itemPath, "expected a feature name or an index below " + std::to_string(group.features));
+            }
+            normalization.excluded[feature] = true;
+        }
+    }
+    return normalization;
+}
+
 ObservationGroup ReadGroup(std::string const& name, Json const& value, std::string const& path,
     ErrorReporter const& errors)
 {
@@ -129,7 +279,7 @@ ObservationGroup ReadGroup(std::string const& name, Json const& value, std::stri
     }
     if (value.contains("set"))
     {
-        RequireKnownKeys(value, {"set", "convention"}, path, errors);
+        RequireKnownKeys(value, {"set", "convention", "normalize"}, path, errors);
         std::string const setPath = path + ".set";
         Json const& set = value.at("set");
         RequireObject(set, setPath, errors);
@@ -142,16 +292,28 @@ ObservationGroup ReadGroup(std::string const& name, Json const& value, std::stri
         group.capacity = RequirePositiveInteger(set.at("capacity"), setPath + ".capacity", errors);
         ReadFeatures(set, "features", group, setPath, errors);
         group.maskFeature = ReadMaskFeature(set, group, setPath, errors);
-        return group;
     }
-    RequireKnownKeys(value, {"fields", "size", "convention"}, path, errors);
-    ReadFeatures(value, "size", group, path, errors);
+    else
+    {
+        RequireKnownKeys(value, {"fields", "size", "convention", "normalize"}, path, errors);
+        ReadFeatures(value, "size", group, path, errors);
+    }
+    if (value.contains("normalize"))
+    {
+        group.normalization = ReadNormalization(value.at("normalize"), group, path + ".normalize", errors);
+        if (group.maskFeature && group.normalization.mode != core::ObservationNormalization::None)
+        {
+            // The presence flag decides which entities exist: it is read as it is.
+            group.normalization.excluded[*group.maskFeature] = true;
+        }
+    }
     return group;
 }
 
 /** @brief Reads an ordered object of groups into a flat layout and assigns offsets. */
 InputLayout ReadInputLayout(Json const& value, std::string const& path, ErrorReporter const& errors)
 {
+    bool const normalizable = path == "observation";
     RequireObject(value, path, errors);
     if (value.empty())
     {
@@ -167,6 +329,10 @@ InputLayout ReadInputLayout(Json const& value, std::string const& path, ErrorRep
             errors.Fail(groupPath, "group names must be identifiers");
         }
         ObservationGroup group = ReadGroup(item.key(), item.value(), groupPath, errors);
+        if (!normalizable && group.normalization.mode != core::ObservationNormalization::None)
+        {
+            errors.Fail(groupPath + ".normalize", "only the actor observation is normalized");
+        }
         // Plain named fields become enumerators of one Slot enum: they must be unique.
         if (!group.isSet)
         {
@@ -293,6 +459,10 @@ void ReadCategories(ActionGroup& group, Json const& value, InputLayout const& ob
     if (mask == observation.groups.end() || mask->isSet)
     {
         errors.Fail(path + ".mask", "'" + maskName + "' is not a plain observation group");
+    }
+    if (mask->normalization.mode != core::ObservationNormalization::None)
+    {
+        errors.Fail(path + ".mask", "'" + maskName + "' holds action flags: it cannot be normalized");
     }
     std::size_t const flags = group.Size() * group.categories;
     if (mask->Size() != flags)
@@ -453,7 +623,7 @@ void ReadRewards(Json const& value, TaskSchema& schema, ErrorReporter const& err
             errors.Fail(path, "channel names must be identifiers; put free text in \"label\"");
         }
         RequireObject(item.value(), path, errors);
-        RequireKnownKeys(item.value(), {"label", "weight"}, path, errors);
+        RequireKnownKeys(item.value(), {"label", "weight", "potential"}, path, errors);
         RewardChannel channel;
         channel.name = item.key();
         channel.label = item.key();
@@ -468,6 +638,14 @@ void ReadRewards(Json const& value, TaskSchema& schema, ErrorReporter const& err
         if (item.value().contains("weight"))
         {
             channel.weight = RequireFiniteNumber(item.value().at("weight"), path + ".weight", errors);
+        }
+        if (item.value().contains("potential"))
+        {
+            if (!item.value().at("potential").is_boolean())
+            {
+                errors.Fail(path + ".potential", "expected true (a potential-based shaping channel) or false");
+            }
+            channel.potential = item.value().at("potential").get<bool>();
         }
         schema.rewards.push_back(std::move(channel));
     }
@@ -876,6 +1054,95 @@ std::uint64_t SemanticHash(TaskSchema const& schema)
         fields.push_back(rule.second);
     }
     return HashCanonical(fields.dump());
+}
+
+std::optional<std::uint64_t> NormalizationHash(TaskSchema const& schema)
+{
+    Json fields = Json::array({"ppokit.observation-normalization/1"});
+    for (auto const& group : schema.observation.groups)
+    {
+        GroupNormalization const& normalization = group.normalization;
+        if (normalization.mode == core::ObservationNormalization::None)
+        {
+            continue;
+        }
+        Json excluded = Json::array();
+        for (std::size_t feature = 0; feature < normalization.excluded.size(); ++feature)
+        {
+            if (normalization.excluded[feature]) excluded.push_back(feature);
+        }
+        bool const fixed = normalization.mode == core::ObservationNormalization::Fixed;
+        fields.push_back(Json::array({group.name, group.offset, fixed ? "fixed" : "running", normalization.center,
+            normalization.scale, normalization.clip, fixed ? 0.0 : normalization.epsilon, excluded}));
+    }
+    if (fields.size() == 1)
+    {
+        return std::nullopt;
+    }
+    return HashCanonical(fields.dump());
+}
+
+core::ObservationNormalizationSpec ObservationNormalization(TaskSchema const& schema)
+{
+    core::ObservationNormalizationSpec spec;
+    std::size_t const size = schema.observation.size;
+    bool any = false;
+    for (ObservationGroup const& group : schema.observation.groups)
+    {
+        any = any || group.normalization.mode != core::ObservationNormalization::None;
+    }
+    if (!any)
+    {
+        return spec;
+    }
+    spec.featureOf.assign(size, core::ObservationNormalizationSpec::Raw);
+    spec.presenceOf.assign(size, core::ObservationNormalizationSpec::Raw);
+    for (ObservationGroup const& group : schema.observation.groups)
+    {
+        GroupNormalization const& normalization = group.normalization;
+        if (normalization.mode == core::ObservationNormalization::None)
+        {
+            continue;
+        }
+        // One statistic per feature of the group: the entities of a set share it.
+        std::vector<std::size_t> featureIndex(group.features, core::ObservationNormalizationSpec::Raw);
+        for (std::size_t feature = 0; feature < group.features; ++feature)
+        {
+            if (normalization.excluded[feature])
+            {
+                continue;
+            }
+            core::NormalizedFeature settings;
+            settings.mode = normalization.mode;
+            settings.clip = normalization.clip;
+            settings.epsilon = normalization.epsilon;
+            if (normalization.mode == core::ObservationNormalization::Fixed)
+            {
+                settings.center = normalization.center[feature];
+                settings.scale = normalization.scale[feature];
+            }
+            featureIndex[feature] = spec.features.size();
+            spec.features.push_back(settings);
+        }
+        for (std::size_t element = 0; element < group.capacity; ++element)
+        {
+            std::size_t const first = group.offset + element * group.features;
+            for (std::size_t feature = 0; feature < group.features; ++feature)
+            {
+                spec.featureOf[first + feature] = featureIndex[feature];
+                if (group.maskFeature)
+                {
+                    spec.presenceOf[first + feature] = first + *group.maskFeature;
+                }
+            }
+        }
+    }
+    if (!spec.Enabled())
+    {
+        // Every feature excluded: nothing to normalize.
+        return core::ObservationNormalizationSpec{};
+    }
+    return spec;
 }
 
 } // namespace ppokit::schema

@@ -154,15 +154,7 @@ public:
      */
     double ClipGradientNorm(double maximumNorm)
     {
-        double squares = 0.0;
-        for (Parameter const* parameter : parameters_)
-        {
-            for (float const gradient : parameter->gradient)
-            {
-                squares += static_cast<double>(gradient) * static_cast<double>(gradient);
-            }
-        }
-        double const norm = std::sqrt(squares);
+        double const norm = GradientNorm();
         if (!std::isfinite(norm) || !std::isfinite(maximumNorm) || maximumNorm < 0.0)
         {
             throw std::runtime_error("PPOKit Adam: invalid gradient norm");
@@ -182,6 +174,24 @@ public:
         }
         return norm;
     }
+
+    /** @brief Global L2 norm of the gradients of this optimizer's tensors, summed in double. */
+    double GradientNorm() const noexcept
+    {
+        double squares = 0.0;
+        for (Parameter const* parameter : parameters_)
+        {
+            for (float const gradient : parameter->gradient)
+            {
+                squares += static_cast<double>(gradient) * static_cast<double>(gradient);
+            }
+        }
+        return std::sqrt(squares);
+    }
+
+    /** @brief Step size of the following steps (a learning rate schedule); the moments are kept. */
+    void SetLearningRate(double learningRate) noexcept { settings_.learningRate = static_cast<float>(learningRate); }
+    double LearningRate() const noexcept { return settings_.learningRate; }
 
     /** @brief One update of every parameter from its gradient; gradients are left untouched. */
     void Step()

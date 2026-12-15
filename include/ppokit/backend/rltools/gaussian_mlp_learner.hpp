@@ -88,6 +88,13 @@ public:
         {
             throw std::invalid_argument("PPOKit learner: max_gradient_norm is for graph networks (set it to 0)");
         }
+        if (settings_.learningRateSchedule != core::LearningRateSchedule::Constant
+            || settings_.entropySchedule != core::EntropySchedule::Constant
+            || settings_.valueNormalization != core::ValueNormalization::None || settings_.valueClip != 0.0)
+        {
+            throw std::invalid_argument("PPOKit learner: learning_rate_schedule, entropy_schedule, value_normalization "
+                                        "and value_clip are for graph networks (leave them at their defaults)");
+        }
         Initialize();
     }
 

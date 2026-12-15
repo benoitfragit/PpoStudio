@@ -50,6 +50,16 @@
 
 namespace ppokit::graph {
 
+/** @brief Learning rates and mean gradient norms of the optimizer steps of a team update. */
+struct TeamOptimizerReport final
+{
+    double actorLearningRate = 0.0;
+    double criticLearningRate = 0.0;
+    /** @brief Mean global L2 norm of the gradients before clipping, over the steps of the update. */
+    double actorGradientNorm = 0.0;
+    double criticGradientNorm = 0.0;
+};
+
 class TeamGraphModels final
 {
 public:
@@ -190,6 +200,7 @@ public:
         actor_.Reserve(sequenceRows_);
         actorInputs_.Reserve(sequenceRows_);
         batchRows_.assign(sequenceRows_, nullptr);
+        ReserveNormalizedRows();
         batchSlots_.assign(sequenceRows_, 0);
         batchStates_.assign(sequenceRows_, nullptr);
         for (std::size_t head = 0; head < headWidths_.size(); ++head)
@@ -269,10 +280,7 @@ public:
         {
             actorProbes_->ObserveGradients();
         }
-        if (settings_.maxGradientNorm > 0.0)
-        {
-            actorOptimizer_->ClipGradientNorm(settings_.maxGradientNorm);
-        }
+        actorSteps_.Add(ClipGradients(*actorOptimizer_));
         actorOptimizer_->Step();
         if (head_ == nullptr)
         {
@@ -299,10 +307,7 @@ public:
         {
             criticProbes_->ObserveGradients();
         }
-        if (settings_.maxGradientNorm > 0.0)
-        {
-            criticOptimizer_->ClipGradientNorm(settings_.maxGradientNorm);
-        }
+        criticSteps_.Add(ClipGradients(*criticOptimizer_));
         criticOptimizer_->Step();
     }
 
@@ -314,7 +319,25 @@ public:
     {
         actorBackup_.Capture(*actorOptimizer_);
         criticBackup_.Capture(*criticOptimizer_);
+        actorSteps_ = core::RunningMean{};
+        criticSteps_ = core::RunningMean{};
+        if (observationNormalizer_.Running())
+        {
+            // The statistics the rollout was collected with (same sizes: no allocation).
+            collectionNormalizer_ = observationNormalizer_;
+        }
+        published_ = false;
     }
+
+    /** @brief Learning rates in force and gradient norms of the steps since BeginUpdate. */
+    TeamOptimizerReport Optimization() const noexcept
+    {
+        return {actorOptimizer_->LearningRate(), criticOptimizer_->LearningRate(), actorSteps_.Mean(),
+            criticSteps_.Mean()};
+    }
+
+    /** @brief Actor step size of the following updates (the KL-adaptive schedule); the critic's is kept. */
+    void SetActorLearningRate(double rate) noexcept { actorOptimizer_->SetLearningRate(rate); }
 
     /**
      * @brief Puts back what BeginUpdate remembered: an update interrupted by an exception then
@@ -325,6 +348,11 @@ public:
     {
         actorBackup_.Restore();
         criticBackup_.Restore();
+        if (published_)
+        {
+            std::swap(observationNormalizer_, collectionNormalizer_);
+            published_ = false;
+        }
     }
 
     /**
@@ -340,6 +368,57 @@ public:
 
     Graph& Actor() noexcept { return actor_; }
     Graph& Critic() noexcept { return critic_; }
+    /**
+     * @brief The actor reads its observations through `spec` (task.json "normalize", see
+     *        ppokit/core/observation_normalizer.hpp); call before any pass.
+     * @throws std::invalid_argument for a spec of another observation size, or running
+     *         statistics with an actor with memory (their policy shift is not measured).
+     */
+    void NormalizeObservations(core::ObservationNormalizationSpec spec)
+    {
+        core::ObservationNormalizer normalizer(std::move(spec));
+        if (normalizer.Enabled() && normalizer.Size() != observationSize_)
+        {
+            throw std::invalid_argument("PPOKit team models: the observation normalization does not fit the observation");
+        }
+        if (normalizer.Running() && actor_.StateSize() != 0)
+        {
+            throw std::invalid_argument("PPOKit team models: running observation statistics are not supported with an "
+                                        "actor with memory; use \"fixed\"");
+        }
+        observationNormalizer_ = std::move(normalizer);
+        collectionNormalizer_ = observationNormalizer_;
+        ReserveNormalizedRows();
+    }
+
+    /** @brief The normalization the actor reads through (published statistics). */
+    core::ObservationNormalizer const& ObservationStatistics() const noexcept { return observationNormalizer_; }
+
+    /** @brief Statistics loaded with a model. @throws std::invalid_argument for impossible ones. */
+    void RestoreObservationStatistics(std::vector<core::RunningMoments> const& moments)
+    {
+        observationNormalizer_.Restore(moments);
+        collectionNormalizer_ = observationNormalizer_;
+    }
+
+    /**
+     * @brief Update boundary, after BeginUpdate: adds `rows` observations (null ones skipped)
+     *        to the running statistics and publishes them; RollbackUpdate restores those of
+     *        the collection.
+     */
+    void PublishObservationStatistics(float const* const* rows, std::size_t count)
+    {
+        published_ = true;
+        for (std::size_t row = 0; row < count; ++row)
+        {
+            if (rows[row] != nullptr)
+            {
+                observationNormalizer_.Observe(rows[row]);
+            }
+        }
+        observationNormalizer_.Publish();
+    }
+
     /** @brief Optimizers, for checkpoints. */
     Adam& ActorOptimizer() noexcept { return *actorOptimizer_; }
     Adam& CriticOptimizer() noexcept { return *criticOptimizer_; }
@@ -402,6 +481,7 @@ private:
         actorInputs_.Reserve(BatchRows);
         criticInputs_.Reserve(BatchRows);
         batchRows_.assign(BatchRows, nullptr);
+        ReserveNormalizedRows();
         batchSlots_.assign(BatchRows, 0);
         batchStates_.assign(BatchRows, nullptr);
         batchValueGradients_.assign(BatchRows, 0.F);
@@ -436,9 +516,23 @@ private:
         }
         if (batch != 0)
         {
-            network.Forward(inputs.BindRows(batchRows_.data(), batch), batch);
+            network.Forward(inputs.BindRows(&inputs == &actorInputs_ ? ActorBatch(batch) : batchRows_.data(), batch),
+                batch);
         }
         return batch;
+    }
+
+    /**
+     * @brief Applies max_gradient_norm to one optimizer's tensors, if set.
+     * @return The global norm of their gradients before clipping.
+     */
+    double ClipGradients(Adam& optimizer) const
+    {
+        if (settings_.maxGradientNorm > 0.0)
+        {
+            return optimizer.ClipGradientNorm(settings_.maxGradientNorm);
+        }
+        return optimizer.GradientNorm();
     }
 
     /** @brief A null row (padding) gives zeros. */
@@ -523,7 +617,7 @@ private:
                 continue;
             }
             actor_.BindStates(batchStates_.data());
-            actor_.Forward(actorInputs_.BindRows(batchRows_.data(), batch), batch);
+            actor_.Forward(actorInputs_.BindRows(ActorBatch(batch), batch), batch);
             float const* const captured = node == nullptr ? nullptr : actor_.OutputOf(*node).values;
             for (std::size_t row = 0; row < batch; ++row)
             {
@@ -602,7 +696,7 @@ private:
             return 0;
         }
         actor_.BindStates(batchStates_.data());
-        actor_.Forward(actorInputs_.BindRows(batchRows_.data(), batch), batch);
+        actor_.Forward(actorInputs_.BindRows(ActorBatch(batch), batch), batch);
         return batch;
     }
 
@@ -628,6 +722,30 @@ private:
             }
             critic_.Backward(batchValueGradients_.data());
         }
+    }
+
+    /** @brief Storage of the normalized rows of a batch (none without normalization). */
+    void ReserveNormalizedRows()
+    {
+        bool const normalized = observationNormalizer_.Enabled();
+        normalizedBatch_.assign(normalized ? batchRows_.size() * observationSize_ : 0, 0.F);
+        normalizedRows_.assign(normalized ? batchRows_.size() : 0, nullptr);
+    }
+
+    /** @brief What the actor reads for the `batch` rows of batchRows_: themselves, or their normalization. */
+    float const* const* ActorBatch(std::size_t batch) noexcept
+    {
+        if (!observationNormalizer_.Enabled())
+        {
+            return batchRows_.data();
+        }
+        for (std::size_t row = 0; row < batch; ++row)
+        {
+            float* const normalized = normalizedBatch_.data() + row * observationSize_;
+            observationNormalizer_.Normalize(batchRows_[row], normalized);
+            normalizedRows_[row] = normalized;
+        }
+        return normalizedRows_.data();
     }
 
     static void Remember(std::vector<float const*>& remembered, float const* const* rows, std::size_t count)
@@ -659,6 +777,9 @@ private:
     std::vector<float const*> headGradients_;
     std::unique_ptr<Adam> actorOptimizer_;
     std::unique_ptr<Adam> criticOptimizer_;
+    /** @brief Gradient norms of the optimizer steps since BeginUpdate. */
+    core::RunningMean actorSteps_;
+    core::RunningMean criticSteps_;
     /** @brief Weights and optimizer states before the update in progress (BeginUpdate). */
     Adam::UpdateBackup actorBackup_;
     Adam::UpdateBackup criticBackup_;
@@ -672,6 +793,14 @@ private:
     std::size_t sequenceRows_ = 0;
     GraphProbes* actorProbes_ = nullptr;
     GraphProbes* criticProbes_ = nullptr;
+    /** @brief What the actor reads instead of the raw observation, and the statistics of the last collection. */
+    core::ObservationNormalizer observationNormalizer_;
+    core::ObservationNormalizer collectionNormalizer_;
+    /** @brief True once the update in progress published new statistics (RollbackUpdate undoes it). */
+    bool published_ = false;
+    /** @brief Normalized rows of the batch in the actor. */
+    std::vector<float> normalizedBatch_;
+    std::vector<float const*> normalizedRows_;
 };
 
 /** @brief Random interface of HostedTrainer on std::mt19937. */

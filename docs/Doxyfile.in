@@ -20,6 +20,7 @@ INPUT                   = "@PROJECT_SOURCE_DIR@/docs/mainpage.md" \
                           "@PROJECT_SOURCE_DIR@/README.md" \
                           "@PROJECT_SOURCE_DIR@/docs/models-and-projects.md" \
                           "@PROJECT_SOURCE_DIR@/docs/graph-blocks.md" \
+                          "@PROJECT_SOURCE_DIR@/docs/stabilization.md" \
                           "@PROJECT_SOURCE_DIR@/include/ppokit"
 FILE_PATTERNS           = *.hpp *.h *.md
 RECURSIVE               = YES
