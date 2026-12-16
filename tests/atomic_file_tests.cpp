@@ -5,10 +5,14 @@
 #include "ppokit/artifacts/atomic_file.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <atomic>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <system_error>
 #include <iostream>
 #include <iterator>
 #include <sstream>
@@ -222,6 +226,116 @@ void BlockedBackupKeepsArtifact()
     Check(!std::filesystem::exists(path.string() + ".tmp"), "a failed commit removes its temporary");
 }
 
+void LeavesAForeignBackupAlone()
+{
+    ScratchDirectory scratch("foreign_backup");
+    auto const path = scratch.Path() / "policy.h";
+    std::ofstream(path.string() + ".bak", std::ios::binary) << "the user's own copy";
+    AtomicWriteOptions options = AtomicWriteOptions::Binary();
+    options.backupPolicy = ppokit::artifacts::BackupPolicy::LeaveBackupAlone;
+    WriteText(path, "first", options);
+    WriteText(path, "second", options);
+    Check(ReadAll(path) == "second" && ReadAll(path.string() + ".bak") == "the user's own copy",
+        "LeaveBackupAlone replaces the file and neither writes nor removes a file named like its backup");
+}
+
+/** @brief An operation that fails `failing` times with `error`, then succeeds; counts its calls. */
+struct FlakyOperation final
+{
+    int failing = 0;
+    std::error_code error;
+    int calls = 0;
+
+    std::error_code operator()()
+    {
+        ++calls;
+        return calls <= failing ? error : std::error_code();
+    }
+};
+
+void RetriesWhatAnotherProcessHolds()
+{
+    using ppokit::artifacts::RetryWhileHeld;
+    auto const always = [](std::error_code const&) { return true; };
+    auto const never = [](std::error_code const&) { return false; };
+    std::error_code const busy = std::make_error_code(std::errc::device_or_resource_busy);
+    std::chrono::milliseconds const pause(0);
+
+    FlakyOperation held{3, busy};
+    Check(!RetryWhileHeld(std::ref(held), always, 10, pause) && held.calls == 4,
+        "a failure that may pass is tried again until the operation succeeds");
+    FlakyOperation stuck{100, busy};
+    Check(RetryWhileHeld(std::ref(stuck), always, 10, pause) == busy && stuck.calls == 10,
+        "the tries are bounded, and the last error is returned");
+    FlakyOperation refused{1, std::make_error_code(std::errc::no_such_file_or_directory)};
+    Check(RetryWhileHeld(std::ref(refused), never, 10, pause) == refused.error && refused.calls == 1,
+        "a failure that cannot pass is not tried again");
+    FlakyOperation fine{0, busy};
+    Check(!RetryWhileHeld(std::ref(fine), always) && fine.calls == 1, "a success is not repeated");
+}
+
+/** @brief Only a failure that another process causes for a moment is tried again; a permanent one is final at once. */
+void RetriesOnlyHeldFailures()
+{
+    using ppokit::artifacts::HeldForAMoment;
+    std::error_code const permanent[] = {std::make_error_code(std::errc::no_such_file_or_directory),
+        std::make_error_code(std::errc::file_exists), std::make_error_code(std::errc::directory_not_empty),
+        std::make_error_code(std::errc::cross_device_link)};
+    Check(std::none_of(std::begin(permanent), std::end(permanent), HeldForAMoment),
+        "a missing source, an existing or non-empty target and another volume are never tried again");
+#if defined(_WIN32)
+    // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION, ERROR_ACCESS_DENIED, ERROR_UNABLE_TO_REMOVE_REPLACED.
+    for (int const held : {32, 33, 5, 1175})
+    {
+        Check(HeldForAMoment(std::error_code(held, std::system_category())),
+            "a file held by another process is tried again");
+    }
+    // ERROR_FILE_NOT_FOUND, ERROR_ALREADY_EXISTS, ERROR_DIR_NOT_EMPTY.
+    for (int const permanentCode : {2, 183, 145})
+    {
+        Check(!HeldForAMoment(std::error_code(permanentCode, std::system_category())),
+            "a permanent Windows failure is final");
+    }
+#else
+    Check(!HeldForAMoment(std::make_error_code(std::errc::device_or_resource_busy))
+            && !HeldForAMoment(std::make_error_code(std::errc::permission_denied)),
+        "on POSIX an open file never blocks a rename: nothing is tried again");
+#endif
+
+    ScratchDirectory scratch("rename");
+    auto const started = std::chrono::steady_clock::now();
+    bool refused = false;
+    try
+    {
+        ppokit::artifacts::RenameWhileHeld(scratch.Path() / "missing", scratch.Path() / "target");
+    }
+    catch (std::filesystem::filesystem_error const& error)
+    {
+        refused = error.code() == std::errc::no_such_file_or_directory && error.path1() == scratch.Path() / "missing";
+    }
+    auto const waited = std::chrono::steady_clock::now() - started;
+    Check(refused && waited < ppokit::artifacts::HeldAttempts * ppokit::artifacts::HeldPause / 2,
+        "a rename that cannot succeed fails at once, naming its paths, instead of being tried for two seconds");
+}
+
+/** @brief ReplaceFileW's failures read as Microsoft documents them (pure: checked on every platform). */
+void ReadsReplaceFileFailures()
+{
+    using ppokit::artifacts::detail::ReplaceFileLeft;
+    using ppokit::artifacts::detail::WhereReplaceFileLeft;
+    Check(WhereReplaceFileLeft(ppokit::artifacts::detail::UnableToMoveReplacement) == ReplaceFileLeft::TargetNameFree,
+        "ERROR_UNABLE_TO_MOVE_REPLACEMENT: the replaced file is gone, the replacement is the only copy");
+    Check(WhereReplaceFileLeft(ppokit::artifacts::detail::UnableToMoveReplacement2) == ReplaceFileLeft::TargetNameFree,
+        "ERROR_UNABLE_TO_MOVE_REPLACEMENT_2: the replaced file has another name, the replacement is the only copy");
+    Check(WhereReplaceFileLeft(ppokit::artifacts::detail::UnableToRemoveReplaced) == ReplaceFileLeft::BothInPlace,
+        "ERROR_UNABLE_TO_REMOVE_REPLACED: both files keep their names");
+    // ERROR_SHARING_VIOLATION, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER.
+    for (std::uint32_t const other : {32U, 5U, 87U})
+    {
+        Check(WhereReplaceFileLeft(other) == ReplaceFileLeft::BothInPlace, "any other failure keeps both names");
+    }
+}
+
 void HonoursBinaryMode()
 {
     ScratchDirectory scratch("binary");
@@ -244,6 +358,10 @@ int main()
     InvalidTemporarySuffixKeepsArtifact();
     BlockedBackupKeepsArtifact();
     HonoursBinaryMode();
+    LeavesAForeignBackupAlone();
+    RetriesWhatAnotherProcessHolds();
+    RetriesOnlyHeldFailures();
+    ReadsReplaceFileFailures();
     if (failures != 0)
     {
         std::cerr << failures << " atomic file check(s) failed\n";

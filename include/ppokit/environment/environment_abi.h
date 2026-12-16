@@ -25,10 +25,13 @@
  * training moves, such as a curriculum of start difficulty, stays as it is while not learning.
  *
  * Training state: that state belongs to the training run. ppokit-run reads it
- * (ppokit_environment_training_state) each time it saves the run's checkpoint and keeps it
- * beside it, gives it back when the run resumes (ppokit_environment_restore_training_state),
- * and gives the empty state to a run that starts afresh. An environment without such state
- * writes an empty state and accepts only the empty one.
+ * (ppokit_environment_training_state) at every update, so that the checkpoint of an update
+ * keeps the state of that update even when it is saved after a failed update, keeps it
+ * beside the run's checkpoint, gives it back when the run resumes
+ * (ppokit_environment_restore_training_state), and gives the empty state to a run that
+ * starts afresh. Reading it changes nothing and should cost little (a few counters, not a
+ * world). An environment without such state writes an empty state and accepts only the
+ * empty one.
  *
  * Curriculum: the common runtime owns stages, promotion and persistence. The environment
  * only applies the selected project-specific payload through
@@ -102,6 +105,9 @@ PPOKIT_ENVIRONMENT_EXPORT void ppokit_environment_info(PpokitEnvironmentInfo* in
  * @brief Creates the environment of a project.
  * @param project Project folder (its settings file, task.json...).
  * @param seed Seed of the episodes.
+ * @param error Receives the reason when creation fails; may be NULL.
+ * @param errorSize Bytes of `error`; a longer message is cut to fit.
+ * @return The environment, or NULL on failure.
  */
 PPOKIT_ENVIRONMENT_EXPORT PpokitEnvironment* ppokit_environment_create(const char* project, uint64_t seed,
     char* error, size_t errorSize);
@@ -135,6 +141,9 @@ PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_episode_metrics(const PpokitEnv
     double* metrics);
 /**
  * @brief Applies the actions of the agents present (as `available` said before this step).
+ * @param environment The environment.
+ * @param actions One row of actionSize values per agent row (agentCapacity rows).
+ * @param world Receives the world after the step, as reset writes it; may be NULL.
  * @param observations, available Receive the next observations and the agents now present.
  * @param rewards Receives the reward each agent of the step learns from (agentCapacity values;
  *        0 for an agent that did not act).
@@ -152,6 +161,8 @@ PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_step(PpokitEnvironment* environ
 PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_set_learning(PpokitEnvironment* environment, int learning);
 /**
  * @brief The training state (text the environment reads back), for the run's checkpoint.
+ * @param environment The environment.
+ * @param capacity Bytes of `buffer`; the state is copied only when it fits.
  * @param buffer Receives the state when `capacity` is enough; may be NULL when `capacity` is 0.
  * @param size Receives the size of the state in bytes (no terminating zero).
  */
@@ -166,6 +177,7 @@ PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_restore_training_state(PpokitEn
 /**
  * @brief Applies a stage selected by PPOKit's common curriculum engine; the next call that
  *        steps the environment is a reset.
+ * @param environment The environment.
  * @param name Stable stage name.
  * @param payload Project-specific JSON object from the common plan. Environments without
  *        stage settings accept only the empty object.

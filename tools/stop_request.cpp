@@ -1,0 +1,102 @@
+/**
+ * @file tools/stop_request.cpp
+ * @brief Handlers of the stop signals: a flag on the first signal, the default action after.
+ */
+#include "stop_request.hpp"
+
+#include <csignal>
+#include <cstddef>
+#include <cstring>
+#include <iterator>
+
+#if defined(_WIN32)
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
+namespace ppokit::tools {
+namespace {
+
+/** @brief The signals that ask a run to stop. */
+constexpr int StopSignalNumbers[] = {
+    SIGINT,
+    SIGTERM,
+#if defined(_WIN32) && defined(SIGBREAK)
+    SIGBREAK,
+#endif
+};
+
+using Handler = void (*)(int);
+
+/** @brief Raised by the handler; the only state a signal handler may portably write. */
+volatile std::sig_atomic_t stopRequested = 0;
+
+/** @brief The handlers in place before StopSignals, in the order of StopSignalNumbers. */
+Handler formerHandlers[std::size(StopSignalNumbers)] = {};
+
+/** @brief Notice of the installed StopSignals and its length; written once, before the handlers. */
+char const* stopNotice = nullptr;
+std::size_t stopNoticeLength = 0;
+
+/** @brief Standard error's file descriptor. */
+constexpr int StandardError = 2;
+
+/** @brief Writes the notice with the one output call a signal handler may make (write). */
+void WriteNotice() noexcept
+{
+    if (stopNotice == nullptr || stopRequested != 0) return;
+#if defined(_WIN32)
+    (void)_write(StandardError, stopNotice, static_cast<unsigned int>(stopNoticeLength));
+#else
+    // Nothing can be done in a signal handler when standard error refuses the notice.
+    ssize_t const written = write(StandardError, stopNotice, stopNoticeLength);
+    static_cast<void>(written);
+#endif
+}
+
+extern "C" void OnStopSignal(int signal)
+{
+    WriteNotice();
+    stopRequested = 1;
+    // The next one is not caught: a run that does not reach its boundary can still be ended.
+    std::signal(signal, SIG_DFL);
+}
+
+} // namespace
+
+StopSignals::StopSignals(char const* notice) noexcept
+{
+    stopRequested = 0;
+    stopNotice = notice;
+    stopNoticeLength = notice == nullptr ? 0 : std::strlen(notice);
+    for (std::size_t index = 0; index < std::size(StopSignalNumbers); ++index)
+    {
+        formerHandlers[index] = std::signal(StopSignalNumbers[index], OnStopSignal);
+        if (formerHandlers[index] == SIG_IGN)
+        {
+            std::signal(StopSignalNumbers[index], SIG_IGN);
+        }
+    }
+}
+
+StopSignals::~StopSignals()
+{
+    for (std::size_t index = 0; index < std::size(StopSignalNumbers); ++index)
+    {
+        if (formerHandlers[index] != SIG_ERR)
+        {
+            std::signal(StopSignalNumbers[index], formerHandlers[index]);
+        }
+    }
+    stopRequested = 0;
+    stopNotice = nullptr;
+    stopNoticeLength = 0;
+}
+
+bool StopSignals::Requested() noexcept
+{
+    return stopRequested != 0;
+}
+
+} // namespace ppokit::tools

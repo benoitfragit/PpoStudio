@@ -614,6 +614,126 @@ void SharedBackendCollectsFromSeveralEnvironments(std::filesystem::path const& f
         "team ABI: a rollout the environments cannot share equally is refused with the nearest ones: " + unevenMessage);
 }
 
+/** @brief A reward so large that the value error of the update overflows: the update the learner cannot make. */
+constexpr double OverflowingReward = 1.0e30;
+/** @brief Team steps of a rollout of the fixture (training.json "rollout_steps"). */
+constexpr int FixtureRolloutSteps = 16;
+
+/**
+ * @brief Drives `learner` through `steps` team steps with sampled actions.
+ * @param reward Reward of both present agents at every step.
+ * @return Every action chosen.
+ * @throws What the learner throws (a failed update at the step that fills its rollout).
+ */
+std::vector<float> DriveSteps(network::TeamLearner& learner, int& clock, int steps, double reward)
+{
+    std::vector<float> actions;
+    for (int step = 0; step < steps; ++step)
+    {
+        int const episode = clock / EpisodeSteps;
+        int const episodeStep = clock % EpisodeSteps;
+        TeamStep const now = StepOf(episodeStep, episode);
+        std::array<float, Capacity> chosen{};
+        learner.Act(now.observations.data(), now.available.data(), chosen.data(), false);
+        actions.insert(actions.end(), chosen.begin(), chosen.end());
+        ++clock;
+        TeamStep const next = StepOf(episodeStep + 1, episode);
+        std::array<double, Capacity> const rewards{reward, reward, 0.0};
+        learner.Observe(next.observations.data(), next.available.data(), rewards.data(),
+            episodeStep + 1 == EpisodeSteps ? PPOKIT_STEP_TRUNCATED : PPOKIT_STEP_RUNNING);
+    }
+    return actions;
+}
+
+/** @brief The lines of a checkpoint after its header (which holds the date), with the line after "rng" apart. */
+struct CheckpointParts final
+{
+    std::string tensors;
+    std::string generator;
+};
+
+CheckpointParts PartsOf(std::filesystem::path const& path)
+{
+    std::ifstream input(path, std::ios::binary);
+    CheckpointParts parts;
+    std::string line;
+    std::getline(input, line);
+    bool generatorNext = false;
+    while (std::getline(input, line))
+    {
+        // A checkpoint written in text mode on Windows ends its lines with "\r\n".
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (generatorNext) parts.generator = line;
+        else parts.tensors += line + '\n';
+        generatorNext = line == "rng";
+    }
+    return parts;
+}
+
+/**
+ * @brief An update a team learner cannot make is undone, and the state of the last completed
+ *        update can then be saved and resumed: weights, optimizers and generator of that update.
+ */
+void FailedTeamUpdateIsUndoneAndSaved(std::filesystem::path const& folder,
+    std::shared_ptr<network::NetworkLibrary const> const& library)
+{
+    std::filesystem::create_directories(folder);
+    network::TeamLearner learner(library, Fixture, 0);
+    int clock = 0;
+    DriveSteps(learner, clock, 2 * FixtureRolloutSteps, 0.5);
+    learner.Save(folder / "good-training.ppokit", folder / "good-policy.ppokit");
+    Check(learner.Updates() == 2, "failed team update: two updates are made first");
+
+    // During a rollout nothing is saved; the update that ends this one fails.
+    int const rolloutStart = clock;
+    DriveSteps(learner, clock, 1, OverflowingReward);
+    bool refusedDuringRollout = false;
+    try
+    {
+        learner.Save(folder / "early-training.ppokit", folder / "early-policy.ppokit");
+    }
+    catch (std::exception const& error)
+    {
+        refusedDuringRollout = Contains(error.what(), "requires an update boundary");
+    }
+    Check(refusedDuringRollout, "failed team update: a rollout in progress is still not saved");
+    std::string failure;
+    try
+    {
+        DriveSteps(learner, clock, FixtureRolloutSteps - 1, OverflowingReward);
+    }
+    catch (std::exception const& error)
+    {
+        failure = error.what();
+    }
+    Check(Contains(failure, "non-finite") && learner.Updates() == 2 && clock == rolloutStart + FixtureRolloutSteps,
+        "failed team update: the update that overflows fails at the step that fills the rollout: " + failure);
+
+    learner.Save(folder / "undone-training.ppokit", folder / "undone-policy.ppokit");
+    CheckpointParts const good = PartsOf(folder / "good-training.ppokit");
+    CheckpointParts const undone = PartsOf(folder / "undone-training.ppokit");
+    Check(!good.tensors.empty() && undone.tensors == good.tensors
+            && PartsOf(folder / "undone-policy.ppokit").tensors == PartsOf(folder / "good-policy.ppokit").tensors,
+        "failed team update: the state saved after it holds the networks and optimizers of the last update");
+    Check(!undone.generator.empty() && undone.generator == good.generator,
+        "failed team update: the generator saved is the one the last update left, before the draws of the rollout");
+
+    // The state saved after the failure resumes as the state of the last update does: same draws.
+    network::TeamLearner reference(library, Fixture, 0);
+    reference.Load(folder / "good-training.ppokit");
+    network::TeamLearner resumed(library, Fixture, 99);
+    resumed.Load(folder / "undone-training.ppokit");
+    int referenceClock = rolloutStart;
+    int resumedClock = rolloutStart;
+    std::vector<float> const expected = DriveSteps(reference, referenceClock, 1, 0.5);
+    std::vector<float> const drawn = DriveSteps(resumed, resumedClock, 1, 0.5);
+    Check(resumed.Updates() == 2 && drawn == expected && drawn[0] != 0.F,
+        "failed team update: the state saved after it draws what the state of the last update draws");
+    DriveSteps(resumed, resumedClock, FixtureRolloutSteps - 1, 0.5);
+    Check(resumed.Updates() == 3 && std::isfinite(resumed.Statistics().valueLoss),
+        "failed team update: the saved state resumes and updates again");
+}
+
 void SharedBackendTrainsATeam()
 {
     auto const task = schema::LoadTaskSchema(Fixture / "task.json");
@@ -693,6 +813,7 @@ void SharedBackendTrainsATeam()
     Check(joinRefused, "team learner: an agent cannot join a running episode");
 
     RestartedEpisodeTakesANewTeam(library);
+    FailedTeamUpdateIsUndoneAndSaved(folder / "failed-update", library);
     SharedBackendCollectsFromSeveralEnvironments(folder / "environments", library);
 
     // A team project whose network.json has no team_critic says what is missing.

@@ -3,6 +3,29 @@
 A PPOKit project created by `ppokit-new reach` (or "New project" in the studio). It
 already trains: a point in a plane moves to a target. Change it into your own task.
 
+## Build it once
+
+The task is C++ (`task.hpp`), so its library is built once. With an installed PPOStudio,
+from the folder that contains `reach/`:
+
+```cmake
+# CMakeLists.txt
+cmake_minimum_required(VERSION 3.21)
+project(MyProjects LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+find_package(PPOStudio CONFIG REQUIRED)
+add_subdirectory(reach)
+```
+
+```
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=<where PPOStudio is installed>
+cmake --build build
+```
+
+The build copies `reach_environment` and `ppokit_graph_network` beside `project.json`: the
+folder is then ready for `ppokit-run` and `ppokit-studio`. Build again after each change
+of `task.hpp` or `task.json`.
+
 ## Use it
 
 Open this folder in `ppokit-studio`: the overview shows the observation, the actor and

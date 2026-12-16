@@ -209,8 +209,20 @@ public:
     ActionHeads const& Heads() const noexcept { return heads_; }
 
     /**
+     * @brief The head outputs selected by the last Bind, family by family (null pointers
+     *        before the first Bind and for an absent family).
+     * @details Read-only: for tools that show the parameters of the distribution a decision
+     * was made from (means, log standard deviations, logits). They stay valid as long as the
+     * buffers given to Bind; no operation of the distribution changes them.
+     * @return GaussianSize means and log standard deviations, BernoulliSize logits and
+     *         CategoricalLogits logits, in head order.
+     */
+    HeadOutputs const& Outputs() const noexcept { return outputs_; }
+
+    /**
      * @brief Head outputs laid out one family after the other in one row: means, Bernoulli
      *        logits, categorical logits (the layout of OutputSize values).
+     * @param row OutputSize() head outputs of one row, in the layout above.
      * @param logStd One log standard deviation per Gaussian component.
      */
     HeadOutputs RowOutputs(float const* row, float const* logStd) const noexcept
@@ -241,6 +253,7 @@ public:
 
     /**
      * @brief Draws an action and returns its log-probability.
+     * @param random Generator of the draws (see the file comment).
      * @param action Receives ActionSize values; inactive components are 0.
      * @throws std::runtime_error when a state forbids every category of an active
      *         categorical component.
@@ -371,6 +384,7 @@ public:
     /**
      * @brief Derivatives, with respect to every head output, of
      *        (surrogateWeight * log p(action) - entropyWeight * entropy) / divisor.
+     * @param action The action whose log-probability is differentiated (ActionSize values).
      * @param surrogateWeight Derivative of the learner's loss with respect to log p(action).
      * @param entropyWeight Entropy coefficient: the loss subtracts entropyWeight * entropy.
      * @param divisor Number of samples the loss is averaged over (1 when the weights are

@@ -1,0 +1,48 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "team",
+  "namespace": "team_example",
+  "agents": { "min": 2, "max": 3 },
+  "observation": {
+    "own": { "fields": ["own_x", "own_y"] },
+    "mates": {
+      "set": { "capacity": 2, "fields": ["mate_dx", "mate_dy", "mate_present"], "mask": "mate_present" }
+    },
+    "targets": {
+      "set": {
+        "capacity": 3,
+        "fields": ["target_dx", "target_dy", "target_distance", "target_lead", "target_present"],
+        "mask": "target_present"
+      }
+    }
+  },
+  "critic": {
+    "own": { "size": 32 },
+    "team_mean": { "size": 32 },
+    "team_max": { "size": 32 },
+    "living_fraction": { "size": 1 },
+    "team_fraction": { "size": 1 }
+  },
+  "world": {
+    "agent": { "fields": ["agent_x", "agent_y", "agent_present", "agent_crowded"] },
+    "targets": {
+      "set": { "capacity": 3, "fields": ["target_x", "target_y", "target_covered", "target_shown"] }
+    },
+    "score": { "fields": ["covered_count", "target_count", "step", "step_limit", "cover_radius"] }
+  },
+  "actions": {
+    "move": { "head": "gaussian", "names": ["vx", "vy"], "bounds": [-1, 1], "map": "clip" }
+  },
+  "rewards": {
+    "Spread": { "label": "Team: closer to one target each", "weight": 1.0 },
+    "AllCovered": { "label": "Team: every target covered", "weight": 1.0 },
+    "Crowding": { "label": "Own: too close to a teammate", "weight": 1.0 }
+  },
+  "metrics": {
+    "success": { "kind": "flag" },
+    "covered": { "kind": "number" }
+  },
+  "scenario": {
+    "team_size": { "type": "int", "range": [2, 3], "default": 3 }
+  }
+}

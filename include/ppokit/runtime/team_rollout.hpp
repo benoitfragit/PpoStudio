@@ -70,6 +70,8 @@ public:
     using Row = TeamTransition<Scalar>;
 
     /**
+     * @param agents Rows of a team step (the team capacity).
+     * @param teamSteps Team steps the rollout holds.
      * @param observationSize, criticSize, actionSize Values of one agent's observation,
      *        centralized critic input and action.
      * @throws std::invalid_argument when a dimension is zero.

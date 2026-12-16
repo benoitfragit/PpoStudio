@@ -5,6 +5,8 @@
  * variance, policy change, clipping, skipped actor steps), its trend over the last ten
  * updates and a verdict in plain words. The thresholds are rules of thumb that say where
  * to look, not proofs: only an evaluation on independent seeds says a policy learned.
+ * A last card, "Numerical stability", appears only when the run diverges: a PPO statistic
+ * that is not finite at the latest update, or a value loss that grew a thousandfold.
  * No GUI: the studio draws the cards, the tests check the verdicts.
  */
 #pragma once
@@ -56,7 +58,10 @@ struct HealthCard final
 inline constexpr std::size_t HealthWindow = 5;
 inline constexpr std::size_t TrendDistance = 10;
 
-/** @brief The cards of a run, in display order; quantities the run does not journal have no card. */
+/**
+ * @brief The cards of a run, in display order; quantities the run does not journal have no
+ *        card, and the stability card is there only for a run that diverges.
+ */
 std::vector<HealthCard> RunHealth(runtime::RunLog const& log);
 
 /** @brief "45 s", "12 min", "3 h 05", "2 d 4 h". */

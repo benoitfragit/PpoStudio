@@ -257,6 +257,8 @@ public:
     std::filesystem::path const& Directory() const noexcept { return directory_; }
     /** @brief Library references of "components", in file order. */
     std::vector<std::string> const& ComponentReferences() const noexcept { return components_; }
+    /** @brief The "team_critic" section of a team (MAPPO) graph, as written; null when absent. */
+    nlohmann::ordered_json const& TeamCritic() const noexcept { return teamCritic_; }
     /** @brief Opens every library of the document (each DLL is loaded once per process). */
     std::vector<ComponentLibrary> ComponentLibraries() const;
     /** @brief Adds a library reference (undoable); a reference already listed is ignored. */

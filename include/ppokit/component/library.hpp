@@ -145,6 +145,7 @@ private:
 
 /**
  * @brief Checks a graph.json "config" object against the manifest and fills the defaults.
+ * @param manifest Manifest of the component the block names.
  * @param configJson The object as JSON text ("{}" when absent).
  * @return The complete configuration as JSON text, the one handed to the DLL.
  * @throws std::runtime_error naming the setting: unknown, wrong type or out of range.

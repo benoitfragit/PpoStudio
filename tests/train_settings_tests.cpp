@@ -223,6 +223,13 @@ void ExplainsTheValues()
     values.Set(PpoParameter::Minibatch, 1000);
     Check(HasAdvice(ppokit::editor::CheckPpoParameters(values), AdviceLevel::Warning, "only 48 samples"),
         "an uneven split names the size of the last minibatch");
+    // The engine keeps the partial last minibatch (PpoUpdateEngine::RunEpochs): 3 steps per epoch, not 2.
+    Check(HasAdvice(ppokit::editor::CheckPpoParameters(values), AdviceLevel::Info,
+              "collects 2048 steps, then makes 12 optimizer steps (4 epochs)"),
+        "the optimizer steps count the partial last minibatch of each epoch");
+    values.Set(PpoParameter::Minibatch, 4096);
+    Check(HasAdvice(ppokit::editor::CheckPpoParameters(values), AdviceLevel::Info, "then makes 4 optimizer steps"),
+        "a minibatch larger than the rollout is one optimizer step per epoch");
 }
 
 /**

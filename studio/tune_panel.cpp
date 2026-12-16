@@ -1,0 +1,416 @@
+/**
+ * @file studio/tune_panel.cpp
+ * @brief Implementation of the "Find good settings" section (studio/tune_panel.hpp).
+ */
+#include "tune_panel.hpp"
+
+#include "studio_theme.hpp"
+#include "view_layout.hpp"
+
+#include "ppokit/editor/number_text.hpp"
+#include "ppokit/editor/settings_layout.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <sstream>
+#include <system_error>
+#include <utility>
+
+namespace ppokit::studio {
+namespace {
+
+namespace fs = std::filesystem;
+
+/** @brief Width of the progress bar of a search, in font sizes. */
+constexpr float ProgressBarWidthInEms = 16.F;
+/** @brief Characters of the last console line shown under the progress. */
+constexpr std::size_t ConsoleLineCapacity = 110;
+/** @brief Significant digits of a margin in a sentence. */
+constexpr int MarginDigits = 2;
+/** @brief Columns of the leaderboard beside one per rung: rank, candidate, changes. */
+constexpr int FixedColumns = 3;
+
+constexpr char SearchLabel[] = "Find good settings";
+constexpr char ApplyLabel[] = "Apply these settings";
+constexpr char WhatItDoes[] =
+    "Trains about fifteen variations of the settings below (learning rates, exploration, clip, epochs, "
+    "minibatch, horizon, lambda) for a short time, keeps the best third twice, and ranks the finalists on "
+    "your evaluation suite. It costs about five short trainings. Your settings change only when you click Apply.";
+
+/** @brief Date of a file as a number; 0 when it does not exist. */
+long long FileDate(fs::path const& file)
+{
+    std::error_code error;
+    fs::file_time_type const time = fs::last_write_time(file, error);
+    return error ? 0 : static_cast<long long>(time.time_since_epoch().count());
+}
+
+/** @brief The verdict of the summary file; unknown when it does not exist or does not say. */
+TuneVerdict ReadTuneVerdict(fs::path const& summary)
+{
+    std::ifstream stream(summary, std::ios::binary);
+    std::ostringstream text;
+    text << stream.rdbuf();
+    return ParseTuneVerdict(text.str());
+}
+
+/** @brief Middle of the item drawn last. */
+ImVec2 LastItemCenter()
+{
+    ImVec2 const minimum = ImGui::GetItemRectMin();
+    ImVec2 const maximum = ImGui::GetItemRectMax();
+    return ImVec2((minimum.x + maximum.x) * 0.5F, (minimum.y + maximum.y) * 0.5F);
+}
+
+TuneRow RowOf(editor::TuneDocument const& document, editor::TuneEntry const& entry)
+{
+    TuneRow row;
+    row.rank = entry.rank == 0 ? std::string("-") : std::to_string(entry.rank);
+    row.name = entry.candidate.name;
+    row.intent = entry.candidate.intent;
+    for (std::size_t rung = 0; rung < document.rungUpdates.size(); ++rung)
+    {
+        row.scores.push_back(rung < entry.rungs.size() ? editor::TuneScoreText(entry.rungs[rung]) : std::string("-"));
+    }
+    row.changes = editor::TuneChangesLine(entry.candidate.changes);
+    row.winner = !document.winner.empty() && entry.candidate.name == document.winner;
+    row.current = entry.candidate.name == editor::TuneBaselineName;
+    return row;
+}
+
+/** @brief The score of an entry at the last rung it reached; nothing without an evaluated one. */
+std::optional<double> LastScore(editor::TuneEntry const* entry)
+{
+    if (entry == nullptr || entry->rungs.empty() || entry->rungs.back().evaluated == 0)
+    {
+        return std::nullopt;
+    }
+    return entry->rungs.back().mean;
+}
+
+/** @brief Whether a winner's lead over the current settings is clear (see TuneClearMargin). */
+bool ClearLead(double margin, std::optional<double> baseline)
+{
+    double const scale = baseline ? std::abs(*baseline) * TuneClearShare : 0.0;
+    return margin >= std::max(TuneClearMargin, scale);
+}
+
+/** @brief A winner offered for Apply, said with the confidence the verdict allows. */
+void DescribeWinner(editor::TuneDocument const& document, TuneVerdict const& verdict, TuneModel& model)
+{
+    std::string const ranked = "Ranked by " + document.rankBy + " on suite '" + document.suite + "'.";
+    std::optional<double> const baseline = LastScore(editor::TuneBaseline(document));
+    if (verdict.margin && !ClearLead(*verdict.margin, baseline))
+    {
+        model.state = TuneModel::State::NoClearWinner;
+        model.headline = "No clear winner: the search was too short to tell the candidates from your settings.";
+        model.detail = "'" + document.winner + "' came first by only " + editor::GeneralText(*verdict.margin, MarginDigits)
+            + " of " + document.rankBy + ". Keep your settings, or search again with more updates. " + ranked;
+        return;
+    }
+    model.state = TuneModel::State::WinnerReady;
+    model.detail = verdict.margin ? ranked + " Nothing is changed until you apply."
+                                  : ranked + " The search does not say by how much it beats your settings: a short "
+                                             "search can crown noise, so compare the scores above before applying.";
+    model.changes = editor::DescribeTuneChanges(editor::TuneWinner(document)->candidate.changes);
+    model.canApply = true;
+    model.clearLead = verdict.margin.has_value();
+}
+
+/** @brief The headline and the detail of a document no search is running on. */
+void DescribeAtRest(editor::TuneDocument const& document, TuneVerdict const& verdict, TuneModel& model)
+{
+    model.headline = editor::DescribeTuneOutcome(document);
+    if (!document.problem.empty())
+    {
+        model.state = TuneModel::State::Unfinished;
+        model.headline = "The last search does not read.";
+        model.detail = document.problem + " Search again to replace it.";
+    }
+    else if (!document.complete)
+    {
+        model.state = TuneModel::State::Unfinished;
+        model.detail = "It was stopped before its end: there is no winner. Search again to get one.";
+    }
+    else if (editor::TuneWinner(document) == nullptr)
+    {
+        model.state = TuneModel::State::NoWinner;
+        model.detail = "The Console of that search says why.";
+    }
+    else if (!editor::TuneWinnerDiffers(document) || verdict.winnerIsCurrent.value_or(false))
+    {
+        model.state = TuneModel::State::CurrentWon;
+        model.detail = "Ranked by " + document.rankBy + " on suite '" + document.suite + "'.";
+    }
+    else
+    {
+        DescribeWinner(document, verdict, model);
+    }
+}
+
+} // namespace
+
+TuneVerdict ParseTuneVerdict(std::string const& summaryText)
+{
+    TuneVerdict verdict;
+    nlohmann::json const json = nlohmann::json::parse(summaryText, nullptr, false);
+    if (!json.is_object())
+    {
+        return verdict;
+    }
+    // The fields may stand at the top of the summary or in its "winner" object.
+    auto const winner = json.find("winner");
+    bool const nested = winner != json.end() && winner->is_object();
+    for (nlohmann::json const* const place : {&json, nested ? &*winner : &json})
+    {
+        auto const current = place->find("winner_is_current");
+        if (current != place->end() && current->is_boolean())
+        {
+            verdict.winnerIsCurrent = current->get<bool>();
+        }
+        // ppokit-run tune writes the winner's lead as "difference" ("margin" is the lead it needed);
+        // a summary without "difference" gives its lead as "margin".
+        auto const difference = place->find("difference");
+        auto const lead = difference != place->end() ? difference : place->find("margin");
+        if (lead != place->end() && lead->is_number() && std::isfinite(lead->get<double>()))
+        {
+            verdict.margin = lead->get<double>();
+        }
+    }
+    return verdict;
+}
+
+TuneModel BuildTuneModel(editor::TuneDocument const& document, bool searching, TuneVerdict const& verdict)
+{
+    TuneModel model;
+    if (document.present && document.problem.empty())
+    {
+        for (std::uint64_t const updates : document.rungUpdates)
+        {
+            model.columns.push_back("@" + std::to_string(updates) + " upd");
+        }
+        for (editor::TuneEntry const& entry : document.candidates)
+        {
+            model.rows.push_back(RowOf(document, entry));
+        }
+    }
+    if (searching)
+    {
+        model.state = TuneModel::State::Searching;
+        model.headline = "Searching for good settings.";
+        model.detail = "Stop, in the top bar, ends the search; your settings stay as they are.";
+        return model;
+    }
+    if (!document.present)
+    {
+        model.state = TuneModel::State::NotSearched;
+        model.headline = "Not searched yet.";
+        model.detail = WhatItDoes;
+        return model;
+    }
+    DescribeAtRest(document, verdict, model);
+    return model;
+}
+
+std::vector<std::string> TuneArguments(fs::path const& project, std::size_t parallel, std::uint64_t budgetUpdates)
+{
+    std::vector<std::string> arguments{"tune", "--project", project.u8string(), "--parallel",
+        std::to_string(std::max<std::size_t>(1, parallel))};
+    if (budgetUpdates != editor::DefaultTuneBudgetUpdates)
+    {
+        arguments.insert(arguments.end(), {"--budget-updates", std::to_string(budgetUpdates)});
+    }
+    return arguments;
+}
+
+std::string DescribeTuneProgress(editor::TuneProgress const& progress)
+{
+    if (progress.rung == 0)
+    {
+        return "Searching: the program is starting.";
+    }
+    return "Searching: rung " + std::to_string(progress.rung) + " of " + std::to_string(progress.rungs) + ", run "
+        + std::to_string(std::min(progress.done + 1, progress.total)) + " of " + std::to_string(progress.total) + ".";
+}
+
+TunePanel::TunePanel(fs::path checkpoints) : checkpoints_(std::move(checkpoints)) {}
+
+void TunePanel::ReadWhenChanged(bool searching)
+{
+    long long const stamp = FileDate(editor::TuneSummaryPath(checkpoints_));
+    if (read_ && stamp == stamp_ && searching == searching_)
+    {
+        return;
+    }
+    stamp_ = stamp;
+    searching_ = searching;
+    read_ = true;
+    document_ = editor::ReadTuneDocument(checkpoints_);
+    verdict_ = ReadTuneVerdict(editor::TuneSummaryPath(checkpoints_));
+    model_ = BuildTuneModel(document_, searching, verdict_);
+}
+
+std::optional<TuneAction> TunePanel::Draw(TuneContext const& context)
+{
+    ReadWhenChanged(context.searching);
+    hotspots_ = Hotspots{};
+    std::optional<TuneAction> action;
+    SectionHeader("Find good settings", "a short search around the settings below");
+    if (context.searching)
+    {
+        DrawProgress(context);
+    }
+    else
+    {
+        bool const fine = model_.state == TuneModel::State::WinnerReady || model_.state == TuneModel::State::CurrentWon
+            || model_.state == TuneModel::State::NoClearWinner;
+        if (model_.state == TuneModel::State::NotSearched)
+        {
+            MutedWrapped(model_.detail.c_str());
+        }
+        else
+        {
+            StatusLine(fine ? editor::Health::Good : editor::Health::Watch, model_.headline.c_str(), model_.detail.c_str());
+        }
+    }
+    if (DrawWinner(context))
+    {
+        action = TuneAction::Apply;
+    }
+    if (DrawSearchButton(context))
+    {
+        action = TuneAction::Search;
+    }
+    DrawLeaderboard();
+    return action;
+}
+
+bool TunePanel::DrawSearchButton(TuneContext const& context)
+{
+    if (context.searching)
+    {
+        return false;
+    }
+    char const* blocked = nullptr;
+    if (!context.runner)
+    {
+        blocked = "The search is made by ppokit-run: this project trains with its own program.";
+    }
+    else if (!context.hasSuite)
+    {
+        blocked = "Add an evaluation suite first (Evaluation page): it is what ranks the candidates.";
+    }
+    else if (!context.idle)
+    {
+        blocked = "A program is running: the search can start when it has ended.";
+    }
+    bool clicked = false;
+    ImGui::BeginDisabled(blocked != nullptr);
+    // After a search with a clear winner, Apply is the main action: searching again is the plain one.
+    if (model_.clearLead ? ImGui::Button(SearchLabel) : AccentButton(SearchLabel))
+    {
+        clicked = true;
+    }
+    ImGui::EndDisabled();
+    hotspots_.search = LastItemCenter();
+    ItemTooltip(WhatItDoes);
+    if (blocked != nullptr)
+    {
+        MutedWrapped(blocked);
+    }
+    return clicked;
+}
+
+void TunePanel::DrawProgress(TuneContext const& context)
+{
+    editor::TuneProgress const progress =
+        context.console != nullptr ? editor::ParseTuneProgress(*context.console) : editor::TuneProgress{};
+    StatusLine(editor::Health::Good, DescribeTuneProgress(progress).c_str(), model_.detail.c_str());
+    ThinBar(static_cast<float>(progress.Fraction()), ImGui::GetFontSize() * ProgressBarWidthInEms);
+    if (context.console != nullptr && !context.console->empty())
+    {
+        MonoText(editor::ShortenText(context.console->back(), ConsoleLineCapacity).c_str(), FaintText);
+    }
+}
+
+bool TunePanel::DrawWinner(TuneContext const& context)
+{
+    if (context.searching || !model_.canApply)
+    {
+        return false;
+    }
+    for (std::string const& line : model_.changes)
+    {
+        ImGui::Bullet();
+        ImGui::TextWrapped("%s", line.c_str());
+    }
+    bool clicked = false;
+    ImGui::BeginDisabled(!context.idle);
+    // A lead the search does not quantify is offered, not recommended.
+    if (model_.clearLead ? AccentButton(ApplyLabel) : ImGui::Button(ApplyLabel))
+    {
+        clicked = true;
+    }
+    ImGui::EndDisabled();
+    hotspots_.apply = LastItemCenter();
+    ItemTooltip("Writes these values into training.json. The former file is kept beside it as "
+                "training.json.before-tune.");
+    ImGui::SameLine();
+    return clicked;
+}
+
+void TunePanel::DrawLeaderboard()
+{
+    if (model_.rows.empty())
+    {
+        return;
+    }
+    int const columns = FixedColumns + static_cast<int>(model_.columns.size());
+    if (ImGui::BeginTable("tune-leaderboard", columns, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit))
+    {
+        ImGui::TableSetupColumn("Rank", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("Candidate", ImGuiTableColumnFlags_WidthFixed);
+        for (std::string const& column : model_.columns)
+        {
+            ImGui::TableSetupColumn(column.c_str(), ImGuiTableColumnFlags_WidthFixed);
+        }
+        ImGui::TableSetupColumn("Changes", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::PushStyleColor(ImGuiCol_Text, MutedText);
+        ImGui::TableHeadersRow();
+        ImGui::PopStyleColor();
+        std::size_t const shown = allShown_ ? model_.rows.size() : std::min(model_.rows.size(), TuneRowsShown);
+        for (std::size_t index = 0; index < shown; ++index)
+        {
+            TuneRow const& row = model_.rows[index];
+            ImVec4 const color = row.winner ? HealthColor(editor::Health::Good) : ImGui::GetStyleColorVec4(ImGuiCol_Text);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            MonoText(row.rank.c_str(), color);
+            ImGui::TableNextColumn();
+            MonoText(row.name.c_str(), color);
+            ItemTooltip(row.intent.c_str());
+            for (std::string const& score : row.scores)
+            {
+                ImGui::TableNextColumn();
+                MonoText(score.c_str(), color);
+            }
+            ImGui::TableNextColumn();
+            MonoText(row.current ? "your current settings" : row.changes.c_str(), FaintText);
+        }
+        ImGui::EndTable();
+    }
+    if (model_.rows.size() > TuneRowsShown)
+    {
+        std::string const link = allShown_ ? std::string("Show the best only")
+            : "Show all " + std::to_string(model_.rows.size()) + " candidates";
+        if (ImGui::TextLink(link.c_str()))
+        {
+            allShown_ = !allShown_;
+        }
+    }
+}
+
+} // namespace ppokit::studio

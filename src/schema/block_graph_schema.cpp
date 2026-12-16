@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <iterator>
 #include <map>
@@ -67,6 +68,14 @@ constexpr BlockTypeEntry BlockTypes[] = {
     {"bernoulli_head", BlockType::BernoulliHead},
     {"categorical_head", BlockType::CategoricalHead},
     {"value", BlockType::Value},
+    // --- blocks of ppokit/graph/blocks_extra.hpp ---
+    {"layer_norm", BlockType::LayerNorm},
+    {"add", BlockType::Add},
+    {"embedding", BlockType::Embedding},
+    {"pool2d", BlockType::Pool2d},
+    {"lstm", BlockType::Lstm},
+    {"set_attention", BlockType::SetAttention},
+    // --- end of the blocks of blocks_extra.hpp ---
 };
 
 /** @brief Prefix of component block types: "component:trackfilter@1". */
@@ -130,6 +139,7 @@ std::vector<std::string> PortsOf(BlockType type, std::size_t numberedPorts, bool
         return {"query", "set"};
     case BlockType::Concat:
     case BlockType::ConcatSets:
+    case BlockType::Add:
     {
         std::vector<std::string> ports;
         for (std::size_t index = 1; index <= numberedPorts; ++index)
@@ -158,7 +168,8 @@ std::vector<std::string> PortsOf(BlockSpec const& block, std::size_t numberedPor
 graph::SignalKind PortKind(BlockType type, std::size_t port) noexcept
 {
     bool const readsSet = type == BlockType::EntityEncoder || type == BlockType::MaskedPool
-        || type == BlockType::ConcatSets || (type == BlockType::MaskedAttention && port >= 1);
+        || type == BlockType::ConcatSets || (type == BlockType::MaskedAttention && port >= 1)
+        || type == BlockType::SetAttention; // block of blocks_extra.hpp
     return readsSet ? graph::SignalKind::Set : graph::SignalKind::Vector;
 }
 
@@ -223,6 +234,23 @@ std::unique_ptr<graph::Node> ConstructNode(BlockSpec const& block, std::vector<g
     case BlockType::Component:
         return std::make_unique<component::ComponentNode>(
             block.component, block.componentConfig, inputs, ComponentSeed(block.name));
+    // --- blocks of ppokit/graph/blocks_extra.hpp ---
+    case BlockType::LayerNorm:
+        return std::make_unique<graph::LayerNormNode>(inputs[0].width, block.epsilon);
+    case BlockType::Add:
+        // The first input fixes the width; another width is reported on its port.
+        return std::make_unique<graph::AddVectorsNode>(inputs.size(), inputs[0].width);
+    case BlockType::Embedding:
+        return std::make_unique<graph::EmbeddingNode>(inputs[0].width, block.categories, block.width, block.name);
+    case BlockType::Pool2d:
+        return std::make_unique<graph::Pool2dNode>(inputs[0].width, block.convolution.channels,
+            block.convolution.height, block.convolution.width, block.convolution.kernel, block.convolution.stride,
+            block.pool);
+    case BlockType::Lstm:
+        return std::make_unique<graph::LstmNode>(inputs[0].width, block.width);
+    case BlockType::SetAttention:
+        return std::make_unique<graph::SetAttentionNode>(inputs[0].capacity, inputs[0].width, block.residual);
+    // --- end of the blocks of blocks_extra.hpp ---
     case BlockType::Value:
         break;
     }
@@ -327,6 +355,21 @@ graph::LogStdSettings ReadLogStd(Json const& node, std::string const& path, Erro
     return settings;
 }
 
+/** @brief An activation by the name graph.json gives it. */
+struct ActivationName final
+{
+    char const* name;
+    graph::Activation activation;
+};
+
+/** @brief The activations added after tanh, relu and identity. */
+constexpr ActivationName AddedActivations[] = {
+    {"elu", graph::Activation::Elu},
+    {"leaky_relu", graph::Activation::LeakyRelu},
+    {"gelu", graph::Activation::Gelu},
+    {"sigmoid", graph::Activation::Sigmoid},
+};
+
 graph::Activation ReadActivation(Json const& node, std::string const& path, ErrorReporter const& errors)
 {
     if (!node.contains("activation"))
@@ -346,7 +389,17 @@ graph::Activation ReadActivation(Json const& node, std::string const& path, Erro
     {
         return graph::Activation::Identity;
     }
-    errors.Fail(ChildPath(path, "activation"), "expected \"tanh\", \"relu\" or \"identity\"");
+    // --- added activations ---
+    for (ActivationName const& added : AddedActivations)
+    {
+        if (activation == added.name)
+        {
+            return added.activation;
+        }
+    }
+    // --- end of added activations ---
+    errors.Fail(ChildPath(path, "activation"),
+        "expected \"tanh\", \"relu\", \"identity\", \"elu\", \"leaky_relu\", \"gelu\" or \"sigmoid\"");
 }
 
 std::size_t RequireKey(Json const& node, char const* key, std::string const& path, ErrorReporter const& errors)
@@ -710,6 +763,66 @@ BlockSpec ReadBlock(std::string const& name, Json const& node, std::string const
         break;
     case BlockType::Component:
         break; // read by ReadComponent
+    // --- blocks of ppokit/graph/blocks_extra.hpp ---
+    case BlockType::LayerNorm:
+        RequireKnownKeys(node, {"type", "epsilon"}, path, errors);
+        if (node.contains("epsilon"))
+        {
+            Json const& epsilon = node.at("epsilon");
+            if (!epsilon.is_number() || !std::isfinite(epsilon.get<float>()) || !(epsilon.get<float>() > 0.F))
+            {
+                errors.Fail(ChildPath(path, "epsilon"),
+                    "expected a positive number, e.g. 1e-5 (added to the variance before the division)");
+            }
+            block.epsilon = epsilon.get<float>();
+        }
+        break;
+    case BlockType::Add:
+        RequireKnownKeys(node, {"type"}, path, errors);
+        break;
+    case BlockType::Embedding:
+        RequireKnownKeys(node, {"type", "categories", "width"}, path, errors);
+        if (!node.contains("categories"))
+        {
+            errors.Fail(ChildPath(path, "categories"),
+                "missing (a positive integer): how many categories each feature of the input can take, "
+                "numbered from 0");
+        }
+        block.categories = RequirePositiveInteger(node.at("categories"), ChildPath(path, "categories"), errors);
+        if (block.categories > graph::Embedding::MaximumCategories)
+        {
+            errors.Fail(ChildPath(path, "categories"),
+                "at most " + std::to_string(graph::Embedding::MaximumCategories) + " categories");
+        }
+        block.width = RequireKey(node, "width", path, errors);
+        break;
+    case BlockType::Pool2d:
+    {
+        RequireKnownKeys(node, {"type", "mode", "channels", "height", "width", "kernel", "stride"}, path, errors);
+        Json const mode = node.contains("mode") ? node.at("mode") : Json();
+        if (mode != "mean" && mode != "max")
+        {
+            errors.Fail(ChildPath(path, "mode"), "expected \"max\" or \"mean\"");
+        }
+        block.pool = mode == "max" ? graph::PoolMode::Max : graph::PoolMode::Mean;
+        block.convolution.channels = ReadCount(node, "channels", 1, path, errors);
+        block.convolution.height = RequireKey(node, "height", path, errors);
+        block.convolution.width = RequireKey(node, "width", path, errors);
+        block.convolution.kernel = RequireKey(node, "kernel", path, errors);
+        // Windows side by side unless "stride" says otherwise.
+        block.convolution.stride = ReadCount(node, "stride", block.convolution.kernel, path, errors);
+        break;
+    }
+    case BlockType::Lstm:
+        // As for a gru block, the state is not a parameter: the learner and the policy hold it, per episode.
+        RequireKnownKeys(node, {"type", "width"}, path, errors);
+        block.width = RequireKey(node, "width", path, errors);
+        break;
+    case BlockType::SetAttention:
+        RequireKnownKeys(node, {"type", "residual"}, path, errors);
+        block.residual = ReadFlag(node, "residual", path, errors);
+        break;
+    // --- end of the blocks of blocks_extra.hpp ---
     }
     if (node.contains("share"))
     {
@@ -915,6 +1028,56 @@ void InferShapes(std::vector<BlockSpec>& blocks, std::string const& networkPath,
 }
 
 /**
+ * @brief An embedding reads category numbers: its input comes from input groups of task.json
+ *        that are not normalized, directly or through select and concat blocks only.
+ * @details The output of a layer is not a category number, and a normalized group no longer
+ * holds whole numbers: both would be refused at the first step, by Forward; they are named here.
+ */
+void RequireCategoryInputs(std::vector<BlockSpec> const& blocks, TaskSchema const& task, std::string const& networkPath,
+    ErrorReporter const& errors)
+{
+    std::map<std::string, BlockSpec const*> byName;
+    for (BlockSpec const& block : blocks)
+    {
+        byName[block.name] = &block;
+    }
+    for (BlockSpec const& block : blocks)
+    {
+        if (block.type != BlockType::Embedding)
+        {
+            continue;
+        }
+        std::string const path = ChildPath(ChildPath(ChildPath(networkPath, "nodes"), block.name), "in");
+        std::vector<std::string> pending = block.sources;
+        while (!pending.empty())
+        {
+            BlockSpec const& source = *byName.at(pending.back());
+            pending.pop_back();
+            if (source.type == BlockType::Select || source.type == BlockType::Concat)
+            {
+                pending.insert(pending.end(), source.sources.begin(), source.sources.end());
+                continue;
+            }
+            if (source.type != BlockType::Input)
+            {
+                errors.Fail(path, "an embedding reads category numbers (whole numbers from 0) from an input of "
+                                  "task.json, directly or through select and concat blocks; node '" + source.name
+                        + "' is a " + BlockTypeName(source.type) + " block, whose output is not a category number");
+            }
+            InputLayout const& layout = source.source.critic ? *task.critic : task.observation;
+            ObservationGroup const& group = layout.groups[source.source.group];
+            if (group.normalization.mode != core::ObservationNormalization::None)
+            {
+                errors.Fail(path, "an embedding reads category numbers as the environment writes them; the group '"
+                        + group.name + "' read by node '" + source.name
+                        + "' is normalized (\"normalize\" in task.json): put the categories in a group "
+                          "without normalization");
+            }
+        }
+    }
+}
+
+/**
  * @brief Whether a block learns: it has parameters the optimizer updates. Attention and
  *        pooling have none; what feeds them is followed through their sources.
  */
@@ -932,6 +1095,10 @@ bool IsTrainable(BlockSpec const& block) noexcept
     case BlockType::BernoulliHead:
     case BlockType::CategoricalHead:
     case BlockType::Value:
+    case BlockType::LayerNorm: // blocks of blocks_extra.hpp
+    case BlockType::Embedding:
+    case BlockType::Lstm:
+    case BlockType::SetAttention:
         return true;
     case BlockType::Component:
         return block.component.manifest->capabilities.trainable;
@@ -1129,11 +1296,12 @@ void CheckTeamCriticMemory(BlockGraphSchema const& graphs, ErrorReporter const& 
 {
     for (BlockSpec const& block : graphs.critic.blocks)
     {
-        if (block.type == BlockType::Gru)
+        if (block.type == BlockType::Gru || block.type == BlockType::Lstm) // lstm: block of blocks_extra.hpp
         {
             errors.Fail(ChildPath("critic.nodes", block.name),
-                "the critic of a team keeps no memory: remove this gru block. Put the memory in the actor; the "
-                "critic reads the actor block named by \"team_critic\", which may follow it");
+                std::string("the critic of a team keeps no memory: remove this ") + BlockTypeName(block.type)
+                    + " block. Put the memory in the actor; the "
+                      "critic reads the actor block named by \"team_critic\", which may follow it");
         }
     }
 }
@@ -1222,6 +1390,7 @@ BlockNetworkSpec ReadNetwork(Json const& root, std::string const& networkPath, b
     BlockNetworkSpec spec;
     spec.blocks = TopologicalOrder(std::move(blocks), networkPath, errors);
     InferShapes(spec.blocks, networkPath, errors);
+    RequireCategoryInputs(spec.blocks, task, networkPath, errors); // embedding (blocks_extra.hpp)
     RequireGradientPaths(spec.blocks, networkPath, errors);
     RequireConsumed(spec.blocks, readOutside, networkPath, errors);
     ResolveOutputs(spec, actor, task, networkPath, errors);
@@ -1656,7 +1825,7 @@ std::vector<ObserverSpec> ReadObservers(Json const& section, TaskSchema const& t
 
 bool HasNumberedPorts(BlockType type) noexcept
 {
-    return type == BlockType::Concat || type == BlockType::ConcatSets;
+    return type == BlockType::Concat || type == BlockType::ConcatSets || type == BlockType::Add;
 }
 
 std::vector<std::string> BlockInputPorts(BlockType type, std::size_t numberedPorts)
@@ -1698,6 +1867,14 @@ char const* BlockTypeName(BlockType type) noexcept
 }
 
 namespace {
+
+/** @brief A float written so that two different values give two different texts. */
+std::string ExactNumber(float value)
+{
+    char text[32];
+    std::snprintf(text, sizeof text, "%.9g", static_cast<double>(value));
+    return text;
+}
 
 /** @brief Everything about a block that fixes what its parameters mean, as text. */
 std::string Canonical(BlockSpec const& block)
@@ -1755,6 +1932,27 @@ std::string Canonical(BlockSpec const& block)
             + std::to_string(convolution.kernel) + ":" + std::to_string(convolution.stride) + ":"
             + std::to_string(static_cast<int>(convolution.gridPadding));
     }
+    // --- blocks of ppokit/graph/blocks_extra.hpp: what they add is written for their type only ---
+    if (block.type == BlockType::LayerNorm)
+    {
+        text += "|layer_norm:" + ExactNumber(block.epsilon);
+    }
+    if (block.type == BlockType::Embedding)
+    {
+        text += "|embedding:" + std::to_string(block.categories);
+    }
+    if (block.type == BlockType::Pool2d)
+    {
+        // The mode is the pool field every block writes.
+        ConvolutionSpec const& grid = block.convolution;
+        text += "|pool2d:" + std::to_string(grid.channels) + ":" + std::to_string(grid.height) + ":"
+            + std::to_string(grid.width) + ":" + std::to_string(grid.kernel) + ":" + std::to_string(grid.stride);
+    }
+    if (block.type == BlockType::SetAttention && block.residual)
+    {
+        text += "|residual";
+    }
+    // --- end of the blocks of blocks_extra.hpp ---
     return text + "\n";
 }
 

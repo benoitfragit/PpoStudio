@@ -1,0 +1,594 @@
+# Command line: `ppokit-run`
+
+`ppokit-run` trains, evaluates, plays and inspects a project folder. The Studio runs the
+same program for its buttons. Every command takes `--project DIR`, the folder that holds
+`project.json`.
+
+```
+ppokit-run <command> --project DIR [options]
+```
+
+| Command | What it does |
+|---|---|
+| [`train`](#train) | trains the networks, saves checkpoints, runs evaluation campaigns |
+| [`eval`](#eval) | evaluates a policy on the seeds of an evaluation suite |
+| [`play`](#play) | plays a few episodes with the deterministic policy |
+| [`timeline`](#timeline) | replays the same episodes with every snapshot of the learning history |
+| [`transfer`](#transfer) | makes a checkpoint of another environment this project's starting point |
+| [`rewards`](#rewards) | analyzes the reward channels of the run journal |
+| [`report`](#report) | writes a self-contained HTML report of a run |
+| [`sweep`](#sweep) | trains and evaluates several settings on several seeds |
+| [`tune`](#tune) | searches for better settings around `training.json` |
+| [`export`](#export) | writes the trained actor as one C99 header |
+| [`bench`](#bench) | measures collection, update and inference speed |
+
+Exit codes: 0 success; 1 error (the message starts with `ppokit-run:`); 2 wrong command
+line (the usage follows); 3 an evaluation gate failed (`eval`), or `--until-passed` was not
+reached (`train`, also when the run was stopped before).
+
+Ctrl+C (or SIGTERM) during `train` prints `Stopping after this update (Ctrl+C again to
+kill)...` at once; the run then stops at the end of the update in progress, or at the next
+step of an evaluation campaign, with a save, and exits 0 (3 with `--until-passed`, whose
+suite did not pass). A second Ctrl+C kills it without a save. On Windows, closing the
+console window kills the run without a save: use Ctrl+C or Ctrl+Break. `bench` stops the same
+way and removes its temporary copy of the project.
+
+A wrong command line prints the usage. There is no `--help`: `ppokit-run --help` answers
+"unknown command '--help'" followed by the usage.
+
+Every output below comes from the `mypong` project of the [quickstart](../../README.md)
+(Linux), trimmed where `...` shows.
+
+## Options shared by several commands
+
+| Option | Commands | Meaning |
+|---|---|---|
+| `--project DIR` | all | the project folder (required) |
+| `--suite NAME` | eval, play, timeline, tune | an evaluation suite of `eval/`, by its `"suite"` name |
+| `--best` | eval, play | use the BEST policy (`checkpoints/best/`) |
+| `--model ROLE` | eval, play | `BEST`, `LATEST`, or a role declared in the project's `models.json` (`ppokit.models/1`) |
+| `--policy FILE` | eval, play, export | a policy file, relative to the project folder |
+| `--curriculum-stage NAME` | train, eval, play | play or start at a stage of `curriculum.json` |
+| `--threads auto\|N` | train, bench | threads for environments and updates; changes speed, never results |
+| `--control PORT/SESSION` | train, eval, play, timeline | used by the Studio to supervise the run; not for you |
+
+`eval` and `play` without a selection use what `project.json` declares, else: `eval` the
+latest policy (`checkpoints/policy.ppokit`), `play` the BEST when there is one, else the
+latest policy.
+
+## train
+
+```
+ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N] [--fresh | --resume]
+                 [--until-passed SUITE] [--evaluate-every N] [--max-seconds S] [--threads auto|N]
+                 [--no-curriculum | --curriculum FILE] [--history-every N [--history-keep K]]
+                 [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage]
+```
+
+| Option | Meaning |
+|---|---|
+| `--updates N` | train N more updates (default 100) |
+| `--until-update N` | train until update N (an absolute number); not with `--updates` |
+| `--fresh` | start over; the former run moves to `checkpoints/archive/run-<date>-<time>/` once the new run is accepted |
+| `--resume` | resume, and fail if there is no checkpoint (without either flag, train resumes when it can) |
+| `--save-every N` | updates between two checkpoints (default 10) |
+| `--until-passed SUITE` | stop at the first campaign of SUITE that passes its gates (and its `"goal"`); exit code 3 if it never does. The suite must run during training (`"during_training"`) |
+| `--evaluate-every N` | replace the rhythm of every suite that runs during training |
+| `--max-seconds S` | stop at the first update boundary after S seconds (a whole number) |
+| `--reward-weights FILE` | a new run (`--fresh`, or the first) starts with these reward weights, a JSON object `{"Channel": weight}`; the channels it does not name keep the weights compiled into the environment library |
+| `--history-every N` | keep a snapshot of the policy every N updates in `checkpoints/history/`, for `timeline` and the Time machine |
+| `--history-keep K` | keep at most K snapshots (default 32, at least 2): the first and the newest stay, the others thin out evenly in proportion |
+| `--no-curriculum` | train without the curriculum this time; its progress is kept |
+| `--curriculum FILE` | use another curriculum file |
+| `--until-curriculum` | train until the last stage of the curriculum is passed |
+| `--curriculum-stage NAME` | start at that stage when no curriculum state exists |
+| `--one-curriculum-stage` | stop when the stage changes |
+
+```sh
+ppokit-run train --project . --updates 1000 --until-passed mypong_validation --history-every 25
+```
+
+```
+Curriculum switched off in project.json: standard training (its stages are kept).
+Training environment seed 2, checkpoint every 10, budget additional.
+Training 'mypong' up to update 1000.
+update 1/1000  episodes 8  mean return -0.75  explained variance 0.0416107
+...
+evaluation 'mypong_validation' at update 150: 32 episodes, passed  [success.rate 1 ok]
+Suite 'mypong_validation' passed at update 150, checkpoint saved.
+```
+
+Each update line gives the episodes that ended during the update, their mean return, and
+the explained variance of the critic (1 perfect, 0 no better than a constant). Resuming
+says so:
+
+```
+Resuming from tr/mypong/checkpoints/latest.ppokit at update 30.
+```
+
+An update the learner cannot make (a loss, gradient or value that became non-finite) ends
+the run with exit code 1:
+
+```
+Update 42 failed: ...
+The learner undid it. The last good state, update 41, is saved as a save at that update would have saved it: train --resume restarts from that saved state (learner, environments, curriculum, reward weights): the rollout of the failed update is dropped, and the resumed run is not bit-identical to a run that never failed.
+```
+
+What is published then is exactly the generation of update 41, as `--save-every 1` would
+have saved it: the learner (weights, Adam states, value and observation statistics,
+generator), the policy, `generation.json` with the environments' training states, the
+curriculum and the reward weights of that update, and the curriculum status. The rollout
+of update 42 moved the environments, the curriculum window and the generator: none of that
+is published, and the journal (`metrics.jsonl`) and the history have no entry for update
+42. `train --resume` therefore restarts from update 41's saved state; it does not continue
+the interrupted rollout, so the run that follows is a valid continuation, not the one an
+uninterrupted run would have made. When update 41 was already saved the message says `is
+already saved`. With a network library other than the PPOKit graph networks, which does
+not promise to undo a failed update, nothing is saved and the last checkpoint stays.
+
+Also accepted, for projects that predate the current curriculum files:
+`--curriculum-last-stage NAME`, `--curriculum-threshold X` (0 to 1),
+`--curriculum-hostile-zones`, `--curriculum-no-hostile-zones`,
+`--curriculum-objective-layout NAME`. New projects do not need them.
+
+## eval
+
+```
+ppokit-run eval --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--environment-state FILE]
+                [--curriculum-stage NAME] [--replay [--xray]]
+```
+
+Plays the deterministic policy on the suite's seeds (every suite of `eval/` without
+`--suite`), checks the gates and writes `checkpoints/evaluation_<suite>.json`. A passing
+campaign of the suite that declares `"best"` may become the BEST.
+
+| Option | Meaning |
+|---|---|
+| `--replay` | also record every frame of the world in `checkpoints/evaluation_<suite>.ppkr`, for `ppokit-viewer` |
+| `--xray` | with `--replay`: record the Decision X-ray beside it (`.xray`): what the policy saw, its probabilities, the critic's value, the rewards |
+| `--environment-state FILE` | evaluate in an explicit environment context (a `context.json` of the history, for instance) |
+| `--curriculum-stage NAME` | evaluate at that stage of the curriculum |
+
+```sh
+ppokit-run eval --replay --xray --project . --suite mypong_validation
+```
+
+```
+Model LATEST  /tmp/docs-check/agents/mypong/checkpoints/policy.ppokit
+SHA-256 a696227c2279aa9935a732723318b406c5cb8af90f2ca5ae33ffa7b734b53b8e  update 150  contract
+Environment /tmp/docs-check/agents/mypong/mypong_environment.so
+Network /tmp/docs-check/agents/mypong/ppokit_graph_network.so
+Replay of 11476 frames: ./checkpoints/evaluation_mypong_validation.ppkr
+X-ray of 11476 records (verified): ./checkpoints/evaluation_mypong_validation.xray
+evaluation 'mypong_validation' at update 150: 32 episodes, passed  [success.rate 1 ok]
+```
+
+
+
+Evaluate an old snapshot: `--policy checkpoints/history/00000050/policy.ppokit` prints
+`evaluation 'mypong_validation' at update 50: ... not passed` and exits with code 3.
+
+Watch the replay:
+
+```sh
+ppokit-viewer --view mypong_visualiser --replay checkpoints/evaluation_mypong_validation.ppkr
+```
+
+`ppokit-viewer` options: `--view LIBRARY` (required: the project's visualiser), `--replay FILE`
+(repeatable; PageDown and PageUp switch), `--replay-label TEXT` (names the `--replay`
+before it), `--replay-start I` (first replay shown, from 0), `--replay-rate FPS`, `--xray
+FILE` (by default the `.xray` beside the replay is used). Without `--replay` it shows a
+live run. Keys: Space pause, Left/Right one frame, Up/Down speed, Home restart, X X-ray
+panel, Tab next agent.
+
+## play
+
+```
+ppokit-run play --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE]
+                [--realtime [--step-seconds S]] [--curriculum-stage NAME]
+```
+
+Plays N episodes (default 5) with the deterministic policy. `--realtime` waits
+`--step-seconds` (default 0.02) between steps, so that a live viewer can follow.
+
+```sh
+ppokit-run play --project . --episodes 3
+```
+
+```
+...
+Policy a696227c2279aa9935a732723318b406c5cb8af90f2ca5ae33ffa7b734b53b8e, context checkpoint.
+episode 1: return 5, 375 steps, terminated
+episode 2: return 5, 338 steps, terminated
+episode 3: return 5, 376 steps, terminated
+mean return over 3 episodes: 5
+```
+
+`--best` without a BEST fails: `ppokit-run: no BEST policy yet in ./checkpoints/best`.
+A project has a BEST once a suite with a `"best"` section has passed.
+
+## timeline
+
+```
+ppokit-run timeline --project DIR [--suite NAME] [--episodes E] [--xray]
+```
+
+Needs a history (`train --history-every N`). For each snapshot, plays the whole suite with
+that policy in the context it was saved with, records the first E episodes (default 1) in a
+replay and writes `checkpoints/timeline/<suite>/timeline.json` (`ppokit.timeline/1`). It
+refuses to run while a training holds the project.
+
+`timeline.json` records what it was played from: `suite_sha256` (the suite as played),
+`task_contract`, and the `policy_sha256` of each snapshot. A rebuild is published whole: the
+replays, X-rays and `timeline.json` are made in `checkpoints/timeline/.stage-<suite>/`, then
+take the place of the former folder at once. A build that fails or is stopped (Stop in the
+Studio, Ctrl+C) leaves the former timeline as it was, its replays included; the next build
+removes what it left. A build stopped between the two renames of that last step has a
+complete new timeline: the next build puts it in place first. On Windows, close the viewer
+playing a replay of the timeline before building it again: a folder whose files are open
+cannot be replaced, and the build then fails with the former timeline in place.
+
+```sh
+ppokit-run timeline --xray --project . --suite mypong_validation
+```
+
+```
+Timeline of 'mypong_validation': 7 snapshots, 32 episodes each.
+X-ray without value: the training artifact is of another generation than the policy file (another update, run or actor)
+X-ray of 109 records (verified): ./checkpoints/timeline/mypong_validation/00000000.xray
+update 0: mean return -0.625, not passed
+...
+update 150: mean return 5, passed
+Timeline: ./checkpoints/timeline/mypong_validation/timeline.json
+```
+
+"X-ray without value": a snapshot keeps the policy only, so the critic's value is shown for
+the latest snapshot alone. The same `--xray` placement bug as `eval` applies.
+
+## transfer
+
+```
+ppokit-run transfer --project DIR --from FILE
+```
+
+A checkpoint trained with another environment contract (`task.json` `"contract"`, for
+instance another aircraft) is refused by train, eval and play. `transfer` makes it this
+project's starting point on purpose: the training checkpoint (or the policy, for a policy
+file) is copied under this project's contract, tensors unchanged, and loaded to check that
+it fits. Nothing is overwritten.
+
+```sh
+ppokit-run transfer --project tr/mypong --from agents/mypong/checkpoints/latest.ppokit
+```
+
+```
+Transferred /tmp/docs-check/agents/mypong/checkpoints/latest.ppokit (training, update 150, environment '') to tr/mypong/checkpoints/latest.ppokit for the environment ''.
+```
+
+A second time: `ppokit-run: nothing is overwritten: transfer destination is already in use: tr/mypong/checkpoints/latest.ppokit`.
+
+## rewards
+
+```
+ppokit-run rewards --project DIR | --journal FILE [--last N]
+```
+
+Reads the journal (`checkpoints/metrics.jsonl`) and describes each reward channel over the
+last N updates (all by default): share of the signal, active steps, sum per episode,
+discounted sum, correlation with the return, then verdicts.
+
+```sh
+ppokit-run rewards --project . --last 20
+```
+
+```
+Updates 131-150: 10240 steps, 34 episodes
+  channel                 weight   step mean      |step|   share    active     episode  discounted     corr
+  Hit                          1     0.01289     0.01289     92%      1.3%       3.941       1.133    0.412
+  Miss                         1   -0.001074    0.001074    7.7%      0.1%     -0.3235     -0.1017    0.235
+  Hit (dominant): Dominant: 92% of the reward. The other channels hardly matter next to it; check their weights.
+```
+
+The verdicts and their thresholds: [Training stability](training-stability.md#the-reward-analyzer-ppokit-run-rewards).
+
+## report
+
+```
+ppokit-run report (--project DIR [--journal FILE] | --journal FILE) [--output FILE.html]
+```
+
+Writes one self-contained HTML page (no network access needed): totals, the verdict, the
+health cards, the PPO questions, every curve with what it means, the reward channels.
+Default output: `report.html` beside the journal. It prints the path:
+
+```
+./checkpoints/report.html
+```
+
+## sweep
+
+```
+ppokit-run sweep --project DIR --spec FILE [--parallel N] [--resume]
+```
+
+Trains a **copy** of the project for every combination of settings × weights × seeds,
+evaluates each copy on one suite, and ranks the configurations. The project itself is
+never written (see [Copies of a project](#copies-of-a-project), which `tune` shares). The
+spec (`ppokit.sweep/1`):
+
+```json
+{
+  "schema": "ppokit.sweep/1",
+  "updates": 100,
+  "seeds": [1, 2],
+  "suite": "mypong_validation",
+  "settings": [
+    { "name": "base" },
+    { "name": "fast", "ppo": { "actor_learning_rate": 0.0009, "critic_learning_rate": 0.003 } }
+  ]
+}
+```
+
+```
+Sweep: 4 runs (2 settings x 1 weight sets x 2 seeds), 4 to run, 2 at once, 100 updates each, into /tmp/docs-check/agents/lr.sweep.sweep.
+  start base__base__seed1
+...
+Ranked by success.rate (higher is better; fewer failed seeds first; ties: higher mean return) on suite 'mypong_validation' (mean over the evaluated seeds; no configuration is promoted):
+  rank settings             weights          seeds failed      mean    median       std       min       max      steps/s
+...
+```
+
+Keys: `updates` (required), `seeds` (required, 0 to 4294967295), `suite` (required),
+`settings` (list of `{"name", "ppo": {...}}`), `weights` (list of `{"name", "rewards":
+{"Channel": weight}}`), `rank_by` (a metric the suite reports, built-in or of the task such
+as `success.rate`; default: the suite's own goal, its first `"best"` criterion, else its
+first gate, else `mean_return`), `threads` (per run, default 1),
+`output` (relative to the spec; default `<spec name>.sweep`, outside the project). An
+existing output that holds runs is refused unless `--resume`, which runs only the unfinished
+runs (a start that was refused leaves nothing but the lock file, so the next start is not
+refused for it). Results: `summary.json`, `summary.txt`, one folder per run with
+`result.json` and `run.log`.
+
+The project is copied once, before the first run, into `base/` in the output: every run
+copies that snapshot, so editing or rebuilding the project while the sweep runs changes none
+of its runs (`--resume` keeps the snapshot the finished runs came from). A sweep holds its
+output folder while it runs: a second sweep into the same output is refused with "another
+search or sweep is running on ...". The lock is the operating system's, released when the
+process ends, even if it crashes or is killed, so it never needs cleaning up; its empty file
+`.ppokit-writer.lock` stays in the folder. A folder that cannot be locked at all (no right to
+write there, a read-only disk) is refused with "cannot lock ..." and the system's reason.
+
+Ranking: fewer failed seeds first, then the mean over the evaluated seeds of `rank_by`, in
+the direction the suite prefers for it; ties go to the higher mean return, then to the order
+of the spec. A seed fails when its run gives no score: the copy could not be made, the
+training stopped with an error (a crash, a divergence), the training ended before `updates`
+without an error and without completing its curriculum (the run's or a stage's
+`max_seconds` ran out), or the evaluation reported nothing. For a training that ended
+without an error, `result.json` gives the update it reached in `"updates"` (read from the
+generation the training published, whatever format its network library keeps its
+checkpoints in). A run that a time limit stopped early is not evaluated: `summary.json`
+counts such runs in `"stopped_early"` per configuration, and `summary.txt` names them below
+the table. A run whose curriculum completed before `updates` (its last stage passed its
+promotion) has succeeded: it is evaluated where it ended and ranked like any run;
+`result.json` gives `"curriculum_completed": true`, `summary.json` counts such runs in
+`"curriculum_completed"`, and `summary.txt` names them below the table.
+A failed seed counts against its configuration: a configuration whose bad seeds failed
+never ranks above one that evaluated all its seeds, however good the seeds that ran.
+`summary.json` gives `"evaluated"` and `"failed"` per configuration, `summary.txt` the
+`seeds` (evaluated) and `failed` columns. `success_rate` is the
+share of episodes that *terminated*: every Pong episode terminates, so rank Pong by
+`success.rate`. A `weights` variant trains its copies with `train --reward-weights`: the
+weights are compiled into the environment library, which the copies share.
+
+## tune
+
+```
+ppokit-run tune --project DIR [--budget-updates N] [--parallel P] [--seeds S] [--suite NAME] [--rank-by METRIC]
+ppokit-run tune --project DIR --apply
+```
+
+Tries 15 variations of `training.json` (the current settings, learning rates ×3 and ÷3,
+entropy, clip, epochs, minibatch, gamma, lambda), each on S seeds (default 2, from the seed
+of `training.json`). Successive halving: all candidates train to a third of the budget,
+the best third continue (resumed) to the next rung, up to `--budget-updates` (default 90:
+rungs at 10, 30 and 90). The current settings always continue, for comparison. Each run
+trains on one thread on a copy; nothing is changed in the project until `--apply`.
+
+Failed seeds count against their candidate. A seed fails when its run gives no score: its
+training stopped with an error it reported itself (an exit code from 1 to 128, such as a
+divergence), its evaluation reported nothing, or its training ended before the updates of its rung without an error and without
+completing its curriculum (a stage's `max_seconds` ran out). A run that a time limit stopped
+prints `failed (stopped at update 40 of 90 (a time limit), ...)` and its score in
+`summary.json` gives `"stopped_at"`. A run whose curriculum completed before the updates of
+its rung has succeeded: it is evaluated where it ended and scored like any other, prints
+`(curriculum completed at update 40 of 90, evaluated there)`, and its score in
+`summary.json` gives `"curriculum_completed_at"`; at the later rungs it resumes, has nothing
+left to train, and is evaluated again at the same update. Candidates are ranked by fewer
+failed seeds first, then by the mean over the
+evaluated seeds, then by the mean return, so a candidate whose bad seeds failed cannot climb
+above one that evaluated all its seeds. The leaderboard shows a score over fewer seeds as
+`0.75 (1 failed)`, and `summary.json` gives `"failed"` for every candidate at every rung and
+the order as `"rank_order": ["failed", "mean", "mean_return"]` (both new and optional:
+older summaries still read, their failures counted from their null scores).
+
+A run that cannot be carried out for a reason outside its training is no result of its
+settings, and the search stops instead of ranking it: its copy could not be made, a file of
+the search could not be read or written, or the training or the evaluation was ended by the
+system (a signal, such as a kill for lack of memory under a large `--parallel`, or a crash:
+an exit code above 128 or below 0). The search prints `tune: the run lr_high__seed2 could
+not be carried out: its training was ended by the system (exit code 137: ...) ... the search
+stops here, rung 1 unranked`, ends with exit code 1, and `summary.json` keeps the rungs
+ranked before it. Remove the cause and run the search again.
+
+A candidate replaces the current settings when, at the last rung, it failed fewer seeds than
+them, or as many and it leads them by more than the noise of the seeds. A candidate that
+failed more seeds never replaces them. Otherwise "Your current settings stay" and there is
+nothing to apply.
+
+The noise of the seeds is the spread of their scores pooled over every finalist (they all
+played the same seeds on the same suite), as a standard error of the difference, multiplied
+by a factor for the number of candidates tried, because the best of many looks better than
+it is. The factor is the Student t quantile of 5 % shared among the challengers, at the
+degrees of freedom of the pooled spread (the evaluated seeds of each finalist, minus one,
+summed): a spread measured on a few seeds may be much smaller than the true one. With the
+defaults (14 challengers, 2 seeds, 2 or 3 finalists) the factor is 11.8 or 6.6; it falls
+towards 2.69 as seeds are added. If no candidate is better than the current settings and the
+scores of the seeds spread normally, at most one search in twenty names a winner by chance
+(a simulation of the default search puts it between 0.5 % and 2 %, whether a seed's luck
+carries over from rung to rung or not). The price is that a small lead needs more seeds to
+be recognized. For a rate the margin is never less than one episode of the suite
+(1/episodes: a lead of 0.05 on a suite of 20 episodes is not enough).
+`summary.json` says it with `"winner_is_current"` (true: nothing to apply), `"challenger"`
+(the best other candidate), `"difference"` (its lead), `"margin"` (the lead it needed; null
+when the noise could not be measured) and `"resolution"` (the step of a rate, or null); the
+difference and the margin are null when the failed seeds decided.
+
+| Option | Meaning |
+|---|---|
+| `--suite NAME` | the suite that ranks the candidates. Default: the suite with `"best"`, else the first that runs during training (the validation suite, the one `--until-passed` names), else the first file of `eval/`. A confirmation suite stays the check you run after the search |
+| `--rank-by METRIC` | a metric of the suite (built-in or of the task). Default: the first `"best"` criterion, else the first gate, else `mean_return` |
+| `--parallel P` | runs at once |
+| `--seeds S` | seeds per candidate (default 2, at least 2: with one, the noise of the seeds cannot be measured and no candidate could ever win, so `--seeds 1` is refused before the search) |
+| `--apply` | write the winner of the last search into `training.json`; the old file is kept as `training.json.before-tune` (later applies keep theirs as `training.json.before-tune-2`, `-3`...: the first copy is never replaced). Refused when the project changed since the search (see below) |
+
+```sh
+ppokit-run tune --project . --parallel 2
+```
+
+```
+Tune: 15 candidates x 2 seeds around training.json, successive halving over 3 rungs (to updates 10, 30, 90; the best third continues, resumed), ranked by success.rate (higher is better) on suite 'mypong_validation', 2 at once, into .../checkpoints/tune.
+Rung 1/3: 15 candidates, 15 runs, to update 10
+  run 1/15 ... 
+  continue: current, lr_high, clip_low, epochs_low, gamma_short, gamma_long
+...
+Winner: lr_high, success.rate 0.75 after 90 updates, against 0.375 for the current settings (a lead of 0.375, more than the noise of the seeds, ...).
+  Actor learning rate: 0.0003 -> 0.0009 (3x larger). Adam step size of the policy network.
+  Critic learning rate: 0.001 -> 0.003 (3x larger). Adam step size of the value network.
+Nothing was changed. To write these settings into training.json: ppokit-run tune --project "..." --apply
+```
+
+```sh
+ppokit-run tune --project . --apply
+```
+
+```
+Applied the settings of 'lr_high' to .../training.json (the former file is kept as training.json.before-tune):
+  Actor learning rate: 0.0003 -> 0.0009 (3x larger). Adam step size of the policy network.
+  Critic learning rate: 0.001 -> 0.003 (3x larger). Adam step size of the value network.
+```
+
+The search lives in `checkpoints/tune/` (`summary.json`, `ppokit.tune/1`, `base/` and
+`runs/`); a new search replaces it. `summary.json` is rewritten after each rung; a write
+that fails then (a full disk, say) is reported and the search goes on, since the next rung
+writes it whole again. Only a failure of the last write ends the search with an error. The
+Studio's Training page shows it as "Find good settings".
+
+Before the first run, the project is copied once into `checkpoints/tune/base/`; the search
+reads its settings, task and suites there, and every run copies that snapshot. Editing the
+project or rebuilding its libraries while the search runs therefore changes none of its
+candidates. The snapshot is made beside the former search (`base.partial`) before anything
+of it is removed: a copy that is refused leaves the former search, its summary and its runs
+as they were. A search holds `checkpoints/tune/` while it runs: a second search on the same
+project (from another terminal, or the Studio) is refused with "another search or sweep is
+running on ..." and leaves the first one alone. The lock is the operating system's,
+released when the process ends, even if it crashes or is killed, so a lock is never stale;
+its empty file `.ppokit-writer.lock` stays in the folder.
+
+`summary.json` records what the candidates were measured on, in `"inputs"`: the SHA-256 of
+`training.json` without the settings the candidates change, of `task.json`, of
+`network.json`, of `project.json` and of the curriculum file it names (each read as JSON, so
+a file only formatted again keeps its digest), of the environment library it loads (its
+bytes, wherever it is found), and the identity of the ranking suite as ppokit-run plays it
+(the same `suite_sha256` as in evaluation reports and timelines, so a suite whose seeds are
+only written another way keeps it). `--apply` (and the Studio's Apply) refuses, naming the
+file, when one of them changed since the search (a rebuilt environment library, a curriculum
+switched off in `project.json`...), or when a setting another candidate tried is no longer
+the value the search started from: run the search again. A summary written before
+`"inputs"` existed is still applied, checking only the values the winner changes; one
+written before `"project_sha256"`, `"curriculum_sha256"` and `"environment_sha256"` is
+checked on the digests it has.
+
+### Copies of a project
+
+`sweep` and `tune` train throw-away copies of the project, one per run (in the sweep's
+output, or in `checkpoints/tune/runs/<run>/project`), made from the snapshot each takes once
+before its first run (`base/`); `bench` measures one in a temporary folder. The three make
+them the same way. A copy is whole by itself, and everything it writes stays inside it:
+
+- Symbolic links (and Windows junctions) are copied as what they point to: a linked
+  `training.json` becomes a real file of the copy, a linked folder a real folder. Nothing
+  written in the copy can reach the original through a link. Only the snapshot (`base/`)
+  reads the links: the runs copy the snapshot, which holds none, so linked data is read
+  once, though each run's copy holds its own copy of it.
+- The checkpoints folder is left out, wherever `project.json` puts it (`"checkpoints":
+  {"root": ...}`) and whatever path or link leads to it: each copy starts its own.
+- The folders at the top of the project that no run reads are left out: hidden folders
+  (version control such as `.git`, `.svn`, `.hg`; editor folders such as `.vs`, `.idea`) and
+  build trees, named `build`, `build-*`, `build_*` or `cmake-build-*` (a folder such as
+  `buildings/` is copied), which can weigh gigabytes. A folder that holds a file
+  `project.json` names is kept whatever its name: the environment or network library
+  (`"libraries": {"environment": "build/Release/myenv_environment"}` keeps `build/`),
+  `settings`, `learnerSettings` and `externalCurriculum`. A file `project.json` names that no
+  copy can hold (one in the checkpoints folder) is refused before anything is copied, the
+  key named.
+- A link that leads back to a folder being copied (a loop) is refused. A link to nothing
+  (such as the `.#task.json` an editor makes while `task.json` is being edited) is left out,
+  with a note (`Note: ... is a link to nothing; the copy leaves it out.`); one that
+  `project.json` names, or that lies on the way to a file it names, is refused, the key
+  named.
+- The files a run writes, as `project.json` names them (`checkpoints.root`,
+  `checkpoints.training`, `checkpoints.policy`, `checkpoints.training_policy`, `journal`,
+  `externalCurriculumProgress`), must lie inside the copy. A path that climbs out with
+  `..` is refused, the key named (for example `project.json "journal" leads outside the
+  project`); an absolute path is already refused when the project is read.
+
+## export
+
+```
+ppokit-run export --project DIR --output FILE.h [--model BEST|LATEST | --policy FILE] [--name PREFIX]
+```
+
+Writes the actor as one C99 header. Default model: the BEST if there is one, else the
+latest policy. `--name` changes the prefix of the generated names (default `policy`).
+
+```
+Exported ./checkpoints/policy.ppokit (task 'mypong', 5 observations, 1 actions) to /tmp/docs-check/pong_policy.h.
+Use it: #define POLICY_IMPLEMENTATION in one source file, include the header, then policy_reset(&state) and policy_act(&state, observation, action).
+```
+
+How to use it, and what it cannot export: [Ship your agent](ship-your-agent.md).
+
+## bench
+
+```
+ppokit-run bench --project DIR [--updates N] [--threads auto|N] [--json FILE]
+```
+
+Trains N updates (default 10) on a temporary copy of the project and reports medians.
+Nothing is written into the project. The copy is made as `sweep` and `tune` make theirs
+([Copies of a project](#copies-of-a-project)): without the checkpoints folder, hidden
+folders (`.git`...) and build trees (`build`, `build-*`, `build_*`, `cmake-build-*`) that
+hold no file `project.json` names; it is removed at the end,
+also after Ctrl+C. `--json` writes the figures (`ppokit.bench/1`).
+
+```
+Benchmark of 'mypong' (.): 3 updates, 1 environment, nothing is written into the project.
+  collection   427031 environment steps/s  (0.0012 s for 512 steps)
+    decide       0.0006 s  51.2 %
+    environment  0.0000 s  2.4 %
+    record       0.0005 s  44.0 %
+  update       0.0068 s/update  75818 rows/s  (512 rows)
+  inference    1 agent: median 0.90 us, p99 1.39 us  (20000 calls)
+Medians over 3 updates; collection on 1 thread, updates on up to 4, 4 processors.
+Measures written to /tmp/docs-check/bench.json.
+```
+
+What the figures mean and how to act on them: [Performance](performance.md).
+
+## Other programs
+
+| Program | Usage |
+|---|---|
+| `ppokit-new` | `ppokit-new <name> [--into DIR] [--template NAME] [--curriculum]`, `ppokit-new --list-templates`; see [Templates](templates.md) |
+| `ppokit-studio` | `ppokit-studio` (start screen), `ppokit-studio <project folder>`, `ppokit-studio --check <task.json> <network.json>` (validate a network, no window); see [Studio](studio.md) |
+| `ppokit-viewer` | see [eval](#eval) above |

@@ -1,5 +1,5 @@
 /**
- * @file include/ppokit/view/sdk.hpp
+ * @file ppokit/view/sdk.hpp
  * @brief C++ SDK of a Visualiseur DLL: the observer that sends frames, and the views that
  *        draw them in ppokit-viewer.
  * @details The observer half is a component (ppokit/component/sdk.hpp) declared Observer();

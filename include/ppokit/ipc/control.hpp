@@ -86,6 +86,9 @@ class Supervisor final
     std::unique_ptr<Impl> impl_;
 };
 
+/** @brief Something else than the supervisor that ends a pause: polled, true once it asks the run to go on. */
+using PauseInterrupt = bool (*)() noexcept;
+
 /** @brief Worker side. Its communication thread handles retries and heartbeat during optimization or pause. */
 class Worker final
 {
@@ -97,6 +100,17 @@ class Worker final
 
     /** @brief At a simulation boundary, wait only on a requested pause. False once Stop is latched. */
     bool Continue();
+    /**
+     * @brief As Continue(), for a run something else may stop too (a signal of the process):
+     *        a pause also ends once `interrupted` returns true.
+     * @param interrupted Polled during a pause, about every PauseInterruptPollMilliseconds;
+     *        null: only the supervisor ends the pause.
+     * @return False once Stop is latched. An interruption alone returns true: the caller,
+     *         which knows its reason, acts on it.
+     */
+    bool Continue(PauseInterrupt interrupted);
+    /** @brief Time between two polls of a pause's interruption. */
+    static constexpr int PauseInterruptPollMilliseconds = 50;
     bool Stopping() const noexcept;
     void Saving() noexcept;
     /**

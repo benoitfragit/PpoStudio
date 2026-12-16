@@ -25,12 +25,35 @@ constexpr float ColumnWidth = 680.F;
 /** @brief Side of the logo and of the action tiles. */
 constexpr float LogoSide = 72.F;
 constexpr float TileSide = 116.F;
+/** @brief Height of a template card of the "New project" form, in text lines. */
+constexpr float CardLines = 5.8F;
+/** @brief Cards per row of the form. */
+constexpr std::size_t CardColumns = 2;
+/** @brief Narrowest card, in font sizes: a minimised or very narrow window still gives a drawable card. */
+constexpr float SmallestCardInEms = 8.F;
+/** @brief Lines of the "New project" form besides the cards (EstimatedHeight). */
+constexpr float FormLines = 9.F;
 
-void CopyInto(std::array<char, 512>& buffer, std::string const& text)
+template<std::size_t Size>
+void CopyInto(std::array<char, Size>& buffer, std::string const& text)
 {
     std::size_t const length = std::min(text.size(), buffer.size() - 1);
     std::memcpy(buffer.data(), text.data(), length);
     buffer[length] = '\0';
+}
+
+/** @brief Centre of the widget drawn last, in pixels. */
+ImVec2 LastItemCenter()
+{
+    ImVec2 const low = ImGui::GetItemRectMin();
+    ImVec2 const high = ImGui::GetItemRectMax();
+    return ImVec2((low.x + high.x) * 0.5F, (low.y + high.y) * 0.5F);
+}
+
+/** @brief The template of the form at `index`. */
+tools::ProjectTemplate const& TemplateAt(std::size_t index)
+{
+    return tools::ProjectTemplates()[index];
 }
 
 } // namespace
@@ -58,6 +81,7 @@ std::optional<StartChoice> StartView::TakeChoice()
 
 void StartView::Draw()
 {
+    hotspots_ = Hotspots{};
     float const width = std::min(ColumnWidth, ImGui::GetContentRegionAvail().x);
     // The content sits a little above the middle of the window, as on MFDStudio's start page.
     float const free = ImGui::GetContentRegionAvail().y - EstimatedHeight();
@@ -66,7 +90,11 @@ void StartView::Draw()
     // A column of its own, so that centered text is centered in the column, not in the window.
     ImGui::BeginChild("start-column", ImVec2(width, 0.F), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
     ImGui::PushItemWidth(width);
-    DrawBrand(width);
+    if (!creating_)
+    {
+        // The form needs the height of the logo: the whole of it then fits a window of the default size.
+        DrawBrand(width);
+    }
     DrawActions(width);
     if (!error_.empty())
     {
@@ -92,8 +120,10 @@ float StartView::EstimatedHeight() const
 {
     float const line = ImGui::GetFrameHeightWithSpacing();
     float const recentRows = static_cast<float>(std::max<std::size_t>(recent_.size(), 1));
-    float const formLines = creating_ ? 9.F : (typingPath_ ? 2.F : 0.F);
-    return LogoSide + TileSide + line * (7.F + formLines + 1.6F * recentRows);
+    float const cardRows =
+        static_cast<float>((tools::ProjectTemplates().size() + CardColumns - 1) / CardColumns);
+    float const formLines = creating_ ? FormLines + cardRows * CardLines : (typingPath_ ? 2.F : 0.F);
+    return (creating_ ? 0.F : LogoSide) + TileSide + line * (7.F + formLines + 1.6F * recentRows);
 }
 
 void StartView::DrawBrand(float width)
@@ -125,13 +155,21 @@ void StartView::DrawActions(float width)
         OpenFolder();
     }
     ImGui::SameLine(0.F, spacing);
-    if (IconTile("New project", StudioIcon::New,
-            "Create a project that already trains (a point that moves to a target), to change into your own task. "
-            "Its program has to be built once.",
-            TileSide))
+    bool const newProject = IconTile("New project", StudioIcon::New,
+        "Create a project that already trains, from a template (a point that moves to a target, Pong, a team, "
+        "a task that needs memory), to change into your own task. Its program has to be built once.",
+        TileSide);
+    hotspots_.newProject = LastItemCenter();
+    if (newProject)
     {
-        creating_ = !creating_;
-        typingPath_ = false;
+        if (creating_)
+        {
+            creating_ = false;
+        }
+        else
+        {
+            OpenCreateForm();
+        }
     }
     ImGui::Spacing();
     CenteredText("Open an existing project folder, or create a new one.", MutedText);
@@ -170,13 +208,126 @@ void StartView::DrawOpenByPath(float width)
     EndPanel();
 }
 
+void StartView::OpenCreateForm()
+{
+    creating_ = true;
+    typingPath_ = false;
+}
+
+bool StartView::ChooseTemplate(std::string const& name)
+{
+    tools::ProjectTemplate const* const chosen = tools::FindProjectTemplate(name);
+    if (chosen == nullptr)
+    {
+        return false;
+    }
+    template_ = static_cast<std::size_t>(chosen - tools::ProjectTemplates().data());
+    // A curriculum cannot be asked of a template that has none.
+    enableCurriculum_ = enableCurriculum_ && chosen->hasCurriculum;
+    return true;
+}
+
+std::string const& StartView::ChosenTemplate() const
+{
+    return TemplateAt(template_).name;
+}
+
+void StartView::FillCreateForm(std::string const& name, std::filesystem::path const& parent)
+{
+    CopyInto(nameBuffer_, name);
+    CopyInto(locationBuffer_, parent.string());
+}
+
+bool StartView::RequestCreate()
+{
+    std::string const name = nameBuffer_.data();
+    if (!tools::ValidProjectName(name) || locationBuffer_[0] == '\0')
+    {
+        return false;
+    }
+    choice_ = StartChoice{StartChoice::Kind::Create, std::filesystem::path(locationBuffer_.data()), name,
+        enableCurriculum_ && TemplateAt(template_).hasCurriculum, ChosenTemplate()};
+    creating_ = false;
+    return true;
+}
+
+/**
+ * @brief One template as a card: its title, what it teaches and one sentence on the task.
+ * @return True when the card was clicked.
+ */
+bool StartView::DrawTemplateCard(std::size_t index, ImVec2 size)
+{
+    tools::ProjectTemplate const& card = TemplateAt(index);
+    bool const selected = index == template_;
+    ImGui::PushID(card.name.c_str());
+    ImVec2 const corner = ImGui::GetCursorScreenPos();
+    bool const clicked = ImGui::InvisibleButton("card", size);
+    bool const hovered = ImGui::IsItemHovered();
+    hotspots_.cards.push_back(ImVec2(corner.x + size.x * 0.5F, corner.y + size.y * 0.5F));
+    ImDrawList& drawList = *ImGui::GetWindowDrawList();
+    ImVec2 const opposite(corner.x + size.x, corner.y + size.y);
+    float const rounding = ImGui::GetStyle().FrameRounding;
+    drawList.AddRectFilled(corner, opposite,
+        ImGui::ColorConvertFloat4ToU32(selected || hovered ? RaisedSurface : PanelSurface), rounding);
+    drawList.AddRect(corner, opposite, ImGui::ColorConvertFloat4ToU32(selected ? PrimaryAccent : FrameOutline),
+        rounding, 0, selected ? 2.F : 1.F);
+    // The texts are drawn over the button, wrapped to the card.
+    ImVec2 const padding = ImGui::GetStyle().FramePadding;
+    float const wrap = size.x - 2.F * padding.x;
+    float const line = ImGui::GetTextLineHeightWithSpacing();
+    ImVec2 at(corner.x + padding.x, corner.y + padding.y);
+    drawList.AddText(at, ImGui::GetColorU32(ImGuiCol_Text), card.title.c_str());
+    at.y += line;
+    drawList.AddText(ImGui::GetFont(), ImGui::GetFontSize(), at, ImGui::ColorConvertFloat4ToU32(PrimaryAccent),
+        card.teaches.c_str(), nullptr, wrap);
+    at.y += ImGui::CalcTextSize(card.teaches.c_str(), nullptr, false, wrap).y + ImGui::GetStyle().ItemSpacing.y;
+    drawList.AddText(ImGui::GetFont(), ImGui::GetFontSize(), at, ImGui::ColorConvertFloat4ToU32(MutedText),
+        card.summary.c_str(), nullptr, wrap);
+    if (hovered)
+    {
+        ImGui::SetTooltip("%s\nppokit-new <name> --template %s writes the same project.",
+            card.watchable ? "It has a world: its evaluations can be replayed in the viewer."
+                           : "It has no world: nothing to replay in the viewer.",
+            card.name.c_str());
+    }
+    ImGui::PopID();
+    return clicked;
+}
+
+/** @brief The templates as rows of cards; a click selects the one the project starts from. */
+void StartView::DrawTemplateCards(float width)
+{
+    float const spacing = ImGui::GetStyle().ItemSpacing.x;
+    float const cardWidth = (width - spacing * static_cast<float>(CardColumns - 1)) / static_cast<float>(CardColumns);
+    ImVec2 const size(std::max(cardWidth, ImGui::GetFontSize() * SmallestCardInEms),
+        ImGui::GetTextLineHeightWithSpacing() * CardLines);
+    for (std::size_t index = 0; index < tools::ProjectTemplates().size(); ++index)
+    {
+        if (index % CardColumns != 0)
+        {
+            ImGui::SameLine(0.F, spacing);
+        }
+        if (DrawTemplateCard(index, size))
+        {
+            ChooseTemplate(TemplateAt(index).name);
+        }
+    }
+}
+
 void StartView::DrawCreate(float width)
 {
     ImGui::Spacing();
-    float const height = ImGui::GetFrameHeightWithSpacing() * 7.F + 2.F * ImGui::GetStyle().WindowPadding.y;
+    float const cardRows =
+        static_cast<float>((tools::ProjectTemplates().size() + CardColumns - 1) / CardColumns);
+    float const height = ImGui::GetFrameHeightWithSpacing() * 7.F
+        + (ImGui::GetTextLineHeightWithSpacing() * CardLines + ImGui::GetStyle().ItemSpacing.y) * cardRows
+        + 2.F * ImGui::GetStyle().WindowPadding.y;
     BeginPanel("create", ImVec2(width, height));
     ImGui::TextUnformatted("Create a project");
-    MutedWrapped("Choose a name and the folder that will contain your new project.");
+    MutedWrapped("Choose what the project starts from: each one trains once built (its README.md says how), and "
+                 "shows one thing.");
+    DrawTemplateCards(ImGui::GetContentRegionAvail().x);
+    MutedWrapped("Then choose a name and the folder that will contain your new project.");
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.F);
     ImGui::InputTextWithHint("Name", "e.g. lander", nameBuffer_.data(), nameBuffer_.size());
     HelpMark("Lowercase letters, digits and '_', starting with a letter. It names the folder and the program.");
@@ -207,12 +358,12 @@ void StartView::DrawCreate(float width)
         MutedWrapped("Name: start with a lowercase letter; use lowercase letters, digits or underscores.");
     else if (locationBuffer_[0] == '\0')
         MutedWrapped("Choose a parent folder to enable Create.");
-    if (IconLabelButton("Create", StudioIcon::New,
-            valid ? "Write the project folder and open it." : "Enter a valid name and parent folder first.", valid, true))
+    bool const create = IconLabelButton("Create", StudioIcon::New,
+        valid ? "Write the project folder and open it." : "Enter a valid name and parent folder first.", valid, true);
+    hotspots_.create = LastItemCenter();
+    if (create)
     {
-        choice_ = StartChoice{
-            StartChoice::Kind::Create, std::filesystem::path(locationBuffer_.data()), name, enableCurriculum_};
-        creating_ = false;
+        RequestCreate();
     }
     ImGui::SameLine();
     if (ImGui::Button("Cancel"))

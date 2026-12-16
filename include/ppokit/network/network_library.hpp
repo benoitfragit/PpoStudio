@@ -71,7 +71,26 @@ struct NetworkFunctions final
     decltype(&ppokit_team_learner_updates) teamLearnerUpdates = nullptr;
     decltype(&ppokit_team_learner_error) teamLearnerError = nullptr;
     decltype(&ppokit_team_learner_destroy) teamLearnerDestroy = nullptr;
+    /* Optional functions: null when the library does not have them. */
+    decltype(&ppokit_learner_set_threads) learnerSetThreads = nullptr;
+    decltype(&ppokit_learner_decide_all) learnerDecideAll = nullptr;
+    decltype(&ppokit_learner_value_all) learnerValueAll = nullptr;
+    decltype(&ppokit_team_learner_set_threads) teamLearnerSetThreads = nullptr;
 };
+
+/** @brief Backend name of a graph network DLL built for one task (ppokit_add_network_library). */
+inline constexpr char FixedGraphBackend[] = "graph";
+
+/**
+ * @brief Whether a learner of this backend (PpokitNetworkInfo::backend) is known to undo an
+ *        update that fails: weights, optimizers, generator and statistics are then those of
+ *        the last completed update, which may be saved and published.
+ * @details True for the PPOKit graph backends (FixedGraphBackend, PPOKIT_GRAPH_DYNAMIC_BACKEND).
+ * The ABI lets any other library fail after some minibatches: its state after a failure is
+ * not the one of a completed update, and must not be published.
+ * @param backend The backend name; null for none.
+ */
+bool UndoesFailedUpdates(char const* backend) noexcept;
 
 /** @brief A loaded network DLL; it stays loaded while a policy or a learner uses it. */
 class NetworkLibrary final
@@ -81,6 +100,7 @@ public:
      * @brief Loads a network DLL.
      * @param reference A path, or a bare name looked up in `directory` with the platform's
      *        suffix (.dll, .so, .dylib).
+     * @param directory Folder searched for a bare name.
      * @throws std::runtime_error when it is missing, is not a network DLL, or was built for
      *         another ABI. A single-agent DLL (agentCapacity 1) has the policy and learner
      *         functions bound, a team DLL the team functions.
@@ -160,6 +180,23 @@ public:
     void Decide(float const* observation, float* action, double& logProbability, double& value,
         std::uint32_t environment = 0);
     double Value(float const* observation, std::uint32_t environment = 0);
+    /**
+     * @brief Decide for every environment (Environments() buffers and values, environment 0
+     *        first): the results of the calls in turn, bit for bit, from one pass of the
+     *        networks when the library has one (in turn otherwise).
+     */
+    void DecideAll(float const* const* observations, float* const* actions, double* logProbabilities,
+        double* values);
+    /**
+     * @brief Whether the library values several observations in one call
+     *        (ppokit_learner_value_all). Without it ValueAll values them in turn, all before the
+     *        next call: a host that must keep the order such a library always saw (Value then
+     *        Append, environment after environment) calls Value itself.
+     */
+    bool ValuesAtOnce() const noexcept;
+    /** @brief Value for `count` observations, each of another environment: as the calls in turn, bit for bit. */
+    void ValueAll(std::uint32_t const* environments, float const* const* observations, double* values,
+        std::size_t count);
     void Append(PpokitTransition const& transition, std::uint32_t environment = 0);
     /**
      * @brief The episodes in progress were abandoned (the environments are about to be reset
@@ -172,6 +209,12 @@ public:
     void Save(std::filesystem::path const& trainingFile, std::filesystem::path const& policyFile);
     void Load(std::filesystem::path const& trainingFile);
     std::uint64_t Updates() const;
+    /**
+     * @brief Threads the following updates may compute on, the caller's included (0: one per
+     *        processor). They change no result.
+     * @return False when the library has no such option: its updates stay as they are.
+     */
+    bool SetUpdateThreads(std::size_t threads);
     PpokitNetworkInfo const& Info() const noexcept { return library_->Info(); }
 
 private:
@@ -246,6 +289,8 @@ public:
     void Save(std::filesystem::path const& trainingFile, std::filesystem::path const& policyFile);
     void Load(std::filesystem::path const& trainingFile);
     std::uint64_t Updates() const;
+    /** @brief As Learner::SetUpdateThreads. */
+    bool SetUpdateThreads(std::size_t threads);
     PpokitNetworkInfo const& Info() const noexcept { return library_->Info(); }
 
 private:

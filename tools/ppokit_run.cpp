@@ -10,10 +10,18 @@
  * @verbatim
  * ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N] [--fresh | --resume] [--until-passed SUITE]
  *                  [--evaluate-every N] [--max-seconds S] [--threads auto|N]
- * ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE]
+ * ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--replay [--xray]]
  * ppokit-run play  --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE] [--realtime [--step-seconds S]]
+ * ppokit-run timeline --project DIR [--suite NAME] [--episodes E] [--xray]
  * ppokit-run transfer --project DIR --from FILE
+ * ppokit-run bench --project DIR [--updates N] [--threads auto|N] [--json FILE]
  * @endverbatim
+ *
+ * Decision X-ray: `eval --replay --xray` and `timeline --xray` record, beside each replay, what
+ * the policy saw and had in mind at every frame (ppokit/view/xray.hpp), read from a host-side
+ * shadow of the played policy (tools/xray_probe.hpp). The shadow only reads the signals of the
+ * loop: the replay, the report and every score are the same with and without it. A network
+ * library that is not a PPOKit graph backend has no shadow ("X-ray unavailable").
  *
  * train starts from the project's training checkpoint when it has one (`--resume` requires
  * it), and `--fresh` starts over: the former run is archived in checkpoints/archive/, and only
@@ -48,22 +56,41 @@
  * Several environments: training.json "ppo": {"environments": N} makes train collect each
  * rollout from N environments of the project stepped together (same rollout size, shared
  * equally; environment 0 has the seed of a single-environment run, the others derive theirs
- * from it). At each step the learner decides for every environment in turn on the main
- * thread, the environments step, then the learner records their transitions in the same
- * order. `--threads` only says how many threads run those steps, for an environment library
+ * from it). At each step the learner decides for every environment on the main thread
+ * (the PPOKit graph networks run once over all of them, and draw the actions in environment
+ * order: the result of deciding for each in turn, bit for bit), the environments step, then
+ * the learner records their transitions in the same order. `--threads` says how many threads run those steps, for an environment library
  * that declares parallel instances; it changes the speed and no result. With auto, the
  * default, the run times its first steps on one thread and then takes as many threads as
  * the environments and the processor allow, but only when the steps cost enough for
  * threads to pay. The observers watch one environment, the
  * first unless the Studio chooses another. Evaluation and play use one environment.
  *
+ * Updates: the same `--threads` (auto: one per processor) is given to the learner of a PPOKit
+ * graph network library, which shares the large passes of an update between its threads
+ * (ppokit/graph/parallel.hpp): every checkpoint, journal value and action is the same, bit for
+ * bit, whatever the number of threads. `--threads 1` keeps the update on the main thread;
+ * networks too small for threads to pay stay there by themselves, and create no thread.
+ *
  * Teams: when task.json allows several agents ("agents" max above 1), the environment and
  * the network DLLs work on rows of agents and the network DLL is a team learner (MAPPO):
  * it chooses every present agent's action at once and updates by itself when its rollout
  * is full. A team's learner saves only between rollouts, so a stop asked during a
  * collection takes effect at the next update.
+ *
+ * A failed update (a non-finite loss, gradient or value): the PPOKit learners undo it, for one
+ * agent and for a team; train then publishes the state of the last completed update when it is
+ * not saved yet, names the update and the cause, and exits with code 1. Another network
+ * library does not promise that undo: nothing is saved after its failure (exit 1).
+ *
+ * Stop: Ctrl+C or SIGTERM is answered at once on standard error, then the training stops at
+ * its next update boundary (or at the next step of an evaluation campaign) with a save, as a
+ * Studio Stop; a second Ctrl+C kills it. A stopped run exits 0, except a run of
+ * `--until-passed SUITE` whose suite has not passed: exit 3, as when its budget ends.
  */
 #include "ppokit_run_tools.hpp"
+#include "stop_request.hpp"
+#include "xray_probe.hpp"
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/component/native_module.hpp"
@@ -72,14 +99,17 @@
 #include "ppokit/eval/evaluation.hpp"
 #include "ppokit/ipc/control.hpp"
 #include "ppokit/network/network_library.hpp"
+#include "ppokit/runtime/history.hpp"
 #include "ppokit/runtime/potential_shaping.hpp"
 #include "ppokit/runtime/observers.hpp"
 #include "ppokit/view/replay.hpp"
+#include "ppokit/view/xray.hpp"
 #include "ppokit/runtime/curriculum.hpp"
 #include "ppokit/runtime/reward_ledger.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/runtime/run_state.hpp"
 #include "ppokit/runtime/step_pool.hpp"
+#include "ppokit/runtime/update_threads.hpp"
 #include "ppokit/runtime/writer_lock.hpp"
 #include "ppokit/runtime/publication.hpp"
 #include "ppokit/runtime/weight_request.hpp"
@@ -107,11 +137,13 @@
 #include <memory>
 #include <numeric>
 #include <cctype>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -181,7 +213,24 @@ struct Options final
     std::optional<std::size_t> threads;
     /** @brief eval: record the world frames of the campaign's episodes beside its report (--replay). */
     bool replay = false;
+    /** @brief train: updates between two snapshots of the learning history (--history-every N); 0 keeps none. */
+    std::uint64_t historyEvery = 0;
+    /** @brief train: most snapshots the history keeps (--history-keep K); nothing for the default. */
+    std::optional<std::uint64_t> historyKeep;
+    /** @brief eval --replay, timeline: record the decision X-ray beside each replay (--xray). */
+    bool xray = false;
+    /** @brief bench: also write the measures to this file (--json FILE, ppokit.bench/1). */
+    fs::path json;
+    /**
+     * @brief train: the reward weights a new run starts with (--reward-weights FILE, a JSON
+     *        object {"Channel": weight}); the channels it does not name keep the weights of
+     *        the environment library.
+     */
+    fs::path rewardWeights;
 };
+
+/** @brief timeline: episodes of each snapshot's campaign recorded in its replay, when --episodes does not say. */
+constexpr std::uint64_t DefaultTimelineEpisodes = 1;
 
 /** @brief Exit code of a training that never passed its --until-passed suite, or an evaluation that failed. */
 constexpr int NotPassedExitCode = 3;
@@ -225,12 +274,12 @@ Options ParseOptions(int argc, char** argv)
 {
     if (argc < 2)
     {
-        throw UsageError("give a command: train, eval, play, transfer, rewards or sweep");
+        throw UsageError("give a command: train, eval, play, timeline, transfer, rewards, report or sweep");
     }
     Options options;
     options.command = argv[1];
     if (options.command != "train" && options.command != "eval" && options.command != "play"
-        && options.command != "transfer")
+        && options.command != "timeline" && options.command != "transfer" && options.command != "bench")
     {
         throw UsageError("unknown command '" + options.command + "'");
     }
@@ -278,6 +327,11 @@ Options ParseOptions(int argc, char** argv)
         {
             options.curriculumHostileZones = false;
         }
+        else if (argument == "--xray")
+        {
+            options.xray = true;
+        }
+        // Every flag without a value is above: a flag below takes the next argument.
         else if (!hasValue)
         {
             throw UsageError("unknown argument or missing value: '" + argument + "'");
@@ -301,6 +355,14 @@ Options ParseOptions(int argc, char** argv)
         else if (argument == "--episodes")
         {
             options.episodes = ReadCount(argument, argv[++index]);
+        }
+        else if (argument == "--history-every")
+        {
+            options.historyEvery = ReadCount(argument, argv[++index]);
+        }
+        else if (argument == "--history-keep")
+        {
+            options.historyKeep = ReadCount(argument, argv[++index]);
         }
         else if (argument == "--step-seconds")
         {
@@ -368,6 +430,14 @@ Options ParseOptions(int argc, char** argv)
             std::string const value = argv[++index];
             options.threads = value == "auto" ? 0 : static_cast<std::size_t>(ReadCount(argument, value));
         }
+        else if (argument == "--json")
+        {
+            options.json = argv[++index];
+        }
+        else if (argument == "--reward-weights")
+        {
+            options.rewardWeights = argv[++index];
+        }
         else
         {
             throw UsageError("unknown argument '" + argument + "'");
@@ -395,10 +465,31 @@ Options ParseOptions(int argc, char** argv)
     {
         throw UsageError("transfer takes --from FILE, and only transfer does");
     }
-    if (options.threads && options.command != "train")
-        throw UsageError("--threads applies only to train");
+    if (options.threads && options.command != "train" && options.command != "bench")
+        throw UsageError("--threads applies to train and bench");
+    if (!options.json.empty() && options.command != "bench")
+        throw UsageError("--json applies to bench");
+    if (!options.rewardWeights.empty() && options.command != "train")
+        throw UsageError("--reward-weights applies to train");
+    if (options.command == "bench" && options.updates && *options.updates == 0)
+        throw UsageError("bench --updates requires at least one update");
     if (options.replay && options.command != "eval")
         throw UsageError("--replay applies only to eval");
+    if (options.xray && options.command != "eval" && options.command != "timeline")
+        throw UsageError("--xray applies only to eval --replay and to timeline");
+    if (options.xray && options.command == "eval" && !options.replay)
+        throw UsageError("--xray goes with --replay: the X-ray is recorded beside the replay");
+    if ((options.historyEvery != 0 || options.historyKeep) && options.command != "train")
+        throw UsageError("--history-every and --history-keep apply only to train");
+    if (options.historyKeep && options.historyEvery == 0)
+        throw UsageError("--history-keep K goes with --history-every N");
+    if (options.historyKeep && *options.historyKeep < runtime::MinimumHistoryKeep)
+        throw UsageError("--history-keep requires at least " + std::to_string(runtime::MinimumHistoryKeep)
+            + ": the first and the newest snapshots are always kept");
+    if (options.command == "timeline"
+        && (options.realtime || !options.untilPassed.empty() || options.updates || options.untilUpdate
+            || options.saveEvery || options.evaluateEvery != 0 || options.maxSeconds > 0.0))
+        throw UsageError("timeline takes --project DIR, --suite NAME, --episodes E and --xray");
     if (!std::isfinite(options.stepSeconds) || options.stepSeconds <= 0.0 || options.stepSeconds > 86400.0)
         throw UsageError("--step-seconds must be finite and in (0, 86400]");
     // play and eval may name the stage they play (--curriculum-stage); the other curriculum
@@ -423,15 +514,17 @@ Options ParseOptions(int argc, char** argv)
 void PrintUsage(std::ostream& stream)
 {
     stream << "ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N] [--fresh | --resume] [--until-passed SUITE]\n"
-              "                 [--evaluate-every N] [--max-seconds S] [--threads auto|N]\n"
-              "                 [--no-curriculum | --curriculum FILE]\n"
+              "                 [--evaluate-every N] [--max-seconds S] [--threads auto|N] [--reward-weights FILE]\n"
+              "                 [--no-curriculum | --curriculum FILE] [--history-every N [--history-keep K]]\n"
               "                 [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage]\n"
               "ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--environment-state FILE]\n"
-              "                 [--curriculum-stage NAME] [--replay]\n"
+              "                 [--curriculum-stage NAME] [--replay [--xray]]\n"
               "ppokit-run play  --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE]\n"
               "                 [--realtime [--step-seconds S]] [--curriculum-stage NAME]\n"
+              "ppokit-run timeline --project DIR [--suite NAME] [--episodes E] [--xray]\n"
               "ppokit-run transfer --project DIR --from FILE\n"
-              "train, eval, play: [--control PORT/SESSION] from the Studio\n";
+              "ppokit-run bench --project DIR [--updates N] [--threads auto|N] [--json FILE]\n"
+              "train, eval, play, timeline: [--control PORT/SESSION] from the Studio\n";
     tools::PrintToolUsage(stream);
 }
 
@@ -444,8 +537,12 @@ struct RunSetup final
     schema::TaskSchema task;
     schema::BlockGraphSchema graphs;
     core::PpoSettings settings;
+    /** @brief training.json "sequence_length": the sequences a network with memory is trained through. */
+    std::size_t sequenceLength = tools::XrayProbeSetup::DefaultSequenceLength;
     /** @brief Environments a training run steps together (training.json "environments"). */
     std::size_t environments = 1;
+    /** @brief Environment steps collected per update, all environments together (training.json "rollout_steps"). */
+    std::size_t rolloutSteps = core::PpoParameterValues{}.RolloutSteps();
     std::optional<PpokitRunProfileV1> profile;
     std::shared_ptr<environment::EnvironmentLibrary const> environment;
     std::shared_ptr<network::NetworkLibrary const> network;
@@ -555,7 +652,9 @@ RunSetup Prepare(Options& options)
     {
         core::PpoParameterValues const ppo = schema::LoadTrainingPlan(setup.project.Training()).ppo;
         setup.settings = ppo.Settings();
+        setup.sequenceLength = ppo.SequenceLength();
         setup.environments = ppo.Environments();
+        setup.rolloutSteps = ppo.RolloutSteps();
     }
     setup.environment = environment::EnvironmentLibrary::Open(
         RequireLibrary(setup.project, setup.project.environmentLibrary, "environment").string(), {}, setup.project.environmentRunProfile);
@@ -927,9 +1026,15 @@ struct Pace final
 /** @brief Safe cancellation of play or a campaign. Partial episodes are never reported or promoted. */
 struct RunStopped {};
 
+/**
+ * @brief At a step of play or of a campaign: stops on a Studio stop, or on a stop signal of a
+ *        training (StopSignals), which then needs no full campaign to be heard.
+ * @throws RunStopped when a stop is requested.
+ */
 void CheckPlaying(ipc::Worker* control)
 {
-    if (control && !control->Continue()) throw RunStopped{};
+    if (tools::StopSignals::Requested()) throw RunStopped{};
+    if (control && !control->Continue(&tools::StopSignals::Requested)) throw RunStopped{};
 }
 
 /** @brief Keep a stopped or paused real-time simulation responsive even with a long step interval. */
@@ -958,6 +1063,8 @@ struct EpisodeRecording final
 {
     view::ReplayWriter* writer = nullptr;
     std::uint32_t episode = 0;
+    /** @brief The decision X-ray of the recorded episodes; null: none. Record i is replay frame i. */
+    tools::XrayProbe* xray = nullptr;
 
     /** @brief Records the world after step `step` of the episode (0: its first state). */
     void Record(StepSignals const& signals, std::size_t step) const
@@ -975,6 +1082,7 @@ PlayedEpisode PlayEpisode(environment::Environment& environment, Actor& actor, S
 {
     PlayedEpisode played;
     actor.StartEpisode();
+    if (recording.xray) recording.xray->StartEpisode(recording.episode);
     recording.Record(signals, 0);
     while (!runtime::EndsEpisode(played.end))
     {
@@ -985,7 +1093,13 @@ PlayedEpisode PlayEpisode(environment::Environment& environment, Actor& actor, S
                 + " steps: the environment must terminate or truncate its episodes");
         }
         actor.Act(signals);
+        if (recording.xray)
+            recording.xray->Decide(signals.current.data(), signals.currentAvailable.data(), signals.action.data());
         played.end = signals.Step(environment, observers);
+        // Before Advance: the probe reads the state the step led to when it ended the episode.
+        if (recording.xray)
+            recording.xray->Close(signals.rewards.data(), signals.channels.empty() ? nullptr : signals.channels.data(),
+                played.end, signals.observation.data(), signals.available.data());
         played.episodeReturn += signals.TeamReward();
         ++played.steps;
         recording.Record(signals, played.steps);
@@ -1541,6 +1655,44 @@ std::vector<double> EffectiveTrainingWeights(TrainingEnvironments& environments,
     return weights;
 }
 
+/** @brief Position of the reward channel `name` in task.json; nothing when there is none. */
+std::optional<std::size_t> ChannelIndex(std::vector<schema::RewardChannel> const& rewards, std::string const& name)
+{
+    for (std::size_t index = 0; index < rewards.size(); ++index)
+    {
+        if (rewards[index].name == name) return index;
+    }
+    return std::nullopt;
+}
+
+/**
+ * @brief The weights --reward-weights FILE asks for: the environment library's, with those
+ *        the file names replaced.
+ * @param environment An environment of the run, which reports the library's weights.
+ * @param file A JSON object {"Channel": weight}: channels of task.json, finite numbers.
+ * @throws std::runtime_error for a file that is not such an object.
+ */
+std::vector<double> RequestedWeights(RunSetup const& setup, environment::Environment& environment, fs::path const& file)
+{
+    std::vector<schema::RewardChannel> const& rewards = setup.task.rewards;
+    std::vector<double> weights(rewards.size());
+    environment.Weights(weights.data());
+    std::ifstream input(file);
+    if (!input) throw std::runtime_error("cannot read the reward weights " + file.string());
+    nlohmann::json const requested = nlohmann::json::parse(input, nullptr, false);
+    if (!requested.is_object())
+        throw std::runtime_error(file.string() + ": the reward weights are a JSON object {\"Channel\": weight}");
+    for (auto const& [name, value] : requested.items())
+    {
+        std::optional<std::size_t> const channel = ChannelIndex(rewards, name);
+        if (!channel || !value.is_number() || !std::isfinite(value.get<double>()))
+            throw std::runtime_error(file.string() + ": '" + name
+                + "' is not a reward channel of task.json, or its weight is not a finite number");
+        weights[*channel] = value.get<double>();
+    }
+    return weights;
+}
+
 struct CurriculumEvaluationContext final
 {
     std::string name;
@@ -1577,11 +1729,16 @@ std::optional<CurriculumEvaluationContext> RequestedStage(RunSetup const& setup,
  *        starts with reset_evaluation (its place in the campaign) and reports its metrics.
  * @param trainingState The environment's training state the campaign is played at (the
  *        training run's, e.g. its curriculum level); nothing: as the environment starts.
+ * @param recordedEpisodes Episodes of the campaign whose frames go to `replay`, from the
+ *        first: the score covers the whole suite, the recording only these.
+ * @param xray Decision X-ray of the recorded episodes (the probe never changes a signal);
+ *        null: none. It follows the replay, so that its record i is replay frame i.
  */
 eval::EvaluationReport RunCampaign(RunSetup const& setup, eval::EvaluationSuite const& suite, Actor& actor,
     runtime::ObserverSet& observers, std::optional<std::string> const& trainingState,
     std::vector<double> const& weights, ipc::Worker* control, nlohmann::json* context = nullptr,
-    CurriculumEvaluationContext const* curriculum = nullptr, view::ReplayWriter* replay = nullptr)
+    CurriculumEvaluationContext const* curriculum = nullptr, view::ReplayWriter* replay = nullptr,
+    std::uint64_t recordedEpisodes = std::numeric_limits<std::uint64_t>::max(), tools::XrayProbe* xray = nullptr)
 {
     eval::EvaluationReport report;
     report.suite = suite.name;
@@ -1611,8 +1768,10 @@ eval::EvaluationReport RunCampaign(RunSetup const& setup, eval::EvaluationSuite 
         {
             environment.ResetEvaluation(
                 seed, index, total, signals.current.data(), signals.currentAvailable.data(), signals.World());
+            bool const recorded = index < recordedEpisodes;
             PlayedEpisode const played =
-                PlayEpisode(environment, actor, signals, observers, Pace{}, control, EpisodeRecording{replay, index});
+                PlayEpisode(environment, actor, signals, observers, Pace{}, control,
+                    EpisodeRecording{recorded ? replay : nullptr, index, recorded ? xray : nullptr});
             eval::EpisodeResult result;
             result.seed = seed;
             result.episodeReturn = played.episodeReturn;
@@ -1711,14 +1870,13 @@ bool AnyCampaignDue(std::vector<eval::EvaluationSuite> const& suites, std::uint6
     return false;
 }
 
-/** @brief Writes the curriculum status the Studio reads (stage, window, last decision), atomically. */
-void WriteCurriculumStatus(schema::Project const& project, runtime::CurriculumEngine const& curriculum)
+/**
+ * @brief Writes the curriculum status the Studio reads (stage, window, last decision), atomically.
+ * @param text CurriculumEngine::StatusJson.
+ */
+void WriteCurriculumStatus(schema::Project const& project, std::string const& text)
 {
-    fs::path const status = project.externalCurriculumProgress.empty()
-        ? project.Checkpoints() / "curriculum-status.json"
-        : project.root / project.externalCurriculumProgress;
-    std::string const text = curriculum.StatusJson();
-    artifacts::WriteFileAtomically(status, [&text](std::ostream& output) { output << text; },
+    artifacts::WriteFileAtomically(project.CurriculumStatus(), [&text](std::ostream& output) { output << text; },
         artifacts::AtomicWriteOptions{}, "curriculum status");
 }
 
@@ -1807,7 +1965,7 @@ CampaignOutcome RunDueCampaigns(RunSetup const& setup, Options const& options, s
                 });
             publishedState = state;
             // The promotion is published: the status the Studio reads must name the new stage too.
-            if (curriculum) WriteCurriculumStatus(setup.project, *curriculum);
+            if (curriculum) WriteCurriculumStatus(setup.project, curriculum->StatusJson());
         }
         outcome.goalReached = outcome.goalReached || (suite.name == options.untilPassed && report.GoalReached());
         // Every due campaign evaluated the stage captured before this loop. Once it
@@ -1845,6 +2003,11 @@ public:
     virtual PpokitUpdateStatistics Update() = 0;
     /** @brief Write both members of a completed update into the unpublished staging directory. */
     virtual void Save(fs::path const& training, fs::path const& policy) = 0;
+    /**
+     * @brief Whether the learner undoes an update that fails (network::UndoesFailedUpdates):
+     *        only then is its state after a failure the one of the last completed update.
+     */
+    virtual bool UndoesFailedUpdates() const = 0;
     virtual void Load(fs::path const& trainingFile) = 0;
     virtual std::uint64_t Updates() const = 0;
     /** @brief The PPO settings of the journal header (`plan`: training.json's). */
@@ -1853,48 +2016,58 @@ public:
     virtual runtime::NamedValues UpdateMetrics(PpokitUpdateStatistics const& statistics) const = 0;
     /** @brief Probes of the last update, when the learner made some. */
     virtual std::vector<runtime::ProbeRecord> UpdateProbes(std::uint64_t update) const = 0;
+    /**
+     * @brief Threads the updates may compute on, the caller's included (0: one per processor).
+     * @return False when the network library has no such option (its updates stay as they are).
+     */
+    virtual bool SetUpdateThreads(std::size_t threads) = 0;
 };
 
 class SingleTrainee final : public Trainee
 {
 public:
     SingleTrainee(RunSetupNetwork const& network, fs::path const& project)
-        : learner_(network, project), decisions_(learner_.Environments())
+        : learner_(network, project), undoesFailedUpdates_(network::UndoesFailedUpdates(network->Info().backend)),
+          logProbabilities_(learner_.Environments()), values_(learner_.Environments()),
+          nextValues_(learner_.Environments()), observations_(learner_.Environments()),
+          actions_(learner_.Environments()), valued_(learner_.Environments())
     {
     }
 
-    std::size_t Environments() const override { return decisions_.size(); }
+    std::size_t Environments() const override { return values_.size(); }
 
+    /**
+     * @brief Every environment's decision from one call: the learner runs its networks once
+     *        over all of them and draws the actions in environment order, which gives what
+     *        deciding for each in turn gives, bit for bit (network_abi.h). A library without
+     *        ppokit_learner_decide_all sees what it always saw: Decide for each environment in turn.
+     */
     void Decide(TrainingEnvironments& environments) override
     {
-        for (std::size_t index = 0; index < decisions_.size(); ++index)
+        // The buffers of an environment swap at each step: their addresses are read again.
+        for (std::size_t index = 0; index < values_.size(); ++index)
         {
             StepSignals& signals = environments.At(index).signals;
-            learner_.Decide(signals.current.data(), signals.action.data(), decisions_[index].logProbability,
-                decisions_[index].value, static_cast<std::uint32_t>(index));
+            observations_[index] = signals.current.data();
+            actions_[index] = signals.action.data();
         }
+        learner_.DecideAll(observations_.data(), actions_.data(), logProbabilities_.data(), values_.data());
     }
 
+    /**
+     * @brief Stores each environment's transition as the in-process collector does.
+     * @details A library that values several observations in one call (Learner::ValuesAtOnce)
+     * is asked once; another sees the calls it always saw, environment after environment.
+     */
     void Record(TrainingEnvironments& environments) override
     {
-        // Store each environment's transition as the in-process collector does.
-        for (std::size_t index = 0; index < decisions_.size(); ++index)
+        if (learner_.ValuesAtOnce())
         {
-            TrainedEnvironment const& entry = environments.At(index);
-            StepSignals const& signals = entry.signals;
-            auto const environment = static_cast<std::uint32_t>(index);
-            PpokitTransition transition{};
-            transition.observation = signals.current.data();
-            transition.action = signals.action.data();
-            transition.logProbability = decisions_[index].logProbability;
-            transition.value = decisions_[index].value;
-            transition.reward = signals.rewards[0];
-            transition.end = static_cast<std::uint32_t>(entry.end);
-            if (entry.end != runtime::StepEnd::Terminated)
-            {
-                transition.nextValue = learner_.Value(signals.observation.data(), environment);
-            }
-            learner_.Append(transition, environment);
+            RecordValuedAtOnce(environments);
+        }
+        else
+        {
+            RecordInTurn(environments);
         }
     }
     /**
@@ -1905,6 +2078,7 @@ public:
     bool Ready() const override { return learner_.Full(); }
     PpokitUpdateStatistics Update() override { return learner_.Update(); }
     void Save(fs::path const& training, fs::path const& policy) override { learner_.Save(training, policy); }
+    bool UndoesFailedUpdates() const override { return undoesFailedUpdates_; }
     void Load(fs::path const& trainingFile) override { learner_.Load(trainingFile); }
     std::uint64_t Updates() const override { return learner_.Updates(); }
     runtime::NamedValues SettingsValues(core::PpoSettings const& plan) const override
@@ -1916,26 +2090,102 @@ public:
         return Metrics(statistics);
     }
     std::vector<runtime::ProbeRecord> UpdateProbes(std::uint64_t /*update*/) const override { return {}; }
+    bool SetUpdateThreads(std::size_t threads) override { return learner_.SetUpdateThreads(threads); }
 
 private:
-    /** @brief What the learner decided for an environment, kept until its step is recorded. */
-    struct Decision final
+    /** @brief The transition of environment `index`'s step, but for its next value. */
+    PpokitTransition TransitionOf(TrainedEnvironment const& entry, std::size_t index) const noexcept
     {
-        double logProbability = 0.0;
-        double value = 0.0;
-    };
+        StepSignals const& signals = entry.signals;
+        PpokitTransition transition{};
+        transition.observation = signals.current.data();
+        transition.action = signals.action.data();
+        transition.logProbability = logProbabilities_[index];
+        transition.value = values_[index];
+        transition.reward = signals.rewards[0];
+        transition.end = static_cast<std::uint32_t>(entry.end);
+        return transition;
+    }
+
+    /**
+     * @brief For each environment in turn, environment 0 first: Value of the step it is
+     *        bootstrapped on (a step that did not terminate), then Append.
+     * @details The calls, and their order, of the libraries written before ValueAll: a
+     * library that keeps a state between them sees what it always saw.
+     */
+    void RecordInTurn(TrainingEnvironments& environments)
+    {
+        for (std::size_t index = 0; index < values_.size(); ++index)
+        {
+            TrainedEnvironment const& entry = environments.At(index);
+            auto const environment = static_cast<std::uint32_t>(index);
+            PpokitTransition transition = TransitionOf(entry, index);
+            if (entry.end != runtime::StepEnd::Terminated)
+            {
+                transition.nextValue = learner_.Value(entry.signals.observation.data(), environment);
+            }
+            learner_.Append(transition, environment);
+        }
+    }
+
+    /** @brief One ValueAll for every step that did not terminate, then Append for each environment in turn. */
+    void RecordValuedAtOnce(TrainingEnvironments& environments)
+    {
+        std::size_t bootstrapped = 0;
+        for (std::size_t index = 0; index < values_.size(); ++index)
+        {
+            TrainedEnvironment const& entry = environments.At(index);
+            if (entry.end != runtime::StepEnd::Terminated)
+            {
+                valued_[bootstrapped] = static_cast<std::uint32_t>(index);
+                observations_[bootstrapped] = entry.signals.observation.data();
+                ++bootstrapped;
+            }
+        }
+        learner_.ValueAll(valued_.data(), observations_.data(), nextValues_.data(), bootstrapped);
+        bootstrapped = 0;
+        for (std::size_t index = 0; index < values_.size(); ++index)
+        {
+            TrainedEnvironment const& entry = environments.At(index);
+            PpokitTransition transition = TransitionOf(entry, index);
+            if (entry.end != runtime::StepEnd::Terminated)
+            {
+                transition.nextValue = nextValues_[bootstrapped++];
+            }
+            learner_.Append(transition, static_cast<std::uint32_t>(index));
+        }
+    }
 
     network::Learner learner_;
-    /** @brief One decision per environment. */
-    std::vector<Decision> decisions_;
+    /** @brief The backend undoes a failed update (network::UndoesFailedUpdates). */
+    bool undoesFailedUpdates_ = false;
+    /** @brief What the learner decided for each environment, kept until its step is recorded. */
+    std::vector<double> logProbabilities_;
+    std::vector<double> values_;
+    /** @brief The values the steps being recorded are bootstrapped on, in the order of `valued_`. */
+    std::vector<double> nextValues_;
+    /** @brief One buffer per environment, as the learner takes them (network_abi.h). */
+    std::vector<float const*> observations_;
+    std::vector<float*> actions_;
+    /** @brief The environments whose step being recorded did not terminate. */
+    std::vector<std::uint32_t> valued_;
 };
 
 class TeamTrainee final : public Trainee
 {
 public:
-    TeamTrainee(RunSetupNetwork const& network, fs::path const& project)
+    /**
+     * @param network The team's network library.
+     * @param project Folder of the project.
+     * @param rolloutSteps training.json "rollout_steps": with the PPOKit graph backend, the
+     *        steps of all environments together that fill a rollout (the step that fills it
+     *        runs the update).
+     */
+    TeamTrainee(RunSetupNetwork const& network, fs::path const& project, std::size_t rolloutSteps)
         : learner_(network, project), graphBackend_(network->Info().backend != nullptr
               && std::string(network->Info().backend) == PPOKIT_GRAPH_DYNAMIC_BACKEND),
+          undoesFailedUpdates_(network::UndoesFailedUpdates(network->Info().backend)),
+          stepsPerUpdate_(rolloutSteps / std::max<std::size_t>(learner_.Environments(), 1)),
           observations_(learner_.Environments()), available_(learner_.Environments()),
           actions_(learner_.Environments()), rewards_(learner_.Environments()), ends_(learner_.Environments())
     {
@@ -1966,16 +2216,33 @@ public:
             rewards_[index] = entry.signals.rewards.data();
             ends_[index] = static_cast<std::uint32_t>(entry.end);
         }
-        updated_ = learner_.Observe(observations_.data(), available_.data(), rewards_.data(), ends_.data());
+        try
+        {
+            updated_ = learner_.Observe(observations_.data(), available_.data(), rewards_.data(), ends_.data());
+        }
+        catch (std::exception const& failure)
+        {
+            // A native team learner says nothing of the state a failure leaves it in: the run ends on it.
+            if (!undoesFailedUpdates_) throw;
+            if (!FillsRollout()) throw std::runtime_error(RefusedStep(failure.what()));
+            KeepFailure(failure.what());
+        }
+        observedSteps_ = updated_ ? 0 : observedSteps_ + 1;
     }
     void RestartEpisode() override { learner_.RestartEpisode(); }
     bool Ready() const override { return updated_; }
+    /**
+     * @brief The statistics of the update the learner made at its last step.
+     * @throws std::runtime_error with the learner's message when that step failed (KeepFailure).
+     */
     PpokitUpdateStatistics Update() override
     {
         updated_ = false;
+        if (failure_) throw std::runtime_error(*failure_);
         return learner_.Statistics();
     }
     void Save(fs::path const& training, fs::path const& policy) override { learner_.Save(training, policy); }
+    bool UndoesFailedUpdates() const override { return undoesFailedUpdates_; }
     void Load(fs::path const& trainingFile) override { learner_.Load(trainingFile); }
     std::uint64_t Updates() const override { return learner_.Updates(); }
     runtime::NamedValues SettingsValues(core::PpoSettings const& plan) const override
@@ -2003,10 +2270,47 @@ public:
     {
         return ProbeRecords(update, learner_.Probes());
     }
+    bool SetUpdateThreads(std::size_t threads) override { return learner_.SetUpdateThreads(threads); }
 
 private:
+    /**
+     * @brief A team learner updates inside its last Record: a failure there is kept and
+     *        thrown by Update, where the run handles an update its learner could not make
+     *        (EndAfterFailedUpdate), as for a single agent.
+     * @details The PPOKit team learner undid a failed update and then accepts to save the
+     * state of the last completed one; after any other failure (a step it refused during the
+     * rollout) it refuses the save, and the run ends without one, as it did.
+     */
+    void KeepFailure(std::string cause)
+    {
+        failure_ = std::move(cause);
+        updated_ = true;
+    }
+
+    /**
+     * @brief Whether the step being recorded is the one that fills the rollout, so the one
+     *        that runs the update: a failure of any other step is a step the learner refused.
+     * @details Without a known rollout length every failure is taken for the update's, as before.
+     */
+    bool FillsRollout() const noexcept { return stepsPerUpdate_ == 0 || observedSteps_ + 1 == stepsPerUpdate_; }
+
+    /** @brief The message of a step the learner refused during a rollout: no update was made nor undone. */
+    std::string RefusedStep(std::string const& cause) const
+    {
+        return "the team learner refused step " + std::to_string(observedSteps_ + 1) + " of the rollout of update "
+            + std::to_string(learner_.Updates() + 1) + " (nothing of that rollout is saved): " + cause;
+    }
+
     network::TeamLearner learner_;
+    /** @brief The shared graph module: its settings come from training.json (SettingsValues). */
     bool graphBackend_ = false;
+    /** @brief The backend undoes a failed update (network::UndoesFailedUpdates). */
+    bool undoesFailedUpdates_ = false;
+    /** @brief Steps recorded per update (Record calls), 0 when unknown; and those since the last update. */
+    std::size_t stepsPerUpdate_ = 0;
+    std::size_t observedSteps_ = 0;
+    /** @brief What the learner reported when its last Record failed; reported by Update. */
+    std::optional<std::string> failure_;
     /** @brief One buffer per environment, as the learner takes them (network_abi.h). */
     std::vector<float const*> observations_;
     std::vector<std::uint8_t const*> available_;
@@ -2016,11 +2320,13 @@ private:
     bool updated_ = false;
 };
 
-std::unique_ptr<Trainee> CreateTrainee(RunSetupNetwork const& network, fs::path const& project)
+std::unique_ptr<Trainee> CreateTrainee(RunSetup const& setup)
 {
+    RunSetupNetwork const& network = setup.network;
+    fs::path const& project = setup.project.root;
     if (network->Info().agentCapacity > 1)
     {
-        return std::make_unique<TeamTrainee>(network, project);
+        return std::make_unique<TeamTrainee>(network, project, setup.rolloutSteps);
     }
     return std::make_unique<SingleTrainee>(network, project);
 }
@@ -2089,7 +2395,9 @@ std::vector<fs::path> RunFiles(RunSetup const& setup)
     schema::Project const& project = setup.project;
     fs::path const checkpoints = project.Checkpoints();
     std::vector<fs::path> files{project.LatestCheckpoint(), project.TrainingPolicy(), project.Journal(),
-        runtime::TrainingStateFolder(checkpoints), checkpoints / "generation.json"};
+        runtime::TrainingStateFolder(checkpoints), checkpoints / "generation.json",
+        // The learning history of the run and the timelines made from it: a fresh run starts its own.
+        runtime::HistoryFolder(checkpoints), checkpoints / runtime::TimelineFolderName};
     auto const best = eval::BestRunFiles(checkpoints, setup.suites, project.TrainingPolicy());
     files.insert(files.end(), best.begin(), best.end());
     if (!project.externalCurriculumProgress.empty())
@@ -2171,14 +2479,56 @@ void RestoreResumedEnvironments(TrainingEnvironments& environments, fs::path con
     environments.RestoreTrainingStates(DecodeTrainingState(*state));
 }
 
+/**
+ * @brief What a generation publishes besides the learner, as it stands at an update boundary.
+ * @details Read at every update where a save would read it, saved or not: after a failed
+ * update the environments, the reward weights and the curriculum have played its rollout,
+ * and the generation of the last completed update is published from this record, exactly
+ * as a save at that update would have published it (EndAfterFailedUpdate). An environment's
+ * training state is a few counters (environment_abi.h): reading it at each update costs
+ * little next to a rollout.
+ */
+struct UpdateBoundary final
+{
+    /** @brief EncodeTrainingState of the environments and of the curriculum. */
+    std::string state;
+    /** @brief Reward weights in force. */
+    std::vector<double> weights;
+    /** @brief CurriculumEngine::StatusJson of the running curriculum; nothing without one. */
+    std::optional<std::string> curriculumStatus;
+};
+
+/**
+ * @brief Reads the update boundary the run is at.
+ * @param environments Environments of the run, for their states.
+ * @param weights Reward weights in force.
+ * @param curriculum Curriculum of the run, or null.
+ * @param paused Curriculum progress carried by a run without curriculum, or null.
+ */
+UpdateBoundary ReadBoundary(TrainingEnvironments const& environments, std::vector<double> const& weights,
+    runtime::CurriculumEngine const* curriculum, PausedCurriculum const* paused)
+{
+    UpdateBoundary boundary{EncodeTrainingState(environments.TrainingStates(), curriculum, paused), weights, {}};
+    if (curriculum != nullptr) boundary.curriculumStatus = curriculum->StatusJson();
+    return boundary;
+}
+
+/**
+ * @brief Stages both artifacts of the learner and publishes them with the state of `boundary`.
+ * @param trainee The learner, at the update of `boundary` (or back at it after a failed update).
+ */
+void PublishBoundary(Trainee& trainee, schema::Project const& project, UpdateBoundary const& boundary)
+{
+    runtime::PublishGeneration(project, trainee.Updates(), boundary.state, boundary.weights,
+        [&](fs::path const& training, fs::path const& policy) { trainee.Save(training, policy); });
+    if (boundary.curriculumStatus) WriteCurriculumStatus(project, *boundary.curriculumStatus);
+}
+
 /** @brief Stage both artifacts and publish them with the state of their update. */
 void SaveRun(Trainee& trainee, schema::Project const& project, TrainingEnvironments const& environments,
     std::vector<double> const& weights, runtime::CurriculumEngine const* curriculum, PausedCurriculum const* paused)
 {
-    runtime::PublishGeneration(project, trainee.Updates(),
-        EncodeTrainingState(environments.TrainingStates(), curriculum, paused), weights,
-        [&](fs::path const& training, fs::path const& policy) { trainee.Save(training, policy); });
-    if (curriculum != nullptr) WriteCurriculumStatus(project, *curriculum);
+    PublishBoundary(trainee, project, ReadBoundary(environments, weights, curriculum, paused));
 }
 
 /**
@@ -2293,6 +2643,20 @@ std::size_t CollectionThreads(RunSetup const& setup, Options const& options)
     return runtime::CollectionThreads(options.threads.value_or(0), setup.environments);
 }
 
+/**
+ * @brief Gives the learner the threads of --threads for its updates (auto: one per processor).
+ * @details The threads change the time of an update and nothing it computes; a learner takes
+ * them only for the passes large enough to pay, and creates none before. A network library
+ * without the option keeps its updates as they are.
+ * @return The threads the updates may use.
+ */
+std::size_t GiveUpdateThreads(Trainee& trainee, Options const& options)
+{
+    std::size_t const requested = options.threads.value_or(0);
+    std::size_t const threads = runtime::UpdateThreadCount(requested);
+    return threads > 1 && trainee.SetUpdateThreads(requested) ? threads : 1;
+}
+
 /** @brief Says how a run of several environments collects; a run of one prints what it always did. */
 void AnnounceCollection(RunSetup const& setup, TrainingEnvironments const& environments)
 {
@@ -2370,11 +2734,148 @@ runtime::CurriculumDecision RecordCurriculumEpisode(RunSetup const& setup, runti
     return curriculum.RecordEpisode(eligible, eligible && metrics[index] >= 0.5);
 }
 
+/**
+ * @brief Keeps the policy of the current update in the learning history of the run
+ *        (--history-every): the policy alone, with the state and the reward weights an
+ *        evaluation of it needs, as PublishBoundary publishes them.
+ * @details Outside the publication protocol: nothing of the published generation is read or
+ * written, and the learner only writes its actor. The history is a convenience: a snapshot
+ * that cannot be kept is reported and the training goes on.
+ * @param trainee The learner, at the update of `boundary`.
+ * @param checkpoints Checkpoints folder of the project.
+ * @param boundary State and reward weights of that update.
+ * @param settings Period and size of the history.
+ */
+void SnapshotHistory(Trainee& trainee, fs::path const& checkpoints, UpdateBoundary const& boundary,
+    runtime::HistorySettings const& settings)
+{
+    std::uint64_t const update = trainee.Updates();
+    try
+    {
+        fs::path const stage = runtime::BeginSnapshot(checkpoints, update);
+        trainee.Save({}, stage / runtime::HistoryPolicyFile);
+        runtime::WriteSnapshotContext(stage, boundary.state, boundary.weights);
+        runtime::CommitSnapshot(checkpoints, update, settings);
+    }
+    catch (runtime::HistoryUpkeepError const& failure)
+    {
+        std::cerr << "Learning history: " << failure.what() << '\n';
+    }
+    catch (std::exception const& failure)
+    {
+        std::cerr << "The history snapshot of update " << update << " was not kept: " << failure.what() << '\n';
+    }
+}
+
+/**
+ * @brief Drops the snapshots of a resumed run beyond its checkpoint: they belong to a
+ *        trajectory that no longer exists (a run killed after them).
+ * @details The history is a convenience: a history that cannot be tidied now (a folder held on
+ * Windows) is reported and the run goes on. A snapshot left beyond the checkpoint is replaced
+ * when the run keeps that update again, and the Time machine tells a timeline built on it from
+ * the new one by its policy digest.
+ * @param checkpoints Checkpoints folder of the project.
+ * @param update Update the run resumes at.
+ */
+void DropAbandonedSnapshots(fs::path const& checkpoints, std::uint64_t update)
+{
+    try
+    {
+        runtime::DropHistoryAfter(checkpoints, update);
+    }
+    catch (std::exception const& failure)
+    {
+        std::cerr << "The learning history could not be tidied at the resume (snapshots beyond update " << update
+                  << " may remain): " << failure.what() << '\n';
+    }
+}
+
+/** @brief Exit code of a training that ended on an update its learner could not make. */
+constexpr int FailedUpdateExitCode = 1;
+
+/** @brief What a failed update's message adds once the last good state is published: what a resume does. */
+constexpr char const* ResumeAfterFailureNotice =
+    "train --resume restarts from that saved state (learner, environments, curriculum, reward weights): "
+    "the rollout of the failed update is dropped, and the resumed run is not bit-identical to a run that "
+    "never failed.\n";
+
+/**
+ * @brief Ends a training whose learner failed an update (a non-finite loss, gradient or value).
+ * @details What is published is exactly the generation of the last completed update, as a
+ * save at that update publishes it: the learner undid the failed update (weights, optimizers,
+ * statistics, and its generator as that update left it), and the environments' states, the
+ * reward weights and the curriculum, which played the failed rollout, are published as
+ * `boundary` recorded them at that update. Nothing of the failed update is published nor
+ * journaled. A learner that refuses to save in that situation leaves the last published
+ * generation as it is, and the message says so. Only the PPOKit graph backends promise that
+ * undo (Trainee::UndoesFailedUpdates): the state of any other library after a failure may be
+ * half an update, and nothing is saved.
+ * @param trainee The learner, after its failed update.
+ * @param project Project whose generation is published.
+ * @param boundary What the last completed update publishes besides the learner.
+ * @param published Update of the generation already published by this run, if any.
+ * @param cause What the learner reported.
+ * @return FailedUpdateExitCode.
+ */
+int EndAfterFailedUpdate(Trainee& trainee, schema::Project const& project, UpdateBoundary const& boundary,
+    std::optional<std::uint64_t> published, std::string const& cause)
+{
+    std::uint64_t const good = trainee.Updates();
+    std::cout << std::flush;
+    std::cerr << "Update " << good + 1 << " failed: " << cause << '\n';
+    if (!trainee.UndoesFailedUpdates())
+    {
+        std::cerr << "This network library does not promise to undo a failed update: its state is not saved. ";
+        if (published) std::cerr << "The last checkpoint is the one of update " << *published << ".\n";
+        else std::cerr << "This run saved no checkpoint.\n";
+        return FailedUpdateExitCode;
+    }
+    if (published == good)
+    {
+        std::cerr << "The learner undid it. The last good state, update " << good << ", is already saved: "
+                  << ResumeAfterFailureNotice;
+        return FailedUpdateExitCode;
+    }
+    try
+    {
+        PublishBoundary(trainee, project, boundary);
+        std::cerr << "The learner undid it. The last good state, update " << good
+                  << ", is saved as a save at that update would have saved it: " << ResumeAfterFailureNotice;
+    }
+    catch (std::exception const& refusal)
+    {
+        std::cerr << "The last good state, update " << good << ", could not be saved (" << refusal.what() << "). ";
+        if (published) std::cerr << "The last checkpoint is the one of update " << *published << ".\n";
+        else std::cerr << "This run saved no checkpoint.\n";
+    }
+    return FailedUpdateExitCode;
+}
+
+/**
+ * @brief Exit code of a training stopped on request (Studio Stop, Ctrl+C, SIGTERM).
+ * @details 0, as a Studio stop always was; but a run asked to train --until-passed SUITE that
+ * stops before SUITE passed did not reach its goal: NotPassedExitCode, as when its budget
+ * ends, so that a script never reads an interrupted search for success. (The Studio does
+ * not pass --until-passed.)
+ */
+int StoppedExitCode(Options const& options, std::uint64_t updates)
+{
+    if (options.untilPassed.empty()) return 0;
+    std::cout << "Suite '" << options.untilPassed << "' did not pass by update " << updates << ".\n";
+    return NotPassedExitCode;
+}
+
+/** @brief The files a training run owns: whoever holds their writer lock holds the run of the project. */
+std::vector<fs::path> TrainingOutputs(schema::Project const& project)
+{
+    return {project.Checkpoints() / "generation.json", project.LatestCheckpoint(), project.TrainingPolicy(),
+        project.Journal()};
+}
+
 int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
 {
     schema::Project const& project = setup.project;
-    runtime::WriterLock const writer({project.Checkpoints() / "generation.json", project.LatestCheckpoint(), project.TrainingPolicy(),
-        project.Journal()});
+    runtime::WriterLock const writer(TrainingOutputs(project));
     fs::path const checkpoints = project.Checkpoints();
     fs::path const journalPath = project.Journal();
     fs::create_directories(checkpoints);
@@ -2390,8 +2891,9 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         throw std::runtime_error("published training checkpoint is missing: " + project.LatestCheckpoint().string());
     // From here to the journal nothing of a former run is moved or written: a run that is
     // refused (learner, curriculum, options, environment, observers) leaves the project as it is.
-    std::unique_ptr<Trainee> const trainee = CreateTrainee(setup.network, project.root);
+    std::unique_ptr<Trainee> const trainee = CreateTrainee(setup);
     RequireEnvironments(setup, *trainee);
+    (void)GiveUpdateThreads(*trainee, options);
     std::optional<runtime::PublishedGeneration> generation;
     if (resume)
     {
@@ -2502,7 +3004,13 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     std::size_t const initialCurriculumStage = curriculum ? curriculum->Stage() : 0;
     std::size_t const channels = setup.task.rewards.size();
     std::vector<double> restoredWeights;
-    if (generation) restoredWeights = generation->rewardWeights;
+    if (!options.rewardWeights.empty())
+    {
+        // The weights are those of the run: a resumed run keeps the ones it was trained with.
+        if (resume) throw UsageError("--reward-weights sets the weights of a new run: add --fresh");
+        restoredWeights = RequestedWeights(setup, environments.At(0).environment, options.rewardWeights);
+    }
+    else if (generation) restoredWeights = generation->rewardWeights;
     else if (resume) restoredWeights = WeightsInForce(journalPath, updates, channels);
     auto const weights = EffectiveTrainingWeights(environments, channels, restoredWeights);
 
@@ -2555,6 +3063,15 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     // for the next start.
     std::optional<std::uint64_t> published;
     if (resume) published = startUpdate;
+    runtime::HistorySettings const history{options.historyEvery,
+        static_cast<std::size_t>(options.historyKeep.value_or(runtime::DefaultHistoryKeep))};
+    // Every resume drops the snapshots beyond its checkpoint, with or without --history-every.
+    if (resume) DropAbandonedSnapshots(checkpoints, updates);
+    // The generation a failed update publishes: the one of the last completed update.
+    UpdateBoundary boundary = ReadBoundary(environments, ledger.Weights(), curriculum ? &*curriculum : nullptr,
+        pausedCurriculum ? &*pausedCurriculum : nullptr);
+    // A new run starts its history with its untrained policy.
+    if (history.every != 0 && !resume) SnapshotHistory(*trainee, checkpoints, boundary, history);
     auto const start = std::chrono::steady_clock::now();
     auto curriculumStageStarted = start;
     std::cout << "Training environment seed " << environmentSeed << ", checkpoint every " << saveEvery
@@ -2565,19 +3082,22 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
                   << " '" << curriculum->StageName() << "'.\n";
     if (options.untilCurriculum) std::cout << "Training '" << setup.task.name << "' until the curriculum completes.\n";
     else std::cout << "Training '" << setup.task.name << "' up to update " << target << ".\n";
+    // One stop decision for the Studio (control channel) and the terminal (Ctrl+C, SIGTERM).
+    tools::StopSignals const stopSignals(tools::TrainingStopNotice);
+    tools::StopGate<ipc::Worker> stopGate(control);
     while (updates < target && (!curriculum || !curriculum->Completed()))
     {
-        if (control && !control->Continue())
+        if (!stopGate.Continue())
         {
             // No transition has been collected for the next update.
             if (published != updates)
             {
-                control->Saving();
+                stopGate.Saving();
                 SaveRun(*trainee, project, environments, ledger.Weights(), curriculum ? &*curriculum : nullptr,
                     pausedCurriculum ? &*pausedCurriculum : nullptr);
             }
             std::cout << "Stopped on request at update " << updates << "." << std::endl;
-            return 0;
+            return StoppedExitCode(options, updates);
         }
         CollectionTimes times;
         auto const collectionStarted = std::chrono::steady_clock::now();
@@ -2634,10 +3154,18 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
                 if (!entry.needsReset) entry.signals.Advance();
             }
             // Stop is latched. Publish only after all collected transitions have been optimized.
-            if (control) (void)control->Continue();
+            (void)stopGate.Continue();
         }
         auto const updateStarted = std::chrono::steady_clock::now();
-        PpokitUpdateStatistics const statistics = trainee->Update();
+        PpokitUpdateStatistics statistics{};
+        try
+        {
+            statistics = trainee->Update();
+        }
+        catch (std::exception const& failure)
+        {
+            return EndAfterFailedUpdate(*trainee, project, boundary, published, failure.what());
+        }
         times.update = std::chrono::steady_clock::now() - updateStarted;
         times.collection = updateStarted - collectionStarted;
         updates = statistics.updates;
@@ -2669,7 +3197,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         {
             journal.WriteProbes(probes);
         }
-        if (control) (void)control->Continue();
+        (void)stopGate.Continue();
         std::cout << "update " << updates << "/" << target << "  episodes " << rewards.episodes << "  mean return "
                   << rewards.episodeReturnMean << "  explained variance " << statistics.explainedVariance
                   << std::endl;
@@ -2678,7 +3206,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             if (auto const request = control->TakeWeights())
                 control->Answer(ApplyWeights(*request, environments, ledger, journal, updates + 1));
         }
-        bool const stop = control && control->Stopping();
+        bool const stop = stopGate.Stopping();
         bool const globalOutOfTime = options.maxSeconds > 0.0 && elapsed >= options.maxSeconds;
         double const stageElapsed = std::chrono::duration<double>(
             std::chrono::steady_clock::now() - curriculumStageStarted).count();
@@ -2687,31 +3215,45 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         bool outOfTime = globalOutOfTime || stageOutOfTime;
         bool const last = updates == target || outOfTime || curriculumEnded;
         bool const campaigns = !stop && AnyCampaignDue(setup.suites, updates, last);
+        // Read at every update, saved or not: the generation a later failed update publishes.
+        boundary = ReadBoundary(environments, ledger.Weights(), curriculum ? &*curriculum : nullptr,
+            pausedCurriculum ? &*pausedCurriculum : nullptr);
         if (updates % saveEvery == 0 || last || stop || campaigns)
         {
-            if (stop) control->Saving();
-            SaveRun(*trainee, project, environments, ledger.Weights(), curriculum ? &*curriculum : nullptr,
-                    pausedCurriculum ? &*pausedCurriculum : nullptr);
+            if (stop) stopGate.Saving();
+            PublishBoundary(*trainee, project, boundary);
             published = updates;
         }
-        if (stop || (control && control->Stopping()))
+        if (runtime::SnapshotDue(history.every, updates)) SnapshotHistory(*trainee, checkpoints, boundary, history);
+        if (stop || stopGate.Stopping())
         {
             // Stop may have arrived after the save decision but before a due campaign.
             if (published != updates)
             {
-                control->Saving();
+                stopGate.Saving();
                 SaveRun(*trainee, project, environments, ledger.Weights(), curriculum ? &*curriculum : nullptr,
                     pausedCurriculum ? &*pausedCurriculum : nullptr);
             }
             std::cout << "Stopped on request at update " << updates << ", checkpoint saved." << std::endl;
-            return 0;
+            return StoppedExitCode(options, updates);
         }
         CampaignOutcome campaignOutcome;
         if (campaigns)
         {
             std::size_t const stageBeforeCampaign = curriculum ? curriculum->Stage() : 0;
-            campaignOutcome = RunDueCampaigns(setup, options, updates, last, environments, *observers, journal, control,
-                curriculum ? &*curriculum : nullptr, pausedCurriculum ? &*pausedCurriculum : nullptr);
+            try
+            {
+                campaignOutcome = RunDueCampaigns(setup, options, updates, last, environments, *observers, journal,
+                    control, curriculum ? &*curriculum : nullptr, pausedCurriculum ? &*pausedCurriculum : nullptr);
+            }
+            catch (RunStopped const&)
+            {
+                // The generation of this update was published before its campaigns; the one
+                // stopped is not reported (a partial campaign is no score).
+                std::cout << "Stopped on request during the evaluation at update " << updates
+                          << ", checkpoint saved." << std::endl;
+                return StoppedExitCode(options, updates);
+            }
             if (campaignOutcome.trainingStageChanged)
             {
                 // The promotion gave the training environments their new stage after this update's
@@ -3038,8 +3580,26 @@ fs::path ReplayPath(fs::path const& checkpoints, std::string const& suite)
 }
 
 /**
- * @brief The recorder of a campaign's world frames when eval was asked for one (--replay):
- *        one port per world group of task.json, named as the group (ppokit/view/replay.hpp).
+ * @brief A recorder of world frames at `file`: one port per world group of task.json, named
+ *        as the group (ppokit/view/replay.hpp).
+ * @param setup Project whose task declares the world.
+ * @param file Replay file to write; its folder is created.
+ * @return The recorder; null when the task has no world section: there is nothing to record.
+ */
+std::unique_ptr<view::ReplayWriter> OpenReplayAt(RunSetup const& setup, fs::path const& file)
+{
+    if (!setup.task.world) return nullptr;
+    std::vector<view::ReplayGroup> groups;
+    for (schema::ObservationGroup const& group : setup.task.world->groups)
+        groups.push_back({group.name, static_cast<std::uint32_t>(group.Size()), group.offset});
+    fs::create_directories(file.parent_path());
+    return std::make_unique<view::ReplayWriter>(file, std::move(groups), setup.task.world->size,
+        setup.environment->Info().agentCapacity);
+}
+
+/**
+ * @brief The recorder of a campaign's world frames when eval was asked for one (--replay),
+ *        beside the report of the suite.
  * @throws UsageError when the task has no world section: there is nothing to record.
  */
 std::unique_ptr<view::ReplayWriter> OpenReplay(RunSetup const& setup, Options const& options,
@@ -3048,13 +3608,110 @@ std::unique_ptr<view::ReplayWriter> OpenReplay(RunSetup const& setup, Options co
     if (!options.replay) return nullptr;
     if (!setup.task.world)
         throw UsageError("--replay records the world groups of task.json, and this task declares none (\"world\")");
-    std::vector<view::ReplayGroup> groups;
-    for (schema::ObservationGroup const& group : setup.task.world->groups)
-        groups.push_back({group.name, static_cast<std::uint32_t>(group.Size()), group.offset});
-    fs::path const file = ReplayPath(setup.project.Checkpoints(), suite.name);
-    fs::create_directories(file.parent_path());
-    return std::make_unique<view::ReplayWriter>(file, std::move(groups), setup.task.world->size,
-        setup.environment->Info().agentCapacity);
+    return OpenReplayAt(setup, ReplayPath(setup.project.Checkpoints(), suite.name));
+}
+
+/** @brief The decision X-ray of one replay: the shadow of the played policy and the file it fills. */
+struct XrayRecording final
+{
+    std::unique_ptr<view::XrayWriter> file;
+    std::unique_ptr<tools::XrayProbe> probe;
+
+    /** @brief The probe RunCampaign records with; null when there is no X-ray. */
+    tools::XrayProbe* Probe() const noexcept { return probe.get(); }
+};
+
+/** @brief Name of a training artifact kept beside its policy (BEST, and layouts with one folder per generation). */
+constexpr char const* SiblingTrainingFile = "training.ppokit";
+
+/**
+ * @brief The training artifact that may hold the critic of a policy file: the one kept
+ *        beside it, else the project's LATEST checkpoint.
+ * @return The file, or an empty path when there is none. The probe checks that it holds the
+ *         same actor as the policy and gives no value otherwise.
+ */
+fs::path TrainingArtifactFor(RunSetup const& setup, fs::path const& policyFile)
+{
+    fs::path const sibling = policyFile.parent_path() / SiblingTrainingFile;
+    if (fs::is_regular_file(sibling)) return sibling;
+    fs::path const latest = setup.project.LatestCheckpoint();
+    if (fs::is_regular_file(latest)) return latest;
+    return {};
+}
+
+/** @brief What the probe of `policyFile` is built from. */
+tools::XrayProbeSetup XrayProbeSetupFor(RunSetup const& setup, fs::path const& policyFile)
+{
+    tools::XrayProbeSetup probe;
+    probe.task = &setup.task;
+    probe.graphs = &setup.graphs;
+    probe.settings = setup.settings;
+    probe.sequenceLength = setup.sequenceLength;
+    probe.policyFile = policyFile;
+    probe.trainingFile = TrainingArtifactFor(setup, policyFile);
+    return probe;
+}
+
+/** @brief Tells why a replay has no X-ray and removes the X-ray of a former recording of it. */
+XrayRecording XrayUnavailable(fs::path const& sidecar, std::string const& reason)
+{
+    std::cout << "X-ray unavailable: " << reason << std::endl;
+    fs::remove(sidecar);
+    return {};
+}
+
+/**
+ * @brief Opens the decision X-ray recorded beside a replay (view::XrayPathFor).
+ * @param setup Project, task and libraries.
+ * @param asked Whether --xray was given.
+ * @param policyFile The policy the network library plays.
+ * @param replayFile The replay being recorded; null replay (a task without world): no X-ray.
+ * @param announceValue Whether a recording without value says why at once; the timeline says
+ *        it once for all its snapshots (TimelineValueNotes).
+ * @return The recording; empty when none was asked or when the networks have no shadow (a
+ *         network library that is not a PPOKit graph backend, or a policy file the shadow
+ *         cannot load): the reason is printed and the evaluation goes on without X-ray.
+ * @details Without X-ray, the sidecar of a former recording is removed: it would describe
+ * other frames than the replay written now.
+ */
+XrayRecording OpenXray(RunSetup const& setup, bool asked, fs::path const& policyFile, fs::path const& replayFile,
+    bool announceValue = true)
+{
+    fs::path const sidecar = view::XrayPathFor(replayFile);
+    if (!asked)
+    {
+        fs::remove(sidecar);
+        return {};
+    }
+    if (!tools::XrayBackendSupported(setup.network->Info().backend))
+        return XrayUnavailable(sidecar, "the network library is not a PPOKit graph backend");
+    XrayRecording recording;
+    try
+    {
+        recording.probe = std::make_unique<tools::XrayProbe>(XrayProbeSetupFor(setup, policyFile));
+    }
+    catch (std::exception const& failure)
+    {
+        return XrayUnavailable(sidecar, failure.what());
+    }
+    recording.file = std::make_unique<view::XrayWriter>(sidecar, recording.probe->Header());
+    recording.probe->RecordTo(recording.file.get());
+    if (announceValue && !recording.probe->Header().hasValue)
+        std::cout << "X-ray without value: " << recording.probe->ValueNote() << std::endl;
+    return recording;
+}
+
+/**
+ * @brief Ends an X-ray: writes whether the shadow played, bit for bit, what the library played.
+ * @throws std::runtime_error when the file can no longer be written.
+ */
+void FinishXray(XrayRecording const& recording, fs::path const& replayFile)
+{
+    if (!recording.probe) return;
+    if (!recording.probe->Finish()) throw std::runtime_error("the X-ray file can no longer be written");
+    std::cout << "X-ray of " << recording.file->Records() << " records ("
+              << (recording.probe->Verified() ? "verified" : "NOT verified")
+              << "): " << view::XrayPathFor(replayFile).string() << std::endl;
 }
 
 int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control)
@@ -3079,18 +3736,20 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
         std::unique_ptr<Actor> const actor = OpenActor(setup, policyFile, selected.digest);
         nlohmann::json context = nlohmann::json::object();
         std::unique_ptr<view::ReplayWriter> const replay = OpenReplay(setup, options, suite);
+        fs::path const replayFile = ReplayPath(setup.project.Checkpoints(), suite.name);
+        XrayRecording const xray = replay ? OpenXray(setup, options.xray, policyFile, replayFile) : XrayRecording{};
         auto report = RunCampaign(setup, suite, *actor, observers, selected.state, selected.weights, control, &context,
-            stage ? &*stage : nullptr, replay.get());
+            stage ? &*stage : nullptr, replay.get(), std::numeric_limits<std::uint64_t>::max(), xray.Probe());
         if (replay)
-            std::cout << "Replay of " << replay->Frames() << " frames: "
-                      << ReplayPath(setup.project.Checkpoints(), suite.name).string() << '\n';
+            std::cout << "Replay of " << replay->Frames() << " frames: " << replayFile.string() << '\n';
+        FinishXray(xray, replayFile);
         report.policySha256 = selected.digest;
         PrintCampaign(report, selected.update, false);
         fs::path const file = eval::EvaluationReportPath(setup.project.Checkpoints(), suite.name);
         fs::create_directories(file.parent_path());
         auto result = nlohmann::json::parse(report.ToJson());
         result.update(context);
-        result["evaluation_suite_sha256"] = artifacts::Sha256Hex(eval::SuiteToJson(suite));
+        result["evaluation_suite_sha256"] = eval::SuiteSha256(suite);
         result["policy_role"] = selected.role;
         result["policy_file"] = fs::absolute(selected.file).lexically_normal().string();
         if (selected.reference)
@@ -3120,6 +3779,214 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
     return NotPassedExitCode;
 }
 
+/** @brief What a snapshot of the history was saved with: the context an evaluation of its policy plays in. */
+struct SnapshotContext final
+{
+    std::optional<std::string> state;
+    std::vector<double> weights;
+};
+
+/** @brief Why the X-rays of a timeline have no critic value, and for how many snapshots. */
+using TimelineValueNotes = std::map<std::string, std::size_t>;
+
+/**
+ * @brief Says once, after a timeline --xray, which snapshots have no critic value and why.
+ * @details The history keeps the actor of each snapshot (its policy file) and not its critic:
+ * a training artifact, which holds the critic with both optimizers, is 6 (pong template) to 15
+ * (team template) times larger than the policy, kept as many times as --history-keep says.
+ * The critic of the newest update is in the LATEST training checkpoint; the older snapshots
+ * are played and shadowed, without V(s).
+ */
+void ReportTimelineValues(TimelineValueNotes const& notes, std::size_t snapshots)
+{
+    for (auto const& [note, count] : notes)
+    {
+        if (note == tools::XrayOtherGenerationNote)
+        {
+            std::cout << "X-ray: " << count << " of " << snapshots << " snapshots have no critic value V(s): the "
+                      << "history keeps the actor of each snapshot, and only the newest update's critic is kept "
+                      << "(in the training checkpoint)." << std::endl;
+        }
+        else
+        {
+            std::cout << "X-ray without value for " << count << " of " << snapshots << " snapshots: " << note
+                      << std::endl;
+        }
+    }
+}
+
+/** @brief Reads history/<update>/context.json, the wrapper --environment-state reads. */
+SnapshotContext ReadSnapshotContext(fs::path const& file)
+{
+    std::ifstream input(file);
+    if (!input) throw std::runtime_error("cannot open the snapshot context " + file.string());
+    nlohmann::json const context = nlohmann::json::parse(input);
+    SnapshotContext result;
+    result.state = context.at("state").get<std::string>();
+    if (context.contains("reward_weights")) result.weights = context.at("reward_weights").get<std::vector<double>>();
+    return result;
+}
+
+/**
+ * @brief Plays a suite with the policy of one snapshot and records its first episodes.
+ * @param setup Project, task and libraries.
+ * @param suite Suite played: the score covers all of it.
+ * @param snapshot Snapshot of the history to play.
+ * @param folder Folder the replay goes to: the staging folder of the suite's timeline.
+ * @param recordedEpisodes Episodes recorded in the replay, from the first of the campaign.
+ * @param withXray Whether the decision X-ray of the replay is recorded beside it (--xray).
+ * @param observers Observers of the project, called at each step.
+ * @param control Control channel of the Studio, or null.
+ * @param valueNotes Why the X-rays have no value, with the number of snapshots for each reason.
+ * @return The entry of the snapshot in timeline.json.
+ */
+nlohmann::ordered_json TimelineEntry(RunSetup const& setup, eval::EvaluationSuite const& suite,
+    runtime::HistorySnapshot const& snapshot, fs::path const& folder, std::uint64_t recordedEpisodes, bool withXray,
+    runtime::ObserverSet& observers, ipc::Worker* control, TimelineValueNotes& valueNotes)
+{
+    fs::path const source = runtime::HistorySnapshotFolder(setup.project.Checkpoints(), snapshot.update);
+    fs::path const policy = source / runtime::HistoryPolicyFile;
+    std::string const digest = artifacts::Sha256OfFile(policy);
+    SnapshotContext const context = ReadSnapshotContext(source / runtime::HistoryContextFile);
+    std::unique_ptr<Actor> const actor = OpenActor(setup, policy, digest);
+    std::string const replayName = runtime::HistorySnapshotName(snapshot.update) + runtime::TimelineReplayExtension;
+    eval::EvaluationReport report;
+    {
+        // Closed before the entry is returned: the file is complete when timeline.json names it.
+        std::unique_ptr<view::ReplayWriter> const replay = OpenReplayAt(setup, folder / replayName);
+        // The value needs the critic of the snapshot's own update: only LATEST has its training artifact.
+        XrayRecording const xray =
+            replay ? OpenXray(setup, withXray, policy, folder / replayName, false) : XrayRecording{};
+        if (xray.probe && !xray.probe->Header().hasValue) ++valueNotes[xray.probe->ValueNote()];
+        report = RunCampaign(setup, suite, *actor, observers, context.state, context.weights, control, nullptr, nullptr,
+            replay.get(), recordedEpisodes, xray.Probe());
+        FinishXray(xray, folder / replayName);
+    }
+    report.policySha256 = digest;
+    std::cout << "update " << snapshot.update << ": mean return " << report.Metric("mean_return") << ", "
+              << (report.Passed() ? "passed" : "not passed") << std::endl;
+    nlohmann::ordered_json entry;
+    entry["update"] = snapshot.update;
+    entry["policy_sha256"] = digest;
+    entry["replay"] = setup.task.world ? nlohmann::ordered_json(replayName) : nlohmann::ordered_json(nullptr);
+    entry["mean_return"] = report.Metric("mean_return");
+    entry["mean_length"] = report.Metric("mean_length");
+    entry["passed"] = report.Passed();
+    entry["report"] = nlohmann::ordered_json::parse(report.ToJson());
+    return entry;
+}
+
+/**
+ * @brief Builds the timeline of one suite: a replay and a score per snapshot of the history,
+ *        and timeline.json that lists them.
+ * @details The whole timeline is built in a staging folder, then published in place of the
+ * former one at once (runtime::CommitTimeline): a build that fails, or is stopped (Studio
+ * Stop, Ctrl+C), leaves the former timeline.json with the replays and X-rays it names. The
+ * caller holds the project (HoldHistory), so no other build or training runs meanwhile.
+ * @throws RunStopped or std::exception as the campaigns throw; the staging folder is then
+ *         removed (best effort: the next build removes what is left).
+ */
+void BuildTimeline(RunSetup const& setup, eval::EvaluationSuite const& suite, runtime::HistoryIndex const& history,
+    std::uint64_t recordedEpisodes, bool withXray, runtime::ObserverSet& observers, ipc::Worker* control)
+{
+    fs::path const checkpoints = setup.project.Checkpoints();
+    fs::path const stage = runtime::BeginTimeline(checkpoints, suite.name);
+    std::cout << "Timeline of '" << suite.name << "': " << history.snapshots.size() << " snapshots, "
+              << suite.Episodes() << " episodes each." << std::endl;
+    try
+    {
+        nlohmann::ordered_json snapshots = nlohmann::ordered_json::array();
+        TimelineValueNotes valueNotes;
+        for (runtime::HistorySnapshot const& snapshot : history.snapshots)
+        {
+            snapshots.push_back(
+                TimelineEntry(setup, suite, snapshot, stage, recordedEpisodes, withXray, observers, control, valueNotes));
+        }
+        ReportTimelineValues(valueNotes, history.snapshots.size());
+        nlohmann::ordered_json timeline;
+        timeline["schema"] = runtime::TimelineSchema;
+        timeline["suite"] = suite.name;
+        timeline["suite_sha256"] = eval::SuiteSha256(suite);
+        timeline["task_contract"] = setup.task.contract;
+        timeline["recorded_episodes"] = std::min<std::uint64_t>(recordedEpisodes, suite.Episodes());
+        timeline["snapshots"] = std::move(snapshots);
+        std::string const text = timeline.dump(2) + "\n";
+        // Written last: a staging folder with its timeline.json holds a complete timeline.
+        artifacts::WriteFileAtomically(
+            stage / runtime::TimelineFile, [&](std::ostream& out) { out << text; }, artifacts::AtomicWriteOptions{},
+            "timeline");
+        runtime::CommitTimeline(checkpoints, suite.name);
+    }
+    catch (...)
+    {
+        // timeline.json goes first: a removal stopped half-way must not leave a stage that
+        // looks complete, which the next build would publish over the former timeline.
+        std::error_code ignored;
+        fs::remove(stage / runtime::TimelineFile, ignored);
+        fs::remove_all(stage, ignored);
+        throw;
+    }
+    std::cout << "Timeline: " << (runtime::TimelineFolder(checkpoints, suite.name) / runtime::TimelineFile).string()
+              << '\n';
+}
+
+/**
+ * @brief Holds the project against a training run for the time a timeline reads its history.
+ * @throws std::runtime_error when a training run (or another timeline) holds it.
+ */
+std::unique_ptr<runtime::WriterLock> HoldHistory(schema::Project const& project)
+{
+    try
+    {
+        return std::make_unique<runtime::WriterLock>(TrainingOutputs(project));
+    }
+    catch (std::exception const& held)
+    {
+        throw std::runtime_error("a training run holds this project (" + std::string(held.what())
+            + "): it thins the learning history while it trains. Build the timeline once it has stopped");
+    }
+}
+
+/**
+ * @brief Plays the suites (or the one of --suite) with every snapshot of the learning history
+ *        and writes checkpoints/timeline/<suite>/: one replay per snapshot and timeline.json.
+ * @details The same seeded episodes for every snapshot, each in the context it was saved
+ * with. Writes no evaluation report and promotes no BEST.
+ * A training run thins its history while it trains: timeline holds the project as a
+ * training does (the same writer lock) for the time it reads the snapshots, so the two never
+ * run together; the one that comes second is refused.
+ * @return 0.
+ * @throws std::runtime_error without a suite or without a history, or while a training run
+ *         holds the project.
+ */
+int Timeline(RunSetup const& setup, Options const& options, ipc::Worker* control)
+{
+    if (setup.suites.empty())
+    {
+        throw std::runtime_error(setup.project.Evaluations().string()
+            + " has no evaluation suite: create one (eval/<suite>.json) to build a timeline");
+    }
+    fs::path const checkpoints = setup.project.Checkpoints();
+    std::unique_ptr<runtime::WriterLock> const held = HoldHistory(setup.project);
+    runtime::HistoryIndex const history = runtime::ReadHistory(checkpoints);
+    if (history.snapshots.empty())
+    {
+        throw std::runtime_error(runtime::HistoryFolder(checkpoints).string()
+            + " has no snapshot: train with --history-every N to keep the learning history");
+    }
+    runtime::ObserverSet observers(
+        setup.task, setup.graphs.observers, setup.environment->Info().agentCapacity, setup.settings.seed);
+    for (eval::EvaluationSuite const& suite : setup.suites)
+    {
+        if (!options.suite.empty() && suite.name != options.suite)
+        {
+            continue;
+        }
+        BuildTimeline(setup, suite, history, options.episodes.value_or(DefaultTimelineEpisodes), options.xray, observers, control);
+    }
+    return 0;
+}
+
 /**
  * @brief Makes a checkpoint of another environment this project's starting point, on
  *        purpose: copied under this project's contract, then loaded to check it fits.
@@ -3139,7 +4006,7 @@ int Transfer(RunSetup const& setup, Options const& options)
     {
         if (training)
         {
-            CreateTrainee(setup.network, setup.project.root)->Load(target);
+            CreateTrainee(setup)->Load(target);
         }
         else
         {
@@ -3160,6 +4027,307 @@ int Transfer(RunSetup const& setup, Options const& options)
 
 } // namespace
 
+/** @brief bench: updates measured when --updates does not say. */
+constexpr std::uint64_t DefaultBenchUpdates = 10;
+/** @brief bench: decisions timed for each inference measure, after BenchWarmupCalls untimed ones. */
+constexpr std::size_t BenchInferenceCalls = 20000;
+constexpr std::size_t BenchWarmupCalls = 500;
+/** @brief bench: states of the collection kept to time the decisions on. */
+constexpr std::size_t BenchKeptStates = 64;
+
+/** @brief The value below which `share` (0..1) of the sorted `values` lie (nearest rank); 0 without values. */
+double Quantile(std::vector<double> values, double share)
+{
+    if (values.empty()) return 0.0;
+    std::sort(values.begin(), values.end());
+    auto const rank = static_cast<std::size_t>(std::ceil(share * static_cast<double>(values.size())));
+    return values[std::min(values.size() - 1, rank == 0 ? 0 : rank - 1)];
+}
+
+/** @brief Median of `values`: the mean of the two middle ones when their number is even. */
+double Median(std::vector<double> values)
+{
+    if (values.empty()) return 0.0;
+    std::sort(values.begin(), values.end());
+    std::size_t const middle = values.size() / 2;
+    return values.size() % 2 == 1 ? values[middle] : 0.5 * (values[middle - 1] + values[middle]);
+}
+
+/**
+ * @brief A project copied as sweep and tune copy it (tools::CopyProject: without its
+ *        checkpoints, hidden folders and build trees) into a folder of its own, removed at the
+ *        end, also when the bench is stopped by a signal (it then ends at an update boundary).
+ */
+class ProjectCopy final
+{
+public:
+    explicit ProjectCopy(fs::path const& project)
+    {
+        if (!fs::is_directory(project)) throw std::runtime_error("no project folder at " + project.string());
+        std::random_device entropy;
+        folder_ = fs::temp_directory_path()
+            / ("ppokit-bench-" + std::to_string(entropy()) + "-" + std::to_string(entropy()));
+        fs::create_directories(folder_);
+        try
+        {
+            // The runs of the project stay where they are: the bench starts from nothing.
+            (void)tools::CopyProject(project, folder_);
+        }
+        catch (...)
+        {
+            Remove();
+            throw;
+        }
+    }
+    ~ProjectCopy() { Remove(); }
+    ProjectCopy(ProjectCopy const&) = delete;
+    ProjectCopy& operator=(ProjectCopy const&) = delete;
+
+    fs::path const& Folder() const noexcept { return folder_; }
+
+private:
+    void Remove() noexcept
+    {
+        std::error_code ignored;
+        fs::remove_all(folder_, ignored);
+    }
+
+    fs::path folder_;
+};
+
+/** @brief What bench prints on standard error when the first stop signal arrives. */
+constexpr char BenchStopNotice[] = "Stopping the bench after this update (Ctrl+C again to kill)...\n";
+
+/** @brief Latencies of one kind of decision, in microseconds. */
+struct BenchLatency final
+{
+    std::size_t agents = 0;
+    double median = 0.0;
+    double p99 = 0.0;
+    double mean = 0.0;
+};
+
+/** @brief A state of the collection kept for the inference measure: what an Actor acts on. */
+struct BenchState final
+{
+    std::vector<float> observation;
+    std::vector<std::uint8_t> available;
+};
+
+/**
+ * @brief Times BenchInferenceCalls decisions of `actor` (the network library's policy, as play
+ *        uses it), each on one of the kept states with `available` as its present agents.
+ */
+BenchLatency TimeDecisions(Actor& actor, StepSignals& signals, std::vector<BenchState> const& states,
+    std::vector<std::uint8_t> const& available)
+{
+    std::vector<double> latencies;
+    latencies.reserve(BenchInferenceCalls);
+    actor.StartEpisode();
+    double sum = 0.0;
+    for (std::size_t call = 0; call < BenchWarmupCalls + BenchInferenceCalls; ++call)
+    {
+        BenchState const& state = states[call % states.size()];
+        std::copy(state.observation.begin(), state.observation.end(), signals.current.begin());
+        std::copy(available.begin(), available.end(), signals.currentAvailable.begin());
+        auto const started = std::chrono::steady_clock::now();
+        actor.Act(signals);
+        double const microseconds =
+            std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count();
+        if (call >= BenchWarmupCalls)
+        {
+            latencies.push_back(microseconds);
+            sum += microseconds;
+        }
+    }
+    BenchLatency latency;
+    latency.agents = static_cast<std::size_t>(std::count(available.begin(), available.end(), std::uint8_t{1}));
+    latency.median = Median(latencies);
+    latency.p99 = Quantile(latencies, 0.99);
+    latency.mean = sum / static_cast<double>(latencies.size());
+    return latency;
+}
+
+/**
+ * @brief bench: a fixed measure of the project's speed (collection, update, inference).
+ * @details A new learner with the seed of training.json collects and updates `--updates`
+ * times as train does (same loop, same threads, the curriculum's first stage when the project
+ * runs one), without observers, journal, evaluation nor save; then the policy it reached is
+ * saved once and timed through the network library's policy, as play calls it. `setup` is a
+ * copy of the project (ProjectCopy): nothing is written into the project itself. Every
+ * figure is the median over the updates, so that one slow update (another program on the
+ * machine) does not move it.
+ */
+int Bench(RunSetup const& setup, Options const& options, fs::path const& source)
+{
+    using Clock = std::chrono::steady_clock;
+    auto const seconds = [](Clock::duration duration) { return std::chrono::duration<double>(duration).count(); };
+    schema::Project const& project = setup.project;
+    std::uint64_t const updates = options.updates.value_or(DefaultBenchUpdates);
+    std::unique_ptr<Trainee> const trainee = CreateTrainee(setup);
+    RequireEnvironments(setup, *trainee);
+    std::size_t const updateThreads = GiveUpdateThreads(*trainee, options);
+    // The seed of a fresh training run that does not draw its own.
+    std::uint64_t const environmentSeed = setup.profile ? setup.profile->trainingSeed : setup.settings.seed + 1;
+    TrainingEnvironments environments(setup, environmentSeed, setup.environments, CollectionThreads(setup, options),
+        options.threads.value_or(0) == 0);
+    environments.SetLearning(true);
+    environments.ForgetTrainingStates();
+    if (project.RunsCommonCurriculum())
+    {
+        runtime::CurriculumEngine curriculum(
+            SelectedCurriculumPlan(runtime::LoadOrchestrationPlan(project.root / project.externalCurriculum), options));
+        environments.ApplyStage(curriculum.ActiveStageName(), curriculum.StagePayload());
+    }
+    std::size_t const agents = setup.environment->Info().agentCapacity;
+    bool const team = agents > 1;
+    runtime::ObserverSet observers(setup.task, {}, agents, setup.settings.seed);
+    std::cout << "Benchmark of '" << setup.task.name << "' (" << source.string() << "): " << updates
+              << " updates, " << environments.Count() << (environments.Count() == 1 ? " environment" : " environments")
+              << ", nothing is written into the project.\n";
+    AnnounceCollection(setup, environments);
+
+    std::vector<double> decide, environment, record, collection, update, stepsPerSecond, rowsPerSecond;
+    std::vector<BenchState> states;
+    std::uint64_t steps = 0;
+    std::uint64_t rows = 0;
+    std::uint64_t collected = 0;
+    for (std::uint64_t made = 0; made < updates; ++made)
+    {
+        // Ctrl+C ends the bench here; main removes its copy of the project.
+        if (tools::StopSignals::Requested()) throw RunStopped{};
+        Clock::duration decideTime{}, environmentTime{}, recordTime{}, updateTime{};
+        std::uint64_t updateSteps = 0;
+        std::uint64_t agentSteps = 0;
+        while (!trainee->Ready())
+        {
+            environments.ResetEnded();
+            if (states.size() < BenchKeptStates && collected % 7 == 0)
+            {
+                StepSignals const& signals = environments.At(collected % environments.Count()).signals;
+                states.push_back({signals.current, signals.currentAvailable});
+            }
+            auto const decideStarted = Clock::now();
+            trainee->Decide(environments);
+            auto const stepStarted = Clock::now();
+            environments.Step(observers, environments.Count());
+            for (std::size_t index = 0; index < environments.Count(); ++index)
+            {
+                TrainedEnvironment& entry = environments.At(index);
+                StepSignals& signals = entry.signals;
+                agentSteps += static_cast<std::uint64_t>(
+                    std::count_if(signals.currentAvailable.begin(), signals.currentAvailable.end(),
+                        [](std::uint8_t present) { return present != 0; }));
+                if (entry.shaping.Enabled())
+                {
+                    entry.shaping.Apply(signals.rewards.data(), signals.channels.data(), signals.currentAvailable.data(),
+                        signals.available.data(), entry.end);
+                }
+            }
+            auto const recordStarted = Clock::now();
+            trainee->Record(environments);
+            auto const recorded = Clock::now();
+            decideTime += stepStarted - decideStarted;
+            environmentTime += recordStarted - stepStarted;
+            // A team learner updates inside the record of the step that fills its rollout.
+            if (team && trainee->Ready()) updateTime += recorded - recordStarted;
+            else recordTime += recorded - recordStarted;
+            updateSteps += environments.Count();
+            ++collected;
+            for (std::size_t index = 0; index < environments.Count(); ++index)
+            {
+                TrainedEnvironment& entry = environments.At(index);
+                if (!entry.needsReset) entry.signals.Advance();
+            }
+        }
+        auto const updateStarted = Clock::now();
+        PpokitUpdateStatistics const statistics = trainee->Update();
+        updateTime += Clock::now() - updateStarted;
+        std::uint64_t const updateRows = team ? (statistics.learnableRows != 0 ? statistics.learnableRows : agentSteps)
+                                              : updateSteps;
+        double const collectionSeconds = seconds(decideTime) + seconds(environmentTime) + seconds(recordTime);
+        decide.push_back(seconds(decideTime));
+        environment.push_back(seconds(environmentTime));
+        record.push_back(seconds(recordTime));
+        collection.push_back(collectionSeconds);
+        update.push_back(seconds(updateTime));
+        stepsPerSecond.push_back(collectionSeconds > 0.0 ? static_cast<double>(updateSteps) / collectionSeconds : 0.0);
+        rowsPerSecond.push_back(seconds(updateTime) > 0.0 ? static_cast<double>(updateRows) / seconds(updateTime) : 0.0);
+        steps = updateSteps;
+        rows = updateRows;
+    }
+
+    // Inference: the policy the bench reached, through the network library's policy as play opens it.
+    fs::path const policyFile = project.root / "bench-policy.ppokit";
+    trainee->Save({}, policyFile);
+    std::unique_ptr<Actor> actor;
+    if (team) actor = std::make_unique<TeamActor>(setup.network, project.root, policyFile);
+    else actor = std::make_unique<SingleActor>(setup.network, project.root, policyFile);
+    StepSignals signals(setup.environment->Info());
+    std::vector<std::uint8_t> one(agents, 0);
+    one[0] = 1;
+    BenchLatency const single = TimeDecisions(*actor, signals, states, one);
+    std::optional<BenchLatency> whole;
+    if (team) whole = TimeDecisions(*actor, signals, states, std::vector<std::uint8_t>(agents, 1));
+
+    double const collectionMedian = Median(collection);
+    auto const share = [collectionMedian](double part) { return collectionMedian > 0.0 ? 100.0 * part / collectionMedian : 0.0; };
+    std::ostringstream table;
+    table << std::fixed;
+    table << "  collection   " << std::setprecision(0) << Median(stepsPerSecond) << " environment steps/s  ("
+          << std::setprecision(4) << collectionMedian << " s for " << steps << " steps)\n"
+          << "    decide       " << std::setprecision(4) << Median(decide) << " s  " << std::setprecision(1)
+          << share(Median(decide)) << " %\n"
+          << "    environment  " << std::setprecision(4) << Median(environment) << " s  " << std::setprecision(1)
+          << share(Median(environment)) << " %\n"
+          << "    record       " << std::setprecision(4) << Median(record) << " s  " << std::setprecision(1)
+          << share(Median(record)) << " %\n"
+          << "  update       " << std::setprecision(4) << Median(update) << " s/update  " << std::setprecision(0)
+          << Median(rowsPerSecond) << " rows/s  (" << rows << " rows)\n"
+          << "  inference    1 agent: median " << std::setprecision(2) << single.median << " us, p99 " << single.p99
+          << " us";
+    if (whole)
+        table << "; " << whole->agents << " agents: median " << whole->median << " us, p99 " << whole->p99 << " us";
+    table << "  (" << BenchInferenceCalls << " calls)\n";
+    std::cout << table.str() << "Medians over " << updates << (updates == 1 ? " update" : " updates")
+              << "; collection on " << environments.Threads() << (environments.Threads() == 1 ? " thread" : " threads")
+              << ", updates on up to " << updateThreads << ", " << std::max(1U, std::thread::hardware_concurrency()) << " processors." << std::endl;
+
+    if (!options.json.empty())
+    {
+        using Json = nlohmann::ordered_json;
+        auto const latency = [](BenchLatency const& measured) {
+            return Json{{"agents", measured.agents}, {"median_us", measured.median}, {"p99_us", measured.p99},
+                {"mean_us", measured.mean}};
+        };
+        Json document;
+        document["schema"] = "ppokit.bench/1";
+        document["task"] = setup.task.name;
+        document["project"] = fs::absolute(source).lexically_normal().generic_string();
+        document["learner"] = team ? "mappo" : "ppo";
+        document["seed"] = setup.settings.seed;
+        document["updates"] = updates;
+        document["environments"] = environments.Count();
+        document["agents"] = agents;
+        document["threads"] = Json{{"requested", options.threads.value_or(0) == 0 ? Json("auto") : Json(*options.threads)},
+            {"collection", environments.Threads()}, {"update", updateThreads},
+            {"processors", std::max(1U, std::thread::hardware_concurrency())}};
+        document["collection"] = Json{{"steps", steps}, {"steps_per_second", Median(stepsPerSecond)},
+            {"seconds", collectionMedian}, {"decide_seconds", Median(decide)},
+            {"environment_seconds", Median(environment)}, {"record_seconds", Median(record)}};
+        document["update"] = Json{{"rows", rows}, {"seconds", Median(update)},
+            {"minimum_seconds", *std::min_element(update.begin(), update.end())},
+            {"maximum_seconds", *std::max_element(update.begin(), update.end())},
+            {"rows_per_second", Median(rowsPerSecond)}};
+        document["inference"] = Json{{"calls", BenchInferenceCalls}, {"single", latency(single)},
+            {"team", whole ? latency(*whole) : Json(nullptr)}};
+        fs::path const file = fs::absolute(options.json);
+        tools::WriteText(file, document.dump(2) + "\n", "bench measures");
+        std::cout << "Measures written to " << file.string() << "." << std::endl;
+    }
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
     std::unique_ptr<ipc::Worker> control;
@@ -3170,6 +4338,26 @@ int main(int argc, char** argv)
             return tools::RunTool(argc, argv);
         }
         Options options = ParseOptions(argc, argv);
+        if (options.command == "bench")
+        {
+            // Measured on a copy: the project keeps its checkpoints and journal untouched.
+            fs::path const source = options.project;
+            if (!options.json.empty()) options.json = fs::absolute(options.json);
+            // Installed before the copy, destroyed after it: a signal never leaves the copy behind.
+            tools::StopSignals const stopSignals(BenchStopNotice);
+            ProjectCopy const copy(source);
+            options.project = copy.Folder();
+            RunSetup const setup = Prepare(options);
+            try
+            {
+                return Bench(setup, options, source);
+            }
+            catch (RunStopped const&)
+            {
+                std::cout << "Bench stopped on request; its copy of the project is removed." << std::endl;
+                return 0;
+            }
+        }
         if (!options.controlEndpoint.empty())
             control = std::make_unique<ipc::Worker>(options.controlEndpoint, options.command == "train");
         RunSetup const setup = Prepare(options);
@@ -3179,6 +4367,7 @@ int main(int argc, char** argv)
         {
             if (options.command == "train") result = Train(setup, options, control.get());
             else if (options.command == "eval") result = Evaluate(setup, options, control.get());
+            else if (options.command == "timeline") result = Timeline(setup, options, control.get());
             else result = Play(setup, options, control.get());
         }
         catch (RunStopped const&)

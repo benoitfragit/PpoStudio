@@ -1,0 +1,10 @@
+{
+  "schema": "ppokit.eval/1",
+  "suite": "pong_template_confirmation",
+  "seeds": { "first": 7001, "count": 32 },
+  "episodes": 2,
+  "policy": "deterministic",
+  "gates": {
+    "success.rate": ">= 0.85"
+  }
+}

@@ -4,11 +4,14 @@
  */
 #include "ppokit/editor/run_health.hpp"
 
+#include "ppokit/editor/number_text.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <optional>
+#include <utility>
 
 namespace ppokit::editor {
 namespace {
@@ -21,6 +24,24 @@ constexpr double LearningCritic = 0.3;
 constexpr double HighClipFraction = 0.3;
 /** @brief Approximate KL considered large when the run has no target. */
 constexpr double DefaultKlLimit = 0.05;
+/** @brief Smallest scale a relative change is measured against, so that two zeros compare as flat. */
+constexpr double SmallestTrendScale = 1e-9;
+/** @brief Significant digits of a value shown on a card or in a figure. */
+constexpr int ShownDigits = 3;
+/** @brief A share as a percentage. */
+constexpr double Percent = 100.0;
+/** @brief What stands for a value that is not finite: "nan" and "inf" never reach the reader. */
+constexpr char NotANumber[] = "not a number";
+/**
+ * @brief Episodes each window of the return must count before a fall is said, three per update
+ *        of the window: with one or two episodes per update (Pong), the mean of an update is
+ *        noise, not a trend.
+ */
+constexpr std::size_t MinimumTrendEpisodes = 3 * HealthWindow;
+/** @brief Standard errors a fall of the return must exceed to be a fall rather than noise. */
+constexpr double SignificantFall = 2.0;
+/** @brief Share of the actor steps of the recent updates the KL guard may skip before it is worth a look. */
+constexpr double MeaningfulSkipShare = 0.1;
 
 std::optional<double> Value(runtime::NamedValues const& values, std::string const& name)
 {
@@ -74,7 +95,7 @@ Trend TrendOf(std::vector<double> const& values)
     {
         return Trend::Unknown;
     }
-    double const scale = std::max({std::abs(*recent), std::abs(*earlier), 1e-9});
+    double const scale = std::max({std::abs(*recent), std::abs(*earlier), SmallestTrendScale});
     double const change = (*recent - *earlier) / scale;
     if (change > FlatShare)
     {
@@ -87,11 +108,22 @@ Trend TrendOf(std::vector<double> const& values)
     return Trend::Flat;
 }
 
+/** @brief A value with three significant digits, the same under every locale; never "nan" nor "inf". */
 std::string Format(double value)
 {
-    char text[32];
-    std::snprintf(text, sizeof text, "%.3g", value);
-    return text;
+    return std::isfinite(value) ? GeneralText(value, ShownDigits) : std::string(NotANumber);
+}
+
+/** @brief A share as a whole percentage ("12 %"); never "nan" nor "inf". */
+std::string WholePercent(double share)
+{
+    return std::isfinite(share) ? FixedText(Percent * share, 0) + " %" : std::string(NotANumber);
+}
+
+/** @brief "10 updates": the distance of the trend comparison, in words. */
+std::string TrendSpan()
+{
+    return std::to_string(TrendDistance) + " updates";
 }
 
 /** @brief A card for a quantity whose latest value is not finite: always a problem. */
@@ -101,7 +133,7 @@ bool RejectNonFinite(HealthCard& card, double value)
     {
         return false;
     }
-    card.value = "not a number";
+    card.value = NotANumber;
     card.health = Health::Problem;
     card.message = "The run produced a non-finite value: training has diverged. Restart from the last good "
                    "checkpoint with a lower learning rate.";
@@ -114,6 +146,64 @@ std::vector<double> Returns(runtime::RunLog const& log)
     return Collect(log, [](runtime::UpdateRecord const& update) {
         return update.rewards.episodes > 0 ? std::optional<double>(update.rewards.episodeReturnMean) : std::nullopt;
     });
+}
+
+/** @brief Episodes ended per update, for the same updates as Returns. */
+std::vector<double> EpisodeCounts(runtime::RunLog const& log)
+{
+    return Collect(log, [](runtime::UpdateRecord const& update) {
+        return update.rewards.episodes > 0 ? std::optional<double>(static_cast<double>(update.rewards.episodes))
+                                           : std::nullopt;
+    });
+}
+
+/** @brief Sum of `count` values ending `fromEnd` values before the last one (0 when there are none). */
+double WindowSum(std::vector<double> const& values, std::size_t fromEnd, std::size_t count)
+{
+    std::optional<double> const mean = WindowMean(values, fromEnd, count);
+    if (!mean)
+    {
+        return 0.0;
+    }
+    std::size_t const end = values.size() - fromEnd;
+    return *mean * static_cast<double>(std::min(end, count));
+}
+
+/** @brief Squared standard error of the mean of a window (0 for fewer than two values). */
+double WindowSquaredError(std::vector<double> const& values, std::size_t fromEnd, std::size_t count)
+{
+    std::optional<double> const mean = WindowMean(values, fromEnd, count);
+    std::size_t const end = values.size() - std::min(values.size(), fromEnd);
+    std::size_t const begin = end > count ? end - count : 0;
+    std::size_t const size = end - begin;
+    if (!mean || size < 2)
+    {
+        return 0.0;
+    }
+    double squares = 0.0;
+    for (std::size_t index = begin; index < end; ++index)
+    {
+        squares += (values[index] - *mean) * (values[index] - *mean);
+    }
+    double const variance = squares / static_cast<double>(size - 1);
+    return variance / static_cast<double>(size);
+}
+
+/**
+ * @brief Whether a fall of the return is real: each window counts MinimumTrendEpisodes, and
+ *        the drop exceeds SignificantFall standard errors of the update means.
+ */
+bool SignificantReturnFall(std::vector<double> const& returns, std::vector<double> const& episodes)
+{
+    if (WindowSum(episodes, 0, HealthWindow) < static_cast<double>(MinimumTrendEpisodes)
+        || WindowSum(episodes, TrendDistance, HealthWindow) < static_cast<double>(MinimumTrendEpisodes))
+    {
+        return false;
+    }
+    double const drop = *WindowMean(returns, TrendDistance, HealthWindow) - *WindowMean(returns, 0, HealthWindow);
+    double const error = std::sqrt(WindowSquaredError(returns, 0, HealthWindow)
+        + WindowSquaredError(returns, TrendDistance, HealthWindow));
+    return drop > SignificantFall * error;
 }
 
 HealthCard ReturnCard(runtime::RunLog const& log)
@@ -139,24 +229,33 @@ HealthCard ReturnCard(runtime::RunLog const& log)
         return card;
     }
     card.trend = TrendOf(returns);
+    if (card.trend == Trend::Down && !SignificantReturnFall(returns, EpisodeCounts(log)))
+    {
+        // Few episodes per update, or a dip within the spread of the update means: not a fall.
+        card.trend = Trend::Flat;
+        card.health = Health::Good;
+        card.message = "Varies from update to update, with no clear fall over the last " + TrendSpan()
+            + ": too few episodes per update, or a dip within the noise.";
+        return card;
+    }
     switch (card.trend)
     {
     case Trend::Up:
         card.health = Health::Good;
-        card.message = "Rising over the last 10 updates.";
+        card.message = "Rising over the last " + TrendSpan() + ".";
         break;
     case Trend::Flat:
         card.health = Health::Good;
-        card.message = "Stable over the last 10 updates: a plateau, or a curriculum stage being learned.";
+        card.message = "Stable over the last " + TrendSpan() + ": a plateau, or a curriculum stage being learned.";
         break;
     case Trend::Down:
         card.health = Health::Watch;
-        card.message = "Falling over the last 10 updates: a harder curriculum stage, a weight change, or "
+        card.message = "Falling over the last " + TrendSpan() + ": a harder curriculum stage, a weight change, or "
                        "updates that are too large (see the policy change).";
         break;
     case Trend::Unknown:
         card.health = Health::Unknown;
-        card.message = "Needs about 15 updates to show a trend.";
+        card.message = "Needs about " + std::to_string(HealthWindow + TrendDistance) + " updates to show a trend.";
         break;
     }
     return card;
@@ -260,9 +359,7 @@ std::optional<HealthCard> ClipCard(runtime::RunLog const& log)
     HealthCard card;
     card.title = "Clipped samples";
     card.metric = "clip_fraction";
-    char text[32];
-    std::snprintf(text, sizeof text, "%.0f %%", 100.0 * *recent);
-    card.value = text;
+    card.value = WholePercent(*recent);
     if (RejectNonFinite(card, *recent))
     {
         return card;
@@ -282,6 +379,40 @@ std::optional<HealthCard> ClipCard(runtime::RunLog const& log)
     return card;
 }
 
+/** @brief A setting of the journal header, or nothing. */
+std::optional<double> HeaderSetting(runtime::RunLog const& log, std::string const& name)
+{
+    return Value(log.header.settings, name);
+}
+
+/**
+ * @brief Actor optimizer steps of the last update: epochs times the minibatches of its rows,
+ *        when the journal says both (a team update journals its learnable rows).
+ */
+std::optional<double> ActorStepsPerUpdate(runtime::RunLog const& log)
+{
+    std::optional<double> const epochs = HeaderSetting(log, "epochs");
+    std::optional<double> const minibatch = HeaderSetting(log, "minibatch");
+    std::optional<double> const rows = Value(log.updates.back().ppo, "learnable_rows");
+    if (!epochs || !minibatch || !rows || *minibatch <= 0.0 || *epochs <= 0.0 || *rows <= 0.0)
+    {
+        return std::nullopt;
+    }
+    return *epochs * std::ceil(*rows / *minibatch);
+}
+
+/** @brief Updates of the last HealthWindow that skipped at least one actor step, and how many were looked at. */
+std::pair<std::size_t, std::size_t> UpdatesWithSkips(std::vector<double> const& values)
+{
+    std::size_t const looked = std::min(values.size(), HealthWindow);
+    std::size_t skipping = 0;
+    for (std::size_t index = values.size() - looked; index < values.size(); ++index)
+    {
+        skipping += values[index] > 0.0 ? 1 : 0;
+    }
+    return {skipping, looked};
+}
+
 std::optional<HealthCard> SkipCard(runtime::RunLog const& log)
 {
     std::vector<double> const values = Metric(log, "actor_kl_skips");
@@ -294,11 +425,28 @@ std::optional<HealthCard> SkipCard(runtime::RunLog const& log)
     card.metric = "actor_kl_skips";
     double const last = values.back();
     card.value = Format(last);
+    if (RejectNonFinite(card, last))
+    {
+        return card;
+    }
     card.trend = TrendOf(values);
-    if (last > 0.0)
+    double const recent = *WindowMean(values, 0, HealthWindow);
+    std::optional<double> const steps = ActorStepsPerUpdate(log);
+    auto const [skipping, looked] = UpdatesWithSkips(values);
+    // With the steps known, the share skipped decides; without, only skips at every recent update do.
+    bool const meaningful = steps ? recent >= MeaningfulSkipShare * *steps : skipping == looked && looked > 0;
+    if (meaningful)
     {
         card.health = Health::Watch;
-        card.message = "The KL guard skipped actor steps in the last update: the policy tried to move too far.";
+        card.message = steps ? "The KL guard skipped " + WholePercent(recent / *steps) + " of the actor steps over the "
+                                   "last updates: the policy tries to move too far."
+                             : "The KL guard skipped actor steps at every one of the last updates: the policy tries "
+                               "to move too far.";
+    }
+    else if (recent > 0.0)
+    {
+        card.health = Health::Good;
+        card.message = "The KL guard skipped a few actor steps lately: normal at the end of an update, nothing to change.";
     }
     else
     {
@@ -308,16 +456,113 @@ std::optional<HealthCard> SkipCard(runtime::RunLog const& log)
     return card;
 }
 
-char const* TrendWords(Trend trend) noexcept
+/** @brief Growth of the value loss over TrendDistance updates above which it is said to explode. */
+constexpr double ExplodingValueLoss = 1000.0;
+/**
+ * @brief Smallest earlier value loss a growth is measured from.
+ * @details Under it the critic had nearly nothing to predict yet (sparse rewards: a loss of 0
+ * until the first reward), and any first reward is a "thousandfold" growth that says nothing.
+ */
+constexpr double MeaningfulValueLoss = 1e-3;
+
+/** @brief Whether an update before the last one journaled a finite value of the statistic `name`. */
+bool WasFiniteBefore(runtime::RunLog const& log, std::string const& name)
+{
+    for (std::size_t index = 0; index + 1 < log.updates.size(); ++index)
+    {
+        std::optional<double> const value = Value(log.updates[index].ppo, name);
+        if (value && std::isfinite(*value))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief The PPO statistics that stopped being finite at the last update, by journal name.
+ * @details The journal writes null for a value that is not finite. The learners of PPOKit
+ * refuse an update whose loss is not finite, so a null is not a normal value; but a learner
+ * behind the network ABI may leave a statistic it does not compute as NaN from the first
+ * update on. A statistic that was never finite is therefore "not reported", not a divergence.
+ */
+std::vector<std::string> LostStatistics(runtime::RunLog const& log)
+{
+    std::vector<std::string> names;
+    for (auto const& [name, value] : log.updates.back().ppo)
+    {
+        if (!std::isfinite(value) && WasFiniteBefore(log, name))
+        {
+            names.push_back(name);
+        }
+    }
+    return names;
+}
+
+/** @brief "policy_loss, value_loss". */
+std::string NameList(std::vector<std::string> const& names)
+{
+    std::string list;
+    for (std::string const& name : names)
+    {
+        list += (list.empty() ? "" : ", ") + name;
+    }
+    return list;
+}
+
+/** @brief A card when a statistic that was finite is no longer at the latest update: the training diverged. */
+std::optional<HealthCard> NonFiniteCard(runtime::RunLog const& log)
+{
+    std::vector<std::string> const names = LostStatistics(log);
+    if (names.empty())
+    {
+        return std::nullopt;
+    }
+    HealthCard card;
+    card.title = "Numerical stability";
+    card.metric = names.front();
+    card.value = NotANumber;
+    card.health = Health::Problem;
+    card.message = NameList(names) + (names.size() == 1 ? " is" : " are") + " not finite at update "
+        + std::to_string(log.updates.back().update) + ": training has diverged. Restart from the last good "
+        "checkpoint with a lower learning rate, or a gradient norm limit (max_gradient_norm 0.5).";
+    return card;
+}
+
+/** @brief A card when the value loss grew explosively over the last updates, from a level that meant something. */
+std::optional<HealthCard> ExplodingValueLossCard(runtime::RunLog const& log)
+{
+    std::vector<double> const values = Metric(log, "value_loss");
+    std::optional<double> const recent = WindowMean(values, 0, HealthWindow);
+    std::optional<double> const earlier = WindowMean(values, TrendDistance, HealthWindow);
+    if (!recent || !earlier || !std::isfinite(*recent) || !std::isfinite(*earlier)
+        || std::abs(*earlier) < MeaningfulValueLoss || *recent <= ExplodingValueLoss * std::abs(*earlier))
+    {
+        return std::nullopt;
+    }
+    HealthCard card;
+    card.title = "Numerical stability";
+    card.metric = "value_loss";
+    card.value = Format(*recent);
+    card.trend = Trend::Up;
+    card.health = Health::Watch;
+    card.message = "The value loss grew more than a thousandfold in " + TrendSpan() + ": the rewards changed scale (a "
+                   "curriculum stage, a weight change) or the critic is diverging. If the return falls too, lower the "
+                   "critic learning rate or turn value normalization on.";
+    return card;
+}
+
+/** @brief "rising over the last 10 updates", or that it is too early for a trend. */
+std::string TrendWords(Trend trend)
 {
     switch (trend)
     {
     case Trend::Up:
-        return "rising over the last 10 updates";
+        return "rising over the last " + TrendSpan();
     case Trend::Flat:
-        return "steady over the last 10 updates";
+        return "steady over the last " + TrendSpan();
     case Trend::Down:
-        return "falling over the last 10 updates";
+        return "falling over the last " + TrendSpan();
     case Trend::Unknown:
         break;
     }
@@ -357,20 +602,23 @@ std::optional<LearningQuestion> PaceQuestion(runtime::RunLog const& log)
     {
         LearningFigure figure;
         figure.metric = klName;
-        figure.text = Format(*kl) + " \xC2\xB7 " + (*kl <= limit ? "within " : "above ") + limitName + Format(limit);
+        figure.text = std::isfinite(*kl)
+            ? Format(*kl) + " \xC2\xB7 " + (*kl <= limit ? "within " : "above ") + limitName + Format(limit)
+            : std::string(NotANumber);
         figure.reference = limit;
         figure.referenceLabel = target > 0.0 ? "target KL" : "usual limit";
         question.figures.push_back(std::move(figure));
     }
     if (clip)
     {
-        char text[48];
-        std::snprintf(text, sizeof text, "%.0f %% \xC2\xB7 %s 30 %%", 100.0 * *clip, *clip <= HighClipFraction ? "under" : "above");
+        std::string const limitText = WholePercent(HighClipFraction);
         LearningFigure figure;
         figure.metric = "clip_fraction";
-        figure.text = text;
+        figure.text = std::isfinite(*clip)
+            ? WholePercent(*clip) + " \xC2\xB7 " + (*clip <= HighClipFraction ? "under " : "above ") + limitText
+            : std::string(NotANumber);
         figure.reference = HighClipFraction;
-        figure.referenceLabel = "30 %";
+        figure.referenceLabel = limitText;
         question.figures.push_back(std::move(figure));
     }
     bool const finite = (!kl || std::isfinite(*kl)) && (!clip || std::isfinite(*clip));
@@ -418,7 +666,7 @@ std::optional<LearningQuestion> ExplorationQuestion(runtime::RunLog const& log)
     Trend const trend = TrendOf(values);
     LearningFigure figure;
     figure.metric = "entropy";
-    figure.text = Format(*entropy) + " \xC2\xB7 " + TrendWords(trend);
+    figure.text = std::isfinite(*entropy) ? Format(*entropy) + " \xC2\xB7 " + TrendWords(trend) : std::string(NotANumber);
     question.figures.push_back(std::move(figure));
     if (!std::isfinite(*entropy))
     {
@@ -429,7 +677,7 @@ std::optional<LearningQuestion> ExplorationQuestion(runtime::RunLog const& log)
     {
     case Trend::Up:
         question.health = Health::Good;
-        question.verdict = "Yes: it explores more than ten updates ago.";
+        question.verdict = "Yes: it explores more than " + TrendSpan() + " ago.";
         break;
     case Trend::Flat:
         question.health = Health::Good;
@@ -451,7 +699,7 @@ std::optional<LearningQuestion> ExplorationQuestion(runtime::RunLog const& log)
         break;
     case Trend::Unknown:
         question.health = Health::Unknown;
-        question.verdict = "Too early to say: a trend needs about 15 updates.";
+        question.verdict = "Too early to say: a trend needs about " + std::to_string(HealthWindow + TrendDistance) + " updates.";
         break;
     }
     return question;
@@ -473,9 +721,10 @@ std::optional<LearningQuestion> CriticQuestion(runtime::RunLog const& log)
     {
         LearningFigure figure;
         figure.metric = "explained_variance";
-        char share[48];
-        std::snprintf(share, sizeof share, "explains %.0f %% of the return", 100.0 * *explained);
-        figure.text = Format(*explained) + " \xC2\xB7 " + (*explained < 0.0 ? "worse than a constant" : share);
+        std::string const share = "explains " + WholePercent(*explained) + " of the return";
+        figure.text = std::isfinite(*explained)
+            ? Format(*explained) + " \xC2\xB7 " + (*explained < 0.0 ? "worse than a constant" : share)
+            : std::string(NotANumber);
         figure.reference = 0.0;
         figure.referenceLabel = "zero";
         question.figures.push_back(std::move(figure));
@@ -484,7 +733,7 @@ std::optional<LearningQuestion> CriticQuestion(runtime::RunLog const& log)
     {
         LearningFigure figure;
         figure.metric = "value_loss";
-        figure.text = Format(*loss) + " \xC2\xB7 " + TrendWords(TrendOf(losses));
+        figure.text = std::isfinite(*loss) ? Format(*loss) + " \xC2\xB7 " + TrendWords(TrendOf(losses)) : std::string(NotANumber);
         question.figures.push_back(std::move(figure));
     }
     bool const finite = (!explained || std::isfinite(*explained)) && (!loss || std::isfinite(*loss));
@@ -552,6 +801,16 @@ std::vector<HealthCard> RunHealth(runtime::RunLog const& log)
         {
             cards.push_back(*card);
         }
+    }
+    // Only a run that diverges, or is about to, has a stability card: a non-finite value says more than an explosion.
+    std::optional<HealthCard> stability = NonFiniteCard(log);
+    if (!stability)
+    {
+        stability = ExplodingValueLossCard(log);
+    }
+    if (stability)
+    {
+        cards.push_back(*stability);
     }
     return cards;
 }

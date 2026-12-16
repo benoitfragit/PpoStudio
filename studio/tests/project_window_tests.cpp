@@ -12,6 +12,7 @@
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/editor/tune_document.hpp"
 #include "ppokit/schema/project.hpp"
 
 #include <imgui.h>
@@ -398,7 +399,7 @@ void Sections(studio::ProjectWindow& window)
     using Section = studio::ProjectWindow::Section;
     Check(window.Issues().empty(), "a complete project has nothing to look at");
     for (Section const section : {Section::Overview, Section::Network, Section::Training, Section::Evaluation,
-             Section::Task, Section::Run, Section::Console})
+             Section::Task, Section::Run, Section::TimeMachine, Section::Console})
     {
         window.Show(section);
         Frame(window);
@@ -744,7 +745,29 @@ std::string ViewText(std::string const& frame)
     return lineEnd == std::string::npos ? std::string() : frame.substr(lineEnd + 1);
 }
 
-/** @brief A project that was never trained: the Overview shows nothing, on a wide or a narrow window. */
+/**
+ * @brief A project whose library is not built: Train says "Build the project first" with the
+ *        commands instead of starting ppokit-run to fail, and the Overview says it too.
+ */
+void UnbuiltProject(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    auto project = schema::LoadProject(folder);
+    project.environmentLibrary = "never_built_environment";
+    schema::SaveProject(project);
+    std::ofstream(folder / "CMakeLists.txt") << "# C++ sources to build\n";
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    Check(!window.Launch(schema::ProjectCommand::Train) && !window.Running()
+            && window.Status().rfind("Build the project first:", 0) == 0
+            && window.Status().find("not built yet: never_built_environment") != std::string::npos
+            && window.Status().find("cmake --build build") != std::string::npos,
+        "Train refuses an unbuilt project with the build commands: " + window.Status());
+    Check(!window.LaunchTimeline("") && window.Status().rfind("Build the project first:", 0) == 0,
+        "so does Build timeline");
+    Check(window.Overview().buildHint == window.Status(), "the Overview of the never trained project says the same");
+}
+
+/** @brief A project that was never trained: the Overview says what to do first and how it learns, on a wide or a narrow window. */
 void OverviewOfANewProject(studio::ProjectWindow& window)
 {
     ImGuiIO& io = ImGui::GetIO();
@@ -757,8 +780,11 @@ void OverviewOfANewProject(studio::ProjectWindow& window)
         std::string text;
         Frame(window, &text);
         Check(!window.Overview().trained, "a project without journal was never trained");
-        Check(ViewText(text).find_first_not_of(" \r\n") == std::string::npos,
-            "the Overview of a project never trained shows nothing: [" + ViewText(text) + "]");
+        Check(ViewText(text).find("Not trained yet") != std::string::npos && ViewText(text).find("Build, then Train") != std::string::npos,
+            "the Overview of a project never trained says what to do first: [" + ViewText(text) + "]");
+        Check(ViewText(text).find("Collect experience") != std::string::npos
+                && ViewText(text).find("Numbers from training.json") != std::string::npos,
+            "and shows how it learns, with the numbers of training.json: [" + ViewText(text) + "]");
     }
     io.DisplaySize = previousSize;
 }
@@ -767,6 +793,7 @@ void OverviewOfANewProject(studio::ProjectWindow& window)
 struct OverviewHost final
 {
     studio::OverviewModel model;
+    studio::OverviewState state;
     bool openRun = false;
     /** @brief Middle of the "Open run" link: it ends the first line of the reading column. */
     ImVec2 link{};
@@ -777,9 +804,60 @@ struct OverviewHost final
         float const column = std::min(ImGui::GetContentRegionAvail().x,
             studio::ViewColumnWidth * ImGui::GetFontSize() / studio::StudioFontSize);
         link = ImVec2(start.x + column - ImGui::CalcTextSize("Open run").x * 0.5F, start.y + ImGui::GetTextLineHeight() * 0.5F);
-        openRun = studio::DrawOverview(model) || openRun;
+        openRun = studio::DrawOverview(model, state) || openRun;
     }
 };
+
+/**
+ * @brief "How it learns" opens behind its link: the steps of an update with the project's numbers,
+ *        the step chosen explained under them, and for a team the MAPPO diagram.
+ */
+void OverviewGuide(OverviewHost& host)
+{
+    core::PpoParameterValues values;
+    values.Set(core::PpoParameter::RolloutSteps, 2048.0);
+    values.Set(core::PpoParameter::Environments, 8.0);
+    values.Set(core::PpoParameter::Epochs, 4.0);
+    values.Set(core::PpoParameter::Minibatch, 64.0);
+    host.model.trained = true;
+    host.model.guide = studio::GuideOf(editor::NumbersOf(values), 0, "Numbers from training.json.");
+    host.state = {};
+    std::string text;
+    Frame(host, &text);
+    Check(text.find("Show how it learns") != std::string::npos && text.find("Collect experience") == std::string::npos,
+        "the guide is closed behind its link: " + text);
+    host.state.guideShown = true;
+    Frame(host, &text);
+    for (char const* part : {"Hide how it learns", "How it learns", "one update of PPO", "Collect experience", "2048 steps",
+             "Compute advantages", "GAE", "Update the policy", "Update the critic", "Repeat",
+             "Each update collects 2048 steps, then makes 4 passes over them in minibatches of 64: 128 optimizer steps.",
+             "256 steps each", "Numbers from training.json."})
+    {
+        Check(text.find(part) != std::string::npos, std::string("How it learns shows: ") + part);
+    }
+    Check(text.find("MAPPO") == std::string::npos, "a single agent has no team diagram");
+    host.state.step = 2;
+    Frame(host, &text);
+    Check(text.find("PPO clips each change") != std::string::npos, "the step chosen is explained under the boxes: " + text);
+
+    host.model.guide = studio::GuideOf(editor::NumbersOf(values), 3, "");
+    Frame(host, &text);
+    for (char const* part : {"one update of MAPPO", "A team: MAPPO", "One shared policy acts for every teammate",
+             "Agents 1 to 3", "Shared policy", "Team state", "Centralized critic", "At play time only the first row runs."})
+    {
+        Check(text.find(part) != std::string::npos, std::string("a team project shows: ") + part);
+    }
+    // A narrow window still holds every step, on several rows.
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 const previousSize = io.DisplaySize;
+    io.DisplaySize = ImVec2(480.F, 900.F);
+    Frame(host, &text);
+    Check(text.find("Repeat") != std::string::npos && text.find("Centralized critic") != std::string::npos,
+        "a narrow window keeps every box");
+    io.DisplaySize = previousSize;
+    host.state = {};
+    host.model.guide = {};
+}
 
 /** @brief The figures of the Overview say what they mean, and the block draws them. */
 void OverviewFigures()
@@ -873,7 +951,37 @@ void OverviewFigures()
         "a project without curriculum has no curriculum line");
     host.model.trained = false;
     Frame(host, &text);
-    Check(text.find_first_not_of(" \r\n") == std::string::npos, "never trained: nothing is drawn: [" + text + "]");
+    Check(text.find("Not trained yet") != std::string::npos && text.find("Build, then Train") != std::string::npos
+            && text.find("BEST") == std::string::npos && text.find("Open run") == std::string::npos,
+        "never trained: the next step, and no figure: [" + text + "]");
+    host.model.buildHint = studio::BuildFirstText({"team_environment"}, "team", {}, true);
+    Frame(host, &text);
+    Check(text.find("Build the project first") != std::string::npos && text.find("Build, then Train") == std::string::npos,
+        "never trained and not built: the build commands instead: [" + text + "]");
+
+    // No BEST: the figure says how one comes, and why a passing evaluation did not promote one.
+    runtime::EvaluationRecord passed;
+    passed.suite = "team_validation";
+    passed.passed = true;
+    Check(studio::NoBestFigure({}, passed).note.find("no suite of eval/ keeps one") != std::string::npos,
+        "a project whose suites keep no BEST says so, even after a pass");
+    Check(studio::NoBestFigure({"team_confirmation"}, passed).note
+            == "No BEST yet: 'team_validation' passed but keeps no BEST; a pass of 'team_confirmation' promotes one.",
+        "a pass of a suite that keeps no BEST is not a contradiction: " + studio::NoBestFigure({"team_confirmation"}, passed).note);
+    Check(studio::NoBestFigure({"team_validation"}, std::nullopt).note
+            == "No BEST yet: a passing evaluation of 'team_validation' promotes one.",
+        "before any evaluation, the suite that promotes is named");
+
+    // Build first: the commands, with the prefix of the installed PPOStudio when it is known.
+    std::string const build = studio::BuildFirstText({"team_environment", "team_visualiser"}, "team", "/opt/ppostudio", true);
+    Check(build.rfind("Build the project first:", 0) == 0 && build.find("-DCMAKE_PREFIX_PATH=\"/opt/ppostudio\"") != std::string::npos
+            && build.find("cmake --build build") != std::string::npos
+            && build.find("not built yet: team_environment, team_visualiser") != std::string::npos,
+        "the build hint gives the commands and the libraries: " + build);
+    Check(studio::BuildFirstText({}, "team", "/opt/ppostudio", true).empty(), "nothing missing: no hint");
+    Check(studio::BuildFirstText({"x"}, "team", {}, true).find("<where PPOStudio is installed>") != std::string::npos,
+        "an unknown prefix is a placeholder");
+    OverviewGuide(host);
 }
 
 /** @brief The menu entry of the curriculum opens its page on the stages of the project. */
@@ -915,6 +1023,8 @@ void OverviewAfterTraining(std::filesystem::path const& into)
         Check(model.trained && model.meanReturn.values.size() == 3 && model.when.find("today ") == 0,
             "after three updates the Overview has the curve of the training: " + model.when);
         Check(model.latest.value == "3" && model.latest.note == "Train resumes here", "LATEST is the checkpoint of update 3");
+        Check(model.guide.pipeline.size() == 5 && model.guide.teamAgents == 0 && !model.guide.source.empty(),
+            "How it learns is ready, for a single agent, with the source of its numbers: " + model.guide.source);
         Check(model.curriculum && model.curriculum->stage.find("stage 1 / 2") == 0,
             "the project's curriculum gives its stage: " + (model.curriculum ? model.curriculum->stage : std::string("none")));
         std::string const view = ViewText(text);
@@ -1075,6 +1185,243 @@ void ActionKindEditing(std::filesystem::path const& folder)
     Check(refused && !std::filesystem::exists(folder / "checkpoints" / "policy.ppokit"),
         "training with the head of the former kind is refused by ppokit-run, which names the node to change");
 }
+
+/**
+ * @brief "Find good settings" from end to end: the search started from the window on a tiny
+ *        budget, its progress and its leaderboard on the Training page, then Apply, which
+ *        writes the winner into training.json, keeps the former file and shows the new values.
+ */
+void FindGoodSettings(std::filesystem::path const& folder, std::vector<std::filesystem::path> const& programs)
+{
+    using Section = studio::ProjectWindow::Section;
+    using State = studio::TuneModel::State;
+    constexpr std::uint64_t TinyBudget = 3;
+    CopyReach(folder);
+    studio::ProjectWindow window(folder, programs);
+    window.Show(Section::Training);
+    std::string page;
+    Frame(window);
+    Frame(window, &page);
+    Check(window.Training() != nullptr && window.Training()->Tune() != nullptr
+            && window.Training()->Tune()->Model().state == State::NotSearched
+            && page.find("Find good settings") != std::string::npos,
+        "the Training page offers to find good settings: " + page);
+    Check(!window.ApplyTune() && window.Status().find("no search yet") != std::string::npos,
+        "nothing is applied before a search: " + window.Status());
+
+    std::string const before = ReadText(folder / "training.json");
+    // Stopped by the user: the top bar says Stop, and the end is no error whatever the exit code.
+    constexpr std::uint64_t LongBudget = 100000;
+    Check(window.LaunchTune(LongBudget), "a long search starts: " + window.Status());
+    Frame(window);
+    Frame(window, &page);
+    Check(page.find("[ Stop ]") != std::string::npos && page.find("[ Kill ]") == std::string::npos,
+        "the top bar offers Stop for a search: " + page);
+    window.Kill();
+    WaitForProgram(window);
+    Check(!window.SearchingSettings() && window.Status() == "Search stopped; your settings are unchanged."
+            && !window.StatusIsError() && ReadText(folder / "training.json") == before,
+        "a search stopped by the user is not reported as an error: " + window.Status());
+    std::filesystem::remove_all(folder / "checkpoints" / "tune");
+    Check(window.LaunchTune(TinyBudget) && window.SearchingSettings(), "the search starts ppokit-run tune: " + window.Status());
+    Check(!window.CanLaunch(schema::ProjectCommand::Train), "nothing else starts while the search runs");
+    Frame(window);
+    Frame(window, &page);
+    Check(window.Training()->Tune()->Model().state == State::Searching && page.find("Searching") != std::string::npos,
+        "the Training page shows the search in progress: " + page);
+    WaitForProgram(window);
+    Check(!window.SearchingSettings() && window.Status() == "The search of settings finished.",
+        "the end of the search is said: " + window.Status());
+    bool asked = false;
+    bool ranked = false;
+    for (std::string const& line : window.ConsoleLines())
+    {
+        asked = asked || (line.rfind("> ", 0) == 0 && line.find(" tune --project ") != std::string::npos
+            && line.find("--budget-updates 3") != std::string::npos);
+        ranked = ranked || line.find("Rung 3/3") != std::string::npos;
+    }
+    Check(asked && ranked, "the Console holds the command and its three rungs");
+    Check(ReadText(folder / "training.json") == before && !std::filesystem::exists(folder / "training.json.before-tune"),
+        "the search leaves training.json as it was");
+
+    Frame(window);
+    Frame(window, &page);
+    studio::TuneModel const model = window.Training()->Tune()->Model();
+    Check((model.state == State::WinnerReady || model.state == State::CurrentWon || model.state == State::NoClearWinner)
+            && model.rows.size() > 3
+            && model.columns.size() == 3 && page.find("Ranked by") != std::string::npos,
+        "the page then shows the outcome and the leaderboard: " + page);
+    editor::TuneDocument const document = editor::ReadTuneDocument(folder / "checkpoints");
+    if (model.state != State::WinnerReady)
+    {
+        Check(!window.ApplyTune() && window.Status().find("nothing to apply") != std::string::npos
+                && ReadText(folder / "training.json") == before,
+            "when the current settings won, Apply changes nothing: " + window.Status());
+        return;
+    }
+    editor::TuneChange const change = editor::TuneWinner(document)->candidate.changes.front();
+    Check(window.ApplyTune() && window.Status().find("Applied the settings of '" + document.winner + "'") == 0,
+        "Apply writes the winner: " + window.Status());
+    Check(ReadText(folder / "training.json.before-tune") == before, "the former training.json is kept beside it");
+    Check(window.Training()->Document().Values()[change.parameter] == change.to && !window.Training()->Dirty(),
+        "the Training page shows the applied value, saved");
+    Check(!window.ApplyTune() && window.Status().find("already holds") != std::string::npos,
+        "applying twice is refused: " + window.Status());
+    Check(window.CanLaunch(schema::ProjectCommand::Train), "the project trains with the applied settings");
+}
+
+/**
+ * @brief The Time machine from end to end: "Keep learning history", Train, then Build timeline;
+ *        the page goes from "no history" to the snapshots kept, then to their scores.
+ */
+void TimeMachineFromTraining(std::filesystem::path const& folder, std::vector<std::filesystem::path> const& programs)
+{
+    using Section = studio::ProjectWindow::Section;
+    using State = studio::TimeMachineModel::State;
+    CopyReach(folder);
+    studio::ProjectWindow window(folder, programs);
+    window.Show(Section::TimeMachine);
+    std::string page;
+    Frame(window);
+    Frame(window, &page);
+    Check(window.TimeMachine().Model().state == State::NoHistory && page.find("No learning history yet.") != std::string::npos
+            && page.find("Keep learning history") != std::string::npos,
+        "before any training the Time machine says how to get a history: " + page);
+
+    window.Launching().keepHistory = true;
+    window.Launching().historyEvery = 1;
+    Check(window.Launch(schema::ProjectCommand::Train), "Train starts the program: " + window.Status());
+    WaitForProgram(window);
+    bool asked = false;
+    for (std::string const& line : window.ConsoleLines())
+    {
+        asked = asked || (line.rfind("> ", 0) == 0 && line.find("--history-every 1") != std::string::npos);
+    }
+    Check(asked, "with the box checked, Train asks ppokit-run for the learning history");
+    window.Show(Section::TimeMachine);
+    Frame(window);
+    Frame(window, &page);
+    Check(window.TimeMachine().Model().state == State::NoTimeline
+            && page.find("4 snapshots kept, from update 0 to update 3") != std::string::npos
+            && page.find("No timeline of 'reach_smoke' yet.") != std::string::npos,
+        "after the training the page says which snapshots were kept: " + page);
+
+    Check(window.LaunchTimeline(window.TimeMachine().Model().SuiteName()) && window.BuildingTimeline(),
+        "Build timeline starts ppokit-run timeline: " + window.Status());
+    Check(!window.CanLaunch(schema::ProjectCommand::Train), "nothing else starts while the timeline is built");
+    Check(window.Shown() == Section::TimeMachine, "the page stays shown while the timeline is built");
+    WaitForProgram(window);
+    Check(!window.BuildingTimeline() && window.Status() == "The timeline build finished.",
+        "the end of the build is said: " + window.Status());
+    Frame(window);
+    Frame(window, &page);
+    studio::TimeMachineModel const& model = window.TimeMachine().Model();
+    Check(model.state == State::Ready && model.points.size() == 4 && model.points.front().update == 0
+            && model.points.back().update == 3 && !model.Outdated() && model.problems.empty(),
+        "the page then shows one point per snapshot, and the timeline matches the suite and the task as the Studio "
+        "has them: " + page);
+    Check(page.find("4 snapshots played on 'reach_smoke'") != std::string::npos,
+        "and what was played: " + page);
+
+    // A gate tightened in Evaluation: the scores and pass marks shown are the former suite's.
+    editor::EvaluationDocument& suites = window.Evaluation()->Document();
+    for (std::size_t index = 0; index < suites.Suites().size(); ++index)
+    {
+        if (suites.Suites()[index].name == "reach_smoke") suites.Suite(index).gates.front().threshold += 1.0;
+    }
+    Frame(window);
+    Frame(window, &page);
+    Check(window.TimeMachine().Model().staleness == editor::TimelineStaleness::SuiteChanged
+            && page.find("The suite 'reach_smoke' changed since this timeline was built") != std::string::npos,
+        "an edited suite makes the timeline outdated, and the page says why: " + page);
+    suites.Revert();
+    Frame(window);
+    Check(!window.TimeMachine().Model().Outdated(), "the suite as it was: the timeline is current again");
+    Check(std::filesystem::exists(folder / "checkpoints" / "timeline" / "reach_smoke" / "timeline.json"),
+        "the timeline is where ppokit-run writes it");
+}
+
+#if defined(PPOKIT_TEST_VIEW) && !defined(_WIN32)
+/** @brief Polls the window (as frames do) until `done` holds, at most `limit`. */
+template<typename Done>
+bool PollUntil(studio::ProjectWindow& window, Done done, std::chrono::milliseconds limit)
+{
+    auto const deadline = std::chrono::steady_clock::now() + limit;
+    while (!done() && std::chrono::steady_clock::now() < deadline)
+    {
+        Frame(window);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return done();
+}
+
+/** @brief The lines a fake viewer wrote: one per start, its arguments. */
+std::vector<std::string> ViewerStarts(std::filesystem::path const& log)
+{
+    std::vector<std::string> lines;
+    std::ifstream stream(log);
+    for (std::string line; std::getline(stream, line);)
+    {
+        lines.push_back(line);
+    }
+    return lines;
+}
+
+/**
+ * @brief Play, then Play again (Flip A/B) while the first viewer is open: the first is ended,
+ *        and the second starts once it has exited, never "a program is already running".
+ * @details A long-lived shell script stands for ppokit-viewer and writes its arguments at each
+ *          start; the project gets an observer of the test Visualiseur so that Play has a view.
+ */
+void ReplayViewerRelaunch(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    // The test view draws points ({N, 2}): the world of the copy is a set of two points.
+    auto task = ReadOrderedJson(folder / "task.json");
+    task["world"] = nlohmann::ordered_json::parse(R"({"dots": {"set": {"capacity": 2, "fields": ["x", "y"]}}})");
+    WriteOrderedJson(folder / "task.json", task);
+    auto network = ReadOrderedJson(folder / "network.json");
+    network["components"] = {PPOKIT_TEST_VIEW};
+    network["observers"] = nlohmann::ordered_json::parse(R"({"nodes": {
+        "target": {"type": "input", "from": "world.dots"},
+        "watch": {"type": "component:dots@1", "config": {"port": 47000, "rate": 30}}},
+        "edges": [["target", "watch.points"]]})");
+    WriteOrderedJson(folder / "network.json", network);
+    std::filesystem::path const log = folder / "viewer-starts.txt";
+    std::filesystem::path const fakeViewer = folder / "ppokit-viewer";
+    std::ofstream(fakeViewer) << "#!/bin/sh\necho \"$@\" >> '" << log.string() << "'\nexec sleep 30\n";
+    std::filesystem::permissions(fakeViewer, std::filesystem::perms::owner_all, std::filesystem::perm_options::add);
+
+    studio::ProjectWindow window(folder, {RunnerProgram(), fakeViewer});
+    studio::ReplayRequest first;
+    first.replays = {{folder / "a.ppkr", "update 0"}, {folder / "b.ppkr", "update 10"}};
+    studio::ReplayRequest flipped = first;
+    flipped.first = 1;
+    Check(window.OpenReplayViewer(first) && window.ViewerRunning() && !window.ReplayViewerPending(),
+        "Play opens the viewer: " + window.Status());
+    Check(PollUntil(window, [&] { return ViewerStarts(log).size() == 1; }, std::chrono::seconds(5)),
+        "the first viewer started");
+    Check(window.OpenReplayViewer(flipped) && window.Status().find("already running") == std::string::npos,
+        "Play again while a viewer is open is accepted: " + window.Status());
+    Check(PollUntil(window, [&] { return !window.ReplayViewerPending(); }, std::chrono::seconds(5))
+            && window.ViewerRunning(),
+        "the new viewer starts once the previous one has exited: " + window.Status());
+    Check(window.Status().find("Viewer opened on update 10") != std::string::npos,
+        "the status names the replay shown first: " + window.Status());
+    Check(PollUntil(window, [&] { return ViewerStarts(log).size() == 2; }, std::chrono::seconds(5))
+            && ViewerStarts(log).back().find("--replay-start 1") != std::string::npos,
+        "the second viewer got the second request");
+    // Two requests in a row while one waits: the last one wins, and a single viewer starts.
+    Check(window.OpenReplayViewer(first) && window.OpenReplayViewer(flipped), "two quick requests are accepted");
+    Check(PollUntil(window, [&] { return !window.ReplayViewerPending(); }, std::chrono::seconds(5)),
+        "the waiting request starts");
+    Check(PollUntil(window, [&] { return ViewerStarts(log).size() == 3; }, std::chrono::seconds(5))
+            && ViewerStarts(log).back().find("--replay-start 1") != std::string::npos,
+        "only the last request started a viewer");
+    window.ReadyToClose();
+    PollUntil(window, [&] { return !window.ViewerRunning(); }, std::chrono::seconds(5));
+}
+#endif
 
 /** @brief The curriculum ppokit-run executes is a table of stages, and its progress is in sentences. */
 void CommonCurriculumPage(std::filesystem::path const& folder)
@@ -1399,7 +1746,8 @@ void OpeningChangesNoFile(std::filesystem::path const& into)
         {
             studio::ProjectWindow window(folder, programs);
             for (Section const section : {Section::Overview, Section::Environment, Section::Task, Section::Network,
-                     Section::Training, Section::Curriculum, Section::Evaluation, Section::Run, Section::Console})
+                     Section::Training, Section::Curriculum, Section::Evaluation, Section::Run, Section::TimeMachine,
+                     Section::Console})
             {
                 window.Show(section);
                 Frame(window);
@@ -1739,6 +2087,7 @@ int Run()
     WatchedEnvironment(root / "watched_environment");
     StopTraining(folder, programs);
     MissingProgram(folder);
+    UnbuiltProject(root / "unbuilt");
     ProgramSettingsProject(root / "own_program");
 #if defined(PPOKIT_REPOSITORY_ROOT)
     ShippedProjectNavigation();
@@ -1749,6 +2098,11 @@ int Run()
     CommonCurriculumPage(root / "common_curriculum_page");
     NoCurriculumUnderTheRunner(root / "no_curriculum");
     ActionKindEditing(root / "action_kind");
+    TimeMachineFromTraining(root / "time_machine", programs);
+#if defined(PPOKIT_TEST_VIEW) && !defined(_WIN32)
+    ReplayViewerRelaunch(root / "replay_viewer");
+#endif
+    FindGoodSettings(root / "tune", programs);
     SectionIssues(root / "section_issues");
     OverviewFigures();
     OverviewAfterTraining(root / "overview");

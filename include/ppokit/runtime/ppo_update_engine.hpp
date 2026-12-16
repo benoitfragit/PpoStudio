@@ -10,9 +10,74 @@
 #include <cstddef>
 #include <numeric>
 #include <stdexcept>
+#include <tuple>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace ppokit::runtime {
+
+/**
+ * @brief Copies of the values an update changes besides the networks, taken before its first
+ *        change and put back when it fails: the one rollback of the learner's own state in a
+ *        PPO update (graph::GraphLearnerCore) and in a MAPPO one (HostedTrainer).
+ * @details The owner passes its members at each call (a std::tie of them, References), and
+ * the snapshot keeps no reference: the owner stays movable. Capture copies the values into
+ * storage that keeps its size, so only the first capture allocates. Restore swaps them back
+ * (noexcept, no allocation), and only after a Capture that completed: a capture interrupted
+ * by an exception left the owner unchanged, and there is nothing to put back. Release, once
+ * an update has completed, forgets the copies, so that no later Restore can undo it.
+ * @tparam Values The types of the values, each nothrow-swappable.
+ */
+template<typename... Values>
+class UpdateSnapshot final
+{
+    static_assert((std::is_nothrow_swappable_v<Values> && ...), "UpdateSnapshot: Restore must not throw");
+
+public:
+    /** @brief The owner's values, in the order of Values (std::tie of its members). */
+    using References = std::tuple<Values&...>;
+
+    /**
+     * @brief Copies `values`; call it before the first change of an update.
+     * @throws std::bad_alloc the first time (the copies take their size); nothing is then restorable.
+     */
+    void Capture(References const& values)
+    {
+        taken_ = false;
+        saved_ = values;
+        taken_ = true;
+    }
+
+    /**
+     * @brief Puts the copies back into `values`, once.
+     * @return False, changing nothing, when no Capture completed since the last Restore or Release.
+     */
+    bool Restore(References const& values) noexcept
+    {
+        if (!taken_)
+        {
+            return false;
+        }
+        SwapBack(values, std::index_sequence_for<Values...>{});
+        taken_ = false;
+        return true;
+    }
+
+    /** @brief The update completed: the copies are no longer restorable. */
+    void Release() noexcept { taken_ = false; }
+
+private:
+    template<std::size_t... Index>
+    void SwapBack(References const& values, std::index_sequence<Index...>) noexcept
+    {
+        using std::swap;
+        (swap(std::get<Index>(values), std::get<Index>(saved_)), ...);
+    }
+
+    std::tuple<Values...> saved_;
+    bool taken_ = false;
+};
 
 /** @brief Counts of samples passed to the actor and critic across an update. */
 struct PpoSampleCounts final
@@ -45,6 +110,9 @@ public:
 
     /**
      * @brief Compute GAE, report pre-normalization diagnostics and normalize actor advantages.
+     * @param rollout The full rollout; its advantages are computed and normalized in place.
+     * @param gamma Discount factor.
+     * @param lambda GAE bias/variance trade-off.
      * @param beforeNormalize Callback receiving the number of learnable rows, after GAE.
      * @return Explained variance before normalization, in the rollout's scalar type.
      */
@@ -64,6 +132,8 @@ public:
 
     /**
      * @brief Shuffle once per epoch and visit each row exactly once in non-overlapping batches.
+     * @param epochs Passes over the rollout (positive).
+     * @param minibatch Rows per batch (positive); the last batch of an epoch may be shorter.
      * @param shuffle Mutates the order using the learner's checkpointed generator.
      * @param beginEpoch Called with zero-based epoch index before shuffling.
      * @param trainBatch Receives a half-open interval of positions; returns its actor sample count.

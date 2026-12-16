@@ -23,6 +23,8 @@ void SetKnownModules(std::vector<std::filesystem::path> modules);
  * @brief The file a reference names: a path, or a bare name tried as name, name.dll,
  *        libname.so, name.so, libname.dylib and name.dylib in `directory`, then among the
  *        known modules (SetKnownModules).
+ * @param reference A path, or a bare library name.
+ * @param directory Folder of the file that names the reference; bare names are tried there first.
  * @param what What is looked for, for the message, e.g. "component library".
  * @throws std::runtime_error listing every file tried.
  */

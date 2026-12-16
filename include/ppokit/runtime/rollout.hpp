@@ -3,7 +3,7 @@
  * @brief On-policy rollout storage: transitions, GAE, advantage normalization, explained variance.
  * @details One PPO update consumes a fixed number of transitions collected with the
  * current policy. The buffer is allocated once, at construction, so collecting a
- * transition never allocates (AGENTS.md: no allocation in per-step loops).
+ * transition never allocates (no allocation in per-step loops).
  *
  * Typical use, once per update:
  * @code
@@ -53,6 +53,8 @@ constexpr bool EndsEpisode(StepEnd end) noexcept
  * @param rows Step-major contiguous storage, with one row per stream and step.
  * @param steps Number of recorded steps per stream (zero is allowed).
  * @param streams Number of independent streams (positive).
+ * @param gamma Discount factor.
+ * @param lambda GAE bias/variance trade-off.
  * @return Number of rows eligible for the actor update.
  * @details The caller owns storage for steps * streams rows. Preserve stream-major
  * traversal and the row scalar type; no allocation, conversion or cross-stream trace.
@@ -202,6 +204,7 @@ public:
     /**
      * @brief Preallocate all rows, including any runtime-sized observation and action storage.
      * @param capacity Rows of the rollout, all streams together.
+     * @param initial Row copied into every slot; it sizes runtime-sized storage.
      * @param streams Trajectory streams collected together (1: a single environment).
      * @throws std::invalid_argument when `capacity` is not a multiple of `streams`: every
      *         stream holds the same number of steps.
@@ -224,6 +227,7 @@ public:
 
     /**
      * @brief Stores one transition of `stream`.
+     * @param row The transition, copied.
      * @param stream Trajectory stream of the transition; the streams append in turn, 0 first.
      * @throws std::logic_error when the buffer is full, or when `stream` is not the one whose
      *         turn it is (a step of another stream would then be read as its continuation).
@@ -338,7 +342,11 @@ class DynamicRolloutBuffer final : public RolloutStorage<DynamicTransition>
 {
     using Storage = RolloutStorage<DynamicTransition>;
 public:
-    /** @param streams Environments collected together; `capacity` rows are shared equally between them. */
+    /**
+     * @param capacity Rows of the rollout, all streams together.
+     * @param observationSize, actionSize Values of one observation and of one action.
+     * @param streams Environments collected together; `capacity` rows are shared equally between them.
+     */
     DynamicRolloutBuffer(std::size_t capacity, std::size_t observationSize, std::size_t actionSize,
         std::size_t streams = 1)
         : Storage(capacity, MakeRow(observationSize, actionSize), streams) {}

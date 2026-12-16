@@ -1,14 +1,16 @@
 # Documentation of PPOStudio as it is installed: the guide pages and the reference of the
-# installed headers. Adapted from PPOTrial's docs/doxygen/Doxyfile, without the sources:
-# no source browser, no inlined bodies, no private members (the .cpp files are not shipped).
+# installed headers, without the sources: no source browser, no inlined bodies, no private
+# members (the .cpp files are not shipped).
 DOXYFILE_ENCODING       = UTF-8
 PROJECT_NAME            = "PPOStudio"
 PROJECT_NUMBER          = "@PROJECT_VERSION@"
-PROJECT_BRIEF           = "Outils PPO et MAPPO : studio, runner, SDK"
+PROJECT_BRIEF           = "PPO and MAPPO toolkit: studio, runner, SDK"
 OUTPUT_DIRECTORY        = "@PPOSTUDIO_DOCS_OUTPUT@"
 ALLOW_UNICODE_NAMES     = YES
-OUTPUT_LANGUAGE         = French
+OUTPUT_LANGUAGE         = English
 MARKDOWN_SUPPORT        = YES
+# Headings get the anchors GitHub gives them, so that the pages link the same way on both.
+MARKDOWN_ID_STYLE       = GITHUB
 AUTOLINK_SUPPORT        = YES
 JAVADOC_AUTOBRIEF       = YES
 BUILTIN_STL_SUPPORT     = YES
@@ -18,9 +20,9 @@ STRIP_FROM_INC_PATH     = "@PROJECT_SOURCE_DIR@/include"
 CASE_SENSE_NAMES        = YES
 INPUT                   = "@PROJECT_SOURCE_DIR@/docs/mainpage.md" \
                           "@PROJECT_SOURCE_DIR@/README.md" \
-                          "@PROJECT_SOURCE_DIR@/docs/models-and-projects.md" \
-                          "@PROJECT_SOURCE_DIR@/docs/graph-blocks.md" \
-                          "@PROJECT_SOURCE_DIR@/docs/stabilization.md" \
+                          "@PROJECT_SOURCE_DIR@/docs/tutorial-ppo.md" \
+                          "@PROJECT_SOURCE_DIR@/docs/tutorial-mappo.md" \
+                          "@PROJECT_SOURCE_DIR@/docs/guides" \
                           "@PROJECT_SOURCE_DIR@/include/ppokit"
 FILE_PATTERNS           = *.hpp *.h *.md
 RECURSIVE               = YES

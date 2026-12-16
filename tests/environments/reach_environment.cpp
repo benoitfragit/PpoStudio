@@ -17,6 +17,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <csignal>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -31,6 +33,39 @@ using Layout = reach_example::Layout;
 /** @brief World of task.json: agent x, y and target x, y, recovered from the observation. */
 constexpr std::size_t WorldSize = 4;
 constexpr std::size_t Channels = Layout::Reward::Count;
+/**
+ * @brief Factor of the reward channels from the step of unbounded-step.fixture on: rewards
+ *        still finite that overflow a learner's value error, an update it cannot make at a
+ *        step a test chooses (the failed update of the ppokit-run tests).
+ */
+constexpr double UnboundedRewardScale = 1.0e300;
+
+/** @brief The number a fixture file of the project holds; 0 without the file. */
+unsigned long long FixtureStep(std::filesystem::path const& file)
+{
+    unsigned long long step = 0;
+    std::ifstream input(file);
+    if (input && !(input >> step))
+    {
+        throw std::runtime_error(file.filename().string() + " holds the number of a step");
+    }
+    return step;
+}
+
+/**
+ * @brief Ends this process as the system ends one it kills (kill-seed.fixture): SIGKILL on
+ *        POSIX, as for a process killed for lack of memory; on Windows the exit code of a
+ *        crash (STATUS_ACCESS_VIOLATION, 0xC0000005).
+ */
+[[noreturn]] void EndAsKilled()
+{
+#if defined(_WIN32)
+    std::_Exit(-1073741819);
+#else
+    std::raise(SIGKILL);
+    std::_Exit(137);
+#endif
+}
 
 class ReachEnvironment final
 {
@@ -60,11 +95,11 @@ public:
             Calls().open(project / "calls.txt", std::ios::app);
         }
 #endif
-        std::ifstream failure(project / "fail-step.fixture");
-        if (failure && !(failure >> failAtStep_))
-        {
-            throw std::runtime_error("fail-step.fixture holds the number of the step that fails");
-        }
+        // Lets a test see what a search does with a run the system ends: the environment of that seed is killed.
+        unsigned long long const killedSeed = FixtureStep(project / "kill-seed.fixture");
+        if (killedSeed != 0 && seed == killedSeed) EndAsKilled();
+        failAtStep_ = FixtureStep(project / "fail-step.fixture");
+        unboundedFromStep_ = FixtureStep(project / "unbounded-step.fixture");
     }
 
     void Reset(float* observation, float* world)
@@ -95,6 +130,10 @@ public:
         auto const outcome = task_.Step(applied, next);
         std::copy(next.begin(), next.end(), observation);
         std::copy(task_.LastRewardChannels(), task_.LastRewardChannels() + Channels, rewardChannels);
+        if (unboundedFromStep_ != 0 && steps_ >= unboundedFromStep_)
+        {
+            for (std::size_t channel = 0; channel < Channels; ++channel) rewardChannels[channel] *= UnboundedRewardScale;
+        }
         WriteWorld(next, world);
         reached_ = outcome.end == ppokit::runtime::StepEnd::Terminated;
         distance_ = std::hypot(static_cast<double>(next[0]), static_cast<double>(next[1]));
@@ -194,6 +233,8 @@ private:
     /** @brief Steps made by this environment, and the one that throws (0: none; fail-step.fixture). */
     unsigned long long steps_ = 0;
     unsigned long long failAtStep_ = 0;
+    /** @brief The step from which the rewards are UnboundedRewardScale times larger (0: never; unbounded-step.fixture). */
+    unsigned long long unboundedFromStep_ = 0;
 };
 
 } // namespace

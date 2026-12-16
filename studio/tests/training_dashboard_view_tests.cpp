@@ -123,6 +123,10 @@ void WriteRun(std::filesystem::path const& path, bool healthy)
         record.ppo = {{"policy_loss", -0.01}, {"value_loss", 0.5}, {"entropy", 1.4},
             {"approx_kl", healthy ? 0.009 : 0.09}, {"clip_fraction", healthy ? 0.12 : 0.45},
             {"explained_variance", healthy ? 0.82 : -0.5}};
+        // The environments take 6 of the 12 seconds of an update.
+        record.timing = {{"decide_seconds", 1.0}, {"environment_seconds", 6.0}, {"record_seconds", 1.0},
+            {"collection_seconds", 10.0}, {"update_seconds", 2.0},
+            {"environment_steps_per_second", 100.0 + static_cast<double>(update)}};
         writer.WriteUpdate(record);
     }
 }
@@ -165,6 +169,15 @@ void VerdictsFirst()
         view.SetOtherStatisticsShown(true);
         Check(Has(TabText(view, Tab::Learning), "Hide policy loss"), "the link shows the policy loss");
         Check(!view.TakeSettingRequest(), "no setting was asked for");
+
+        std::string const speed = TabText(view, Tab::Speed);
+        Check(Has(speed, "Where the time goes") && Has(speed, "Last update") && Has(speed, "Whole run")
+                && Has(speed, "Environment 50 %") && Has(speed, "Update 17 %") && Has(speed, "Other collection 17 %"),
+            "Speed: the bars of the last update and of the run, each part with its share: " + speed);
+        Check(Has(speed, "The environments take most of the time (50 %)") && Has(speed, "Collection threads"),
+            "Speed says what would make the training faster: " + speed);
+        Check(Has(speed, "Environment steps per second") && Has(speed, "130"),
+            "Speed ends with the steps per second, latest first: " + speed);
     }
     WriteRun(path, false);
     {
@@ -237,7 +250,8 @@ int Run()
     studio::TrainingDashboardView view(path);
     Check(view.Log() != nullptr && view.Log()->updates.size() == 4, "the journal is loaded");
     for (auto const tab : {studio::TrainingDashboardView::Tab::Rewards, studio::TrainingDashboardView::Tab::Learning,
-             studio::TrainingDashboardView::Tab::Probes, studio::TrainingDashboardView::Tab::Settings,
+             studio::TrainingDashboardView::Tab::Probes, studio::TrainingDashboardView::Tab::Speed,
+             studio::TrainingDashboardView::Tab::Settings,
              studio::TrainingDashboardView::Tab::Rewards})
     {
         view.SelectTab(tab);
@@ -259,6 +273,8 @@ int Run()
         view.SetHistoryShown(false);
         std::string const probes = TabText(view, Tab::Probes);
         Check(Has(probes, "No probes in this run."), "without probes the tab keeps its explanation: " + probes);
+        std::string const speed = TabText(view, studio::TrainingDashboardView::Tab::Speed);
+        Check(Has(speed, "This journal has no timing"), "without timing, Speed says why it is empty: " + speed);
         std::string const settings = TabText(view, Tab::Settings);
         Check(Has(settings, "The settings this run was started with, read only.") && Has(settings, "Discount factor (gamma)")
                 && Has(settings, "Weight of future rewards"),

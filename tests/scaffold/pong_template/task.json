@@ -1,0 +1,27 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "pong_template",
+  "namespace": "pong_template_example",
+  "observation": {
+    "ball": { "fields": ["ball_x", "ball_y", "ball_vx", "ball_vy"] },
+    "paddle": { "fields": ["paddle_x"] }
+  },
+  "world": {
+    "ball": { "fields": ["ball_court_x", "ball_court_y"] },
+    "paddle": { "fields": ["paddle_court_x", "paddle_half_width"] },
+    "score": { "fields": ["hits", "goal_hits", "missed"] }
+  },
+  "actions": {
+    "move": { "head": "categorical", "names": ["move"], "categories": 3 }
+  },
+  "rewards": {
+    "Hit": { "label": "Ball returned", "weight": 1.0 },
+    "Miss": { "label": "Ball missed", "weight": 1.0 }
+  },
+  "metrics": {
+    "success": { "kind": "flag" }
+  },
+  "scenario": {
+    "ball_speed": { "type": "float", "range": [0.015, 0.035], "default": 0.025 }
+  }
+}

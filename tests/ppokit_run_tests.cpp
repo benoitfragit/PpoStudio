@@ -13,8 +13,10 @@
 #include <chrono>
 #include <thread>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <future>
 #include <sstream>
@@ -26,14 +28,20 @@
 #include <nlohmann/json.hpp>
 
 #if !defined(_WIN32)
+#include <csignal>
+#include <fcntl.h>
+#include <sys/types.h>
 #include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/runtime/run_log.hpp"
+#include "ppokit/runtime/writer_lock.hpp"
 #include "ppokit/ipc/control.hpp"
 #include "ppokit/view/replay.hpp"
+#include "ppokit/view/xray.hpp"
 
 namespace {
 
@@ -124,6 +132,26 @@ void CliNumbersAreStrict()
         Outcome const outcome = Run("play --project missing --step-seconds \"" + value + "\"");
         Check(outcome.code == 2 && Contains(outcome.output, "--step-seconds requires one finite number"),
             "malformed --step-seconds is a usage error with complete consumption: " + value + " / " + outcome.output);
+    }
+}
+
+/**
+ * @brief Every flag without a value is accepted as the last argument: the run gets past the
+ *        command line (a missing project is then an error of the run, exit 1, not a usage error).
+ */
+void FlagsWithoutValueEndTheCommandLine()
+{
+    std::vector<std::string> const lines{"train --project missing --fresh", "train --project missing --resume",
+        "train --project missing --until-curriculum", "train --project missing --curriculum-stage s --one-curriculum-stage",
+        "train --project missing --no-curriculum", "train --project missing --curriculum-hostile-zones",
+        "train --project missing --curriculum-no-hostile-zones", "play --project missing --realtime",
+        "play --project missing --best", "eval --project missing --replay", "eval --project missing --replay --xray",
+        "timeline --project missing --xray"};
+    for (std::string const& line : lines)
+    {
+        Outcome const outcome = Run(line);
+        Check(outcome.code == 1 && !Contains(outcome.output, "missing value"),
+            "a flag without value is accepted in last position: " + line + " / " + outcome.output);
     }
 }
 
@@ -1811,6 +1839,425 @@ void SeveralEnvironmentsStop(fs::path const& root)
     Check(resumed.code == 0 && Contains(resumed.output, "Resuming from"), "the stopped run resumes: " + resumed.output);
 }
 
+/** @brief The updates journaled so far by a run in progress (0 before its journal exists). */
+std::size_t JournaledUpdates(fs::path const& project)
+{
+    std::ifstream journal(project / "checkpoints" / "metrics.jsonl");
+    std::size_t updates = 0;
+    for (std::string line; std::getline(journal, line);)
+    {
+        if (Contains(line, "\"event\":\"update\"")) ++updates;
+    }
+    return updates;
+}
+
+std::string ReadText(fs::path const& path)
+{
+    std::ifstream stream(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+}
+
+#ifndef _WIN32
+/** @brief Longest wait for a child process, in polls of ChildPoll. */
+constexpr int ChildPolls = 12000;
+constexpr std::chrono::milliseconds ChildPoll(10);
+
+/**
+ * @brief Starts the runner as a direct child, so that a signal reaches it and not a shell.
+ * @param arguments Arguments of ppokit-run, one per element.
+ * @param output File that receives its standard output and error.
+ * @return Process id of the runner; -1 when it could not be started.
+ */
+pid_t StartRunner(std::vector<std::string> const& arguments, fs::path const& output)
+{
+    std::string const runner = Runner();
+    std::vector<char*> argv{const_cast<char*>(runner.c_str())};
+    for (std::string const& argument : arguments) argv.push_back(const_cast<char*>(argument.c_str()));
+    argv.push_back(nullptr);
+    pid_t const child = fork();
+    if (child != 0) return child;
+    int const file = open(output.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (file < 0) _exit(126);
+    dup2(file, STDOUT_FILENO);
+    dup2(file, STDERR_FILENO);
+    close(file);
+    // The test may itself run with these signals ignored (a background job): the runner must not inherit that.
+    std::signal(SIGINT, SIG_DFL);
+    std::signal(SIGTERM, SIG_DFL);
+    execv(runner.c_str(), argv.data());
+    _exit(127);
+}
+
+/** @brief Whether the child has ended; its exit code then goes to `code` (-1 when a signal killed it). */
+bool ChildEnded(pid_t child, int& code)
+{
+    int status = 0;
+    if (waitpid(child, &status, WNOHANG) != child) return false;
+    code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    return true;
+}
+
+/**
+ * @brief Waits for a started runner; kills it when it does not end in time.
+ * @param tick Called between two polls (a supervisor to pump); may be empty.
+ * @return Its exit code and what it printed.
+ */
+Outcome FinishRunner(pid_t child, fs::path const& output, std::function<void()> const& tick = {})
+{
+    Outcome outcome;
+    bool ended = false;
+    for (int poll = 0; poll < ChildPolls && !ended; ++poll)
+    {
+        if (tick) tick();
+        ended = ChildEnded(child, outcome.code);
+        if (!ended) std::this_thread::sleep_for(ChildPoll);
+    }
+    if (!ended)
+    {
+        kill(child, SIGKILL);
+        waitpid(child, nullptr, 0);
+    }
+    outcome.output = ReadText(output);
+    return outcome;
+}
+
+/** @brief Waits until a run in progress has journaled `updates` updates. */
+bool WaitForUpdates(fs::path const& project, std::size_t updates, std::function<void()> const& tick = {})
+{
+    for (int poll = 0; poll < ChildPolls; ++poll)
+    {
+        if (tick) tick();
+        if (JournaledUpdates(project) >= updates) return true;
+        std::this_thread::sleep_for(ChildPoll);
+    }
+    return false;
+}
+
+/** @brief What a run stopped by a signal must leave: exit 0, the message, a generation of its last update that resumes. */
+void CheckGracefulStop(fs::path const& project, Outcome const& stopped, std::string const& what)
+{
+    Check(stopped.code == 0, what + ": a run stopped by a signal exits 0 like a Studio stop: " + stopped.output);
+    Check(Contains(stopped.output, "Stopping after this update (Ctrl+C again to kill)"),
+        what + ": the signal is answered: " + stopped.output);
+    if (stopped.code != 0) return;
+    std::uint64_t const saved = ppokit::artifacts::ReadArtifactHeader(project / "checkpoints" / "latest.ppokit").updates;
+    Check(Contains(stopped.output, "Stopped on request at update " + std::to_string(saved) + ", checkpoint saved."),
+        what + ": the run says where it stopped and that it saved: " + stopped.output);
+    Check(saved >= 2 && saved < 100000 && ReadJson(project / "checkpoints" / "generation.json").at("update") == saved
+            && JournaledUpdates(project) == saved,
+        what + ": the generation is the one of the last journaled update, saved by the stop alone");
+    Outcome const resumed = Run("train --resume --updates 1 --project \"" + project.string() + "\"");
+    std::string const next = std::to_string(saved + 1);
+    Check(resumed.code == 0 && Contains(resumed.output, "Resuming from")
+            && Contains(resumed.output, "update " + next + "/" + next),
+        what + ": train --resume continues from the saved update: " + resumed.output);
+}
+
+/** @brief Waits until `file` exists. */
+bool WaitForFile(fs::path const& file)
+{
+    for (int poll = 0; poll < ChildPolls; ++poll)
+    {
+        if (fs::exists(file)) return true;
+        std::this_thread::sleep_for(ChildPoll);
+    }
+    return false;
+}
+
+/** @brief Whether `runs` holds the copies of several runs and none of them holds `name`. */
+bool NoCopyHolds(fs::path const& runs, std::string const& name)
+{
+    std::size_t copies = 0;
+    bool clean = fs::is_directory(runs);
+    for (fs::directory_entry const& run : fs::directory_iterator(runs))
+    {
+        if (!fs::is_directory(run.path() / "project")) continue;
+        ++copies;
+        clean = clean && !fs::exists(run.path() / "project" / name);
+    }
+    return clean && copies > 1;
+}
+
+/**
+ * @brief A search and a sweep copy the project once, before any run, into a base snapshot
+ *        that every run copies: a file added while the first run trains reaches no run.
+ */
+void SearchesCopyOneSnapshot(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "snapshot-source", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    std::string const late = "edited-during-the-search.txt";
+    fs::path const log = root / "snapshot-tune.txt";
+    pid_t const search = StartRunner({"tune", "--budget-updates", "1", "--seeds", "2", "--parallel", "1", "--project",
+        project.string()}, log);
+    fs::path const tune = project / "checkpoints" / "tune";
+    bool const started = WaitForFile(tune / "runs" / "current__seed1" / "project" / "project.json");
+    std::ofstream(project / late) << "an edit made while the search runs\n";
+    Outcome const searched = FinishRunner(search, log);
+    Check(started && searched.code == 0 && NoCopyHolds(tune / "runs", late)
+            && fs::is_regular_file(tune / "base" / "project.json") && !fs::exists(tune / "base" / late),
+        "tune: every run copies the snapshot made before the first run: " + searched.output);
+    fs::remove(project / late);
+
+    fs::path const spec = root / "snapshot.json";
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1, 2}}, {"suite", "smoke"},
+                        {"rank_by", "mean_return"},
+                        {"settings", Json::array({{{"name", "base"}}, {{"name", "fast"}, {"ppo", {{"clip", 0.3}}}}})}});
+    fs::path const output = root / "snapshot.sweep";
+    fs::path const sweepLog = root / "snapshot-sweep.txt";
+    pid_t const sweep = StartRunner({"sweep", "--parallel", "1", "--project", project.string(), "--spec", spec.string()},
+        sweepLog);
+    bool const swept = WaitForFile(output / "base__base__seed1" / "project" / "project.json");
+    std::ofstream(project / late) << "an edit made while the sweep runs\n";
+    Outcome const finished = FinishRunner(sweep, sweepLog);
+    Check(swept && finished.code == 0 && NoCopyHolds(output, late) && fs::is_regular_file(output / "base" / "project.json"),
+        "sweep: every run copies the snapshot made before the first run: " + finished.output);
+    fs::remove(project / late);
+}
+
+/**
+ * @brief Ctrl+C (SIGINT) and SIGTERM stop a training at its next update boundary with a save,
+ *        with and without the control channel of the Studio.
+ */
+void SignalStopsTrainingWithASave(fs::path const& root)
+{
+    // Nothing is saved before the stop: --save-every is far beyond what the run reaches.
+    std::vector<std::string> const train{"train", "--updates", "100000", "--save-every", "100000", "--fresh", "--project"};
+
+    fs::path const interrupted = MakeProject(root / "signal-interrupt", 100.0);
+    std::vector<std::string> arguments = train;
+    arguments.push_back(interrupted.string());
+    pid_t child = StartRunner(arguments, root / "signal-interrupt.txt");
+    Check(child > 0 && WaitForUpdates(interrupted, 2), "a long training starts");
+    kill(child, SIGINT);
+    CheckGracefulStop(interrupted, FinishRunner(child, root / "signal-interrupt.txt"), "SIGINT");
+
+    fs::path const terminated = MakeProject(root / "signal-terminate", 100.0);
+    arguments.back() = terminated.string();
+    child = StartRunner(arguments, root / "signal-terminate.txt");
+    Check(child > 0 && WaitForUpdates(terminated, 2), "a second long training starts");
+    kill(child, SIGTERM);
+    CheckGracefulStop(terminated, FinishRunner(child, root / "signal-terminate.txt"), "SIGTERM");
+
+    // Under the Studio's control channel the signal stops the run the same way.
+    fs::path const supervised = MakeProject(root / "signal-supervised", 100.0);
+    ppokit::ipc::Supervisor supervisor;
+    std::function<void()> const tick = [&supervisor] { supervisor.Tick(); };
+    arguments.back() = supervised.string();
+    arguments.push_back("--control");
+    arguments.push_back(supervisor.Endpoint());
+    child = StartRunner(arguments, root / "signal-supervised.txt");
+    Check(child > 0 && WaitForUpdates(supervised, 2, tick) && supervisor.Connected(), "a supervised training starts");
+    kill(child, SIGINT);
+    CheckGracefulStop(supervised, FinishRunner(child, root / "signal-supervised.txt", tick), "SIGINT under --control");
+}
+
+/**
+ * @brief A signal received while the Studio pauses the run ends the pause: the run stops with
+ *        a save, without waiting to be resumed.
+ */
+void SignalEndsAPause(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "signal-paused", 100.0);
+    ppokit::ipc::Supervisor supervisor;
+    std::function<void()> const tick = [&supervisor] { supervisor.Tick(); };
+    pid_t const child = StartRunner({"train", "--updates", "100000", "--save-every", "100000", "--fresh", "--project",
+            project.string(), "--control", supervisor.Endpoint()}, root / "signal-paused.txt");
+    Check(child > 0 && WaitForUpdates(project, 2, tick), "a supervised training starts before its pause");
+    supervisor.Request(ppokit::ipc::Command::Pause);
+    Check(PollUntil(supervisor, [&] { return supervisor.LastState() == ppokit::ipc::State::Paused; },
+              std::chrono::seconds(60)),
+        "the run pauses");
+    std::size_t const paused = JournaledUpdates(project);
+    kill(child, SIGTERM);
+    Outcome const stopped = FinishRunner(child, root / "signal-paused.txt", tick);
+    Check(stopped.code == 0 && Contains(stopped.output, "Stopped on request at update "),
+        "a signal stops a paused run without waiting for its resume: " + stopped.output);
+    if (stopped.code != 0) return;
+    std::uint64_t const saved = ppokit::artifacts::ReadArtifactHeader(project / "checkpoints" / "latest.ppokit").updates;
+    // The pause may hold the run during a collection: the update it then completes is saved too.
+    Check(saved >= paused && saved <= paused + 1 && JournaledUpdates(project) == saved
+            && ReadJson(project / "checkpoints" / "generation.json").at("update") == saved,
+        "the paused run saves the generation of its last update before it stops");
+    Outcome const resumed = Run("train --resume --updates 1 --project \"" + project.string() + "\"");
+    Check(resumed.code == 0 && Contains(resumed.output, "Resuming from"),
+        "train --resume continues from the update saved by the interrupted pause: " + resumed.output);
+}
+
+/**
+ * @brief Rollout, minibatch and epochs (the most training.json accepts) of an update of
+ *        millions of optimizer steps: long enough for two signals to arrive during it.
+ */
+constexpr std::size_t LongUpdateRollout = 65536;
+constexpr std::size_t LongUpdateMinibatch = 1;
+constexpr std::size_t LongUpdateEpochs = 100;
+/** @brief Time left to a run whose journal exists to reach its loop, and to a signal to be handled. */
+constexpr std::chrono::milliseconds SignalSettle(300);
+
+/**
+ * @brief A second signal is not caught: it ends at once a run that has not reached its
+ *        boundary (here, in the middle of a very long update).
+ */
+void SecondSignalEndsTheRun(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "signal-twice", 100.0);
+    Json training = ReadJson(project / "training.json");
+    training["ppo"]["rollout_steps"] = LongUpdateRollout;
+    training["ppo"]["minibatch"] = LongUpdateMinibatch;
+    training["ppo"]["epochs"] = LongUpdateEpochs;
+    WriteJson(project / "training.json", training);
+    pid_t const child = StartRunner({"train", "--updates", "100000", "--save-every", "100000", "--fresh", "--project",
+            project.string()}, root / "signal-twice.txt");
+    bool started = false;
+    for (int poll = 0; poll < ChildPolls && !started; ++poll)
+    {
+        started = fs::exists(project / "checkpoints" / "metrics.jsonl");
+        if (!started) std::this_thread::sleep_for(ChildPoll);
+    }
+    Check(child > 0 && started, "a training with a very long update starts");
+    std::this_thread::sleep_for(SignalSettle);
+    kill(child, SIGINT);
+    std::this_thread::sleep_for(SignalSettle);
+    int code = 0;
+    Check(!ChildEnded(child, code) && JournaledUpdates(project) == 0,
+        "the first signal waits for the update in progress");
+    Check(Contains(ReadText(root / "signal-twice.txt"), "Stopping after this update (Ctrl+C again to kill)"),
+        "the first signal is answered at once, before the update in progress ends");
+    kill(child, SIGINT);
+    Outcome const ended = FinishRunner(child, root / "signal-twice.txt");
+    Check(ended.code == -1 && !Contains(ended.output, "Stopped on request"),
+        "the second signal has its default action: the process ends without a save: " + ended.output);
+}
+
+/** @brief The bench copies of projects (ppokit-bench-*) in the temporary folder. */
+std::vector<fs::path> BenchCopies()
+{
+    std::vector<fs::path> copies;
+    for (fs::directory_entry const& entry : fs::directory_iterator(fs::temp_directory_path()))
+    {
+        if (entry.path().filename().string().rfind("ppokit-bench-", 0) == 0) copies.push_back(entry.path());
+    }
+    std::sort(copies.begin(), copies.end());
+    return copies;
+}
+
+/** @brief Ctrl+C during a bench ends it at an update boundary and removes its copy of the project. */
+void SignalEndsABenchWithoutLeftovers(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "bench-signal", 100.0);
+    std::vector<fs::path> const before = BenchCopies();
+    fs::path const output = root / "bench-signal.txt";
+    pid_t const child = StartRunner({"bench", "--updates", "100000", "--threads", "1", "--project", project.string()},
+        output);
+    bool started = false;
+    for (int poll = 0; poll < ChildPolls && !started; ++poll)
+    {
+        started = BenchCopies().size() > before.size();
+        if (!started) std::this_thread::sleep_for(ChildPoll);
+    }
+    Check(child > 0 && started, "a long bench starts");
+    std::this_thread::sleep_for(SignalSettle);
+    kill(child, SIGINT);
+    Outcome const stopped = FinishRunner(child, output);
+    Check(stopped.code == 0 && Contains(stopped.output, "Bench stopped on request") && BenchCopies() == before,
+        "Ctrl+C ends a bench and leaves no copy of the project in the temporary folder: " + stopped.output);
+}
+
+/** @brief Episodes per seed and seeds of a campaign far longer than any test waits for. */
+constexpr std::size_t EndlessCampaignEpisodes = 1000;
+constexpr std::size_t EndlessCampaignSeeds = 100000;
+
+/**
+ * @brief A stop signal during an evaluation campaign of a training is heard at the next step
+ *        of the campaign, not after it; and a run asked to train --until-passed that is
+ *        stopped before its suite passed does not exit 0 (success), at a campaign or at an
+ *        update boundary.
+ */
+void SignalStopsACampaignAndIsNoSuccess(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "signal-campaign", 100.0);
+    // A gate no run passes, played after every update.
+    WriteSuite(project, "endless", ">= 2", 1, {}, false);
+    Json suite = ReadJson(project / "eval" / "endless.json");
+    suite["seeds"]["count"] = EndlessCampaignSeeds;
+    suite["episodes"] = EndlessCampaignEpisodes;
+    WriteJson(project / "eval" / "endless.json", suite);
+    fs::path const output = root / "signal-campaign.txt";
+    pid_t child = StartRunner({"train", "--updates", "100000", "--fresh", "--until-passed", "endless", "--project",
+            project.string()}, output);
+    Check(child > 0 && WaitForUpdates(project, 1), "a training with an endless campaign starts");
+    std::this_thread::sleep_for(SignalSettle);
+    kill(child, SIGTERM);
+    Outcome const stopped = FinishRunner(child, output);
+    Check(stopped.code == 3 && Contains(stopped.output, "Stopped on request during the evaluation at update 1")
+            && Contains(stopped.output, "Suite 'endless' did not pass by update 1")
+            && ReadJson(project / "checkpoints" / "generation.json").at("update") == 1,
+        "a signal stops a campaign at its next step; the run is not reported as passed: " + stopped.output);
+
+    // At an update boundary (the suite is not due): the same exit code.
+    fs::path const boundary = MakeProject(root / "signal-until-passed", 100.0);
+    WriteSuite(boundary, "late", ">= 2", 100000, {}, false);
+    fs::path const boundaryOutput = root / "signal-until-passed.txt";
+    child = StartRunner({"train", "--updates", "100000", "--save-every", "100000", "--fresh", "--until-passed", "late",
+            "--project", boundary.string()}, boundaryOutput);
+    Check(child > 0 && WaitForUpdates(boundary, 2), "a training --until-passed starts");
+    kill(child, SIGTERM);
+    Outcome const atBoundary = FinishRunner(child, boundaryOutput);
+    Check(atBoundary.code == 3 && Contains(atBoundary.output, "checkpoint saved.")
+            && Contains(atBoundary.output, "Suite 'late' did not pass by update "),
+        "SIGTERM before --until-passed is reached exits 3, not 0: " + atBoundary.output);
+}
+#endif
+
+/**
+ * @brief An update the learner cannot make (here a value error that overflows, after the
+ *        Studio gave a reward channel an absurd weight) ends the run with exit code 1, but
+ *        not the work since the last --save-every: the learner undid the update and the
+ *        last good state is saved.
+ */
+void FailedUpdateSavesTheLastGoodState(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "failed-update", 100.0);
+    ppokit::ipc::Supervisor supervisor;
+    auto child = std::async(std::launch::async, [&] {
+        return Run("train --updates 100000 --save-every 100000 --fresh --control " + supervisor.Endpoint() + " --project \""
+            + project.string() + "\"");
+    });
+    bool const running = PollUntil(supervisor, [&] { return supervisor.Connected() && JournaledUpdates(project) >= 2; },
+        std::chrono::seconds(60));
+    Check(running, "the supervised training makes its first updates");
+    constexpr double absurdWeight = 1.0e300;
+    constexpr std::size_t timeChannel = 1;
+    supervisor.SetRewards({1, {{timeChannel, absurdWeight}}});
+    Check(PollUntil(supervisor, [&] { return child.wait_for(std::chrono::seconds(0)) == std::future_status::ready; },
+              std::chrono::seconds(120)),
+        "the run ends on the update it cannot make");
+    if (child.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    {
+        supervisor.Request(ppokit::ipc::Command::Stop);
+    }
+    Outcome const failed = child.get();
+    fs::path const latest = project / "checkpoints" / "latest.ppokit";
+    Check(failed.code == 1 && fs::exists(latest), "a failed update exits 1 and leaves a checkpoint: " + failed.output);
+    if (failed.code != 1 || !fs::exists(latest)) return;
+    std::uint64_t const good = ppokit::artifacts::ReadArtifactHeader(latest).updates;
+    Check(Contains(failed.output, "Update " + std::to_string(good + 1) + " failed: ")
+            && Contains(failed.output, "The last good state, update " + std::to_string(good) + ", is saved"),
+        "the message names the update, the cause and the state saved: " + failed.output);
+    Check(good >= 2 && good < 100000 && ReadJson(project / "checkpoints" / "generation.json").at("update") == good
+            && JournaledUpdates(project) == good,
+        "the generation saved is the last update that succeeded, the one the journal ends with");
+    Check(ppokit::artifacts::ReadArtifactHeader(project / "checkpoints" / "policy.ppokit").updates == good,
+        "the policy saved is the one of that update");
+
+    // The weight is part of the run: resumed as it is, the next update fails again, with nothing more to save.
+    Outcome const again = Run("train --resume --updates 1 --project \"" + project.string() + "\"");
+    Check(again.code == 1 && Contains(again.output, "Resuming from")
+            && Contains(again.output, "Update " + std::to_string(good + 1) + " failed: ")
+            && Contains(again.output, "is already saved"),
+        "the saved state resumes, and a failure right after a save says the state is already saved: " + again.output);
+}
+
 /** @brief The team_line task with a centralized critic, trained by the PPOKit graph networks (MAPPO). */
 fs::path MakeTeamGraphProject(fs::path const& folder, std::size_t environments)
 {
@@ -1885,6 +2332,642 @@ void TeamOnSeveralEnvironments(fs::path const& root)
     Check(refused.code == 1 && Contains(refused.output, "asks for 2 environments")
             && Contains(refused.output, "collects from 1") && !fs::exists(native / "checkpoints" / "latest.ppokit"),
         "a network library of a single environment refuses several: " + refused.output);
+}
+
+/**
+ * @brief Trains a team under supervision and, after its first updates, gives its "Progress"
+ *        channel a weight the run cannot survive.
+ * @param weight The weight: from UnboundedRewardWeight on, the team_line environment no longer
+ *        bounds its reward.
+ * @return The outcome of the run, once it ended.
+ */
+Outcome TrainTeamUntilWeightFails(fs::path const& project, double weight)
+{
+    ppokit::ipc::Supervisor supervisor;
+    auto child = std::async(std::launch::async, [&] {
+        return Run("train --updates 100000 --save-every 100000 --fresh --control " + supervisor.Endpoint()
+            + " --project \"" + project.string() + "\"");
+    });
+    bool const running = PollUntil(supervisor, [&] { return supervisor.Connected() && JournaledUpdates(project) >= 2; },
+        std::chrono::seconds(60));
+    Check(running, "the supervised team training makes its first updates");
+    constexpr std::size_t progressChannel = 0;
+    supervisor.SetRewards({1, {{progressChannel, weight}}});
+    Check(PollUntil(supervisor, [&] { return child.wait_for(std::chrono::seconds(0)) == std::future_status::ready; },
+              std::chrono::seconds(120)),
+        "the team's run ends on the weight it cannot survive");
+    if (child.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    {
+        supervisor.Request(ppokit::ipc::Command::Stop);
+    }
+    return child.get();
+}
+
+/**
+ * @brief The same for a team (MAPPO, PPOKit graph networks), whose learner updates by itself
+ *        at the step that fills its rollout: the update it cannot make is undone, the last
+ *        good state is published, the run exits with code 1, and that state resumes.
+ */
+void FailedTeamUpdateSavesTheLastGoodState(fs::path const& root)
+{
+    fs::path const project = MakeTeamGraphProject(root / "team-failed-update", 1);
+    std::string const at = " --project \"" + project.string() + "\"";
+    // Rewards that are finite but overflow the value error: the update fails, not the steps.
+    constexpr double overflowingWeight = 1.0e30;
+    Outcome const failed = TrainTeamUntilWeightFails(project, overflowingWeight);
+    fs::path const latest = project / "checkpoints" / "latest.ppokit";
+    Check(failed.code == 1 && fs::exists(latest),
+        "a team's failed update exits 1 and leaves a checkpoint: " + failed.output);
+    if (failed.code != 1 || !fs::exists(latest)) return;
+    std::uint64_t const good = ppokit::artifacts::ReadArtifactHeader(latest).updates;
+    Check(Contains(failed.output, "Update " + std::to_string(good + 1) + " failed: ")
+            && Contains(failed.output, "non-finite")
+            && Contains(failed.output, "The last good state, update " + std::to_string(good) + ", is saved"),
+        "the message names the team's update, the cause and the state saved: " + failed.output);
+    Check(good >= 2 && good < 100000 && ReadJson(project / "checkpoints" / "generation.json").at("update") == good
+            && JournaledUpdates(project) == good
+            && ppokit::artifacts::ReadArtifactHeader(project / "checkpoints" / "policy.ppokit").updates == good,
+        "the team's generation saved is the last update that succeeded, the one the journal ends with");
+
+    // The weight is part of the run: resumed as it is, the next update fails again, with nothing more to save.
+    Outcome const again = Run("train --resume --updates 1" + at);
+    Check(again.code == 1 && Contains(again.output, "Resuming from")
+            && Contains(again.output, "Update " + std::to_string(good + 1) + " failed: ")
+            && Contains(again.output, "is already saved"),
+        "the team's saved state resumes, and a failure right after a save says so: " + again.output);
+
+    // With the weight put right, the run goes on from the state saved after the failure.
+    Json generation = ReadJson(project / "checkpoints" / "generation.json");
+    generation["reward_weights"] = Json::array({1.0, 1.0});
+    WriteJson(project / "checkpoints" / "generation.json", generation);
+    Outcome const resumed = Run("train --resume --updates 2" + at);
+    Check(resumed.code == 0 && Contains(resumed.output, "Resuming from")
+            && ppokit::artifacts::ReadArtifactHeader(latest).updates == good + 2
+            && JournaledUpdates(project) == good + 2,
+        "a team resumed from the state saved after a failed update trains on: " + resumed.output);
+
+    // A reward that is not finite is refused at its step, during the rollout: no update failed,
+    // the learner undid nothing and saves nothing, and the run says what was refused.
+    fs::path const refusing = MakeTeamGraphProject(root / "team-refused-step", 1);
+    constexpr double infiniteRewardWeight = 1.0e300;
+    Outcome const refused = TrainTeamUntilWeightFails(refusing, infiniteRewardWeight);
+    Check(refused.code == 1 && Contains(refused.output, "non-finite reward")
+            && Contains(refused.output, "the team learner refused step ")
+            && Contains(refused.output, "nothing of that rollout is saved") && !Contains(refused.output, " failed: ")
+            && !fs::exists(refusing / "checkpoints" / "latest.ppokit"),
+        "a team whose step is refused during the rollout ends with code 1, is not reported as a failed update "
+        "and saves no rollout in progress: " + refused.output);
+}
+
+/** @brief A JSON value with its keys sorted, to compare documents written with different key orders. */
+nlohmann::json Sorted(Json const& value)
+{
+    return nlohmann::json::parse(value.dump());
+}
+
+/** @brief The updates of the snapshots history/index.json lists. */
+std::vector<std::uint64_t> HistoryUpdates(fs::path const& project)
+{
+    std::vector<std::uint64_t> updates;
+    Json const index = ReadJson(project / "checkpoints" / "history" / "index.json");
+    for (Json const& snapshot : index.at("snapshots"))
+        updates.push_back(snapshot.at("update").get<std::uint64_t>());
+    return updates;
+}
+
+/** @brief Updates a failure test lets succeed before the one that fails. */
+constexpr std::uint64_t GoodUpdates = 2;
+/** @brief Options of the failing runs and of their twins: one save at the end, a snapshot at every update. */
+constexpr char const* FailureRunOptions = " --save-every 100000 --history-every 1";
+
+/**
+ * @brief The update GoodUpdates + 1 of a project fails: its environment's rewards overflow the
+ *        value error from the first step of that update's rollout (unbounded-step.fixture).
+ */
+void FailUpdateAfterGoodOnes(fs::path const& project)
+{
+    std::size_t const rolloutSteps = ReadJson(project / "training.json").at("ppo").at("rollout_steps").get<std::size_t>();
+    if (!(std::ofstream(project / "unbounded-step.fixture") << GoodUpdates * rolloutSteps + 1))
+        throw std::runtime_error("cannot write the unbounded step fixture");
+}
+
+/** @brief A curriculum whose window moves with every training episode and never promotes in a test. */
+Json WatchingStage(Json stage)
+{
+    stage["promotion"] = Json{{"source", "episode"}, {"metric", "reached"}, {"window", 1000}, {"threshold", 1.0}};
+    return stage;
+}
+
+/**
+ * @brief After a failed update, a project holds what a save at the last completed update holds,
+ *        and resumes as that save does.
+ * @details `failing` trains until its update GoodUpdates + 1 fails; `twin`, the same project,
+ * trains GoodUpdates updates and stops. Their learner, policy, generation (environment states,
+ * curriculum, reward weights), journal (no line of the failed update), curriculum status and
+ * history are then the same, the creation time of the artifacts aside; so are they after both
+ * resume (train --resume) with bounded rewards.
+ * @param what The kind of run, for the messages.
+ */
+void CheckFailureMatchesTwin(fs::path const& failing, fs::path const& twin, std::string const& what)
+{
+    FailUpdateAfterGoodOnes(failing);
+    FailUpdateAfterGoodOnes(twin);
+    std::string const options = std::string(FailureRunOptions) + " --project \"";
+    Outcome const failed = Run("train --fresh --updates 100000" + options + failing.string() + "\"");
+    Outcome const stopped =
+        Run("train --fresh --updates " + std::to_string(GoodUpdates) + options + twin.string() + "\"");
+    std::string const good = std::to_string(GoodUpdates);
+    Check(failed.code == 1 && Contains(failed.output, "Update " + std::to_string(GoodUpdates + 1) + " failed: ")
+            && Contains(failed.output, "The last good state, update " + good + ", is saved as a save at that update")
+            && Contains(failed.output, "not bit-identical"),
+        what + ": the failed update exits 1 and says what resuming restarts from: " + failed.output);
+    Check(stopped.code == 0, what + ": the twin trains to the last good update: " + stopped.output);
+    if (failed.code != 1 || stopped.code != 0) return;
+    fs::path const status = fs::path("checkpoints") / "curriculum-status.json";
+    Check(SameRun(failing, twin) && JournaledUpdates(failing) == GoodUpdates,
+        what + ": learner, policy, environment states, curriculum, reward weights and journal published after the "
+               "failure are those of a save at the last good update");
+    Check(!ReadText(failing / status).empty() && ReadText(failing / status) == ReadText(twin / status)
+            && HistoryUpdates(failing) == HistoryUpdates(twin),
+        what + ": the curriculum status and the history are those of that save");
+
+    for (fs::path const& project : {failing, twin}) fs::remove(project / "unbounded-step.fixture");
+    Outcome const resumed = Run("train --resume --updates 2" + options + failing.string() + "\"");
+    Outcome const twinResumed = Run("train --resume --updates 2" + options + twin.string() + "\"");
+    Check(resumed.code == 0 && twinResumed.code == 0
+            && Contains(resumed.output, "Resuming from") && Contains(resumed.output, "at update " + good)
+            && SameRun(failing, twin) && JournaledUpdates(failing) == GoodUpdates + 2,
+        what + ": train --resume continues from the last good update as from its save: " + resumed.output);
+}
+
+/** @brief A single agent (PPO, PPOKit graph networks) whose curriculum counts its training episodes. */
+void FailedUpdatePublishesTheLastUpdate(fs::path const& root)
+{
+    std::vector<fs::path> projects;
+    for (char const* name : {"failed-update-exact", "failed-update-twin"})
+    {
+        projects.push_back(MakeProject(root / name, 100.0));
+        WriteCurriculum(projects.back(), Json::array({WatchingStage({{"name", "watched"}, {"payload", Json::object()}})}));
+    }
+    CheckFailureMatchesTwin(projects[0], projects[1], "PPO");
+}
+
+/** @brief The same for a team (MAPPO), whose learner updates at the step that fills its rollout. */
+void FailedTeamUpdatePublishesTheLastUpdate(fs::path const& root)
+{
+    std::vector<fs::path> projects;
+    for (char const* name : {"team-failed-update-exact", "team-failed-update-twin"})
+    {
+        projects.push_back(MakeTeamGraphProject(root / name, 1));
+        WriteCurriculum(projects.back(), Json::array({WatchingStage(TeamStage("pair", 2, Json::object()))}));
+    }
+    CheckFailureMatchesTwin(projects[0], projects[1], "MAPPO");
+}
+
+/**
+ * @brief What `timeline` must give for a suite: the same files when run twice, and for the
+ *        snapshot of the published update the score `eval` gives the LATEST policy.
+ * @param updates Updates of the snapshots the timeline must list.
+ * @return The timeline document (empty when the command failed).
+ */
+Json CheckTimeline(fs::path const& project, std::vector<std::uint64_t> const& updates, std::string const& what)
+{
+    std::string const at = " --project \"" + project.string() + "\"";
+    fs::path const folder = project / "checkpoints" / "timeline" / "smoke";
+    Outcome const built = Run("timeline --suite smoke --episodes 2" + at);
+    Check(built.code == 0 && Contains(built.output, (folder / "timeline.json").string()),
+        what + ": timeline plays every snapshot and prints its file: " + built.output);
+    if (built.code != 0) return {};
+    std::map<std::string, std::string> const first = Fingerprint(folder);
+    Outcome const again = Run("timeline --suite smoke --episodes 2" + at);
+    Check(again.code == 0 && Fingerprint(folder) == first, what + ": timeline run twice gives identical files");
+    Check(!fs::exists(project / "checkpoints" / "evaluation_smoke.json") && !fs::exists(project / "checkpoints" / "best"),
+        what + ": timeline writes no evaluation report and no BEST");
+
+    Json const timeline = ReadJson(folder / "timeline.json");
+    std::vector<std::uint64_t> listed;
+    for (Json const& snapshot : timeline.at("snapshots")) listed.push_back(snapshot.at("update").get<std::uint64_t>());
+    Check(timeline.at("schema") == "ppokit.timeline/1" && timeline.at("suite") == "smoke"
+            && timeline.at("suite_sha256").get<std::string>().size() == 64 && timeline.contains("task_contract")
+            && timeline.at("recorded_episodes") == 2 && listed == updates,
+        what + ": timeline.json is the documented schema and lists the snapshots of the history");
+
+    // The newest snapshot is the published update: eval of the LATEST policy scores the same.
+    Outcome const evaluated = Run("eval --suite smoke" + at);
+    Check(evaluated.code == 0 || evaluated.code == 3, what + ": eval runs: " + evaluated.output);
+    Json const evaluation = ReadJson(project / "checkpoints" / "evaluation_smoke.json");
+    Json const& newest = timeline.at("snapshots").back();
+    Check(evaluation.at("update") == newest.at("update")
+            && Sorted(newest.at("report").at("metrics")) == Sorted(evaluation.at("metrics"))
+            && Sorted(newest.at("report").at("episodes")) == Sorted(evaluation.at("episodes"))
+            && Sorted(newest.at("report").at("aggregates")) == Sorted(evaluation.at("aggregates"))
+            && newest.at("report").at("episodes").size() == evaluation.at("episodes").size()
+            && newest.at("mean_return") == evaluation.at("metrics").at("mean_return")
+            && newest.at("mean_length") == evaluation.at("metrics").at("mean_length")
+            && newest.at("passed") == evaluation.at("passed"),
+        what + ": the newest snapshot's score is the score eval gives the LATEST policy");
+    fs::remove(project / "checkpoints" / "evaluation_smoke.json");
+    return timeline;
+}
+
+/**
+ * @brief The learning history (train --history-every) changes nothing of the training, and
+ *        `timeline` replays its snapshots on the same seeded episodes (single agent, PPO).
+ */
+void HistoryAndTimeline(fs::path const& root)
+{
+    fs::path const plain = MakeProject(root / "history-plain", 100.0);
+    fs::path const kept = MakeProject(root / "history-kept", 100.0);
+    for (fs::path const& project : {plain, kept}) WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    std::string const atPlain = " --project \"" + plain.string() + "\"";
+    std::string const at = " --project \"" + kept.string() + "\"";
+    fs::path const history = kept / "checkpoints" / "history";
+
+    Outcome const without = Run("train --fresh --updates 6" + atPlain);
+    Outcome const with = Run("train --fresh --updates 6 --history-every 2 --history-keep 3" + at);
+    Check(without.code == 0 && with.code == 0, "the reach project trains with and without a history: " + with.output);
+    Check(SameRun(plain, kept), "the history changes no weight, optimizer, generator, state or journal value");
+    Check(CheckpointBody(plain / "checkpoints" / "latest.ppokit") == CheckpointBody(kept / "checkpoints" / "latest.ppokit")
+            && CheckpointBody(plain / "checkpoints" / "policy.ppokit")
+                == CheckpointBody(kept / "checkpoints" / "policy.ppokit"),
+        "the payloads of the training checkpoint and of the policy are the same bytes");
+    Check(!fs::exists(plain / "checkpoints" / "history"), "without --history-every no history is written");
+
+    // Snapshots at updates 0, 2, 4 and 6, three kept: 4 has the closest neighbours and goes.
+    Check(HistoryUpdates(kept) == std::vector<std::uint64_t>{0, 2, 6}, "the history keeps update 0 and thins to its limit");
+    Json const index = ReadJson(history / "index.json");
+    Check(index.at("schema") == "ppokit.history/1" && index.at("every") == 2 && index.at("keep") == 3
+            && index.at("snapshots").back().at("policy_sha256")
+                == ppokit::artifacts::Sha256OfFile(history / "00000006" / "policy.ppokit"),
+        "the index records the run's settings and the digest of each policy");
+    std::size_t entries = 0;
+    for (fs::directory_entry const& entry : fs::directory_iterator(history))
+    {
+        (void)entry;
+        ++entries;
+    }
+    Check(entries == 4 && !fs::exists(history / "00000004"), "the history folder holds three snapshots and the index");
+    auto const header = ppokit::artifacts::ReadArtifactHeader(history / "00000006" / "policy.ppokit");
+    Check(header.updates == 6 && ppokit::artifacts::ReadArtifactHeader(history / "00000000" / "policy.ppokit").updates == 0
+            && CheckpointWithoutDate(history / "00000006" / "policy.ppokit")
+                == CheckpointWithoutDate(kept / "checkpoints" / "policy.ppokit"),
+        "a snapshot is the policy artifact of its update; the newest is the published policy");
+    Json const generation = ReadJson(kept / "checkpoints" / "generation.json");
+    Json const context = ReadJson(history / "00000006" / "context.json");
+    Check(context.at("state") == generation.at("state") && context.at("reward_weights") == generation.at("reward_weights"),
+        "its context is the state and the reward weights published with that update");
+
+    Json const timeline = CheckTimeline(kept, {0, 2, 6}, "reach");
+    if (timeline.is_null()) return;
+    fs::path const folder = kept / "checkpoints" / "timeline" / "smoke";
+    Json const& second = timeline.at("snapshots").at(1);
+    Check(second.at("replay") == "00000002.ppkr" && fs::exists(folder / "00000002.ppkr")
+            && fs::exists(folder / "00000000.ppkr") && fs::exists(folder / "00000006.ppkr"),
+        "each snapshot has its replay, named after its update");
+    std::vector<ppokit::view::ReplayFrame> const frames = ppokit::view::ReadReplay(folder / "00000002.ppkr");
+    std::size_t const recordedSteps = second.at("report").at("episodes").at(0).at("length").get<std::size_t>()
+        + second.at("report").at("episodes").at(1).at("length").get<std::size_t>();
+    Check(second.at("report").at("episodes").size() == 6 && !frames.empty() && frames.back().episode == 1
+            && frames.size() == recordedSteps + 2,
+        "the score covers the whole suite, the replay its first two episodes");
+
+    // A snapshot is an ordinary policy with its context: eval plays it as timeline did.
+    Outcome const single = Run("eval --suite smoke --policy checkpoints/history/00000002/policy.ppokit --environment-state \""
+        + (history / "00000002" / "context.json").string() + "\"" + at);
+    Check(single.code == 0 || single.code == 3, "eval plays a snapshot of the history: " + single.output);
+    if (single.code == 0 || single.code == 3)
+    {
+        Json const evaluation = ReadJson(kept / "checkpoints" / "evaluation_smoke.json");
+        Check(Sorted(evaluation.at("metrics")) == Sorted(second.at("report").at("metrics"))
+                && Sorted(evaluation.at("episodes")) == Sorted(second.at("report").at("episodes")),
+            "eval of a snapshot with its context gives the score of the timeline");
+    }
+
+    // A resumed run goes on, still identical to the run without history.
+    Outcome const resumedPlain = Run("train --resume --updates 2" + atPlain);
+    Outcome const resumed = Run("train --resume --updates 2 --history-every 2 --history-keep 3" + at);
+    Check(resumedPlain.code == 0 && resumed.code == 0 && SameRun(plain, kept),
+        "a resumed run is the same with a history: " + resumed.output);
+    Check(HistoryUpdates(kept) == std::vector<std::uint64_t>{0, 2, 8}, "the history goes on across sessions");
+    Outcome const refreshed = Run("timeline --suite smoke" + at);
+    Check(refreshed.code == 0 && !fs::exists(folder / "00000006.ppkr") && fs::exists(folder / "00000008.ppkr")
+            && ReadJson(folder / "timeline.json").at("recorded_episodes") == 1,
+        "a timeline rebuilt after thinning drops the replays of the snapshots removed; one episode by default");
+
+    // A rebuild that fails half-way (the context of its last snapshot no longer reads, after
+    // the replays of the first two were recorded again with two episodes) publishes nothing:
+    // the former timeline.json, replays and X-rays stay together, and nothing is left staged.
+    std::map<std::string, std::string> const published = Fingerprint(folder);
+    fs::path const lastContext = history / "00000008" / "context.json";
+    std::string const context8 = ReadText(lastContext);
+    std::ofstream(lastContext, std::ios::binary | std::ios::trunc) << "{ cut";
+    Outcome const failedBuild = Run("timeline --suite smoke --episodes 2" + at);
+    std::ofstream(lastContext, std::ios::binary | std::ios::trunc) << context8;
+    std::vector<std::string> timelineFolders;
+    for (fs::directory_entry const& entry : fs::directory_iterator(kept / "checkpoints" / "timeline"))
+        timelineFolders.push_back(entry.path().filename().string());
+    Check(failedBuild.code == 1 && Fingerprint(folder) == published
+            && timelineFolders == std::vector<std::string>{"smoke"},
+        "a timeline build that fails leaves the former timeline whole: " + failedBuild.output);
+    // A build interrupted outright (Ctrl+C) leaves its staging folder: the next build sweeps it.
+    fs::create_directories(kept / "checkpoints" / "timeline" / ".stage-smoke");
+    std::ofstream(kept / "checkpoints" / "timeline" / ".stage-smoke" / "00000000.ppkr", std::ios::binary) << "cut";
+    Check(Run("timeline --suite smoke" + at).code == 0 && Fingerprint(folder) == published
+            && !fs::exists(kept / "checkpoints" / "timeline" / ".stage-smoke"),
+        "the next build removes what an interrupted one left, and publishes the same files");
+
+    // A run killed after a snapshot beyond its last checkpoint left it: a resume without
+    // --history-every drops it, since that trajectory no longer exists.
+    fs::copy(history / "00000008", history / "00000012", fs::copy_options::recursive);
+    Outcome const withoutHistory = Run("train --resume --updates 1" + at);
+    Check(withoutHistory.code == 0 && HistoryUpdates(kept) == std::vector<std::uint64_t>{0, 2, 8}
+            && !fs::exists(history / "00000012") && ReadJson(history / "index.json").at("snapshots").size() == 3,
+        "a resume without --history-every drops the snapshots beyond its checkpoint: " + withoutHistory.output);
+
+    // The history is a convenience: a resume that cannot tidy it (its index cannot be written
+    // here; a folder held on Windows) says so and trains on.
+    fs::copy(history / "00000008", history / "00000012", fs::copy_options::recursive);
+    fs::remove(history / "index.json");
+    fs::create_directories(history / "index.json");
+    Outcome const untidy = Run("train --resume --updates 1" + at);
+    fs::remove_all(history / "index.json");
+    Check(untidy.code == 0 && Contains(untidy.output, "The learning history could not be tidied")
+            && Contains(untidy.output, "update 10/10"),
+        "a resume whose history cannot be tidied reports it and trains: " + untidy.output);
+
+    // Options and commands that do not apply.
+    Outcome const none = Run("timeline" + atPlain);
+    Check(none.code == 1 && Contains(none.output, "--history-every"), "timeline without a history says how to keep one: " + none.output);
+    Check(Run("eval --history-every 2" + at).code == 2 && Run("train --history-keep 4" + at).code == 2
+            && Run("train --history-every 2 --history-keep 1" + at).code == 2 && Run("train --history-every 0" + at).code == 2,
+        "the history options are checked");
+
+    // A fresh run starts its own history: the former one is archived with its run.
+    Outcome const fresh = Run("train --fresh --updates 2 --history-every 1" + at);
+    Check(fresh.code == 0 && HistoryUpdates(kept) == std::vector<std::uint64_t>{0, 1, 2}
+            && !fs::exists(kept / "checkpoints" / "timeline"),
+        "a fresh run starts a new history and leaves no timeline of the former run: " + fresh.output);
+    std::vector<fs::path> const archives = Archives(kept);
+    Check(!archives.empty() && fs::exists(archives.back() / "history" / "00000008" / "policy.ppokit")
+            && fs::exists(archives.back() / "timeline" / "smoke" / "timeline.json"),
+        "the former history and its timeline are archived with the former run");
+}
+
+/**
+ * @brief timeline and a training run never work on a project together: the training thins
+ *        the history timeline reads. timeline is refused while a training holds the project,
+ *        leaves no timeline behind, and works once the training has stopped.
+ */
+void TimelineWaitsForTheTraining(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "timeline-during-training", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 100000, {}, false);
+    std::string const at = " --project \"" + project.string() + "\"";
+    ppokit::ipc::Supervisor supervisor;
+    auto training = std::async(std::launch::async, [&] {
+        return Run("train --fresh --updates 100000 --history-every 1 --history-keep 2 --control " + supervisor.Endpoint() + at);
+    });
+    bool const running = PollUntil(supervisor, [&] { return supervisor.Connected() && JournaledUpdates(project) >= 3; },
+        std::chrono::seconds(60));
+    Check(running, "a training that thins its history at every update is running");
+    Outcome const during = Run("timeline --suite smoke" + at);
+    Check(during.code == 1 && Contains(during.output, "a training run holds this project")
+            && Contains(during.output, "once it has stopped")
+            && !fs::exists(project / "checkpoints" / "timeline"),
+        "timeline is refused while a training run holds the project: " + during.output);
+    supervisor.Request(ppokit::ipc::Command::Stop);
+    Check(PollUntil(supervisor, [&] { return training.wait_for(std::chrono::seconds(0)) == std::future_status::ready; },
+              std::chrono::seconds(60)),
+        "the training stops");
+    Outcome const trained = training.get();
+    Check(trained.code == 0 && !Contains(trained.output, "was not kept"),
+        "the refused timeline disturbed no snapshot of the training: " + trained.output);
+    Outcome const after = Run("timeline --suite smoke" + at);
+    Check(after.code == 0 && fs::exists(project / "checkpoints" / "timeline" / "smoke" / "timeline.json")
+            && ReadJson(project / "checkpoints" / "timeline" / "smoke" / "timeline.json").at("snapshots").size() == 2,
+        "once the training has stopped, timeline plays the snapshots it kept: " + after.output);
+}
+
+/** @brief The same for a team (MAPPO, PPOKit graph networks): its task has no world, so no replay. */
+void TeamHistoryAndTimeline(fs::path const& root)
+{
+    fs::path const plain = MakeTeamGraphProject(root / "team-history-plain", 2);
+    fs::path const kept = MakeTeamGraphProject(root / "team-history-kept", 2);
+    for (fs::path const& project : {plain, kept}) WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    Outcome const without = Run("train --fresh --updates 6 --project \"" + plain.string() + "\"");
+    Outcome const with = Run("train --fresh --updates 6 --history-every 3 --project \"" + kept.string() + "\"");
+    Check(without.code == 0 && with.code == 0, "the team trains with and without a history: " + with.output);
+    Check(SameRun(plain, kept), "a team's history changes no weight, optimizer, generator, state or journal value");
+    Check(CheckpointBody(plain / "checkpoints" / "latest.ppokit") == CheckpointBody(kept / "checkpoints" / "latest.ppokit")
+            && CheckpointBody(plain / "checkpoints" / "policy.ppokit")
+                == CheckpointBody(kept / "checkpoints" / "policy.ppokit"),
+        "the payloads of the team's training checkpoint and policy are the same bytes");
+    Check(HistoryUpdates(kept) == std::vector<std::uint64_t>{0, 3, 6}, "a team's history keeps its snapshots");
+    Check(CheckpointWithoutDate(kept / "checkpoints" / "history" / "00000006" / "policy.ppokit")
+            == CheckpointWithoutDate(kept / "checkpoints" / "policy.ppokit"),
+        "the newest snapshot of a team is its published policy");
+    Json const timeline = CheckTimeline(kept, {0, 3, 6}, "team");
+    if (timeline.is_null()) return;
+    Check(timeline.at("snapshots").at(0).at("replay").is_null()
+            && !fs::exists(kept / "checkpoints" / "timeline" / "smoke" / "00000000.ppkr"),
+        "a task without a world has scores and no replay");
+}
+
+/** @brief The world group the team_line environments built with a world publish: each agent's position. */
+Json TeamLineWorld()
+{
+    return Json{{"place", {{"fields", {"position"}}}}};
+}
+
+/** @brief Gives a project another environment library and a world section in its task.json. */
+void GiveWorld(fs::path const& project, std::string const& environment, Json const& world)
+{
+    Json task = ReadJson(project / "task.json");
+    task["world"] = world;
+    WriteJson(project / "task.json", task);
+    Json manifest = ReadJson(project / "project.json");
+    manifest["libraries"]["environment"] = environment;
+    WriteJson(project / "project.json", manifest);
+}
+
+/** @brief A suite "smoke" of two seeds and two episodes each, with one gate that always passes. */
+void WriteSmokeSuite(fs::path const& project, std::string const& metric)
+{
+    Json suite;
+    suite["schema"] = "ppokit.eval/1";
+    suite["suite"] = "smoke";
+    suite["seeds"] = {{"first", 301}, {"count", 2}};
+    suite["episodes"] = 2;
+    suite["gates"] = {{metric, ">= 0"}};
+    fs::create_directories(project / "eval");
+    WriteJson(project / "eval" / "smoke.json", suite);
+}
+
+/** @brief The pong game (a categorical action) with the environment that publishes a world. */
+fs::path MakePongProject(fs::path const& folder)
+{
+    fs::path const pong(PPOKIT_PONG_DIR);
+    fs::create_directories(folder);
+    for (char const* file : {"task.json", "network.json", "training.json"})
+        fs::copy_file(pong / file, folder / file, fs::copy_options::overwrite_existing);
+    Json project;
+    project["schema"] = "ppokit.project/1";
+    project["name"] = "pong_xray";
+    project["libraries"] = {{"environment", PPOKIT_PONG_WORLD_ENVIRONMENT}, {"network", PPOKIT_REACH_NETWORK}};
+    project["program"] = {{"executable", "ppokit-run"}, {"train", {"train", "--project", "{project}"}},
+        {"evaluate", {"eval", "--project", "{project}"}}, {"inference", {"play", "--project", "{project}"}}};
+    WriteJson(folder / "project.json", project);
+    GiveWorld(folder, PPOKIT_PONG_WORLD_ENVIRONMENT,
+        Json{{"ball", {{"fields", {"world_ball_x", "world_ball_y", "world_ball_vx", "world_ball_vy"}}}},
+            {"paddle", {{"fields", {"world_paddle_x"}}}}});
+    WriteSmokeSuite(folder, "success.rate");
+    return folder;
+}
+
+/**
+ * @brief eval --replay --xray on a trained project: the X-ray is verified, has one record per
+ *        replay frame, is the same bytes when recorded twice, and changes neither the replay
+ *        nor the evaluation report.
+ * @param project Trained project with a suite "smoke" and a world.
+ * @param what Name of the project in the messages.
+ * @return The X-ray read back; without records when the evaluation failed.
+ */
+ppokit::view::Xray CheckEvaluationXray(fs::path const& project, std::string const& what)
+{
+    std::string const at = " --project \"" + project.string() + "\"";
+    fs::path const replay = project / "checkpoints" / "evaluation_smoke.ppkr";
+    fs::path const report = project / "checkpoints" / "evaluation_smoke.json";
+    fs::path const sidecar = project / "checkpoints" / "evaluation_smoke.xray";
+    Outcome const plain = Run("eval --suite smoke --replay" + at);
+    Check(plain.code == 0 && fs::exists(replay) && !fs::exists(sidecar) && !Contains(plain.output, "X-ray"),
+        what + ": without --xray no X-ray is written: " + plain.output);
+    std::string const plainReplay = ReadText(replay);
+    std::string const plainReport = ReadText(report);
+
+    Outcome const first = Run("eval --suite smoke --replay --xray" + at);
+    Check(first.code == 0 && fs::exists(sidecar) && Contains(first.output, "records (verified)")
+            && Contains(first.output, sidecar.string()),
+        what + ": eval --replay --xray writes the X-ray beside the replay: " + first.output);
+    if (first.code != 0 || !fs::exists(sidecar)) return {};
+    Check(ReadText(replay) == plainReplay && ReadText(report) == plainReport,
+        what + ": the replay and the evaluation report are the same bytes with and without --xray");
+    std::string const firstBytes = ReadText(sidecar);
+    Outcome const second = Run("eval --suite smoke --replay --xray" + at);
+    Check(second.code == 0 && ReadText(sidecar) == firstBytes && ReadText(replay) == plainReplay
+            && ReadText(report) == plainReport,
+        what + ": recorded twice, the X-ray is the same bytes");
+
+    ppokit::view::Xray const xray = ppokit::view::ReadXray(sidecar);
+    std::size_t const frames = ppokit::view::ReadReplay(replay).size();
+    Check(xray.header.verified, what + ": the shadow played, bit for bit, the actions of the network library");
+    Check(frames != 0 && xray.records.size() == frames, what + ": the X-ray has one record per replay frame");
+    Check(xray.header.policySha256 == ReadJson(report).at("policy_sha256").get<std::string>(),
+        what + ": the X-ray names the policy of the report");
+    return xray;
+}
+
+/**
+ * @brief The decision X-ray (eval --replay --xray, timeline --xray): PPO (reach), a
+ *        categorical action (pong), MAPPO (team_line with a world); the options checked; a
+ *        network library without shadow evaluates without X-ray.
+ */
+void DecisionXray(fs::path const& root)
+{
+    // PPO, Gaussian action: the scaffold project.
+    fs::path const reach = MakeProject(root / "xray-reach", 100.0);
+    WriteSuite(reach, "smoke", ">= 0", 1000, {}, false);
+    std::string const at = " --project \"" + reach.string() + "\"";
+    Outcome const trained = Run("train --fresh --updates 4 --history-every 2" + at);
+    Check(trained.code == 0, "the reach project trains: " + trained.output);
+    if (trained.code != 0) return;
+    ppokit::view::Xray const single = CheckEvaluationXray(reach, "reach");
+    Check(single.header.hasValue && single.header.update == std::optional<std::uint64_t>(4)
+            && single.header.heads.gaussianAxes.size() == 2 && single.header.agentCapacity == 1,
+        "the X-ray of the LATEST policy has the value of its critic and the Gaussian head");
+
+    Outcome const noReplay = Run("eval --suite smoke --xray" + at);
+    Check(noReplay.code == 2 && Contains(noReplay.output, "--xray goes with --replay"),
+        "--xray without --replay is a usage error: " + noReplay.output);
+    Check(Run("play --episodes 1 --xray" + at).code == 2 && Run("train --updates 1 --xray" + at).code == 2,
+        "--xray is an option of eval and timeline");
+    fs::path const sidecar = reach / "checkpoints" / "evaluation_smoke.xray";
+    Outcome const replayed = Run("eval --suite smoke --replay" + at);
+    Check(replayed.code == 0 && !fs::exists(sidecar),
+        "a replay recorded again without --xray does not keep the X-ray of the former one");
+    fs::remove(reach / "checkpoints" / "evaluation_smoke.json");
+    fs::remove(reach / "checkpoints" / "evaluation_smoke.ppkr");
+
+    // timeline --xray: one X-ray per snapshot replay; the value only where LATEST holds the critic.
+    fs::path const folder = reach / "checkpoints" / "timeline" / "smoke";
+    Outcome const plainTimeline = Run("timeline --suite smoke --episodes 2" + at);
+    Check(plainTimeline.code == 0 && !fs::exists(folder / "00000004.xray"), "timeline without --xray writes no X-ray");
+    std::map<std::string, std::string> const plainFiles = Fingerprint(folder);
+    Outcome const timeline = Run("timeline --suite smoke --episodes 2 --xray" + at);
+    std::string const once = "X-ray: 2 of 3 snapshots have no critic value V(s): the history keeps the actor";
+    Check(timeline.code == 0 && Contains(timeline.output, once) && !Contains(timeline.output, "X-ray without value")
+            && timeline.output.find(once) == timeline.output.rfind(once),
+        "timeline --xray plays every snapshot and says once that the older ones have no critic value: "
+            + timeline.output);
+    if (timeline.code != 0) return;
+    std::map<std::string, std::string> const withXray = Fingerprint(folder);
+    Check(withXray.size() == plainFiles.size() + 3, "timeline --xray adds one X-ray per snapshot replay");
+    for (auto const& [name, digest] : plainFiles)
+        Check(withXray.count(name) != 0 && withXray.at(name) == digest,
+            "timeline --xray changes neither the replays nor timeline.json: " + name);
+    Check(Run("timeline --suite smoke --episodes 2 --xray" + at).code == 0 && Fingerprint(folder) == withXray,
+        "timeline --xray run twice gives identical files");
+    for (char const* snapshot : {"00000000", "00000002", "00000004"})
+    {
+        fs::path const replay = folder / (std::string(snapshot) + ".ppkr");
+        ppokit::view::Xray const xray = ppokit::view::ReadXray(ppokit::view::XrayPathFor(replay));
+        bool const latest = std::string(snapshot) == "00000004";
+        Check(xray.header.verified && xray.records.size() == ppokit::view::ReadReplay(replay).size()
+                && xray.header.hasValue == latest && !xray.episodes.empty() && xray.records.back().episode == 1,
+            std::string("the X-ray of snapshot ") + snapshot
+                + " is verified, follows its replay, and has a value only with the critic of its update");
+    }
+    Outcome const without = Run("timeline --suite smoke --episodes 2" + at);
+    Check(without.code == 0 && Fingerprint(folder) == plainFiles,
+        "a timeline rebuilt without --xray keeps no X-ray of the former one");
+
+    // A categorical action: the pong game.
+    fs::path const pong = MakePongProject(root / "xray-pong");
+    Outcome const pongTrained = Run("train --fresh --updates 2 --project \"" + pong.string() + "\"");
+    Check(pongTrained.code == 0, "the pong project trains: " + pongTrained.output);
+    if (pongTrained.code == 0)
+    {
+        ppokit::view::Xray const xray = CheckEvaluationXray(pong, "pong");
+        Check(xray.header.hasValue && xray.header.heads.categorical.size() == 1
+                && xray.header.heads.categorical.front().categories == 3,
+            "the X-ray of a categorical policy has its three logits and the value");
+    }
+
+    // MAPPO: the team with a centralized critic, in the environment that publishes a world.
+    fs::path const team = MakeTeamGraphProject(root / "xray-team", 1);
+    GiveWorld(team, PPOKIT_TEAM_LINE_WORLD_ENVIRONMENT, TeamLineWorld());
+    WriteSmokeSuite(team, "reached.rate");
+    Outcome const teamTrained = Run("train --fresh --updates 3 --project \"" + team.string() + "\"");
+    Check(teamTrained.code == 0, "the team with a world trains: " + teamTrained.output);
+    if (teamTrained.code == 0)
+    {
+        ppokit::view::Xray const xray = CheckEvaluationXray(team, "team");
+        Check(xray.header.hasValue && xray.header.agentCapacity == 3 && !xray.header.criticGroups.empty()
+                && xray.header.hasCriticInput,
+            "the X-ray of a team has a row per agent, the centralized critic's input and its value");
+    }
+
+    // A native network library has no shadow: the evaluation goes on, without X-ray.
+    fs::path const native = MakeTeamProject(root / "xray-native", 3);
+    GiveWorld(native, PPOKIT_TEAM_LINE_NATIVE_WORLD_ENVIRONMENT, TeamLineWorld());
+    std::string const nativeAt = " --project \"" + native.string() + "\"";
+    Check(Run("train --fresh --updates 2" + nativeAt).code == 0, "the native team with a world trains");
+    Outcome const unavailable = Run("eval --suite line --replay --xray" + nativeAt);
+    Check(unavailable.code == 0
+            && Contains(unavailable.output, "X-ray unavailable: the network library is not a PPOKit graph backend")
+            && fs::exists(native / "checkpoints" / "evaluation_line.ppkr")
+            && fs::exists(native / "checkpoints" / "evaluation_line.json")
+            && !fs::exists(native / "checkpoints" / "evaluation_line.xray"),
+        "a network library without shadow evaluates and replays without X-ray: " + unavailable.output);
 }
 
 /**
@@ -2008,6 +3091,341 @@ void MemoryOnSeveralEnvironments(fs::path const& root)
         "networks with memory train on one environment: " + alone.output);
 }
 
+/** @brief A learner call written down by tests/networks/recording_network.cpp: its name and numbers. */
+struct RecordedCall final
+{
+    std::string name;
+    std::vector<std::uint32_t> numbers;
+
+    bool Is(char const* expected, std::vector<std::uint32_t> const& expectedNumbers) const
+    {
+        return name == expected && numbers == expectedNumbers;
+    }
+
+    bool IsUpdate() const { return name == "update"; }
+};
+
+/** @brief Environments and steps of a rollout of the recording networks, and the end code of a terminated step (step_end.h). */
+constexpr std::uint32_t RecordedEnvironments = 3;
+constexpr std::uint32_t RecordedRolloutSteps = 12;
+constexpr std::uint32_t TerminatedEnd = 1;
+
+/** @brief The learner calls of a run of the recording networks, in their order. */
+std::vector<RecordedCall> RecordedCalls(fs::path const& project)
+{
+    std::ifstream in(project / "abi-calls.txt");
+    std::vector<RecordedCall> calls;
+    for (std::string line; std::getline(in, line);)
+    {
+        std::istringstream words(line);
+        RecordedCall call;
+        words >> call.name;
+        for (std::uint32_t number = 0; words >> number;)
+        {
+            call.numbers.push_back(number);
+        }
+        calls.push_back(call);
+    }
+    return calls;
+}
+
+/** @brief Whether calls[at] appends the step of `environment`; `terminated` receives whether it ended the episode. */
+bool AppendsStepOf(std::vector<RecordedCall> const& calls, std::size_t at, std::uint32_t environment, bool& terminated)
+{
+    if (at >= calls.size() || calls[at].name != "append" || calls[at].numbers.size() != 2
+        || calls[at].numbers[0] != environment)
+    {
+        return false;
+    }
+    terminated = calls[at].numbers[1] == TerminatedEnd;
+    return true;
+}
+
+/** @brief The first call from `at` on that is not an update (a step that fills the rollout is followed by one). */
+std::size_t AfterUpdates(std::vector<RecordedCall> const& calls, std::size_t at)
+{
+    while (at < calls.size() && calls[at].IsUpdate())
+    {
+        ++at;
+    }
+    return at;
+}
+
+/**
+ * @brief Whether `calls` are the steps of the historical host, one after the other (an
+ *        update after a step that fills the rollout): decide for each environment in turn, environment 0 first, then for
+ *        each in turn value its next state (unless the step terminated) and append its step.
+ * @param steps, values Receive the steps and the value calls read.
+ */
+bool CallsInTurn(std::vector<RecordedCall> const& calls, std::size_t& steps, std::size_t& values)
+{
+    for (std::size_t at = 0; at < calls.size(); ++steps)
+    {
+        for (std::uint32_t environment = 0; environment < RecordedEnvironments; ++environment, ++at)
+        {
+            if (at >= calls.size() || !calls[at].Is("decide", {environment})) return false;
+        }
+        for (std::uint32_t environment = 0; environment < RecordedEnvironments; ++environment, ++at)
+        {
+            bool const valued = at < calls.size() && calls[at].Is("value", {environment});
+            values += valued ? 1 : 0;
+            at += valued ? 1 : 0;
+            bool terminated = false;
+            if (!AppendsStepOf(calls, at, environment, terminated) || valued == terminated) return false;
+        }
+        at = AfterUpdates(calls, at);
+    }
+    return true;
+}
+
+/**
+ * @brief Whether `calls` are the steps of a host that batches: decide_all, then one value_all
+ *        for the environments whose step did not terminate, then append for each in turn.
+ * @param steps, values Receive the steps and the states valued.
+ */
+bool CallsAtOnce(std::vector<RecordedCall> const& calls, std::size_t& steps, std::size_t& values)
+{
+    for (std::size_t at = 0; at < calls.size(); ++steps)
+    {
+        if (at + 1 >= calls.size() || !calls[at].Is("decide_all", {RecordedEnvironments})
+            || calls[at + 1].name != "value_all")
+        {
+            return false;
+        }
+        std::vector<std::uint32_t> const& valued = calls[at + 1].numbers;
+        values += valued.size();
+        at += 2;
+        std::vector<std::uint32_t> continuing;
+        for (std::uint32_t environment = 0; environment < RecordedEnvironments; ++environment, ++at)
+        {
+            bool terminated = false;
+            if (!AppendsStepOf(calls, at, environment, terminated)) return false;
+            if (!terminated) continuing.push_back(environment);
+        }
+        if (continuing != valued) return false;
+        at = AfterUpdates(calls, at);
+    }
+    return true;
+}
+
+/**
+ * @brief A network library written before ppokit_learner_decide_all and ppokit_learner_value_all
+ *        sees the calls ppokit-run always made, in their order (a library that keeps a state
+ *        between them behaves as it did); one that exports them is asked once per step.
+ */
+void LibrariesSeeTheirCallOrder(fs::path const& root)
+{
+    struct Case final
+    {
+        char const* name;
+        char const* library;
+        bool (*expected)(std::vector<RecordedCall> const&, std::size_t&, std::size_t&);
+        char const* description;
+    };
+    for (Case const& item : {Case{"recording_old", PPOKIT_RECORDING_NETWORK, &CallsInTurn,
+                                 "a library without the batch functions sees decide in turn, then value and append in turn"},
+             Case{"recording_batch", PPOKIT_RECORDING_BATCH_NETWORK, &CallsAtOnce,
+                 "a library with the batch functions sees decide_all, value_all, then append in turn"}})
+    {
+        fs::path const project = MakeProject(root / item.name, 100.0);
+        fs::remove(project / "network.json");
+        Json description = ReadJson(project / "project.json");
+        description["libraries"]["network"] = item.library;
+        WriteJson(project / "project.json", description);
+        Json training = ReadJson(project / "training.json");
+        training["ppo"]["environments"] = RecordedEnvironments;
+        training["ppo"]["rollout_steps"] = RecordedRolloutSteps;
+        training["ppo"]["minibatch"] = RecordedRolloutSteps;
+        WriteJson(project / "training.json", training);
+        Outcome const trained = Run("train --updates 3 --fresh --project \"" + project.string() + "\"");
+        std::vector<RecordedCall> const calls = RecordedCalls(project);
+        std::size_t steps = 0;
+        std::size_t values = 0;
+        bool const ordered = item.expected(calls, steps, values);
+        std::size_t const updates = static_cast<std::size_t>(
+            std::count_if(calls.begin(), calls.end(), [](RecordedCall const& call) { return call.IsUpdate(); }));
+        Check(trained.code == 0 && ordered && updates == 3 && steps == 3 * RecordedRolloutSteps / RecordedEnvironments && values > 0,
+            std::string(item.description) + " (" + std::to_string(steps) + " steps, " + std::to_string(values)
+                + " values): " + trained.output);
+    }
+}
+
+/**
+ * @brief The threads of the updates (--threads) change no byte of a training: PPO with dense
+ *        trunks, with a convolution and with a memory (gru), and MAPPO, each trained on 1, 2
+ *        and 4 threads, leave the same checkpoints, published state and journal.
+ * @details The trunks are 128 wide: their passes of 64 rows are large enough for the learner
+ * to share them between its threads (ppokit/graph/parallel.hpp), where the reach scaffold's
+ * networks would stay on one.
+ */
+void UpdateThreadsChangeNothing(fs::path const& root)
+{
+    auto const widen = [](fs::path const& project, std::function<void(Json&)> const& change) {
+        Json network = ReadJson(project / "network.json");
+        change(network);
+        WriteJson(project / "network.json", network);
+        return project;
+    };
+    auto const wideTrunks = [](Json& network) {
+        for (char const* section : {"actor", "critic"}) network[section]["nodes"]["trunk"]["width"] = 128;
+    };
+    auto const dense = [&](fs::path const& folder) { return widen(MakeProject(folder, 100.0), wideTrunks); };
+    auto const convolution = [&](fs::path const& folder) {
+        return widen(MakeProject(folder, 100.0), [&](Json& network) {
+            wideTrunks(network);
+            for (auto const& [section, head] : {std::pair<char const*, char const*>{"actor", "policy"}, {"critic", "value"}})
+            {
+                network[section]["nodes"]["lifted"] = Json{{"type", "dense"}, {"width", 12}, {"activation", "tanh"}};
+                network[section]["nodes"]["scan"] = Json{{"type", "conv1d"}, {"channels", 2}, {"filters", 3},
+                    {"kernel", 3}, {"padding", "circular"}, {"activation", "tanh"}};
+                network[section]["edges"] = Json::array({Json::array({"target", "features.in1"}),
+                    Json::array({"clock", "features.in2"}), Json::array({"features", "lifted"}),
+                    Json::array({"lifted", "scan"}), Json::array({"scan", "trunk"}), Json::array({"trunk", head})});
+            }
+        });
+    };
+    auto const memory = [&](fs::path const& folder) { return widen(MakeMemoryProject(folder, 4), wideTrunks); };
+    auto const team = [&](fs::path const& folder) {
+        fs::path const project = widen(MakeTeamGraphProject(folder, 2), [](Json& network) {
+            network["actor"]["nodes"]["trunk"] = Json{{"type", "mlp"}, {"layers", 2}, {"width", 128}, {"activation", "tanh"}};
+            network["critic"]["nodes"]["trunk"] = Json{{"type", "mlp"}, {"layers", 2}, {"width", 128}, {"activation", "relu"}};
+        });
+        Json training = ReadJson(project / "training.json");
+        training["ppo"]["rollout_steps"] = 128;
+        training["ppo"]["minibatch"] = 96;
+        WriteJson(project / "training.json", training);
+        return project;
+    };
+    struct Case final
+    {
+        char const* name;
+        std::function<fs::path(fs::path const&)> make;
+    };
+    for (Case const& item : {Case{"dense", dense}, Case{"convolution", convolution}, Case{"memory", memory},
+             Case{"team", team}})
+    {
+        std::vector<fs::path> projects;
+        bool trained = true;
+        for (char const* threads : {"1", "2", "4"})
+        {
+            projects.push_back(item.make(root / (std::string("update-threads-") + item.name + "-" + threads)));
+            Outcome const outcome = Run(std::string("train --updates 3 --fresh --threads ") + threads + " --project \""
+                + projects.back().string() + "\"");
+            trained = trained && outcome.code == 0 && Contains(outcome.output, "update 3/3");
+            Check(outcome.code == 0, std::string(item.name) + " networks train on " + threads + " thread(s): "
+                + outcome.output);
+        }
+        if (!trained) continue;
+        Check(SameRun(projects[0], projects[1]) && SameRun(projects[0], projects[2]),
+            std::string("the threads of the updates change no checkpoint byte, state or journal value: ") + item.name);
+        Check(CheckpointBody(projects[0] / "checkpoints" / "latest.ppokit")
+                == CheckpointBody(projects[2] / "checkpoints" / "latest.ppokit")
+                && CheckpointBody(projects[0] / "checkpoints" / "policy.ppokit")
+                    == CheckpointBody(projects[2] / "checkpoints" / "policy.ppokit"),
+            std::string("the checkpoint payloads of 1 and 4 threads are the same bytes: ") + item.name);
+    }
+}
+
+/** @brief Every regular file under `folder`, with its size and last write time. */
+std::map<std::string, std::pair<std::uintmax_t, fs::file_time_type>> FilesOf(fs::path const& folder)
+{
+    std::map<std::string, std::pair<std::uintmax_t, fs::file_time_type>> files;
+    for (fs::directory_entry const& entry : fs::recursive_directory_iterator(folder))
+    {
+        if (entry.is_regular_file())
+            files[entry.path().lexically_relative(folder).generic_string()] = {entry.file_size(), entry.last_write_time()};
+    }
+    return files;
+}
+
+/** @brief Whether `document` is a ppokit.bench/1 report with sane measures (no timing is asserted). */
+bool SaneBenchReport(Json const& document, std::string const& learner, std::uint64_t updates, std::size_t agents)
+{
+    auto const positive = [](Json const& value) {
+        return value.is_number() && std::isfinite(value.get<double>()) && value.get<double>() > 0.0;
+    };
+    auto const notNegative = [](Json const& value) {
+        return value.is_number() && std::isfinite(value.get<double>()) && value.get<double>() >= 0.0;
+    };
+    auto const latency = [&](Json const& measured, std::size_t expectedAgents) {
+        return measured.is_object() && measured.at("agents") == expectedAgents && positive(measured.at("median_us"))
+            && positive(measured.at("mean_us")) && measured.at("p99_us").get<double>() >= measured.at("median_us").get<double>();
+    };
+    for (char const* key : {"schema", "task", "project", "learner", "seed", "updates", "environments", "agents",
+             "threads", "collection", "update", "inference"})
+    {
+        if (!document.contains(key)) return false;
+    }
+    Json const& collection = document.at("collection");
+    Json const& update = document.at("update");
+    Json const& threads = document.at("threads");
+    Json const& inference = document.at("inference");
+    bool const split = notNegative(collection.at("decide_seconds")) && notNegative(collection.at("environment_seconds"))
+        && notNegative(collection.at("record_seconds")) && positive(collection.at("seconds"));
+    return document.at("schema") == "ppokit.bench/1" && document.at("learner") == learner
+        && document.at("updates") == updates && document.at("agents") == agents
+        && positive(document.at("environments")) && positive(threads.at("collection"))
+        && positive(threads.at("update")) && positive(threads.at("processors"))
+        && (threads.at("requested") == "auto" || positive(threads.at("requested")))
+        && positive(collection.at("steps")) && positive(collection.at("steps_per_second")) && split
+        && positive(update.at("rows")) && positive(update.at("seconds")) && positive(update.at("rows_per_second"))
+        && update.at("minimum_seconds").get<double>() <= update.at("seconds").get<double>()
+        && update.at("seconds").get<double>() <= update.at("maximum_seconds").get<double>()
+        && inference.at("calls").get<std::uint64_t>() > 0 && latency(inference.at("single"), 1)
+        && (agents == 1 ? inference.at("team").is_null() : latency(inference.at("team"), agents));
+}
+
+/**
+ * @brief bench measures a project (PPO: the reach scaffold; MAPPO: the team fixture) and
+ *        leaves it as it was: a table, and the ppokit.bench/1 report asked with --json.
+ */
+void Bench(fs::path const& root)
+{
+    fs::path const reach = MakeProject(root / "bench-reach", 100.0);
+    Outcome const trained = Run("train --updates 1 --fresh --project \"" + reach.string() + "\"");
+    Check(trained.code == 0, "the project to bench trains: " + trained.output);
+    auto const before = FilesOf(reach);
+    fs::path const report = root / "bench-reports" / "reach.json";
+    Outcome const measured = Run("bench --updates 2 --threads 1 --json \"" + report.string() + "\" --project \""
+        + reach.string() + "\"");
+    Check(measured.code == 0 && Contains(measured.output, "environment steps/s") && Contains(measured.output, "decide")
+            && Contains(measured.output, "s/update") && Contains(measured.output, "inference")
+            && Contains(measured.output, "nothing is written into the project"),
+        "bench prints the table of a project: " + measured.output);
+    Check(FilesOf(reach) == before, "bench leaves the project, its checkpoints and its journal untouched");
+#ifndef _WIN32
+    // A build tree and hidden folders are not copied: here they could not even be (a dangling link).
+    for (char const* folder : {"build", ".git"})
+    {
+        fs::create_directories(reach / folder);
+        fs::create_symlink("/nonexistent/ppokit-bench-target", reach / folder / "dangling");
+    }
+    Outcome const withBuildTree = Run("bench --updates 1 --threads 1 --project \"" + reach.string() + "\"");
+    Check(withBuildTree.code == 0, "bench copies neither the build tree nor hidden folders: " + withBuildTree.output);
+    for (char const* folder : {"build", ".git"}) fs::remove_all(reach / folder);
+#endif
+    Check(fs::exists(report) && SaneBenchReport(ReadJson(report), "ppo", 2, 1),
+        "bench writes a ppokit.bench/1 report of a PPO project");
+    if (fs::exists(report))
+        Check(ReadJson(report).at("threads").at("requested") == 1 && ReadJson(report).at("collection").at("steps") == 512,
+            "the report names the threads asked and the steps of a rollout");
+
+    fs::path const team = MakeTeamGraphProject(root / "bench-team", 2);
+    fs::path const teamReport = root / "bench-reports" / "team.json";
+    Outcome const teamMeasured =
+        Run("bench --updates 3 --json \"" + teamReport.string() + "\" --project \"" + team.string() + "\"");
+    Check(teamMeasured.code == 0 && Contains(teamMeasured.output, "3 agents: median")
+            && !fs::exists(team / "checkpoints"),
+        "bench measures a team project without writing into it: " + teamMeasured.output);
+    Check(fs::exists(teamReport) && SaneBenchReport(ReadJson(teamReport), "mappo", 3, 3),
+        "bench writes a ppokit.bench/1 report of a MAPPO project");
+
+    Check(Run("bench --updates 0 --project \"" + reach.string() + "\"").code == 2, "bench needs at least one update");
+    Check(Run("train --json x.json --updates 1 --project \"" + reach.string() + "\"").code == 2,
+        "--json is a bench option");
+    Check(Run("bench --fresh --project \"" + reach.string() + "\"").code == 2, "bench takes no training mode");
+}
+
 /** @brief An explicit manifest keeps its checkpoints and journal separate from the default run. */
 void SeparateManifestRuns(fs::path const& root)
 {
@@ -2084,6 +3502,53 @@ std::map<std::string, std::string> Snapshot(fs::path const& folder)
 }
 
 /** @brief ppokit-run sweep trains generated copies, ranks them on a suite; ppokit-run rewards reads a journal. */
+/** @brief The SHA-256 of the policy a sweep run trained. */
+std::string SweptPolicy(fs::path const& output, std::string const& run)
+{
+    return ppokit::artifacts::Sha256OfFile(output / run / "project" / "checkpoints" / "policy.ppokit");
+}
+
+/**
+ * @brief A sweep's weight variants train with their weights (the library's compiled weights
+ *        are replaced), and a sweep ranks by a metric of the task (an aggregate of the suite).
+ */
+void SweepWeightsAndTaskMetrics(fs::path const& root, fs::path const& project)
+{
+    fs::path const spec = root / "weights.json";
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 2}, {"seeds", {1}}, {"suite", "smoke"},
+                        {"rank_by", "reached.rate"},
+                        {"weights", Json::array({{{"name", "base"}}, {{"name", "no-progress"},
+                                                     {"rewards", {{"Progress", 0.0}}}}})}});
+    Outcome const sweep = Run("sweep --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
+    fs::path const output = root / "weights.sweep";
+    Check(sweep.code == 0 && Contains(sweep.output, "Ranked by reached.rate (higher is better"),
+        "sweep: a weights variant and a task metric: " + sweep.output);
+    if (sweep.code != 0) return;
+    Check(SweptPolicy(output, "base__base__seed1") != SweptPolicy(output, "base__no-progress__seed1"),
+        "sweep: a weights variant trains another policy");
+    auto const log = ppokit::runtime::LoadRunLog(output / "base__no-progress__seed1" / "project" / "checkpoints"
+        / "metrics.jsonl");
+    Check(!log.header.channels.empty() && log.header.channels.front().name == "Progress"
+            && log.header.channels.front().weight == 0.0,
+        "sweep: the run of a weights variant journals its weights");
+    bool evaluated = true;
+    Json const ranked = ReadJson(output / "summary.json");
+    for (Json const& configuration : ranked.at("configurations"))
+        evaluated = evaluated && configuration.at("evaluated") == 1 && configuration.at("failed") == 0;
+    Check(evaluated, "sweep: a metric of the task ranks every run: " + ranked.dump());
+
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1}}, {"suite", "smoke"},
+                        {"rank_by", "no.such"}, {"output", "unknown.sweep"}});
+    Outcome const unknown = Run("sweep --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
+    Check(unknown.code == 1 && Contains(unknown.output, "'no.such' is not a metric") && !fs::exists(root / "unknown.sweep"),
+        "sweep: an unknown rank_by is refused before anything runs: " + unknown.output);
+    fs::path const trained = output / "base__base__seed1" / "project";
+    Outcome const resumed = Run("train --reward-weights \"" + (output / "base__no-progress__seed1" / "reward_weights.json").string()
+        + "\" --project \"" + trained.string() + "\" --resume");
+    Check(resumed.code == 2 && Contains(resumed.output, "add --fresh"), "train: --reward-weights is for a new run: "
+        + resumed.output);
+}
+
 void SweepAndRewards(fs::path const& root)
 {
     fs::path const project = MakeProject(root / "sweep-source", 100.0);
@@ -2135,6 +3600,692 @@ void SweepAndRewards(fs::path const& root)
     Outcome const seed = Run("sweep --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
     Check(seed.code == 1 && Contains(seed.output, "4294967295"), "sweep: a seed beyond 32 bits is refused: " + seed.output);
     Check(!fs::exists(output / "base__base__seed5000000000"), "sweep: nothing is run for a refused spec");
+    SweepWeightsAndTaskMetrics(root, project);
+}
+
+/** @brief The files of a project that a search must leave alone: everything outside checkpoints/tune. */
+std::map<std::string, std::string> SnapshotOutsideTune(fs::path const& project)
+{
+    std::map<std::string, std::string> files;
+    for (auto const& [name, content] : Snapshot(project))
+    {
+        if (name.rfind("checkpoints/tune/", 0) != 0)
+        {
+            files.emplace(name, content);
+        }
+    }
+    return files;
+}
+
+/**
+ * @brief Moves training.json and the checkpoints folder of `project` to `shared` and puts
+ *        symbolic links in their place, as a project may keep them elsewhere.
+ * @return False, the project left half linked, when this system refuses to create symbolic
+ *         links (Windows without the privilege): the caller then skips its checks.
+ */
+bool LinkToShared(fs::path const& project, fs::path const& shared)
+{
+    fs::create_directories(shared / "checkpoints");
+    std::ofstream(shared / "checkpoints" / "notes.txt") << "kept by the original\n";
+    fs::rename(project / "training.json", shared / "training.json");
+    fs::remove_all(project / "checkpoints");
+    std::error_code error;
+    fs::create_symlink(shared / "training.json", project / "training.json", error);
+    if (!error) fs::create_directory_symlink(shared / "checkpoints", project / "checkpoints", error);
+    if (error) std::cout << "symbolic links cannot be created here, their checks are skipped: " << error.message() << '\n';
+    return !error;
+}
+
+/** @brief Whether the copy of a run holds a real training.json and checkpoints folder, not links. */
+bool HoldsRealFiles(fs::path const& copy)
+{
+    return fs::is_regular_file(copy / "training.json") && !fs::is_symlink(copy / "training.json")
+        && fs::is_directory(copy / "checkpoints") && !fs::is_symlink(copy / "checkpoints")
+        && !fs::exists(copy / "checkpoints" / "notes.txt");
+}
+
+/**
+ * @brief A sweep and a search copy a project whose training.json and checkpoints folder are
+ *        symbolic links as real files and folders: the copies train into their own checkpoints
+ *        and the linked originals stay byte for byte; a link that loops back is refused.
+ */
+void CopiesResolveLinks(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "linked-source", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    fs::path const shared = root / "linked-shared";
+    if (!LinkToShared(project, shared)) return;
+    auto const before = Snapshot(shared);
+    fs::path const spec = root / "linked.json";
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {3}}, {"suite", "smoke"},
+                        {"rank_by", "mean_return"},
+                        {"settings", Json::array({{{"name", "fast"}, {"ppo", {{"actor_learning_rate", 0.001}}}}})}});
+    Outcome const sweep = Run("sweep --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
+    fs::path const copy = root / "linked.sweep" / "fast__base__seed3" / "project";
+    Check(sweep.code == 0 && Snapshot(shared) == before,
+        "sweep: the linked training.json and checkpoints of the project are left as they were: " + sweep.output);
+    Check(HoldsRealFiles(copy) && ReadJson(copy / "training.json").at("ppo").at("seed") == 3
+            && fs::is_regular_file(copy / "checkpoints" / "policy.ppokit"),
+        "sweep: the copy holds real files and trains into its own checkpoints");
+
+    Outcome const searched = Run("tune --budget-updates 1 --seeds 2 --parallel 2 --project \"" + project.string() + "\"");
+    Check(searched.code == 0 && SnapshotOutsideTune(shared) == before,
+        "tune: the linked training.json and checkpoints are left as they were outside tune/: " + searched.output);
+    bool real = fs::is_directory(shared / "checkpoints" / "tune" / "runs");
+    for (fs::directory_entry const& run : fs::directory_iterator(shared / "checkpoints" / "tune" / "runs"))
+    {
+        real = real && HoldsRealFiles(run.path() / "project");
+    }
+    Check(real, "tune: every copy holds real files and its own checkpoints");
+
+    std::error_code error;
+    fs::create_directory_symlink(project, project / "eval" / "loop", error);
+    Check(!error, "a link to a folder can be created where a link to a file can: " + error.message());
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {3}}, {"suite", "smoke"},
+                        {"rank_by", "mean_return"}, {"output", "loop.sweep"}});
+    Outcome const loop = Run("sweep --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
+    Check(loop.code == 1 && Contains(loop.output, "loop")
+            && !fs::exists(root / "loop.sweep" / "base__base__seed3" / "result.json"),
+        "sweep: a link back into the project is refused as a loop: " + loop.output);
+}
+
+/**
+ * @brief A project whose project.json would make a throw-away copy write outside itself is
+ *        refused, the key named and the original untouched: a path climbing out with ".."
+ *        (here, from the copy of a run back to the journal of the original), and an
+ *        absolute path (refused as soon as the project is read).
+ */
+void CopiesStayInside(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "escape-source", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    fs::create_directories(project / "checkpoints");
+    std::ofstream(project / "checkpoints" / "metrics.jsonl") << "the journal of the original\n";
+    Json manifest = ReadJson(project / "project.json");
+    // From escape.sweep/base__base__seed1/project, the copy of the run: the original's journal.
+    manifest["journal"] = "../../../escape-source/checkpoints/metrics.jsonl";
+    WriteJson(project / "project.json", manifest);
+    auto const before = Snapshot(project);
+    fs::path const spec = root / "escape.json";
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1}}, {"suite", "smoke"},
+                        {"rank_by", "mean_return"}});
+    Outcome const escaping = Run("sweep --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
+    Check(escaping.code == 1 && Contains(escaping.output, "\"journal\"") && Contains(escaping.output, "outside")
+            && Snapshot(project) == before
+            && !fs::exists(root / "escape.sweep" / "base__base__seed1" / "project" / "checkpoints"),
+        "sweep: a journal that leads out of the copy is refused before it trains: " + escaping.output);
+    Outcome const again = Run("sweep --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
+    Check(!fs::exists(root / "escape.sweep" / "base.partial") && !fs::exists(root / "escape.sweep" / "base")
+            && again.code == 1 && Contains(again.output, "\"journal\"") && !Contains(again.output, "already holds runs"),
+        "sweep: a refused start leaves no partial snapshot, and the next start is not told the output holds runs: "
+            + again.output);
+
+    manifest["checkpoints"] = Json{{"root", (project / "checkpoints").string()}};
+    manifest.erase("journal");
+    WriteJson(project / "project.json", manifest);
+    auto const absolute = Snapshot(project);
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1}}, {"suite", "smoke"},
+                        {"rank_by", "mean_return"}, {"output", "absolute.sweep"}});
+    Outcome const refused = Run("sweep --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
+    Check(refused.code == 1 && Contains(refused.output, "root: must be a file of the project folder")
+            && Snapshot(project) == absolute,
+        "sweep: an absolute checkpoints root is refused: " + refused.output);
+}
+
+/** @brief Whether every candidate of a tune summary names its settings, and every scored seed is one of `seeds`. */
+bool TuneCandidatesAreComplete(Json const& summary, std::size_t seeds)
+{
+    bool complete = !summary.at("candidates").empty();
+    for (Json const& candidate : summary.at("candidates"))
+    {
+        complete = complete && candidate.contains("settings") && candidate.contains("changes")
+            && !candidate.at("rungs").empty() && candidate.at("rungs").at(0).at("scores").size() == seeds;
+    }
+    return complete;
+}
+
+/**
+ * @brief ppokit-run tune searches around training.json with a tiny budget: the same summary
+ *        each time, the project untouched until --apply, which keeps the former settings.
+ */
+/**
+ * @brief Without --suite, tune ranks on the suite that runs during training (the validation
+ *        suite --until-passed names), not on a suite played on demand that sorts first (a
+ *        confirmation suite); two seeds by default.
+ */
+void TuneRanksOnTheValidationSuite(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "tune-suites", 100.0);
+    WriteSuite(project, "a_confirmation", ">= 0", 1000, {}, false);
+    Json confirmation = ReadJson(project / "eval" / "a_confirmation.json");
+    confirmation.erase("during_training");
+    WriteJson(project / "eval" / "a_confirmation.json", confirmation);
+    WriteSuite(project, "b_validation", ">= 0", 1000, {}, false);
+    Outcome const searched = Run("tune --budget-updates 1 --project \"" + project.string() + "\"");
+    Check(searched.code == 0 && Contains(searched.output, "x 2 seeds")
+            && Contains(searched.output, "on suite 'b_validation'"),
+        "tune: the validation suite ranks by default, on two seeds: " + searched.output);
+}
+
+void Tune(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "tune-source", 100.0);
+    std::string const at = " --project \"" + project.string() + "\"";
+    Outcome const unranked = Run("tune --budget-updates 3" + at);
+    Check(unranked.code == 1 && Contains(unranked.output, "suite"), "tune: a project without suite is refused: " + unranked.output);
+    Check(Run("tune --apply" + at).code == 1, "tune: --apply before a search is refused");
+    Check(Run("tune --apply --seeds 2" + at).code == 2, "tune: --apply takes no search option");
+    Check(Run("tune --budget-updates 0" + at).code == 2, "tune: a budget of zero is a usage error");
+    Outcome const oneSeed = Run("tune --seeds 1" + at);
+    Check(oneSeed.code == 2 && Contains(oneSeed.output, "--seeds is at least 2"),
+        "tune: one seed per candidate, which could never name a winner, is refused before the search: " + oneSeed.output);
+
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, true);
+    auto const before = SnapshotOutsideTune(project);
+    Outcome const first = Run("tune --budget-updates 3 --seeds 2 --parallel 2" + at);
+    Check(first.code == 0 && Contains(first.output, "Rung 1/3") && Contains(first.output, "Rung 3/3")
+            && Contains(first.output, "Ranked by reached.rate on suite 'smoke'"),
+        "tune: three rungs and a leaderboard on the goal metric of the project: " + first.output);
+    fs::path const file = project / "checkpoints" / "tune" / "summary.json";
+    Json const summary = ReadJson(file);
+    Check(summary.at("schema") == "ppokit.tune/1" && summary.at("state") == "complete"
+            && summary.at("rung_updates") == Json::array({1, 2, 3}) && summary.at("seeds") == Json::array({1, 2})
+            && summary.at("continuation") == "resume" && summary.at("rank_by") == "reached.rate"
+            && summary.at("prefer") == "higher",
+        "tune: the summary names its schema, rungs, seeds and ranking: " + summary.dump().substr(0, 400));
+    Check(TuneCandidatesAreComplete(summary, 2), "tune: every candidate has its settings and a score per seed");
+    Json const& rungs = summary.at("rungs");
+    Check(rungs.size() == 3 && rungs.at(0).at("candidates").size() == summary.at("candidates").size()
+            && rungs.at(1).at("candidates").size() < rungs.at(0).at("candidates").size()
+            && rungs.at(2).at("candidates").size() < rungs.at(1).at("candidates").size()
+            && rungs.at(0).at("kept") == rungs.at(1).at("candidates") && rungs.at(2).at("kept").empty(),
+        "tune: each rung keeps fewer candidates: " + rungs.dump());
+    Check(summary.at("winner").at("name").is_string() && summary.at("winner").at("updates") == 3,
+        "tune: the winner trained to the budget: " + summary.at("winner").dump());
+    Check(summary.at("winner_is_current") == (summary.at("winner").at("name") == "current")
+            && (summary.at("margin").is_null() || summary.at("margin").get<double>() > 0.0)
+            && summary.contains("challenger") && summary.contains("difference"),
+        "tune: the summary says whether the current settings stay, and the margin a challenger needed: "
+            + summary.dump().substr(0, 300));
+    if (summary.at("margin").is_number() && summary.at("winner_is_current") == false)
+        Check(summary.at("difference").get<double>() > summary.at("margin").get<double>(),
+            "tune: a challenger wins only by more than the margin");
+    Check(SnapshotOutsideTune(project) == before, "tune: the project is left as it was outside checkpoints/tune");
+    fs::path const run = project / "checkpoints" / "tune" / "runs" / "current__seed2" / "project";
+    Check(fs::exists(run / "training.json") && ReadJson(run / "training.json").at("ppo").at("seed") == 2,
+        "tune: each run trains a copy with its seed");
+
+    std::string const firstText = Snapshot(file.parent_path()).at("summary.json");
+    Outcome const second = Run("tune --budget-updates 3 --seeds 2 --parallel 3" + at);
+    Check(second.code == 0 && Snapshot(file.parent_path()).at("summary.json") == firstText,
+        "tune: the same seeds give the same summary, whatever the parallelism");
+
+    // Apply the best candidate that changes something: the winner itself, or (when the current
+    // settings won) the first other candidate, written as the winner the way the search does.
+    Json edited = summary;
+    if (edited.at("winner").at("changes").empty())
+    {
+        Outcome const nothing = Run("tune --apply" + at);
+        Check(nothing.code == 1 && Contains(nothing.output, "nothing to apply") && SnapshotOutsideTune(project) == before,
+            "tune: --apply when the current settings won changes nothing: " + nothing.output);
+        for (Json const& candidate : edited.at("candidates"))
+        {
+            if (!candidate.at("changes").empty())
+            {
+                edited["winner"]["name"] = candidate.at("name");
+                edited["winner"]["changes"] = candidate.at("changes");
+                break;
+            }
+        }
+        WriteJson(file, edited);
+    }
+    // The search is tied to what it measured: a suite, a task or a setting it did not try that
+    // changed since is refused, and the project is left as it is; put back, it applies.
+    struct Edited
+    {
+        fs::path file;
+        std::function<void(Json&)> edit;
+        char const* named;
+    };
+    std::vector<Edited> const edits{
+        {project / "eval" / "smoke.json", [](Json& suite) { suite["episodes"] = 3; }, "smoke"},
+        {project / "task.json", [](Json& task) { task["rewards"]["Progress"]["weight"] = 0.5; }, "task.json"},
+        {project / "training.json", [](Json& training) { training["ppo"]["target_kl"] = 0.02; }, "training.json"}};
+    for (Edited const& input : edits)
+    {
+        std::string const original = ReadText(input.file);
+        Json changed = ReadJson(input.file);
+        input.edit(changed);
+        WriteJson(input.file, changed);
+        auto const untouched = SnapshotOutsideTune(project);
+        Outcome const stale = Run("tune --apply" + at);
+        Check(stale.code == 1 && Contains(stale.output, "changed since the search") && Contains(stale.output, input.named)
+                && SnapshotOutsideTune(project) == untouched,
+            "tune: --apply refuses a search measured before " + input.file.filename().string() + " changed: "
+                + stale.output);
+        std::ofstream(input.file, std::ios::binary | std::ios::trunc) << original;
+    }
+    Check(summary.contains("inputs") && summary.at("inputs").at("training_sha256").is_string()
+            && summary.at("inputs").at("suite_sha256").is_string(),
+        "tune: the summary records the digests of what it measured: " + summary.dump().substr(0, 300));
+
+    Json const change = edited.at("winner").at("changes").at(0);
+    Outcome const applied = Run("tune --apply" + at);
+    Check(applied.code == 0 && Contains(applied.output, "training.json.before-tune"),
+        "tune: --apply writes the winner and names the copy: " + applied.output);
+    Check(Snapshot(project).count("training.json.before-tune") == 1
+            && Snapshot(project).at("training.json.before-tune") == before.at("training.json"),
+        "tune: the former training.json is kept byte for byte");
+    Check(ReadJson(project / "training.json").at("ppo").at(change.at("parameter").get<std::string>()) == change.at("to"),
+        "tune: training.json holds the value of the winner");
+    Check(Run("train --updates 1 --fresh" + at).code == 0, "tune: the project trains with the applied settings");
+    Outcome const twice = Run("tune --apply" + at);
+    Check(twice.code == 1 && Contains(twice.output, "already holds"), "tune: applying twice is refused: " + twice.output);
+    TuneRanksOnTheValidationSuite(root);
+}
+
+/** @brief Folders a throw-away copy of a project leaves out, and one it keeps. */
+void FillWithLeftOuts(fs::path const& project)
+{
+    for (char const* folder : {".git", ".hg", ".svn", "build", "cmake-build-debug", "runs/archive"})
+    {
+        fs::create_directories(project / folder);
+        std::ofstream(project / folder / "heavy.bin") << "left out of every copy\n";
+    }
+    fs::create_directories(project / "data");
+    std::ofstream(project / "data" / "level.txt") << "read by the environment\n";
+}
+
+/** @brief Whether a copy of FillWithLeftOuts's project holds its data and none of the left-out folders. */
+bool LeavesOut(fs::path const& copy)
+{
+    // The copy trains into its own "runs": only the original's are absent.
+    bool kept = fs::is_regular_file(copy / "data" / "level.txt") && fs::is_regular_file(copy / "project.json");
+    for (char const* folder : {".git", ".hg", ".svn", "build", "cmake-build-debug", "runs/archive"})
+    {
+        kept = kept && !fs::exists(copy / folder);
+    }
+    return kept;
+}
+
+/**
+ * @brief sweep, tune and bench make their copies with one rule: the project's real
+ *        checkpoints root (here "runs", not "checkpoints"), version-control folders and build
+ *        trees are left out, the rest is copied.
+ */
+void CopiesLeaveOutRunsAndBuildTrees(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "left-out-source", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    Json manifest = ReadJson(project / "project.json");
+    manifest["checkpoints"] = Json{{"root", "runs"}};
+    WriteJson(project / "project.json", manifest);
+    FillWithLeftOuts(project);
+    fs::path const spec = root / "left-out.json";
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1}}, {"suite", "smoke"},
+                        {"rank_by", "mean_return"}});
+    Outcome const sweep = Run("sweep --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
+    Check(sweep.code == 0 && LeavesOut(root / "left-out.sweep" / "base__base__seed1" / "project"),
+        "sweep: the copy leaves out the checkpoints root, version control and build trees: " + sweep.output);
+    Outcome const searched = Run("tune --budget-updates 1 --seeds 2 --parallel 4 --project \"" + project.string() + "\"");
+    Check(searched.code == 0 && LeavesOut(project / "runs" / "tune" / "runs" / "current__seed1" / "project"),
+        "tune: the copy leaves out the checkpoints root, version control and build trees: " + searched.output);
+#ifndef _WIN32
+    // Bench left out "checkpoints" by name: the runs of a project kept elsewhere were copied, here a dangling link.
+    fs::create_symlink("/nonexistent/ppokit-bench-target", project / "runs" / "archive" / "dangling");
+    Outcome const bench = Run("bench --updates 1 --threads 1 --project \"" + project.string() + "\"");
+    Check(bench.code == 0, "bench leaves out the project's own checkpoints root: " + bench.output);
+    fs::remove(project / "runs" / "archive" / "dangling");
+#endif
+    // The copy of bench is guarded as the others: a file of a run that leads outside is refused, named.
+    manifest["journal"] = "../bench-escape/metrics.jsonl";
+    WriteJson(project / "project.json", manifest);
+    Outcome const escaping = Run("bench --updates 1 --threads 1 --project \"" + project.string() + "\"");
+    Check(escaping.code == 1 && Contains(escaping.output, "\"journal\"") && Contains(escaping.output, "outside"),
+        "bench: a copy whose journal leads outside itself is refused: " + escaping.output);
+}
+
+/** @brief A curriculum whose only stage ends the training at update `updates`. */
+void EndCurriculumAt(fs::path const& project, std::uint64_t updates)
+{
+    WriteCurriculum(project, Json::array({{{"name", "short"}, {"payload", Json::object()},
+        {"promotion", {{"source", "updates"}, {"updates", updates}}}}}));
+}
+
+/** @brief The scores of the rung `rung` (from 0) of every candidate of a tune summary that reached it. */
+std::vector<Json> ScoresAtRung(fs::path const& summary, std::size_t rung)
+{
+    std::vector<Json> scores;
+    if (!fs::exists(summary)) return scores;
+    Json const document = ReadJson(summary);
+    for (Json const& candidate : document.at("candidates"))
+    {
+        Json const& rungs = candidate.at("rungs");
+        if (rungs.size() <= rung) continue;
+        for (Json const& score : rungs.at(rung).at("scores")) scores.push_back(score);
+    }
+    return scores;
+}
+
+/**
+ * @brief A training whose curriculum completes before its budget (its last stage passed its
+ *        promotion, here at update 2) has succeeded: sweep and tune evaluate it where it ended
+ *        and score it like any run, and say so.
+ */
+void CompletedCurriculaAreScored(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "completed-source", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    EndCurriculumAt(project, 2);
+    fs::path const spec = root / "completed.json";
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 3}, {"seeds", {1}}, {"suite", "smoke"},
+                        {"rank_by", "mean_return"}});
+    Outcome const sweep = Run("sweep --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
+    fs::path const output = root / "completed.sweep";
+    Json const configuration = fs::exists(output / "summary.json")
+        ? ReadJson(output / "summary.json").at("configurations").at(0) : Json::object();
+    Json const result = fs::exists(output / "base__base__seed1" / "result.json")
+        ? ReadJson(output / "base__base__seed1" / "result.json") : Json::object();
+    Check(sweep.code == 0 && configuration.value("evaluated", 0) == 1 && configuration.value("failed", 9) == 0
+            && configuration.value("stopped_early", 9) == 0 && configuration.value("curriculum_completed", 0) == 1
+            && result.value("updates", 0) == 2 && result.value("curriculum_completed", false)
+            && result.contains("metrics") && Contains(sweep.output, "completed the curriculum before update 3"),
+        "sweep: a run whose curriculum completed at update 2 of 3 is evaluated there and noted: " + sweep.output
+            + configuration.dump());
+
+    Outcome const searched = Run("tune --budget-updates 9 --seeds 2 --parallel 4 --project \"" + project.string() + "\"");
+    fs::path const summary = project / "checkpoints" / "tune" / "summary.json";
+    std::vector<Json> const second = ScoresAtRung(summary, 1);
+    std::vector<Json> const third = ScoresAtRung(summary, 2);
+    bool scored = !second.empty() && !third.empty();
+    for (std::vector<Json> const* rung : {&second, &third})
+    {
+        for (Json const& score : *rung)
+        {
+            scored = scored && score.at("score").is_number() && score.value("curriculum_completed_at", 0) == 2
+                && !score.contains("stopped_at");
+        }
+    }
+    Check(searched.code == 0 && scored && Contains(searched.output, "curriculum completed at update 2 of 3")
+            && ReadJson(summary).at("state") == "complete",
+        "tune: runs whose curriculum completed at update 2 are scored there at the later rungs, and the summary "
+        "says where: " + searched.output);
+}
+
+/** @brief A curriculum whose only stage never promotes, and whose time limit ends the training after one update. */
+void EndStageTimeAfterOneUpdate(fs::path const& project)
+{
+    WriteCurriculum(project, Json::array({{{"name", "slow"}, {"payload", Json::object()}, {"max_seconds", 1e-6},
+        {"promotion", {{"source", "updates"}, {"updates", 1000}}}}}));
+}
+
+/**
+ * @brief A training that stops before its budget with exit code 0 for another reason than a
+ *        completed curriculum (here a stage's max_seconds) is not scored as if it had reached
+ *        it: sweep and tune count it as a failed seed and say where it stopped.
+ */
+void ShortRunsCountAsFailed(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "short-source", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    EndStageTimeAfterOneUpdate(project);
+    fs::path const spec = root / "short.json";
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 3}, {"seeds", {1}}, {"suite", "smoke"},
+                        {"rank_by", "mean_return"}});
+    Outcome const sweep = Run("sweep --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
+    fs::path const output = root / "short.sweep";
+    Json const configuration = fs::exists(output / "summary.json")
+        ? ReadJson(output / "summary.json").at("configurations").at(0) : Json::object();
+    Check(sweep.code == 0 && configuration.value("evaluated", 9) == 0 && configuration.value("failed", 0) == 1
+            && configuration.value("stopped_early", 0) == 1 && configuration.value("curriculum_completed", 9) == 0
+            && Contains(sweep.output, "stopped before update 3 (a time limit)")
+            && ReadJson(output / "base__base__seed1" / "result.json").value("updates", 0) == 1,
+        "sweep: a run that a time limit stopped at update 1 of 3 counts as failed and is reported: " + sweep.output
+            + configuration.dump());
+
+    Outcome const searched = Run("tune --budget-updates 9 --seeds 2 --parallel 4 --project \"" + project.string() + "\"");
+    // Rung 1 trains to update 1, which the time limit lets each run reach; rung 2 resumes them
+    // to update 3, and the limit stops each at update 2.
+    std::vector<Json> const second = ScoresAtRung(project / "checkpoints" / "tune" / "summary.json", 1);
+    bool marked = !second.empty();
+    for (Json const& score : second) marked = marked && score.at("score").is_null() && score.value("stopped_at", 0) == 2;
+    Check(searched.code == 1 && Contains(searched.output, "stopped at update 2 of 3 (a time limit)") && marked,
+        "tune: runs that a time limit stopped are failed seeds, and the summary says where: " + searched.output);
+}
+
+/**
+ * @brief A search or a sweep holds its folder: a second one on the same folder is refused
+ *        with a clear message and leaves the first one's results alone.
+ */
+void SearchesHoldTheirFolder(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "held-source", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    std::string const at = " --project \"" + project.string() + "\"";
+    Outcome const first = Run("tune --budget-updates 1 --seeds 2 --parallel 4" + at);
+    Check(first.code == 0, "tune: a first search: " + first.output);
+    fs::path const tune = project / "checkpoints" / "tune";
+    fs::path const spec = root / "held.json";
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1}}, {"suite", "smoke"},
+                        {"rank_by", "mean_return"}});
+    std::string const sweep = "sweep --resume --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"";
+    Check(Run(sweep).code == 0, "sweep: a first sweep");
+    fs::path const output = root / "held.sweep";
+    auto const searched = Snapshot(tune);
+    auto const swept = Snapshot(output);
+    {
+        // Another process holds them, as a running search or sweep does.
+        ppokit::runtime::WriterLock const held({tune / "summary.json", output / "summary.json"});
+        Outcome const second = Run("tune --budget-updates 1 --seeds 2" + at);
+        Check(second.code == 1 && Contains(second.output, "another search or sweep") && Snapshot(tune) == searched,
+            "tune: a second search on the same project is refused, the first one's runs kept: " + second.output);
+        Outcome const resumed = Run(sweep);
+        Check(resumed.code == 1 && Contains(resumed.output, "another search or sweep") && Snapshot(output) == swept,
+            "sweep: a second sweep into the same output is refused: " + resumed.output);
+    }
+    Check(Run("tune --budget-updates 1 --seeds 2 --parallel 4" + at).code == 0,
+        "tune: the folder is free again once its holder has ended");
+    // A lock file that cannot be opened (here a folder holds its name) is no other search.
+    fs::path const lock = tune / ppokit::runtime::WriterLockFileName;
+    fs::remove(lock);
+    fs::create_directory(lock);
+    auto const kept = Snapshot(tune);
+    Outcome const unlockable = Run("tune --budget-updates 1 --seeds 2" + at);
+    Check(unlockable.code == 1 && Contains(unlockable.output, "cannot lock") && !Contains(unlockable.output, "another search")
+            && Snapshot(tune) == kept,
+        "tune: a folder that cannot be locked is reported with the system's reason, not as another search: "
+            + unlockable.output);
+    fs::remove(lock);
+}
+
+/**
+ * @brief A sweep reads the update a run reached from what ppokit-run publishes for every
+ *        learner (generation.json), not from a PPOKit checkpoint header: a network library that
+ *        keeps its own checkpoint format (network ABI 6, here the recording network) is swept.
+ */
+void SweepsReadTheReachedUpdateOfAnyNetwork(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "own-format-source", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    fs::remove(project / "network.json");
+    Json description = ReadJson(project / "project.json");
+    description["libraries"]["network"] = PPOKIT_RECORDING_NETWORK;
+    WriteJson(project / "project.json", description);
+    Json training = ReadJson(project / "training.json");
+    training["ppo"]["environments"] = RecordedEnvironments;
+    training["ppo"]["rollout_steps"] = RecordedRolloutSteps;
+    training["ppo"]["minibatch"] = RecordedRolloutSteps;
+    WriteJson(project / "training.json", training);
+    fs::path const spec = root / "own-format.json";
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 2}, {"seeds", {1}}, {"suite", "smoke"},
+                        {"rank_by", "mean_return"}});
+    Outcome const sweep = Run("sweep --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
+    fs::path const result = root / "own-format.sweep" / "base__base__seed1" / "result.json";
+    Json const recorded = fs::exists(result) ? ReadJson(result) : Json::object();
+    Check(recorded.value("train_exit", -1) == 0 && recorded.value("updates", 0) == 2
+            && !recorded.value("curriculum_completed", false),
+        "sweep: a network with its own checkpoint format reaches update 2 of 2: " + sweep.output + recorded.dump());
+}
+
+/**
+ * @brief A copy keeps every folder that holds a file project.json names, build trees
+ *        included, leaves out only folders named as build trees (not `buildings/`), and
+ *        refuses up front, the key named, a named file that lies in its checkpoints.
+ */
+void CopiesKeepWhatProjectJsonNames(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "named-source", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    fs::path const library(PPOKIT_REACH_ENVIRONMENT);
+    fs::create_directories(project / "build" / "Release");
+    fs::copy_file(library, project / "build" / "Release" / library.filename());
+    fs::create_directories(project / "build-debug");
+    std::ofstream(project / "build-debug" / "heavy.bin") << "left out of every copy\n";
+    fs::create_directories(project / "buildings");
+    std::ofstream(project / "buildings" / "map.txt") << "read by the environment\n";
+    Json manifest = ReadJson(project / "project.json");
+    manifest["libraries"]["environment"] = (fs::path("build") / "Release" / library.filename()).generic_string();
+    WriteJson(project / "project.json", manifest);
+    fs::path const spec = root / "named.json";
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1}}, {"suite", "smoke"},
+                        {"rank_by", "mean_return"}});
+    Outcome const sweep = Run("sweep --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
+    fs::path const copy = root / "named.sweep" / "base__base__seed1" / "project";
+    Check(sweep.code == 0 && fs::is_regular_file(copy / "build" / "Release" / library.filename())
+            && fs::is_regular_file(copy / "buildings" / "map.txt") && !fs::exists(copy / "build-debug"),
+        "sweep: the build folder of the environment library is copied, buildings/ too, build-debug/ is not: "
+            + sweep.output);
+
+    fs::create_directories(project / "checkpoints");
+    WriteJson(project / "checkpoints" / "curriculum.json", Json{{"schema", "ppokit.curriculum/1"}});
+    manifest["externalCurriculum"] = "checkpoints/curriculum.json";
+    WriteJson(project / "project.json", manifest);
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1}}, {"suite", "smoke"},
+                        {"rank_by", "mean_return"}, {"output", "named-in-checkpoints.sweep"}});
+    Outcome const refused = Run("sweep --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
+    Check(refused.code == 1 && Contains(refused.output, "\"externalCurriculum\"") && Contains(refused.output, "leaves out")
+            && !fs::exists(root / "named-in-checkpoints.sweep" / "base"),
+        "sweep: a file project.json names in the checkpoints, which no copy holds, is refused before any copy: "
+            + refused.output);
+}
+
+/**
+ * @brief A link to nothing that no run reads (an editor's lock file such as `.#task.json`) is
+ *        left out of the copies with a note; one that project.json names is refused, named.
+ */
+void CopiesSkipLinksToNothing(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "dangling-source", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    std::error_code error;
+    // Emacs marks a file being edited so: a link to "user@host.pid", which exists nowhere.
+    fs::create_symlink("user@host.4242", project / ".#task.json", error);
+    if (error)
+    {
+        std::cout << "symbolic links cannot be created here, their checks are skipped: " << error.message() << '\n';
+        return;
+    }
+    fs::create_directories(project / "data");
+    fs::create_symlink(root / "nowhere" / "old-level.txt", project / "data" / "old-level.txt");
+    std::string const at = " --project \"" + project.string() + "\"";
+    fs::path const spec = root / "dangling.json";
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1}}, {"suite", "smoke"},
+                        {"rank_by", "mean_return"}});
+    Outcome const sweep = Run("sweep --spec \"" + spec.string() + "\"" + at);
+    fs::path const copy = root / "dangling.sweep" / "base__base__seed1" / "project";
+    Check(sweep.code == 0 && Contains(sweep.output, "is a link to nothing") && fs::is_regular_file(copy / "task.json")
+            && !fs::exists(fs::symlink_status(copy / ".#task.json")) && fs::is_directory(copy / "data"),
+        "sweep: links to nothing are left out of the copies, with a note: " + sweep.output);
+    Outcome const bench = Run("bench --updates 1 --threads 1" + at);
+    Check(bench.code == 0, "bench: a link to nothing does not stop it: " + bench.output);
+    Outcome const searched = Run("tune --budget-updates 1 --seeds 2 --parallel 4" + at);
+    Check(searched.code == 0, "tune: a link to nothing does not stop it: " + searched.output);
+
+    fs::create_symlink(root / "nowhere" / "curriculum.json", project / "curriculum.json");
+    Json manifest = ReadJson(project / "project.json");
+    manifest["externalCurriculum"] = "curriculum.json";
+    WriteJson(project / "project.json", manifest);
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1}}, {"suite", "smoke"},
+                        {"rank_by", "mean_return"}, {"output", "dangling-named.sweep"}});
+    Outcome const refused = Run("sweep --spec \"" + spec.string() + "\"" + at);
+    Check(refused.code == 1 && Contains(refused.output, "\"externalCurriculum\"") && Contains(refused.output, "link to nothing"),
+        "sweep: a link to nothing that project.json names is refused, the key named: " + refused.output);
+}
+
+/**
+ * @brief A search whose copy of the project is refused (here a journal that would lead out of
+ *        it) leaves the former search whole: its summary and its runs.
+ */
+void RefusedSearchKeepsTheFormer(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "former-source", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    std::string const at = " --project \"" + project.string() + "\"";
+    Outcome const first = Run("tune --budget-updates 1 --seeds 2 --parallel 4" + at);
+    fs::path const tune = project / "checkpoints" / "tune";
+    Check(first.code == 0 && fs::exists(tune / "summary.json"), "tune: a first search: " + first.output);
+    auto const former = Snapshot(tune);
+    Json manifest = ReadJson(project / "project.json");
+    manifest["journal"] = "../escape/metrics.jsonl";
+    WriteJson(project / "project.json", manifest);
+    Outcome const refused = Run("tune --budget-updates 1 --seeds 2" + at);
+    Check(refused.code == 1 && Contains(refused.output, "\"journal\"") && Snapshot(tune) == former
+            && !fs::exists(tune / "base.partial"),
+        "tune: a search whose copy is refused leaves the former search as it was: " + refused.output);
+}
+
+/**
+ * @brief A run that the system ends (here the environment of every second seed kills its own
+ *        training, as a kill for lack of memory would) is no result of its candidate's
+ *        settings: the search stops with a clear error instead of ranking the candidates on it.
+ */
+void InfrastructureFailuresStopTheSearch(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "killed-source", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    // Seeds 1 and 2 of training.json: their environments take seeds 2 and 3.
+    std::ofstream(project / "kill-seed.fixture") << 3;
+    std::string const at = " --project \"" + project.string() + "\"";
+    Outcome const searched = Run("tune --budget-updates 1 --seeds 2 --parallel 2" + at);
+    fs::path const summary = project / "checkpoints" / "tune" / "summary.json";
+    Json const document = fs::exists(summary) ? ReadJson(summary) : Json::object();
+    Check(searched.code == 1 && Contains(searched.output, "ended by the system") && Contains(searched.output, "search stops")
+            && document.value("state", "") == "running" && document.value("rungs", Json::array()).empty(),
+        "tune: a run killed by the system stops the search, its rung unranked: " + searched.output);
+}
+
+/** @brief ppokit-run export writes the C header of the trained actor and leaves the project as it was. */
+void ExportHeader(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "export-source", 100.0);
+    std::string const at = " --project \"" + project.string() + "\"";
+    fs::path const header = root / "export-out" / "reach_policy.h";
+    fs::create_directories(header.parent_path());
+    std::string const to = " --output \"" + header.string() + "\"";
+    Outcome const untrained = Run("export" + at + to);
+    Check(untrained.code == 1 && Contains(untrained.output, "no policy at") && !fs::exists(header),
+        "export: a project without policy is refused: " + untrained.output);
+    Outcome const trained = Run("train --updates 1 --fresh" + at);
+    Check(trained.code == 0, "export: the project trains: " + trained.output);
+    auto const before = Snapshot(project);
+    Outcome const exported = Run("export --name reach" + at + to);
+    std::string const text = fs::exists(header) ? Snapshot(header.parent_path()).at("reach_policy.h") : std::string();
+    Check(exported.code == 0 && Contains(exported.output, "REACH_IMPLEMENTATION")
+            && Contains(text, "#define REACH_OBSERVATION_SIZE 3") && Contains(text, "#define REACH_ACTION_SIZE 2")
+            && Contains(text, "void reach_act(reach_state* state, const float* observation, float* action);")
+            && Contains(text, "update 1") && Contains(text, "[0] target.dx"),
+        "export: the header of the latest policy is written: " + exported.output);
+    Check(Snapshot(project) == before, "export: the project is left as it was");
+    Outcome const latest = Run("export --model LATEST" + at + " --output \"" + (root / "export-out" / "latest.h").string() + "\"");
+    Check(latest.code == 0 && Contains(Snapshot(header.parent_path()).at("latest.h"), "void policy_act(policy_state* state"),
+        "export: --model LATEST exports the policy of the last save, named 'policy' by default: " + latest.output);
+    Outcome const best = Run("export --model BEST" + at + to);
+    Check(best.code == 1 && Contains(best.output, "no BEST policy yet"), "export: --model BEST needs a BEST: " + best.output);
+    Check(Run("export" + at).code == 2 && Run("export --model OTHER" + at + to).code == 2
+            && Run("export --model LATEST --policy checkpoints/policy.ppokit" + at + to).code == 2,
+        "export: an output is required, the model is BEST or LATEST, and one selection is given");
+    Outcome const badName = Run("export --name Reach-1" + at + to);
+    Check(badName.code == 1 && Contains(badName.output, "C identifier"), "export: a prefix is a C identifier: " + badName.output);
 }
 
 int main()
@@ -2145,6 +4296,7 @@ int main()
     try
     {
         CliNumbersAreStrict();
+        FlagsWithoutValueEndTheCommandLine();
         fs::path const project = MakeProject(root / "reach", 100.0);
         std::string const at = " --project \"" + project.string() + "\"";
 
@@ -2179,6 +4331,44 @@ int main()
             Check(std::abs(channel.cumulative - expected) < 1e-9, "the CLI continues each weighted channel total after resume");
         }
 
+        Outcome const reported = Run("report" + at);
+        fs::path const report = project / "checkpoints" / "report.html";
+        // Read whole and closed at once: on Windows an open stream would hold the file that the
+        // checks below replace.
+        std::string const html = ReadText(report);
+        Check(reported.code == 0 && Contains(reported.output, report.string()) && Contains(html, "reach_run")
+                && Contains(html, "id=\"verdict\"") && Contains(html, "id=\"curves\""),
+            "report writes the HTML page next to the journal and prints its path: " + reported.output);
+        fs::path const named = root / "named-report.html";
+        Outcome const again = Run("report --output \"" + named.string() + "\"" + at);
+        Check(again.code == 0 && ReadText(named) == html,
+            "the same journal gives the same report at the --output path");
+        Check(Run("report").code == 2, "report without a project or a journal is a usage error");
+        // The report goes through the atomic writer: a page that cannot take its place (a
+        // folder holds its name) fails and leaves no temporary file; a file named like its
+        // backup is the user's and stays.
+        fs::path const blocked = root / "blocked-report.html";
+        fs::create_directories(blocked / "inside");
+        std::ofstream(named.string() + ".bak", std::ios::binary) << "the user's copy";
+        Outcome const refusedReport = Run("report --output \"" + blocked.string() + "\"" + at);
+        Outcome const rewritten = Run("report --output \"" + named.string() + "\"" + at);
+        std::vector<std::string> reportFiles;
+        for (fs::directory_entry const& entry : fs::directory_iterator(root))
+        {
+            std::string const name = entry.path().filename().string();
+            if (name.find("report.html") != std::string::npos) reportFiles.push_back(name);
+        }
+        std::sort(reportFiles.begin(), reportFiles.end());
+        std::string listed;
+        for (std::string const& name : reportFiles) listed += name + " ";
+        Check(refusedReport.code == 1 && fs::is_directory(blocked / "inside") && rewritten.code == 0
+                && reportFiles
+                    == std::vector<std::string>({"blocked-report.html", "named-report.html", "named-report.html.bak"})
+                && ReadText(named.string() + ".bak") == "the user's copy",
+            "a report that cannot be written leaves no temporary, and a file named like a backup is kept: exit "
+                + std::to_string(refusedReport.code) + " then " + std::to_string(rewritten.code) + ", files "
+                + listed + ": " + refusedReport.output + rewritten.output);
+
         ModelRoles(project, at);
         Outcome const played = Run("play --episodes 2" + at);
         Check(played.code == 0 && Contains(played.output, "episode 2:") && !Contains(played.output, "stopped"),
@@ -2209,6 +4399,19 @@ int main()
 
         DecisionBootstrap(root);
         SweepAndRewards(root);
+        CopiesResolveLinks(root);
+        CopiesStayInside(root);
+        ExportHeader(root);
+        Tune(root);
+        CopiesLeaveOutRunsAndBuildTrees(root);
+        CompletedCurriculaAreScored(root);
+        ShortRunsCountAsFailed(root);
+        SweepsReadTheReachedUpdateOfAnyNetwork(root);
+        CopiesKeepWhatProjectJsonNames(root);
+        CopiesSkipLinksToNothing(root);
+        RefusedSearchKeepsTheFormer(root);
+        InfrastructureFailuresStopTheSearch(root);
+        SearchesHoldTheirFolder(root);
         Evaluations(root);
         CurriculumEndsTraining(root);
         CurriculumIsOptional(root);
@@ -2234,10 +4437,29 @@ int main()
         SeveralEnvironmentsObservers(root);
         SeveralEnvironmentsTakeTurns(root);
         SeveralEnvironmentsStop(root);
+#ifndef _WIN32
+        SignalStopsTrainingWithASave(root);
+        SignalEndsAPause(root);
+        SecondSignalEndsTheRun(root);
+        SignalStopsACampaignAndIsNoSuccess(root);
+        SignalEndsABenchWithoutLeftovers(root);
+        SearchesCopyOneSnapshot(root);
+#endif
+        FailedUpdateSavesTheLastGoodState(root);
+        FailedTeamUpdateSavesTheLastGoodState(root);
+        FailedUpdatePublishesTheLastUpdate(root);
+        FailedTeamUpdatePublishesTheLastUpdate(root);
+        HistoryAndTimeline(root);
+        TimelineWaitsForTheTraining(root);
+        TeamHistoryAndTimeline(root);
+        DecisionXray(root);
         TeamOnSeveralEnvironments(root);
         MemoryOnSeveralEnvironments(root);
         TeamMemoryOnSeveralEnvironments(root);
         SeparateManifestRuns(root);
+        Bench(root);
+        UpdateThreadsChangeNothing(root);
+        LibrariesSeeTheirCallOrder(root);
 
         fs::remove(project / "project.json");
         Outcome const missing = Run("play" + at);

@@ -16,14 +16,20 @@
  * every accumulated parameter gradient is the same, bit for bit. Dense::ForwardRows is the
  * one kernel a faster, reordered product (BLAS) would replace.
  *
+ * Threads: inside a ParallelScope (ppokit/graph/parallel.hpp) a dense layer shares the rows
+ * of a large pass, and the weights of its gradient, between threads. Each sum keeps its order
+ * and is computed whole by one thread, so the results are those of one thread, bit for bit.
+ *
  * Masking by fill value (the `masked_fill` networks the red RLMission weights were trained
  * with): an entity encoder that encodes absent entities too, a maximum that counts them as
  * the fill value, an attention that adds the fill value to their scores and softmaxes over
  * every entity. With no present entity these networks output what those weights expect
  * (the fill value propagates), where the default masking outputs zeros.
- * Design: docs/architecture/ppokit-graph-blocks.md.
+ * User guide: docs/guides/blocks.md.
  */
 #pragma once
+
+#include "ppokit/graph/parallel.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -161,7 +167,20 @@ enum class Activation : std::uint8_t
     Identity,
     Relu,
     Tanh,
+    // --- added activations: appended, so the numbers of the three above (network identity) are unchanged ---
+    /** @brief x for x > 0, exp(x) - 1 below (alpha = 1). */
+    Elu,
+    /** @brief x for x > 0, LeakyReluSlope x below. */
+    LeakyRelu,
+    /** @brief x Phi(x), Phi the standard normal distribution function: exact, with erf (not the tanh approximation). */
+    Gelu,
+    /** @brief 1 / (1 + exp(-x)). */
+    Sigmoid,
+    // --- end of added activations ---
 };
+
+/** @brief Slope of a leaky relu for negative values (the default of PyTorch). */
+inline constexpr float LeakyReluSlope = 0.01F;
 
 /** @brief Values of one parameter tensor and their accumulated gradient. */
 struct Parameter final
@@ -182,6 +201,16 @@ inline float Activate(Activation activation, float x) noexcept
         return x > 0.F ? x : 0.F;
     case Activation::Tanh:
         return std::tanh(x);
+    // --- added activations ---
+    case Activation::Elu:
+        return x > 0.F ? x : std::expm1(x);
+    case Activation::LeakyRelu:
+        return x > 0.F ? x : LeakyReluSlope * x;
+    case Activation::Gelu:
+        return 0.5F * x * (1.F + std::erf(x * 0.70710678118654752440F));
+    case Activation::Sigmoid:
+        return 1.F / (1.F + std::exp(-x));
+    // --- end of added activations ---
     case Activation::Identity:
         break;
     }
@@ -197,6 +226,18 @@ inline float ActivationSlope(Activation activation, float preActivation, float o
         return preActivation > 0.F ? 1.F : 0.F;
     case Activation::Tanh:
         return 1.F - output * output;
+    // --- added activations ---
+    case Activation::Elu:
+        return preActivation > 0.F ? 1.F : output + 1.F;
+    case Activation::LeakyRelu:
+        return preActivation > 0.F ? 1.F : LeakyReluSlope;
+    case Activation::Gelu:
+        // Phi(x) + x phi(x), phi the standard normal density (1 / sqrt(2 pi) = 0.3989...).
+        return 0.5F * (1.F + std::erf(preActivation * 0.70710678118654752440F))
+            + preActivation * 0.39894228040143267794F * std::exp(-0.5F * preActivation * preActivation);
+    case Activation::Sigmoid:
+        return output * (1.F - output);
+    // --- end of added activations ---
     case Activation::Identity:
         break;
     }
@@ -269,6 +310,8 @@ public:
         preActivation_.assign(rows * outputs_, 0.F);
         output_.assign(rows * outputs_, 0.F);
         inputGradient_.assign(rows * inputs_, 0.F);
+        // Only a pass large enough for threads uses it (BackwardShared).
+        delta_.assign(rows * inputs_ * outputs_ >= ParallelWorkThreshold ? rows * outputs_ : 0, 0.F);
     }
 
     /**
@@ -288,9 +331,19 @@ public:
      * @brief Backward pass of the last Forward: accumulates parameter gradients row after row.
      * @param outputGradient One gradient row per row of the last Forward.
      * @return d input, [reserved rows x inputs].
+     * @throws What starting the threads offered to the pass throws (ParallelFor), before any
+     *         gradient changes.
      */
     std::vector<float> const& Backward(float const* outputGradient)
     {
+        if (!delta_.empty() && rows_ > 1)
+        {
+            if (Parallel* const threads = ParallelFor(rows_ * inputs_ * outputs_))
+            {
+                BackwardShared(*threads, outputGradient);
+                return inputGradient_;
+            }
+        }
         for (std::size_t row = 0; row < rows_; ++row)
         {
             BackwardRow(lastInput_ + row * inputs_, &preActivation_[row * outputs_], &output_[row * outputs_],
@@ -299,13 +352,44 @@ public:
         return inputGradient_;
     }
 
-    /** @brief y = activation(W x + b) for one row, writing the pre-activation and the output. */
+    /**
+     * @brief y = activation(W x + b) for one row, writing the pre-activation and the output.
+     * @details The sum of an output is a chain of additions, each waiting for the one before:
+     * the sums of ChainedOutputs outputs advance together, input after input, so that the
+     * processor works on several chains at once. Every sum adds the same terms in the same
+     * order as one output computed alone.
+     */
     void ForwardRow(float const* input, float* preActivation, float* output) const noexcept
     {
-        for (std::size_t out = 0; out < outputs_; ++out)
+        float const* const weights = weights_.value.data();
+        float const* const biases = biases_.value.data();
+        std::size_t out = 0;
+        for (; out + ChainedOutputs <= outputs_; out += ChainedOutputs)
         {
-            float sum = biases_.value[out];
-            float const* row = &weights_.value[out * inputs_];
+            float const* const rows = weights + out * inputs_;
+            float sums[ChainedOutputs];
+            for (std::size_t chain = 0; chain < ChainedOutputs; ++chain)
+            {
+                sums[chain] = biases[out + chain];
+            }
+            for (std::size_t in = 0; in < inputs_; ++in)
+            {
+                float const value = input[in];
+                for (std::size_t chain = 0; chain < ChainedOutputs; ++chain)
+                {
+                    sums[chain] += rows[chain * inputs_ + in] * value;
+                }
+            }
+            for (std::size_t chain = 0; chain < ChainedOutputs; ++chain)
+            {
+                preActivation[out + chain] = sums[chain];
+                output[out + chain] = Activate(activation_, sums[chain]);
+            }
+        }
+        for (; out < outputs_; ++out)
+        {
+            float sum = biases[out];
+            float const* row = weights + out * inputs_;
             for (std::size_t in = 0; in < inputs_; ++in)
             {
                 sum += row[in] * input[in];
@@ -317,12 +401,18 @@ public:
 
     /**
      * @brief ForwardRow on `rows` consecutive rows, each giving the values it gives alone.
+     * @param input `rows` rows of input values, one after the other.
+     * @param rows Number of rows.
+     * @param preActivation Receives `rows` rows of outputs before the activation.
+     * @param output Receives `rows` rows of activated outputs.
      * @param present Null, or one flag per row: a row whose flag is 0 is left untouched.
      * @details Every pre-activation is the sum of ForwardRow, its terms added in the same
      * order. From RowsWorthTransposing rows on, the terms of all the outputs of a row are
      * added together, reading a transposed copy of the weights made for this call: the
      * loop over the outputs is contiguous and independent, which a compiler vectorizes,
      * where the sum of one output alone is a chain of dependent additions.
+     * @throws What starting the threads offered to the pass throws (ParallelFor), before any
+     *         output is written.
      */
     void ForwardRows(float const* input, std::size_t rows, float* preActivation, float* output,
         std::uint8_t const* present = nullptr)
@@ -330,26 +420,20 @@ public:
         bool const transposed = rows >= RowsWorthTransposing;
         if (transposed)
         {
-            TransposeWeights();
+            if (Parallel* const threads = ParallelFor(rows * outputs_ * (inputs_ + ActivationWork())))
+            {
+                // Each thread copies its inputs of the weights, then computes its rows whole.
+                RunRanges(*threads, inputs_, [this](std::size_t first, std::size_t last) noexcept {
+                    TransposeWeights(first, last);
+                });
+                RunRanges(*threads, rows, [this, input, preActivation, output, present](std::size_t first, std::size_t last) noexcept {
+                    ForwardRowRange(first, last, true, input, preActivation, output, present);
+                });
+                return;
+            }
+            TransposeWeights(0, inputs_);
         }
-        for (std::size_t row = 0; row < rows; ++row)
-        {
-            if (present != nullptr && present[row] == 0)
-            {
-                continue;
-            }
-            float const* const rowInput = input + row * inputs_;
-            float* const rowPreActivation = preActivation + row * outputs_;
-            float* const rowOutput = output + row * outputs_;
-            if (transposed)
-            {
-                ForwardRowTransposed(rowInput, rowPreActivation, rowOutput);
-            }
-            else
-            {
-                ForwardRow(rowInput, rowPreActivation, rowOutput);
-            }
-        }
+        ForwardRowRange(0, rows, transposed, input, preActivation, output, present);
     }
 
     /** @brief Gradient of one row: accumulates dW and db, writes d input (overwritten). */
@@ -380,17 +464,111 @@ private:
     /** @brief Rows from which a transposed copy of the weights pays for itself. */
     static constexpr std::size_t RowsWorthTransposing = 4;
 
-    /** @brief Copies the weights as [inputs x outputs]; they may have changed since the last call. */
-    void TransposeWeights() noexcept
+    /**
+     * @brief What the activation of one output costs, in multiplications of the sum before it
+     *        (a hyperbolic tangent is worth some tens of them): a narrow layer of many rows
+     *        is worth sharing for its activations alone.
+     */
+    std::size_t ActivationWork() const noexcept { return activation_ == Activation::Tanh ? 64 : 0; }
+
+    /** @brief Outputs whose sums ForwardRow advances together. */
+    static constexpr std::size_t ChainedOutputs = 4;
+
+    /**
+     * @brief Copies the weights of the inputs `first .. last` as [inputs x outputs]; they may
+     *        have changed since the last call.
+     * @details Written one input after the other: the copy of an input is contiguous.
+     */
+    void TransposeWeights(std::size_t first, std::size_t last) noexcept
     {
-        for (std::size_t out = 0; out < outputs_; ++out)
+        float const* const weights = weights_.value.data();
+        for (std::size_t in = first; in < last; ++in)
         {
-            float const* row = &weights_.value[out * inputs_];
-            for (std::size_t in = 0; in < inputs_; ++in)
+            float* const column = &transposedWeights_[in * outputs_];
+            for (std::size_t out = 0; out < outputs_; ++out)
             {
-                transposedWeights_[in * outputs_ + out] = row[in];
+                column[out] = weights[out * inputs_ + in];
             }
         }
+    }
+
+    /** @brief The rows `first .. last` of ForwardRows, one after the other. */
+    void ForwardRowRange(std::size_t first, std::size_t last, bool transposed, float const* input,
+        float* preActivation, float* output, std::uint8_t const* present) const noexcept
+    {
+        for (std::size_t row = first; row < last; ++row)
+        {
+            if (present != nullptr && present[row] == 0)
+            {
+                continue;
+            }
+            float const* const rowInput = input + row * inputs_;
+            float* const rowPreActivation = preActivation + row * outputs_;
+            float* const rowOutput = output + row * outputs_;
+            if (transposed)
+            {
+                ForwardRowTransposed(rowInput, rowPreActivation, rowOutput);
+            }
+            else
+            {
+                ForwardRow(rowInput, rowPreActivation, rowOutput);
+            }
+        }
+    }
+
+    /**
+     * @brief Backward on the threads of `threads`: what BackwardRow accumulates row after row,
+     *        each chain of additions computed whole, in its order, by one thread.
+     * @details Three chains, as in BackwardRow. The input gradient of a row sums over the
+     * outputs, in their order: the rows are shared between the threads. The gradient of a
+     * bias and of a weight sums over the rows, in their order: the outputs (a bias and its row
+     * of weights) are shared between the threads, each adding the rows from first to last.
+     * Nothing here can throw: Backward started `threads` (ParallelFor) before the pass began,
+     * and Parallel::Run throws nothing.
+     */
+    void BackwardShared(Parallel& threads, float const* outputGradient) noexcept
+    {
+        float const* const input = lastInput_;
+        RunRanges(threads, rows_, [this, outputGradient](std::size_t first, std::size_t last) noexcept {
+            float const* const weights = weights_.value.data();
+            for (std::size_t row = first; row < last; ++row)
+            {
+                float const* const preActivation = &preActivation_[row * outputs_];
+                float const* const output = &output_[row * outputs_];
+                float const* const rowGradient = outputGradient + row * outputs_;
+                float* const delta = &delta_[row * outputs_];
+                float* const inputGradient = &inputGradient_[row * inputs_];
+                std::fill(inputGradient, inputGradient + inputs_, 0.F);
+                for (std::size_t out = 0; out < outputs_; ++out)
+                {
+                    float const value = rowGradient[out] * ActivationSlope(activation_, preActivation[out], output[out]);
+                    delta[out] = value;
+                    float const* const weightRow = weights + out * inputs_;
+                    for (std::size_t in = 0; in < inputs_; ++in)
+                    {
+                        inputGradient[in] += value * weightRow[in];
+                    }
+                }
+            }
+        });
+        RunRanges(threads, outputs_, [this, input](std::size_t first, std::size_t last) noexcept {
+            for (std::size_t out = first; out < last; ++out)
+            {
+                float* const gradientRow = &weights_.gradient[out * inputs_];
+                float bias = biases_.gradient[out];
+                for (std::size_t row = 0; row < rows_; ++row)
+                {
+                    float const value = delta_[row * outputs_ + out];
+                    bias += value;
+                    float const* const rowInput = input + row * inputs_;
+                    for (std::size_t in = 0; in < inputs_; ++in)
+                    {
+                        gradientRow[in] += value * rowInput[in];
+                    }
+                }
+                biases_.gradient[out] = bias;
+            }
+        });
     }
 
     /** @brief ForwardRow from the transposed weights: one input after the other, for every output. */
@@ -425,6 +603,8 @@ private:
     std::vector<float> preActivation_;
     std::vector<float> output_;
     std::vector<float> inputGradient_;
+    /** @brief Scratch of BackwardShared: the gradient of every pre-activation, [reserved rows x outputs]. */
+    std::vector<float> delta_;
     float const* lastInput_ = nullptr;
 };
 
@@ -470,6 +650,7 @@ public:
     /**
      * @param input `rows` sets [capacity x features], one after the other.
      * @param mask One flag per entity of each set, true when present.
+     * @param rows Sets in `input`, at most the rows given to Reserve.
      * @return The encoded sets, [reserved rows x capacity x width].
      */
     std::vector<float> const& Forward(float const* input, std::uint8_t const* mask, std::size_t rows = 1)
@@ -566,6 +747,8 @@ public:
      * @param query `rows` queries of `width` values, one after the other.
      * @param keys `rows` sets of capacity x width keys, read for the scores.
      * @param set `rows` sets of capacity x width values, averaged by the attention weights.
+     * @param mask One flag per entity of each set, nonzero when present.
+     * @param rows Number of queries, at most the rows given to Reserve.
      * @return The attended values, [reserved rows x width].
      */
     std::vector<float> const& Forward(float const* query, float const* keys, float const* set, std::uint8_t const* mask,
@@ -825,6 +1008,8 @@ public:
 
     /**
      * @param set `rows` sets [capacity x width], one after the other, with their masks.
+     * @param mask One flag per entity of each set, nonzero when present.
+     * @param rows Number of sets, at most the rows given to Reserve.
      * @return The pooled values, [reserved rows x width].
      */
     std::vector<float> const& Forward(float const* set, std::uint8_t const* mask, std::size_t rows = 1)
@@ -1659,10 +1844,12 @@ public:
 
     /**
      * @brief Forward pass on `rows` input rows; `input` must stay valid until Backward.
+     * @param input `rows` input rows, one after the other.
      * @param states One pointer per row, or null. A row with a pointer starts from the `width`
      *        values found `stateOffset` values after it; a row with a null pointer continues
      *        the row before it. With `states` null every row starts from the zero state.
      * @param stateOffset Place of this block's state in the states the pointers lead to.
+     * @param rows Rows of this pass, at most the rows given to Reserve.
      * @return The next state of every row, [reserved rows x width]; the first `rows` rows are
      *         those of this pass.
      * @throws std::invalid_argument when the first row continues a row that does not exist.

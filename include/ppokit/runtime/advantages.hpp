@@ -111,7 +111,7 @@ std::size_t NormalizeLearnableAdvantages(Row* rows, std::size_t count)
 
 /**
  * @brief Fraction of the variance of the value targets that the critic explains, over the
- *        rows `rowAt(0) .. rowAt(count - 1)`, in that order.
+ *        rows `rowAt(0)` to `rowAt(count - 1)`, in that order.
  * @details 1 - Var(target - value) / Var(target) over all rows, learnable or not (every
  * row trains the critic). 1 is a perfect critic, 0 no better than a constant, negative
  * worse than a constant. Returns 0 when the targets do not vary. Call it after the

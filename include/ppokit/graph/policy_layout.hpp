@@ -138,6 +138,7 @@ public:
     /**
      * @brief Signals of `rows` observations, one row each, valid until the next Bind or BindRows.
      * @param observations `rows` observations, at most the rows given to Reserve.
+     * @param rows Number of observations.
      */
     std::vector<Signal> const& BindRows(float const* const* observations, std::size_t rows) noexcept
     {

@@ -1,11 +1,11 @@
 /**
  * @file include/ppokit/eval/best_store.hpp
- * @brief The BEST of a project: checkpoints/best/<suite>.json, the policy it evaluated and
+ * @brief The BEST of a project: `checkpoints/best/<suite>.json`, the policy it evaluated and
  *        the training checkpoint of the same update.
  * @details A campaign that passes every gate of its suite and ranks above the current BEST
  * (eval::RanksAbove on the suite's "best" criteria) replaces it. The BEST keeps the networks
- * and their optimizers, not only the actor: best/policy.<ext> is the policy that was
- * evaluated and best/training.<ext> the training checkpoint published with it, so a training
+ * and their optimizers, not only the actor: `best/policy.<ext>` is the policy that was
+ * evaluated and `best/training.<ext>` the training checkpoint published with it, so a training
  * can be taken up again from the BEST. Both files have fixed names: other programs (an
  * opponent of another project, a workflow) read the BEST policy at a path that does not
  * change from one promotion to the next.
@@ -34,7 +34,7 @@
  * Under a common curriculum the BEST follows the stage being learned (eval::RanksAbove): the
  * metrics of two stages do not compare, so a campaign of a later stage replaces the BEST of
  * an earlier one. The BEST of the stage the project leaves is not lost: it is kept, policy,
- * training checkpoint and manifest, in best/stages/<stage>/ (StageBestDirectory), one per
+ * training checkpoint and manifest, in `best/stages/<stage>/` (StageBestDirectory), one per
  * stage. best/ itself stays the BEST of the furthest stage reached, at its fixed names.
  */
 #pragma once
@@ -78,11 +78,11 @@ struct BestCandidate final
     std::string trainingSha256;
 };
 
-/** @brief checkpoints/best/<suite>.json. */
+/** @brief `checkpoints/best/<suite>.json`. */
 std::filesystem::path BestManifest(std::filesystem::path const& checkpoints, std::string const& suite);
 
 /**
- * @brief checkpoints/best/stages/<stage>: where the BEST of a curriculum stage is kept once
+ * @brief `checkpoints/best/stages/<stage>`: where the BEST of a curriculum stage is kept once
  *        the project's BEST has moved to a later stage.
  * @details The folder is named after the stage when its name is made of letters, digits,
  *          '_' and '-' (at most 64), and "stage-<position from 1>" otherwise.
@@ -119,10 +119,15 @@ std::optional<BestRecord> ReadBest(std::filesystem::path const& checkpoints, std
 /**
  * @brief Makes the candidate of `update` the BEST of `suite` when `report` passed every gate
  *        and ranks above the current BEST (always when there is none).
+ * @param checkpoints The project's checkpoints folder.
+ * @param suite The suite of the campaign; each suite has its own BEST.
+ * @param update Update the candidate was saved at.
  * @param candidate The evaluated policy and its training checkpoint; both are copied after
  *        their bytes are checked (the policy against the evaluated actor, the training
  *        checkpoint against the digest published with it).
  * @param report The campaign result, including the SHA-256 captured when its actor was opened.
+ * @param environmentState Environment training state used for the campaign, kept with the BEST.
+ * @param rewardWeights Reward weights in force at that update, kept with the BEST.
  * @return True when the manifest now names it.
  * @throws std::runtime_error when a copy cannot be made or checked, when the current BEST
  *         cannot be read, or when the BEST files belong to another suite; the previous

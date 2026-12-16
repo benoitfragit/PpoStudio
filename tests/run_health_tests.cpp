@@ -5,11 +5,13 @@
  */
 #include "ppokit/editor/run_health.hpp"
 
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -89,6 +91,55 @@ void ProblemRun()
     Check(Card(cards, "Clipped samples")->health == editor::Health::Watch, "heavy clipping is worth a look");
     Check(Card(cards, "Skipped actor steps")->health == editor::Health::Watch, "skipped actor steps are worth a look");
     Check(editor::OverallHealth(cards) == editor::Health::Problem, "the worst card decides overall");
+}
+
+/**
+ * @brief A passing run is not flagged on noise: a return measured on one or two episodes per
+ *        update (Pong) that dips is no fall, nor is a skipped step now and then (team).
+ */
+void NoiseIsNotAWarning()
+{
+    // Pong: the mean of 1-2 episodes swings between 0 and 5; the last updates happen to be low.
+    auto const pong = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodes = 1 + update % 2;
+        record.rewards.episodeReturnMean = update > 25 ? 1.0 + static_cast<double>(update % 3) : 5.0 - static_cast<double>(update % 5);
+    });
+    std::vector<editor::HealthCard> const pongCards = editor::RunHealth(pong);
+    editor::HealthCard const* const noisy = Card(pongCards, "Episode return");
+    Check(noisy != nullptr && noisy->health == editor::Health::Good && noisy->trend == editor::Trend::Flat
+            && noisy->message.find("no clear fall") != std::string::npos,
+        "a dip measured on a few episodes per update is no fall: " + (noisy ? noisy->message : std::string()));
+
+    // Many episodes, but update means spread wider than the dip: still within the noise.
+    auto const spread = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodes = 40;
+        record.rewards.episodeReturnMean = (update % 2 == 0 ? 10.0 : 2.0) - (update > 25 ? 0.8 : 0.0);
+    });
+    Check(Card(editor::RunHealth(spread), "Episode return")->health == editor::Health::Good,
+        "a dip within the spread of the update means is no fall");
+
+    // Team: one skipped step out of 48 in the last update is normal.
+    auto const team = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodeReturnMean = static_cast<double>(update);
+        record.ppo = {{"actor_kl_skips", update == 30 ? 1.0 : 0.0}, {"learnable_rows", 3072.0}};
+    });
+    auto teamLog = team;
+    teamLog.header.settings.push_back({"epochs", 4.0});
+    teamLog.header.settings.push_back({"minibatch", 256.0});
+    std::vector<editor::HealthCard> const teamCards = editor::RunHealth(teamLog);
+    editor::HealthCard const* const few = Card(teamCards, "Skipped actor steps");
+    Check(few != nullptr && few->health == editor::Health::Good && few->message.find("a few actor steps") != std::string::npos,
+        "a few skipped actor steps are not worth a look: " + (few ? few->message : std::string()));
+    Check(editor::SummariseRun(editor::RunHealth(teamLog)).headline == "Going well.",
+        "a passing team run is not headlined 'Worth a look'");
+    for (runtime::UpdateRecord& record : teamLog.updates)
+    {
+        record.ppo = {{"actor_kl_skips", 20.0}, {"learnable_rows", 3072.0}};
+    }
+    std::vector<editor::HealthCard> const skippingCards = editor::RunHealth(teamLog);
+    editor::HealthCard const* const many = Card(skippingCards, "Skipped actor steps");
+    Check(many != nullptr && many->health == editor::Health::Watch && many->message.find("42 %") != std::string::npos,
+        "skipping 20 of 48 actor steps is worth a look, with its share: " + (many ? many->message : std::string()));
 }
 
 void EdgeCases()
@@ -287,16 +338,127 @@ void Durations()
     Check(editor::FormatDuration(-1.0) == "-", "a negative duration is not shown");
 }
 
+/** @brief Only a run that diverges has a stability card: a non-finite statistic, or a value loss that explodes. */
+void Stability()
+{
+    auto const healthy = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodeReturnMean = static_cast<double>(update);
+        record.ppo = {{"value_loss", 0.5 + 0.01 * static_cast<double>(update)}, {"policy_loss", -0.01}};
+    });
+    Check(Card(editor::RunHealth(healthy), "Numerical stability") == nullptr, "a steady run has no stability card");
+
+    auto const nan = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodeReturnMean = static_cast<double>(update);
+        double const bad = update == 30 ? std::numeric_limits<double>::quiet_NaN() : -0.01;
+        record.ppo = {{"policy_loss", bad}, {"value_loss", update == 30 ? std::numeric_limits<double>::infinity() : 0.5}};
+    });
+    std::vector<editor::HealthCard> const diverged = editor::RunHealth(nan);
+    editor::HealthCard const* const card = Card(diverged, "Numerical stability");
+    Check(card != nullptr && card->health == editor::Health::Problem && card->metric == "policy_loss"
+            && card->message.find("policy_loss, value_loss are not finite at update 30") == 0,
+        "a non-finite statistic names itself and its update: " + (card != nullptr ? card->message : std::string("none")));
+    editor::RunSummary const summary = editor::SummariseRun(diverged);
+    Check(summary.health == editor::Health::Problem && summary.headline.find("numerical stability") != std::string::npos,
+        "the summary line says the run needs attention: " + summary.headline);
+
+    auto const exploding = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodeReturnMean = 1.0;
+        record.ppo = {{"value_loss", update > 20 ? 5000.0 : 0.5}};
+    });
+    // The cards outlive the look-up: Card points into them.
+    std::vector<editor::HealthCard> const explodingCards = editor::RunHealth(exploding);
+    editor::HealthCard const* const explosion = Card(explodingCards, "Numerical stability");
+    Check(explosion != nullptr && explosion->health == editor::Health::Watch && explosion->metric == "value_loss"
+            && explosion->message.find("thousandfold in " + std::to_string(editor::TrendDistance) + " updates")
+                != std::string::npos,
+        "a value loss that grows a thousandfold is worth a look, over the distance of the trend");
+
+    // Sparse rewards: the critic has nothing to predict until the first reward, then a small loss.
+    auto const sparse = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodeReturnMean = 1.0;
+        record.ppo = {{"value_loss", update > 20 ? 0.01 : 0.0}};
+    });
+    Check(Card(editor::RunHealth(sparse), "Numerical stability") == nullptr,
+        "a value loss that leaves zero for a small value is not a divergence");
+    auto const tiny = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodeReturnMean = 1.0;
+        record.ppo = {{"value_loss", update > 20 ? 0.5 : 1e-7}};
+    });
+    Check(Card(editor::RunHealth(tiny), "Numerical stability") == nullptr,
+        "a growth measured from a negligible value loss says nothing");
+
+    // A learner behind the ABI may never compute a statistic: null from the first update on is "not reported".
+    auto const unreported = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodeReturnMean = static_cast<double>(update);
+        record.ppo = {{"value_loss", 0.5}, {"actor_gradient_norm", std::numeric_limits<double>::quiet_NaN()}};
+    });
+    Check(Card(editor::RunHealth(unreported), "Numerical stability") == nullptr,
+        "a statistic that was never finite is not reported, not diverged");
+    auto const firstUpdate = Journal(1, [](std::size_t, runtime::UpdateRecord& record) {
+        record.ppo = {{"value_loss", std::numeric_limits<double>::quiet_NaN()}};
+    });
+    Check(Card(editor::RunHealth(firstUpdate), "Numerical stability") == nullptr,
+        "a single update cannot tell a statistic that was lost from one never reported");
+}
+
+bool HasWord(std::string const& text, std::string const& word)
+{
+    for (std::size_t at = text.find(word); at != std::string::npos; at = text.find(word, at + 1))
+    {
+        bool const startsWord = at == 0 || std::isalpha(static_cast<unsigned char>(text[at - 1])) == 0;
+        std::size_t const end = at + word.size();
+        bool const endsWord = end == text.size() || std::isalpha(static_cast<unsigned char>(text[end])) == 0;
+        if (startsWord && endsWord)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** @brief What a card or a figure shows never reads "nan" nor "inf". */
+void NoRawNonFiniteText()
+{
+    auto const diverged = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        double const lost = update > 27 ? std::numeric_limits<double>::quiet_NaN() : 0.01;
+        double const blown = update > 27 ? std::numeric_limits<double>::infinity() : 0.5;
+        record.rewards.episodeReturnMean = update > 27 ? lost : 1.0;
+        record.ppo = {{"approx_kl", lost}, {"clip_fraction", lost}, {"entropy", lost}, {"explained_variance", lost},
+            {"value_loss", blown}, {"actor_kl_skips", lost}};
+    });
+    std::string shown;
+    for (editor::HealthCard const& card : editor::RunHealth(diverged))
+    {
+        shown += card.value + " | " + card.message + " | ";
+    }
+    std::vector<editor::LearningQuestion> const questions = editor::LearningQuestions(diverged);
+    for (editor::LearningQuestion const& question : questions)
+    {
+        shown += question.verdict + " | ";
+        for (editor::LearningFigure const& figure : question.figures)
+        {
+            shown += figure.text + " | ";
+        }
+    }
+    Check(!HasWord(shown, "nan") && !HasWord(shown, "inf"), "no card nor figure shows a raw nan or inf: " + shown);
+    Check(questions.size() == 3 && questions[0].figures.size() == 2 && questions[0].figures[0].text == "not a number"
+            && questions[0].figures[0].reference == 0.02,
+        "a figure that is not finite says so and keeps the level its curve is compared with");
+}
+
 } // namespace
 
 int main()
 {
     HealthyRun();
     ProblemRun();
+    NoiseIsNotAWarning();
     EdgeCases();
     Summaries();
     Questions();
     Durations();
+    Stability();
+    NoRawNonFiniteText();
     if (failures != 0)
     {
         std::cerr << failures << " run health check(s) failed\n";

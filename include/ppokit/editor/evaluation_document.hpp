@@ -89,6 +89,8 @@ public:
     std::string Problem(std::size_t index) const;
     /** @brief The file text of suite `index`. */
     std::string Text(std::size_t index) const;
+    /** @brief The identity of suite `index` as ppokit-run plays it once saved (eval::SuiteSha256). */
+    std::string Sha256(std::size_t index) const;
     /** @brief Changes since the last load or save. */
     bool Dirty() const;
     /**

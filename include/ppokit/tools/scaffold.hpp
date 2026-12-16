@@ -8,8 +8,37 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace ppokit::tools {
+
+/** @brief Name of the template `ppokit-new <name>` writes without --template. */
+inline constexpr char DefaultProjectTemplate[] = "reach";
+
+/** @brief One starting project of ppokit-new and of the studio's "New project". */
+struct ProjectTemplate final
+{
+    /** @brief Name given to --template, e.g. "team". */
+    std::string name;
+    /** @brief Short title of its card in the studio, e.g. "Team". */
+    std::string title;
+    /** @brief What it teaches, in a few words, e.g. "MAPPO: teamwork". */
+    std::string teaches;
+    /** @brief One sentence on the task and on what to watch. */
+    std::string summary;
+    /** @brief Whether the project has a curriculum.json that --curriculum can switch on. */
+    bool hasCurriculum = false;
+    /** @brief Whether the project has a world and a Visualiseur: it can be watched in ppokit-viewer. */
+    bool watchable = false;
+    /** @brief Name of its validation suite for project `name`, e.g. "lander_validation"; empty when it has none. */
+    std::string ValidationSuite(std::string const& project) const;
+};
+
+/** @brief The templates, the default one first. */
+std::vector<ProjectTemplate> const& ProjectTemplates();
+
+/** @brief The template named `name`, or null. */
+ProjectTemplate const* FindProjectTemplate(std::string const& name) noexcept;
 
 /** @brief Lowercase letters, digits and '_', starting with a letter. */
 bool ValidProjectName(std::string const& name) noexcept;
@@ -28,5 +57,16 @@ std::string ProjectTypeName(std::string const& name);
  */
 std::filesystem::path WriteNewProject(std::string const& name, std::filesystem::path const& into,
     bool enableCurriculum = false);
+
+/**
+ * @brief Writes `into`/`name`/ from the template named `projectTemplate`, and returns that folder.
+ * @details The default template gives exactly what the three-argument function writes.
+ * @param enableCurriculum As above; only for a template that has a curriculum.
+ * @throws std::invalid_argument for an invalid name, an unknown template (the message lists
+ *         them) or a curriculum asked of a template without one; std::runtime_error when the
+ *         folder exists and is not empty (nothing is written then) or a file cannot be written.
+ */
+std::filesystem::path WriteNewProject(std::string const& name, std::filesystem::path const& into,
+    bool enableCurriculum, std::string const& projectTemplate);
 
 } // namespace ppokit::tools

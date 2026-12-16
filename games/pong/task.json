@@ -6,6 +6,11 @@
     "ball": { "fields": ["ball_x", "ball_y", "ball_vx", "ball_vy"] },
     "paddle": { "fields": ["paddle_x"] }
   },
+  "world": {
+    "ball": { "fields": ["ball_court_x", "ball_court_y"] },
+    "paddle": { "fields": ["paddle_court_x", "paddle_half_width"] },
+    "score": { "fields": ["hits", "goal_hits", "missed"] }
+  },
   "actions": {
     "move": { "head": "categorical", "names": ["move"], "categories": 3 }
   },

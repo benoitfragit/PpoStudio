@@ -1,7 +1,7 @@
 /**
  * @file studio/training_dashboard_view.cpp
  * @brief Drawing of the run dashboard: its state, its summary line, and the tabs Rewards,
- *        Learning, Probes and Settings.
+ *        Learning, Probes, Speed and Settings.
  */
 #include "training_dashboard_view.hpp"
 
@@ -17,6 +17,7 @@
 #include <implot.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -37,6 +38,16 @@ constexpr float MetricPlotHeight = 150.F;
 constexpr double StoppedAfterSeconds = 120.0;
 /** @brief Width of the bar of a channel's share of the return, in font sizes. */
 constexpr float ShareBarInEms = 10.F;
+/** @brief Height of a stacked bar of Speed, in text lines. */
+constexpr float TimeBarInLines = 1.2F;
+/** @brief Side of a colour square of the Speed legend, in font sizes. */
+constexpr float LegendSquareInEms = 0.7F;
+/** @brief Gap between two entries of the Speed legend, in font sizes. */
+constexpr float LegendGapInEms = 1.2F;
+/** @brief Half of a length: what centres one thing in another. */
+constexpr float Half = 0.5F;
+/** @brief Width of the caption column before a stacked bar of Speed, in font sizes. */
+constexpr float TimeCaptionInEms = 7.F;
 
 constexpr editor::RewardView RewardViews[] = {editor::RewardView::WeightedStepMean,
     editor::RewardView::EpisodeMean, editor::RewardView::Cumulative, editor::RewardView::StepMean};
@@ -115,6 +126,81 @@ void PlotSeries(editor::Series const& series)
     }
     ImPlot::PlotLine(series.label.c_str(), series.updates.data(), series.values.data(),
         static_cast<int>(series.values.size()), ImPlotLineFlags_SkipNaN);
+}
+
+/**
+ * @brief Color of a part of the time: shades of the accent, from the full accent (decisions)
+ *        to near the outline color (update), so that the bar stays in the studio's one color.
+ */
+/**
+ * @brief Colours of the parts of the time, in TimeParts order: hues far apart, so that the
+ *        legend and the bars tell the five parts apart at a glance.
+ */
+constexpr std::array<ImVec4, editor::TimePartCount> TimePartColors{ImVec4(0.58F, 0.70F, 0.82F, 1.F),
+    ImVec4(0.45F, 0.74F, 0.53F, 1.F), ImVec4(0.89F, 0.69F, 0.38F, 1.F), ImVec4(0.66F, 0.56F, 0.84F, 1.F),
+    ImVec4(0.86F, 0.47F, 0.47F, 1.F)};
+
+ImVec4 TimePartColor(std::size_t part)
+{
+    return TimePartColors[part % TimePartColors.size()];
+}
+
+/** @brief Seconds with two or three significant digits ("0.42 s", "12.5 s"). */
+std::string SecondsText(double seconds)
+{
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.3g s", seconds);
+    return text;
+}
+
+/** @brief "Environment: 6 s (50 %)", for the tooltip of a part of a bar. */
+std::string PartText(editor::TimeShares const& shares, editor::TimePart part)
+{
+    return std::string(editor::TimePartLabel(part)) + ": " + SecondsText(shares.Seconds(part)) + " ("
+        + editor::ShareText(shares.Share(part)) + ")";
+}
+
+/**
+ * @brief One stacked bar: its caption, the parts of the time from left to right, the total
+ *        on the right. Hovering a part says its name, its seconds and its share.
+ */
+void TimeBar(char const* caption, editor::TimeShares const& shares)
+{
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(MutedText, "%s", caption);
+    float const em = ImGui::GetFontSize();
+    ImGui::SameLine(em * TimeCaptionInEms);
+    std::string const total = SecondsText(shares.Total());
+    // The total is drawn in the monospace font: it is measured in it, so that its unit is not cut.
+    PushMonoFont();
+    float const totalWidth = ImGui::CalcTextSize(total.c_str()).x;
+    PopMonoFont();
+    float const width = std::max(em, ImGui::GetContentRegionAvail().x - totalWidth - ImGui::GetStyle().ItemSpacing.x);
+    float const height = ImGui::GetTextLineHeight() * TimeBarInLines;
+    ImVec2 const corner = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton(caption, ImVec2(width, height));
+    bool const hovered = ImGui::IsItemHovered();
+    float const mouse = ImGui::GetIO().MousePos.x;
+    ImDrawList& drawList = *ImGui::GetWindowDrawList();
+    float left = corner.x;
+    for (std::size_t index = 0; index < editor::TimePartCount; ++index)
+    {
+        editor::TimePart const part = editor::TimeParts[index];
+        float const right = left + width * static_cast<float>(shares.Share(part));
+        if (right <= left)
+        {
+            continue;
+        }
+        drawList.AddRectFilled(ImVec2(left, corner.y), ImVec2(right, corner.y + height),
+            ImGui::GetColorU32(TimePartColor(index)));
+        if (hovered && mouse >= left && mouse < right)
+        {
+            ImGui::SetTooltip("%s", PartText(shares, part).c_str());
+        }
+        left = right;
+    }
+    ImGui::SameLine();
+    MonoText(total.c_str(), FaintText);
 }
 
 } // namespace
@@ -205,6 +291,13 @@ void TrainingDashboardView::RebuildSeries()
     summary_ = editor::SummariseRun(health_);
     questions_ = editor::LearningQuestions(*log_);
     breakdown_ = editor::ReturnBreakdown(*log_);
+    lastTime_.reset();
+    for (auto update = log_->updates.rbegin(); update != log_->updates.rend() && !lastTime_; ++update)
+    {
+        lastTime_ = editor::TimeSharesOf(*update);
+    }
+    runTime_ = editor::RunTimeShares(*log_);
+    stepsPerSecond_ = editor::StepsPerSecondSeries(*log_);
     weightChanges_.clear();
     for (runtime::WeightChange const& change : log_->weightChanges)
     {
@@ -265,6 +358,11 @@ void TrainingDashboardView::Draw()
         if (ImGui::BeginTabItem("Probes", nullptr, TabFlags(Tab::Probes)))
         {
             DrawProbes();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Speed", nullptr, TabFlags(Tab::Speed)))
+        {
+            DrawSpeed();
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Settings", nullptr, TabFlags(Tab::Settings)))
@@ -880,6 +978,69 @@ void TrainingDashboardView::DrawProbePlot(std::string const& network)
         PlotSeries(editor::ProbeSeries(*log_, network, block, probeStatistic_));
     }
     ImPlot::EndPlot();
+}
+
+void TrainingDashboardView::DrawSpeed()
+{
+    if (!lastTime_ || !runTime_)
+    {
+        MutedWrapped("This journal has no timing: the time each update spends choosing actions, stepping the "
+                     "environments and optimizing is recorded by recent versions of ppokit-run. Train again to see "
+                     "where the time goes.");
+        return;
+    }
+    SectionHeader("Where the time goes", "wall-clock time of the updates");
+    TimeBar("Last update", *lastTime_);
+    TimeBar("Whole run", *runTime_);
+    DrawTimeLegend(*runTime_);
+    ImGui::Spacing();
+    // The advice follows the whole run, as the legend: one slow update says less than all of them.
+    StatusLine(editor::Health::Unknown, editor::SpeedHint(*runTime_, editor::LearnerOf(*log_)).c_str());
+    ImGui::Spacing();
+    editor::HelpEntry const* const help = editor::FindHelp(stepsPerSecond_.name);
+    ImGui::TextColored(MutedText, "%s", stepsPerSecond_.label.c_str());
+    if (help != nullptr)
+    {
+        HelpTooltip(*help);
+    }
+    if (!stepsPerSecond_.values.empty())
+    {
+        ImGui::SameLine();
+        char text[32];
+        std::snprintf(text, sizeof(text), "%.0f", stepsPerSecond_.values.back());
+        MonoText(text, ImGui::GetStyleColorVec4(ImGuiCol_Text));
+        ImGui::SameLine();
+        ImGui::TextColored(FaintText, "at the last update");
+    }
+    if (ImPlot::BeginPlot("##steps-per-second", ImVec2(-1.F, MetricPlotHeight), ImPlotFlags_NoLegend | ImPlotFlags_NoMenus))
+    {
+        ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+        PlotAccent(stepsPerSecond_);
+        ImPlot::EndPlot();
+    }
+}
+
+void TrainingDashboardView::DrawTimeLegend(editor::TimeShares const& shares)
+{
+    float const square = ImGui::GetFontSize() * LegendSquareInEms;
+    float const line = ImGui::GetTextLineHeight();
+    ImGui::TextColored(FaintText, "Whole run:");
+    for (std::size_t index = 0; index < editor::TimePartCount; ++index)
+    {
+        editor::TimePart const part = editor::TimeParts[index];
+        ImGui::SameLine(0.F, ImGui::GetFontSize() * (index == 0 ? Half : LegendGapInEms));
+        ImVec2 const corner = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(square, line));
+        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(corner.x, corner.y + (line - square) * Half),
+            ImVec2(corner.x + square, corner.y + (line + square) * Half), ImGui::GetColorU32(TimePartColor(index)));
+        ImGui::SameLine();
+        std::string const text = std::string(editor::TimePartLabel(part)) + " " + editor::ShareText(shares.Share(part));
+        ImGui::TextColored(MutedText, "%s", text.c_str());
+        if (editor::HelpEntry const* const help = editor::TimePartHelp(part))
+        {
+            HelpTooltip(*help);
+        }
+    }
 }
 
 void TrainingDashboardView::DrawSettings()

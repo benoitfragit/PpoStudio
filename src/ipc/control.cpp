@@ -603,12 +603,27 @@ Worker::Worker(std::string const &endpoint, bool train) : impl_(std::make_unique
 Worker::~Worker() = default;
 bool Worker::Continue()
 {
+    return Continue(nullptr);
+}
+bool Worker::Continue(PauseInterrupt interrupted)
+{
     auto &s = *impl_;
     if (s.pause && !s.stop)
     {
         std::unique_lock<std::mutex> lock(s.mutex);
         s.state = State::Paused;
-        s.wake.wait(lock, [&] { return !s.pause || s.stop; });
+        auto const resumed = [&] { return !s.pause || s.stop; };
+        if (interrupted == nullptr)
+        {
+            s.wake.wait(lock, resumed);
+        }
+        else
+        {
+            auto const poll = std::chrono::milliseconds(PauseInterruptPollMilliseconds);
+            while (!interrupted() && !s.wake.wait_for(lock, poll, resumed))
+            {
+            }
+        }
         s.state = State::Running;
     }
     if (!s.stop)

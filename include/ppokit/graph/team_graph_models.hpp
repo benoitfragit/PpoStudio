@@ -64,6 +64,10 @@ class TeamGraphModels final
 {
 public:
     /**
+     * @param actor Actor graph, shared by every agent.
+     * @param critic Centralized critic graph.
+     * @param actorInputs Observation slices bound to the actor inputs.
+     * @param criticInputs Critic-input slices bound to the critic inputs.
      * @param settings Learning rates, Adam arithmetic, initial log-std and its bounds, and the
      *        seed of the weights.
      * @param observationSize, criticSize, actionSize Values of one agent's observation,
@@ -79,6 +83,12 @@ public:
     }
 
     /**
+     * @param actor Actor graph, shared by every agent.
+     * @param critic Centralized critic graph.
+     * @param actorInputs Observation slices bound to the actor inputs.
+     * @param criticInputs Critic-input slices bound to the critic inputs.
+     * @param settings As in the constructor above.
+     * @param observationSize, criticSize, actionSize As in the constructor above.
      * @param heads Action component of each actor head output, for actions that are not all
      *        Gaussian: the actor then has one head per family used, in the order Gaussian,
      *        Bernoulli, categorical.
@@ -212,6 +222,9 @@ public:
 
     /**
      * @brief ActorMeans of an actor with memory: each non-null row starts from its state.
+     * @param observations One observation per row; a null row has no agent.
+     * @param rows Number of rows.
+     * @param means Receives OutputSize() actor outputs per row.
      * @param states One pointer per row: the ActorStateSize() values the row starts from
      *        (ignored for a null row).
      * @param nextStates Receives the state after the step of each non-null row, row after row
@@ -237,6 +250,9 @@ public:
     /**
      * @brief Training forward of an actor with memory on sequences: the rows in time order,
      *        one sequence after the other, then the padding (null observations).
+     * @param observations The rows in time order, one sequence after the other, then null padding rows.
+     * @param rows Number of rows, padding included.
+     * @param means Receives OutputSize() actor outputs per row.
      * @param states One pointer per row: a row with a state starts a sequence from it (taken
      *        as a constant), a row with a null state continues the row before it.
      * @throws std::invalid_argument when the first row has no state, a sequence is longer

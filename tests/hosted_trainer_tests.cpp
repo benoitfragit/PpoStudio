@@ -609,6 +609,78 @@ void InterruptedUpdateLeavesNoTrace()
         "a failure during the second update keeps the models of the first one");
 }
 
+/** @brief Phases of an update, in order, at which the host's hook may throw (HostedUpdateHooks). */
+enum class UpdatePhase
+{
+    Began,
+    BaselinesDone,
+    AdvantagesDone,
+    EpochDone,
+    Finished,
+};
+
+/** @brief Hooks that throw at `phase` and nowhere else. */
+ppokit::runtime::HostedUpdateHooks HooksFailingAt(UpdatePhase phase)
+{
+    auto const fail = [phase](UpdatePhase now) {
+        if (now == phase)
+        {
+            throw std::runtime_error("the host fails during the update");
+        }
+    };
+    ppokit::runtime::HostedUpdateHooks hooks;
+    hooks.began = [fail](std::uint64_t, std::size_t) { fail(UpdatePhase::Began); };
+    hooks.baselinesDone = [fail] { fail(UpdatePhase::BaselinesDone); };
+    hooks.advantagesDone = [fail] { fail(UpdatePhase::AdvantagesDone); };
+    hooks.epochDone = [fail](std::size_t) { fail(UpdatePhase::EpochDone); };
+    hooks.finished = [fail](ppokit::runtime::TeamUpdateStatistics const&) { fail(UpdatePhase::Finished); };
+    return hooks;
+}
+
+/**
+ * @brief A second update that fails at any phase, with value statistics and an entropy
+ *        schedule: before the baselines, after them, after the value statistics are
+ *        published, between epochs, after the update was counted. Each time the trainer is
+ *        left at the first update: count, value statistics, weights and optimizers.
+ */
+void FailureAtEveryPhaseIsUndone()
+{
+    TeamPpoSettings settings;
+    settings.minibatch = 16;
+    settings.epochs = 2;
+    settings.entropyCoefficient = 0.01F;
+    settings.entropySchedule = ppokit::core::EntropySchedule::Linear;
+    settings.finalEntropyCoefficient = 0.001F;
+    settings.entropyScheduleUpdates = 10;
+    settings.valueNormalization = ppokit::core::ValueNormalization::Running;
+    for (UpdatePhase const phase : {UpdatePhase::Began, UpdatePhase::BaselinesDone, UpdatePhase::AdvantagesDone,
+             UpdatePhase::EpochDone, UpdatePhase::Finished})
+    {
+        std::string const where = "update failing at phase " + std::to_string(static_cast<int>(phase)) + ": ";
+        Models trained = MakeModels(5);
+        Models reference = MakeModels(5);
+        ppokit::graph::StandardTeamRandom trainedRandom(11);
+        ppokit::graph::StandardTeamRandom referenceRandom(11);
+        Trainer failing(trained, trainedRandom, Agents, 24, settings);
+        Trainer plain(reference, referenceRandom, Agents, 24, settings);
+        TeamReach trainedSimulation(3);
+        TeamReach referenceSimulation(3);
+        Check(!UpdateThrows(failing, trainedSimulation) && !UpdateThrows(plain, referenceSimulation),
+            where + "a first update completes on both teams");
+        failing.SetHooks(HooksFailingAt(phase));
+        Check(UpdateThrows(failing, trainedSimulation) && failing.UpdateFailed(), where + "the second update fails");
+        ppokit::core::RunningMoments const& value = failing.ValueStatistics().Moments();
+        ppokit::core::RunningMoments const& expected = plain.ValueStatistics().Moments();
+        Check(failing.CompletedUpdates() == 1 && failing.LastUpdate().update == 0
+                && value.count == expected.count && value.mean == expected.mean && value.m2 == expected.m2,
+            where + "the count and the value statistics are those of the first update");
+        Check(SameParameters(trained.Actor(), reference.Actor()) && SameParameters(trained.Critic(), reference.Critic())
+                && SameOptimizerState(trained.ActorOptimizer(), reference.ActorOptimizer())
+                && SameOptimizerState(trained.CriticOptimizer(), reference.CriticOptimizer()),
+            where + "the models are those of the first update");
+    }
+}
+
 /** @brief Models that record what the trainer sends, for the mechanics. */
 struct RecordingModels final
 {
@@ -956,6 +1028,7 @@ int main()
         NonFiniteGradientIsRefused();
         ApproximateKlIsAccurateOnLearnableRows();
         InterruptedUpdateLeavesNoTrace();
+        FailureAtEveryPhaseIsUndone();
         InvalidSettingsAreRefused();
         TeamGradientClipping();
         TeamBatchesAreRowsOneByOne();

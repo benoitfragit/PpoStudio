@@ -10,9 +10,15 @@
  * settings", summed up on one line while hidden. A setting a warning is about is written in
  * amber; its tooltip keeps the detail. Ctrl+S saves, Ctrl+Z / Ctrl+Y undo and redo.
  *
+ * A window that can start programs may add the section "Find good settings" under the status
+ * line (ShowTune, studio/tune_panel.hpp): the page then says what the user asked for, a
+ * search or the winner applied, and its owner does it.
+ *
  * Needs a current ImGui context, nothing else (the tests run it headless).
  */
 #pragma once
+
+#include "tune_panel.hpp"
 
 #include "ppokit/editor/train_settings_document.hpp"
 
@@ -20,6 +26,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ppokit::studio {
@@ -38,6 +45,20 @@ public:
 
     /** @brief Draws the Training page (PPO and GAE parameters, probes, remarks) in the current ImGui window. */
     void Draw();
+    /**
+     * @brief Adds the section "Find good settings" to the page drawn with a TuneContext.
+     * @param checkpoints The checkpoints folder of the project, where a search writes its summary.
+     */
+    void ShowTune(std::filesystem::path checkpoints) { tune_.emplace(std::move(checkpoints)); }
+    /** @brief The section added by ShowTune; null without one. */
+    TunePanel* Tune() noexcept { return tune_ ? &*tune_ : nullptr; }
+    /**
+     * @brief Draws the page with its section "Find good settings" (after ShowTune).
+     * @param context What runs and what the project has.
+     * @return What the user asked for in this frame, if anything: the owner starts the
+     *         search, or applies the winner and calls Revert to show the new values.
+     */
+    std::optional<TuneAction> Draw(TuneContext const& context);
     /** @brief Prevent edits, including keyboard shortcuts, while a process is active. */
     void SetEditingAllowed(bool allowed) noexcept { editingAllowed_ = allowed; }
 
@@ -61,6 +82,8 @@ public:
     bool AdvancedShown() const noexcept { return advancedShown_; }
 
 private:
+    /** @brief The page; the section "Find good settings" when `tune` is given and ShowTune was called. */
+    std::optional<TuneAction> DrawPage(TuneContext const* tune);
     void HandleShortcuts();
     /** @brief Title, purpose, and the actions of the page: Reset to defaults, Revert, Save. */
     void DrawHeader();
@@ -84,6 +107,8 @@ private:
 
     std::filesystem::path path_;
     editor::TrainSettingsDocument document_;
+    /** @brief The section "Find good settings", when the owner asked for it. */
+    std::optional<TunePanel> tune_;
     std::vector<editor::PpoAdvice> advice_;
     /** @brief Text of the document the remarks were computed for. */
     std::string analysedText_;

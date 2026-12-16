@@ -30,6 +30,12 @@ public:
     bool OpenProject(std::filesystem::path const& folder);
     /** @brief Creates project `name` in `parent`, with its curriculum switched on or off, and opens it. */
     bool CreateProject(std::string const& name, std::filesystem::path const& parent, bool enableCurriculum);
+    /**
+     * @brief Creates project `name` in `parent` from the template `projectTemplate` and opens it:
+     *        the files ppokit-new writes with --template (tools::WriteNewProject).
+     */
+    bool CreateProject(std::string const& name, std::filesystem::path const& parent, bool enableCurriculum,
+        std::string const& projectTemplate);
 
     /** @brief The window asks to close: true when it may (nothing unsaved), else a question is shown. */
     bool RequestQuit();

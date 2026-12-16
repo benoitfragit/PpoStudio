@@ -50,6 +50,7 @@ Scalar ApproximateKl(Scalar logRatio) noexcept
 
 /**
  * @brief Whether the actor may step after a minibatch of mean sampled KL `sampledKl`.
+ * @param sampledKl Mean approximate KL of the minibatch (ApproximateKl of its samples).
  * @param targetKl Target KL; 0 turns the guard off.
  */
 template<typename Scalar>

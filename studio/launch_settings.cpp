@@ -22,6 +22,10 @@ constexpr float StopSliderWidthInEms = 8.F;
 constexpr int MinimumCollectionThreads = 1;
 constexpr int MaximumCollectionThreads = 256;
 constexpr float ThreadsFieldWidthInEms = 8.F;
+/** @brief Bounds of the period of the learning history, in updates, and the width of its field. */
+constexpr int MinimumHistoryEvery = 1;
+constexpr int MaximumHistoryEvery = 1000000;
+constexpr float HistoryFieldWidthInEms = 6.F;
 
 void EraseOptions(std::vector<std::string>& args, std::initializer_list<std::string_view> flags, bool withValue)
 {
@@ -95,6 +99,13 @@ std::vector<std::string> LaunchSettings::Arguments(schema::ProjectCommand comman
             EraseOptions(args, {"--threads"}, true);
             args.insert(args.end(), {"--threads", std::to_string(collectionThreads)});
         }
+        // Unchecked leaves the command of the project as it is, its own --history-every included.
+        if (keepHistory)
+        {
+            EraseOptions(args, {"--history-every"}, true);
+            args.insert(args.end(), {"--history-every",
+                std::to_string(std::clamp(historyEvery, MinimumHistoryEvery, MaximumHistoryEvery))});
+        }
     }
     else
     {
@@ -134,6 +145,27 @@ void LaunchSettings::Draw(schema::Project const& project, std::vector<schema::Po
     ImGui::Spacing();
     if (ImGui::Button("Done")) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
+}
+
+bool LaunchSettings::DrawHistory()
+{
+    bool changed = ImGui::Checkbox("Keep learning history", &keepHistory);
+    ItemTooltip("The next trainings keep a snapshot of the policy along the way (ppokit-run --history-every): "
+                "the Time machine then replays the same episodes with each of them. The training itself is "
+                "unchanged, and gives the same result.");
+    if (keepHistory)
+    {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(MutedText, "every");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * HistoryFieldWidthInEms);
+        changed = ImGui::InputInt("updates##history-every", &historyEvery, 0) || changed;
+        historyEvery = std::clamp(historyEvery, MinimumHistoryEvery, MaximumHistoryEvery);
+        ItemTooltip("Updates between two snapshots. Their number stays bounded: over a long training the older "
+                    "ones are thinned, dense at the start and sparser later.");
+    }
+    return changed;
 }
 
 void LaunchSettings::DrawCollectionThreads()
@@ -182,6 +214,8 @@ void LaunchSettings::DrawRunnerOptions(schema::Project const& project,
     auto const resume = project.LatestCheckpoint();
     ImGui::TextWrapped("Resume checkpoint [%s]  %s", std::filesystem::is_regular_file(resume) ? "available" : "missing",
         resume.string().c_str());
+    ImGui::SeparatorText("Learning history");
+    DrawHistory();
     DrawCollectionThreads();
     ImGui::SeparatorText("Evaluation and inference");
     MutedWrapped("Choose a policy for each command. LATEST is the last trained policy. BEST uses the promoted "

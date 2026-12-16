@@ -30,6 +30,13 @@ void Bind(void* module, char const* name, Function& function, std::filesystem::p
     }
 }
 
+/** @brief Finds an optional function of the C API; leaves it null when the library does not have it. */
+template<typename Function>
+void BindOptional(void* module, char const* name, Function& function)
+{
+    function = reinterpret_cast<Function>(component::NativeSymbol(module, name));
+}
+
 /** @brief Refuses a single-agent object on a team DLL, or the reverse. */
 void RequireKind(NetworkLibrary const& library, bool team)
 {
@@ -43,6 +50,13 @@ void RequireKind(NetworkLibrary const& library, bool team)
 }
 
 } // namespace
+
+bool UndoesFailedUpdates(char const* backend) noexcept
+{
+    if (backend == nullptr) return false;
+    std::string_view const name(backend);
+    return name == FixedGraphBackend || name == PPOKIT_GRAPH_DYNAMIC_BACKEND;
+}
 
 std::shared_ptr<NetworkLibrary const> NetworkLibrary::Open(std::string const& reference,
     std::filesystem::path const& directory, schema::TaskSchema const* task)
@@ -110,6 +124,9 @@ std::shared_ptr<NetworkLibrary const> NetworkLibrary::Open(std::string const& re
         Bind(module, "ppokit_learner_updates", f.learnerUpdates, path);
         Bind(module, "ppokit_learner_error", f.learnerError, path);
         Bind(module, "ppokit_learner_destroy", f.learnerDestroy, path);
+        BindOptional(module, "ppokit_learner_set_threads", f.learnerSetThreads);
+        BindOptional(module, "ppokit_learner_decide_all", f.learnerDecideAll);
+        BindOptional(module, "ppokit_learner_value_all", f.learnerValueAll);
     }
     else
     {
@@ -138,6 +155,7 @@ std::shared_ptr<NetworkLibrary const> NetworkLibrary::Open(std::string const& re
         Bind(module, "ppokit_team_learner_updates", f.teamLearnerUpdates, path);
         Bind(module, "ppokit_team_learner_error", f.teamLearnerError, path);
         Bind(module, "ppokit_team_learner_destroy", f.teamLearnerDestroy, path);
+        BindOptional(module, "ppokit_team_learner_set_threads", f.teamLearnerSetThreads);
     }
     return library;
 }
@@ -236,6 +254,55 @@ void Learner::Require(int code, char const* call) const
     {
         throw std::runtime_error(std::string("learner ") + call + ": " + library_->Functions().learnerError(learner_));
     }
+}
+
+void Learner::DecideAll(float const* const* observations, float* const* actions, double* logProbabilities,
+    double* values)
+{
+    NetworkFunctions const& functions = library_->Functions();
+    if (functions.learnerDecideAll != nullptr)
+    {
+        Require(functions.learnerDecideAll(learner_, observations, actions, logProbabilities, values), "decide");
+        return;
+    }
+    std::size_t const environments = Environments();
+    for (std::size_t environment = 0; environment < environments; ++environment)
+    {
+        Decide(observations[environment], actions[environment], logProbabilities[environment], values[environment],
+            static_cast<std::uint32_t>(environment));
+    }
+}
+
+bool Learner::ValuesAtOnce() const noexcept
+{
+    return library_->Functions().learnerValueAll != nullptr;
+}
+
+void Learner::ValueAll(std::uint32_t const* environments, float const* const* observations, double* values,
+    std::size_t count)
+{
+    NetworkFunctions const& functions = library_->Functions();
+    if (functions.learnerValueAll != nullptr)
+    {
+        Require(functions.learnerValueAll(learner_, static_cast<std::uint32_t>(count), environments, observations,
+                    values),
+            "value");
+        return;
+    }
+    for (std::size_t index = 0; index < count; ++index)
+    {
+        values[index] = Value(observations[index], environments[index]);
+    }
+}
+
+bool Learner::SetUpdateThreads(std::size_t threads)
+{
+    if (library_->Functions().learnerSetThreads == nullptr)
+    {
+        return false;
+    }
+    Require(library_->Functions().learnerSetThreads(learner_, static_cast<std::uint32_t>(threads)), "set threads");
+    return true;
 }
 
 std::size_t Learner::Environments() const
@@ -369,6 +436,16 @@ TeamLearner::TeamLearner(std::shared_ptr<NetworkLibrary const> library, std::fil
 TeamLearner::~TeamLearner()
 {
     library_->Functions().teamLearnerDestroy(learner_);
+}
+
+bool TeamLearner::SetUpdateThreads(std::size_t threads)
+{
+    if (library_->Functions().teamLearnerSetThreads == nullptr)
+    {
+        return false;
+    }
+    Require(library_->Functions().teamLearnerSetThreads(learner_, static_cast<std::uint32_t>(threads)), "set threads");
+    return true;
 }
 
 void TeamLearner::Require(int code, char const* call) const

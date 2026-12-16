@@ -3,6 +3,11 @@
  * @brief The network DLL of the reach project (ppokit_add_network_library): its C API gives
  *        exactly what the in-process graph learner gives — same decisions, same updates, same
  *        policy after a save — and reports its errors in words.
+ *
+ * Deciding at once: a learner that decides and values for all its environments in one call
+ * (DecideAll, ValueAll) writes the actions, log-probabilities and values of the calls in turn,
+ * byte for byte, and trains to the same checkpoint: dense networks, more environments than a
+ * batch holds, a convolution, networks with a memory.
  */
 #include "task.hpp"
 
@@ -15,6 +20,10 @@
 #include "ppokit/schema/train_schema.hpp"
 
 #include <cstdlib>
+#include <vector>
+#include <utility>
+#include <random>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -120,6 +129,165 @@ void CollectThroughDll(network::Learner& learner, reach_example::ReachTask& task
     }
 }
 
+/** @brief Bytes of a file after its first line (an artifact's header holds its creation time). */
+std::string BodyOf(std::filesystem::path const& path)
+{
+    std::ifstream input(path, std::ios::binary);
+    std::string header;
+    std::getline(input, header);
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+/**
+ * @brief Two learners of `project` with the same seed collect the same steps, one deciding and
+ *        valuing environment after environment, the other for all of them at once, and update
+ *        twice.
+ * @details Synthetic steps: an environment continues on a new observation, which is valued
+ * as the next value and again at the next decision (the value the learner keeps), or ends
+ * (terminated: no next value; truncated) and starts again from another observation.
+ * @return Whether every action, log-probability and value, both updates' statistics and the
+ *         final training state and policy were the same bytes.
+ */
+bool AtOnceIsInTurn(std::shared_ptr<network::NetworkLibrary const> const& library,
+    std::filesystem::path const& project, std::filesystem::path const& folder)
+{
+    network::Learner inTurn(library, project, 0);
+    network::Learner atOnce(library, project, 0);
+    std::size_t const environments = inTurn.Environments();
+    std::mt19937 rng(97);
+    std::uniform_real_distribution<float> uniform(-1.F, 1.F);
+    auto const draw = [&] {
+        std::vector<float> observation(ObservationSize);
+        for (float& value : observation) value = uniform(rng);
+        return observation;
+    };
+    std::vector<std::vector<float>> current(environments);
+    for (auto& observation : current) observation = draw();
+    std::vector<std::vector<float>> next(environments);
+    std::vector<std::vector<float>> actions(environments, std::vector<float>(ActionSize));
+    std::vector<std::vector<float>> actionsAtOnce = actions;
+    std::vector<double> logProbabilities(environments), values(environments), nextValues(environments);
+    std::vector<double> logProbabilitiesAtOnce(environments), valuesAtOnce(environments), nextValuesAtOnce(environments);
+    std::vector<float const*> observationRows(environments);
+    std::vector<float*> actionRows(environments);
+    std::vector<std::uint32_t> valued(environments);
+    bool same = true;
+    for (int update = 0; update < 2; ++update)
+    {
+        while (!inTurn.Full())
+        {
+            for (std::size_t environment = 0; environment < environments; ++environment)
+            {
+                inTurn.Decide(current[environment].data(), actions[environment].data(), logProbabilities[environment],
+                    values[environment], static_cast<std::uint32_t>(environment));
+                observationRows[environment] = current[environment].data();
+                actionRows[environment] = actionsAtOnce[environment].data();
+            }
+            atOnce.DecideAll(observationRows.data(), actionRows.data(), logProbabilitiesAtOnce.data(), valuesAtOnce.data());
+            same = same && actions == actionsAtOnce
+                && std::memcmp(logProbabilities.data(), logProbabilitiesAtOnce.data(), environments * sizeof(double)) == 0
+                && std::memcmp(values.data(), valuesAtOnce.data(), environments * sizeof(double)) == 0;
+            std::vector<std::uint32_t> ends(environments);
+            std::size_t bootstrapped = 0;
+            for (std::size_t environment = 0; environment < environments; ++environment)
+            {
+                unsigned const chance = rng() % 16;
+                ends[environment] = chance == 0 ? PPOKIT_STEP_TERMINATED : chance == 1 ? PPOKIT_STEP_TRUNCATED : PPOKIT_STEP_RUNNING;
+                next[environment] = draw();
+                if (ends[environment] != PPOKIT_STEP_TERMINATED)
+                {
+                    valued[bootstrapped] = static_cast<std::uint32_t>(environment);
+                    observationRows[bootstrapped] = next[environment].data();
+                    ++bootstrapped;
+                }
+            }
+            atOnce.ValueAll(valued.data(), observationRows.data(), nextValuesAtOnce.data(), bootstrapped);
+            bootstrapped = 0;
+            for (std::size_t environment = 0; environment < environments; ++environment)
+            {
+                PpokitTransition transition{};
+                transition.observation = current[environment].data();
+                transition.action = actions[environment].data();
+                transition.logProbability = logProbabilities[environment];
+                transition.value = values[environment];
+                transition.reward = uniform(rng);
+                transition.end = ends[environment];
+                PpokitTransition other = transition;
+                if (ends[environment] != PPOKIT_STEP_TERMINATED)
+                {
+                    transition.nextValue = inTurn.Value(next[environment].data(), static_cast<std::uint32_t>(environment));
+                    other.nextValue = nextValuesAtOnce[bootstrapped++];
+                    same = same && std::memcmp(&transition.nextValue, &other.nextValue, sizeof(double)) == 0;
+                }
+                inTurn.Append(transition, static_cast<std::uint32_t>(environment));
+                atOnce.Append(other, static_cast<std::uint32_t>(environment));
+                // A continuing episode decides next on the observation just valued; an ended one starts elsewhere.
+                current[environment] = ends[environment] == PPOKIT_STEP_RUNNING ? next[environment] : draw();
+            }
+        }
+        PpokitUpdateStatistics const first = inTurn.Update();
+        PpokitUpdateStatistics const second = atOnce.Update();
+        same = same && std::memcmp(&first, &second, sizeof first) == 0;
+    }
+    std::filesystem::create_directories(folder);
+    inTurn.Save(folder / "in-turn-training.ppokit", folder / "in-turn-policy.ppokit");
+    atOnce.Save(folder / "at-once-training.ppokit", folder / "at-once-policy.ppokit");
+    return same && BodyOf(folder / "in-turn-training.ppokit") == BodyOf(folder / "at-once-training.ppokit")
+        && BodyOf(folder / "in-turn-policy.ppokit") == BodyOf(folder / "at-once-policy.ppokit")
+        && !BodyOf(folder / "at-once-training.ppokit").empty();
+}
+
+/** @brief A copy of the reach project in `folder`, with another training.json and, when given, network.json edited. */
+std::filesystem::path CopyWith(std::filesystem::path const& project, std::filesystem::path const& folder,
+    std::string const& training, std::vector<std::pair<std::string, std::string>> const& networkEdits = {})
+{
+    if (!std::filesystem::exists(folder))
+        std::filesystem::copy(project, folder, std::filesystem::copy_options::recursive);
+    std::ofstream(folder / "training.json") << training;
+    std::ifstream input(folder / "network.json");
+    std::string network((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    input.close();
+    for (auto const& [from, to] : networkEdits)
+    {
+        for (std::size_t at = network.find(from); at != std::string::npos; at = network.find(from, at + to.size()))
+            network.replace(at, from.size(), to);
+    }
+    std::ofstream(folder / "network.json") << network;
+    return folder;
+}
+
+/**
+ * @brief Deciding for all the environments at once is deciding for each in turn, byte for
+ *        byte, through the shared graph library: every kind of network, few and many environments.
+ */
+void DecidingAtOnceIsDecidingInTurn(std::shared_ptr<network::NetworkLibrary const> const& shared,
+    std::filesystem::path const& project, std::filesystem::path const& folder)
+{
+    auto const training = [](std::size_t environments, std::size_t steps, std::string const& more = {}) {
+        return R"({"schema":"ppokit.train/1","ppo":{"rollout_steps":)" + std::to_string(environments * steps)
+            + R"(,"minibatch":32,"epochs":2,"seed":5,"environments":)" + std::to_string(environments) + more + "}}";
+    };
+    std::vector<std::pair<std::string, std::string>> const wide{{R"("width": 32)", R"("width": 96)"}};
+    Check(AtOnceIsInTurn(shared, CopyWith(project, folder / "at-once-3", training(3, 40)), folder / "at-once-3-out"),
+        "deciding at once: three environments (rows computed one by one) decide and train as in turn");
+    Check(AtOnceIsInTurn(shared, CopyWith(project, folder / "at-once-16", training(16, 12), wide), folder / "at-once-16-out"),
+        "deciding at once: sixteen environments of wider networks decide and train as in turn");
+    Check(AtOnceIsInTurn(shared, CopyWith(project, folder / "at-once-70", training(70, 3)), folder / "at-once-70-out"),
+        "deciding at once: more environments than a batch holds decide and train as in turn");
+    std::vector<std::pair<std::string, std::string>> const convolution{
+        {R"("trunk":    { "type": "mlp")", R"("lifted": { "type": "dense", "width": 12, "activation": "tanh" },
+      "scan": { "type": "conv1d", "channels": 2, "filters": 3, "kernel": 3, "padding": "circular" },
+      "trunk":    { "type": "mlp")"},
+        {R"(["features", "trunk"])", R"(["features", "lifted"], ["lifted", "scan"], ["scan", "trunk"])"}};
+    Check(AtOnceIsInTurn(shared, CopyWith(project, folder / "at-once-convolution", training(8, 16), convolution),
+              folder / "at-once-convolution-out"),
+        "deciding at once: networks with a convolution decide and train as in turn");
+    std::filesystem::path const memory = CopyWithActorMemory(project, folder / "at-once-memory");
+    Check(AtOnceIsInTurn(shared, CopyWith(memory, memory, training(6, 16, R"(,"sequence_length":8)")),
+              folder / "at-once-memory-out"),
+        "deciding at once: networks with a memory (decided in turn inside) decide and train as in turn");
+}
+
 } // namespace
 
 int main()
@@ -133,6 +301,12 @@ int main()
     {
         auto const library = network::NetworkLibrary::Open(PPOKIT_REACH_NETWORK);
         library->VerifyTaskContract(reach_example::TaskLayout::SemanticHash);
+        // Only a backend that undoes a failed update may have its state saved after one (ppokit-run).
+        Check(network::UndoesFailedUpdates(library->Info().backend)
+                && network::UndoesFailedUpdates(PPOKIT_GRAPH_DYNAMIC_BACKEND)
+                && !network::UndoesFailedUpdates("native/my-learner") && !network::UndoesFailedUpdates(nullptr)
+                && !network::UndoesFailedUpdates("graph/dynamic/1"),
+            "the PPOKit graph backends undo a failed update; another library is not trusted to");
         bool refusedContract = false;
         try
         {
@@ -271,6 +445,7 @@ int main()
         partial.Save({}, partialPolicy);
         network::Policy readable(shared, project, partialPolicy);
         readable.Act(observation.data(), mean.data(), true);
+        DecidingAtOnceIsDecidingInTurn(shared, project, folder);
         // Several environments (training.json "environments"): the learner says how many it
         // collects from, they append in turn, and each is named when it decides.
         Check(sharedLearner.Environments() == 1, "a learner collects from one environment without the setting");

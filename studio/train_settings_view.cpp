@@ -167,6 +167,17 @@ TrainSettingsView::TrainSettingsView(std::filesystem::path path, bool separateTe
 
 void TrainSettingsView::Draw()
 {
+    (void)DrawPage(nullptr);
+}
+
+std::optional<TuneAction> TrainSettingsView::Draw(TuneContext const& context)
+{
+    return DrawPage(&context);
+}
+
+std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
+{
+    std::optional<TuneAction> asked;
     if (document_.Text() != analysedText_)
     {
         Analyse();
@@ -177,6 +188,13 @@ void TrainSettingsView::Draw()
         DrawHeader();
         ImGui::BeginDisabled(!editingAllowed_);
         DrawVerdict();
+        if (tune != nullptr && tune_)
+        {
+            // The search runs while the page is read-only: its section stays live.
+            ImGui::EndDisabled();
+            asked = tune_->Draw(*tune);
+            ImGui::BeginDisabled(!editingAllowed_);
+        }
         SectionHeader("Main settings");
         if (BeginSettings("main"))
         {
@@ -211,6 +229,7 @@ void TrainSettingsView::Draw()
         scrollToFocused_ = false;
         focusedRowY_.reset();
     }
+    return asked;
 }
 
 void TrainSettingsView::Focus(core::PpoParameter parameter)

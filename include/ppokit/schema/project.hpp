@@ -156,6 +156,16 @@ struct Project final
         return journal.empty() ? Checkpoints() / "metrics.jsonl" : root / journal;
     }
     std::filesystem::path TrainingPolicy() const { return trainingPolicy.empty() ? Policy() : root / trainingPolicy; }
+    /**
+     * @brief Where ppokit-run publishes the progress of the curriculum it runs
+     *        ("ppokit.curriculum-status/1"): externalCurriculumProgress, else
+     *        checkpoints/curriculum-status.json.
+     */
+    std::filesystem::path CurriculumStatus() const
+    {
+        return externalCurriculumProgress.empty() ? Checkpoints() / "curriculum-status.json"
+                                                  : root / externalCurriculumProgress;
+    }
     /** @brief The program's own settings file, or nothing. */
     std::optional<std::filesystem::path> SettingsFile() const;
     /** @brief The project declares a curriculum (externalCurriculum), switched on or off. */
@@ -237,6 +247,13 @@ std::vector<std::filesystem::path> ReadProgramRegistry(std::filesystem::path con
  */
 std::filesystem::path FindLibrary(Project const& project, std::string const& name,
     std::vector<std::filesystem::path> const& knownPrograms);
+
+/**
+ * @brief The files of the project folder FindLibrary tries for the library `name`, in its
+ *        order: the name itself, then, for a name without extension, the name with this
+ *        platform's library extension. None for an empty or absolute name.
+ */
+std::vector<std::filesystem::path> LocalLibraryFiles(Project const& project, std::string const& name);
 
 /** @brief The part of a project a remark is about. */
 enum class ProjectPart

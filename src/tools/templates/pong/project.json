@@ -1,0 +1,17 @@
+{
+  "schema": "ppokit.project/1",
+  "name": "@NAME@",
+  "controlProtocol": "udp/1",
+  "program": {
+    "executable": "ppokit-run",
+    "train": ["train", "--project", "{project}"],
+    "evaluate": ["eval", "--project", "{project}"],
+    "inference": ["play", "--project", "{project}"]
+  },
+  "libraries": {
+    "environment": "@NAME@_environment",
+    "network": "ppokit_graph_network"
+  },
+  "externalCurriculum": "curriculum.json",
+  "externalCurriculumProgress": "checkpoints/curriculum-status.json"@CURRICULUM_SWITCH@
+}

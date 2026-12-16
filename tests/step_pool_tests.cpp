@@ -3,9 +3,22 @@
  * @brief StepPool: every item runs once per Run, always on the same thread and never on two
  *        at once; one thread creates none; a failure is thrown after the barrier, the lowest
  *        failing item first; the pool is reusable and stops cleanly.
+ *
+ * UpdateThreads (the threads of an update's passes): every share of a run runs exactly once,
+ * never two at once on the same share, over many runs that follow closely and runs that
+ * find the threads asleep; no thread before the first pass offered them; a pass inside a
+ * share is not offered the threads again; the ranges of RunRanges cover every item once;
+ * threads the system refuses leave their shares to the caller, and memory that runs out at
+ * start-up is thrown by Start, never by Run.
  */
 #include "ppokit/runtime/step_pool.hpp"
+#include "ppokit/runtime/update_threads.hpp"
+#include "support/test_threads.hpp"
 
+#include <chrono>
+#include <numeric>
+
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <iostream>
@@ -205,6 +218,135 @@ void StopsCleanly()
 
 } // namespace
 
+/** @brief Every share of every run of UpdateThreads runs once, whatever the threads do. */
+void UpdateThreadsRunEveryShareOnce()
+{
+    using ppokit::runtime::UpdateThreads;
+    Check(ppokit::runtime::UpdateThreadCount(1) == 1 && ppokit::runtime::UpdateThreadCount(0) >= 1
+            && ppokit::runtime::UpdateThreadCount(1000000)
+                == std::max<std::size_t>(1, std::thread::hardware_concurrency()),
+        "update threads: auto is one per processor, and a request never exceeds the processors");
+    UpdateThreads none(1);
+    Check(none.Parallel() == nullptr && UpdateThreads(0).Parallel() == nullptr,
+        "update threads: one thread offers nothing to the passes");
+
+    struct Counts final
+    {
+        explicit Counts(std::size_t shares) : runs(shares), inside(shares) {}
+        std::vector<std::atomic<int>> runs;
+        std::vector<std::atomic<int>> inside;
+        std::atomic<bool> overlapped{false};
+        std::atomic<bool> offered{false};
+    };
+    auto const job = [](void* context, std::size_t share) noexcept {
+        Counts& counts = *static_cast<Counts*>(context);
+        if (counts.inside[share].fetch_add(1) != 0) counts.overlapped = true;
+        if (ppokit::graph::ParallelFor(ppokit::graph::ParallelWorkThreshold) != nullptr) counts.offered = true;
+        counts.runs[share].fetch_add(1);
+        counts.inside[share].fetch_sub(1);
+    };
+    for (std::size_t const threads : {std::size_t{2}, std::size_t{3}, std::size_t{4}, std::size_t{9}})
+    {
+        UpdateThreads pool(threads);
+        Counts counts(pool.Shares());
+        ppokit::graph::ParallelScope const scope(pool.Parallel());
+        Check(pool.Parallel() == &pool && pool.Shares() >= threads && pool.Threads() == threads,
+            "update threads: several threads offer themselves, with at least a share each");
+        Check(pool.Started() == 0 && ppokit::graph::ParallelFor(ppokit::graph::ParallelWorkThreshold) == &pool
+                && pool.Started() == threads - 1,
+            "update threads: none before the first pass offered them, all once it is");
+        int const closeRuns = 5000;
+        for (int run = 0; run < closeRuns; ++run) pool.Run(job, &counts);
+        // Runs that find the threads asleep (they watch for a fraction of a millisecond).
+        int const sleepyRuns = 5;
+        for (int run = 0; run < sleepyRuns; ++run)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+            pool.Run(job, &counts);
+        }
+        bool once = true;
+        for (auto const& runs : counts.runs) once = once && runs.load() == closeRuns + sleepyRuns;
+        Check(once && !counts.overlapped, "update threads: every share of every run runs exactly once ("
+            + std::to_string(threads) + " threads)");
+        Check(!counts.offered && ppokit::graph::ParallelFor(ppokit::graph::ParallelWorkThreshold) == &pool,
+            "update threads: a share is not offered the threads, and the caller's offer comes back after a run");
+
+        // RunRanges: consecutive ranges that cover every item once, also with fewer items than shares.
+        for (std::size_t const items : {std::size_t{1}, std::size_t{3}, std::size_t{64}, std::size_t{1001}})
+        {
+            std::vector<std::atomic<int>> seen(items);
+            ppokit::graph::RunRanges(pool, items, [&seen](std::size_t first, std::size_t last) noexcept {
+                for (std::size_t item = first; item < last; ++item) seen[item].fetch_add(1);
+            });
+            bool covered = true;
+            for (auto const& count : seen) covered = covered && count.load() == 1;
+            Check(covered, "update threads: the ranges of a run cover every item once");
+        }
+    }
+    // Destroyed without a run (no thread was ever created), and right after one (threads awake).
+    {
+        UpdateThreads unused(4);
+    }
+    {
+        UpdateThreads used(4);
+        Counts counts(used.Shares());
+        used.Start();
+        used.Run(job, &counts);
+    }
+}
+
+namespace {
+
+/** @brief Counts the runs of each share. */
+void CountShare(void* context, std::size_t share) noexcept
+{
+    static_cast<std::vector<std::atomic<int>>*>(context)->at(share).fetch_add(1);
+}
+
+/** @brief Whether every share of `pool` runs once per Run, `runs` times. */
+bool EveryShareRuns(ppokit::runtime::UpdateThreads& pool, int runs)
+{
+    std::vector<std::atomic<int>> counts(pool.Shares());
+    for (int run = 0; run < runs; ++run)
+    {
+        pool.Run(&CountShare, &counts);
+    }
+    return std::all_of(counts.begin(), counts.end(), [runs](std::atomic<int> const& count) { return count.load() == runs; });
+}
+
+} // namespace
+
+/**
+ * @brief Threads the system refuses leave the caller with their shares; memory that runs out
+ *        at start-up is thrown by Start (before any pass), never by Run.
+ */
+void UpdateThreadsThatCannotStart()
+{
+    using ppokit::runtime::UpdateThreads;
+    UpdateThreads refused(4, &ppokit::tests::RefuseEveryThread);
+    refused.Start();
+    Check(refused.Started() == 0 && EveryShareRuns(refused, 100),
+        "update threads: with every thread refused, the caller runs every share");
+    UpdateThreads partial(4, &ppokit::tests::GiveOneThread);
+    partial.Start();
+    Check(partial.Started() == 1 && EveryShareRuns(partial, 100),
+        "update threads: with some threads refused, those started and the caller run every share");
+    UpdateThreads starved(4, &ppokit::tests::NoMemoryForThreads);
+    bool thrown = false;
+    try
+    {
+        starved.Start();
+    }
+    catch (std::bad_alloc const&)
+    {
+        thrown = true;
+    }
+    Check(thrown && starved.Started() == 0 && EveryShareRuns(starved, 10),
+        "update threads: memory that runs out at start-up is thrown by Start, and Run still runs every share");
+    UpdateThreads never(4);
+    Check(EveryShareRuns(never, 10) && never.Started() == 0, "update threads: before Start, the caller runs every share");
+}
+
 int main()
 {
     OneThreadIsTheCaller();
@@ -212,6 +354,8 @@ int main()
     LowestFailureIsThrownAfterTheBarrier();
     SizesAreChecked();
     StopsCleanly();
+    UpdateThreadsRunEveryShareOnce();
+    UpdateThreadsThatCannotStart();
     if (failures != 0)
     {
         std::cerr << failures << " step pool check(s) failed\n";

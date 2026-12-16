@@ -2,8 +2,8 @@
  * @file include/ppokit/eval/evaluation.hpp
  * @brief Evaluation suites (files `eval/<suite>.json`), their results and gates.
  * @details An evaluation replays a frozen policy on seeds that training never uses,
- * and checks gates. AGENTS.md requires this independent-seed evaluation before any
- * learned behaviour is trusted: unit tests do not prove convergence.
+ * and checks gates. Trust a learned behaviour only after such an independent-seed
+ * evaluation: unit tests do not prove convergence.
  *
  * @code{.json}
  * {
@@ -114,6 +114,8 @@ std::vector<std::string> MetricNames(std::vector<schema::EpisodeMetric> const& m
 
 /**
  * @brief Parses and validates an evaluation suite.
+ * @param text Contents of the suite file (JSON).
+ * @param sourceName File name used in error messages.
  * @param metrics Episode metrics of the task (task.json "metrics"); none by default.
  * @throws ppokit::schema::SchemaError naming the faulty key, e.g. "smoke.json: gates.succes_rate: unknown metric".
  */
@@ -126,6 +128,13 @@ EvaluationSuite LoadEvaluationSuite(std::filesystem::path const& path,
 
 /** @brief The suite as JSON text (the format ParseEvaluationSuite reads), for the studio. */
 std::string SuiteToJson(EvaluationSuite const& suite);
+
+/**
+ * @brief The identity of a suite as it is played: SHA-256 of SuiteToJson, in hexadecimal.
+ * @details Recorded with what a suite produced (an evaluation report, a timeline), and compared
+ * with the suite of the project to tell whether that product still describes it.
+ */
+std::string SuiteSha256(EvaluationSuite const& suite);
 
 /**
  * @brief Rejects a suite that shares a seed with training.

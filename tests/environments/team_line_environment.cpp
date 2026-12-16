@@ -24,6 +24,7 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -36,11 +37,42 @@ constexpr std::size_t DefaultTeamSize = 2;
 constexpr std::size_t ObservationSize = 2;
 constexpr std::size_t ActionSize = 1;
 constexpr std::size_t Channels = 2;
+/**
+ * @brief World floats per agent row. The variant built with PPOKIT_TEST_TEAM_WORLD publishes
+ *        each agent's position, so that a team's evaluation can be replayed (eval --replay).
+ */
+#if defined(PPOKIT_TEST_TEAM_WORLD)
+constexpr std::size_t WorldSize = 1;
+#else
+constexpr std::size_t WorldSize = 0;
+#endif
 constexpr std::size_t EpisodeSteps = 40;
 constexpr std::size_t LeaveStep = 6;
 constexpr double Speed = 0.2;
 constexpr double ArrivalRadius = 0.05;
 constexpr double RewardBound = 0.15;
+/**
+ * @brief A channel weight from which the reward is no longer bounded: the rewards of such a
+ *        weight are finite but overflow the value error of a learner, the update it cannot
+ *        make (the failed update of the ppokit-run tests).
+ */
+constexpr double UnboundedRewardWeight = 1.0e30;
+
+/**
+ * @brief The step of the run (all episodes) from which the rewards are unbounded, as with a
+ *        weight of UnboundedRewardWeight, read from the project's unbounded-step.fixture: the
+ *        failed update of the ppokit-run tests at a step they choose. 0 without the file.
+ */
+std::size_t UnboundedFromStep(std::filesystem::path const& project)
+{
+    std::size_t step = 0;
+    std::ifstream input(project / "unbounded-step.fixture");
+    if (input && !(input >> step))
+    {
+        throw std::runtime_error("unbounded-step.fixture holds the number of a step");
+    }
+    return step;
+}
 
 class TeamLineEnvironment final
 {
@@ -50,12 +82,12 @@ public:
     /** @brief Every state is in the object: several environments of a run may step on several threads. */
     static constexpr bool ParallelInstances = true;
 
-    TeamLineEnvironment(std::filesystem::path const& /*project*/, std::uint64_t seed)
-        : random_(static_cast<std::uint32_t>(seed))
+    TeamLineEnvironment(std::filesystem::path const& project, std::uint64_t seed)
+        : random_(static_cast<std::uint32_t>(seed)), unboundedFromStep_(UnboundedFromStep(project))
     {
     }
 
-    void Reset(float* observations, std::uint8_t* available, float* /*world*/)
+    void Reset(float* observations, std::uint8_t* available, float* world)
     {
         std::uniform_real_distribution<double> start(-1.0, 1.0);
         step_ = 0;
@@ -68,6 +100,7 @@ public:
             position_[agent] = present_[agent] ? start(random_) : 0.0;
         }
         Write(observations, available);
+        WriteWorld(world);
     }
 
     void ResetEvaluation(std::uint32_t seed, std::uint32_t episode, std::uint32_t /*episodes*/, float* observations,
@@ -95,18 +128,19 @@ public:
     }
 
     /** @brief Agent one leaves between decisions, changing the mask and observation used by the next action. */
-    void BeginStep(float* observations, std::uint8_t* available, float* /*world*/)
+    void BeginStep(float* observations, std::uint8_t* available, float* world)
     {
         ++begun_;
         if (step_ == LeaveStep)
         {
             present_[1] = false;
             Write(observations, available);
+            WriteWorld(world);
         }
     }
 
     ppokit::runtime::StepEnd Step(float const* actions, float* observations, std::uint8_t* available,
-        float* /*world*/, double* rewards, double* rewardChannels)
+        float* world, double* rewards, double* rewardChannels)
     {
         if (stageAwaitsEpisode_)
         {
@@ -114,6 +148,7 @@ public:
         }
         std::fill(rewards, rewards + Capacity, 0.0);
         std::fill(rewardChannels, rewardChannels + Capacity * Channels, 0.0);
+        ++runSteps_;
         for (std::size_t agent = 0; agent < Capacity; ++agent)
         {
             if (present_[agent])
@@ -123,6 +158,7 @@ public:
         }
         ++step_;
         Write(observations, available);
+        WriteWorld(world);
         reached_ = AllArrived();
         if (reached_)
         {
@@ -153,10 +189,21 @@ private:
         double const velocity = std::clamp(static_cast<double>(action), -1.0, 1.0);
         position_[agent] += Speed * velocity;
         double const after = std::abs(position_[agent]);
-        channels[0] = weights_[0] * (before - after);
-        channels[1] = after < ArrivalRadius ? weights_[1] : 0.0;
-        reward = std::clamp(channels[0] + channels[1], -RewardBound, RewardBound);
+        double const scale = Unbounded() ? UnboundedRewardWeight : 1.0;
+        channels[0] = scale * weights_[0] * (before - after);
+        channels[1] = after < ArrivalRadius ? scale * weights_[1] : 0.0;
+        double const total = channels[0] + channels[1];
+        reward = RewardIsBounded() ? std::clamp(total, -RewardBound, RewardBound) : total;
     }
+
+    bool RewardIsBounded() const noexcept
+    {
+        return !Unbounded() && std::abs(weights_[0]) < UnboundedRewardWeight
+            && std::abs(weights_[1]) < UnboundedRewardWeight;
+    }
+
+    /** @brief Whether the step being made is at or after the step of unbounded-step.fixture. */
+    bool Unbounded() const noexcept { return unboundedFromStep_ != 0 && runSteps_ >= unboundedFromStep_; }
 
     bool AllArrived() const noexcept
     {
@@ -183,6 +230,16 @@ private:
         }
     }
 
+    /** @brief The world of the present agents (absent rows zero); nothing for a host that asks for none. */
+    void WriteWorld(float* world) const
+    {
+        if (world == nullptr || WorldSize == 0) return;
+        for (std::size_t agent = 0; agent < Capacity; ++agent)
+        {
+            world[agent * WorldSize] = present_[agent] ? static_cast<float>(position_[agent]) : 0.F;
+        }
+    }
+
     std::mt19937 random_;
     std::array<double, Capacity> position_{};
     std::array<bool, Capacity> present_{};
@@ -193,8 +250,12 @@ private:
     std::size_t step_ = 0;
     std::size_t begun_ = 0;
     bool reached_ = false;
+    /** @brief Steps of the run, all episodes (training and evaluation alike). */
+    std::size_t runSteps_ = 0;
+    /** @brief See UnboundedFromStep. */
+    std::size_t const unboundedFromStep_;
 };
 
 } // namespace
 
-PPOKIT_ENVIRONMENT(TeamLineEnvironment, "team_line", ObservationSize, ActionSize, Channels, 0)
+PPOKIT_ENVIRONMENT(TeamLineEnvironment, "team_line", ObservationSize, ActionSize, Channels, WorldSize)

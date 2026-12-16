@@ -1,0 +1,16 @@
+{
+  "schema": "ppokit.curriculum/1",
+  "id": "@NAME@-corridor",
+  "stages": [
+    {
+      "name": "short",
+      "payload": { "corridor_length": [1, 3] },
+      "promotion": { "source": "episode", "metric": "success", "window": 100, "threshold": 0.9 }
+    },
+    {
+      "name": "long",
+      "payload": { "corridor_length": [4, 8] },
+      "promotion": { "source": "episode", "metric": "success", "window": 100, "threshold": 0.9 }
+    }
+  ]
+}

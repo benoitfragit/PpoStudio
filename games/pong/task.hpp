@@ -80,6 +80,7 @@ public:
         SetVelocity(side, -1.0);
         steps_ = 0;
         hits_ = 0;
+        missed_ = false;
         channels_.fill(0.0);
         return Observe();
     }
@@ -96,6 +97,7 @@ public:
         {
             ++hits_;
         }
+        missed_ = missed;
 
         SetChannel(Channel::Hit, hit ? HitReward : 0.0);
         SetChannel(Channel::Miss, missed ? MissPenalty : 0.0);
@@ -122,6 +124,19 @@ public:
 
     /** @brief Whether the episode returned the ball GoalHits times. */
     bool Succeeded() const noexcept { return hits_ >= GoalHits; }
+
+    /** @brief Centre of the ball in the court (the unit square, y upwards), for the world. */
+    double BallX() const noexcept { return ballX_; }
+    double BallY() const noexcept { return ballY_; }
+
+    /** @brief Centre of the paddle along the bottom edge, for the world. */
+    double PaddleX() const noexcept { return paddleX_; }
+
+    /** @brief Returns of the episode so far. */
+    int Hits() const noexcept { return hits_; }
+
+    /** @brief Whether the last step lost the ball. */
+    bool Missed() const noexcept { return missed_; }
 
     /** @brief Weighted value of every reward channel for the last step, in task.json order. */
     double const* LastRewardChannels() const noexcept { return channels_.data(); }
@@ -251,6 +266,7 @@ private:
     double ballVy_ = 0.0;
     int steps_ = 0;
     int hits_ = 0;
+    bool missed_ = false;
 };
 
 } // namespace pong_game

@@ -56,6 +56,8 @@ public:
 
     /**
      * @brief Writes one frame.
+     * @param sequence Number of the frame; grows by one per frame sent.
+     * @param agents Agent rows in the frame.
      * @param values One pointer per port, each to agents x size values.
      * @return The frame's size in bytes (Data() holds it), 0 for too many agents.
      */

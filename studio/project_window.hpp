@@ -2,7 +2,8 @@
  * @file studio/project_window.hpp
  * @brief One project open in the studio: a top bar (the project, what runs, Train, Evaluate
  *        and Play, or Pause and Stop while a program runs), a menu in three groups (Set up,
- *        Train, Follow) and the view of the section chosen.
+ *        Train, Follow) and the view of the section chosen. Follow holds Run, the Time machine
+ *        (the snapshots of the training replayed, time_machine_view.hpp) and the Console.
  * @details Everything is read from and written to the project folder (schema/project.hpp).
  * A section whose configuration has a problem carries an amber dot in the menu: hovering it
  * shows the message, and the same message is the first line of its view.
@@ -20,6 +21,7 @@
 #include "scenario_view.hpp"
 #include "launch_settings.hpp"
 #include "studio_icons.hpp"
+#include "time_machine_view.hpp"
 #include "train_settings_view.hpp"
 #include "training_dashboard_view.hpp"
 
@@ -55,9 +57,11 @@ public:
         Curriculum,
         Run,
         Console,
+        /** @brief The snapshots of the training replayed on the same episodes; in the menu after Run. */
+        TimeMachine,
     };
     /** @brief Number of sections. */
-    static constexpr std::size_t SectionCount = 9;
+    static constexpr std::size_t SectionCount = 10;
 
     /** @brief A problem in the configuration of a section: what is wrong, and why or what to do. */
     struct SectionIssue final
@@ -112,6 +116,52 @@ public:
     bool Launch(schema::ProjectCommand command);
     /** @brief Whether a command of the project may start now: it exists, nothing runs, no viewer is closing. */
     bool CanLaunch(schema::ProjectCommand command) const;
+    /**
+     * @brief Starts `ppokit-run timeline` on the project (saving first): each snapshot of the
+     *        learning history plays the suite, for the Time machine. Its console shows in
+     *        Console, its progress on the Time machine page; Stop ends it.
+     * @param suite Suite to play; empty for every suite of the project.
+     * @return False, with the reason in Status(), when it cannot start.
+     */
+    bool LaunchTimeline(std::string const& suite);
+    /** @brief Whether a timeline is being built. */
+    bool BuildingTimeline() const noexcept { return timelineRunning_; }
+    /**
+     * @brief Starts `ppokit-run tune` on the project (saving first): "Find good settings" of
+     *        the Training page. Its console shows in Console, its progress and its leaderboard
+     *        on the Training page; Stop ends it. training.json is not changed.
+     * @param budgetUpdates Updates the finalists train for (the button uses the default).
+     * @return False, with the reason in Status(), when it cannot start.
+     */
+    bool LaunchTune(std::uint64_t budgetUpdates = editor::DefaultTuneBudgetUpdates);
+    /** @brief Whether a search of settings is running. */
+    bool SearchingSettings() const noexcept { return tuneRunning_; }
+    /**
+     * @brief Writes the winner of the last search into training.json (editor::ApplyTuneWinner,
+     *        as `ppokit-run tune --apply` does) and shows the new values on the Training page.
+     * @return False, with the reason in Status(), when nothing was applied.
+     */
+    bool ApplyTune();
+    /**
+     * @brief Opens ppokit-viewer on replays (the snapshots of a timeline), in place of a
+     *        viewer already open.
+     * @details A viewer already open is ended first; the new one starts at a later poll,
+     *          once the old process has exited (ReplayViewerPending() until then). A second
+     *          request while one waits replaces it.
+     * @param request The replays, with their labels, and the one shown first.
+     * @return False, with the reason in Status(), when the viewer cannot open them.
+     */
+    bool OpenReplayViewer(ReplayRequest const& request);
+    /** @brief Whether a replay viewer waits for the previous viewer to exit before it starts. */
+    bool ReplayViewerPending() const noexcept { return pendingReplay_.has_value(); }
+    /**
+     * @brief "Build the project first: ..." with the commands, when a library of the project is
+     *        not built yet; empty otherwise. Train, Evaluate, Play, Build timeline and the search
+     *        of settings refuse to start with it in Status().
+     */
+    std::string BuildHint() const;
+    /** @brief Whether ppokit-viewer runs (a run's viewer or a replay viewer). */
+    bool ViewerRunning() noexcept { return viewer_.Running(); }
     /** @brief Asks the program to save and stop after its current update. */
     void RequestStop();
     /** @brief Starts graceful training shutdown. False while a checkpoint is still pending. */
@@ -140,6 +190,8 @@ public:
     std::uint32_t WatchedEnvironment() const noexcept { return watchedEnvironment_; }
 
     std::string const& Status() const noexcept { return status_; }
+    /** @brief Whether Status() is shown as a problem (a failure), not as information. */
+    bool StatusIsError() const noexcept { return statusIsError_; }
     /**
      * @brief Where the next Train starts from ("Latest checkpoint: update 870. Train continues
      *        from it by default."), as the tooltip of Train says it; empty when it does not apply.
@@ -191,6 +243,10 @@ public:
      */
     void OpenTrainingSetting(std::string const& setting);
     EvaluationView* Evaluation() noexcept { return evaluation_.get(); }
+    /** @brief The Time machine page. */
+    TimeMachineView& TimeMachine() noexcept { return timeMachine_; }
+    /** @brief The choices of the next launches ("Keep learning history", the training start...). */
+    LaunchSettings& Launching() noexcept { return launchSettings_; }
 
 private:
     void Open();
@@ -227,6 +283,11 @@ private:
     void DrawMessages();
     /** @brief "Stop" until a stop was asked, then "Kill". */
     char const* StopLabel() const noexcept;
+    /**
+     * @brief Says how the program ended: finished, stopped by the user (not an error, whatever
+     *        its exit code), or failed with its exit code.
+     */
+    void ReportEnd(std::string const& what, int code);
     void StopOrKill();
     /** @brief Stop the viewer independently, with a short forced-termination deadline. */
     void RequestViewerStop();
@@ -287,6 +348,26 @@ private:
     /** @brief The confirmation of a change of kind: what it invalidates, then Change or Cancel. */
     void DrawActionKindConfirmation();
     void DrawRun();
+    /** @brief The Time machine page, and what it asks to start (a timeline, the viewer on replays). */
+    void DrawTimeMachine();
+    /** @brief What the Time machine page cannot know by itself: the suites, what runs, the viewer. */
+    TimeMachineContext TimeMachineState() const;
+    /** @brief Checks again, now and then, whether the viewer can open a replay of the project. */
+    void RefreshReplayViewerProblem();
+    /** @brief The console lines of the timeline being built, from its command line on. */
+    std::vector<std::string> TimelineConsole() const;
+    /** @brief The console lines after the last command line that holds `commandWord` (" tune "). */
+    std::vector<std::string> ConsoleSince(char const* commandWord) const;
+    /** @brief What the section "Find good settings" cannot know by itself: what runs, whether a suite ranks. */
+    TuneContext TuneState() const;
+    /** @brief Marks the window as running a program that reads the project (a timeline, a search). */
+    void BeginReadOnlyRun();
+    /**
+     * @brief The view library of the project's Visualiseur: the first observer of network.json
+     *        that sends frames (a "port" setting).
+     * @return Its library; empty, with the reason in `problem`, when the project has none.
+     */
+    std::filesystem::path VisualiseurLibrary(std::string& problem) const;
     void DrawConsole();
     /** @brief The tabs All, Evaluations and Warnings with their counts, the search field and "Follow the end". */
     void DrawConsoleFilters();
@@ -299,7 +380,13 @@ private:
     /** @brief Opens Curriculum, on the curriculum as it is on disk. */
     void OpenCurriculum();
     /** @brief The BEST figure of the Overview: the BEST of the first suite that keeps one. */
-    OverviewFigure BestOfProject() const;
+    /** @param lastEvaluation The last evaluation of the training, to say why it promoted no BEST. */
+    OverviewFigure BestOfProject(std::optional<runtime::EvaluationRecord> const& lastEvaluation) const;
+    /**
+     * @brief "How it learns" of the Overview: the numbers of training.json (else of the journal),
+     *        and the MAPPO diagram for a team project.
+     */
+    OverviewGuide GuideOfProject(runtime::RunLog const& log) const;
     /** @brief New console lines, and the end of the program. */
     void Poll();
     /** @brief Whether a local or attached active run owns the persisted configuration. */
@@ -322,10 +409,30 @@ private:
      * @param quietWithoutVisualiseur True: a project without one says nothing (automatic opening).
      */
     void OpenViewer(bool quietWithoutVisualiseur = false);
+    /**
+     * @brief Libraries of a project trained by ppokit-run that are not found: the environment
+     *        and network of project.json, the components of network.json.
+     */
+    std::vector<std::string> MissingLibraries() const;
+    /** @brief Says "Build the project first" (BuildHint) and returns true when libraries are missing. */
+    bool RefuseWithoutLibraries();
+    /** @brief Starts ppokit-viewer on replays; the previous viewer has exited. False with a status on failure. */
+    bool StartReplayViewer(ReplayRequest const& request);
+    /** @brief Starts the replay viewer waiting in pendingReplay_ once the previous viewer has exited. */
+    void StartPendingReplayViewer();
 
     schema::Project project_;
     ScenarioView scenario_;
     LaunchSettings launchSettings_;
+    /** @brief The Time machine page: it reads the checkpoints folder, which a reload does not move. */
+    TimeMachineView timeMachine_;
+    /** @brief Why the viewer cannot open a replay (no viewer, no Visualiseur); empty when it can. And when it was checked. */
+    std::string replayViewerProblem_;
+    std::optional<std::chrono::steady_clock::time_point> replayViewerCheckedAt_;
+    /** @brief Whether the program that runs is `ppokit-run timeline` (running_ then says Evaluate). */
+    bool timelineRunning_ = false;
+    /** @brief Whether the program that runs is `ppokit-run tune` (running_ then says Evaluate). */
+    bool tuneRunning_ = false;
     std::vector<schema::PolicyReference> references_;
     std::vector<std::filesystem::path> programs_;
     std::optional<schema::TaskSchema> task_;
@@ -336,6 +443,8 @@ private:
     std::unique_ptr<TrainingDashboardView> dashboard_;
     /** @brief The Overview as last read, and when: it is read again after OverviewPeriod. */
     OverviewModel overview_;
+    /** @brief Whether "How it learns" is open on the Overview, and the step it explains. */
+    OverviewState overviewState_;
     std::optional<std::chrono::steady_clock::time_point> overviewReadAt_;
     /** @brief What the launch settings ask of the training checkpoint, as of the last RefreshTrainStart. */
     editor::TrainStart trainStartMode_ = editor::TrainStart::Default;
@@ -352,7 +461,11 @@ private:
     std::uint32_t requestedEnvironment_ = 0;
     std::unique_ptr<ipc::Supervisor> viewerControl_;
     std::optional<std::chrono::steady_clock::time_point> viewerStopAt_;
+    /** @brief Replays to open once the viewer that was ended for them has exited. */
+    std::optional<ReplayRequest> pendingReplay_;
     bool escalated_ = false;
+    /** @brief Whether the user asked the program in progress to stop (Stop or Kill). */
+    bool userStopped_ = false;
     ImVec2 stopButtonCenter_{};
     editor::Process process_;
     /** @brief ppokit-viewer, opened from the View button; independent of the run. */

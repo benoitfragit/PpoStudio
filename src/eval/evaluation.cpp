@@ -5,6 +5,7 @@
 #include "ppokit/eval/evaluation.hpp"
 
 #include "../schema/json_validation.hpp"
+#include "ppokit/artifacts/sha256.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -459,6 +460,11 @@ std::string SuiteToJson(EvaluationSuite const& suite)
         json["best"] = ranking;
     }
     return json.dump(2) + "\n";
+}
+
+std::string SuiteSha256(EvaluationSuite const& suite)
+{
+    return artifacts::Sha256Hex(SuiteToJson(suite));
 }
 
 void RequireDisjointSeeds(EvaluationSuite const& suite, std::vector<std::uint32_t> const& trainingSeeds)

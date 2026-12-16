@@ -26,10 +26,12 @@ struct EvaluationStopped final {};
 
 /**
  * @brief Plays `suite.episodesPerSeed` episodes on a fresh task for every seed.
+ * @param suite Seeds, episodes per seed and gates of the campaign.
  * @param makeTask Callable returning a task (Reset/Step, see runtime/collector.hpp) for a seed.
  * @param policy Object with `Mean(observation)` returning the deterministic action.
  * @param maximumSteps Safety bound on an episode; reaching it is an error, because a task
  *        must end its episodes itself (terminate or truncate).
+ * @param watcher Called after every step; null for none.
  * @throws std::runtime_error when an episode exceeds `maximumSteps`.
  */
 template<typename TaskFactory, typename Policy>

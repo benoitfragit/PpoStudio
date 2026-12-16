@@ -83,6 +83,9 @@ inline double AdaptLearningRate(double rate, double kl, double targetKl, double 
 
 /**
  * @brief Entropy coefficient of an update.
+ * @param schedule Constant, Linear or Exponential (training.json "entropy_schedule").
+ * @param initial Coefficient of the first update.
+ * @param final Coefficient reached after `span` updates.
  * @param updates Updates made before this one.
  * @param span Updates over which the coefficient moves from `initial` to `final` (positive).
  */

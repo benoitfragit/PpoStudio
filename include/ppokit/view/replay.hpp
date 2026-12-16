@@ -45,6 +45,8 @@ inline constexpr std::uint16_t ReplayVersion = 1;
  * @details The packed form is a sequence of `zeros:u32  literal:u32  literal bytes`: `zeros`
  * zero bytes, then `literal` bytes copied as they are. A run shorter than the eight bytes of
  * the two counts stays in the literal bytes.
+ * @param data Bytes to pack.
+ * @param size Number of bytes.
  * @param packed Receives the packed form; its previous content is dropped.
  */
 inline void PackZeroRuns(unsigned char const* data, std::size_t size, std::vector<unsigned char>& packed)
@@ -89,6 +91,9 @@ inline void PackZeroRuns(unsigned char const* data, std::size_t size, std::vecto
 
 /**
  * @brief Restores bytes packed by PackZeroRuns.
+ * @param packed The packed form.
+ * @param packedSize Bytes of the packed form.
+ * @param size Number of bytes it must describe.
  * @param bytes Receives exactly `size` bytes.
  * @return False when the packed form does not describe `size` bytes.
  */
@@ -161,6 +166,8 @@ public:
 
     /**
      * @brief Records one step.
+     * @param episode, step Episode and step of the record.
+     * @param agents Agent rows in `world`.
      * @param world `agents` rows of rowSize values, as the environment wrote them.
      * @return False when the step has too many agents or the file can no longer be written.
      */

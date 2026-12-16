@@ -139,6 +139,9 @@ public:
      * @param actor Graph with one output per head kind the layout uses, in the order
      *        Gaussian, Bernoulli, categorical.
      * @param critic Graph with one value output.
+     * @param layout Action heads, input slices of both graphs and observation normalization.
+     * @param settings PPO settings, validated here; their seed seeds the sampling.
+     * @param observationSize, actionSize Values of one observation and of one action (positive).
      * @throws std::invalid_argument when the layout, the graphs and the sizes disagree.
      */
     GraphLearnerCore(Graph actor, Graph critic, PolicyLayout layout, core::PpoSettings const& settings,
@@ -172,6 +175,7 @@ public:
                                         "the actor (one Adam): use \"constant\"");
         }
         Initialize();
+        randomAtLastUpdate_ = rng_;
         ReserveBatch(DefaultBatchRows);
         if (Joint())
         {
@@ -210,6 +214,10 @@ public:
 
     /**
      * @brief Samples into actionSize values; observation contains observationSize values.
+     * @param observation observationSize values.
+     * @param action Receives the sampled action, actionSize values.
+     * @param logProbability Receives the log-probability of the sampled action.
+     * @param value Receives the critic value of the observation.
      * @param environment Environment the observation comes from (see Value).
      */
     void Decide(float const* observation, float* action, double& logProbability, double& value,
@@ -231,6 +239,8 @@ public:
     /**
      * @brief Deterministic action: Gaussian means, 1 where a Bernoulli logit is positive, the
      *        most likely category; 0 for the inactive components.
+     * @param observation observationSize values.
+     * @param action Receives actionSize values.
      * @param environment Environment the observation comes from: an actor with memory
      *        continues from the state of that environment's previous step (StartEpisode).
      */
@@ -255,6 +265,7 @@ public:
      * changed: an update or a load forgets it. Once the critic graph has been handed out
      * (Critic), its parameters may change at any time without the learner knowing, so
      * nothing is kept any more and every call evaluates the critic.
+     * @param observation observationSize values.
      * @param environment Environment the observation comes from: each one keeps its own last
      *        value, so environments collected together still value each state once.
      * @throws std::out_of_range for an environment beyond those reserved.
@@ -270,6 +281,83 @@ public:
     }
 
     /**
+     * @brief Decide for the environments `0` to `count - 1` at once: what `count` calls of
+     *        Decide, environment 0 first, write and leave behind, bit for bit.
+     * @details One pass of the actor over all the observations, then the actions are drawn
+     * environment after environment (the sampling stream is the one of the calls in turn),
+     * then one pass of the critic over the observations whose value is not kept. Networks
+     * with a memory decide in turn, as they always did.
+     * @param observations, actions One buffer per environment, in environment order.
+     * @param logProbabilities, values `count` values.
+     * @param count Environments decided for, from 0 to `count - 1`.
+     * @throws std::out_of_range for more environments than reserved; what Decide throws.
+     */
+    void DecideAll(float const* const* observations, float* const* actions, double* logProbabilities, double* values,
+        std::size_t count)
+    {
+        if (count == 0)
+        {
+            return;
+        }
+        RequireEnvironment(count - 1);
+        if (recurrent_ || count == 1)
+        {
+            for (std::size_t environment = 0; environment < count; ++environment)
+            {
+                Decide(observations[environment], actions[environment], logProbabilities[environment],
+                    values[environment], environment);
+            }
+            return;
+        }
+        for (std::size_t first = 0; first < count; first += batchRows_)
+        {
+            std::size_t const rows = std::min(batchRows_, count - first);
+            for (std::size_t row = 0; row < rows; ++row)
+            {
+                RequireFinite(observations[first + row]);
+                networkObservations_[row] = NetworkRow(row, observations[first + row]);
+            }
+            actor_.Forward(actorInputs_.BindRows(networkObservations_.data(), rows), rows);
+            RequireFiniteActorOutputs();
+            for (std::size_t row = 0; row < rows; ++row)
+            {
+                BindDistribution(row, observations[first + row]);
+                LearnerRandom random(rng_);
+                logProbabilities[first + row] = distribution_.Sample(random, actions[first + row]);
+            }
+        }
+        ValueRows(nullptr, observations, values, count);
+    }
+
+    /**
+     * @brief Value for `count` observations, each of one environment: what `count` calls of
+     *        Value write and keep, bit for bit, with one pass of the critic over the
+     *        observations whose value is not kept. A critic with a memory values them in turn.
+     * @param environments The environment of each observation (each at most once).
+     * @param observations One observation per entry.
+     * @param values Receives `count` values.
+     * @param count Number of observations.
+     * @throws std::out_of_range for an environment beyond those reserved; what Value throws.
+     */
+    void ValueAll(std::uint32_t const* environments, float const* const* observations, double* values,
+        std::size_t count)
+    {
+        for (std::size_t index = 0; index < count; ++index)
+        {
+            RequireEnvironment(environments[index]);
+        }
+        if (criticStateSize_ != 0)
+        {
+            for (std::size_t index = 0; index < count; ++index)
+            {
+                values[index] = PeekValue(observations[index], environments[index]);
+            }
+            return;
+        }
+        ValueRows(environments, observations, values, count);
+    }
+
+    /**
      * @brief Critic forward passes Value has run since construction.
      * @details Tells a kept value from an evaluation, for tests and measurements of the
      * collection: a state valued twice in a row counts once.
@@ -278,9 +366,16 @@ public:
 
     /**
      * @brief Runs one PPO update on a full rollout, then empties it.
-     * @details On failure the rollout stays full. All trained weights, Adam states, the
-     *          update count and the shuffle RNG retain their values from before the update.
-     * @throws std::runtime_error when a loss or optimizer step becomes non-finite.
+     * @details On failure the rollout stays full and the learner, in memory, is as before
+     *          the call: trained weights, Adam states, value and observation statistics, kept
+     *          values, update count and generator (after the draws of the rollout), so that a
+     *          retry, or a later Update, trains as if nothing had happened; only the probes,
+     *          measures of the update, are left empty. The learner then remembers the failure
+     *          (UpdateFailed) until the next completed update or LoadTraining, and a
+     *          SaveTraining meanwhile writes update N, the last completed one.
+     * @throws std::invalid_argument for a rollout that is not full or not of the learner's
+     *         sizes (nothing is attempted); std::runtime_error when a loss or optimizer step
+     *         becomes non-finite, or what the advantages, the threads or an allocation throw.
      */
     template<typename Buffer>
     core::UpdateStatistics Update(Buffer& buffer)
@@ -293,29 +388,26 @@ public:
         {
             throw std::invalid_argument("PPOKit graph learner: rollout dimensions differ from the learner");
         }
+        // The passes of the update may share its rows between the learner's threads (SetParallel).
+        ParallelScope const threads(parallel_);
         core::UpdateStatistics statistics;
-        statistics.explainedVariance = runtime::PpoUpdateEngine::Prepare(buffer, settings_.gamma, settings_.lambda,
-            [](std::size_t) {});
-        entropyCoefficient_ = core::ScheduledEntropyCoefficient(settings_.entropySchedule,
-            settings_.entropyCoefficient, settings_.finalEntropyCoefficient, settings_.entropyScheduleUpdates, updates_);
-        core::RunningMoments const valueStatisticsBefore = valueNormalizer_.Moments();
-        PublishValueTargets(buffer);
-        updateEngine_.ResetOrder(buffer.Size());
-        // The critic changes from the first minibatch on, and stays changed if the update fails.
-        ForgetKeptValues();
-        policyBackup_.Capture(Joint() ? *jointOptimizer_ : *actorOptimizer_);
-        if (criticOptimizer_)
-        {
-            criticBackup_.Capture(*criticOptimizer_);
-        }
-        auto const randomBefore = rng_;
         runtime::PpoSampleCounts counts;
-        ResetProbes();
-        ResetStepMeasures();
         try
         {
+            // Before the first change: everything below is undone in one place (RollbackUpdate).
+            BeginUpdate();
+            statistics.explainedVariance = runtime::PpoUpdateEngine::Prepare(buffer, settings_.gamma,
+                settings_.lambda, [](std::size_t) {});
+            entropyCoefficient_ = core::ScheduledEntropyCoefficient(settings_.entropySchedule,
+                settings_.entropyCoefficient, settings_.finalEntropyCoefficient, settings_.entropyScheduleUpdates,
+                updates_);
+            PublishValueTargets(buffer);
+            updateEngine_.ResetOrder(buffer.Size());
+            // The critic and the scale of its values change from the first minibatch on.
+            ForgetKeptValues();
+            ResetProbes();
+            ResetStepMeasures();
             counts = recurrent_ ? TrainSequenceEpochs(buffer, statistics) : TrainEpochs(buffer, statistics);
-            // Inside the rollback: a failed publication undoes the whole update, never half of it.
             if (observationNormalizer_.Running())
             {
                 statistics.normalizationKl = PublishObservationStatistics(buffer);
@@ -323,13 +415,7 @@ public:
         }
         catch (...)
         {
-            policyBackup_.Restore();
-            criticBackup_.Restore();
-            CopySharedValues();
-            rng_ = randomBefore;
-            valueNormalizer_.Restore(valueStatisticsBefore);
-            probing_ = false;
-            ResetProbes();
+            RollbackUpdate();
             throw;
         }
         probing_ = false;
@@ -339,8 +425,21 @@ public:
         recordedSteps_ = 0;
         statistics.updates = ++updates_;
         AdaptActorLearningRate(statistics, counts);
+        randomAtLastUpdate_ = rng_;
+        updateFailed_ = false;
+        beforeUpdate_.Release();
         return statistics;
     }
+
+    /**
+     * @brief Threads the passes of the following updates may share their rows between
+     *        (ppokit/graph/parallel.hpp); null, as after construction, for the calling thread alone.
+     * @details They change the time an update takes and nothing it computes. They start at
+     * the first pass large enough for them: a start-up that throws (memory) fails that update,
+     * which is undone as any failed update. `threads` must outlive the learner or be
+     * withdrawn (null) first.
+     */
+    void SetParallel(Parallel* threads) noexcept { parallel_ = threads; }
 
     /** @brief Actor learning rate the next update steps with (the schedule's when it adapts). */
     double ActorLearningRate() const noexcept { return actorLearningRate_; }
@@ -391,6 +490,7 @@ public:
      * @brief Networks with memory: reports the step that followed the last Decide of
      *        `environment`, once per collected step.
      * @param row Index in the rollout of the transition of that step.
+     * @param environment Environment of that step.
      * @param end How the step ended: after the end of an episode the next decision of the
      *        environment starts from cleared states.
      * @throws std::out_of_range for a row beyond ReserveRollout or an unknown environment.
@@ -455,6 +555,17 @@ public:
         return gaussianHead_->CurrentLogStd(component);
     }
 
+    /**
+     * @brief The action distribution as the last actor forward pass bound it: valid after
+     *        Mean or Decide, until the next call that runs the actor (Mean, Decide, Update,
+     *        a load).
+     * @details Read-only, for inspection tools (the decision X-ray): its Outputs() are the
+     * means, log standard deviations and logits the last action was chosen from. Reading it
+     * runs no network, draws no random number and moves no memory.
+     * @return The distribution; before the first Mean or Decide its outputs are null.
+     */
+    heads::ActionDistribution<double> const& Distribution() const noexcept { return distribution_; }
+
     /** @brief True when critic blocks share actor parameters: one loss and one optimizer. */
     bool Joint() const noexcept { return !ties_.empty(); }
 
@@ -505,7 +616,19 @@ public:
     }
 
     /**
+     * @brief True from an Update that failed (and was undone) until the next completed
+     *        Update or LoadTraining.
+     */
+    bool UpdateFailed() const noexcept { return updateFailed_; }
+
+    /**
      * @brief Writes everything a resume needs, atomically: networks, Adam, random state, update count.
+     * @details After a failed update (UpdateFailed) it writes update N, the last completed one,
+     *          byte for byte what a save at N wrote: the weights, Adam states, statistics and
+     *          update count in memory are those of update N (the failure undid the rest), and
+     *          the generator written is the copy kept at update N, before the draws of the
+     *          rollout the update could not learn from. The learner in memory is unchanged.
+     * @param path Destination file, replaced atomically.
      * @param identity What these networks are (schema::ArtifactIdentityOf of the task and graph).
      */
     void SaveTraining(std::filesystem::path const& path, artifacts::ArtifactIdentity const& identity)
@@ -521,26 +644,33 @@ public:
 
     /**
      * @brief Resumes from a training checkpoint.
+     * @param path Training checkpoint written by SaveTraining.
      * @param expected Identity of the networks this learner was built from.
+     * @return The header of the checkpoint, read with the bytes loaded (one opening of the file).
      * @throws artifacts::ArtifactMismatch for another task or network; std::runtime_error
      *         for a policy checkpoint or a damaged file. The learner is unchanged on failure.
      */
-    void LoadTraining(std::filesystem::path const& path, artifacts::ArtifactIdentity const& expected)
+    artifacts::ArtifactHeader LoadTraining(
+        std::filesystem::path const& path, artifacts::ArtifactIdentity const& expected)
     {
         ForgetKeptValues();
-        Read(path, expected, true);
+        artifacts::ArtifactHeader header = Read(path, expected, true);
         StartEpisodes();
+        return header;
     }
 
     /**
      * @brief Loads the actor of a policy or training checkpoint; the critic and optimizers are
      *        unchanged, except the shared blocks, which are the actor's.
+     * @return The header of the checkpoint, read with the bytes loaded (one opening of the file).
      */
-    void LoadPolicy(std::filesystem::path const& path, artifacts::ArtifactIdentity const& expected)
+    artifacts::ArtifactHeader LoadPolicy(
+        std::filesystem::path const& path, artifacts::ArtifactIdentity const& expected)
     {
         ForgetKeptValues();
-        Read(path, expected, false);
+        artifacts::ArtifactHeader header = Read(path, expected, false);
         StartEpisodes();
+        return header;
     }
 
     /** @brief Updates made, including those of a loaded training state. */
@@ -576,6 +706,10 @@ public:
     }
 
 private:
+    /** @brief The snapshot of UpdatedValues an update is undone with. */
+    using UpdatedState = runtime::UpdateSnapshot<std::mt19937, core::ValueNormalizer, core::ObservationNormalizer,
+        double, std::vector<std::uint8_t>>;
+
     static std::size_t RequirePositive(std::size_t dimension)
     {
         if (dimension == 0)
@@ -711,6 +845,57 @@ private:
             valueKnown_[environment] = 1;
         }
         return value;
+    }
+
+    /**
+     * @brief KeptValue for `count` observations at once: the values kept are read, the others
+     *        come from passes of the critic over up to a batch of them, and are kept in turn.
+     * @param environments The environment of each observation; null for `0 .. count - 1`.
+     */
+    void ValueRows(std::uint32_t const* environments, float const* const* observations, double* values,
+        std::size_t count)
+    {
+        std::size_t next = 0;
+        while (next < count)
+        {
+            // The observations of this pass: those whose value is not kept, up to a batch of them.
+            std::size_t rows = 0;
+            for (; next < count && rows < batchRows_; ++next)
+            {
+                std::size_t const environment = environments != nullptr ? environments[next] : next;
+                float const* const observation = observations[next];
+                if (valueKnown_[environment] != 0
+                    && std::memcmp(observation, &valuedObservation_[environment * observationSize_],
+                           observationSize_ * sizeof(float)) == 0)
+                {
+                    values[next] = knownValue_[environment];
+                    continue;
+                }
+                RequireFinite(observation);
+                batchIndices_[rows] = next;
+                networkObservations_[rows] = NetworkRow(rows, observation);
+                ++rows;
+            }
+            if (rows == 0)
+            {
+                continue;
+            }
+            float const* const outputs = critic_.Forward(criticInputs_.BindRows(networkObservations_.data(), rows), rows).values;
+            for (std::size_t row = 0; row < rows; ++row)
+            {
+                std::size_t const index = batchIndices_[row];
+                std::size_t const environment = environments != nullptr ? environments[index] : index;
+                ++criticEvaluations_;
+                double const value = RequireFiniteValue(valueNormalizer_.Denormalize(outputs[row]));
+                values[index] = value;
+                if (keepsValue_)
+                {
+                    knownValue_[environment] = value;
+                    std::copy_n(observations[index], observationSize_, &valuedObservation_[environment * observationSize_]);
+                    valueKnown_[environment] = 1;
+                }
+            }
+        }
     }
 
     /** @brief The critic may have changed: no value kept by Value holds any more. */
@@ -1348,6 +1533,57 @@ private:
         critic_.Backward(valueGradient_.data());
     }
 
+    /**
+     * @brief The learner's own values an update changes besides the networks and their Adam
+     *        states, in the order of UpdatedState: generator, value and observation
+     *        statistics, entropy coefficient in force, values kept per environment.
+     */
+    UpdatedState::References UpdatedValues() noexcept
+    {
+        return {rng_, valueNormalizer_, observationNormalizer_, entropyCoefficient_, valueKnown_};
+    }
+
+    /**
+     * @brief Takes what an update may change, before its first change: weights and Adam
+     *        states (Adam::UpdateBackup), then UpdatedValues.
+     * @throws std::bad_alloc at the first update (the copies take their size): the learner is
+     *         then unchanged, and RollbackUpdate puts nothing back.
+     */
+    void BeginUpdate()
+    {
+        policyBackup_.Capture(Joint() ? *jointOptimizer_ : *actorOptimizer_);
+        if (criticOptimizer_)
+        {
+            criticBackup_.Capture(*criticOptimizer_);
+        }
+        // Last: a snapshot that is restorable is complete, Adam states included.
+        beforeUpdate_.Capture(UpdatedValues());
+    }
+
+    /**
+     * @brief Undoes the update in progress, wherever it failed: what BeginUpdate took is put
+     *        back, the probes are left empty, and the failure is remembered (UpdateFailed).
+     */
+    void RollbackUpdate() noexcept
+    {
+        probing_ = false;
+        ResetProbes();
+        updateFailed_ = true;
+        if (!beforeUpdate_.Restore(UpdatedValues()))
+        {
+            return;
+        }
+        policyBackup_.Restore();
+        criticBackup_.Restore();
+        CopySharedValues();
+        if (recurrent_)
+        {
+            // The state pointers of an interrupted pass must not outlive it.
+            actor_.BindStates(nullptr);
+            critic_.BindStates(nullptr);
+        }
+    }
+
     void ResetStepMeasures() noexcept
     {
         actorSteps_ = core::RunningMean{};
@@ -1403,72 +1639,60 @@ private:
      *         the statistics of the collection and the same policy reading the new ones (the
      *         estimator of approx_kl, on the actions taken). A network with memory starts each
      *         row from the state recorded at its collection.
-     * @details On failure the statistics are those of the collection.
+     * @details On failure, Update's rollback puts back the statistics of the collection.
      */
     template<typename Buffer>
     double PublishObservationStatistics(Buffer const& buffer)
     {
         collectionNormalizer_ = observationNormalizer_;
-        try
+        for (std::size_t index = 0; index < buffer.Size(); ++index)
         {
-            for (std::size_t index = 0; index < buffer.Size(); ++index)
+            observationNormalizer_.Observe(buffer[index].observation.data());
+        }
+        observationNormalizer_.Publish();
+        double shift = 0.0;
+        std::size_t samples = 0;
+        for (std::size_t first = 0; first < buffer.Size();)
+        {
+            std::size_t rows = 0;
+            for (; first < buffer.Size() && rows < batchRows_; ++first)
             {
-                observationNormalizer_.Observe(buffer[index].observation.data());
-            }
-            observationNormalizer_.Publish();
-            double shift = 0.0;
-            std::size_t samples = 0;
-            for (std::size_t first = 0; first < buffer.Size();)
-            {
-                std::size_t rows = 0;
-                for (; first < buffer.Size() && rows < batchRows_; ++first)
-                {
-                    if (!buffer[first].learnable)
-                    {
-                        continue;
-                    }
-                    batchIndices_[rows] = first;
-                    batchObservations_[rows] = buffer[first].observation.data();
-                    if (recurrent_)
-                    {
-                        actorStateRows_[rows] = rolloutActorStates_.data() + first * actorStateSize_;
-                    }
-                    ++rows;
-                }
-                if (rows == 0)
+                if (!buffer[first].learnable)
                 {
                     continue;
                 }
-                ActorLogProbabilities(buffer, rows, collectionNormalizer_, 0);
-                ActorLogProbabilities(buffer, rows, observationNormalizer_, rows);
-                for (std::size_t row = 0; row < rows; ++row)
+                batchIndices_[rows] = first;
+                batchObservations_[rows] = buffer[first].observation.data();
+                if (recurrent_)
                 {
-                    double const change = rowLogProbabilities_[rows + row] - rowLogProbabilities_[row];
-                    shift += std::expm1(change) - change;
+                    actorStateRows_[rows] = rolloutActorStates_.data() + first * actorStateSize_;
                 }
-                samples += rows;
+                ++rows;
             }
-            if (recurrent_)
+            if (rows == 0)
             {
-                actor_.BindStates(nullptr);
+                continue;
             }
-            ForgetKeptValues();
-            double const kl = samples == 0 ? 0.0 : shift / static_cast<double>(samples);
-            if (!std::isfinite(kl))
+            ActorLogProbabilities(buffer, rows, collectionNormalizer_, 0);
+            ActorLogProbabilities(buffer, rows, observationNormalizer_, rows);
+            for (std::size_t row = 0; row < rows; ++row)
             {
-                throw std::runtime_error("PPOKit graph learner: non-finite policy shift of the observation statistics");
+                double const change = rowLogProbabilities_[rows + row] - rowLogProbabilities_[row];
+                shift += std::expm1(change) - change;
             }
-            return kl;
+            samples += rows;
         }
-        catch (...)
+        if (recurrent_)
         {
-            if (recurrent_)
-            {
-                actor_.BindStates(nullptr);
-            }
-            observationNormalizer_ = collectionNormalizer_;
-            throw;
+            actor_.BindStates(nullptr);
         }
+        ForgetKeptValues();
+        double const kl = samples == 0 ? 0.0 : shift / static_cast<double>(samples);
+        if (!std::isfinite(kl))
+        {
+            throw std::runtime_error("PPOKit graph learner: non-finite policy shift of the observation statistics");
+        }
+        return kl;
     }
 
     /**
@@ -1617,6 +1841,13 @@ private:
         }
     }
 
+    /**
+     * @brief The generator a training checkpoint holds: rng_, or after a failed update
+     *        (UpdateFailed) the copy kept at the last completed update (randomAtLastUpdate_).
+     */
+    std::mt19937 const& SavedGenerator() const noexcept { return updateFailed_ ? randomAtLastUpdate_ : rng_; }
+
+    /** @brief Writes a checkpoint of `kind` atomically; a training one holds SavedGenerator(). */
     void Write(std::filesystem::path const& path, artifacts::ArtifactIdentity const& identity,
         artifacts::ArtifactKind kind)
     {
@@ -1645,19 +1876,21 @@ private:
                 if (Joint())
                 {
                     checkpoint::WriteAdam(out, "adam", jointOptimizer_->Save());
-                    checkpoint::WriteRandomState(out, rng_);
+                    checkpoint::WriteRandomState(out, SavedGenerator());
                     WriteStabilization(out);
                     return;
                 }
                 checkpoint::WriteAdam(out, "actor_adam", actorOptimizer_->Save());
                 checkpoint::WriteAdam(out, "critic_adam", criticOptimizer_->Save());
-                checkpoint::WriteRandomState(out, rng_);
+                checkpoint::WriteRandomState(out, SavedGenerator());
                 WriteStabilization(out);
             },
             artifacts::AtomicWriteOptions{}, "PPOKit graph learner checkpoint");
     }
 
-    void Read(std::filesystem::path const& path, artifacts::ArtifactIdentity const& expected, bool training)
+    /** @brief Loads a checkpoint (all or nothing) and returns its header, read from the same stream. */
+    artifacts::ArtifactHeader Read(
+        std::filesystem::path const& path, artifacts::ArtifactIdentity const& expected, bool training)
     {
         std::string const source = path.filename().string();
         std::ifstream in(path, std::ios::binary);
@@ -1684,7 +1917,7 @@ private:
             RestoreObservationStatistics(observationStatistics, source);
             checkpoint::Apply(actor, actorParameters);
             CopySharedValues();
-            return;
+            return header;
         }
         std::vector<Parameter*> const criticParameters = critic_.Parameters();
         checkpoint::Tensors const critic =
@@ -1700,11 +1933,11 @@ private:
             checkpoint::Apply(critic, criticParameters);
             CopySharedValues();
             jointOptimizer_->Restore(std::move(state));
-            rng_ = rng;
+            RestoreGenerator(rng);
             settings_.seed = header.seed;
             updates_ = header.updates;
             ApplyStabilization(stabilization);
-            return;
+            return header;
         }
         Adam::State actorState = checkpoint::ReadAdam(in, "actor_adam", actorParameters, source);
         Adam::State criticState = checkpoint::ReadAdam(in, "critic_adam", criticParameters, source);
@@ -1717,10 +1950,22 @@ private:
         checkpoint::Apply(critic, criticParameters);
         actorOptimizer_->Restore(std::move(actorState));
         criticOptimizer_->Restore(std::move(criticState));
-        rng_ = rng;
+        RestoreGenerator(rng);
         settings_.seed = header.seed;
         updates_ = header.updates;
         ApplyStabilization(stabilization);
+        return header;
+    }
+
+    /**
+     * @brief The generator of a training checkpoint, read at an update boundary
+     *        (randomAtLastUpdate_ too); a failed update before it is forgotten.
+     */
+    void RestoreGenerator(std::mt19937 const& engine) noexcept
+    {
+        rng_ = engine;
+        randomAtLastUpdate_ = engine;
+        updateFailed_ = false;
     }
 
     /** @brief Parameters of one block, in the order the graph lists them. */
@@ -1846,10 +2091,15 @@ private:
     /** @brief With shared blocks: (actor parameter, critic copy) pairs and the one optimizer. */
     std::vector<std::pair<Parameter*, Parameter*>> ties_;
     std::unique_ptr<Adam> jointOptimizer_;
+    /** @brief Weights and Adam states before the update in progress (BeginUpdate). */
     Adam::UpdateBackup policyBackup_;
     Adam::UpdateBackup criticBackup_;
+    /** @brief UpdatedValues before the update in progress (BeginUpdate), restorable until it completes. */
+    UpdatedState beforeUpdate_;
     /** @brief Rows an update sends through the graphs at once (ReserveBatch). */
     std::size_t batchRows_ = 1;
+    /** @brief Threads offered to the passes of an update (SetParallel); null for none. */
+    Parallel* parallel_ = nullptr;
     /** @brief Rollout index and observation of each row of the batch being trained. */
     std::vector<std::size_t> batchIndices_;
     std::vector<float const*> batchObservations_;
@@ -1875,6 +2125,14 @@ private:
     bool keepsValue_ = true;
     std::uint64_t criticEvaluations_ = 0;
     std::mt19937 rng_;
+    /**
+     * @brief The generator as the last completed update (or the initialization, or the
+     *        checkpoint read) left it. Never used to train: SaveTraining writes it after a failed
+     *        update, so that what is published then is update N, byte for byte.
+     */
+    std::mt19937 randomAtLastUpdate_;
+    /** @brief The last Update failed and was undone (UpdateFailed). */
+    bool updateFailed_ = false;
     std::uint64_t updates_ = 0;
     GraphProbes* actorProbes_ = nullptr;
     GraphProbes* criticProbes_ = nullptr;
@@ -1973,9 +2231,12 @@ public:
     using GraphLearnerCore::CriticEvaluations;
     using GraphLearnerCore::Joint;
     using GraphLearnerCore::ReserveBatch;
+    using GraphLearnerCore::SetParallel;
     using GraphLearnerCore::LogStd;
+    using GraphLearnerCore::Distribution;
     using GraphLearnerCore::SetProbes;
     using GraphLearnerCore::SaveTraining;
+    using GraphLearnerCore::UpdateFailed;
     using GraphLearnerCore::SavePolicy;
     using GraphLearnerCore::LoadTraining;
     using GraphLearnerCore::LoadPolicy;

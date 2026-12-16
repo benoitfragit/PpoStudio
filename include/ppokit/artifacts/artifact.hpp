@@ -107,6 +107,9 @@ ArtifactHeader ParseHeaderLine(std::string_view line, std::string const& source)
 
 /**
  * @brief Reads and validates a checkpoint header before decoding its backend-specific payload.
+ * @param input Stream at the start of the checkpoint; its header line is read.
+ * @param expected Identity of the networks the caller built (task, graphs, engine).
+ * @param source File name used in error messages.
  * @param requireTraining True for resume; false for inference (either kind contains an actor).
  * @throws ArtifactMismatch or std::runtime_error without modifying any model state.
  */
@@ -129,6 +132,7 @@ ArtifactHeader ReadArtifactHeader(std::filesystem::path const& path);
  * its environment.
  * @param saved Identity in the checkpoint.
  * @param current Identity of what the program built from its task.json and graph.json.
+ * @param source File name used in error messages.
  * @throws ArtifactMismatch listing every difference in plain words.
  */
 void RequireCompatible(ArtifactIdentity const& saved, ArtifactIdentity const& current, std::string const& source);
