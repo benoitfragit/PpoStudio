@@ -170,6 +170,25 @@ stage that must go on training). Train with `--until-curriculum` to stop when th
 stage passes: with `--until-passed` alone, Pong stopped at update 180 still in its first
 stage and failed its confirmation.
 
+Rehearsals keep earlier stages in training. `"block_updates"` (top level, default 20) cuts
+training into blocks; a stage's `"rehearsal_weights"` gives each stage a number of blocks,
+its own included, shared out by a smooth weighted round robin:
+
+```json
+{ "name": "hard", "rehearsal_weights": { "easy": 1, "medium": 1, "hard": 3 },
+  "promotion": { "source": "evaluation", "suite": "hard_validation", "metric": "success.rate", "threshold": 0.9 } }
+```
+
+`"rehearsal_clock"` (top level) says where the blocks are counted from. `"stage"`, the
+default, restarts the cycle at every promotion: a stage promoted within its first blocks
+never reaches the rehearsals placed late in its cycle, and stages that pass quickly one after
+another can train for a long time without rehearsing at all. `"run"` counts the blocks from
+the start of the run, so the cycle goes on across promotions and each rehearsal keeps its
+share however fast the stages pass; updates trained with the curriculum switched off are not
+counted. Changing the clock changes the plan, and a run resumes only under the plan it
+started with: to change it, start again from a `transfer`red checkpoint
+(`train --resume --curriculum-stage NAME`).
+
 ## eval/*.json: evaluation suites
 
 ```json

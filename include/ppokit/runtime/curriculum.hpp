@@ -21,6 +21,14 @@
  * their success rate reaches the threshold, and a new empty window starts either way), by an
  * evaluation suite or by a budget of updates. `"auto_advance": false` keeps a stage: the last
  * stage of a curriculum that must go on training (the full task) uses it.
+ *
+ * Rehearsals: training is cut into blocks of `block_updates` updates, and a stage's
+ * `"rehearsal_weights"` (stage name -> number of blocks, its own name included) shares those
+ * blocks between it and earlier stages by a smooth weighted round robin. `"rehearsal_clock"`
+ * says where the blocks are counted from: `"stage"` (default) restarts the cycle at each
+ * promotion, so a stage promoted within a few blocks never reaches the rehearsals placed late
+ * in its cycle; `"run"` counts from the start of the run, so the cycle goes on across
+ * promotions and every rehearsal keeps its share however fast the stages pass.
  */
 #pragma once
 
@@ -67,6 +75,15 @@ struct OrchestrationStage final
     std::vector<std::uint32_t> rehearsalWeights;
 };
 
+/** @brief Where the rehearsal schedule counts its blocks from. */
+enum class RehearsalClock : std::uint8_t
+{
+    /** @brief From the start of the current stage: every promotion restarts the cycle (historical). */
+    Stage,
+    /** @brief From update 0 of the run: the cycle goes on across promotions. */
+    Run,
+};
+
 /** @brief Ordered stages plus deterministic rehearsal scheduling. */
 struct OrchestrationPlan final
 {
@@ -76,6 +93,13 @@ struct OrchestrationPlan final
     std::uint64_t blockUpdates = 20;
     std::uint64_t primaryUpdates = 0;
     std::uint64_t priorUpdates = 0;
+    /**
+     * @brief Clock of every rehearsal schedule ("rehearsal_clock" of curriculum.json).
+     * @details With Stage, a stage promoted within its first blocks never reaches the
+     *          rehearsals that come late in its cycle. With Run, each stage still uses its own
+     *          weights, but the position in the cycle follows the run's update counter.
+     */
+    RehearsalClock rehearsalClock = RehearsalClock::Stage;
 };
 
 /** @brief Result of a curriculum event, including the reason shown by CLI and Studio. */
@@ -122,9 +146,14 @@ public:
     CurriculumDecision RecordEvaluation(std::string const& suite,
         std::vector<std::pair<std::string, double>> const& metrics, bool passed);
 
-    /** @brief Starts at an exact stage/window/update state. */
+    /**
+     * @brief Starts at an exact stage/window/update state.
+     * @param skippedUpdates Updates of the run trained without the curriculum (SkipUpdates):
+     *        the Run rehearsal clock does not count them.
+     */
     void Restore(std::size_t stage, std::size_t episodes, std::size_t successes,
-        std::uint64_t stageStartUpdate = 0, std::uint64_t lastUpdate = 0, bool completed = false);
+        std::uint64_t stageStartUpdate = 0, std::uint64_t lastUpdate = 0, bool completed = false,
+        std::uint64_t skippedUpdates = 0);
     /**
      * @brief Continues after `updates` updates were trained without the curriculum (it was
      *        switched off): they count for no stage, neither for an update budget nor for the
@@ -134,6 +163,7 @@ public:
     {
         stageStartUpdate_ += updates;
         lastUpdate_ += updates;
+        skippedUpdates_ += updates;
     }
     std::optional<std::size_t> StageIndex(std::string const& name) const;
     /** @brief Versioned state used in the publication generation. */
@@ -154,6 +184,8 @@ private:
     PromotionWindow window_;
     std::uint64_t stageStartUpdate_ = 0;
     std::uint64_t lastUpdate_ = 0;
+    /** @brief Updates trained while the curriculum was switched off, kept out of the Run clock. */
+    std::uint64_t skippedUpdates_ = 0;
     bool completed_ = false;
     std::string lastReason_ = "Curriculum has not received a result yet.";
     std::string lastEvaluation_;

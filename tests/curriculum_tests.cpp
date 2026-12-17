@@ -9,7 +9,10 @@
 #include "sample_task_layout.hpp"
 
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -274,6 +277,160 @@ void PausedUpdatesCountForNoStage()
         "the update budget of the stage ends after as many curriculum updates, with or without a pause");
 }
 
+/**
+ * @brief A plan whose stages pass every two updates, each rehearsing the first stage one block
+ *        out of five: the shape of a curriculum whose stages pass faster than their cycle.
+ */
+ppokit::runtime::OrchestrationPlan FastStagesPlan(ppokit::runtime::RehearsalClock clock)
+{
+    using namespace ppokit::runtime;
+    OrchestrationPlan plan;
+    plan.id = "fast-stages";
+    plan.blockUpdates = 1;
+    plan.rehearsalClock = clock;
+    for (std::size_t index = 0; index <= 25; ++index)
+    {
+        OrchestrationStage stage;
+        stage.name = index == 0 ? std::string("patrol") : "combat-" + std::to_string(index);
+        stage.promotion.source = PromotionSource::Updates;
+        stage.promotion.updates = 2;
+        if (index != 0)
+        {
+            stage.rehearsalWeights.assign(index + 1, 0);
+            stage.rehearsalWeights.front() = 1;
+            stage.rehearsalWeights.back() = 4;
+        }
+        plan.stages.push_back(stage);
+    }
+    plan.stages.back().autoAdvance = false;
+    return plan;
+}
+
+/** @brief Number of updates in (from, to] whose block rehearses the first stage. */
+std::size_t FirstStageBlocks(ppokit::runtime::CurriculumEngine& engine, std::uint64_t from, std::uint64_t to)
+{
+    std::size_t blocks = 0;
+    for (std::uint64_t update = from + 1; update <= to; ++update)
+    {
+        engine.RecordUpdate(update);
+        if (engine.ActiveStage() == 0) ++blocks;
+    }
+    return blocks;
+}
+
+/**
+ * @brief The "run" rehearsal clock: the cycle goes on across promotions, pauses stay out of
+ *        it, resume continues it exactly, and curriculum.json selects it.
+ */
+void RunClockKeepsRehearsalsAcrossPromotions()
+{
+    using namespace ppokit::runtime;
+    CurriculumEngine stageClock(FastStagesPlan(RehearsalClock::Stage));
+    stageClock.Restore(1, 0, 0, 0, 0);
+    CurriculumEngine runClock(FastStagesPlan(RehearsalClock::Run));
+    runClock.Restore(1, 0, 0, 0, 0);
+    Check(FirstStageBlocks(stageClock, 0, 40) == 0,
+        "stage clock: a stage promoted within two blocks never reaches a rehearsal late in its cycle");
+    Check(FirstStageBlocks(runClock, 0, 40) == 8 && runClock.Stage() == 21,
+        "run clock: the rehearsal keeps its share (8 of 40 blocks) while the stages pass at the same pace");
+    Check(stageClock.StateJson().find("skipped_updates") == std::string::npos
+            && runClock.StateJson().find("\"skipped_updates\":0") != std::string::npos,
+        "only a run clock state carries the updates trained without the curriculum");
+
+    bool otherClockRejected = false;
+    try
+    {
+        CurriculumEngine other(FastStagesPlan(RehearsalClock::Stage));
+        other.RestoreJson(runClock.StateJson());
+    }
+    catch (std::invalid_argument const&)
+    {
+        otherClockRejected = true;
+    }
+    Check(otherClockRejected, "resume rejects a state saved under the other rehearsal clock");
+
+    CurriculumEngine continuous(FastStagesPlan(RehearsalClock::Run));
+    continuous.Restore(1, 0, 0, 0, 0);
+    CurriculumEngine interrupted(FastStagesPlan(RehearsalClock::Run));
+    interrupted.Restore(1, 0, 0, 0, 0);
+    FirstStageBlocks(continuous, 0, 23);
+    FirstStageBlocks(interrupted, 0, 23);
+    CurriculumEngine resumed(FastStagesPlan(RehearsalClock::Run));
+    resumed.RestoreJson(interrupted.StateJson());
+    bool sameAfterResume = true;
+    for (std::uint64_t update = 24; update <= 40; ++update)
+    {
+        continuous.RecordUpdate(update);
+        resumed.RecordUpdate(update);
+        sameAfterResume = sameAfterResume && continuous.Stage() == resumed.Stage()
+            && continuous.ActiveStage() == resumed.ActiveStage();
+    }
+    Check(sameAfterResume, "run clock: a resumed run continues the rehearsal cycle exactly");
+
+    // 51 updates of standard training at update 23 (not a multiple of the 5-block cycle), then
+    // the curriculum is switched on again.
+    CurriculumEngine paused(FastStagesPlan(RehearsalClock::Run));
+    paused.RestoreJson(interrupted.StateJson());
+    paused.SkipUpdates(51);
+    CurriculumEngine pausedResumed(FastStagesPlan(RehearsalClock::Run));
+    pausedResumed.RestoreJson(paused.StateJson());
+    Check(paused.ActiveStage() == interrupted.ActiveStage() && pausedResumed.ActiveStage() == interrupted.ActiveStage()
+            && paused.StateJson().find("\"skipped_updates\":51") != std::string::npos,
+        "run clock: a pause keeps the active rehearsal, and the saved state keeps the skipped updates");
+    bool sameAfterPause = true;
+    for (std::uint64_t update = 24; update <= 40; ++update)
+    {
+        interrupted.RecordUpdate(update);
+        paused.RecordUpdate(update + 51);
+        pausedResumed.RecordUpdate(update + 51);
+        sameAfterPause = sameAfterPause && interrupted.Stage() == paused.Stage()
+            && interrupted.ActiveStage() == paused.ActiveStage() && paused.ActiveStage() == pausedResumed.ActiveStage();
+    }
+    Check(sameAfterPause, "run clock: the updates trained without the curriculum do not move the rehearsal cycle");
+
+    bool tooManySkippedRejected = false;
+    try
+    {
+        CurriculumEngine invalid(FastStagesPlan(RehearsalClock::Run));
+        invalid.Restore(1, 0, 0, 10, 20, false, 21);
+    }
+    catch (std::invalid_argument const&)
+    {
+        tooManySkippedRejected = true;
+    }
+    Check(tooManySkippedRejected, "resume rejects more skipped updates than trained updates");
+
+    std::filesystem::path const file = std::filesystem::temp_directory_path() / "ppokit_rehearsal_clock.json";
+    auto load = [&file](std::string const& clock) {
+        {
+            std::ofstream out(file, std::ios::trunc);
+            out << R"({"schema": "ppokit.curriculum/1", "id": "clock", )" << clock
+                << R"("stages": [{"name": "a", "promotion": {"source": "updates", "updates": 5}},
+                    {"name": "b", "promotion": {"source": "updates", "updates": 5},
+                     "rehearsal_weights": {"a": 1, "b": 3}}]})";
+        }
+        return LoadOrchestrationPlan(file);
+    };
+    auto refused = [&load](std::string const& clock) {
+        try
+        {
+            load(clock);
+        }
+        catch (std::invalid_argument const&)
+        {
+            return true;
+        }
+        return false;
+    };
+    Check(load("").rehearsalClock == RehearsalClock::Stage
+            && load(R"("rehearsal_clock": "stage", )").rehearsalClock == RehearsalClock::Stage
+            && load(R"("rehearsal_clock": "run", )").rehearsalClock == RehearsalClock::Run,
+        "curriculum.json: rehearsal_clock is 'stage' by default, or 'run'");
+    Check(refused(R"("rehearsal_clock": "Run", )") && refused(R"("rehearsal_clock": 1, )"),
+        "curriculum.json: any other rehearsal_clock is refused");
+    std::filesystem::remove(file);
+}
+
 void GeneratedScenarioIsTyped()
 {
     std::vector<double> const values{12.5, 1.0, 1.0, 3.0};
@@ -293,6 +450,7 @@ int main()
         ValidatesFiles();
         CommonEngineDecisions();
         PausedUpdatesCountForNoStage();
+        RunClockKeepsRehearsalsAcrossPromotions();
         GeneratedScenarioIsTyped();
     }
     catch (std::exception const& error)

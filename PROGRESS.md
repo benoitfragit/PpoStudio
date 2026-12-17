@@ -20,7 +20,8 @@ The user documentation starts at [docs/mainpage.md](docs/mainpage.md).
 - **Two models per project.** LATEST is what training resumes and overwrites; BEST is
   replaced only by a policy that passes the evaluation gates and ranks higher.
 - **Evaluation with gates.** Suites of seeds and gates; exit code 3 when a gate fails.
-  Curricula promote by episodes, by evaluation or by update budget.
+  Curricula promote by episodes, by evaluation or by update budget, and rehearse earlier
+  stages by blocks counted per stage or over the whole run (`rehearsal_clock`).
 - **Inspection.** Replays and X-ray files for the viewer, `timeline`, `rewards` (reward
   channel diagnosis), `report` (one HTML page), `bench`.
 - **Tuning.** `sweep` (variants of `training.json`) and `tune` (a short search around it).
