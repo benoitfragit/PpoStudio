@@ -171,7 +171,10 @@ void CurriculumEngine::SelectActiveStage(std::uint64_t update)
 {
     activeStage_ = stage_;
     if (stage_ == 0) return;
-    std::uint64_t const offset = update >= stageStartUpdate_ ? update - stageStartUpdate_ : 0;
+    // The position in the rehearsal cycle: the updates since the stage started, or since the
+    // run started; the updates trained without the curriculum are in neither.
+    std::uint64_t const start = plan_.rehearsalClock == RehearsalClock::Run ? skippedUpdates_ : stageStartUpdate_;
+    std::uint64_t const offset = update >= start ? update - start : 0;
     std::vector<std::uint32_t> const& weights = plan_.stages[stage_].rehearsalWeights;
     if (!weights.empty())
     {
@@ -253,10 +256,12 @@ CurriculumDecision CurriculumEngine::RecordEvaluation(std::string const& suite,
 }
 
 void CurriculumEngine::Restore(std::size_t stage, std::size_t episodes, std::size_t successes,
-    std::uint64_t stageStartUpdate, std::uint64_t lastUpdate, bool completed)
+    std::uint64_t stageStartUpdate, std::uint64_t lastUpdate, bool completed, std::uint64_t skippedUpdates)
 {
     if (stage >= plan_.stages.size()) throw std::invalid_argument("PPOKit curriculum: saved stage is out of range");
     if (stageStartUpdate > lastUpdate) throw std::invalid_argument("PPOKit curriculum: stage starts after last update");
+    if (skippedUpdates > lastUpdate)
+        throw std::invalid_argument("PPOKit curriculum: more updates skipped than trained");
     if (completed && stage + 1 != plan_.stages.size())
         throw std::invalid_argument("PPOKit curriculum: only the final stage can be completed");
     PromotionCriterion const& criterion = plan_.stages[stage].promotion;
@@ -267,6 +272,7 @@ void CurriculumEngine::Restore(std::size_t stage, std::size_t episodes, std::siz
     stage_ = stage;
     stageStartUpdate_ = stageStartUpdate;
     lastUpdate_ = lastUpdate;
+    skippedUpdates_ = skippedUpdates;
     completed_ = completed;
     window_.Restore(episodes, successes);
     SelectActiveStage(lastUpdate_);
@@ -292,6 +298,8 @@ std::uint64_t CurriculumEngine::Fingerprint() const
     field(std::to_string(plan_.blockUpdates));
     field(std::to_string(plan_.primaryUpdates));
     field(std::to_string(plan_.priorUpdates));
+    // Only a non-default clock enters the fingerprint: the states saved before it still resume.
+    if (plan_.rehearsalClock == RehearsalClock::Run) field("rehearsal_clock=run");
     for (OrchestrationStage const& stage : plan_.stages)
     {
         field(stage.name);
@@ -312,10 +320,12 @@ std::uint64_t CurriculumEngine::Fingerprint() const
 
 std::string CurriculumEngine::StateJson() const
 {
-    Json const state{{"schema", "ppokit.curriculum-state/2"}, {"plan", Fingerprint()},
+    Json state{{"schema", "ppokit.curriculum-state/2"}, {"plan", Fingerprint()},
         {"stage", StageName()}, {"active_stage", ActiveStageName()}, {"stage_start_update", stageStartUpdate_},
         {"last_update", lastUpdate_}, {"episodes", WindowEpisodes()}, {"successes", WindowSuccesses()},
         {"completed", completed_}, {"reason", lastReason_}, {"evaluation", lastEvaluation_}};
+    // Only the Run clock reads the skipped updates: a Stage clock state stays as it always was.
+    if (plan_.rehearsalClock == RehearsalClock::Run) state["skipped_updates"] = skippedUpdates_;
     return state.dump();
 }
 
@@ -330,7 +340,7 @@ void CurriculumEngine::RestoreJson(std::string const& text)
     if (!stage) throw std::invalid_argument("PPOKit curriculum: saved stage is absent from the plan");
     Restore(*stage, state.at("episodes").get<std::size_t>(), state.at("successes").get<std::size_t>(),
         state.at("stage_start_update").get<std::uint64_t>(), state.at("last_update").get<std::uint64_t>(),
-        state.at("completed").get<bool>());
+        state.at("completed").get<bool>(), state.value("skipped_updates", std::uint64_t{}));
     if (state.at("active_stage").get<std::string>() != ActiveStageName())
         throw std::invalid_argument("PPOKit curriculum: saved active rehearsal stage is inconsistent");
     lastReason_ = state.value("reason", std::string{});
@@ -363,6 +373,17 @@ OrchestrationPlan LoadOrchestrationPlan(std::filesystem::path const& path)
         plan.id = root.value("id", path.stem().string());
         plan.rehearsalEveryBlocks = root.value("rehearsal_every_blocks", std::size_t{});
         plan.blockUpdates = root.value("block_updates", std::uint64_t{20});
+        std::string clock = "stage";
+        if (root.contains("rehearsal_clock"))
+        {
+            if (!root.at("rehearsal_clock").is_string())
+                throw std::invalid_argument("PPOKit curriculum: rehearsal_clock must be a string, 'stage' or 'run'");
+            clock = root.at("rehearsal_clock").get<std::string>();
+        }
+        if (clock == "run")
+            plan.rehearsalClock = RehearsalClock::Run;
+        else if (clock != "stage")
+            throw std::invalid_argument("PPOKit curriculum: rehearsal_clock is 'stage' or 'run', not '" + clock + "'");
         for (Json const& value : root.at("stages"))
         {
             OrchestrationStage stage;
