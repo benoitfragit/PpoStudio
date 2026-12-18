@@ -1,0 +1,15 @@
+# The command line of ppokit-viewer and its switch between replays, without a window.
+add_executable(PPOKitViewerOptionsTests viewer_options_tests.cpp "${PROJECT_SOURCE_DIR}/Viewer/playback/viewer_options.cpp"
+    "${PROJECT_SOURCE_DIR}/Viewer/playback/replay_switch.cpp")
+target_include_directories(PPOKitViewerOptionsTests PRIVATE "${PROJECT_SOURCE_DIR}/Viewer/playback")
+target_link_libraries(PPOKitViewerOptionsTests PRIVATE PPOKit::View)
+add_test(NAME PPOKitViewerOptionsTests COMMAND PPOKitViewerOptionsTests)
+
+add_executable(PPOKitXrayTests xray_tests.cpp)
+target_link_libraries(PPOKitXrayTests PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)
+add_test(NAME PPOKitXrayTests COMMAND PPOKitXrayTests)
+
+add_executable(PPOKitXrayPanelTests xray_panel_tests.cpp "${PROJECT_SOURCE_DIR}/Viewer/xray/xray_panel.cpp")
+target_include_directories(PPOKitXrayPanelTests PRIVATE "${PROJECT_SOURCE_DIR}/Viewer/xray")
+target_link_libraries(PPOKitXrayPanelTests PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)
+add_test(NAME PPOKitXrayPanelTests COMMAND PPOKitXrayPanelTests)

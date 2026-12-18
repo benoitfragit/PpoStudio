@@ -7,7 +7,7 @@
 #   lib/                       static libraries of the SDK (suffix "d" for Debug)
 #   lib/cmake/PPOStudio/       find_package(PPOStudio) and the CMake helpers (PPOKitTask.cmake)
 #   lib/cmake/RLtools/, share/cmake/nlohmann_json/   the packages of the two SDK dependencies
-#   share/PPOStudio/examples/  pong/: the Pong project with its DLLs (environment, Visualiseur), ready to train (games/pong)
+#   share/PPOStudio/examples/  pong/: the Pong project with its DLLs (environment, Visualiseur), ready to train (examples/pong/project)
 #   share/doc/PPOStudio/       LICENSE, LICENSE-SDK, THIRD_PARTY_NOTICES.md, third_party/<dependency>/,
 #                              html/ (with PPOSTUDIO_BUILD_DOCS)
 #
@@ -50,9 +50,7 @@ install(TARGETS ${_ppostudio_sdk_targets} EXPORT PPOStudioTargets
     INCLUDES DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(EXPORT PPOStudioTargets NAMESPACE PPOKit:: DESTINATION "${PPOSTUDIO_CMAKE_DIR}" COMPONENT sdk_libraries)
 
-# The SDK headers; editor/ and tools/ are the studio's own and stay out.
-install(DIRECTORY include/ppokit DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
-    PATTERN "editor" EXCLUDE PATTERN "tools" EXCLUDE)
+install(DIRECTORY PPOKit/include/ppokit DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 
 # --- Programs: imported under their own names ----------------------------------
 set(PPOSTUDIO_PROGRAMS ppokit-run ppokit-new ppokit-codegen ppokit-artifact ppokit_graph_network)
@@ -75,8 +73,8 @@ write_basic_package_version_file("${CMAKE_BINARY_DIR}/install/PPOStudioConfigVer
 install(FILES
     "${CMAKE_BINARY_DIR}/install/PPOStudioConfig.cmake"
     "${CMAKE_BINARY_DIR}/install/PPOStudioConfigVersion.cmake"
-    cmake/PPOKitTask.cmake
-    src/component/module_task_contract.cpp
+    PPOKit/cmake/PPOKitTask.cmake
+    PPOKit/cmake/TaskContract.cpp.in
     DESTINATION "${PPOSTUDIO_CMAKE_DIR}")
 
 # --- Documentation (PPOSTUDIO_BUILD_DOCS) ---------------------------------------

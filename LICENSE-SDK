@@ -30,7 +30,7 @@ files include is listed here.
   lib/cmake/PPOStudio/PPOKitTask.cmake
   lib/cmake/PPOStudio/PPOStudioConfig.cmake
   lib/cmake/PPOStudio/PPOStudioConfigVersion.cmake
-  lib/cmake/PPOStudio/module_task_contract.cpp
+  lib/cmake/PPOStudio/TaskContract.cpp.in
 
 Every other file of PPOStudio is licensed under LICENSE (PPOStudio Freeware License).
 

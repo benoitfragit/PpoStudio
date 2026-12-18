@@ -1,0 +1,111 @@
+# The headers that this output and the MIT headers include are all MIT (LICENSE-SDK).
+add_test(NAME PPOKitSdkLicense
+    COMMAND "${CMAKE_COMMAND}" -DSOURCE_DIR=${PROJECT_SOURCE_DIR} -DSCAFFOLD_DIR=${CMAKE_CURRENT_BINARY_DIR}/scaffold
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckSdkLicense.cmake")
+
+
+# Existing networks keep their identity and their numbers when blocks are added.
+add_executable(PPOKitNetworkIdentityTests integration/network_identity_tests.cpp)
+target_link_libraries(PPOKitNetworkIdentityTests PRIVATE PPOKit::Schema)
+# "${_pong}/network.json" names its Visualiseur (the observer of its world): the test finds it in the build.
+# The frozen fingerprints use repository-relative paths. Stage only their JSON
+# inputs under the original names alongside the generated Reach project.
+file(GLOB _fixture_json CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
+    "fixtures/*/task.json" "fixtures/*/*graph*.json" "fixtures/*/network.json")
+foreach(_file IN LISTS _fixture_json)
+    configure_file("${_file}" "${_file}" COPYONLY)
+endforeach()
+foreach(_file task.json network.json)
+    configure_file("${_pong}/${_file}" "${PROJECT_BINARY_DIR}/games/pong/${_file}" COPYONLY)
+endforeach()
+add_dependencies(PPOKitNetworkIdentityTests pong_visualiser generate_reach)
+target_compile_definitions(PPOKitNetworkIdentityTests PRIVATE PPOKIT_SOURCE_DIR="${PROJECT_BINARY_DIR}"
+    PPOKIT_PONG_VISUALISER="$<TARGET_FILE:pong_visualiser>")
+add_test(NAME PPOKitNetworkIdentityTests COMMAND PPOKitNetworkIdentityTests)
+
+add_executable(PPOKitComponentTests integration/component_tests.cpp)
+target_link_libraries(PPOKitComponentTests PRIVATE PPOKit::Schema PPOKit::Core PPOKit::Training)
+add_dependencies(PPOKitComponentTests ppokit_test_components ppokit_not_a_component)
+target_compile_definitions(PPOKitComponentTests PRIVATE
+    PPOKIT_TEST_COMPONENTS="$<TARGET_FILE:ppokit_test_components>"
+    PPOKIT_TEST_COMPONENTS_NAME="ppokit_test_components"
+    PPOKIT_NOT_A_COMPONENT="$<TARGET_FILE:ppokit_not_a_component>"
+    PPOKIT_SAMPLE_TASK="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/tasks/sample_task.json"
+    PPOKIT_OBSERVER_TASK="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/tasks/observer_task.json"
+    PPOKIT_CORRIDOR_TASK="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/corridor/task.json")
+add_test(NAME PPOKitComponentTests COMMAND PPOKitComponentTests)
+
+add_executable(PPOKitViewTests integration/view_tests.cpp)
+target_link_libraries(PPOKitViewTests PRIVATE PPOKit::View)
+add_dependencies(PPOKitViewTests ppokit_test_view)
+target_compile_definitions(PPOKitViewTests PRIVATE PPOKIT_TEST_VIEW="$<TARGET_FILE:ppokit_test_view>")
+add_test(NAME PPOKitViewTests COMMAND PPOKitViewTests)
+
+add_executable(PPOKitNetworkLibraryTests integration/network_library_tests.cpp)
+# The network tests recursively clone their input for destructive checks.
+# Give them runtime data only, keeping generated C++ out of the scratch projects.
+set(_reach_data "${CMAKE_CURRENT_BINARY_DIR}/reach_data")
+add_custom_command(OUTPUT "${_reach_data}/task.json" "${_reach_data}/network.json" "${_reach_data}/training.json"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${_reach_data}"
+    COMMAND "${CMAKE_COMMAND}" -E copy "${_ppokit_reach}/task.json" "${_ppokit_reach}/network.json"
+        "${_ppokit_reach}/training.json" "${_reach_data}"
+    DEPENDS generate_reach "${_ppokit_reach}/task.json" "${_ppokit_reach}/network.json" "${_ppokit_reach}/training.json"
+    VERBATIM)
+target_sources(PPOKitNetworkLibraryTests PRIVATE "${_reach_data}/task.json")
+target_link_libraries(PPOKitNetworkLibraryTests PRIVATE PPOKit::Network PPOKit::Core PPOKit::Schema
+    PPOKit::Training PPOKit::Live)
+target_include_directories(PPOKitNetworkLibraryTests PRIVATE "${_ppokit_reach}")
+ppokit_generate_task_layout(TARGET PPOKitNetworkLibraryTests TASK "${_reach_task}"
+    HEADER reach_layout.hpp)
+
+add_dependencies(PPOKitNetworkLibraryTests reach_network ppokit_graph_network ppokit_not_a_component team_line_network)
+target_compile_definitions(PPOKitNetworkLibraryTests PRIVATE PPOKIT_SHARED_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>"
+    PPOKIT_REACH_DIR="${_reach_data}"
+    PPOKIT_TEAM_LINE_NETWORK="$<TARGET_FILE:team_line_network>"
+    PPOKIT_REACH_NETWORK="$<TARGET_FILE:reach_network>"
+    PPOKIT_NOT_A_NETWORK="$<TARGET_FILE:ppokit_not_a_component>"
+    PPOKIT_SAMPLE_TASK="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/tasks/sample_task.json")
+add_test(NAME PPOKitNetworkLibraryTests COMMAND PPOKitNetworkLibraryTests)
+
+add_executable(PPOKitRunTests integration/ppokit_run_tests.cpp)
+target_link_libraries(PPOKitRunTests PRIVATE PPOKit::Live nlohmann_json::nlohmann_json)
+add_dependencies(PPOKitRunTests ppokit-run reach_test_environment reach_serial_environment ppokit_graph_network
+    ppokit_test_components team_line_environment team_line_graph_environment team_line_network
+    team_line_world_environment team_line_native_world_environment pong_world_test_environment
+    recording_network recording_batch_network)
+target_compile_definitions(PPOKitRunTests PRIVATE
+    PPOKIT_RUN="$<TARGET_FILE:ppokit-run>"
+    PPOKIT_TEAM_LINE_TASK="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/tasks/team_line_task.json"
+    PPOKIT_REACH_DIR="${_ppokit_reach}"
+    PPOKIT_REACH_ENVIRONMENT="$<TARGET_FILE:reach_test_environment>"
+    PPOKIT_REACH_SERIAL_ENVIRONMENT="$<TARGET_FILE:reach_serial_environment>"
+    PPOKIT_REACH_NETWORK="$<TARGET_FILE:ppokit_graph_network>"
+    PPOKIT_RECORDING_NETWORK="$<TARGET_FILE:recording_network>"
+    PPOKIT_RECORDING_BATCH_NETWORK="$<TARGET_FILE:recording_batch_network>"
+    PPOKIT_TEAM_LINE_ENVIRONMENT="$<TARGET_FILE:team_line_environment>"
+    PPOKIT_TEAM_LINE_NETWORK="$<TARGET_FILE:team_line_network>"
+    PPOKIT_TEAM_LINE_GRAPH_PROJECT="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/team_line_graph"
+    PPOKIT_TEAM_LINE_GRAPH_ENVIRONMENT="$<TARGET_FILE:team_line_graph_environment>"
+    PPOKIT_TEAM_LINE_WORLD_ENVIRONMENT="$<TARGET_FILE:team_line_world_environment>"
+    PPOKIT_TEAM_LINE_NATIVE_WORLD_ENVIRONMENT="$<TARGET_FILE:team_line_native_world_environment>"
+    PPOKIT_PONG_DIR="${_ppokit_pong_plain}"
+    PPOKIT_PONG_WORLD_ENVIRONMENT="$<TARGET_FILE:pong_world_test_environment>"
+    PPOKIT_TEST_COMPONENTS="$<TARGET_FILE:ppokit_test_components>")
+add_test(NAME PPOKitRunTests COMMAND PPOKitRunTests)
+
+# --- Projects that can be watched: world, environment, observer and view agree -----------
+# ppokit_add_watchable_test(<name> <project folder> <environment target> <Visualiseur target>)
+function(ppokit_add_watchable_test name project environment visualiser)
+    add_dependencies(PPOKitWatchableTests ${environment} ${visualiser})
+    add_test(NAME PPOKitWatchable_${name}
+        COMMAND PPOKitWatchableTests "${project}" "$<TARGET_FILE:${environment}>" "$<TARGET_FILE:${visualiser}>")
+endfunction()
+add_executable(PPOKitWatchableTests integration/watchable_project_tests.cpp)
+target_link_libraries(PPOKitWatchableTests PRIVATE PPOKit::Network PPOKit::Schema PPOKit::View PPOKit::Core)
+if (PPOSTUDIO_BUILD_GAMES)
+    ppokit_add_watchable_test(pong "${_pong}" pong_environment pong_visualiser)
+endif()
+foreach(_name pong_template team memory)
+    ppokit_add_watchable_test(scaffold_${_name} "${CMAKE_CURRENT_BINARY_DIR}/scaffold/${_name}"
+        ${_name}_environment ${_name}_visualiser)
+endforeach()

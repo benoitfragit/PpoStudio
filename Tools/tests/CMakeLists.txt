@@ -1,0 +1,43 @@
+# The templates through the library: the list, the refusals, files that load.
+add_executable(PPOKitScaffoldTests new/scaffold_tests.cpp)
+target_link_libraries(PPOKitScaffoldTests PRIVATE PPOKit::Schema PPOKit::Scaffold)
+add_test(NAME PPOKitScaffoldTests COMMAND PPOKitScaffoldTests)
+add_executable(PPOKitStopRequestTests run/stop_request_tests.cpp "${PROJECT_SOURCE_DIR}/Tools/run/stop_request.cpp")
+target_include_directories(PPOKitStopRequestTests PRIVATE ${PROJECT_SOURCE_DIR}/Tools/run)
+target_compile_features(PPOKitStopRequestTests PRIVATE cxx_std_17)
+add_test(NAME PPOKitStopRequestTests COMMAND PPOKitStopRequestTests)
+# The shadow against the network DLL (PPO: reach; MAPPO: team_graph and team_line_graph).
+add_executable(PPOKitXrayProbeTests run/xray_probe_tests.cpp)
+add_dependencies(PPOKitXrayProbeTests generate_reach)
+target_link_libraries(PPOKitXrayProbeTests PRIVATE PPOKit::XrayProbe PPOKit::Network)
+add_dependencies(PPOKitXrayProbeTests ppokit_graph_network pong_visualiser)
+target_compile_definitions(PPOKitXrayProbeTests PRIVATE
+    PPOKIT_SHARED_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>"
+    PPOKIT_REACH_DIR="${_ppokit_reach}"
+    PPOKIT_PONG_DIR="${_pong}"
+    PPOKIT_PONG_VISUALISER="$<TARGET_FILE:pong_visualiser>"
+    PPOKIT_SWITCH_TASK="${_fixtures}/switch/task.json"
+    PPOKIT_TEAM_GRAPH_PROJECT="${_fixtures}/team_graph"
+    PPOKIT_TEAM_LINE_GRAPH_PROJECT="${_fixtures}/team_line_graph")
+add_test(NAME PPOKitXrayProbeTests COMMAND PPOKitXrayProbeTests)
+
+# Policy export ("Ship your agent"): the generated C99 header against the network DLL, compiled by the C compiler of the build.
+# Only compilers that take the GCC command line compile the header in the test; others skip.
+set(_ppokit_export_compiler "")
+if (CMAKE_C_COMPILER AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
+    set(_ppokit_export_compiler "${CMAKE_C_COMPILER}")
+endif()
+add_executable(PPOKitPolicyExportTests export/policy_export_tests.cpp)
+add_dependencies(PPOKitPolicyExportTests generate_reach)
+target_link_libraries(PPOKitPolicyExportTests PRIVATE PPOKit::PolicyExport PPOKit::Network nlohmann_json::nlohmann_json)
+add_dependencies(PPOKitPolicyExportTests ppokit_graph_network pong_visualiser)
+target_compile_definitions(PPOKitPolicyExportTests PRIVATE
+    PPOKIT_PONG_VISUALISER="$<TARGET_FILE:pong_visualiser>"
+    PPOKIT_C_COMPILER="${_ppokit_export_compiler}"
+    PPOKIT_SHARED_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>"
+    PPOKIT_REACH_DIR="${_ppokit_reach}"
+    PPOKIT_PONG_DIR="${_pong}"
+    PPOKIT_TEAM_GRAPH_PROJECT="${_fixtures}/team_graph"
+    PPOKIT_ATTENTION_TASK="${_fixtures}/blue_patrol/task.json"
+    PPOKIT_ATTENTION_GRAPH="${_fixtures}/blue_attention/graph.json")
+add_test(NAME PPOKitPolicyExportTests COMMAND PPOKitPolicyExportTests)
