@@ -42,5 +42,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Publishing in the GitHub UI also pushes the tag. Keep the existing release and its notes.
+          if draft=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --json isDraft --jq '.isDraft'); then
+            if [ "$draft" != "false" ]; then
+              echo "::error::Release $GITHUB_REF_NAME is still a draft"
+              exit 1
+            fi
+            echo "Release $GITHUB_REF_NAME already published"
+            exit 0
+          fi
+
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "PPOStudio ${GITHUB_REF_NAME#v}" --generate-notes
