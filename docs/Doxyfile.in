@@ -16,19 +16,16 @@ JAVADOC_AUTOBRIEF       = YES
 BUILTIN_STL_SUPPORT     = YES
 FULL_PATH_NAMES         = YES
 STRIP_FROM_PATH         = "@PROJECT_SOURCE_DIR@"
-STRIP_FROM_INC_PATH     = "@PROJECT_SOURCE_DIR@/include"
+STRIP_FROM_INC_PATH     = "@PROJECT_SOURCE_DIR@/PPOKit/include"
 CASE_SENSE_NAMES        = YES
 INPUT                   = "@PROJECT_SOURCE_DIR@/docs/mainpage.md" \
                           "@PROJECT_SOURCE_DIR@/README.md" \
                           "@PROJECT_SOURCE_DIR@/docs/tutorial-ppo.md" \
                           "@PROJECT_SOURCE_DIR@/docs/tutorial-mappo.md" \
                           "@PROJECT_SOURCE_DIR@/docs/guides" \
-                          "@PROJECT_SOURCE_DIR@/include/ppokit"
+                          "@PROJECT_SOURCE_DIR@/PPOKit/include/ppokit"
 FILE_PATTERNS           = *.hpp *.h *.md
 RECURSIVE               = YES
-# The studio's own headers are not installed.
-EXCLUDE                 = "@PROJECT_SOURCE_DIR@/include/ppokit/editor" \
-                          "@PROJECT_SOURCE_DIR@/include/ppokit/tools"
 USE_MDFILE_AS_MAINPAGE  = "@PROJECT_SOURCE_DIR@/docs/mainpage.md"
 EXTRACT_ALL             = YES
 EXTRACT_PRIVATE         = NO

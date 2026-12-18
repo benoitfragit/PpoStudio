@@ -1,0 +1,70 @@
+# The reader of the history and of the timelines, behind the Studio's time machine.
+add_executable(PPOKitTimelineDocumentTests editor/documents/timeline_document_tests.cpp)
+target_link_libraries(PPOKitTimelineDocumentTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitTimelineDocumentTests COMMAND PPOKitTimelineDocumentTests)
+
+# "Find good settings": the search space, the halving, summary.json and the apply, without a training.
+add_executable(PPOKitTuneDocumentTests editor/documents/tune_document_tests.cpp)
+target_link_libraries(PPOKitTuneDocumentTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitTuneDocumentTests COMMAND PPOKitTuneDocumentTests)
+
+add_executable(PPOKitRunSeriesTests editor/analysis/run_series_tests.cpp)
+target_link_libraries(PPOKitRunSeriesTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitRunSeriesTests COMMAND PPOKitRunSeriesTests)
+# A program the process tests start: echoes its arguments, waits or exits with a code.
+add_executable(ppokit_echo_program "${PROJECT_SOURCE_DIR}/tests/support/echo_program.cpp")
+add_executable(PPOKitProcessTests editor/project/process_tests.cpp)
+target_link_libraries(PPOKitProcessTests PRIVATE PPOKit::Editor)
+target_compile_definitions(PPOKitProcessTests PRIVATE PPOKIT_ECHO_PROGRAM="$<TARGET_FILE:ppokit_echo_program>")
+add_dependencies(PPOKitProcessTests ppokit_echo_program)
+add_test(NAME PPOKitProcessTests COMMAND PPOKitProcessTests)
+
+add_executable(PPOKitRunHealthTests editor/analysis/run_health_tests.cpp)
+target_link_libraries(PPOKitRunHealthTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitRunHealthTests COMMAND PPOKitRunHealthTests)
+add_executable(PPOKitRunReportTests editor/analysis/run_report_tests.cpp)
+target_link_libraries(PPOKitRunReportTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitRunReportTests COMMAND PPOKitRunReportTests)
+add_executable(PPOKitLearningGuideTests editor/training/learning_guide_tests.cpp)
+target_link_libraries(PPOKitLearningGuideTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitLearningGuideTests COMMAND PPOKitLearningGuideTests)
+add_executable(PPOKitConsoleLinesTests editor/project/console_lines_tests.cpp)
+target_link_libraries(PPOKitConsoleLinesTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitConsoleLinesTests COMMAND PPOKitConsoleLinesTests)
+add_executable(PPOKitLoadedModelTests editor/project/loaded_model_tests.cpp)
+target_link_libraries(PPOKitLoadedModelTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitLoadedModelTests COMMAND PPOKitLoadedModelTests)
+add_executable(PPOKitSettingsLayoutTests editor/training/settings_layout_tests.cpp)
+target_link_libraries(PPOKitSettingsLayoutTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitSettingsLayoutTests COMMAND PPOKitSettingsLayoutTests)
+add_executable(PPOKitTrainStartTests editor/training/train_start_tests.cpp)
+target_link_libraries(PPOKitTrainStartTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitTrainStartTests COMMAND PPOKitTrainStartTests)
+add_executable(PPOKitTaskActionsTests editor/project/task_actions_tests.cpp)
+target_link_libraries(PPOKitTaskActionsTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitTaskActionsTests COMMAND PPOKitTaskActionsTests)
+add_executable(PPOKitRecentProjectsTests editor/project/recent_projects_tests.cpp)
+target_link_libraries(PPOKitRecentProjectsTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitRecentProjectsTests COMMAND PPOKitRecentProjectsTests)
+add_executable(PPOKitLiveWeightsTests editor/training/live_weights_tests.cpp)
+target_link_libraries(PPOKitLiveWeightsTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitLiveWeightsTests COMMAND PPOKitLiveWeightsTests)
+add_executable(PPOKitTrainSettingsTests editor/documents/train_settings_tests.cpp)
+target_link_libraries(PPOKitTrainSettingsTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitTrainSettingsTests COMMAND PPOKitTrainSettingsTests)
+
+add_executable(PPOKitGraphDocumentTests editor/documents/graph_document_tests.cpp)
+target_link_libraries(PPOKitGraphDocumentTests PRIVATE PPOKit::Editor)
+target_compile_definitions(PPOKitGraphDocumentTests PRIVATE
+    PPOKIT_BLUE_TASK="${_fixtures}/blue_patrol/task.json"
+    PPOKIT_BLUE_GRAPH_BLOCKS="${_fixtures}/blue_patrol/graph_blocks.json"
+    PPOKIT_CORRIDOR_TASK="${_fixtures}/corridor/task.json"
+    PPOKIT_OBSERVER_TASK="${_fixtures}/tasks/observer_task.json"
+    PPOKIT_TEAM_GRAPH_PROJECT="${_fixtures}/team_graph"
+    PPOKIT_TEST_COMPONENTS="$<TARGET_FILE:ppokit_test_components>")
+add_dependencies(PPOKitGraphDocumentTests ppokit_test_components)
+add_test(NAME PPOKitGraphDocumentTests COMMAND PPOKitGraphDocumentTests)
+
+if (PPOSTUDIO_BUILD_DESKTOP)
+    add_subdirectory(ui)
+endif()

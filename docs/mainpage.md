@@ -51,8 +51,8 @@ The CMake package (`find_package(PPOStudio 0.4 CONFIG REQUIRED)`) provides `PPOK
 `PPOKit::Schema` (alias `PPOKit::Evaluation`), `PPOKit::Training`, `PPOKit::Network`,
 `PPOKit::Live`, `PPOKit::View` and `PPOKit::BackendRltools`.
 
-The headers of `editor/` (the Studio's documents) and `tools/` (`ppokit-new`,
-`ppokit-run export`) are installed for the programs but not described here.
+The editor and command-line headers are private to Studio and Tools.
+The SDK provides the same task binding through `find_package` and `FetchContent`.
 
 ## Licences
 

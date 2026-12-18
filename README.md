@@ -6,8 +6,49 @@ It ships a command line (`ppokit-run`), a project generator (`ppokit-new`), a de
 application (`ppokit-studio`), a replay viewer (`ppokit-viewer`) and the PPOKit libraries.
 Training runs on the CPU, with no Python and no GPU, and is deterministic for a seed.
 
-[Quickstart](#see-an-agent-learn-in-10-minutes) · [Guides](#what-is-in-the-box) · [Build](#build-options) ·
+[Pong example](examples/pong) · [Project tutorial](#see-an-agent-learn-in-10-minutes) · [Guides](#what-is-in-the-box) · [Build](#build-options) ·
 [CMake package](#use-ppostudio-from-your-cmake-project) · [Compatibility](#compatibility-promise) · [Licences](#licences)
+
+## Run the included Pong example
+
+Open [examples/pong](examples/pong) for the complete project.
+Start with [the simulation](examples/pong/src/task.hpp), [the environment adapter](examples/pong/src/environment.cpp)
+and [the viewer](examples/pong/src/visualiser.cpp). The [network](examples/pong/project/network.json)
+learns to move the paddle left, stay still or move right.
+
+From the repository root, with CMake 3.21+ and a C++17 compiler, run the following
+commands for a single-configuration build.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DPPOSTUDIO_BUILD_DESKTOP=OFF
+cmake --build build --target ppokit-run pong_environment pong_visualiser
+./build/ppokit-run train --project examples/pong/project --updates 1000 --until-passed pong_validation
+./build/ppokit-run eval --project examples/pong/project --suite pong_confirmation --replay --xray
+```
+
+With Visual Studio, add `--config Release` to the build command and use
+`build/Release/ppokit-run.exe`. To use the desktop application, build with
+`PPOSTUDIO_BUILD_DESKTOP=ON` and build all targets. Open [examples/pong/project](examples/pong/project) in
+`ppokit-studio`. Its checkpoints and replays stay in `examples/pong/project/checkpoints/`.
+
+## Repository layout
+
+| Directory | Contents |
+|---|---|
+| [PPOKit](PPOKit) | [Public C++ headers](PPOKit/include/ppokit), [implementations](PPOKit/src), [CMake API](PPOKit/cmake) and [unit tests](PPOKit/tests) |
+| [Studio](Studio) | Desktop application, views, training controls, [headless editor](Studio/editor) and [tests](Studio/tests) |
+| [Viewer](Viewer) | Replay playback, rendering, Decision X-ray and [tests](Viewer/tests) |
+| [Tools](Tools) | Command line, code generation, artifact inspection, [project generator](Tools/new) and [tests](Tools/tests) |
+| [examples/pong](examples/pong) | [C++ sources](examples/pong/src) and [the project to open in Studio](examples/pong/project) |
+| [tests](tests) | [Integration tests](tests/integration), [shared data](tests/fixtures), [helpers](tests/support) and [CTest setup](tests/cmake) |
+| [cmake](cmake) | Dependencies and installation |
+| [docs](docs) | Guides, tutorials and [project status](docs/PROGRESS.md) |
+
+The [project templates](Tools/new/templates) belong to `ppokit-new`. Each separates
+`src/` from `project/`. Reach is embedded in [scaffold.cpp](Tools/new/scaffold.cpp).
+
+The directories above describe the source repository. The installed SDK and the
+projects written by `ppokit-new` retain their existing layouts.
 
 ## See an agent learn in 10 minutes
 
@@ -32,7 +73,7 @@ export PATH="$HOME/ppostudio/bin:$PATH"
 The build takes most of the 10 minutes. On Windows, add `--config Release` to the
 `--build` and `--install` commands, and add `<prefix>\bin` to `PATH`.
 
-### 2. Create a Pong project and build its task
+### 2. Create your own Pong project and build its task
 
 A project is a folder. Its task is a small C++ library, built once:
 
@@ -172,7 +213,7 @@ ctest --test-dir build/release --output-on-failure
 | Option | Default | Builds |
 |---|---|---|
 | `PPOSTUDIO_BUILD_DESKTOP` | ON | `ppokit-studio` and `ppokit-viewer` (ImGui, raylib) |
-| `PPOSTUDIO_BUILD_GAMES` | ON | the example games (`games/pong`) |
+| `PPOSTUDIO_BUILD_GAMES` | ON | the included [Pong example](examples/pong) |
 | `PPOSTUDIO_BUILD_TESTS` | OFF | unit and integration tests (CTest) |
 | `PPOSTUDIO_BUILD_DOCS` | OFF | these pages and the API reference as HTML (needs Doxygen), target `docs`, installed in `share/doc/PPOStudio/html` |
 
@@ -200,6 +241,27 @@ ppokit_bind_task_contract(TARGET my_game_environment TASK task.json HEADER my_ga
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=<where PPOStudio is installed>
 cmake --build build
 ```
+
+With CMake 3.24 or newer, replace the `find_package` line above with the
+following block to build PPOStudio from source.
+The Git reference selects the version, so pin a validated tag for repeatable builds.
+
+```cmake
+include(FetchContent)
+set(PPOSTUDIO_BUILD_DESKTOP OFF CACHE BOOL "")
+set(PPOSTUDIO_BUILD_GAMES OFF CACHE BOOL "")
+FetchContent_Declare(PPOStudio
+    GIT_REPOSITORY https://github.com/benoitfragit/PpoStudio.git
+    GIT_TAG main
+    GIT_SHALLOW TRUE
+    OVERRIDE_FIND_PACKAGE)
+find_package(PPOStudio CONFIG REQUIRED)
+```
+
+Both modes use the same targets and functions. Your project supplies its own
+environment and `task.json`. The SDK generates the layout and the implementation
+of `ppokit_task_semantic_hash()` in your build directory through
+`ppokit_bind_task_contract`. All paths to SDK internals stay inside PPOStudio.
 
 `ppokit-new <name>` writes a complete project of this kind. The package provides:
 

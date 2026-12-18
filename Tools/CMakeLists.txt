@@ -1,0 +1,47 @@
+# Keep the CLI programs beside the graph library in the build tree.
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+
+# --- ppokit::tools policy export : a trained actor as one self-contained C99 header ---
+# (run/include/ppokit/tools/policy_export.hpp, `ppokit-run export`).
+add_library(ppokit_policy_export STATIC run/policy_export.cpp)
+add_library(PPOKit::PolicyExport ALIAS ppokit_policy_export)
+target_include_directories(ppokit_policy_export PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/run/include")
+target_compile_features(ppokit_policy_export PUBLIC cxx_std_17)
+target_link_libraries(ppokit_policy_export PUBLIC PPOKit::Schema PPOKit::Core PPOKit::Training PPOKit::Artifacts)
+
+# ppokit-new <name> [--into DIR] [--template NAME] [--curriculum] and the studio's "New project": a project
+# that already trains.
+add_library(ppokit_scaffold STATIC new/scaffold.cpp)
+add_library(PPOKit::Scaffold ALIAS ppokit_scaffold)
+target_include_directories(ppokit_scaffold PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/new/include")
+target_compile_features(ppokit_scaffold PUBLIC cxx_std_17)
+
+include(new/Templates.cmake)
+
+add_executable(ppokit-artifact artifact/main.cpp)
+target_link_libraries(ppokit-artifact PRIVATE PPOKit::Schema)
+target_compile_definitions(ppokit-artifact PRIVATE PPOKIT_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
+
+add_executable(ppokit-codegen codegen/main.cpp)
+target_link_libraries(ppokit-codegen PRIVATE PPOKit::Schema PPOKit::Artifacts)
+
+add_executable(ppokit-new new/main.cpp)
+target_link_libraries(ppokit-new PRIVATE PPOKit::Scaffold)
+
+# Decision X-ray: ppokit.xray/1 files (include/ppokit/view/xray.hpp, header-only + nlohmann_json), the host-side
+# shadow of a played policy (run/xray_probe.*) and the viewer's panel model (Viewer/xray/xray_panel.cpp).
+# ppokit-run links PPOKit::XrayProbe for `eval --replay --xray` and `timeline --xray`.
+add_library(ppokit_xray_probe STATIC run/xray_probe.cpp)
+add_library(PPOKit::XrayProbe ALIAS ppokit_xray_probe)
+target_include_directories(ppokit_xray_probe PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/run")
+target_compile_features(ppokit_xray_probe PUBLIC cxx_std_17)
+target_link_libraries(ppokit_xray_probe PUBLIC PPOKit::Schema PPOKit::Core PPOKit::Training PPOKit::Artifacts
+    nlohmann_json::nlohmann_json)
+
+# ppokit-run: trains, evaluates and plays a project from its environment and network DLLs.
+add_executable(ppokit-run run/main.cpp run/ppokit_run_tools.cpp run/stop_request.cpp)
+target_link_libraries(ppokit-run PRIVATE nlohmann_json::nlohmann_json PPOKit::Network PPOKit::Live PPOKit::Training PPOKit::Schema
+    PPOKit::Editor PPOKit::XrayProbe PPOKit::PolicyExport)
+target_compile_definitions(ppokit-run PRIVATE PPOKIT_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
+ppokit_register_program(ppokit-run)
+add_dependencies(ppokit-run ppokit_graph_network)

@@ -1,0 +1,28 @@
+# --- ppokit::editor : editable block graphs behind the network editor (no GUI) ---
+add_library(ppokit_editor STATIC
+    project/recent_projects.cpp
+    project/process.cpp
+    project/console_lines.cpp
+    project/loaded_model.cpp
+    project/task_actions.cpp
+    documents/graph_document.cpp
+    documents/evaluation_document.cpp
+    documents/timeline_document.cpp
+    documents/tune_document.cpp
+    documents/train_settings_document.cpp
+    training/settings_layout.cpp
+    training/train_start.cpp
+    training/live_weights.cpp
+    training/ppo_help.cpp
+    training/learning_guide.cpp
+    analysis/run_series.cpp
+    analysis/probe_series.cpp
+    analysis/run_health.cpp
+    analysis/run_report.cpp
+    analysis/reward_analyzer.cpp)
+add_library(PPOKit::Editor ALIAS ppokit_editor)
+target_include_directories(ppokit_editor PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+# The report of a run names the version that wrote it.
+target_compile_definitions(ppokit_editor PRIVATE PPOSTUDIO_VERSION="${PROJECT_VERSION}")
+target_link_libraries(ppokit_editor PUBLIC PPOKit::Schema PPOKit::Training PPOKit::Artifacts nlohmann_json::nlohmann_json
+    Threads::Threads)

@@ -1,0 +1,14 @@
+# Shared C++ helpers are included as support/<name>.hpp.
+include_directories("${CMAKE_CURRENT_SOURCE_DIR}")
+set(_pong "${PROJECT_SOURCE_DIR}/examples/pong/project")
+set(_pong_src "${PROJECT_SOURCE_DIR}/examples/pong/src")
+
+set(_fixtures "${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+include(cmake/Projects.cmake)
+include(cmake/Support.cmake)
+include(cmake/Integration.cmake)
+
+# Keep the suites beside their products. Register them after the shared test modules.
+foreach(product PPOKit Studio Tools Viewer)
+    add_subdirectory("${PROJECT_SOURCE_DIR}/${product}/tests" "${product}")
+endforeach()
