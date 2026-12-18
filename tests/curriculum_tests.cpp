@@ -1,19 +1,21 @@
 /**
  * @file tests/curriculum_tests.cpp
  * @brief The curriculum engine (promotion by episodes, evaluations and updates, rehearsal,
- *        persistence, pauses), the scenario parameters of task.json and the generated typed Scenario.
+ *        persistence, pauses, validation of rehearsal weights), the scenario parameters of task.json and the generated typed Scenario.
  */
 #include "ppokit/runtime/curriculum.hpp"
 #include "ppokit/schema/task_schema.hpp"
 #include "ppokit/schema/train_schema.hpp"
 #include "sample_task_layout.hpp"
 
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -431,6 +433,277 @@ void RunClockKeepsRehearsalsAcrossPromotions()
     std::filesystem::remove(file);
 }
 
+/**
+ * @brief Three evaluation stages whose rehearsal ties make the first block of a promoted stage a
+ *        rehearsal (a tie goes to the earliest stage), the last one completed by an update budget
+ *        when `budget` is nonzero: the shapes of the Cloudbreak transitions 1v0->1v1 and 2v0->3v0.
+ */
+ppokit::runtime::OrchestrationPlan TiedRehearsalsPlan(ppokit::runtime::RehearsalClock clock, std::uint64_t budget)
+{
+    using namespace ppokit::runtime;
+    OrchestrationPlan plan;
+    plan.id = "tied-rehearsals";
+    plan.blockUpdates = 3;
+    plan.rehearsalClock = clock;
+    for (char const* name : {"first", "second", "third"})
+    {
+        OrchestrationStage stage;
+        stage.name = name;
+        stage.promotion.source = PromotionSource::Evaluation;
+        stage.promotion.suite = "validation";
+        stage.promotion.metric = "success.rate";
+        stage.promotion.threshold = 0.75;
+        plan.stages.push_back(stage);
+    }
+    plan.stages[1].rehearsalWeights = {1, 1};
+    plan.stages[2].rehearsalWeights = {2, 1, 2};
+    if (budget != 0)
+    {
+        plan.stages[2].promotion = PromotionCriterion{};
+        plan.stages[2].promotion.source = PromotionSource::Updates;
+        plan.stages[2].promotion.updates = budget;
+    }
+    return plan;
+}
+
+/** @brief Whether a fresh engine of `plan` refuses `state` (RestoreJson). */
+bool RefusesState(ppokit::runtime::OrchestrationPlan const& plan, std::string const& state)
+{
+    try
+    {
+        ppokit::runtime::CurriculumEngine engine(plan);
+        engine.RestoreJson(state);
+    }
+    catch (std::invalid_argument const&)
+    {
+        return true;
+    }
+    return false;
+}
+
+/** @brief `state` with its "active_stage" replaced by `active`. */
+std::string WithActiveStage(std::string state, std::string const& active)
+{
+    std::size_t const start = state.find("\"active_stage\":\"");
+    if (start == std::string::npos) throw std::runtime_error("test state has no active stage");
+    std::size_t const value = start + std::string("\"active_stage\":\"").size();
+    state.replace(value, state.find('"', value) - value, active);
+    return state;
+}
+
+/**
+ * @brief PS01: every state the engine publishes resumes, right after a promotion and after the
+ *        completion too, and a run resumed from any of them trains exactly as the run that went
+ *        on, under both clocks. A completed curriculum keeps its final stage. States of
+ *        PPOStudio 0.4.0 published at those two points still resume; other mismatches do not.
+ */
+void PromotionStatesResumeExactly()
+{
+    using namespace ppokit::runtime;
+    std::vector<std::pair<std::string, double>> const passed{{"success.rate", 0.8}};
+    std::vector<std::pair<std::string, double>> const failed{{"success.rate", 0.1}};
+    for (RehearsalClock const clock : {RehearsalClock::Stage, RehearsalClock::Run})
+    {
+        for (std::uint64_t const budget : {std::uint64_t{0}, std::uint64_t{5}})
+        {
+            OrchestrationPlan const plan = TiedRehearsalsPlan(clock, budget);
+            CurriculumEngine continuous(plan);
+            bool everyStateResumes = true;
+            bool sameRun = true;
+            std::size_t promotions = 0;
+            for (std::uint64_t update = 1; update <= 40 && !continuous.Completed(); ++update)
+            {
+                // Each event of the run that goes on is replayed by a run resumed just before it.
+                for (int event = 0; event < 2; ++event)
+                {
+                    CurriculumEngine resumed(plan);
+                    resumed.RestoreJson(continuous.StateJson());
+                    auto play = [&](CurriculumEngine& engine) {
+                        if (event == 0) return engine.RecordUpdate(update);
+                        bool const good = update % 4 == 0;
+                        return engine.RecordEvaluation("validation", good ? passed : failed, good);
+                    };
+                    CurriculumDecision const expected = play(continuous);
+                    CurriculumDecision const actual = play(resumed);
+                    promotions += expected.changed || expected.completed ? 1 : 0;
+                    sameRun = sameRun && expected.changed == actual.changed && expected.completed == actual.completed
+                        && continuous.StateJson() == resumed.StateJson();
+                    everyStateResumes = everyStateResumes && !RefusesState(plan, continuous.StateJson());
+                    if (continuous.Completed()) break;
+                }
+            }
+            Check(continuous.Completed() && promotions == 3, "the scripted run completes its three stages");
+            Check(everyStateResumes, "every state published by the engine, promotions and completion included, resumes");
+            Check(sameRun, "a run resumed from any state trains the same stages as the run that went on");
+            Check(continuous.ActiveStageName() == "third", "a completed curriculum keeps its final stage");
+            continuous.RecordUpdate(41);
+            Check(continuous.ActiveStageName() == "third", "the final stage stays active after the completion");
+        }
+    }
+
+    // The schedule applies from the promotion: the tie of "second" gives its first block to "first".
+    OrchestrationPlan const plan = TiedRehearsalsPlan(RehearsalClock::Stage, 0);
+    CurriculumEngine promoted(plan);
+    promoted.RecordUpdate(8);
+    Check(promoted.RecordEvaluation("validation", passed, true).changed && promoted.StageName() == "second"
+            && promoted.ActiveStageName() == "first",
+        "a promotion selects the first block of the new stage's rehearsal schedule at once");
+    std::string const atPromotion = promoted.StateJson();
+    Check(!RefusesState(plan, atPromotion), "a state saved right after a promotion resumes");
+
+    // PPOStudio 0.4.0 published the promoted stage as active until the next update.
+    std::string const legacyPromotion = WithActiveStage(atPromotion, "second");
+    Check(!RefusesState(plan, legacyPromotion), "a 0.4.0 state saved right after a promotion resumes");
+    CurriculumEngine legacy(plan);
+    legacy.RestoreJson(legacyPromotion);
+    Check(legacy.ActiveStageName() == "first" && legacy.StateJson() == atPromotion,
+        "a 0.4.0 state resumes on the active stage the schedule gives");
+    Check(RefusesState(plan, WithActiveStage(atPromotion, "third")),
+        "a saved active stage that is neither the scheduled one nor the promoted one is refused");
+    promoted.RecordUpdate(9);
+    std::string const afterPromotion = promoted.StateJson();
+    Check(promoted.ActiveStageName() == "first" && RefusesState(plan, WithActiveStage(afterPromotion, "second")),
+        "after the first update of a stage, its own name in place of a rehearsal is refused");
+
+    // A promotion by update budget selected its schedule before any publication, in 0.4.0 too:
+    // its own name in place of the scheduled rehearsal is refused.
+    OrchestrationPlan byBudget = plan;
+    byBudget.stages[0].promotion = PromotionCriterion{};
+    byBudget.stages[0].promotion.source = PromotionSource::Updates;
+    byBudget.stages[0].promotion.updates = 2;
+    CurriculumEngine budgeted(byBudget);
+    Check(budgeted.RecordUpdate(2).changed && budgeted.StageName() == "second" && budgeted.ActiveStageName() == "first",
+        "a promotion by update budget selects its first scheduled block");
+    std::string const budgetPromotion = budgeted.StateJson();
+    Check(!RefusesState(byBudget, budgetPromotion) && RefusesState(byBudget, WithActiveStage(budgetPromotion, "second")),
+        "after a promotion by update budget, the promoted stage in place of its rehearsal is refused");
+
+    // PPOStudio 0.4.0 went on rotating the rehearsals of a completed curriculum.
+    // Weights {2, 1, 2} over blocks of 3 updates: block 3 (updates 9 to 11 of the stage) is "first".
+    OrchestrationPlan const budgetPlan = TiedRehearsalsPlan(RehearsalClock::Stage, 9);
+    CurriculumEngine completed(budgetPlan);
+    completed.Restore(2, 0, 0, 10, 10);
+    completed.RecordUpdate(19);
+    Check(completed.Completed() && completed.ActiveStageName() == "third", "an update budget completes on the final stage");
+    std::string const finished = completed.StateJson();
+    Check(!RefusesState(budgetPlan, WithActiveStage(finished, "first")),
+        "a 0.4.0 completed state saved on its scheduled rehearsal resumes");
+    Check(RefusesState(budgetPlan, WithActiveStage(finished, "second")),
+        "a completed state on a stage its schedule does not give is refused");
+    // A completion by evaluation kept the final stage in 0.4.0: a rehearsal in its place is refused.
+    OrchestrationPlan const evaluated = TiedRehearsalsPlan(RehearsalClock::Stage, 0);
+    CurriculumEngine evaluatedEnd(evaluated);
+    evaluatedEnd.Restore(2, 0, 0, 10, 19);
+    Check(evaluatedEnd.ActiveStageName() == "first"
+            && evaluatedEnd.RecordEvaluation("validation", passed, true).completed
+            && evaluatedEnd.ActiveStageName() == "third",
+        "an evaluation completes a curriculum on its final stage, from a rehearsal block");
+    Check(RefusesState(evaluated, WithActiveStage(evaluatedEnd.StateJson(), "first")),
+        "a completion by evaluation with its scheduled rehearsal in place of the final stage is refused");
+}
+
+/**
+ * @brief PS02: an episode of a rehearsal block trains, but never enters the promotion window
+ *        of the stage being learned.
+ */
+void RehearsalEpisodesDoNotPromote()
+{
+    using namespace ppokit::runtime;
+    OrchestrationPlan plan;
+    plan.id = "rehearsal-episodes";
+    plan.blockUpdates = 1;
+    for (char const* name : {"easy", "hard", "full"})
+    {
+        OrchestrationStage stage;
+        stage.name = name;
+        stage.promotion.source = PromotionSource::Episode;
+        stage.promotion.window = 4;
+        stage.promotion.threshold = 1.0;
+        plan.stages.push_back(stage);
+    }
+    plan.stages[1].rehearsalWeights = {1, 1};
+    CurriculumEngine engine(plan);
+    engine.Restore(1, 0, 0, 0, 0);
+    Check(engine.ActiveStageName() == "easy", "the first block of 'hard' rehearses 'easy'");
+    bool promoted = false;
+    for (int episode = 0; episode < 8; ++episode) promoted = promoted || engine.RecordEpisode(true, true).changed;
+    Check(!promoted && engine.StageName() == "hard" && engine.WindowEpisodes() == 0,
+        "successes played in a rehearsal block do not promote the stage being learned");
+    CurriculumDecision const ignored = engine.RecordEpisode(0, true, true);
+    Check(!ignored.changed && ignored.reason.find("rehearsal stage 'easy'") != std::string::npos
+            && engine.LastReason().find("rehearsal") == std::string::npos,
+        "a rehearsal episode is ignored with a reason, the status keeps the window's");
+    for (int episode = 0; episode < 3; ++episode) engine.RecordEpisode(1, true, true);
+    Check(engine.WindowEpisodes() == 3 && engine.RecordEpisode(1, true, true).changed && engine.StageName() == "full",
+        "episodes played at the stage being learned fill its window and promote it");
+    bool unknownRejected = false;
+    try
+    {
+        engine.RecordEpisode(3, true, true);
+    }
+    catch (std::invalid_argument const&)
+    {
+        unknownRejected = true;
+    }
+    Check(unknownRejected, "an episode of a stage absent from the plan is refused");
+}
+
+/**
+ * @brief PS04: every rehearsal weight of curriculum.json is checked before it is converted, and
+ *        a refusal names the stage and the faulty value.
+ */
+void RehearsalWeightsAreValidated()
+{
+    using namespace ppokit::runtime;
+    std::filesystem::path const file = std::filesystem::temp_directory_path() / "ppokit_rehearsal_weights.json";
+    auto load = [&file](std::string const& weights) {
+        {
+            std::ofstream out(file, std::ios::trunc);
+            out << R"({"schema": "ppokit.curriculum/1", "id": "weights", "block_updates": 10, "stages": [
+                {"name": "a", "promotion": {"source": "updates", "updates": 5}},
+                {"name": "b", "promotion": {"source": "updates", "updates": 5}},
+                {"name": "c", "promotion": {"source": "updates", "updates": 5}, "rehearsal_weights": )"
+                << weights << R"(},
+                {"name": "d", "promotion": {"source": "updates", "updates": 5}}]})";
+        }
+        return LoadOrchestrationPlan(file);
+    };
+    auto refusal = [&load](std::string const& weights) {
+        try
+        {
+            load(weights);
+        }
+        catch (std::invalid_argument const& error)
+        {
+            return std::string(error.what());
+        }
+        return std::string();
+    };
+    auto refusedWith = [&refusal](std::string const& weights, std::string const& expected) {
+        std::string const message = refusal(weights);
+        bool const matches = message.find("stage 'c'") != std::string::npos && message.find(expected) != std::string::npos;
+        if (!matches) std::cerr << "  " << weights << " gave: '" << message << "'\n";
+        return matches;
+    };
+    Check(load(R"({"a": 0, "c": 4294967295})").stages[2].rehearsalWeights == std::vector<std::uint32_t>{0, 0, 4294967295U},
+        "rehearsal_weights: 0 and 4294967295 are kept, a stage left out rehearses 0 blocks");
+    Check(refusedWith(R"({"a": -1, "c": 4})", "\"a\": -1"), "rehearsal_weights: a negative weight is refused");
+    Check(refusedWith(R"({"a": 0.5, "c": 4})", "\"a\": 0.5"), "rehearsal_weights: a fractional weight is refused");
+    Check(refusedWith(R"({"a": 2.0, "c": 4})", "\"a\": 2.0"), "rehearsal_weights: a weight written as a decimal is refused");
+    Check(refusedWith(R"({"a": 4294967296, "c": 4})", "\"a\": 4294967296"),
+        "rehearsal_weights: a weight beyond 4294967295 is refused");
+    Check(refusedWith(R"({"a": "2", "c": 4})", "\"a\": \"2\"") && refusedWith(R"({"a": true, "c": 4})", "\"a\": true")
+            && refusedWith(R"({"a": null, "c": 4})", "\"a\": null"),
+        "rehearsal_weights: a string, a boolean or null is refused");
+    Check(refusedWith(R"({"aa": 1, "c": 4})", "\"aa\": 1 names no stage"), "rehearsal_weights: an unknown stage is refused");
+    Check(refusedWith(R"({"d": 1, "c": 4})", "\"d\": 1 names a later stage"), "rehearsal_weights: a later stage is refused");
+    Check(refusedWith(R"({"a": 1, "c": 0})", "at least one block") && refusedWith(R"({"a": 1})", "at least one block")
+            && refusedWith(R"({"a": 1, "c": -1})", "\"c\": -1") && refusedWith(R"({"a": 1, "c": 0.5})", "\"c\": 0.5"),
+        "rehearsal_weights: the stage's own weight is a whole number of at least 1");
+    Check(refusedWith("[1, 4]", "must be an object"), "rehearsal_weights: a list is refused");
+    std::filesystem::remove(file);
+}
+
 void GeneratedScenarioIsTyped()
 {
     std::vector<double> const values{12.5, 1.0, 1.0, 3.0};
@@ -451,6 +724,9 @@ int main()
         CommonEngineDecisions();
         PausedUpdatesCountForNoStage();
         RunClockKeepsRehearsalsAcrossPromotions();
+        PromotionStatesResumeExactly();
+        RehearsalEpisodesDoNotPromote();
+        RehearsalWeightsAreValidated();
         GeneratedScenarioIsTyped();
     }
     catch (std::exception const& error)

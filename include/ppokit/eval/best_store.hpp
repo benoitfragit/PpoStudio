@@ -49,6 +49,16 @@
 
 namespace ppokit::eval {
 
+/**
+ * @brief The curriculum stage a campaign applied on top of the environment state (its name and
+ *        payload, as the environment received them): replaying the campaign needs both.
+ */
+struct CampaignStage final
+{
+    std::string name;
+    std::string payload;
+};
+
 /** @brief The current BEST of a suite. */
 struct BestRecord final
 {
@@ -64,6 +74,13 @@ struct BestRecord final
     EvaluationReport report;
     /** @brief The environment state used for this campaign (absent in legacy records). */
     std::optional<std::string> environmentState;
+    /**
+     * @brief The curriculum stage the campaign applied on top of environmentState; absent when
+     *        it applied none, and in records written before it was kept.
+     * @details environmentState stays the training state (what a training resumed from the BEST
+     *          restores); this stage is what a replay of the campaign applies after it.
+     */
+    std::optional<CampaignStage> campaignStage;
     std::vector<double> rewardWeights;
 };
 
@@ -128,6 +145,8 @@ std::optional<BestRecord> ReadBest(std::filesystem::path const& checkpoints, std
  * @param report The campaign result, including the SHA-256 captured when its actor was opened.
  * @param environmentState Environment training state used for the campaign, kept with the BEST.
  * @param rewardWeights Reward weights in force at that update, kept with the BEST.
+ * @param campaignStage Curriculum stage the campaign applied on top of environmentState, kept
+ *        with the BEST ("campaign_stage") so that a replay plays what the campaign scored.
  * @return True when the manifest now names it.
  * @throws std::runtime_error when a copy cannot be made or checked, when the current BEST
  *         cannot be read, or when the BEST files belong to another suite; the previous
@@ -136,6 +155,6 @@ std::optional<BestRecord> ReadBest(std::filesystem::path const& checkpoints, std
 bool OfferBest(std::filesystem::path const& checkpoints, EvaluationSuite const& suite, std::uint64_t update,
     BestCandidate const& candidate, EvaluationReport const& report,
     std::optional<std::string> const& environmentState = std::nullopt,
-    std::vector<double> const& rewardWeights = {});
+    std::vector<double> const& rewardWeights = {}, std::optional<CampaignStage> const& campaignStage = std::nullopt);
 
 } // namespace ppokit::eval

@@ -172,7 +172,10 @@ stage and failed its confirmation.
 
 Rehearsals keep earlier stages in training. `"block_updates"` (top level, default 20) cuts
 training into blocks; a stage's `"rehearsal_weights"` gives each stage a number of blocks,
-its own included, shared out by a smooth weighted round robin:
+its own included, shared out by a smooth weighted round robin. A weight is a whole number
+from 0 to 4294967295; it names the stage itself (at least 1) or an earlier stage (0 or more,
+0 when left out). A negative, fractional or non-numeric weight, an unknown name or a later
+stage is refused when the curriculum is read, the stage and the value named:
 
 ```json
 { "name": "hard", "rehearsal_weights": { "easy": 1, "medium": 1, "hard": 3 },
@@ -188,6 +191,14 @@ share however fast the stages pass; updates trained with the curriculum switched
 counted. Changing the clock changes the plan, and a run resumes only under the plan it
 started with: to change it, start again from a `transfer`red checkpoint
 (`train --resume --curriculum-stage NAME`).
+
+The schedule applies from the update a stage is promoted at: its first block may be a
+rehearsal, and a run stopped right after the promotion resumes on the same block (a state
+saved there by PPOStudio 0.4.0, which kept the new stage for that update, still resumes). A
+completed curriculum stays on its final stage. An episode played in a rehearsal block trains
+the policy like any other but never counts for the episode window of the stage being learned.
+A campaign during training plays the stage being learned, even in a rehearsal block: the BEST
+it promotes keeps that stage beside the training state, and `eval --best` replays it.
 
 ## eval/*.json: evaluation suites
 

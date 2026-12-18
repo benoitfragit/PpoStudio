@@ -187,6 +187,11 @@ BestRecord ParseManifestIn(std::filesystem::path const& directory, std::string c
             best.environmentState = root.at("environment_state").get<std::string>();
         }
         if (root.contains("reward_weights")) best.rewardWeights = root.at("reward_weights").get<std::vector<double>>();
+        if (root.contains("campaign_stage"))
+        {
+            Json const& stage = root.at("campaign_stage");
+            best.campaignStage = CampaignStage{stage.at("name").get<std::string>(), stage.at("payload").get<std::string>()};
+        }
         best.sha256 = root.at("sha256").get<std::string>();
         if (best.sha256.size() != 64)
             throw std::runtime_error("invalid SHA-256 in BEST manifest");
@@ -457,7 +462,8 @@ std::optional<BestRecord> ReadBest(std::filesystem::path const& checkpoints, std
 
 bool OfferBest(std::filesystem::path const& checkpoints, EvaluationSuite const& suite, std::uint64_t update,
     BestCandidate const& candidate, EvaluationReport const& report,
-    std::optional<std::string> const& environmentState, std::vector<double> const& rewardWeights)
+    std::optional<std::string> const& environmentState, std::vector<double> const& rewardWeights,
+    std::optional<CampaignStage> const& campaignStage)
 {
     // Serialize the rank decision as well as the commit: readers stay lock-free because the
     // fixed files only change after the manifest names their new digests.
@@ -506,6 +512,7 @@ bool OfferBest(std::filesystem::path const& checkpoints, EvaluationSuite const& 
     manifest["training_sha256"] = candidate.trainingSha256;
     if (environmentState) manifest["environment_state"] = *environmentState;
     if (!rewardWeights.empty()) manifest["reward_weights"] = rewardWeights;
+    if (campaignStage) manifest["campaign_stage"] = Json{{"name", campaignStage->name}, {"payload", campaignStage->payload}};
     manifest["report"] = Json::parse(report.ToJson());
     std::string const text = manifest.dump(2) + "\n";
     artifacts::WriteFileAtomically(

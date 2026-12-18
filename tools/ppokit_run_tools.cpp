@@ -340,6 +340,10 @@ eval::EvaluationSuite const& RankingSuite(std::vector<eval::EvaluationSuite> con
 /**
  * @brief The project's own goal: the first criterion of the suite's BEST ranking, else its
  *        first gate, else the mean return; `wanted` names another metric of the suite.
+ * @details The direction of `wanted` is the one the suite gives that same metric: its BEST
+ *          criterion ("prefer"), else its gate (">=" higher, "<=" lower), else higher is
+ *          better. A criterion or a gate on another metric says nothing of it. Sweep and tune
+ *          both rank through this function.
  */
 TuneRanking ChooseRanking(eval::EvaluationSuite const& suite, std::string const& wanted,
     std::vector<std::string> const& metrics)
@@ -358,15 +362,16 @@ TuneRanking ChooseRanking(eval::EvaluationSuite const& suite, std::string const&
         throw std::runtime_error("'" + wanted + "' is not a metric of the evaluations of this task (built-in: "
             "mean_return, success_rate, truncation_rate, mean_length; or one of the task, such as success.rate)");
     }
-    for (eval::RankKey const& key : suite.best)
+    auto const key = std::find_if(suite.best.begin(), suite.best.end(),
+        [&](eval::RankKey const& candidate) { return candidate.metric == wanted; });
+    if (key != suite.best.end())
     {
-        if (key.metric == wanted) ranking.higherIsBetter = key.higher;
+        ranking.higherIsBetter = key->higher;
+        return ranking;
     }
-    for (eval::Gate const& gate : suite.gates)
-    {
-        if (gate.metric == wanted && suite.best.empty())
-            ranking.higherIsBetter = gate.comparison == eval::Comparison::GreaterOrEqual;
-    }
+    auto const gate = std::find_if(suite.gates.begin(), suite.gates.end(),
+        [&](eval::Gate const& candidate) { return candidate.metric == wanted; });
+    if (gate != suite.gates.end()) ranking.higherIsBetter = gate->comparison == eval::Comparison::GreaterOrEqual;
     return ranking;
 }
 
