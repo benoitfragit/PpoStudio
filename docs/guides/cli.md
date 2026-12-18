@@ -147,7 +147,7 @@ campaign of the suite that declares `"best"` may become the BEST.
 | `--replay` | also record every frame of the world in `checkpoints/evaluation_<suite>.ppkr`, for `ppokit-viewer` |
 | `--xray` | with `--replay`: record the Decision X-ray beside it (`.xray`): what the policy saw, its probabilities, the critic's value, the rewards |
 | `--environment-state FILE` | evaluate in an explicit environment context (a `context.json` of the history, for instance) |
-| `--curriculum-stage NAME` | evaluate at that stage of the curriculum |
+| `--curriculum-stage NAME` | evaluate at that stage of the curriculum. Without it, the BEST is evaluated at the stage its campaign played (`"campaign_stage"` of its manifest), on top of its saved environment state |
 
 ```sh
 ppokit-run eval --replay --xray --project . --suite mypong_validation
@@ -359,7 +359,10 @@ process ends, even if it crashes or is killed, so it never needs cleaning up; it
 write there, a read-only disk) is refused with "cannot lock ..." and the system's reason.
 
 Ranking: fewer failed seeds first, then the mean over the evaluated seeds of `rank_by`, in
-the direction the suite prefers for it; ties go to the higher mean return, then to the order
+the direction the suite prefers for it: the `"prefer"` of its `"best"` criterion on that
+metric, else the direction of its gate on that metric (`>=` higher, `<=` lower), else higher
+is better. A criterion or a gate on another metric does not change it (`tune` ranks the
+same way); ties go to the higher mean return, then to the order
 of the spec. A seed fails when its run gives no score: the copy could not be made, the
 training stopped with an error (a crash, a divergence), the training ended before `updates`
 without an error and without completing its curriculum (the run's or a stage's
@@ -446,7 +449,7 @@ difference and the margin are null when the failed seeds decided.
 | Option | Meaning |
 |---|---|
 | `--suite NAME` | the suite that ranks the candidates. Default: the suite with `"best"`, else the first that runs during training (the validation suite, the one `--until-passed` names), else the first file of `eval/`. A confirmation suite stays the check you run after the search |
-| `--rank-by METRIC` | a metric of the suite (built-in or of the task). Default: the first `"best"` criterion, else the first gate, else `mean_return` |
+| `--rank-by METRIC` | a metric of the suite (built-in or of the task). Default: the first `"best"` criterion, else the first gate, else `mean_return`. Its direction: the suite's `"best"` criterion on that metric, else its gate on that metric, else higher is better |
 | `--parallel P` | runs at once |
 | `--seeds S` | seeds per candidate (default 2, at least 2: with one, the noise of the seeds cannot be measured and no candidate could ever win, so `--seeds 1` is refused before the search) |
 | `--apply` | write the winner of the last search into `training.json`; the old file is kept as `training.json.before-tune` (later applies keep theirs as `training.json.before-tune-2`, `-3`...: the first copy is never replaced). Refused when the project changed since the search (see below) |

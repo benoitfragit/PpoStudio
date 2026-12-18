@@ -1258,6 +1258,10 @@ struct TrainedEnvironment final
     bool stagePending = false;
     /** @brief Number of the curriculum stage change the episode in progress began under. */
     std::uint64_t episodeStage = 0;
+    /** @brief The curriculum stage last given to the instance (ApplyCurriculumStage), empty before any. */
+    std::string appliedStage;
+    /** @brief The curriculum stage the episode in progress is played at: appliedStage when it began. */
+    std::string playedStage;
     /** @brief Potential-based shaping of the channels task.json marks as potentials (none: nothing). */
     runtime::PotentialShaping shaping;
 };
@@ -1397,6 +1401,7 @@ public:
         for (auto const& entry : environments_)
         {
             entry->environment.ApplyCurriculumStage(name, payload);
+            entry->appliedStage = name;
             entry->stagePending = false;
         }
     }
@@ -1414,6 +1419,7 @@ public:
             if (entry->needsReset)
             {
                 entry->environment.ApplyCurriculumStage(name, payload);
+                entry->appliedStage = name;
             }
         }
     }
@@ -1424,6 +1430,7 @@ public:
         if (entry.stagePending && entry.needsReset)
         {
             entry.environment.ApplyCurriculumStage(name, payload);
+            entry.appliedStage = name;
             entry.stagePending = false;
         }
     }
@@ -1446,6 +1453,7 @@ public:
             if (entry->needsReset)
             {
                 entry->episodeStage = stage_;
+                entry->playedStage = entry->appliedStage;
                 any = true;
             }
         }
@@ -1925,9 +1933,13 @@ CampaignOutcome RunDueCampaigns(RunSetup const& setup, Options const& options, s
         if (curriculum) report.curriculum = eval::CurriculumStage{curriculum->Stage(), curriculum->StageName()};
         // The BEST keeps the training checkpoint published with the policy: networks and optimizers.
         eval::BestCandidate const candidate{file, setup.project.LatestCheckpoint(), generation->trainingDigest};
+        // The BEST keeps the training state (a training resumes from it) and, apart, the stage
+        // the campaign applied on top of it: a replay of the BEST plays what this campaign scored.
+        std::optional<eval::CampaignStage> campaignStage;
+        if (evaluationContext) campaignStage = eval::CampaignStage{evaluationContext->name, evaluationContext->payload};
         bool const promoted = !suite.best.empty()
             && eval::OfferBest(setup.project.Checkpoints(), suite, updates, candidate, report, generation->state,
-                generation->rewardWeights);
+                generation->rewardWeights, campaignStage);
         journal.WriteEvaluation(ToRecord(updates, report, promoted));
         PrintCampaign(report, updates, promoted);
         // Every due suite observes the original evaluation context. The training state,
@@ -1939,11 +1951,15 @@ CampaignOutcome RunDueCampaigns(RunSetup const& setup, Options const& options, s
             for (std::string const& name : eval::BuiltInMetrics()) metrics.emplace_back(name, report.Metric(name));
             for (eval::NamedValue const& aggregate : report.aggregates)
                 metrics.emplace_back(aggregate.name, aggregate.value);
+            std::size_t const active = curriculum->ActiveStage();
             runtime::CurriculumDecision const decision = curriculum->RecordEvaluation(report.suite, metrics, report.Passed());
             std::cout << "curriculum: " << decision.reason << std::endl;
             outcome.curriculumEnded = outcome.curriculumEnded || decision.completed;
             curriculumChanged = decision.changed;
-            if (decision.changed)
+            // The environments take the active stage before the state below is published: after
+            // a promotion, the new stage's schedule at this update; after the completion, the
+            // final stage, which a rehearsal block may have left.
+            if (decision.changed || curriculum->ActiveStage() != active)
             {
                 training.ApplyStage(curriculum->ActiveStageName(), curriculum->StagePayload());
                 outcome.trainingStageChanged = true;
@@ -2712,14 +2728,20 @@ void WatchRequestedEnvironment(ipc::Worker& control, RunSetup const& setup, std:
 
 /**
  * @brief Gives the curriculum the episode an environment just ended, for a promotion on
- *        training episodes: whether the stage's flag metric measured it, and with what result.
+ *        training episodes: the stage it was played at, whether the stage's flag metric
+ *        measured it, and with what result. Only an episode played at the stage being learned
+ *        counts for its promotion: one of a rehearsal block, or begun before any stage was
+ *        applied, counts for none.
  * @throws std::runtime_error when the criterion's metric is not a flag of task.json.
  */
 runtime::CurriculumDecision RecordCurriculumEpisode(RunSetup const& setup, runtime::CurriculumEngine& curriculum,
-    environment::Environment& environment)
+    TrainedEnvironment& entry)
 {
+    std::optional<std::size_t> const played = curriculum.StageIndex(entry.playedStage);
+    if (!played)
+        return {false, false, "Episode played at no stage of the curriculum ignored."};
     std::vector<double> metrics(setup.task.metrics.size());
-    if (!metrics.empty()) environment.EpisodeMetrics(metrics.data());
+    if (!metrics.empty()) entry.environment.EpisodeMetrics(metrics.data());
     std::string metric = curriculum.Criterion().metric;
     if (metric.size() > 5 && metric.compare(metric.size() - 5, 5, ".rate") == 0)
         metric.resize(metric.size() - 5);
@@ -2731,7 +2753,7 @@ runtime::CurriculumDecision RecordCurriculumEpisode(RunSetup const& setup, runti
         throw std::runtime_error("curriculum episode metric '" + metric + "' must be a task flag");
     std::size_t const index = static_cast<std::size_t>(found - setup.task.metrics.begin());
     bool const eligible = std::isfinite(metrics[index]);
-    return curriculum.RecordEpisode(eligible, eligible && metrics[index] >= 0.5);
+    return curriculum.RecordEpisode(*played, eligible, eligible && metrics[index] >= 0.5);
 }
 
 /**
@@ -3139,11 +3161,14 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
                     && curriculum->Criterion().source == runtime::PromotionSource::Episode
                     && environments.CountsForStage(entry))
                 {
-                    runtime::CurriculumDecision const decision =
-                        RecordCurriculumEpisode(setup, *curriculum, entry.environment);
+                    std::size_t const active = curriculum->ActiveStage();
+                    runtime::CurriculumDecision const decision = RecordCurriculumEpisode(setup, *curriculum, entry);
+                    // The active stage: after a promotion, the new stage's schedule at this
+                    // update; after the completion, the final stage.
+                    if (decision.changed || curriculum->ActiveStage() != active)
+                        environments.ChangeStage(curriculum->ActiveStageName(), curriculum->StagePayload());
                     if (decision.changed)
                     {
-                        environments.ChangeStage(curriculum->ActiveStageName(), curriculum->StagePayload());
                         curriculumStageStarted = std::chrono::steady_clock::now();
                         std::cout << "curriculum: " << decision.reason << std::endl;
                     }
@@ -3329,6 +3354,8 @@ struct SelectedPolicy final
     std::string role;
     schema::PolicyReference const* reference = nullptr;
     std::vector<double> weights;
+    /** @brief The curriculum stage applied on top of `state`: the one its BEST campaign played, if any. */
+    std::optional<CurriculumEvaluationContext> stage;
 };
 
 /** @brief Recognize a published file even when the selected path is a symlink or a hard link. */
@@ -3396,6 +3423,7 @@ bool SelectBestIfAny(SelectedPolicy& result, RunSetup const& setup, Options cons
         result.digest = best->sha256;
         result.state = best->environmentState;
         result.weights = best->rewardWeights;
+        if (best->campaignStage) result.stage = CurriculumEvaluationContext{best->campaignStage->name, best->campaignStage->payload};
         result.source = "best";
         result.role = "BEST";
         if (!result.state && options.evaluationState.empty())
@@ -3426,6 +3454,19 @@ bool SelectBestIfAny(SelectedPolicy& result, RunSetup const& setup, Options cons
 bool PrefersBest(Options const& options) noexcept
 {
     return options.command == "play" && !options.best && options.model.empty() && options.policy.empty();
+}
+
+/**
+ * @brief The curriculum stage applied on top of the selected context: the one asked
+ *        (--curriculum-stage), else the one the selected BEST's campaign applied, else none.
+ */
+std::optional<CurriculumEvaluationContext> PlayedStage(std::optional<CurriculumEvaluationContext> const& requested,
+    SelectedPolicy const& selected)
+{
+    if (requested) return requested;
+    if (selected.stage)
+        std::cout << "Curriculum stage '" << selected.stage->name << "' of the BEST campaign selected.\n";
+    return selected.stage;
 }
 
 SelectedPolicy ChoosePolicy(RunSetup const& setup, Options const& options, eval::EvaluationSuite const* suite)
@@ -3494,6 +3535,8 @@ SelectedPolicy ChoosePolicy(RunSetup const& setup, Options const& options, eval:
         result.state = override.at("state").get<std::string>();
         if (override.contains("reward_weights")) result.weights = override.at("reward_weights").get<std::vector<double>>();
         result.source = "explicit";
+        // The context given replaces the BEST's, its stage included.
+        result.stage.reset();
     }
     if (result.digest.empty()) result.digest = artifacts::Sha256OfFile(result.file);
     if (artifacts::Sha256OfFile(result.file) != result.digest)
@@ -3525,7 +3568,7 @@ int Play(RunSetup const& setup, Options const& options, ipc::Worker* control)
     {
         environment.RestoreTrainingState(DecodeTrainingState(*selected.state).environment);
     }
-    if (auto const stage = RequestedStage(setup, options))
+    if (auto const stage = PlayedStage(RequestedStage(setup, options), selected))
     {
         environment.ApplyCurriculumStage(stage->name, stage->payload);
     }
@@ -3723,7 +3766,7 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
     }
     runtime::ObserverSet observers(
         setup.task, setup.graphs.observers, setup.environment->Info().agentCapacity, setup.settings.seed);
-    std::optional<CurriculumEvaluationContext> const stage = RequestedStage(setup, options);
+    std::optional<CurriculumEvaluationContext> const requested = RequestedStage(setup, options);
     bool passed = true;
     for (eval::EvaluationSuite const& suite : setup.suites)
     {
@@ -3732,6 +3775,7 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
             continue;
         }
         auto const selected = ChoosePolicy(setup, options, &suite);
+        std::optional<CurriculumEvaluationContext> const stage = PlayedStage(requested, selected);
         auto const& policyFile = selected.file;
         std::unique_ptr<Actor> const actor = OpenActor(setup, policyFile, selected.digest);
         nlohmann::json context = nlohmann::json::object();

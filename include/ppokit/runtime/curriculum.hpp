@@ -29,6 +29,12 @@
  * promotion, so a stage promoted within a few blocks never reaches the rehearsals placed late
  * in its cycle; `"run"` counts from the start of the run, so the cycle goes on across
  * promotions and every rehearsal keeps its share however fast the stages pass.
+ *
+ * One rule gives the active stage after every update, promotion and restoration
+ * (SelectActiveStage): the schedule of the current stage, or the final stage once the
+ * curriculum is completed. A run that goes on and a run resumed from any published state
+ * therefore train the same stages. Episodes of a rehearsal block never enter the promotion
+ * window of the stage being learned.
  */
 #pragma once
 
@@ -138,8 +144,16 @@ public:
     std::string const& LastReason() const noexcept { return lastReason_; }
     std::string const& LastEvaluation() const noexcept { return lastEvaluation_; }
 
-    /** @brief Records an eligible or ignored training episode. */
+    /** @brief Records an eligible or ignored training episode played at the active stage. */
     CurriculumDecision RecordEpisode(bool eligible, bool success);
+    /**
+     * @brief Records a training episode played at stage `playedStage` (the stage applied to its
+     *        environment when it began).
+     * @details Only an episode of the stage being learned enters its promotion window: an
+     *          episode of a rehearsal block trains like any other, but is ignored here.
+     * @throws std::invalid_argument when `playedStage` is not a stage of the plan.
+     */
+    CurriculumDecision RecordEpisode(std::size_t playedStage, bool eligible, bool success);
     /** @brief Records an optimizer boundary and selects the next deterministic rehearsal block. */
     CurriculumDecision RecordUpdate(std::uint64_t update);
     /** @brief Records an independent evaluation campaign and its named aggregates. */
@@ -168,14 +182,31 @@ public:
     std::optional<std::size_t> StageIndex(std::string const& name) const;
     /** @brief Versioned state used in the publication generation. */
     std::string StateJson() const;
-    /** @brief Restores StateJson and rejects a state belonging to another plan. */
+    /**
+     * @brief Restores StateJson and rejects a state belonging to another plan.
+     * @details The active stage is recomputed (the rehearsal schedule, or the final stage of a
+     *          completed curriculum) and must be the saved one. The one exception is what
+     *          PPOStudio 0.4.0 or earlier published and this rule no longer gives: a promotion by
+     *          evaluation (the new stage active), a completion by update budget or by episode (its
+     *          scheduled rehearsal) (LegacyActiveStage). It resumes on the active stage recomputed.
+     * @throws std::invalid_argument for another plan or an inconsistent state.
+     */
     void RestoreJson(std::string const& state);
     /** @brief Human-readable, versioned snapshot consumed by the Studio. */
     std::string StatusJson() const;
 
 private:
     CurriculumDecision Promote(std::string reason);
+    /**
+     * @brief The one rule of the active stage, applied after every event that changes it (an
+     *        update, a promotion, a restoration): the rehearsal schedule at `update`, or the final
+     *        stage once the curriculum is completed.
+     */
     void SelectActiveStage(std::uint64_t update);
+    /** @brief The stage the rehearsal schedule of the current stage trains at `update`. */
+    std::size_t ScheduledStage(std::uint64_t update) const;
+    /** @brief Whether `saved` is an active stage only a 0.4.0 engine published for this state (RestoreJson). */
+    bool LegacyActiveStage(std::string const& saved) const;
     std::uint64_t Fingerprint() const;
 
     OrchestrationPlan plan_;

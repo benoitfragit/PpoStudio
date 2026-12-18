@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 
@@ -80,7 +81,8 @@ public:
     ReachEnvironment(std::filesystem::path const& project, std::uint64_t seed)
         : task_(static_cast<std::uint32_t>(seed)),
           deferClock_(std::filesystem::exists(project / "defer-clock.fixture")),
-          slowStep_(std::filesystem::exists(project / "slow-step.fixture"))
+          slowStep_(std::filesystem::exists(project / "slow-step.fixture")),
+          stagedState_(std::filesystem::exists(project / "stage-state.fixture"))
     {
         // Lets a test see what ppokit-run has done by the time an environment cannot be created.
         if (std::filesystem::exists(project / "refuse-creation.fixture"))
@@ -104,6 +106,7 @@ public:
 
     void Reset(float* observation, float* world)
     {
+        episodeSteps_ = 0;
         auto const first = task_.Reset();
         std::copy(first.begin(), first.end(), observation);
         WriteWorld(first, world);
@@ -127,7 +130,11 @@ public:
         reach_example::Action applied{};
         std::copy(action, action + applied.size(), applied.begin());
         reach_example::Observation next{};
-        auto const outcome = task_.Step(applied, next);
+        auto outcome = task_.Step(applied, next);
+        // stage-state.fixture: the stage "near" ends its episodes after NearSteps steps.
+        if (stagedState_ && stage_ == "near" && ++episodeSteps_ >= NearSteps
+            && outcome.end == ppokit::runtime::StepEnd::Running)
+            outcome.end = ppokit::runtime::StepEnd::Truncated;
         std::copy(next.begin(), next.end(), observation);
         std::copy(task_.LastRewardChannels(), task_.LastRewardChannels() + Channels, rewardChannels);
         if (unboundedFromStep_ != 0 && steps_ >= unboundedFromStep_)
@@ -162,15 +169,27 @@ public:
 
     void SetLearning(bool learning) noexcept { learning_ = learning; }
 
-    /** @brief The episodes trained since the run started. */
+    /**
+     * @brief The episodes trained since the run started; with stage-state.fixture, then the
+     *        curriculum stage last applied, as an environment that keeps its stage in its state.
+     */
     std::string TrainingState() const
     {
-        return std::to_string(trainedEpisodes_);
+        return std::to_string(trainedEpisodes_) + (stagedState_ ? " " + stage_ : std::string());
     }
 
     void RestoreTrainingState(std::string const& state)
     {
-        trainedEpisodes_ = state.empty() ? 0 : std::stoull(state);
+        std::istringstream text(state);
+        trainedEpisodes_ = 0;
+        text >> trainedEpisodes_;
+        if (stagedState_) text >> stage_;
+    }
+
+    /** @brief stage-state.fixture: keeps the stage, which shortens the episodes of "near". */
+    void ApplyCurriculumStage(std::string const& name, std::string const& /*payload*/)
+    {
+        if (stagedState_) stage_ = name;
     }
 
     void EpisodeMetrics(double* metrics) const
@@ -227,6 +246,11 @@ private:
     ReachTask task_;
     bool const deferClock_;
     bool const slowStep_;
+    /** @brief stage-state.fixture: the stage is kept in the training state and "near" ends episodes early. */
+    bool const stagedState_;
+    std::string stage_;
+    unsigned long long episodeSteps_ = 0;
+    static constexpr unsigned long long NearSteps = 3;
     std::optional<float> pendingClock_;
     bool reached_ = false;
     double distance_ = 0.0;

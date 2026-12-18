@@ -106,6 +106,44 @@ void ValidatePlan(OrchestrationPlan const& plan)
         throw std::invalid_argument("PPOKit curriculum: a rehearsal block size cannot be zero");
 }
 
+/**
+ * @brief The "rehearsal_weights" of stage `index` of a curriculum file, indexed by plan stage.
+ * @details Every value is checked before it is converted: a whole number of blocks from 0 to
+ *          4294967295 (a negative, fractional, too large or non-numeric value is refused, not
+ *          wrapped or truncated). Every name must be an earlier stage or the stage itself, whose
+ *          own weight must be at least 1. An earlier stage left out rehearses 0 blocks.
+ * @param names Names of every stage of the file, in order.
+ * @throws std::invalid_argument naming the stage, the key and the faulty value.
+ */
+std::vector<std::uint32_t> ReadRehearsalWeights(Json const& weights, std::vector<std::string> const& names,
+    std::size_t index)
+{
+    std::string const where = "PPOKit curriculum: rehearsal_weights of stage '" + names[index] + "'";
+    if (!weights.is_object()) throw std::invalid_argument(where + " must be an object");
+    std::vector<std::uint32_t> result(index + 1, 0);
+    for (auto const& [name, value] : weights.items())
+    {
+        std::string const entry = where + ": \"" + name + "\": " + value.dump();
+        bool const whole = value.is_number_unsigned()
+            || (value.is_number_integer() && value.get<std::int64_t>() >= 0);
+        if (!whole || value.get<std::uint64_t>() > std::numeric_limits<std::uint32_t>::max())
+            throw std::invalid_argument(entry + " is not a whole number of blocks from 0 to "
+                + std::to_string(std::numeric_limits<std::uint32_t>::max()));
+        auto const stage = name == names[index] ? names.begin() + static_cast<std::ptrdiff_t>(index)
+                                                : std::find(names.begin(), names.end(), name);
+        if (stage == names.end())
+            throw std::invalid_argument(entry + " names no stage of the curriculum");
+        std::size_t const position = static_cast<std::size_t>(stage - names.begin());
+        if (position > index)
+            throw std::invalid_argument(entry + " names a later stage: a stage rehearses only the stages before it");
+        result[position] = static_cast<std::uint32_t>(value.get<std::uint64_t>());
+    }
+    if (result.back() == 0)
+        throw std::invalid_argument(where + " must give the stage itself at least one block (\"" + names[index]
+            + "\": 1 or more)");
+    return result;
+}
+
 } // namespace
 
 CurriculumEngine::CurriculumEngine(OrchestrationPlan plan) : plan_(std::move(plan))
@@ -120,19 +158,36 @@ CurriculumDecision CurriculumEngine::Promote(std::string reason)
     if (AtFinalStage())
     {
         completed_ = true;
-        activeStage_ = stage_;
+        SelectActiveStage(lastUpdate_);
         return {false, true, lastReason_};
     }
     ++stage_;
-    activeStage_ = stage_;
     stageStartUpdate_ = lastUpdate_;
+    // The rehearsal schedule of the new stage applies at once, by the rule Restore applies: a
+    // state saved right after the promotion resumes as it was, and a run that goes on trains
+    // what a resumed one would.
+    SelectActiveStage(lastUpdate_);
     return {true, false, lastReason_};
 }
 
 CurriculumDecision CurriculumEngine::RecordEpisode(bool eligible, bool success)
 {
+    return RecordEpisode(activeStage_, eligible, success);
+}
+
+CurriculumDecision CurriculumEngine::RecordEpisode(std::size_t playedStage, bool eligible, bool success)
+{
+    if (playedStage >= plan_.stages.size())
+        throw std::invalid_argument("PPOKit curriculum: an episode was played at a stage absent from the plan");
     if (completed_ || Criterion().source != PromotionSource::Episode)
         return {false, completed_, lastReason_};
+    if (playedStage != stage_)
+    {
+        // A rehearsal episode trains, but says nothing of the stage being learned. The reason is
+        // returned, not kept: the status keeps telling where the promotion window stands.
+        return {false, false, "Episode of rehearsal stage '" + plan_.stages[playedStage].name
+            + "' ignored: only episodes of stage '" + StageName() + "' count for its promotion."};
+    }
     if (!eligible)
     {
         lastReason_ = "Episode ignored by the stage eligibility rule.";
@@ -169,8 +224,13 @@ CurriculumDecision CurriculumEngine::RecordEpisode(bool eligible, bool success)
 
 void CurriculumEngine::SelectActiveStage(std::uint64_t update)
 {
-    activeStage_ = stage_;
-    if (stage_ == 0) return;
+    // A completed curriculum keeps its final stage: nothing is learned any more to rehearse for.
+    activeStage_ = completed_ ? stage_ : ScheduledStage(update);
+}
+
+std::size_t CurriculumEngine::ScheduledStage(std::uint64_t update) const
+{
+    if (stage_ == 0) return 0;
     // The position in the rehearsal cycle: the updates since the stage started, or since the
     // run started; the updates trained without the curriculum are in neither.
     std::uint64_t const start = plan_.rehearsalClock == RehearsalClock::Run ? skippedUpdates_ : stageStartUpdate_;
@@ -182,33 +242,33 @@ void CurriculumEngine::SelectActiveStage(std::uint64_t update)
         std::uint64_t total = 0;
         for (std::uint32_t const weight : weights) total += weight;
         std::vector<std::int64_t> credit(weights.size(), 0);
+        std::size_t selected = stage_;
         for (std::uint64_t position = 0; position <= block % total; ++position)
         {
-            std::size_t selected = 0;
+            selected = 0;
             for (std::size_t index = 0; index < weights.size(); ++index)
             {
                 credit[index] += weights[index];
                 if (credit[index] > credit[selected]) selected = index;
             }
             credit[selected] -= static_cast<std::int64_t>(total);
-            activeStage_ = selected;
         }
-        return;
+        return selected;
     }
     if (plan_.primaryUpdates != 0 && plan_.priorUpdates != 0)
     {
         std::uint64_t const cycle = plan_.primaryUpdates + plan_.priorUpdates;
         std::uint64_t const cycleIndex = offset / cycle;
-        if (offset % cycle >= plan_.primaryUpdates)
-            activeStage_ = static_cast<std::size_t>(cycleIndex % stage_);
-        return;
+        if (offset % cycle >= plan_.primaryUpdates) return static_cast<std::size_t>(cycleIndex % stage_);
+        return stage_;
     }
     if (plan_.rehearsalEveryBlocks != 0 && plan_.blockUpdates != 0)
     {
         std::uint64_t const block = offset / plan_.blockUpdates;
         if ((block + 1) % plan_.rehearsalEveryBlocks == 0)
-            activeStage_ = static_cast<std::size_t>((block / plan_.rehearsalEveryBlocks) % stage_);
+            return static_cast<std::size_t>((block / plan_.rehearsalEveryBlocks) % stage_);
     }
+    return stage_;
 }
 
 CurriculumDecision CurriculumEngine::RecordUpdate(std::uint64_t update)
@@ -221,9 +281,7 @@ CurriculumDecision CurriculumEngine::RecordUpdate(std::uint64_t update)
     {
         std::string const reason = "Promoted after the configured budget of "
             + std::to_string(Criterion().updates) + " updates.";
-        CurriculumDecision decision = Promote(reason);
-        SelectActiveStage(update);
-        return decision;
+        return Promote(reason);
     }
     SelectActiveStage(update);
     if (!completed_ && Criterion().source == PromotionSource::Updates)
@@ -276,6 +334,24 @@ void CurriculumEngine::Restore(std::size_t stage, std::size_t episodes, std::siz
     completed_ = completed;
     window_.Restore(episodes, successes);
     SelectActiveStage(lastUpdate_);
+}
+
+bool CurriculumEngine::LegacyActiveStage(std::string const& saved) const
+{
+    // What PPOStudio 0.4.0 and earlier published, and only that, resumes on the active stage the
+    // rule gives now; any other mismatch is still refused.
+    if (completed_)
+    {
+        // A completion decided by an update budget or an episode: the next RecordUpdate went on
+        // with the rehearsal schedule (an evaluation left the final stage, which the rule keeps).
+        return plan_.stages[stage_].promotion.source != PromotionSource::Evaluation
+            && saved == plan_.stages[ScheduledStage(lastUpdate_)].name;
+    }
+    // A promotion by evaluation: its state was published at once, with the new stage active.
+    // A promotion by update budget selected the schedule before any publication, and one by
+    // episode was published only after the next update had selected it.
+    return stage_ != 0 && plan_.stages[stage_ - 1].promotion.source == PromotionSource::Evaluation
+        && stageStartUpdate_ == lastUpdate_ && saved == StageName();
 }
 
 std::optional<std::size_t> CurriculumEngine::StageIndex(std::string const& name) const
@@ -341,7 +417,8 @@ void CurriculumEngine::RestoreJson(std::string const& text)
     Restore(*stage, state.at("episodes").get<std::size_t>(), state.at("successes").get<std::size_t>(),
         state.at("stage_start_update").get<std::uint64_t>(), state.at("last_update").get<std::uint64_t>(),
         state.at("completed").get<bool>(), state.value("skipped_updates", std::uint64_t{}));
-    if (state.at("active_stage").get<std::string>() != ActiveStageName())
+    std::string const savedActive = state.at("active_stage").get<std::string>();
+    if (savedActive != ActiveStageName() && !LegacyActiveStage(savedActive))
         throw std::invalid_argument("PPOKit curriculum: saved active rehearsal stage is inconsistent");
     lastReason_ = state.value("reason", std::string{});
     lastEvaluation_ = state.value("evaluation", std::string{});
@@ -384,6 +461,9 @@ OrchestrationPlan LoadOrchestrationPlan(std::filesystem::path const& path)
             plan.rehearsalClock = RehearsalClock::Run;
         else if (clock != "stage")
             throw std::invalid_argument("PPOKit curriculum: rehearsal_clock is 'stage' or 'run', not '" + clock + "'");
+        // The names first: a rehearsal weight names an earlier stage, never a later one or none.
+        std::vector<std::string> names;
+        for (Json const& value : root.at("stages")) names.push_back(value.at("name").get<std::string>());
         for (Json const& value : root.at("stages"))
         {
             OrchestrationStage stage;
@@ -399,15 +479,7 @@ OrchestrationPlan LoadOrchestrationPlan(std::filesystem::path const& path)
             stage.autoAdvance = value.value("auto_advance", true);
             stage.maximumSeconds = value.value("max_seconds", 0.0);
             if (value.contains("rehearsal_weights"))
-            {
-                Json const& weights = value.at("rehearsal_weights");
-                if (!weights.is_object())
-                    throw std::invalid_argument("PPOKit curriculum: rehearsal_weights must be an object");
-                stage.rehearsalWeights.resize(plan.stages.size() + 1, 0);
-                for (std::size_t index = 0; index < plan.stages.size(); ++index)
-                    stage.rehearsalWeights[index] = weights.value(plan.stages[index].name, std::uint32_t{});
-                stage.rehearsalWeights.back() = weights.value(stage.name, std::uint32_t{});
-            }
+                stage.rehearsalWeights = ReadRehearsalWeights(value.at("rehearsal_weights"), names, plan.stages.size());
             plan.stages.push_back(std::move(stage));
         }
     }

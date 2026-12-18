@@ -1659,7 +1659,8 @@ void SeveralEnvironmentsFailure(fs::path const& root)
 /**
  * @brief The curriculum with several environments. A promotion decided when an episode ends
  *        reaches each other environment at the end of its own episode, and those episodes,
- *        begun under the former stage, do not count for the new one.
+ *        begun under the former stage, do not count for the new one; nor do the episodes of
+ *        its rehearsal blocks.
  */
 void SeveralEnvironmentsCurriculum(fs::path const& root)
 {
@@ -1700,6 +1701,91 @@ void SeveralEnvironmentsCurriculum(fs::path const& root)
     Outcome const again = Run("train --updates 4 --fresh --threads 3 --project \"" + threads.string() + "\"");
     Check(again.code == 0 && SameRun(projects[1], threads),
         "the curriculum advances the same way on several threads: " + again.output);
+
+    // PS02: "second" rehearses "first" one block out of two (blocks of one update). The
+    // episodes of its rehearsal blocks train but never enter its promotion window.
+    fs::path const rehearsed = MakeEnvironmentsProject(root / "curriculum-four-rehearsals", 4);
+    Json weighted = stages;
+    weighted[1]["rehearsal_weights"] = {{"first", 1}, {"second", 1}};
+    WriteJson(rehearsed / "curriculum.json", Json{{"schema", "ppokit.curriculum/1"}, {"id", "reach-rehearsals"},
+                                                 {"block_updates", 1}, {"stages", weighted}});
+    Json manifest = ReadJson(rehearsed / "project.json");
+    manifest["externalCurriculum"] = "curriculum.json";
+    manifest["externalCurriculumProgress"] = "checkpoints/curriculum-status.json";
+    WriteJson(rehearsed / "project.json", manifest);
+    Outcome const rehearsing = Run("train --updates 8 --fresh --threads 2 --project \"" + rehearsed.string() + "\"");
+    Check(rehearsing.code == 0 && Contains(rehearsing.output, "Promoted after 5 eligible episodes"),
+        "a curriculum with rehearsals of episodes trains: " + rehearsing.output);
+    if (rehearsing.code != 0) return;
+    Json const window = PublishedCurriculum(rehearsed);
+    std::uint64_t const promotion = window.at("stage_start_update").get<std::uint64_t>();
+    std::size_t ownEpisodes = 0;
+    std::size_t rehearsalEpisodes = 0;
+    auto const journal = ppokit::runtime::LoadRunLog(rehearsed / "checkpoints" / "metrics.jsonl");
+    for (auto const& update : journal.updates)
+    {
+        if (update.update <= promotion + 1) continue;
+        (update.stage == "second" ? ownEpisodes : rehearsalEpisodes) += update.rewards.episodes;
+    }
+    Check(window.at("stage") == "second" && rehearsalEpisodes > 0
+            && window.at("episodes").get<std::size_t>() <= ownEpisodes,
+        "the episodes of a rehearsal block do not count for the stage being learned ("
+            + window.at("episodes").dump() + " counted, " + std::to_string(ownEpisodes) + " of its own, "
+            + std::to_string(rehearsalEpisodes) + " rehearsed)");
+}
+
+/**
+ * @brief The last evaluation completes the curriculum while training plays a rehearsal: the
+ *        environments take the final stage before LATEST is published, and the BEST keeps the
+ *        stage its campaign played, so that `eval --best` replays the score it recorded.
+ *        The reach environment keeps its stage in its training state (stage-state.fixture),
+ *        and its stage "near" ends every episode after 3 steps.
+ */
+void CompletionDuringARehearsal(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "completion-rehearsal", 100.0);
+    if (!std::ofstream(project / "stage-state.fixture").put('1'))
+        throw std::runtime_error("cannot enable the stage-state fixture");
+    fs::create_directories(project / "eval");
+    WriteJson(project / "eval" / "validation.json",
+        Json{{"schema", "ppokit.eval/1"}, {"suite", "validation"}, {"seeds", {{"first", 1001}, {"count", 5}}},
+            {"episodes", 4}, {"gates", {{"mean_length", ">= 0"}}}, {"during_training", {{"every_updates", 1}}},
+            {"best", Json::array({{{"metric", "mean_length"}, {"prefer", "higher"}}})}});
+    Json const evaluation{{"source", "evaluation"}, {"suite", "validation"}, {"metric", "mean_length"}, {"threshold", 0.0}};
+    WriteJson(project / "curriculum.json",
+        Json{{"schema", "ppokit.curriculum/1"}, {"id", "completion-rehearsal"}, {"block_updates", 10},
+            {"stages", Json::array({{{"name", "near"}, {"promotion", evaluation}},
+                           {{"name", "far"}, {"promotion", evaluation}, {"rehearsal_weights", {{"near", 1}, {"far", 1}}}}})}});
+    Json manifest = ReadJson(project / "project.json");
+    manifest["externalCurriculum"] = "curriculum.json";
+    manifest["externalCurriculumProgress"] = "checkpoints/curriculum-status.json";
+    WriteJson(project / "project.json", manifest);
+    std::string const at = " --project \"" + project.string() + "\"";
+    Outcome const trained = Run("train --updates 6 --fresh" + at);
+    Check(trained.code == 0 && Contains(trained.output, "curriculum ended the training at update 2"),
+        "the curriculum completes at the evaluation of update 2: " + trained.output);
+    if (trained.code != 0) return;
+    Json const state = PublishedState(project);
+    Json const curriculum = Json::parse(state.at("curriculum").get<std::string>());
+    Check(curriculum.at("completed") == true && curriculum.at("active_stage") == "far"
+            && state.at("environment").get<std::string>().find(" far") != std::string::npos,
+        "LATEST: the completed curriculum and the environment state name the same final stage: " + state.dump());
+
+    Json const best = ReadJson(project / "checkpoints" / "best" / "validation.json");
+    Check(best.contains("campaign_stage") && best.at("campaign_stage").at("name") == "far"
+            && best.at("report").at("curriculum").at("name") == "far",
+        "BEST: the manifest keeps the stage its campaign played: " + best.dump());
+    if (!best.contains("campaign_stage")) return;
+    double const recorded = best.at("report").at("metrics").at("mean_length").get<double>();
+    fs::path const report = project / "checkpoints" / "evaluation_validation.json";
+    Outcome const replayed = Run("eval --best --suite validation" + at);
+    double const replayedLength = ReadJson(report).at("metrics").at("mean_length").get<double>();
+    Check(replayed.code == 0 && replayedLength == recorded,
+        "eval --best without an override replays the score its campaign recorded (" + std::to_string(replayedLength)
+            + " vs " + std::to_string(recorded) + "): " + replayed.output);
+    Outcome const near = Run("eval --best --suite validation --curriculum-stage near" + at);
+    Check(near.code == 0 && ReadJson(report).at("metrics").at("mean_length").get<double>() < recorded,
+        "--curriculum-stage still overrides the BEST's stage (near ends its episodes early): " + near.output);
 }
 
 /**
@@ -3549,6 +3635,31 @@ void SweepWeightsAndTaskMetrics(fs::path const& root, fs::path const& project)
         + resumed.output);
 }
 
+/**
+ * @brief PS03: a sweep ranks by `rank_by` in the direction the suite gives that metric: its
+ *        gate "<=" makes lower better even though the BEST ranks another metric (tune ranks
+ *        through the same function).
+ */
+void SweepRanksInTheSuiteDirection(fs::path const& root, fs::path const& project)
+{
+    fs::path const suite = project / "eval" / "smoke.json";
+    Json const original = ReadJson(suite);
+    Json gated = original;
+    gated["gates"]["truncation_rate"] = "<= 1";
+    gated["best"] = Json::array({{{"metric", "reached.rate"}, {"prefer", "higher"}}});
+    WriteJson(suite, gated);
+    fs::path const spec = root / "direction.json";
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1}}, {"suite", "smoke"},
+                        {"rank_by", "truncation_rate"}, {"output", "direction.sweep"}});
+    Outcome const sweep = Run("sweep --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
+    WriteJson(suite, original);
+    Check(sweep.code == 0 && Contains(sweep.output, "Ranked by truncation_rate (lower is better"),
+        "sweep: a gate '<=' on rank_by makes lower better, whatever the BEST ranks: " + sweep.output);
+    if (sweep.code != 0) return;
+    Check(ReadJson(root / "direction.sweep" / "summary.json").at("prefer") == "lower",
+        "sweep: the summary records the direction of the gate");
+}
+
 void SweepAndRewards(fs::path const& root)
 {
     fs::path const project = MakeProject(root / "sweep-source", 100.0);
@@ -3601,6 +3712,7 @@ void SweepAndRewards(fs::path const& root)
     Check(seed.code == 1 && Contains(seed.output, "4294967295"), "sweep: a seed beyond 32 bits is refused: " + seed.output);
     Check(!fs::exists(output / "base__base__seed5000000000"), "sweep: nothing is run for a refused spec");
     SweepWeightsAndTaskMetrics(root, project);
+    SweepRanksInTheSuiteDirection(root, project);
 }
 
 /** @brief The files of a project that a search must leave alone: everything outside checkpoints/tune. */
@@ -4405,6 +4517,7 @@ int main()
         Tune(root);
         CopiesLeaveOutRunsAndBuildTrees(root);
         CompletedCurriculaAreScored(root);
+        CompletionDuringARehearsal(root);
         ShortRunsCountAsFailed(root);
         SweepsReadTheReachedUpdateOfAnyNetwork(root);
         CopiesKeepWhatProjectJsonNames(root);
