@@ -100,6 +100,11 @@ last evaluation on demand, then the campaigns of the training journal, newest fi
 during training, and the criteria that decide whether a passing campaign replaces the BEST.
 A suite that `ppokit-run` would refuse is never saved.
 
+In BEST results, **termination rate** is the built-in `success_rate`, the fraction of
+episodes that ended by termination instead of truncation. A missed ball ends a
+Pong episode too. Use the task metric `success.rate` to gate or rank Pong by
+wins. Check the default `success_rate` gate when adding a suite.
+
 ### Run
 
 The curves and the health of the last training, live while it runs, read from

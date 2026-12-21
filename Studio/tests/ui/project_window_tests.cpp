@@ -883,7 +883,7 @@ void OverviewFigures()
     std::string const older = studio::WhenText(now - 5 * 24 * 60 * 60, now);
     Check(older.size() == 16 && older[4] == '-' && older[13] == ':', "an older journal gives its date and time: " + older);
 
-    // BEST: the metric that ranks it, else the success rate.
+    // BEST: the metric that ranks it, else the share of terminated episodes.
     Check(studio::BestFigure(std::nullopt, "stopped.rate").value == "\xE2\x80\x94", "without BEST the figure is a dash");
     eval::BestRecord best;
     best.update = 4200;
@@ -892,9 +892,16 @@ void OverviewFigures()
     studio::OverviewFigure const ranked = studio::BestFigure(best, "stopped.rate");
     Check(ranked.value == "0.875" && ranked.note == "stopped.rate \xC2\xB7 update 4200", "the BEST shows the metric that ranks it: " + ranked.note);
     studio::OverviewFigure const builtIn = studio::BestFigure(best, "success_rate");
-    Check(builtIn.value == "0.95" && builtIn.note.find("success_rate") == 0, "a built-in ranking metric is read from the report");
+    Check(builtIn.value == "0.95" && builtIn.note.find("termination rate") == 0,
+        "the built-in success_rate counts terminations");
     studio::OverviewFigure const unranked = studio::BestFigure(best, "");
-    Check(unranked.value == "0.95" && unranked.note == "success rate \xC2\xB7 update 4200", "without ranking the BEST shows its success rate");
+    Check(unranked.value == "0.95" && unranked.note == "termination rate \xC2\xB7 update 4200", "without ranking the BEST shows terminations");
+    best.report.successRate = 1.0;
+    best.report.aggregates = {{"success.rate", 0.9375}};
+    auto const taskSuccess = studio::BestFigure(best, "success.rate");
+    Check(taskSuccess.value == "0.938" && studio::BestFigure(best, "success_rate").value == "1"
+            && taskSuccess.note.find("success.rate") == 0,
+        "a missed ball terminates Pong without counting as a task success");
 
     // LATEST: the checkpoint and what Train does with it.
     editor::TrainCheckpoint checkpoint;

@@ -25,6 +25,12 @@ constexpr std::size_t NameCapacity = 64;
 /** @brief Campaigns of the journal shown for a suite until "Show all", most recent first. */
 constexpr std::size_t ShownCampaigns = 5;
 
+void ExplainTerminationRate(std::string const& metric)
+{
+    if (metric == "success_rate")
+        ItemTooltip("Fraction of episodes that terminated. A failed episode can also terminate.");
+}
+
 /** @brief File change marker used to avoid reading the policy or its manifest in every frame. */
 std::filesystem::file_time_type FileTime(std::filesystem::path const& file) noexcept
 {
@@ -272,7 +278,8 @@ void EvaluationView::DrawSuiteTabs()
     }
     hotspots_.addSuite = ItemCenter();
     ImGui::EndDisabled();
-    ItemTooltip("A new suite: ten seeds, one episode each, success_rate >= 0.9.");
+    ItemTooltip("Ten seeds, one episode each. The default gate (success_rate >= 0.9) counts "
+                "terminated episodes, including failures.");
     ImGui::Spacing();
 }
 
@@ -514,6 +521,7 @@ void EvaluationView::DrawConditions(FillInSentence& sentence, char const* id, st
         {
             gate.metric = names[static_cast<std::size_t>(metric)];
         }
+        ExplainTerminationRate(gate.metric);
         int comparison = gate.atLeast ? 0 : 1;
         if (sentence.Choice("##comparison", comparison, Comparisons, 2, 7.5F))
         {
@@ -608,6 +616,7 @@ void EvaluationView::DrawRanking(editor::EditableSuite& suite)
         ImGui::TextColored(MutedText, "%zu.", index + 1);
         ImGui::SameLine();
         MetricCombo("##metric", rank.metric);
+        ExplainTerminationRate(rank.metric);
         ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.F);
         if (ImGui::BeginCombo("##prefer", rank.higher ? "higher" : "lower"))
@@ -768,7 +777,7 @@ void EvaluationView::DrawBest(std::string const& suite)
         else MutedWrapped("No BEST policy yet.");
         return;
     }
-    std::string values = "update " + std::to_string(best_->update) + " \xC2\xB7 success rate " + ValueText(best_->report.successRate);
+    std::string values = "update " + std::to_string(best_->update) + " \xC2\xB7 termination rate " + ValueText(best_->report.successRate);
     for (eval::NamedValue const& aggregate : best_->report.aggregates)
     {
         values += " \xC2\xB7 " + aggregate.name + " " + ValueText(aggregate.value);
@@ -776,7 +785,9 @@ void EvaluationView::DrawBest(std::string const& suite)
     ImGui::TextColored(PrimaryAccent, "BEST");
     ImGui::SameLine();
     MonoText(values.c_str(), ImGui::GetStyleColorVec4(ImGuiCol_Text));
-    ItemTooltip(best_->policy.string().c_str());
+    std::string const detail = "Termination rate (success_rate) includes both successes and failures.\n"
+        + best_->policy.string();
+    ItemTooltip(detail.c_str());
 }
 
 } // namespace ppokit::studio

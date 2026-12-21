@@ -40,7 +40,7 @@ struct OverviewFigure final
 {
     /** @brief The figure ("0.95", "4210", "passed"), or a dash when there is none yet. */
     std::string value;
-    /** @brief What the figure means ("success_rate · update 4200", "Train resumes here"). */
+    /** @brief What the figure means ("termination rate · update 4200", "Train resumes here"). */
     std::string note;
 };
 
@@ -122,7 +122,7 @@ std::string WhenText(std::time_t written, std::time_t now);
 /**
  * @brief The BEST figure: the value of the metric that ranks the BEST, and its update.
  * @param best The BEST of the suite, if a campaign promoted one.
- * @param rankedBy First metric of the suite's ranking; empty ranks by the success rate.
+ * @param rankedBy First metric of the suite's ranking; if absent, show the fraction of terminated episodes.
  */
 OverviewFigure BestFigure(std::optional<eval::BestRecord> const& best, std::string const& rankedBy);
 
