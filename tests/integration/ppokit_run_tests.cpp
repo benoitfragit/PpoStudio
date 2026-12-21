@@ -3096,6 +3096,118 @@ void CheckPongShift(fs::path const& project, ppokit::view::Xray const& xray)
         "shift: offline analysis opens no observer library: " + offlineResult.output);
 }
 
+/** @brief Audit every decision of a recorded Pong evaluation with the original policy. */
+void CheckPongAudit(fs::path const& project, ppokit::view::Xray const& xray)
+{
+    fs::path const folder = project / "checkpoints";
+    fs::path const source = folder / "evaluation_smoke.xray";
+    fs::path const policy = folder / "policy.ppokit";
+    fs::path const variants = project.parent_path() / "xray-audit-inputs";
+    fs::create_directories(variants);
+    auto const before = Fingerprint(project);
+    std::string const base = "xray-audit --project \"" + project.string() + "\" --policy \"" + policy.string() + "\"";
+    auto const command = [&](fs::path const& file) {
+        return base + " --xray-file \"" + file.string() + "\"";
+    };
+
+    std::vector<std::size_t> actionCounts(3, 0);
+    std::size_t lastDecision = 0;
+    std::size_t decisions = 0;
+    for (std::size_t index = 0; index < xray.records.size(); ++index)
+    {
+        auto const& record = xray.records[index];
+        if (record.terminal) continue;
+        auto const* row = record.Row(xray.layout, 0);
+        ++actionCounts.at(static_cast<std::size_t>(row[xray.layout.Action()]));
+        lastDecision = index;
+        ++decisions;
+    }
+    Check(decisions > 1 && xray.records.back().terminal,
+        "audit: the fixture has a later decision and a terminal record to remove");
+    Outcome const result = Run(command(source));
+    Json const report = Json::parse(result.output, nullptr, false);
+    Check(result.code == 0 && report.is_object(), "audit: expected a JSON report: " + result.output);
+    if (report.is_object())
+    {
+        Check(report.at("records") == xray.records.size() && report.at("episodes") == xray.episodes.size()
+                && report.at("decisions") == decisions && report.at("action_counts") == Json(actionCounts),
+            "audit: counts match the recorded decisions, episodes and actions");
+        Check(report.at("policy_sha256") == ppokit::artifacts::Sha256OfFile(policy)
+                && report.at("task_contract").is_string() && report.at("task_contract") == xray.header.taskContract
+                && report.at("xray_sha256") == ppokit::artifacts::Sha256OfFile(source),
+            "audit: the report identifies the task, policy and recording");
+    }
+
+    auto const write = [&](fs::path const& file, ppokit::view::Xray const& copy, std::size_t count) {
+        ppokit::view::XrayWriter writer(file, copy.header);
+        for (std::size_t index = 0; index < count; ++index)
+        {
+            auto const& row = copy.records[index];
+            Check(writer.Write(row.episode, row.step, row.end, row.terminal, row.rows.data()),
+                "audit: write a variant record");
+        }
+        Check(writer.Finish(copy.header.verified), "audit: write the variant header");
+    };
+    auto const refuse = [&](fs::path const& file, std::string const& diagnostic) {
+        Outcome const rejected = Run(command(file));
+        Check(rejected.code == 1 && Contains(rejected.output, diagnostic),
+            "audit: expected " + diagnostic + ": " + rejected.output);
+    };
+    fs::path const mismatch = variants / "wrong-policy.xray";
+    auto copy = xray;
+    char& digit = copy.header.policySha256.at(0);
+    digit = digit == '0' ? '1' : '0';
+    write(mismatch, copy, copy.records.size());
+    refuse(mismatch, "SHA-256");
+
+    for (bool changeAction : {true, false})
+    {
+        copy = xray;
+        auto& row = copy.records[lastDecision].rows;
+        auto& value = row[changeAction ? xray.layout.Action() : xray.layout.CategoricalLogit()];
+        value = value == 0.F ? 1.F : 0.F;
+        fs::path const changed = variants / (changeAction ? "late-action.xray" : "late-logit.xray");
+        write(changed, copy, copy.records.size());
+        refuse(changed, "action or logits mismatch");
+    }
+    auto const invalid = [&](auto change, std::string const& diagnostic) {
+        auto variant = xray;
+        change(variant);
+        auto const path = variants / "invalid.xray";
+        write(path, variant, variant.records.size());
+        refuse(path, diagnostic);
+    };
+    invalid([](auto& trace) {
+        for (auto& record : trace.records) ++record.episode;
+    }, "chronology");
+    invalid([&](auto& trace) { ++trace.records[lastDecision].step; }, "chronology");
+    invalid([](auto& trace) { trace.records.back().end = PPOKIT_STEP_RUNNING; }, "chronology");
+    invalid([](auto& trace) { ++trace.header.update.value(); }, "header mismatch");
+    refuse(variants, "regular file");
+    invalid([&](auto& trace) {
+        trace.records[lastDecision].rows[ppokit::view::XrayLayout::Available] = 0.F;
+    }, "unavailable");
+    invalid([](auto& trace) {
+        trace.records.back().rows.front() = std::numeric_limits<float>::quiet_NaN();
+    }, "non-finite");
+    auto const counted = command(source) + " --expected-episodes ";
+    auto const complete = Run(counted + std::to_string(xray.episodes.size()));
+    Check(complete.code == 0 && complete.output == result.output,
+        "audit: a matching campaign count accepts the same recording");
+    auto const incomplete = Run(counted + std::to_string(xray.episodes.size() + 1));
+    Check(incomplete.code == 1 && Contains(incomplete.output, "episode count mismatch"),
+        "audit: a complete prefix is not a full campaign");
+    Check(Run(counted + "0").code == 2 && Run(counted + "1x").code == 2,
+        "audit: the expected episode count must be a positive integer");
+    fs::path const cut = variants / "missing-terminal.xray";
+    write(cut, xray, xray.records.size() - 1);
+    refuse(cut, "cut before the end of episode");
+
+    Check(Run(base).code == 2 && Run(command(source) + " --xray-file \"" + source.string() + "\"").code == 2,
+        "audit: missing and duplicate arguments are usage errors");
+    Check(Fingerprint(project) == before, "audit: accepted and rejected requests leave all project files unchanged");
+}
+
 /**
  * @brief The decision X-ray (eval --replay --xray, timeline --xray): PPO (reach), a
  *        categorical action (pong), MAPPO (team_line with a world); the options checked; a
@@ -3170,7 +3282,11 @@ void DecisionXray(fs::path const& root)
         Check(xray.header.hasValue && xray.header.heads.categorical.size() == 1
                 && xray.header.heads.categorical.front().categories == 3,
             "the X-ray of a categorical policy has its three logits and the value");
-        if (!xray.records.empty()) CheckPongShift(pong, xray);
+        if (!xray.records.empty())
+        {
+            CheckPongShift(pong, xray);
+            CheckPongAudit(pong, xray);
+        }
     }
 
     // MAPPO: the team with a centralized critic, in the environment that publishes a world.

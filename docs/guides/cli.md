@@ -14,6 +14,8 @@ ppokit-run <command> --project DIR [options]
 | [`eval`](#eval) | evaluates a policy on the seeds of an evaluation suite |
 | [`play`](#play) | plays a few episodes with the deterministic policy |
 | [`timeline`](#timeline) | replays the same episodes with every snapshot of the learning history |
+| [`xray-audit`](#xray-audit) | replays every recorded categorical decision and checks the action and logits |
+| [`xray-shift`](#xray-shift) | measures the effect of changing one input on one decision |
 | [`transfer`](#transfer) | makes a checkpoint of another environment this project's starting point |
 | [`rewards`](#rewards) | analyzes the reward channels of the run journal |
 | [`report`](#report) | writes a self-contained HTML report of a run |
@@ -210,6 +212,39 @@ On Windows the viewer requests a 1280 × 720 window in logical units. At 150% sc
 this corresponds to a 1920 × 1080 drawing area. If the drawing area reaches the
 monitor width or height, the viewer starts maximized. The replay, X-ray panel and mouse
 share the same logical coordinates when you resize or move the window.
+
+## xray-audit
+
+Replay the categorical actor on every recorded decision before using a trace for
+analysis. Use a stable copy of the project and the exact policy that produced it.
+Both file paths resolve relative to the project unless absolute.
+
+```sh
+ppokit-run xray-audit --project . --policy checkpoints/policy.ppokit \
+  --xray-file checkpoints/evaluation_mypong_validation.xray
+```
+
+Add `--expected-episodes N` with the positive number of episodes you intended
+to record. For example, use `--expected-episodes 64` for 32 seeds recorded twice.
+Without a count, a complete prefix also passes. `eval --replay --xray` records
+the full suite. `timeline --episodes E --xray` can record just its first E episodes.
+
+The command streams one record at a time. Episode IDs and step numbers must
+start at zero and advance without gaps. Each episode must end with one terminal
+row whose end code matches the last decision. Only available decisions enter
+the action counts. An unavailable decision, non-finite row, mismatched header,
+action or logits, or incomplete episode fails the command before any JSON is
+printed. As for `xray-shift`, use verified, feed-forward single-agent traces
+with one always-active, unmasked categorical action and no embedding or native
+component blocks. No observer libraries are needed.
+
+On success the JSON reports `records` including terminal rows, `episodes`,
+`decisions`, `action_counts` in category order, `update`, `policy_sha256`,
+`xray_sha256` and `task_contract`. An empty contract means the project declares
+no environment identity. Matching the actor confirms its decisions on these
+inputs. It cannot authenticate their source, establish expertise, confirm
+rewards or critic values, or match the recording to a replay. Keep the report
+with the evaluation metadata. The command writes no project files.
 
 ## xray-shift
 

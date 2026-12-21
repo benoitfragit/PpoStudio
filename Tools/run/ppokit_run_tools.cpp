@@ -42,6 +42,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <iterator>
 #include <limits>
@@ -2024,22 +2025,58 @@ int Export(int argc, char** argv)
     return 0;
 }
 
-/** @brief Read one X-ray decision and compare it with a bounded change of one input. */
-int XrayShift(int argc, char** argv)
+/** @brief Strict, non-repeating key/value options for read-only decision analysis. */
+std::map<std::string, std::string> XrayOptions(int argc, char** argv, std::initializer_list<char const*> required,
+    char const* optional = nullptr)
 {
+    std::string const command = argv[1];
     std::map<std::string, std::string> values;
     for (int i = 2; i < argc; ++i)
     {
         std::string const name = argv[i];
         if (!values.emplace(name, Value(argc, argv, i, name)).second)
-            throw ToolUsageError("duplicate xray-shift argument: " + name);
+            throw ToolUsageError("duplicate " + command + " argument: " + name);
     }
-    for (auto const* name : {"--project", "--policy", "--xray-file", "--record", "--coordinate", "--delta", "--lower", "--upper"})
+    for (auto const* name : required)
     {
         if (!values.count(name) || values.at(name).empty())
-            throw ToolUsageError(std::string("xray-shift requires ") + name);
+            throw ToolUsageError(command + " requires " + name);
     }
-    if (values.size() != 8) throw ToolUsageError("unknown xray-shift argument");
+    if (values.size() != required.size() + (optional ? values.count(optional) : 0))
+        throw ToolUsageError("unknown " + command + " argument");
+    return values;
+}
+
+int XrayAuditCommand(int argc, char** argv)
+{
+    auto const values = XrayOptions(argc, argv, {"--project", "--policy", "--xray-file"}, "--expected-episodes");
+    std::size_t expected = 0;
+    if (values.count("--expected-episodes"))
+    {
+        auto const& text = values.at("--expected-episodes");
+        auto const end = text.data() + text.size();
+        auto const parsed = std::from_chars(text.data(), end, expected);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || expected == 0)
+            throw ToolUsageError("xray-audit requires a positive --expected-episodes count");
+    }
+    auto const project = schema::LoadProject(values.at("--project"));
+    auto const result = AuditProjectDecisions(project, values.at("--policy"), values.at("--xray-file"));
+    if (expected && expected != result.episodes)
+        throw std::runtime_error("X-ray episode count mismatch: expected " + std::to_string(expected)
+            + ", recorded " + std::to_string(result.episodes));
+    Json const output{{"policy_sha256", result.policySha256}, {"xray_sha256", result.xraySha256},
+        {"task_contract", result.taskContract}, {"update", result.update}, {"records", result.records},
+        {"episodes", result.episodes}, {"decisions", result.records - result.episodes},
+        {"action_counts", result.actionCounts}};
+    std::cout << output.dump() << '\n';
+    return 0;
+}
+
+/** @brief Read one X-ray decision and compare it with a bounded change of one input. */
+int XrayShift(int argc, char** argv)
+{
+    auto const values = XrayOptions(argc, argv,
+        {"--project", "--policy", "--xray-file", "--record", "--coordinate", "--delta", "--lower", "--upper"});
 
     auto const number = [&](char const* name, auto& result) {
         auto const& text = values.at(name);
@@ -2097,7 +2134,7 @@ bool IsTool(int argc, char** argv)
     if (argc < 2) return false;
     std::string const command = argv[1];
     return command == "rewards" || command == "report" || command == "sweep" || command == "export"
-        || command == "tune" || command == "xray-shift";
+        || command == "tune" || command == "xray-shift" || command == "xray-audit";
 }
 
 int RunTool(int argc, char** argv)
@@ -2106,6 +2143,7 @@ int RunTool(int argc, char** argv)
     if (command == "rewards") return Rewards(argc, argv);
     if (command == "report") return Report(argc, argv);
     if (command == "export") return Export(argc, argv);
+    if (command == "xray-audit") return XrayAuditCommand(argc, argv);
     if (command == "xray-shift") return XrayShift(argc, argv);
     if (command == "tune") return Tune(argc, argv);
     return Sweep(argc, argv);
@@ -2114,6 +2152,7 @@ int RunTool(int argc, char** argv)
 void PrintToolUsage(std::ostream& stream)
 {
     stream << "ppokit-run rewards --project DIR | --journal FILE [--last N]\n"
+              "ppokit-run xray-audit --project DIR --policy FILE --xray-file FILE [--expected-episodes N]\n"
               "ppokit-run xray-shift --project DIR --policy FILE --xray-file FILE --record I --coordinate J\n"
               "                      --delta D --lower L --upper U\n"
               "ppokit-run report (--project DIR [--journal FILE] | --journal FILE) [--output FILE.html]\n"

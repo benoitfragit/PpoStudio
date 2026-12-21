@@ -10,6 +10,21 @@ struct Project;
 }
 
 namespace ppokit::tools {
+struct XrayAudit final
+{
+    std::string policySha256;
+    std::string xraySha256;
+    std::string taskContract;
+    std::uint64_t update = 0;
+    std::size_t records = 0;
+    std::size_t episodes = 0;
+    std::vector<std::size_t> actionCounts;
+};
+
+/** @brief Replay all categorical decisions, rejecting incomplete episodes and inconsistent labels. */
+XrayAudit AuditProjectDecisions(schema::Project const& project, std::filesystem::path const& policy,
+    std::filesystem::path const& recording);
+
 /** @brief Reject unsupported recordings before allocating a record or evaluating a snapshot. */
 void RequireShiftHeader(view::XrayHeader const& header);
 
