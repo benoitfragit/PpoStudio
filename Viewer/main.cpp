@@ -42,6 +42,7 @@
 
 namespace {
 
+using ppokit::viewer::Playback;
 using ppokit::viewer::ViewerOptions;
 
 /** @brief The command line as the options reader takes it: without the program name. */
@@ -49,18 +50,6 @@ std::vector<std::string> ArgumentsOf(int argc, char** argv)
 {
     return std::vector<std::string>(argv + std::min(argc, 1), argv + argc);
 }
-
-/** @brief The replays of a playback, the one shown and its player. */
-struct Playback final
-{
-    /** @brief The frames of each replay of the command line, all read before the window opens. */
-    std::vector<std::vector<ppokit::view::ReplayFrame>> replays;
-    /** @brief Position of the replay shown. */
-    std::size_t current = 0;
-    std::unique_ptr<ppokit::view::ReplayPlayer> player;
-
-    std::vector<ppokit::view::ReplayFrame> const& Frames() const noexcept { return replays[current]; }
-};
 
 /** @brief Reads every replay of the command line; no player when it names none. */
 Playback OpenPlayback(ViewerOptions const& options)
@@ -76,27 +65,6 @@ Playback OpenPlayback(ViewerOptions const& options)
         playback.player = std::make_unique<ppokit::view::ReplayPlayer>(playback.Frames().size(), options.replayRate);
     }
     return playback;
-}
-
-/**
- * @brief PageDown and PageUp: goes to the next or the previous replay, at the episode and
- *        step shown.
- * @return True when the replay shown changed.
- */
-bool ReadSwitchKeys(Playback& playback, double replayRate)
-{
-    int const direction = (IsKeyPressed(KEY_PAGE_DOWN) ? 1 : 0) - (IsKeyPressed(KEY_PAGE_UP) ? 1 : 0);
-    if (direction == 0 || playback.replays.size() < 2)
-    {
-        return false;
-    }
-    ppokit::view::ReplayFrame const& shown = playback.Frames()[playback.player->Index()];
-    std::uint32_t const episode = shown.episode;
-    std::uint32_t const step = shown.step;
-    playback.current = ppokit::viewer::NeighbourReplay(playback.current, playback.replays.size(), direction);
-    std::size_t const frame = ppokit::viewer::FrameFor(playback.Frames(), episode, step);
-    *playback.player = ppokit::viewer::ContinuePlayer(*playback.player, playback.Frames().size(), replayRate, frame);
-    return true;
 }
 
 /** @brief The mouse since the previous frame, for the view's camera. */
@@ -229,8 +197,8 @@ int main(int argc, char** argv)
             // X shows the panel, Tab changes the agent; nothing without a file beside the replay.
             ppokit::viewer::XrayOverlay xray(options.xray, firstReplay);
             std::uint16_t const port = replaying ? std::uint16_t{0} : options.port;
-            ppokit::view::ViewerSession session(library, options.viewName, port, options.config);
-            SetWindowTitle((std::string("PPOKit viewer - ") + session.ViewName()).c_str());
+            std::optional<ppokit::view::ViewerSession> session(std::in_place, library, options.viewName, port, options.config);
+            SetWindowTitle((std::string("PPOKit viewer - ") + session->ViewName()).c_str());
             ppokit::viewer::RaylibDrawing drawing;
             // The frame the view was given last; none yet.
             std::optional<std::size_t> shown;
@@ -239,7 +207,8 @@ int main(int argc, char** argv)
                 if (replaying)
                 {
                     ReadReplayKeys(*playback.player);
-                    if (ReadSwitchKeys(playback, options.replayRate))
+                    int const direction = (IsKeyPressed(KEY_PAGE_DOWN) ? 1 : 0) - (IsKeyPressed(KEY_PAGE_UP) ? 1 : 0);
+                    if (ppokit::viewer::SwitchReplay(playback, direction, options, library, session))
                     {
                         shown.reset();
                         SwitchXray(xray, options.replays[playback.current].file);
@@ -250,18 +219,18 @@ int main(int argc, char** argv)
                     {
                         shown = playback.player->Index();
                         playback.Frames()[*shown].Unpack(replayBytes);
-                        session.Show(replayBytes.data(), replayBytes.size());
+                        session->Show(replayBytes.data(), replayBytes.size());
                     }
                 }
                 else
                 {
-                    session.Poll();
+                    session->Poll();
                 }
-                session.Input(ReadInput());
+                session->Input(ReadInput());
                 BeginDrawing();
                 PpokitDraw const draw =
                     drawing.Table(static_cast<float>(GetScreenWidth()), static_cast<float>(GetScreenHeight()));
-                session.Render(draw);
+                session->Render(draw);
                 if (replaying)
                 {
                     ppokit::view::ReplayFrame const& frame = playback.Frames()[*shown];
@@ -271,7 +240,7 @@ int main(int argc, char** argv)
                 }
                 else
                 {
-                    DrawStatus(session);
+                    DrawStatus(*session);
                 }
                 EndDrawing();
             }

@@ -179,7 +179,9 @@ ppokit-viewer --view mypong_visualiser --replay checkpoints/evaluation_mypong_va
 before it), `--replay-start I` (first replay shown, from 0), `--replay-rate FPS`, `--xray
 FILE` (by default the `.xray` beside the replay is used). Without `--replay` it shows a
 live run. Keys: Space pause, Left/Right one frame, Up/Down speed, Home restart, X X-ray
-panel, Tab next agent.
+panel, Tab next agent. Changing replay keeps the matched step, pause state and speed,
+but starts a fresh visualiser: view-local trails and interactive camera return to
+their defaults. Pausing, stepping within a replay and live viewing do not recreate it.
 
 ## play
 

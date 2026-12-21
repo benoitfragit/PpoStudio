@@ -8,6 +8,7 @@
 #include "replay_switch.hpp"
 #include "viewer_options.hpp"
 
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
@@ -147,6 +148,103 @@ void SwitchesReplay()
     Check(held.Index() == 2 && held.Paused() && held.Speed() == 1.0, "a paused playback stays paused after the switch");
 }
 
+view::ReplayFrame PongFrame(std::uint32_t step, float x)
+{
+    view::FrameWriter writer({{"ball", 2}, {"paddle", 2}, {"score", 3}}, 1);
+    float const ball[]{x, 0.3F};
+    float const paddle[]{0.5F, 0.1F};
+    float const score[]{1.0F, 5.0F, 0.0F};
+    float const* const groups[]{ball, paddle, score};
+    auto const size = writer.Write(step, 1, groups);
+    view::ReplayFrame frame;
+    frame.step = step;
+    frame.size = static_cast<std::uint32_t>(size);
+    view::PackZeroRuns(writer.Data(), size, frame.packed);
+    return frame;
+}
+
+struct PongCircles final
+{
+    int balls = 0;
+    int trails = 0;
+    float ballX = 0;
+    float trailX = 0;
+};
+
+PongCircles DrawPongCircles(view::ViewerSession& session)
+{
+    PongCircles circles;
+    PpokitDraw draw{};
+    draw.context = &circles;
+    draw.width = 640.F;
+    draw.height = 680.F;
+    draw.clear = [](void*, PpokitColor) {};
+    draw.line2d = [](void*, float, float, float, float, float, PpokitColor) {};
+    draw.rectangle2d = [](void*, float, float, float, float, int, PpokitColor) {};
+    draw.text2d = [](void*, char const*, float, float, float, PpokitColor) {};
+    draw.circle2d = [](void* context, float x, float, float, int, PpokitColor color) {
+        auto& got = *static_cast<PongCircles*>(context);
+        if (color == 0xF2C14EFFU)
+        {
+            ++got.balls;
+            got.ballX = x;
+        }
+        else if (color == 0xF2C14E50U)
+        {
+            ++got.trails;
+            got.trailX = x;
+        }
+    };
+    session.Render(draw);
+    return circles;
+}
+
+void PongReplayViews(char const* module)
+{
+    auto const library = view::ViewLibrary::Open(module);
+    viewer::ViewerOptions options;
+    options.viewName = "pong";
+    std::optional<view::ViewerSession> session(std::in_place, library, options.viewName, std::uint16_t{0}, options.config);
+    viewer::Playback playback;
+    playback.replays = {{PongFrame(0, 0.50F), PongFrame(1, 0.51F)},
+        {PongFrame(0, 0.57F), PongFrame(1, 0.58F), PongFrame(2, 0.59F)}};
+    playback.player = std::make_unique<view::ReplayPlayer>(playback.Frames().size(), options.replayRate);
+    auto show = [&](std::size_t step) {
+        std::vector<unsigned char> bytes;
+        playback.Frames()[step].Unpack(bytes);
+        session->Show(bytes.data(), bytes.size());
+        return DrawPongCircles(*session);
+    };
+
+    show(0);
+    playback.player->Step(1);
+    playback.player->ScaleSpeed(2.0);
+    auto const from = show(1);
+    Check(from.balls == 1 && from.trails == 1 && session->Received() == 2, "one replay builds a real Pong trail");
+    Check(!viewer::SwitchReplay(playback, 0, options, library, session) && session->Received() == 2,
+        "no direction retains the current view");
+
+    // Same score and <0.15 difference in ball x: Pong's spatial jump heuristic does not clear the old trail.
+    Check(viewer::SwitchReplay(playback, 1, options, library, session) && playback.current == 1
+            && playback.player->Index() == 1 && playback.player->Paused() && playback.player->Speed() == 2.0,
+        "the real switch keeps the selected moment, pause state and speed");
+    Check(session->Received() == 0, "the selected source has a fresh view before its first frame");
+    auto const to = show(playback.player->Index());
+    Check(to.balls == 1 && to.trails == 0 && to.ballX > from.ballX, "Pong draws the selected replay without foreign trail");
+
+    playback.player->Step(1);
+    auto const after = show(playback.player->Index());
+    Check(after.balls == 1 && after.trails == 1 && std::abs(after.trailX - to.ballX) < 1e-4F,
+        "another frame in the same replay builds its own trail");
+    Check(viewer::SwitchReplay(playback, -1, options, library, session) && playback.current == 0
+            && playback.player->Index() == 1,
+        "returning from a later frame clamps to the shorter source");
+    Check(show(playback.player->Index()).trails == 0, "returning does not resurrect a previous trail");
+    playback.replays.resize(1);
+    Check(!viewer::SwitchReplay(playback, -1, options, library, session) && session->Received() == 1,
+        "a single replay ignores switching and retains its view");
+}
+
 /** @brief --help prints the usage; a number that does not read is named with its option. */
 void HelpAndNumbers()
 {
@@ -175,12 +273,23 @@ void HelpAndNumbers()
 
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
-    HelpAndNumbers();
-    ReadsLiveAndSingleReplay();
-    ReadsSeveralReplays();
-    SwitchesReplay();
+    if (argc == 1)
+    {
+        HelpAndNumbers();
+        ReadsLiveAndSingleReplay();
+        ReadsSeveralReplays();
+        SwitchesReplay();
+    }
+    else if (argc == 2)
+    {
+        PongReplayViews(argv[1]);
+    }
+    else
+    {
+        return EXIT_FAILURE;
+    }
     if (failures != 0)
     {
         std::cerr << failures << " check(s) failed\n";
