@@ -134,6 +134,16 @@ For targets 1, 2 and 3, predictions 11, 12 and 13 score 1 despite an error of 10
 on every sample. When target variance is at most `1e-8`, the runtime reports 0.
 A negative score indicates greater residual variance than a constant predictor.
 It cannot identify which training setting caused the result.
+Compare two windows within the same curriculum stage. Check whether a reward weight
+changed and whether the value loss rose at the same time. If the targets barely vary,
+a low score alone gives little reason to change the critic learning rate.
+
+For new Graph probes, Studio can identify tanh and sigmoid outputs of dense blocks
+and the final layer of an MLP. More than half the sampled outputs must reach
+`|x| >= 0.99` to trigger the warning. This captures both ends of tanh and only the
+upper end of sigmoid. Look at the preceding block and the input ranges on several
+updates. Older records labelled only `mlp` or `dense` retain the measured fraction
+without an activation diagnosis.
 
 ## 6. When it does not learn
 
