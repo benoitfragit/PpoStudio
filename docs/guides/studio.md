@@ -93,6 +93,10 @@ search measured on another `training.json`, `task.json`, `network.json`, `projec
 curriculum, environment library or suite than the project has now, and says which file
 changed: search again.
 
+In a narrow window, the leaderboard lists scores below each candidate. The label
+next to each score gives the update budget for that stage of the search. Long
+setting changes wrap onto the next line.
+
 After a search with multiple training seeds, open **Compare scores by seed** below
 the leaderboard. Each row pairs the current settings with the best challenger by
 seed at the final budget. The heading gives the suite, metric, preferred direction
