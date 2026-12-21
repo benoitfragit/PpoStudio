@@ -750,10 +750,47 @@ bool ComparableAtTheEnd(TuneDocument const& document, TuneEntry const& left, Tun
         && left.rungs.back().updates == right.rungs.back().updates;
 }
 
+/** @brief Finite evaluated seed IDs, or no usable cohort when IDs are duplicated. */
+std::optional<std::set<std::uint64_t>> EvaluatedSeeds(TuneRungResult const& result)
+{
+    std::set<std::uint64_t> seen;
+    std::set<std::uint64_t> evaluated;
+    for (auto const& seed : result.seeds)
+    {
+        if (!seen.insert(seed.seed).second || (seed.score && !std::isfinite(*seed.score)))
+        {
+            return std::nullopt;
+        }
+        if (seed.score)
+        {
+            evaluated.insert(seed.seed);
+        }
+    }
+    return evaluated;
+}
+
+/** @brief When failure counts are tied, a difference of means requires the same evaluated seeds. */
+bool IncomparableEvaluatedSeeds(TuneDocument const& document, TuneEntry const& left, TuneEntry const& right)
+{
+    if (!ComparableAtTheEnd(document, left, right))
+    {
+        return false;
+    }
+    auto const& a = left.rungs.back();
+    auto const& b = right.rungs.back();
+    if (TuneFailedSeeds(a) != TuneFailedSeeds(b))
+    {
+        return false;
+    }
+    auto const theirs = EvaluatedSeeds(a);
+    auto const ours = EvaluatedSeeds(b);
+    return !theirs || !ours || *theirs != *ours;
+}
+
 /**
  * @brief Compares the best challenger with the current settings (RankTuneDocument): the one
  *        with fewer failed seeds wins; with as many, the current ones stay unless the
- *        challenger leads by more than TuneMargin.
+ *        challenger has the same evaluated seeds and leads by more than TuneMargin.
  */
 void KeepCurrentWithinTheNoise(TuneDocument& document)
 {
@@ -774,12 +811,34 @@ void KeepCurrentWithinTheNoise(TuneDocument& document)
         document.winner = theirFailures < ourFailures ? challenger->candidate.name : std::string(TuneBaselineName);
         return;
     }
+    if (IncomparableEvaluatedSeeds(document, *challenger, *current))
+    {
+        document.winner = TuneBaselineName;
+        return;
+    }
     double const lead = document.higherIsBetter ? theirs.mean - ours.mean : ours.mean - theirs.mean;
     document.difference = lead;
     document.margin = TuneMargin(document, theirs, ours);
     // A noise that cannot be measured cannot be beaten: the current settings stay.
     bool const clear = document.margin && lead > *document.margin * (1.0 + LeadRounding);
     document.winner = clear ? challenger->candidate.name : std::string(TuneBaselineName);
+}
+
+/** @brief Do not recommend a previously stored winner supported by incomparable means. */
+void GuardSavedWinner(TuneDocument& document)
+{
+    auto const* winner = TuneWinner(document);
+    auto const* baseline = TuneBaseline(document);
+    if (winner != nullptr && baseline != nullptr && winner != baseline
+        && IncomparableEvaluatedSeeds(document, *winner, *baseline))
+    {
+        // Old summaries may lack the challenger field. The recorded winner is
+        // the candidate that would have been applied, so compare that entry.
+        document.challenger = winner->candidate.name;
+        document.winner = TuneBaselineName;
+        document.difference.reset();
+        document.margin.reset();
+    }
 }
 
 /** @brief What a change's `from` says about the training.json it is applied to. */
@@ -937,6 +996,11 @@ TuneEntry const& RequireWinner(TuneDocument const& document, std::filesystem::pa
     }
     if (winner->candidate.changes.empty())
     {
+        auto const* challenger = FindTuneEntry(document, document.challenger);
+        if (challenger != nullptr && IncomparableEvaluatedSeeds(document, *challenger, *winner))
+        {
+            throw std::runtime_error("the finalists did not evaluate the same valid seeds: there is nothing to apply");
+        }
         throw std::runtime_error("the current settings won the search: there is nothing to apply");
     }
     return *winner;
@@ -1168,7 +1232,9 @@ TuneDocument ParseTuneDocument(std::string_view text)
             document.problem = std::string("The summary of the search is not a ") + TuneSchema + " file.";
             return document;
         }
-        return ReadDocument(root);
+        document = ReadDocument(root);
+        GuardSavedWinner(document);
+        return document;
     }
     catch (std::exception const& error)
     {
@@ -1292,6 +1358,12 @@ std::string CurrentStays(TuneDocument const& document, TuneRungResult const& cur
         return "Your current settings stay (" + score + "): the best other candidate, " + challenger->candidate.name
             + ", failed " + FailedOf(challenger->rungs.back())
             + ", and a failed seed counts against it: nothing to change.";
+    }
+    auto const* baseline = TuneBaseline(document);
+    if (baseline != nullptr && challenger != nullptr && IncomparableEvaluatedSeeds(document, *challenger, *baseline))
+    {
+        return "Your current settings stay (" + score + "): the best other candidate, " + challenger->candidate.name
+            + ", did not evaluate the same valid seeds. Their mean scores are not comparable: nothing to change.";
     }
     bool const ahead = challenger != nullptr && document.difference && *document.difference > 0.0;
     if (!ahead)
