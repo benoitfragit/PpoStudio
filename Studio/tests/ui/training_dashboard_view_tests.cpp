@@ -160,7 +160,7 @@ void VerdictsFirst()
                 && Has(learning, "Within target.") && Has(learning, "0.009 \xC2\xB7 within target 0.02")
                 && Has(learning, "12 % \xC2\xB7 under 30 %"),
             "Learning: a question, its technical name, the verdict, then every number with its meaning: " + learning);
-        Check(Has(learning, "Is it still exploring?") && Has(learning, "Yes: exploration is steady.")
+        Check(Has(learning, "Is it still exploring?") && Has(learning, "Average policy entropy changed little. This alone cannot confirm exploration.")
                 && Has(learning, "Does the critic track changes in its targets?") && Has(learning, "82 % of target variance"),
             "the three questions are asked");
         Check(learning.find("Within target.") < learning.find("0.009 \xC2\xB7 within target"),

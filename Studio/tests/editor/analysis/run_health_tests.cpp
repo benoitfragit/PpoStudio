@@ -255,10 +255,10 @@ void Questions()
             && pace->figures[1].text == "12 % \xC2\xB7 under 30 %" && pace->figures[1].reference == 0.3,
         "every number comes with its meaning and its threshold");
     editor::LearningQuestion const* const exploring = Question(questions, "Is it still exploring");
-    Check(exploring != nullptr && exploring->health == editor::Health::Good
-            && exploring->verdict == "Yes: exploration is steady."
+    Check(exploring != nullptr && exploring->health == editor::Health::Unknown && exploring->setting.empty()
+            && exploring->verdict == "Average policy entropy changed little. This alone cannot confirm exploration."
             && exploring->figures[0].text == "1.4 \xC2\xB7 steady over the last 10 updates",
-        "a steady entropy still explores");
+        "steady positive entropy describes a trend without certifying exploration");
     editor::LearningQuestion const* const critic = Question(questions, "Does the critic");
     Check(critic != nullptr && critic->health == editor::Health::Good
             && critic->verdict == "It tracks some variation. Check for a consistent offset."
@@ -360,6 +360,12 @@ void ExplorationEvidence()
         auto const* const q = Question(questions, "Is it still exploring");
         Check(q != nullptr && q->health == health && q->setting.empty(), reason);
     };
+
+    // A categorical policy with only one legal action has zero entropy at every update.
+    auto const forced = Journal(15, [](std::size_t, runtime::UpdateRecord& record) {
+        record.ppo = {{"entropy", 0.0}};
+    });
+    expect(forced, editor::Health::Unknown, "a forced action cannot establish exploration");
 
     auto missing = aligned;
     for (std::size_t i = 10; i < missing.updates.size(); ++i)

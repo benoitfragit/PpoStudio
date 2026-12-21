@@ -739,8 +739,9 @@ std::optional<LearningQuestion> ExplorationQuestion(runtime::RunLog const& log)
         question.verdict = "Yes: it explores more than " + TrendSpan() + " ago.";
         break;
     case Trend::Flat:
-        question.health = Health::Good;
-        question.verdict = "Yes: exploration is steady.";
+        question.health = Health::Unknown;
+        // A single legal action also yields a flat entropy curve.
+        question.verdict = "Average policy entropy changed little. This alone cannot confirm exploration.";
         break;
     case Trend::Down:
     {

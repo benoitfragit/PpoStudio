@@ -175,7 +175,7 @@ char const* HealthWord(Health health) noexcept
     case Health::Unknown:
         break;
     }
-    return "Too early";
+    return "Inconclusive";
 }
 
 char const* TrendWord(Trend trend) noexcept
