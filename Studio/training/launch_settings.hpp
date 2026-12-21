@@ -7,6 +7,7 @@
 #include "ppokit/schema/project.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -44,6 +45,12 @@ struct LaunchSettings final
     /** @brief Updates between two snapshots unless the user says otherwise. */
     static constexpr int DefaultHistoryEvery = 10;
 
+    /** @brief Offer an override only for a recognised single-agent graph training command. */
+    void ConfigureProbes(schema::Project const& project, std::size_t maximumAgents);
+    /** @brief Unchecked preserves any interval declared by the project. */
+    bool recordProbes = false;
+    int probeEvery = 10;
+
     /** @brief Apply only explicit choices, preserving manifest arguments unrelated to this launch. */
     std::vector<std::string> Arguments(schema::ProjectCommand command, std::vector<std::string> args) const;
     /**
@@ -65,6 +72,7 @@ struct LaunchSettings final
     bool DrawHistory();
 
 private:
+    bool offerProbes_ = false;
     /** @brief Choices that become ppokit-run arguments: training start, budget, policies. */
     void DrawRunnerOptions(schema::Project const& project, std::vector<schema::PolicyReference> const& references);
     /** @brief The threads of a training's collection: automatic, or a number. */

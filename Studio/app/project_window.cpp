@@ -309,6 +309,7 @@ void ProjectWindow::Open()
             ReportUnreadable(Section::Task, "task.json", error.what());
         }
     }
+    launchSettings_.ConfigureProbes(project_, task_ ? task_->maximumAgents : 0);
     if (task_ && std::filesystem::exists(project_.Network()))
     {
         try
