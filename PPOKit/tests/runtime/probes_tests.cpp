@@ -12,6 +12,7 @@
 #include "ppokit/schema/train_schema.hpp"
 #include "support/corridor_task.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -149,6 +150,113 @@ void ConvolutionsAreProbed()
     Check(summary[0].hasGradient && summary[0].gradientNorm > 0.0, "a convolution has parameters: its gradient is measured");
 }
 
+/** @brief One active ReLU can give many zeros or large values without dying or saturating. */
+void ProbeCounterexamples()
+{
+    graph::Graph network;
+    auto const input = network.AddInput("state", graph::Shape::Vector(1));
+    network.AddOutput(network.AddNode("hidden", std::make_unique<graph::DenseNode>(1, 1, graph::Activation::Relu),
+        {input}));
+    network.Reserve(3);
+    network.Parameters()[0]->value[0] = 1.F;
+    network.Parameters()[1]->value[0] = 0.F;
+    auto measure = [&](std::array<float, 3> const& values) {
+        graph::GraphProbes probes(network);
+        network.Forward({graph::Signal{values.data(), nullptr}}, values.size());
+        probes.ObserveForward();
+        float const ones[] = {1.F, 1.F, 1.F};
+        network.ZeroGradients();
+        network.Backward(ones);
+        probes.ObserveGradients();
+        runtime::RunLog log;
+        log.probes.push_back({1, "actor", probes.Summary()});
+        return log;
+    };
+
+    auto high = measure({1.F, 2.F, 3.F});
+    auto& block = high.probes.front().blocks.front();
+    Check(block.saturatedShare == 1.0 && editor::CheckProbes(high, "actor").empty(),
+        "large unbounded graph outputs do not establish saturation");
+    block.type = "dense relu";
+    Check(editor::CheckProbes(high, "actor").empty(), "large positive ReLU outputs are not saturation");
+
+    auto const zeros = measure({-1.F, -1.F, 1.F});
+    auto const zeroRemarks = editor::CheckProbes(zeros, "actor");
+    Check(zeros.probes.front().blocks.front().gradientNorm > 1.0 && zeroRemarks.size() == 1
+            && zeroRemarks.front().message == "67 % of the outputs of 'hidden' are exactly zero.",
+        "zero outputs are counted across samples, even for a unit receiving a gradient");
+    auto const narrow = measure({1e-7F, 2e-7F, 3e-7F});
+    auto const spread = editor::CheckProbes(narrow, "actor");
+    Check(narrow.probes.front().blocks.front().deviation > 0.0 && spread.size() == 1
+            && spread.front().message.find("small output spread") != std::string::npos,
+        "distinct outputs can have very small spread");
+
+    block.gradientNorm = 1001.0;
+    auto const large = editor::CheckProbes(high, "actor");
+    Check(large.size() == 1 && large.front().message.find("large mean gradient norm") != std::string::npos
+            && large.front().message.find("learning rate") == std::string::npos,
+        "a large measured gradient alone cannot prescribe a learning rate");
+    block.samples = 0;
+    for (auto statistic : editor::ProbeStatistics)
+    {
+        auto const curve = editor::ProbeSeries(high, "actor", "hidden", statistic);
+        Check(curve.values.size() == 1 && (statistic == editor::ProbeStatistic::GradientNorm
+                    ? curve.values[0] == block.gradientNorm : std::isnan(curve.values[0])),
+            "no observed outputs leave a gap in output curves, independent of the recorded parameter gradient");
+    }
+}
+
+/** @brief Exercise actual graph outputs, including both tails of tanh and unbounded controls. */
+void GraphSaturation()
+{
+    auto check = [](bool mlp, graph::Activation activation, std::string const& expected, bool warn) {
+        graph::Graph network;
+        auto const input = network.AddInput("state", graph::Shape::Vector(1));
+        std::unique_ptr<graph::Node> node;
+        if (mlp)
+            node = std::make_unique<graph::MlpNode>(1, 2, 1, activation);
+        else
+            node = std::make_unique<graph::DenseNode>(1, 1, activation);
+        network.AddOutput(network.AddNode("hidden", std::move(node), {input}));
+        network.Reserve(3);
+        auto const parameters = network.Parameters();
+        for (std::size_t i = 0; i < parameters.size(); ++i)
+            parameters[i]->value[0] = i % 2 == 0 ? 6.F : 0.F;
+        graph::GraphProbes probes(network);
+        float const values[] = {-1.F, 1.F, 2.F};
+        network.Forward({graph::Signal{values, nullptr}}, 3);
+        probes.ObserveForward();
+        network.ZeroGradients();
+        float const ones[] = {1.F, 1.F, 1.F};
+        network.Backward(ones);
+        probes.ObserveGradients();
+        runtime::RunLog log;
+        log.probes.push_back({1, "critic", probes.Summary()});
+        auto& block = log.probes.front().blocks.front();
+        double const share = activation == graph::Activation::Sigmoid || activation == graph::Activation::Relu
+            ? 2.0 / 3.0 : 1.0;
+        Check(block.type == expected && std::abs(block.saturatedShare - share) < 1e-12,
+            expected + " counts only outputs at or beyond the magnitude threshold");
+        auto hasWarning = [&] {
+            for (auto const& remark : editor::CheckProbes(log, "critic"))
+                if (remark.message.find("|x| >= 0.99") != std::string::npos)
+                    return true;
+            return false;
+        };
+        Check(hasWarning() == warn, expected + " screens only known bounded outputs");
+        block.type = mlp ? "mlp" : "dense";
+        Check(!hasWarning(), "legacy records with unknown activation stay unclassified");
+    };
+    for (bool mlp : {false, true})
+    {
+        std::string const name = mlp ? "mlp" : "dense";
+        check(mlp, graph::Activation::Tanh, name + " tanh", true);
+        check(mlp, graph::Activation::Sigmoid, name + " sigmoid", true);
+        check(mlp, graph::Activation::Relu, name, false);
+        check(mlp, graph::Activation::Identity, name, false);
+    }
+}
+
 void JournalAndDiagnostics()
 {
     std::filesystem::path const path = std::filesystem::temp_directory_path() / "ppokit_probes_tests.jsonl";
@@ -189,7 +297,7 @@ void JournalAndDiagnostics()
     for (auto const& remark : remarks)
     {
         deadRemark = deadRemark || remark.message.find("90 % of the outputs of 'trunk'") != std::string::npos;
-        vanishingRemark = vanishingRemark || remark.message.find("Almost no gradient reaches 'trunk'") == 0;
+        vanishingRemark = vanishingRemark || remark.message == "'trunk' has a small mean gradient norm (0).";
     }
     Check(deadRemark && vanishingRemark && remarks.size() == 2, "the latest update is read in plain words");
     Check(editor::CheckProbes(log, "critic").empty(), "no probes, no remark");
@@ -277,6 +385,8 @@ int main()
         SetsCountPresentEntities();
         ConvolutionsAreProbed();
         MemoriesAreProbed();
+        ProbeCounterexamples();
+        GraphSaturation();
         JournalAndDiagnostics();
         Schedule();
     }

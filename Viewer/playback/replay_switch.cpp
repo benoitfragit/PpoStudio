@@ -3,8 +3,30 @@
  * @brief Switching replay at the same moment (documented in the header).
  */
 #include "replay_switch.hpp"
+#include "viewer_options.hpp"
 
 namespace ppokit::viewer {
+
+bool SwitchReplay(Playback& playback, int direction, ViewerOptions const& options,
+    std::shared_ptr<view::ViewLibrary const> const& library, std::optional<view::ViewerSession>& session)
+{
+    if (direction == 0 || playback.replays.size() < 2)
+    {
+        return false;
+    }
+
+    auto const& shown = playback.Frames()[playback.player->Index()];
+    auto const next = NeighbourReplay(playback.current, playback.replays.size(), direction);
+    auto const& frames = playback.replays[next];
+    auto const frame = FrameFor(frames, shown.episode, shown.step);
+    auto const player = ContinuePlayer(*playback.player, frames.size(), options.replayRate, frame);
+    // Keep only one plugin instance. Replay views use an ephemeral port and do not poll it.
+    // Reinitialising here also drops state such as trails from the previous source.
+    session.emplace(library, options.viewName, std::uint16_t{0}, options.config);
+    playback.current = next;
+    *playback.player = player;
+    return true;
+}
 
 std::size_t NeighbourReplay(std::size_t current, std::size_t count, int direction) noexcept
 {

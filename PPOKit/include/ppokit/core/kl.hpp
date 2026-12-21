@@ -9,9 +9,9 @@
  *   digits down to |log r| of 1e-10, well below what a float log-probability resolves; in
  *   float the last subtraction still cancels, so a learner in float evaluates it in double.
  *   A log r that is NaN gives NaN: an invalid ratio is never reported as a KL of zero.
- * Their minibatch means are what the learners report. The guard skips the actor step of a
- * minibatch whose sampled KL reaches KlSkipFactor x target: the update has moved the
- * policy too far from the data. The critic still learns from that minibatch.
+ * Learners report approximate KL. The guard skips the actor step of a minibatch whose
+ * sampled KL reaches KlSkipFactor x target. A separate critic can still step; a joint
+ * actor-critic optimizer skips the whole minibatch step. Earlier steps are not undone.
  */
 #pragma once
 
@@ -50,7 +50,7 @@ Scalar ApproximateKl(Scalar logRatio) noexcept
 
 /**
  * @brief Whether the actor may step after a minibatch of mean sampled KL `sampledKl`.
- * @param sampledKl Mean approximate KL of the minibatch (ApproximateKl of its samples).
+ * @param sampledKl Mean of SampledKl (negative log-ratio) over the minibatch actor samples.
  * @param targetKl Target KL; 0 turns the guard off.
  */
 template<typename Scalar>

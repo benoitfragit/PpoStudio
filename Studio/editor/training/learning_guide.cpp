@@ -188,7 +188,7 @@ GuideBox CriticBox(LearningNumbers const& numbers, bool team)
             + Whole(*numbers.minibatch);
     }
     box.explanation += ". A better critic gives better advantages at the next update. On Run, Learning asks "
-                       "\"Does the critic predict the return?\" to follow it.";
+                       "\"Does the critic track changes in its targets?\" to follow it.";
     if (team)
     {
         box.explanation += " In a team it reads the team state, which only training uses.";

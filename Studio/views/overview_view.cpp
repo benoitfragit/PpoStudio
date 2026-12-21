@@ -406,7 +406,7 @@ void DrawGuide(OverviewGuide const& guide, OverviewState& state)
     SectionHeader("How it learns", guide.teamAgents > 0 ? "one update of MAPPO" : "one update of PPO");
     if (!guide.updateSentence.empty())
     {
-        ImGui::TextColored(MutedText, "%s", guide.updateSentence.c_str());
+        MutedWrapped(guide.updateSentence.c_str());
     }
     ImGui::Spacing();
     DrawPipeline(guide, state);
@@ -498,9 +498,10 @@ OverviewFigure BestFigure(std::optional<eval::BestRecord> const& best, std::stri
     std::optional<double> const ranked = rankedBy.empty() ? std::nullopt : MetricOf(best->report, rankedBy);
     if (ranked)
     {
-        return {FigureText(*ranked), rankedBy + Dot + update};
+        std::string const label = rankedBy == "success_rate" ? "termination rate" : rankedBy;
+        return {FigureText(*ranked), label + Dot + update};
     }
-    return {FigureText(best->report.successRate), std::string("success rate") + Dot + update};
+    return {FigureText(best->report.successRate), std::string("termination rate") + Dot + update};
 }
 
 OverviewFigure NoBestFigure(std::vector<std::string> const& bestSuites,

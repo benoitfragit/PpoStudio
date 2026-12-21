@@ -4,6 +4,10 @@ add_executable(PPOKitViewerOptionsTests viewer_options_tests.cpp "${PROJECT_SOUR
 target_include_directories(PPOKitViewerOptionsTests PRIVATE "${PROJECT_SOURCE_DIR}/Viewer/playback")
 target_link_libraries(PPOKitViewerOptionsTests PRIVATE PPOKit::View)
 add_test(NAME PPOKitViewerOptionsTests COMMAND PPOKitViewerOptionsTests)
+if(TARGET pong_visualiser)
+    add_dependencies(PPOKitViewerOptionsTests pong_visualiser)
+    add_test(NAME PPOKitPongReplaySwitchTests COMMAND PPOKitViewerOptionsTests "$<TARGET_FILE:pong_visualiser>")
+endif()
 
 add_executable(PPOKitXrayTests xray_tests.cpp)
 target_link_libraries(PPOKitXrayTests PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)

@@ -413,10 +413,13 @@ std::vector<editor::TuneSeedScore> SeedScores(Scores const& scores)
  * @param other Scores at the last rung of a third finalist, `clip_low`; none when empty.
  */
 editor::TuneDocument SearchWithSeeds(Scores const& challenger, Scores const& current,
-    std::optional<double> resolution = std::nullopt, Scores const& other = {})
+    std::optional<double> resolution = std::nullopt, Scores const& other = {}, bool higherIsBetter = true)
 {
     editor::TuneDocument document = FinishedSearch(false);
     document.resolution = resolution;
+    document.higherIsBetter = higherIsBetter;
+    document.seeds.clear();
+    for (auto const& seed : SeedScores(challenger)) document.seeds.push_back(seed.seed);
     if (!other.empty())
     {
         document.candidates.push_back(Entry("clip_low", {{PpoParameter::Clip, 0.2, 0.1}},
@@ -438,10 +441,46 @@ editor::TuneDocument SearchWithSeeds(Scores const& challenger, Scores const& cur
         finalists.push_back(&entry);
         results.push_back(entry.rungs.back());
     }
-    std::vector<std::size_t> const order = editor::RankTune(results, true);
+    std::vector<std::size_t> const order = editor::RankTune(results, higherIsBetter);
     for (std::size_t place = 0; place < order.size(); ++place) finalists[order[place]]->rungs.back().rank = place + 1;
     editor::RankTuneDocument(document);
     return document;
+}
+
+void ComparableSeedCohorts()
+{
+    auto const missing = std::nullopt;
+    auto const retainsCurrent = [](editor::TuneDocument const& d) {
+        return d.winner == "current" && d.challenger == "lr_high" && !d.difference && !d.margin
+            && !editor::TuneWinnerDiffers(d)
+            && Has(editor::DescribeTuneOutcome(d), "mean scores are not comparable");
+    };
+    Check(retainsCurrent(SearchWithSeeds({missing, missing, 1.0, 1.0}, {0.0, 0.0, missing, missing}, 1.0 / 64.0)),
+        "an otherwise clear lead from disjoint scored seeds is not a win when maximizing");
+    Check(retainsCurrent(SearchWithSeeds({missing, missing, 30.0, 30.0}, {100.0, 100.0, missing, missing},
+              std::nullopt, {}, false)),
+        "the same rule applies when minimizing");
+    Check(retainsCurrent(SearchWithSeeds({missing, missing, missing, 0.5, 0.9, 0.9, 0.9},
+              {0.1, 0.1, 0.1, 0.5, missing, missing, missing})),
+        "one common seed with identical results does not make different cohorts comparable");
+
+    auto aligned = SearchWithSeeds({1.0, 1.0, missing, missing}, {0.0, 0.0, missing, missing});
+    auto& seedRows = aligned.candidates.front().rungs.back().seeds;
+    std::reverse(seedRows.begin(), seedRows.end());
+    editor::RankTuneDocument(aligned);
+    Check(aligned.winner == "lr_high" && editor::TuneWinnerDiffers(aligned)
+            && editor::ParseTuneDocument(editor::TuneSummaryText(aligned)).winner == "lr_high",
+        "the same incomplete cohort in reverse order still supports a clear win, including after reload");
+    auto& duplicate = aligned.candidates.front().rungs.back().seeds;
+    duplicate[3].seed = duplicate[2].seed;
+    editor::RankTuneDocument(aligned);
+    Check(retainsCurrent(aligned), "duplicate scored IDs do not qualify as a matched cohort");
+
+    auto const reliability = SearchWithSeeds({0.0, 0.0, 0.0, missing}, {1.0, 1.0, missing, missing});
+    Check(reliability.winner == "lr_high" && !reliability.difference && !reliability.margin,
+        "an unequal number of failures still decides before the score");
+    Check(SearchWithSeeds({missing, missing}, {missing, missing}).winner.empty(),
+        "all seeds missing still gives no winner");
 }
 
 /** @brief Whether two numbers agree within `tolerance`. */
@@ -755,6 +794,31 @@ std::string RefusalOf(schema::Project const& project)
     return {};
 }
 
+void RefuseSavedUnpairedWinner(fs::path const& root)
+{
+    schema::Project const project = ProjectAt(root);
+    WriteText(project.Training(), UsualTraining);
+    auto const missing = std::nullopt;
+    auto const document = SearchWithSeeds({missing, missing, 1.0, 1.0}, {0.0, 0.0, missing, missing}, 1.0 / 64.0);
+    auto legacy = nlohmann::json::parse(editor::TuneSummaryText(document));
+    legacy["winner"] = {{"name", "lr_high"}};
+    legacy["winner_is_current"] = false;
+    legacy["difference"] = 1.0;
+    legacy["margin"] = 1.0 / 64.0;
+    legacy.erase("challenger");
+    auto const bytes = legacy.dump(2);
+    auto const summary = editor::TuneSummaryPath(project.Checkpoints());
+    WriteText(summary, bytes);
+    auto const saved = editor::ReadTuneDocument(project.Checkpoints());
+    Check(saved.problem.empty() && saved.winner == "current" && saved.challenger == "lr_high"
+            && !saved.difference && !saved.margin && !editor::TuneWinnerDiffers(saved),
+        "a formerly stored incomparable winner cannot offer Apply, even without a challenger field");
+    Check(Has(RefusalOf(project), "same valid seeds"), "explicit apply also refuses the formerly stored winner");
+    Check(ReadText(summary) == bytes && ReadText(project.Training()) == UsualTraining
+            && !fs::exists(root / "training.json.before-tune"),
+        "refusal changes neither the historical summary nor the training file and creates no backup");
+}
+
 void Apply(fs::path const& root)
 {
     schema::Project const project = ProjectAt(root);
@@ -933,6 +997,7 @@ int main()
         AppliedText();
         Schedule();
         Ranking();
+        ComparableSeedCohorts();
         Document();
         Words();
         Noise();
@@ -940,6 +1005,7 @@ int main()
         FailedSeeds();
         Progress();
         Apply(root);
+        RefuseSavedUnpairedWinner(root / "unpaired");
         ApplyChecksTheInputs(root / "inputs");
     }
     catch (std::exception const& error)

@@ -111,7 +111,7 @@ page shows the same verdicts live. Each one compares the mean of the last 5 upda
 Verdict
 Worth a look: episode return.
 Episode return      Worth a look  4.2 (falling)
-Critic accuracy     Good          0.439 (falling)   The critic follows the returns well.
+Critic fit          Good          0.439 (falling)   It tracks some variation. Check for a consistent offset.
 Policy change       Good          0.00139           Updates move the policy by a healthy amount (below the target KL (0.02)).
 Clipped samples     Good          1 %               Few samples hit the clip range.
 Skipped actor steps Good          0
@@ -122,12 +122,28 @@ at the top: the return wobbles just under its maximum of 5 and the evaluation pa
 
 | Verdict | Threshold | What to change |
 |---|---|---|
-| Critic accuracy (explained variance) | below 0: problem; below 0.3: worth a look | below 0 for long: lower `critic_learning_rate` |
+| Critic fit (explained variance) | below 0: problem; below 0.3: worth a look | compare the target scale and value loss before changing any setting |
 | Policy change (approximate KL) | above `target_kl` (or 0.05 without one): worth a look; above twice that: problem | lower `actor_learning_rate` |
 | Clipped samples (clip fraction) | above 30 % | lower `actor_learning_rate` |
 | Skipped actor steps | any skip in the last update | the policy tried to move too far: lower `actor_learning_rate` |
 | Exploration (entropy) | falling while the return does not rise | raise `entropy_coefficient` |
 | Numerical stability | a non-finite statistic, or a value loss grown a thousandfold | restart from a good checkpoint with a lower learning rate; check the rewards' scale |
+
+Explained variance measures how well predictions track changes in the targets.
+For targets 1, 2 and 3, predictions 11, 12 and 13 score 1 despite an error of 10
+on every sample. When target variance is at most `1e-8`, the runtime reports 0.
+A negative score indicates greater residual variance than a constant predictor.
+It cannot identify which training setting caused the result.
+Compare two windows within the same curriculum stage. Check whether a reward weight
+changed and whether the value loss rose at the same time. If the targets barely vary,
+a low score alone gives little reason to change the critic learning rate.
+
+For new Graph probes, Studio can identify tanh and sigmoid outputs of dense blocks
+and the final layer of an MLP. More than half the sampled outputs must reach
+`|x| >= 0.99` to trigger the warning. This captures both ends of tanh and only the
+upper end of sigmoid. Look at the preceding block and the input ranges on several
+updates. Older records labelled only `mlp` or `dense` retain the measured fraction
+without an activation diagnosis.
 
 ## 6. When it does not learn
 

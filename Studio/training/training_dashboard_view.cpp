@@ -118,14 +118,14 @@ void PlotReference(editor::Series const* series, double level, char const* label
     ImPlot::TagY(level, color, "%s", label);
 }
 
-void PlotSeries(editor::Series const& series)
+void PlotSeries(editor::Series const& series, ImPlotLineFlags flags = ImPlotLineFlags_SkipNaN)
 {
     if (series.values.empty())
     {
         return;
     }
     ImPlot::PlotLine(series.label.c_str(), series.updates.data(), series.values.data(),
-        static_cast<int>(series.values.size()), ImPlotLineFlags_SkipNaN);
+        static_cast<int>(series.values.size()), flags);
 }
 
 /**
@@ -890,27 +890,28 @@ void TrainingDashboardView::DrawProbes()
         return;
     }
     probeNetwork_ = std::min(probeNetwork_, networks.size() - 1);
+    float const right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    auto continueRow = [right](char const* label, float gap) {
+        float const width = ImGui::CalcTextSize(label, nullptr, true).x + 2.F * ImGui::GetStyle().FramePadding.x;
+        if (ImGui::GetItemRectMax().x + gap + width <= right)
+        {
+            ImGui::SameLine(0.F, gap);
+        }
+    };
     for (std::size_t network = 0; network < networks.size(); ++network)
     {
-        if (network != 0)
-        {
-            ImGui::SameLine(0.F, 0.F);
-        }
         std::string const label = Capitalised(networks[network]) + "###network-" + std::to_string(network);
+        if (network != 0) continueRow(label.c_str(), 0.F);
         if (ToggleChip(label.c_str(), probeNetwork_ == network, "The network whose blocks are shown."))
         {
             probeNetwork_ = network;
         }
     }
-    ImGui::SameLine(0.F, ImGui::GetFontSize() * 1.5F);
     bool first = true;
     for (editor::ProbeStatistic const statistic : editor::ProbeStatistics)
     {
         editor::HelpEntry const* const help = editor::FindHelp(editor::ProbeStatisticName(statistic));
-        if (!first)
-        {
-            ImGui::SameLine(0.F, 0.F);
-        }
+        continueRow(help->title, first ? ImGui::GetFontSize() * 1.5F : 0.F);
         first = false;
         if (ToggleChip(help->title, probeStatistic_ == statistic, nullptr))
         {
@@ -925,36 +926,41 @@ void TrainingDashboardView::DrawProbes()
 
 void TrainingDashboardView::DrawNoProbes() const
 {
-    // Probes measure what every block outputs and how much gradient reaches it.
     double const every = SettingOf(*log_, "probe_every").value_or(0.0);
-    char text[512];
+    MutedWrapped("No probe records in this journal. Check that the training backend exports block statistics.");
     if (every > 0.0)
     {
-        std::snprintf(text, sizeof(text), "This run probes its networks every %g updates: the first probes appear at "
-                      "update %g. They show what each block outputs (spread, dead or saturated units) and how "
-                      "much gradient reaches it.", every, every);
+        char text[128];
+        std::snprintf(text, sizeof(text), "Configured interval: %g updates.", every);
+        MutedWrapped(text);
     }
-    else
-    {
-        std::snprintf(text, sizeof(text), "No probes in this run. Probes show what each block of the actor and critic "
-                      "outputs (spread, dead or saturated units) and how much gradient reaches it. In a PPOKit "
-                      "example, switch them on in the training settings (Diagnostics) and restart the run; "
-                      "FlightControl3D and Blue MAPPO probe every 10 updates.");
-    }
-    MutedWrapped(text);
 }
 
 void TrainingDashboardView::DrawProbeRemarks(std::string const& network)
 {
+    auto const latest = std::find_if(log_->probes.rbegin(), log_->probes.rend(),
+        [&](runtime::ProbeRecord const& record) { return record.network == network; });
+    if (latest == log_->probes.rend()) return;
+
+    auto const checked = std::count_if(latest->blocks.begin(), latest->blocks.end(),
+        [](runtime::BlockProbe const& block) { return block.samples != 0 && block.hasGradient; });
+    std::string const scope = "Probe update " + std::to_string(latest->update) + " / " + network;
+    if (checked == 0)
+    {
+        StatusLine(editor::Health::Unknown, "No sampled blocks with parameters.", scope.c_str());
+        return;
+    }
     std::vector<editor::ProbeRemark> const remarks = editor::CheckProbes(*log_, network);
+    std::string const coverage = scope + " / blocks checked: " + std::to_string(checked) + " of "
+        + std::to_string(latest->blocks.size());
     if (remarks.empty())
     {
-        std::string const healthy = "Every block of the " + network + " looks healthy.";
-        StatusLine(editor::Health::Good, healthy.c_str(), "at the latest probed update");
+        StatusLine(editor::Health::Unknown, "No threshold crossed.", coverage.c_str());
+        return;
     }
+    MutedWrapped(coverage.c_str());
     for (editor::ProbeRemark const& remark : remarks)
     {
-        // Each remark names its block, its problem and what to do.
         StatusLine(editor::Health::Watch, remark.message.c_str());
     }
 }
@@ -975,7 +981,9 @@ void TrainingDashboardView::DrawProbePlot(std::string const& network)
     }
     for (std::string const& block : editor::ProbeBlocks(*log_, network))
     {
-        PlotSeries(editor::ProbeSeries(*log_, network, block, probeStatistic_));
+        // Preserve gaps and keep isolated observations visible on either side.
+        ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 2.F);
+        PlotSeries(editor::ProbeSeries(*log_, network, block, probeStatistic_), ImPlotLineFlags_None);
     }
     ImPlot::EndPlot();
 }

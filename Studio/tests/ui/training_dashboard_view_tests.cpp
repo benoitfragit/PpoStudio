@@ -20,6 +20,7 @@
 #include <thread>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <string>
 
 namespace {
@@ -160,7 +161,7 @@ void VerdictsFirst()
                 && Has(learning, "12 % \xC2\xB7 under 30 %"),
             "Learning: a question, its technical name, the verdict, then every number with its meaning: " + learning);
         Check(Has(learning, "Is it still exploring?") && Has(learning, "Yes: exploration is steady.")
-                && Has(learning, "Does the critic predict the return?") && Has(learning, "explains 82 % of the return"),
+                && Has(learning, "Does the critic track changes in its targets?") && Has(learning, "82 % of target variance"),
             "the three questions are asked");
         Check(learning.find("Within target.") < learning.find("0.009 \xC2\xB7 within target"),
             "the verdict comes before the figures and their curves");
@@ -183,13 +184,13 @@ void VerdictsFirst()
     {
         studio::TrainingDashboardView view(path);
         std::string const learning = TabText(view, Tab::Learning);
-        Check(Has(learning, "Needs attention: critic accuracy, policy change."),
+        Check(Has(learning, "Needs attention: critic fit, policy change."),
             "a troubled run names what to look at: " + learning);
         Check(Has(learning, "Too large: lower the learning rate.") && Has(learning, "0.09 \xC2\xB7 above target 0.02")
                 && Has(learning, "Open \"Actor learning rate\" in Training")
-                && Has(learning, "No, worse than a constant would: lower the critic learning rate.")
-                && Has(learning, "Open \"Critic learning rate\" in Training"),
-            "a verdict that says to change a setting links to it: " + learning);
+                && Has(learning, "Worse than a constant. Check target scale and value loss.")
+                && !Has(learning, "Open \"Critic learning rate\" in Training"),
+            "link the actor setting without prescribing a critic learning rate: " + learning);
     }
     std::error_code ignored;
     std::filesystem::remove(path, ignored);
@@ -272,7 +273,7 @@ int Run()
         Check(Has(TabText(view, Tab::Rewards), "From update 5:"), "the weight history lists the change");
         view.SetHistoryShown(false);
         std::string const probes = TabText(view, Tab::Probes);
-        Check(Has(probes, "No probes in this run."), "without probes the tab keeps its explanation: " + probes);
+        Check(Has(probes, "No probe records in this journal.") && !Has(probes, "restart the run"), "without probes the tab keeps its explanation: " + probes);
         std::string const speed = TabText(view, studio::TrainingDashboardView::Tab::Speed);
         Check(Has(speed, "This journal has no timing"), "without timing, Speed says why it is empty: " + speed);
         std::string const settings = TabText(view, Tab::Settings);
@@ -319,6 +320,15 @@ int Run()
         Check(Has(probes, "[ Actor ]") && Has(probes, "[ Output spread ]") && Has(probes, "[ Gradient size ]")
                 && Has(probes, "of the outputs of 'trunk' are exactly zero") && !Has(probes, "looks healthy"),
             "Probes: the network and the statistic are choices, and a block with a problem gets its remark: " + probes);
+        auto const original = io.DisplaySize;
+        io.DisplaySize.x = 480.F;
+        Frame(view);
+        Frame(view, &probes);
+        auto const first = probes.find("[ Actor ]");
+        auto const last = probes.find("[ Gradient size ]");
+        Check(first != std::string::npos && last != std::string::npos && probes.find('\n', first) < last,
+            "a narrow column wraps the probe buttons before Gradient size: " + probes);
+        io.DisplaySize = original;
         for (editor::ProbeStatistic const statistic : editor::ProbeStatistics)
         {
             view.SelectProbes(0, statistic);
@@ -372,6 +382,37 @@ int Run()
         "a malformed journal keeps the last good one, got: " + view.Error());
 
     VerdictsFirst();
+
+    // A masked set can produce a record without a single observed output.
+    auto const maskedPath = path.parent_path() / "ppokit_dashboard_masked.jsonl";
+    std::filesystem::remove(maskedPath);
+    {
+        runtime::RunLogWriter maskedWriter(maskedPath, header);
+        runtime::RewardLedger maskedLedger({1.0, 0.1}, 1);
+        WriteUpdate(maskedWriter, maskedLedger, 1);
+        probe.samples = 0;
+        probe.deadShare = 0.0;
+        maskedWriter.WriteProbes({1, "actor", {probe}});
+        studio::TrainingDashboardView masked(maskedPath);
+        auto const empty = TabText(masked, studio::TrainingDashboardView::Tab::Probes);
+        Check(Has(empty, "No sampled blocks with parameters") && !Has(empty, "looks healthy"),
+            "an empty observation is not a clean bill of health");
+        WriteUpdate(maskedWriter, maskedLedger, 2);
+        probe.samples = 64;
+        maskedWriter.WriteProbes({2, "actor", {probe}});
+        masked.Refresh();
+        auto const measured = TabText(masked, studio::TrainingDashboardView::Tab::Probes);
+        Check(Has(measured, "No threshold crossed") && Has(measured, "update 2") && !Has(measured, "looks healthy"),
+            "the latest probe identifies the scope of its checks");
+        WriteUpdate(maskedWriter, maskedLedger, 3);
+        probe.gradientNorm = std::numeric_limits<double>::quiet_NaN();
+        maskedWriter.WriteProbes({3, "actor", {probe}});
+        masked.Refresh();
+        auto const missing = TabText(masked, studio::TrainingDashboardView::Tab::Probes);
+        Check(Has(missing, "incomplete probe data") && !Has(missing, "No threshold crossed"),
+            "JSON null for a parameter gradient cannot certify the block");
+    }
+    std::filesystem::remove(maskedPath);
 
     std::error_code ignored;
     std::filesystem::remove(path, ignored);

@@ -26,6 +26,11 @@ target_compile_definitions(PPOKitGraphLearnerTests PRIVATE
     PPOKIT_BLUE_ATTENTION_GRAPH="${_fixtures}/blue_attention/graph.json")
 add_test(NAME PPOKitGraphLearnerTests COMMAND PPOKitGraphLearnerTests)
 
+# No environment or training campaign: two scalar graph configurations and one KL rejection each.
+add_executable(PPOKitGraphKlGuardTests graph/graph_kl_guard_tests.cpp)
+target_link_libraries(PPOKitGraphKlGuardTests PRIVATE PPOKit::Core PPOKit::Artifacts Threads::Threads)
+add_test(NAME PPOKitGraphKlGuardTests COMMAND PPOKitGraphKlGuardTests)
+
 # Networks with a memory (gru block): states, sequences, checkpoints and inference.
 add_executable(PPOKitGraphMemoryTests graph/graph_memory_tests.cpp)
 target_link_libraries(PPOKitGraphMemoryTests PRIVATE PPOKit::Schema PPOKit::Core)

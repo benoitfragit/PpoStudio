@@ -34,8 +34,8 @@
  * hides it.
  *
  * A challenger replaces the current settings when, at the last rung, it has fewer failed
- * seeds than them, or as many and a lead over them of more than the noise of the seeds
- * (TuneMargin): otherwise the current settings stay, and the winner is `current` (nothing to
+ * seeds than them, or as many, scores for the same seeds, and a lead of more than the noise
+ * of the seeds (TuneMargin): otherwise the current settings stay and the winner is `current` (nothing to
  * apply), even if a challenger ranks first by a hair. A training that stops before the updates
  * of its rung for another reason than a completed curriculum (a time limit) is a failed seed
  * (TuneSeedScore::stoppedAt); one whose curriculum completed is evaluated where it stopped,
@@ -362,10 +362,10 @@ std::filesystem::path TuneSummaryPath(std::filesystem::path const& checkpoints);
  * @details A candidate that reached a later rung ranks before one eliminated earlier; within
  * the same last rung, the rank of that rung decides. The best finalist other than the current
  * settings (`challenger`) wins when it failed fewer seeds than them at the last rung; with as
- * many failed seeds, only when it leads them by more than TuneMargin (`difference` and
- * `margin` say by how much; a noise that cannot be measured is never beaten); with more,
- * never. Else the current settings win. `difference` and `margin` stay empty when the failed
- * seeds decided.
+ * many failed seeds, only with the same evaluated seeds and a lead beyond TuneMargin
+ * (`difference` and `margin` say by how much; noise that cannot be measured is never beaten);
+ * with more, never. Else the current settings win. `difference` and `margin` stay empty
+ * when the failed seeds decided or the evaluated seeds differ.
  */
 void RankTuneDocument(TuneDocument& document);
 

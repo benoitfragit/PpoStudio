@@ -20,6 +20,7 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <iomanip>
 #include <vector>
 #include <iostream>
 #include <stdexcept>
@@ -55,6 +56,124 @@ PpoSettings CorridorSettings()
     settings.epochs = 4;
     settings.seed = 7;
     return settings;
+}
+
+/** @brief Two synthetic terminal rows: vary the mask and sampled KL without an environment. */
+void TargetKlUsesLearnableRows()
+{
+    struct Result final
+    {
+        std::size_t skips;
+        double logStdChange;
+        double valueChange;
+        double approximateKl;
+    };
+    auto const run = [](bool secondLearnable, double sampledKl) {
+        PpoSettings settings;
+        settings.seed = 7;
+        settings.minibatch = 2;
+        settings.epochs = 1;
+        settings.targetKl = 0.04;
+        settings.actorLearningRate = settings.criticLearningRate = 0.01;
+        settings.entropyCoefficient = 0.01;
+        Learner learner(settings);
+        Learner::Observation observation{};
+        observation[0] = 0.25F;
+        double const beforeLogStd = learner.LogStd(0);
+        double const beforeValue = learner.Value(observation);
+        Learner::Buffer buffer(2);
+        for (std::size_t index = 0; index < 2; ++index)
+        {
+            auto const decision = learner.Decide(observation);
+            Learner::Buffer::Row row;
+            row.observation = observation;
+            row.action = decision.action;
+            row.logProbability = decision.logProbability + sampledKl;
+            row.value = decision.value;
+            row.reward = 1.5;
+            row.end = ppokit::runtime::StepEnd::Terminated;
+            row.learnable = index == 0 || secondLearnable;
+            buffer.Append(row);
+        }
+        auto const statistics = learner.Update(buffer);
+        Check(statistics.updates == 1, "target KL: the synthetic update completes");
+        return Result{statistics.actorKlSkips, learner.LogStd(0) - beforeLogStd,
+            learner.Value(observation) - beforeValue, statistics.approximateKl};
+    };
+
+    // The limit is 0.06. A mask cannot turn one learnable KL of 0.10 into 0.05.
+    auto const dense = run(true, 0.10);
+    auto const masked = run(false, 0.10);
+    auto const below = run(false, 0.02);
+    Check(dense.skips == 1 && dense.logStdChange == 0.0, "target KL: the dense high-KL minibatch skips");
+    Check(masked.skips == 1 && masked.logStdChange == 0.0, "target KL: an unlearnable row does not dilute the actor KL");
+    Check(below.skips == 0 && below.logStdChange > 0.0, "target KL: a masked minibatch below the limit still steps");
+    Check(dense.valueChange > 0.0 && dense.valueChange == masked.valueChange && dense.valueChange == below.valueChange,
+        "target KL: the critic still steps on both physical rows regardless of the actor gate");
+    double const expectedApproximate = std::expm1(-0.10) + 0.10;
+    auto const matchesApproximate = [expectedApproximate](double measured) {
+        return std::isfinite(measured) && std::abs(measured - expectedApproximate) < 1e-8;
+    };
+    Check(matchesApproximate(dense.approximateKl) && matchesApproximate(masked.approximateKl),
+        "target KL: the separate reported approximate KL is unchanged");
+}
+
+/** @brief An empty actor minibatch must not apply warmed momentum or count as a KL rejection. */
+void NoAdamStepWithoutActorSamples()
+{
+    auto const run = [](bool learnable) {
+        PpoSettings settings;
+        settings.seed = 7;
+        settings.epochs = 1;
+        settings.minibatch = 2;
+        settings.targetKl = 0.04;
+        settings.actorLearningRate = settings.criticLearningRate = 0.01;
+        settings.entropyCoefficient = 0.01;
+        Learner learner(settings);
+        Learner::Observation observation{};
+        observation[0] = 0.25F;
+        auto const minibatch = [&](bool actorSamples, double logProbabilityOffset) {
+            Learner::Buffer buffer(2);
+            for (std::size_t index = 0; index < 2; ++index)
+            {
+                auto const decision = learner.Decide(observation);
+                Learner::Buffer::Row row;
+                row.observation = observation;
+                row.action = decision.action;
+                row.logProbability = decision.logProbability + logProbabilityOffset;
+                row.value = decision.value;
+                row.reward = 1.5;
+                row.end = ppokit::runtime::StepEnd::Terminated;
+                row.learnable = actorSamples;
+                buffer.Append(row);
+            }
+            return learner.Update(buffer);
+        };
+        double const coldLogStd = learner.LogStd(0);
+        auto const warm = minibatch(true, 0.0);
+        double const logStd = learner.LogStd(0);
+        auto const mean = learner.Mean(observation);
+        double const value = learner.Value(observation);
+        Check(warm.actorKlSkips == 0 && warm.updates == 1 && logStd > coldLogStd,
+            "empty actor: the first accepted step moves log std and warms Adam");
+
+        // The unmasked control really is rejected by KL, so its actor is a no-step reference.
+        auto const tested = minibatch(learnable, 0.10);
+        double const logStdChange = learner.LogStd(0) - logStd;
+        double const valueChange = learner.Value(observation) - value;
+        std::cout << std::setprecision(12) << (learnable ? "KL-rejected reference" : "all masked")
+                  << ": warm_log_std_change=" << logStd - coldLogStd << " next_log_std_change=" << logStdChange
+                  << " next_critic_value_change=" << valueChange << " kl_skips=" << tested.actorKlSkips << '\n';
+        Check(tested.updates == 2 && tested.actorKlSkips == (learnable ? 1U : 0U),
+            "empty actor: only the reference counts as a KL rejection");
+        Check(learnable || tested.approximateKl == 0.0, "empty actor: no learned rows contribute KL statistics");
+        Check(logStdChange == 0.0 && learner.Mean(observation) == mean,
+            "empty actor: no actor change in either no-step case, even with warmed Adam");
+        Check(valueChange > 0.0, "empty actor: the critic still advances");
+        return valueChange;
+    };
+    double const reference = run(true);
+    Check(run(false) == reference, "empty actor: the critic matches the KL-rejected reference");
 }
 
 void LearnsTheCorridor()
@@ -178,14 +297,29 @@ void RefusesGradientNormLimit()
     Check(refused, "rl_tools learner: max_gradient_norm is refused, not ignored");
 }
 
-int main()
+int main(int argc, char** argv)
 {
     try
     {
-        LearnsTheCorridor();
-        SameSeedSameTraining();
-        ProbesAreReadOnly();
-        RefusesGradientNormLimit();
+        if (argc == 2 && std::string(argv[1]) == "--kl-guard-only")
+        {
+            TargetKlUsesLearnableRows();
+        }
+        else if (argc == 2 && std::string(argv[1]) == "--empty-actor-only")
+        {
+            NoAdamStepWithoutActorSamples();
+        }
+        else if (argc == 1)
+        {
+            LearnsTheCorridor();
+            SameSeedSameTraining();
+            ProbesAreReadOnly();
+            RefusesGradientNormLimit();
+        }
+        else
+        {
+            throw std::invalid_argument("expected --kl-guard-only, --empty-actor-only or no arguments");
+        }
     }
     catch (std::exception const& error)
     {

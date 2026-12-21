@@ -8,12 +8,31 @@
 #pragma once
 
 #include "ppokit/view/replay.hpp"
+#include "ppokit/view/view_library.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <vector>
 
 namespace ppokit::viewer {
+
+struct ViewerOptions;
+
+/** @brief The loaded replays, the current replay and its playback clock. */
+struct Playback final
+{
+    std::vector<std::vector<view::ReplayFrame>> replays;
+    std::size_t current = 0;
+    std::unique_ptr<view::ReplayPlayer> player;
+
+    std::vector<view::ReplayFrame> const& Frames() const noexcept { return replays[current]; }
+};
+
+/** @brief Selects another replay, with a fresh view and the same playback moment and speed. */
+bool SwitchReplay(Playback& playback, int direction, ViewerOptions const& options,
+    std::shared_ptr<view::ViewLibrary const> const& library, std::optional<view::ViewerSession>& session);
 
 /**
  * @brief The replay PageDown (+1) or PageUp (-1) goes to; after the last comes the first, so

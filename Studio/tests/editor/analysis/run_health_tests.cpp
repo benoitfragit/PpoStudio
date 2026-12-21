@@ -85,7 +85,7 @@ void ProblemRun()
     });
     auto const cards = editor::RunHealth(log);
     Check(Card(cards, "Episode return")->health == editor::Health::Watch, "a falling return is worth a look");
-    Check(Card(cards, "Critic accuracy")->health == editor::Health::Problem,
+    Check(Card(cards, "Critic fit")->health == editor::Health::Problem,
         "a negative explained variance is a problem");
     Check(Card(cards, "Policy change")->health == editor::Health::Problem, "a KL above twice the target is a problem");
     Check(Card(cards, "Clipped samples")->health == editor::Health::Watch, "heavy clipping is worth a look");
@@ -164,7 +164,7 @@ void EdgeCases()
     auto const diverged = Journal(6, [](std::size_t, runtime::UpdateRecord& record) {
         record.ppo = {{"explained_variance", std::numeric_limits<double>::quiet_NaN()}};
     });
-    Check(Card(editor::RunHealth(diverged), "Critic accuracy")->health == editor::Health::Problem,
+    Check(Card(editor::RunHealth(diverged), "Critic fit")->health == editor::Health::Problem,
         "a non-finite value is a problem");
 
     auto const noTarget = Journal(6, [](std::size_t, runtime::UpdateRecord& record) {
@@ -212,8 +212,8 @@ void Summaries()
     });
     auto const cards = editor::RunHealth(troubled);
     editor::RunSummary const bad = editor::SummariseRun(cards);
-    Check(bad.health == editor::Health::Problem && bad.headline == "Needs attention: critic accuracy, policy change."
-            && bad.sentence == Card(cards, "Critic accuracy")->message,
+    Check(bad.health == editor::Health::Problem && bad.headline == "Needs attention: critic fit, policy change."
+            && bad.sentence == Card(cards, "Critic fit")->message,
         "the worst cards are named and the first one speaks: " + bad.headline);
 
     auto const clipped = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
@@ -260,11 +260,12 @@ void Questions()
             && exploring->figures[0].text == "1.4 \xC2\xB7 steady over the last 10 updates",
         "a steady entropy still explores");
     editor::LearningQuestion const* const critic = Question(questions, "Does the critic");
-    Check(critic != nullptr && critic->health == editor::Health::Good && critic->verdict == "Yes."
+    Check(critic != nullptr && critic->health == editor::Health::Good
+            && critic->verdict == "It tracks some variation. Check for a consistent offset."
             && critic->figures.size() == 2
-            && critic->figures[0].text == "0.82 \xC2\xB7 explains 82 % of the return" && critic->figures[0].reference == 0.0
+            && critic->figures[0].text == "0.82 \xC2\xB7 82 % of target variance" && critic->figures[0].reference == 0.0
             && critic->figures[1].metric == "value_loss",
-        "a critic that explains the return answers yes");
+        "explained variance measures variation, not absolute accuracy");
 
     auto const troubled = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
         record.rewards.episodeReturnMean = 50.0;
@@ -278,12 +279,31 @@ void Questions()
             && Question(bad, "Is the policy changing")->figures[0].text == "0.09 \xC2\xB7 above target 0.02",
         "a KL above twice the target is too large, and the verdict names the setting to lower");
     Check(Question(bad, "Is it still exploring")->health == editor::Health::Watch
-            && Question(bad, "Is it still exploring")->setting == "entropy_coefficient",
-        "entropy falling while the return does not rise points at the exploration setting");
+            && Question(bad, "Is it still exploring")->setting.empty()
+            && Question(bad, "Is it still exploring")->verdict.find("independent evaluation") != std::string::npos,
+        "falling entropy and stable observed returns ask for independent evaluation, not a settings change");
     Check(Question(bad, "Does the critic")->health == editor::Health::Problem
-            && Question(bad, "Does the critic")->setting == "critic_learning_rate"
+            && Question(bad, "Does the critic")->setting.empty()
             && Question(bad, "Does the critic")->figures[0].text == "-0.5 \xC2\xB7 worse than a constant",
-        "a critic worse than a constant points at its learning rate");
+        "negative explained variance alone cannot identify a learning rate issue");
+
+    auto const negative = Journal(1, [](std::size_t, runtime::UpdateRecord& record) {
+        record.ppo = {{"explained_variance", -0.5}};
+    });
+    auto const diagnostic = editor::LearningQuestions(negative);
+    auto const cards = editor::RunHealth(negative);
+    auto const* const fit = Card(cards, "Critic fit");
+    Check(fit != nullptr && diagnostic.size() == 1 && diagnostic.front().setting.empty()
+            && fit->message == diagnostic.front().verdict && fit->message.find("learning rate") == std::string::npos,
+        "the report and dashboard avoid diagnosing a learning rate from explained variance alone");
+
+    auto const offset = Journal(1, [](std::size_t, runtime::UpdateRecord& record) {
+        // Predictions shifted by a constant can explain all the variance despite a large error.
+        record.ppo = {{"explained_variance", 1.0}, {"value_loss", 50.0}};
+    });
+    auto const biased = editor::LearningQuestions(offset);
+    Check(biased.size() == 1 && biased.front().verdict.find("offset") != std::string::npos,
+        "an explained variance of one cannot certify absolute accuracy");
 
     auto const narrowing = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
         record.rewards.episodeReturnMean = static_cast<double>(update);
@@ -291,7 +311,7 @@ void Questions()
     });
     auto const sure = editor::LearningQuestions(narrowing);
     Check(sure.size() == 1 && sure[0].health == editor::Health::Good && sure[0].setting.empty()
-            && sure[0].verdict.find("as the return rises") != std::string::npos,
+            && sure[0].verdict.find("observed episode return rises") != std::string::npos,
         "entropy falling as the return rises is the normal course; only the journaled statistics get a question");
 
     auto const slightly = Journal(30, [](std::size_t, runtime::UpdateRecord& record) {
@@ -317,7 +337,7 @@ void Questions()
     auto const early = editor::LearningQuestions(young);
     Check(Question(early, "Is it still exploring")->health == editor::Health::Unknown
             && Question(early, "Does the critic")->health == editor::Health::Watch
-            && Question(early, "Does the critic")->verdict == "Not yet: normal early on, a concern if it stays.",
+            && Question(early, "Does the critic")->verdict == "Little variation explained. Check whether targets vary.",
         "a young run: no trend for the entropy yet, a critic still learning");
 
     auto const diverged = Journal(6, [](std::size_t, runtime::UpdateRecord& record) {
@@ -327,6 +347,80 @@ void Questions()
             && editor::LearningQuestions(diverged)[0].verdict.find("Diverged") == 0,
         "a non-finite statistic says the training diverged");
     Check(editor::LearningQuestions(runtime::RunLog{}).empty(), "no update: no question");
+}
+
+void ExplorationEvidence()
+{
+    auto const aligned = Journal(15, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodeReturnMean = 1.0;
+        record.ppo = {{"entropy", update <= 5 ? 1.0 : 0.5}};
+    });
+    auto const expect = [](runtime::RunLog const& log, editor::Health health, char const* reason) {
+        auto const questions = editor::LearningQuestions(log);
+        auto const* const q = Question(questions, "Is it still exploring");
+        Check(q != nullptr && q->health == health && q->setting.empty(), reason);
+    };
+
+    auto missing = aligned;
+    for (std::size_t i = 10; i < missing.updates.size(); ++i)
+    {
+        missing.updates[i].rewards.episodes = 0;
+    }
+    expect(missing, editor::Health::Unknown, "no recent episode is not a flat or falling return");
+    auto sparse = aligned;
+    --sparse.updates.back().rewards.episodes;
+    expect(sparse, editor::Health::Unknown, "14 recent episodes do not meet the existing comparison floor");
+    auto badReturn = aligned;
+    badReturn.updates.front().rewards.episodeReturnMean = std::numeric_limits<double>::quiet_NaN();
+    expect(badReturn, editor::Health::Unknown, "a non-finite completed return cannot support the comparison");
+
+    auto gap = aligned;
+    ++gap.updates.front().update;
+    expect(gap, editor::Health::Unknown, "a duplicated/missing update ID cannot silently shift the comparison");
+    gap = aligned;
+    auto const first = gap.updates.front();
+    gap.updates.insert(gap.updates.begin(), first);
+    expect(gap, editor::Health::Unknown, "a second copy of the first window ID is not a comparable update");
+    auto entropyGap = aligned;
+    entropyGap.updates.front().ppo.clear();
+    expect(entropyGap, editor::Health::Unknown, "a missing entropy sample inside a compared window is not a trend");
+    entropyGap = aligned;
+    entropyGap.updates[7].ppo.clear();
+    expect(entropyGap, editor::Health::Watch, "the middle interval does not contribute to either entropy window");
+    entropyGap = aligned;
+    entropyGap.updates.erase(entropyGap.updates.begin() + 7);
+    expect(entropyGap, editor::Health::Unknown, "a missing update row may hide a change between complete windows");
+    entropyGap = aligned;
+    --entropyGap.updates[7].update;
+    expect(entropyGap, editor::Health::Unknown, "a duplicate middle update may hide a change between windows");
+    entropyGap = aligned;
+    entropyGap.updates.front().ppo[0].second = std::numeric_limits<double>::quiet_NaN();
+    expect(entropyGap, editor::Health::Unknown, "past non-finite entropy does not look like steady exploration");
+
+    auto changed = aligned;
+    changed.updates.back().stage = "new stage";
+    expect(changed, editor::Health::Unknown, "different curriculum stages make the returns incomparable");
+    changed = aligned;
+    changed.updates[7].stage = "intermediate stage";
+    expect(changed, editor::Health::Unknown, "a known stage change between windows makes returns incomparable");
+    changed = aligned;
+    changed.weightChanges.push_back({6, {}, {}});
+    expect(changed, editor::Health::Unknown, "a reward-weight change between windows makes returns incomparable");
+    changed = aligned;
+    changed.weightChanges.push_back({1, {1.0, 1.0}, {1.0, 0.5}});
+    expect(changed, editor::Health::Unknown, "an episode spanning a weight change at the first anchor can mix regimes");
+
+    auto weighted = aligned;
+    for (auto& update : weighted.updates)
+    {
+        update.rewards.episodeReturnMean = 0.0;
+        if (update.update >= 11)
+        {
+            update.rewards.episodes = update.update == 15 ? 12 : 2;
+            update.rewards.episodeReturnMean = update.update == 15 ? 1.0 : -1.0;
+        }
+    }
+    expect(weighted, editor::Health::Good, "episode-weighted returns rise even when the average update return falls");
 }
 
 void Durations()
@@ -456,6 +550,7 @@ int main()
     EdgeCases();
     Summaries();
     Questions();
+    ExplorationEvidence();
     Durations();
     Stability();
     NoRawNonFiniteText();

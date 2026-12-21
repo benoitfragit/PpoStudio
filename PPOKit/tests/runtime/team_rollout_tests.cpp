@@ -277,6 +277,45 @@ void PerAgentSemantics()
         "the trace continues inside an episode");
 }
 
+/** @brief Only active members train the actor, but all members count towards critic quality. */
+void ActorAndCriticMasks()
+{
+    Rollout rollout(4, 1, ObservationSize, CriticSize, ActionSize);
+    // Interleave a vacant slot with real members so taking a contiguous prefix would fail.
+    auto& vacant = rollout.Current(1);
+    vacant.member = false;
+    vacant.learnable = false;
+    vacant.reward = 100.F;
+    auto& inactive = rollout.Current(2);
+    inactive.learnable = false;
+    inactive.reward = 2.F;
+    inactive.value = -3.F;
+    auto& active = rollout.Current(3);
+    active.reward = 4.F;
+    active.value = 2.F;
+    for (std::size_t agent = 0; agent < rollout.Agents(); ++agent)
+    {
+        rollout.Current(agent).end = StepEnd::Terminated;
+    }
+    rollout.EndTeamStep();
+    Check(rollout.ComputeAdvantages(1.F, 1.F) == 2, "only active members train the actor");
+    Check(rollout.MemberCount() == 3 && rollout.Member(0) == 0 && rollout.Member(1) == 2
+            && rollout.Member(2) == 3,
+        "the critic includes the inactive member and skips the vacant slot");
+
+    // Member targets [0, 2, 4] have variance 8/3. Residuals [0, 5, 2] have variance 38/9.
+    // Restricting this diagnostic to the actor's rows would instead report +0.75.
+    constexpr float Expected = -7.F / 12.F;
+    Check(std::abs(rollout.ExplainedVariance() - Expected) < 1.e-6F,
+        "explained variance measures all and only critic rows");
+    float const vacantAdvantage = rollout[1].advantage;
+    Check(rollout.NormalizeAdvantages() == 2, "only active advantages are normalized");
+    Check(rollout[0].advantage == -1.F && rollout[3].advantage == 1.F,
+        "inactive and vacant slots do not affect actor normalization");
+    Check(rollout[2].advantage == 5.F && rollout[1].advantage == vacantAdvantage,
+        "normalization leaves excluded advantages unchanged");
+}
+
 void Errors()
 {
     bool refused = false;
@@ -343,6 +382,7 @@ int main()
 {
     BitIdenticalToBlue();
     PerAgentSemantics();
+    ActorAndCriticMasks();
     Errors();
     if (failures != 0)
     {

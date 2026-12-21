@@ -7,6 +7,7 @@
 #include "ppokit/editor/ppo_help.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <iomanip>
 #include <limits>
 #include <sstream>
@@ -16,18 +17,20 @@ namespace {
 
 constexpr double Missing = std::numeric_limits<double>::quiet_NaN();
 
-/** @brief Above this share of zero outputs, most units of a ReLU block are dead. */
-constexpr double DeadAlarm = 0.5;
-/** @brief Above this share of saturated outputs, a tanh or sigmoid block barely passes gradient. */
-constexpr double SaturationAlarm = 0.5;
-/** @brief Below this output spread, the block outputs (almost) a constant. */
-constexpr double ConstantSpread = 1e-6;
-/** @brief Gradient norms per step outside [VanishingGradient, ExplodingGradient] are suspicious. */
-constexpr double VanishingGradient = 1e-8;
-constexpr double ExplodingGradient = 1e3;
+// Screening thresholds on a single probed update. None establishes a training failure.
+constexpr double ZeroShareThreshold = 0.5;
+constexpr double SaturationThreshold = 0.5;
+constexpr double SmallSpread = 1e-6;
+constexpr double SmallGradient = 1e-8;
+constexpr double LargeGradient = 1e3;
 
 double Value(runtime::BlockProbe const& probe, ProbeStatistic statistic) noexcept
 {
+    // Samples count output values. The gradient field is recorded separately.
+    if (probe.samples == 0 && statistic != ProbeStatistic::GradientNorm)
+    {
+        return Missing;
+    }
     switch (statistic)
     {
     case ProbeStatistic::Deviation:
@@ -71,20 +74,10 @@ runtime::ProbeRecord const* Latest(runtime::RunLog const& log, std::string const
     return nullptr;
 }
 
-/**
- * @brief Whether |x| >= 0.99 means a saturated unit: not for linear outputs (heads, values,
- *        linear layers), whose large values are normal.
- */
+/** @brief Only explicit activation names give the magnitude threshold a saturation meaning. */
 bool CanSaturate(std::string const& type)
 {
-    for (char const* linear : {"linear", "head", "value"})
-    {
-        if (type.find(linear) != std::string::npos)
-        {
-            return false;
-        }
-    }
-    return true;
+    return type == "dense tanh" || type == "dense sigmoid" || type == "mlp tanh" || type == "mlp sigmoid";
 }
 
 } // namespace
@@ -168,39 +161,36 @@ std::vector<ProbeRemark> CheckProbes(runtime::RunLog const& log, std::string con
     }
     for (runtime::BlockProbe const& probe : latest->blocks)
     {
-        // Blocks without parameters (concat, select, pools) only pass their inputs on: their
-        // zeros and constants come from the observation, not from a unit that stopped learning.
         if (probe.samples == 0 || !probe.hasGradient)
         {
             continue;
         }
-        if (probe.hasGradient && probe.gradientNorm < VanishingGradient)
+        if (!std::isfinite(probe.gradientNorm) || !std::isfinite(probe.deviation)
+            || !std::isfinite(probe.deadShare) || !std::isfinite(probe.saturatedShare)
+            || !std::isfinite(probe.mean) || !std::isfinite(probe.minimum) || !std::isfinite(probe.maximum))
         {
-            remarks.push_back({probe.block, "Almost no gradient reaches '" + probe.block
-                + "': it no longer learns. Look for dead or saturated blocks before it, or a disconnected output."});
+            remarks.push_back({probe.block, "'" + probe.block + "' has incomplete probe data."});
         }
-        if (probe.hasGradient && probe.gradientNorm > ExplodingGradient)
+        if (probe.gradientNorm < SmallGradient || probe.gradientNorm > LargeGradient)
         {
-            remarks.push_back({probe.block, "The gradient of '" + probe.block + "' is very large ("
-                + Shown(probe.gradientNorm) + " per step): lower the learning rate, or check the scale of the "
-                "observations and rewards."});
+            std::string const size = probe.gradientNorm < SmallGradient ? "small" : "large";
+            remarks.push_back({probe.block, "'" + probe.block + "' has a " + size + " mean gradient norm ("
+                + Shown(probe.gradientNorm) + ")."});
         }
-        if (probe.deadShare > DeadAlarm)
+        if (probe.deadShare > ZeroShareThreshold)
         {
             remarks.push_back({probe.block, Percent(probe.deadShare) + " of the outputs of '" + probe.block
-                + "' are exactly zero: with ReLU, these units are dead and learn nothing. A lower learning rate, "
-                "normalized inputs or a tanh activation can help."});
+                + "' are exactly zero."});
         }
-        if (probe.saturatedShare > SaturationAlarm && CanSaturate(probe.type))
+        if (probe.saturatedShare > SaturationThreshold && CanSaturate(probe.type))
         {
             remarks.push_back({probe.block, Percent(probe.saturatedShare) + " of the outputs of '" + probe.block
-                + "' are saturated (|x| >= 0.99): tanh or sigmoid units there pass almost no gradient. Normalize "
-                "the inputs or lower the learning rate."});
+                + "' reach |x| >= 0.99 (" + probe.type + "). Compare input ranges across updates."});
         }
-        if (probe.deviation < ConstantSpread)
+        if (probe.deviation < SmallSpread)
         {
-            remarks.push_back({probe.block, "'" + probe.block
-                + "' outputs the same value for every sample: it carries no information to the next blocks."});
+            remarks.push_back({probe.block, "'" + probe.block + "' has a small output spread (standard deviation "
+                + Shown(probe.deviation) + ")."});
         }
     }
     return remarks;

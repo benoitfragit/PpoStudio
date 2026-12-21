@@ -99,8 +99,8 @@ Suite 'mypong_validation' passed at update 150, checkpoint saved.
 ```
 
 Each update line gives the episodes that ended during the update, their mean return, and
-the explained variance of the critic (1 perfect, 0 no better than a constant). Resuming
-says so:
+the explained variance of the critic. A score of 1 allows a constant prediction error.
+A score of 0 can also mean the targets barely vary. A resumed run reports its starting point.
 
 ```
 Resuming from tr/mypong/checkpoints/latest.ppokit at update 30.
@@ -179,7 +179,9 @@ ppokit-viewer --view mypong_visualiser --replay checkpoints/evaluation_mypong_va
 before it), `--replay-start I` (first replay shown, from 0), `--replay-rate FPS`, `--xray
 FILE` (by default the `.xray` beside the replay is used). Without `--replay` it shows a
 live run. Keys: Space pause, Left/Right one frame, Up/Down speed, Home restart, X X-ray
-panel, Tab next agent.
+panel, Tab next agent. Changing replay keeps the matched step, pause state and speed,
+but starts a fresh visualiser: view-local trails and interactive camera return to
+their defaults. Pausing, stepping within a replay and live viewing do not recreate it.
 
 ## play
 
@@ -424,9 +426,11 @@ stops here, rung 1 unranked`, ends with exit code 1, and `summary.json` keeps th
 ranked before it. Remove the cause and run the search again.
 
 A candidate replaces the current settings when, at the last rung, it failed fewer seeds than
-them, or as many and it leads them by more than the noise of the seeds. A candidate that
-failed more seeds never replaces them. Otherwise "Your current settings stay" and there is
-nothing to apply.
+them, or as many, has scores for the same seeds, and leads them by more than the noise of the
+seeds. Equal failure counts do not make results on different seeds comparable. A candidate
+that failed more seeds never replaces the current settings. Otherwise "Your current settings
+stay" and there is nothing to apply. A saved winner based on incomparable means is shown
+as keeping the current settings, without rewriting the saved search when it is read.
 
 The noise of the seeds is the spread of their scores pooled over every finalist (they all
 played the same seeds on the same suite), as a standard error of the difference, multiplied
@@ -444,7 +448,7 @@ be recognized. For a rate the margin is never less than one episode of the suite
 `summary.json` says it with `"winner_is_current"` (true: nothing to apply), `"challenger"`
 (the best other candidate), `"difference"` (its lead), `"margin"` (the lead it needed; null
 when the noise could not be measured) and `"resolution"` (the step of a rate, or null); the
-difference and the margin are null when the failed seeds decided.
+difference and the margin are null when the failed seeds decided or when the evaluated seeds differ.
 
 | Option | Meaning |
 |---|---|

@@ -74,7 +74,7 @@ Health OverallHealth(std::vector<HealthCard> const& cards) noexcept;
 struct RunSummary final
 {
     Health health = Health::Unknown;
-    /** @brief "Going well.", "Worth a look: policy change.", "Needs attention: critic accuracy.", "Too early to say." */
+    /** @brief "Going well.", "Worth a look: policy change.", "Needs attention: critic fit.", "Too early to say." */
     std::string headline;
     /** @brief One or two sentences: what holds, or what to look at first. */
     std::string sentence;

@@ -22,6 +22,7 @@
 #include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -341,6 +342,122 @@ double CollectedValueLoss(DynamicRolloutBuffer rollout, PpoSettings const& setti
         loss += error * error;
     }
     return loss / static_cast<double>(rollout.Size());
+}
+
+/**
+ * @brief The first input is nonzero only on rows excluded from the actor loss. It can
+ *        influence the actor only through memory, but every row trains the shared critic.
+ *        Differentiate the joint loss by replaying individual steps, outside the batch path.
+ */
+void MaskedSharedGradient(bool splitSecondEpisode)
+{
+    Networks const networks(R"({
+      "schema": "ppokit.graph/2",
+      "actor": {
+        "nodes": {
+          "state": { "type": "input", "from": "observation.state" },
+          "seen": { "type": "dense", "width": 2, "activation": "tanh" },
+          "memory": { "type": ")" + MemoryBlock + R"(", "width": 2 },
+          "move": { "type": "gaussian_head" },
+          "press": { "type": "bernoulli_head" }
+        },
+        "edges": [["state","seen"], ["seen","memory"], ["memory","move"], ["memory","press"]]
+      },
+      "critic": {
+        "nodes": {
+          "state": { "type": "input", "from": "observation.state" },
+          "seen": { "type": "dense", "width": 2, "activation": "tanh", "share": "seen" },
+          "value": { "type": "value" }
+        },
+        "edges": [["state","seen"], ["seen","value"]]
+      }
+    })");
+    Plan const plan{1, 4, splitSecondEpisode ? 3U : 4U};
+    auto settings = ReplaySettings();
+    settings.gamma = 0.0;
+    settings.valueCoefficient = 0.375;
+    auto learner = MakeLearner(networks, settings, plan);
+    for (auto* network : {&learner.Actor(), &learner.Critic()})
+    {
+        for (auto* parameter : network->Parameters())
+        {
+            std::fill(parameter->value.begin(), parameter->value.end(), 0.25F);
+        }
+    }
+
+    // Keep the full-sequence reference and use a stronger Gaussian signal for the short tail.
+    float const move = splitSecondEpisode ? 1.F : 0.F;
+    auto logProbability = [&]() {
+        double const logStd = learner.LogStd(0);
+        double const mean = learner.Actor().Output(0).values[0];
+        double const z = (mean - move) * std::exp(-logStd);
+        double const logit = learner.Actor().Output(1).values[0];
+        return -0.5 * (std::log(2.0 * std::acos(-1.0)) + z * z) - logStd - std::log1p(std::exp(-logit));
+    };
+    DynamicRolloutBuffer buffer(plan.Rows(), ObservationSize, ActionSize, plan.environments);
+    std::array<float, 4> const cues{1.F, 0.F, -0.5F, 0.F};
+    std::array<double, 4> const advantages{2.0, 1.0, 0.5, -1.0};
+    for (std::size_t step = 0; step < cues.size(); ++step)
+    {
+        DynamicTransition row;
+        row.observation = {cues[step], 0.F};
+        row.action.resize(ActionSize);
+        learner.Decide(row.observation.data(), row.action.data(), row.logProbability, row.value);
+        row.action = {move, 1.F};
+        row.logProbability = logProbability();
+        row.learnable = step % 2 == 1;
+        row.end = row.learnable ? StepEnd::Terminated : StepEnd::Running;
+        row.reward = row.value + advantages[step]; // gamma zero makes reward the target.
+        buffer.Append(row, 0);
+        learner.RecordStep(step, 0, row.end);
+    }
+
+    auto* actor = learner.Actor().Parameters().front();
+    auto* critic = learner.Critic().Parameters().front();
+    auto loss = [&](float weight) {
+        actor->value[0] = critic->value[0] = weight;
+        double policy = 0.0;
+        double value = 0.0;
+        for (std::size_t step = 0; step < buffer.Size(); ++step)
+        {
+            auto const& row = buffer[step];
+            if (step % 2 == 0)
+            {
+                learner.StartEpisode(0);
+            }
+            std::array<float, ActionSize> action{};
+            // In the 3+1 case, reconstruct the tail's incoming memory at the collected
+            // weight. The last step inherits that state but cannot backpropagate through it.
+            actor->value[0] = splitSecondEpisode && step == 2 ? 0.25F : weight;
+            learner.Mean(row.observation.data(), action.data());
+            actor->value[0] = weight;
+            if (row.learnable)
+            {
+                double const ratio = std::exp(logProbability() - row.logProbability);
+                Check(std::abs(ratio - 1.0) < settings.clip, "finite difference stays inside PPO clipping");
+                // Two active advantages, +1 and -1, with population variance one.
+                policy -= ratio * advantages[step] / (2.0 * std::sqrt(1.0 + 1e-8));
+            }
+            double const error = learner.Value(row.observation.data()) - row.reward;
+            value += settings.valueCoefficient * error * error / 4.0;
+        }
+        return std::make_pair(policy, value);
+    };
+    constexpr float h = 1.F / 256.F;
+    auto const plus = loss(0.25F + h);
+    auto const minus = loss(0.25F - h);
+    actor->value[0] = critic->value[0] = 0.25F;
+    double const policyGradient = (plus.first - minus.first) / (2 * h);
+    double const valueGradient = (plus.second - minus.second) / (2 * h);
+    auto const statistics = learner.Update(buffer);
+    Check(std::abs(statistics.valueLoss - 1.5625) < 1e-10,
+        "value loss averages the four squared errors, including both actor-masked rows");
+    Check(std::abs(statistics.approximateKl) < 1e-10 && statistics.clipFraction == 0.0,
+        "replay preserves the collected policy across sequence boundaries");
+    Check(learner.Joint() && std::abs(policyGradient) > 1e-3 && std::abs(valueGradient) > 1e-3,
+        "both losses exercise the shared weight through masked observations");
+    Check(std::abs(actor->gradient[0] - (policyGradient + valueGradient)) < 1e-4,
+        "shared gradient matches the masked recurrent surrogate plus weighted value error");
 }
 
 /** @brief Two memories in a graph: their states follow one another, a step continues the step before it. */
@@ -951,6 +1068,79 @@ void TeamReplayIsExact()
         "a team with memory trains on minibatches of whole sequences, the same from the same seed");
 }
 
+/**
+ * @brief Two members, each with five steps split into sequences of three and two before shuffling.
+ *        The second member dies after its first action. The third slot is always absent.
+ *        Both minibatches hold all four sequences, with two or four null rows at the end.
+ */
+void TeamSequencePadding()
+{
+    TeamNetworks const networks;
+    auto run = [&](std::size_t minibatch) {
+        auto settings = ReplaySettings();
+        settings.minibatch = minibatch;
+        settings.gamma = 0.0;
+        settings.initialLogStd = 0.0;
+        graph::TeamGraphLearner learner(networks.task, networks.graphs, settings, 5, 1, 3);
+        auto& actor = learner.Models().Actor();
+        auto& critic = learner.Models().Critic();
+        for (auto* parameter : critic.Parameters())
+        {
+            std::fill(parameter->value.begin(), parameter->value.end(), 0.F);
+        }
+
+        // Zero baseline and gamma zero give six active advantages (+1 and -1, three each).
+        // The four destroyed rows have target 3. The absent slot's reward must be ignored.
+        std::array<float, TeamCapacity * TeamObservationSize> const observations{1.F, 0.5F, -1.F, 1.F, 9.F, 9.F};
+        std::array<std::uint8_t, TeamCapacity> available{1, 1, 0};
+        std::array<float, TeamCapacity> actions{};
+        double residuals = 0.0;
+        for (std::size_t step = 0; step < 5; ++step)
+        {
+            learner.Act(observations.data(), available.data(), actions.data(), false);
+            for (std::size_t agent = 0; agent < TeamCapacity; ++agent)
+            {
+                if (available[agent])
+                {
+                    residuals += std::abs(actions[agent] - learner.Means()[agent]);
+                }
+            }
+            std::array<double, TeamCapacity> const rewards{
+                step % 2 == 0 ? 1.0 : -1.0, step == 0 ? -1.0 : 3.0, 97.0};
+            available[1] = 0;
+            bool const updated = learner.Observe(observations.data(), available.data(), rewards.data(),
+                step == 4 ? StepEnd::Terminated : StepEnd::Running);
+            Check(updated == (step == 4), "team padding: a single update after five steps");
+        }
+
+        auto const& stats = learner.LastUpdate();
+        Check(stats.learnableRows == 6 && stats.criticRows == 10 && stats.approximateKl == 0.F,
+            "team padding: exact replay of six actions, ten member rows");
+        // At ratio one and unit variance, |dL/dmean| = |action - mean| * |normalized advantage| / 6.
+        double const expected = residuals / (6.0 * std::sqrt(1.0 + 1e-8));
+        double const entropy = 0.5 * (1.0 + std::log(2.0 * std::acos(-1.0)));
+        Check(expected > 0.0 && std::abs(stats.actorDerivativeL1 - expected) < 1e-5
+                && std::abs(stats.entropy - entropy) < 1e-5,
+            "team padding: only active decisions contribute to the mean policy gradient and entropy");
+        // Only the zero critic's output bias has a gradient. The six active targets cancel.
+        Check(std::abs(stats.valueLoss - 42.0 / 10.0) < 1e-5
+                && std::abs(stats.criticDerivativeL1 - 36.0 / 10.0) < 1e-5
+                && std::abs(learner.LastOptimization().criticGradientNorm - 24.0 / 10.0) < 1e-5,
+            "team padding: squared loss and its gradient include destroyed members and exclude absent agents");
+
+        std::vector<std::vector<float>> gradients;
+        for (auto* network : {&actor, &critic})
+        {
+            for (auto const* parameter : network->Parameters())
+            {
+                gradients.push_back(parameter->gradient);
+            }
+        }
+        return gradients;
+    };
+    Check(run(12) == run(14), "team padding: extra null rows leave every actor and critic gradient unchanged");
+}
+
 /** @brief Deterministic actions of `learner` over a short scripted episode whose third agent arrives late. */
 std::vector<float> PlayTeam(graph::TeamGraphLearner& learner)
 {
@@ -1044,6 +1234,8 @@ int main()
     try
     {
         GraphCarriesStates();
+        MaskedSharedGradient(false);
+        MaskedSharedGradient(true);
         ReplayIsExact();
         PassesDoNotChangeTraining();
         CriticPeeksWithoutMoving();
@@ -1052,6 +1244,7 @@ int main()
         Refusals();
         MemoryIsLearned();
         TeamReplayIsExact();
+        TeamSequencePadding();
         TeamPolicyRemembersAndForgets();
         TeamRefusals();
     }

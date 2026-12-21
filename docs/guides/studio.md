@@ -100,6 +100,11 @@ last evaluation on demand, then the campaigns of the training journal, newest fi
 during training, and the criteria that decide whether a passing campaign replaces the BEST.
 A suite that `ppokit-run` would refuse is never saved.
 
+In BEST results, **termination rate** is the built-in `success_rate`, the fraction of
+episodes that ended by termination instead of truncation. A missed ball ends a
+Pong episode too. Use the task metric `success.rate` to gate or rank Pong by
+wins. Check the default `success_rate` gate when adding a suite.
+
 ### Run
 
 The curves and the health of the last training, live while it runs, read from
@@ -110,9 +115,17 @@ five tabs:
   from", one row per reward channel with its share and its weight. While the Studio
   supervises a training, a weight can be changed live; it applies at the next update.
 - **Learning**: at most three questions (is the policy changing at a safe pace, is it still
-  exploring, does the critic predict the return), each with a verdict, its curves and a
-  link to the Training setting to change.
-- **Probes**: per network block, statistics measured every `probes.every` updates.
+  exploring, does the critic track changes in its targets), each with a verdict and curves.
+  A suggested setting links to Training. Explained variance alone cannot tell you
+  whether to raise or lower the critic learning rate.
+- **Probes** shows the recorded output distribution and parameter gradient norms per
+  block. Check the update number and how many blocks had parameters and observed
+  outputs. A gap in an output curve means no usable measurement. A zero output can come
+  from an active ReLU on a particular input. Large values alone do not identify
+  saturation, so the warning requires an explicit tanh or sigmoid label. A small
+  gradient on one update cannot establish that learning has stopped. Recording
+  depends on the backend. The graph MAPPO runner exports these events at the
+  configured interval. The single-agent graph runner currently exports none.
 - **Speed**: where the time goes (decisions, environment, record, update) and what would
   make training faster.
 - **Settings**: the run's hyper-parameters, read only.
