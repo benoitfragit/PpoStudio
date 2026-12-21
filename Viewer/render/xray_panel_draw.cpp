@@ -304,7 +304,8 @@ void XrayOverlay::ReadKeys() noexcept
     }
 }
 
-void XrayOverlay::Draw(std::uint32_t episode, std::uint32_t step, XrayPanelSection const* shift)
+void XrayOverlay::Draw(float width, float height, std::uint32_t episode, std::uint32_t step,
+    XrayPanelSection const* shift)
 {
     if (!xray_ || !visible_)
     {
@@ -323,10 +324,10 @@ void XrayOverlay::Draw(std::uint32_t episode, std::uint32_t step, XrayPanelSecti
         modelStep_ = step;
         modelAgent_ = agent_;
     }
-    float const x = static_cast<float>(GetScreenWidth()) - XrayPanelWidth;
+    float const x = width - XrayPanelWidth;
     if (modelValid_)
     {
-        DrawXrayPanel(model_, x, 0.F, XrayPanelWidth, std::max(0.F, static_cast<float>(GetScreenHeight()) - StatusBand), shift);
+        DrawXrayPanel(model_, x, 0.F, XrayPanelWidth, std::max(0.F, height - StatusBand), shift);
         return;
     }
     DrawText("X-ray: this frame was not recorded", static_cast<int>(x + Margin), static_cast<int>(Margin), TextSize,

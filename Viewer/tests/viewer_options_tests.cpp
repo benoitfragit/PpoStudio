@@ -6,11 +6,13 @@
  *        goes on as the previous one.
  */
 #include "replay_switch.hpp"
+#include "viewer_metrics.hpp"
 #include "viewer_options.hpp"
 
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -171,6 +173,56 @@ void ShiftArguments()
     invalid(11, "inf");
     Check(Has(viewer::ViewerUsage(), "--shift-project DIR --shift-policy FILE --coordinate J --delta D --lower L --upper U"),
         "usage groups all shift options");
+}
+
+/** @brief Keep the same logical canvas and drag distances across changes of monitor. */
+void ViewerDpiTransitions()
+{
+    Check(viewer::NeedsMaximize(1920, 1080, 1920, 1080), "leave room for decorations on a 1080p monitor");
+    Check(viewer::NeedsMaximize(1920, 1080, 2560, 1080), "height alone can fill a monitor");
+    Check(viewer::NeedsMaximize(1920, 1080, 1600, 1200), "width alone can exceed a monitor");
+    Check(!viewer::NeedsMaximize(1920, 1080, 3840, 2160), "keep the requested window on a 4K monitor");
+    Check(!viewer::NeedsMaximize(1920, 1080, 0, 0), "ignore unavailable monitor geometry");
+    viewer::ViewerMetrics metrics;
+    auto const originalSize = [&] { return metrics.width == 1280.F && metrics.height == 720.F; };
+    Check(originalSize() && metrics.scaleX == 1.F && metrics.scaleY == 1.F, "default viewer canvas at 100%");
+    metrics.Update(1280, 720, 1.F, 1.F);
+    Check(metrics.DragX(-8.F) == -8.F && metrics.DragY(6.F) == 6.F, "100% preserves signed drags");
+
+    metrics.Update(1920, 1080, 1.5F, 1.5F);
+    Check(originalSize() && metrics.DragX(-12.F) == 0.F && metrics.DragY(9.F) == 0.F,
+        "moving to 150% suppresses the coordinate jump");
+    metrics.Update(1920, 1080, 1.5F, 1.5F);
+    Check(metrics.DragX(-12.F) == -8.F && metrics.DragY(9.F) == 6.F, "150% resumes logical dragging");
+    metrics.Update(1919, 1081, 1.5F, 1.5F);
+    Check(std::abs(metrics.width * 1.5F - 1919.F) < 0.001F && std::abs(metrics.height * 1.5F - 1081.F) < 0.001F,
+        "odd pixel dimensions retain fractional logical extents");
+    metrics.Update(1280, 720, 1.F, 1.F);
+    Check(originalSize() && metrics.DragX(8.F) == 0.F && metrics.DragY(-6.F) == 0.F,
+        "returning to 100% discards the transition delta");
+    metrics.Update(1280, 720, 1.F, 1.F);
+    Check(metrics.DragX(8.F) == 8.F && metrics.DragY(-6.F) == -6.F, "returning to 100% restores input");
+}
+
+void ViewerDpiFallbacks()
+{
+    viewer::ViewerMetrics metrics;
+    metrics.Update(1500, 1000, 1.5F, 1.25F);
+    metrics.Update(1500, 1000, 1.5F, 1.25F);
+    Check(metrics.width == 1000.F && metrics.height == 800.F
+            && metrics.DragX(15.F) == 10.F && metrics.DragY(-15.F) == -12.F,
+        "each axis uses its own pixel scale");
+    for (float invalid : {0.F, -1.F, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()})
+    {
+        metrics.Update(1500, 1000, invalid, 2.F);
+        Check(metrics.scaleX == 1.5F && metrics.scaleY == 1.25F, "invalid horizontal DPI retains both scales");
+        metrics.Update(1500, 1000, 2.F, invalid);
+        Check(metrics.scaleX == 1.5F && metrics.scaleY == 1.25F, "invalid vertical DPI retains both scales");
+    }
+    metrics.Update(0, 0, 1.5F, 1.25F);
+    Check(metrics.width == 1000.F && metrics.height == 800.F, "minimizing retains the last valid canvas");
+    metrics.Update(1200, 750, 1.5F, 1.25F);
+    Check(metrics.width == 800.F && metrics.height == 600.F, "a restored window accepts its new size");
 }
 
 void SwitchesReplay()
@@ -336,6 +388,8 @@ int main(int argc, char** argv)
         ReadsLiveAndSingleReplay();
         ReadsSeveralReplays();
         ShiftArguments();
+        ViewerDpiTransitions();
+        ViewerDpiFallbacks();
         SwitchesReplay();
     }
     else if (argc == 2)

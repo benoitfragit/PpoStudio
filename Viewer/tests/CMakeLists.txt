@@ -1,7 +1,8 @@
-# The command line of ppokit-viewer and its switch between replays, without a window.
+# Command line, replay switching and logical viewport metrics, without a window.
 add_executable(PPOKitViewerOptionsTests viewer_options_tests.cpp "${PROJECT_SOURCE_DIR}/Viewer/playback/viewer_options.cpp"
     "${PROJECT_SOURCE_DIR}/Viewer/playback/replay_switch.cpp")
-target_include_directories(PPOKitViewerOptionsTests PRIVATE "${PROJECT_SOURCE_DIR}/Viewer/playback")
+target_include_directories(PPOKitViewerOptionsTests PRIVATE
+    "${PROJECT_SOURCE_DIR}/Viewer/playback" "${PROJECT_SOURCE_DIR}/Viewer/render")
 target_link_libraries(PPOKitViewerOptionsTests PRIVATE PPOKit::View)
 add_test(NAME PPOKitViewerOptionsTests COMMAND PPOKitViewerOptionsTests)
 if(TARGET pong_visualiser)

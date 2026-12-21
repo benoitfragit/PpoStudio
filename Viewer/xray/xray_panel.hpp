@@ -106,7 +106,7 @@ std::optional<std::size_t> FindXrayEpisode(view::Xray const& xray, std::uint32_t
  */
 XrayPanelModel BuildXrayPanel(view::Xray const& xray, std::size_t episode, std::size_t step, std::size_t agent);
 
-/** @brief Width of the panel column, in pixels. */
+/** @brief Width of the panel column in logical units. */
 inline constexpr float XrayPanelWidth = 380.F;
 
 /**
@@ -150,7 +150,8 @@ public:
     /** @brief Applies the X and Tab keys pressed since the previous frame. */
     void ReadKeys() noexcept;
     /** @brief Draws the panel for the replay frame shown, when it is visible. */
-    void Draw(std::uint32_t episode, std::uint32_t step, XrayPanelSection const* shift = nullptr);
+    void Draw(float width, float height, std::uint32_t episode, std::uint32_t step,
+        XrayPanelSection const* shift = nullptr);
     /** @brief The shift controller is bound to this single replay for its entire lifetime. */
     view::Xray const& Recording() const { return xray_.value(); }
     bool Visible() const noexcept { return visible_; }
