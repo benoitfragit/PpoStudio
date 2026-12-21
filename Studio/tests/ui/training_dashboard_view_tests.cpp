@@ -160,7 +160,7 @@ void VerdictsFirst()
                 && Has(learning, "12 % \xC2\xB7 under 30 %"),
             "Learning: a question, its technical name, the verdict, then every number with its meaning: " + learning);
         Check(Has(learning, "Is it still exploring?") && Has(learning, "Yes: exploration is steady.")
-                && Has(learning, "Does the critic predict the return?") && Has(learning, "explains 82 % of the return"),
+                && Has(learning, "Does the critic track changes in its targets?") && Has(learning, "82 % of target variance"),
             "the three questions are asked");
         Check(learning.find("Within target.") < learning.find("0.009 \xC2\xB7 within target"),
             "the verdict comes before the figures and their curves");
@@ -183,13 +183,13 @@ void VerdictsFirst()
     {
         studio::TrainingDashboardView view(path);
         std::string const learning = TabText(view, Tab::Learning);
-        Check(Has(learning, "Needs attention: critic accuracy, policy change."),
+        Check(Has(learning, "Needs attention: critic fit, policy change."),
             "a troubled run names what to look at: " + learning);
         Check(Has(learning, "Too large: lower the learning rate.") && Has(learning, "0.09 \xC2\xB7 above target 0.02")
                 && Has(learning, "Open \"Actor learning rate\" in Training")
-                && Has(learning, "No, worse than a constant would: lower the critic learning rate.")
-                && Has(learning, "Open \"Critic learning rate\" in Training"),
-            "a verdict that says to change a setting links to it: " + learning);
+                && Has(learning, "Worse than a constant. Check target scale and value loss.")
+                && !Has(learning, "Open \"Critic learning rate\" in Training"),
+            "link the actor setting without prescribing a critic learning rate: " + learning);
     }
     std::error_code ignored;
     std::filesystem::remove(path, ignored);

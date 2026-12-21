@@ -19,8 +19,7 @@ std::vector<HelpEntry> const& PpoParameterHelp()
             "Bias/variance trade-off of the advantages: 0 trusts the critic after one step, 1 uses the whole "
             "observed return.",
             "0.9 to 0.98; 0.95 is a common default.",
-            "Lower it when advantages are noisy and learning is erratic; raise it when the critic is poor "
-            "(low explained variance)."},
+            "Lower values rely more on the critic. Higher values can increase the variance of advantages."},
         {"clip", "PPO clip range (epsilon)",
             "Largest change of the action probability ratio that still pushes the policy in one update. Keeps "
             "each update close to the policy that collected the data.",
@@ -35,8 +34,7 @@ std::vector<HelpEntry> const& PpoParameterHelp()
         {"critic_learning_rate", "Critic learning rate",
             "Adam step size of the value network.",
             "Same order as the actor, often 1 to 3 times higher.",
-            "Raise it if explained variance stays near 0 while the rewards are informative; lower it if "
-            "value_loss oscillates."},
+            "Compare value loss at a stable target scale before testing a different rate."},
         {"entropy_coefficient", "Entropy bonus",
             "Reward for keeping the action distribution wide: it slows the collapse of exploration.",
             "0 to 0.01 for continuous actions; around 0.01 for on/off actions and choices.",
@@ -46,8 +44,7 @@ std::vector<HelpEntry> const& PpoParameterHelp()
             "Weight of the value loss in the one loss of an actor and a critic that share blocks "
             "(network.json \"share\"), optimized together. Unused when they are optimized apart.",
             "0.5 is the usual choice.",
-            "Raise it if explained variance stays low; lower it if the value loss dominates the shared blocks and "
-            "the policy stops improving."},
+            "Check how strongly each loss affects the shared blocks before changing this weight."},
         {"max_gradient_norm", "Gradient norm limit",
             "Largest global norm of the gradients of one optimizer step; a larger one is scaled down to it "
             "(graph networks only). 0 turns it off.",
@@ -143,8 +140,7 @@ std::vector<HelpEntry> const& PpoParameterHelp()
             "deviation of the value targets, so that the scale of the rewards no longer sets the size of its "
             "steps. Rewards, advantages and curves stay in their own scale.",
             "none for existing projects; running for a new one whose returns are large or change scale.",
-            "Try it when value_loss is huge, explained_variance stays low, or a change of reward weights "
-            "destabilizes the critic. It does not make the relative weights of the channels irrelevant."},
+            "Consider it when the scale of the returns changes sharply. It preserves the relative reward weights."},
         {"value_clip", "Value clipping",
             "Bounds how far one update moves the critic's value of a state from its value at collection "
             "(PPO2). 0 turns it off. In the critic's scale: normalized when value_normalization is running.",
@@ -196,10 +192,9 @@ std::vector<HelpEntry> const& PpoMetricHelp()
             "0.05 to 0.3.",
             "Near 0: updates may be too timid. Above 0.3: too aggressive."},
         {"explained_variance", "Explained variance",
-            "How much of the variance of the value targets the critic explains, before the update: 1 perfect, 0 "
-            "no better than a constant.",
-            "Rises towards 0.5 to 0.9 when the critic learns.",
-            "Stuck near 0 or negative: advantages are mostly noise; the critic needs a better input or rate."},
+            "Share of target variance explained before the update. A constant error can still score 1.",
+            "Higher means less residual variation relative to target variation.",
+            "Near zero, targets may barely vary. Check the target scale and value loss before tuning."},
         {"advantage_abs_mean", "Mean |advantage|",
             "Mean absolute advantage of the learnable samples, before normalization.",
             "Follows the reward scale.",

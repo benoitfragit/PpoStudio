@@ -85,7 +85,7 @@ void ProblemRun()
     });
     auto const cards = editor::RunHealth(log);
     Check(Card(cards, "Episode return")->health == editor::Health::Watch, "a falling return is worth a look");
-    Check(Card(cards, "Critic accuracy")->health == editor::Health::Problem,
+    Check(Card(cards, "Critic fit")->health == editor::Health::Problem,
         "a negative explained variance is a problem");
     Check(Card(cards, "Policy change")->health == editor::Health::Problem, "a KL above twice the target is a problem");
     Check(Card(cards, "Clipped samples")->health == editor::Health::Watch, "heavy clipping is worth a look");
@@ -164,7 +164,7 @@ void EdgeCases()
     auto const diverged = Journal(6, [](std::size_t, runtime::UpdateRecord& record) {
         record.ppo = {{"explained_variance", std::numeric_limits<double>::quiet_NaN()}};
     });
-    Check(Card(editor::RunHealth(diverged), "Critic accuracy")->health == editor::Health::Problem,
+    Check(Card(editor::RunHealth(diverged), "Critic fit")->health == editor::Health::Problem,
         "a non-finite value is a problem");
 
     auto const noTarget = Journal(6, [](std::size_t, runtime::UpdateRecord& record) {
@@ -212,8 +212,8 @@ void Summaries()
     });
     auto const cards = editor::RunHealth(troubled);
     editor::RunSummary const bad = editor::SummariseRun(cards);
-    Check(bad.health == editor::Health::Problem && bad.headline == "Needs attention: critic accuracy, policy change."
-            && bad.sentence == Card(cards, "Critic accuracy")->message,
+    Check(bad.health == editor::Health::Problem && bad.headline == "Needs attention: critic fit, policy change."
+            && bad.sentence == Card(cards, "Critic fit")->message,
         "the worst cards are named and the first one speaks: " + bad.headline);
 
     auto const clipped = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
@@ -260,11 +260,12 @@ void Questions()
             && exploring->figures[0].text == "1.4 \xC2\xB7 steady over the last 10 updates",
         "a steady entropy still explores");
     editor::LearningQuestion const* const critic = Question(questions, "Does the critic");
-    Check(critic != nullptr && critic->health == editor::Health::Good && critic->verdict == "Yes."
+    Check(critic != nullptr && critic->health == editor::Health::Good
+            && critic->verdict == "It tracks some variation. Check for a consistent offset."
             && critic->figures.size() == 2
-            && critic->figures[0].text == "0.82 \xC2\xB7 explains 82 % of the return" && critic->figures[0].reference == 0.0
+            && critic->figures[0].text == "0.82 \xC2\xB7 82 % of target variance" && critic->figures[0].reference == 0.0
             && critic->figures[1].metric == "value_loss",
-        "a critic that explains the return answers yes");
+        "explained variance measures variation, not absolute accuracy");
 
     auto const troubled = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
         record.rewards.episodeReturnMean = 50.0;
@@ -281,9 +282,27 @@ void Questions()
             && Question(bad, "Is it still exploring")->setting == "entropy_coefficient",
         "entropy falling while the return does not rise points at the exploration setting");
     Check(Question(bad, "Does the critic")->health == editor::Health::Problem
-            && Question(bad, "Does the critic")->setting == "critic_learning_rate"
+            && Question(bad, "Does the critic")->setting.empty()
             && Question(bad, "Does the critic")->figures[0].text == "-0.5 \xC2\xB7 worse than a constant",
-        "a critic worse than a constant points at its learning rate");
+        "negative explained variance alone cannot identify a learning rate issue");
+
+    auto const negative = Journal(1, [](std::size_t, runtime::UpdateRecord& record) {
+        record.ppo = {{"explained_variance", -0.5}};
+    });
+    auto const diagnostic = editor::LearningQuestions(negative);
+    auto const cards = editor::RunHealth(negative);
+    auto const* const fit = Card(cards, "Critic fit");
+    Check(fit != nullptr && diagnostic.size() == 1 && diagnostic.front().setting.empty()
+            && fit->message == diagnostic.front().verdict && fit->message.find("learning rate") == std::string::npos,
+        "the report and dashboard avoid diagnosing a learning rate from explained variance alone");
+
+    auto const offset = Journal(1, [](std::size_t, runtime::UpdateRecord& record) {
+        // Predictions shifted by a constant can explain all the variance despite a large error.
+        record.ppo = {{"explained_variance", 1.0}, {"value_loss", 50.0}};
+    });
+    auto const biased = editor::LearningQuestions(offset);
+    Check(biased.size() == 1 && biased.front().verdict.find("offset") != std::string::npos,
+        "an explained variance of one cannot certify absolute accuracy");
 
     auto const narrowing = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
         record.rewards.episodeReturnMean = static_cast<double>(update);
@@ -317,7 +336,7 @@ void Questions()
     auto const early = editor::LearningQuestions(young);
     Check(Question(early, "Is it still exploring")->health == editor::Health::Unknown
             && Question(early, "Does the critic")->health == editor::Health::Watch
-            && Question(early, "Does the critic")->verdict == "Not yet: normal early on, a concern if it stays.",
+            && Question(early, "Does the critic")->verdict == "Little variation explained. Check whether targets vary.",
         "a young run: no trend for the entropy yet, a critic still learning");
 
     auto const diverged = Journal(6, [](std::size_t, runtime::UpdateRecord& record) {

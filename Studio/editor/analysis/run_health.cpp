@@ -18,7 +18,7 @@ namespace {
 
 /** @brief Relative change below which a trend is flat. */
 constexpr double FlatShare = 0.05;
-/** @brief Explained variance under which the critic is still far from the returns. */
+/** @brief Threshold for a low share of explained target variance. */
 constexpr double LearningCritic = 0.3;
 /** @brief Clip fraction above which updates are mostly clipped. */
 constexpr double HighClipFraction = 0.3;
@@ -266,6 +266,29 @@ std::vector<double> Metric(runtime::RunLog const& log, std::string const& name)
     return Collect(log, [&](runtime::UpdateRecord const& update) { return Value(update.ppo, name); });
 }
 
+/** @brief Share the same interpretation in the dashboard and report.
+ * A constant prediction bias cancels in the residual variance. The statistic
+ * alone cannot diagnose the cause of a poor fit or prescribe a learning rate.
+ */
+void DescribeCriticFit(double explained, Health& health, std::string& message)
+{
+    if (explained < 0.0)
+    {
+        health = Health::Problem;
+        message = "Worse than a constant. Check target scale and value loss.";
+    }
+    else if (explained < LearningCritic)
+    {
+        health = Health::Watch;
+        message = "Little variation explained. Check whether targets vary.";
+    }
+    else
+    {
+        health = Health::Good;
+        message = "It tracks some variation. Check for a consistent offset.";
+    }
+}
+
 std::optional<HealthCard> ExplainedVarianceCard(runtime::RunLog const& log)
 {
     std::vector<double> const values = Metric(log, "explained_variance");
@@ -275,7 +298,7 @@ std::optional<HealthCard> ExplainedVarianceCard(runtime::RunLog const& log)
         return std::nullopt;
     }
     HealthCard card;
-    card.title = "Critic accuracy";
+    card.title = "Critic fit";
     card.metric = "explained_variance";
     card.value = Format(*recent);
     if (RejectNonFinite(card, *recent))
@@ -283,22 +306,7 @@ std::optional<HealthCard> ExplainedVarianceCard(runtime::RunLog const& log)
         return card;
     }
     card.trend = TrendOf(values);
-    if (*recent < 0.0)
-    {
-        card.health = Health::Problem;
-        card.message = "The critic predicts returns worse than a constant would: lower the critic learning "
-                       "rate, or check the scale of the rewards.";
-    }
-    else if (*recent < LearningCritic)
-    {
-        card.health = Health::Watch;
-        card.message = "The critic explains little of the returns yet: normal early on, a concern if it stays.";
-    }
-    else
-    {
-        card.health = Health::Good;
-        card.message = "The critic follows the returns well.";
-    }
+    DescribeCriticFit(*recent, card.health, card.message);
     return card;
 }
 
@@ -715,13 +723,13 @@ std::optional<LearningQuestion> CriticQuestion(runtime::RunLog const& log)
         return std::nullopt;
     }
     LearningQuestion question;
-    question.question = "Does the critic predict the return?";
+    question.question = "Does the critic track changes in its targets?";
     question.technical = explained && loss ? "explained variance, value loss" : explained ? "explained variance" : "value loss";
     if (explained)
     {
         LearningFigure figure;
         figure.metric = "explained_variance";
-        std::string const share = "explains " + WholePercent(*explained) + " of the return";
+        std::string const share = WholePercent(*explained) + " of target variance";
         figure.text = std::isfinite(*explained)
             ? Format(*explained) + " \xC2\xB7 " + (*explained < 0.0 ? "worse than a constant" : share)
             : std::string(NotANumber);
@@ -744,23 +752,11 @@ std::optional<LearningQuestion> CriticQuestion(runtime::RunLog const& log)
     else if (!explained)
     {
         question.health = Health::Unknown;
-        question.verdict = "This run journals no explained variance: the value loss should fall.";
-    }
-    else if (*explained < 0.0)
-    {
-        question.health = Health::Problem;
-        question.verdict = "No, worse than a constant would: lower the critic learning rate.";
-        question.setting = "critic_learning_rate";
-    }
-    else if (*explained < LearningCritic)
-    {
-        question.health = Health::Watch;
-        question.verdict = "Not yet: normal early on, a concern if it stays.";
+        question.verdict = "Explained variance is unavailable. Follow the value loss.";
     }
     else
     {
-        question.health = Health::Good;
-        question.verdict = "Yes.";
+        DescribeCriticFit(*explained, question.health, question.verdict);
     }
     return question;
 }

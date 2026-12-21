@@ -99,8 +99,8 @@ Suite 'mypong_validation' passed at update 150, checkpoint saved.
 ```
 
 Each update line gives the episodes that ended during the update, their mean return, and
-the explained variance of the critic (1 perfect, 0 no better than a constant). Resuming
-says so:
+the explained variance of the critic. A score of 1 allows a constant prediction error.
+A score of 0 can also mean the targets barely vary. A resumed run reports its starting point.
 
 ```
 Resuming from tr/mypong/checkpoints/latest.ppokit at update 30.

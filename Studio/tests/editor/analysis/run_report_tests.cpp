@@ -103,7 +103,7 @@ void SectionsInOrder()
     Check(verdict != std::string::npos && verdict < curves && curves < time && time < evaluations
             && evaluations < footer,
         "verdict, curves, time, evaluations and footer come in order");
-    Check(Contains(html, "Going well.") && Contains(html, "Episode return") && Contains(html, "Critic accuracy"),
+    Check(Contains(html, "Going well.") && Contains(html, "Episode return") && Contains(html, "Critic fit"),
         "the verdict shows the run headline and the health cards");
     Check(Contains(html, "Is the policy changing at a safe pace?"), "the verdict shows the learning questions");
     Check(Contains(html, "How far an update moved the policy"), "a curve carries its help text");

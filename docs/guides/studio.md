@@ -110,8 +110,9 @@ five tabs:
   from", one row per reward channel with its share and its weight. While the Studio
   supervises a training, a weight can be changed live; it applies at the next update.
 - **Learning**: at most three questions (is the policy changing at a safe pace, is it still
-  exploring, does the critic predict the return), each with a verdict, its curves and a
-  link to the Training setting to change.
+  exploring, does the critic track changes in its targets), each with a verdict and curves.
+  A suggested setting links to Training. Explained variance alone cannot tell you
+  whether to raise or lower the critic learning rate.
 - **Probes**: per network block, statistics measured every `probes.every` updates.
 - **Speed**: where the time goes (decisions, environment, record, update) and what would
   make training faster.
