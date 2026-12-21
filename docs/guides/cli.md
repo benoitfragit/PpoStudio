@@ -292,16 +292,17 @@ ppokit-run timeline --xray --project . --suite mypong_validation
 
 ```
 Timeline of 'mypong_validation': 7 snapshots, 32 episodes each.
-X-ray without value: the training artifact is of another generation than the policy file (another update, run or actor)
-X-ray of 109 records (verified): ./checkpoints/timeline/mypong_validation/00000000.xray
+X-ray of 109 records (verified): ./checkpoints/timeline/.stage-mypong_validation/00000000.xray
 update 0: mean return -0.625, not passed
 ...
 update 150: mean return 5, passed
 Timeline: ./checkpoints/timeline/mypong_validation/timeline.json
 ```
 
-"X-ray without value": a snapshot keeps the policy only, so the critic's value is shown for
-the latest snapshot alone. The same `--xray` placement bug as `eval` applies.
+A snapshot stores only the policy. A critic value is available when the training
+artifact matches that snapshot and the probe supports its critic. The runner
+summarizes missing values once per reason. Both `timeline` and `eval` accept
+`--xray` before or after `--project`. Only `eval` also requires `--replay`.
 
 ## transfer
 

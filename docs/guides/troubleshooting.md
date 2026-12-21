@@ -95,6 +95,18 @@ The command line contradicts itself; the message says what to keep.
 **`--max-seconds requires a positive 64-bit integer: '0.5'`**
 `--max-seconds` takes whole seconds.
 
+**`X-ray policy SHA-256 mismatch`**
+
+The selected policy file differs from the one recorded. Training may have replaced
+LATEST. Point [xray-shift](cli.md#xray-shift) at the original policy file or record
+a new X-ray with the current policy. An equal update number alone is insufficient.
+
+**`X-ray reference action or logits mismatch`**
+
+The actor did not reproduce the selected decision exactly. Check that the task,
+graph, training settings and inference build match the recording. The command
+withholds the shifted probabilities when it cannot reproduce the baseline.
+
 ## Files
 
 **`training.json: ppo.epocs: unknown PPO parameter (did you mean 'epochs'?)`**

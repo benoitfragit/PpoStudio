@@ -21,7 +21,7 @@ switches the generated curriculum on (it is written in any case, switched off).
 
 "Measured to pass": seeds 1, 2 and 3 of `training.json`, installed package, Release, Linux,
 2 cores shared with another build. Update counts are deterministic for a seed; seconds are
-indicative. Each template has a confirmation suite on 32 seeds training never sees; all
+indicative. Pong, team and memory each have a confirmation suite on 32 seeds training never sees; all
 nine runs passed it (pong 1.0 / 1.0 / 1.0, team 0.984 / 0.891 / 0.906, memory 1.0 / 1.0 /
 1.0). Three seeds show that it learns; they are not a statistic.
 
@@ -46,9 +46,11 @@ cmake --build build
 With an installed PPOStudio, the build copies the project's libraries (`<name>_environment`,
 `<name>_visualiser` for the templates that have one, and `ppokit_graph_network`) beside
 `project.json`. Several projects can share one `CMakeLists.txt` (one `add_subdirectory`
-each). Build everything, or only the targets `<name>_environment` and `<name>_visualiser`.
+each). Build everything, or just `<name>_environment` and, when present,
+`<name>_visualiser`.
 
-Then, for every template (`<name>` is your project's name):
+For the generated team project, run the following commands. For the default
+template, use the [reach commands](#reach) below.
 
 ```sh
 cd squad
@@ -76,14 +78,10 @@ ppokit-run eval --project ./myreach
 evaluation 'myreach_smoke' at update 300: 20 episodes, passed  [success_rate 1 ok]  [mean_length 3.95 ok]
 ```
 
-Known bug: with an installed PPOStudio, the `reach` build does not copy its library beside
-`project.json`, and `ppokit-run` answers "environment library 'myreach_environment' not
-found in the project folder nor among the libraries of the build". Copy it by hand after
-each build:
-
-```sh
-cp build/myreach/myreach_environment.so myreach/     # Windows: build\myreach\Release\myreach_environment.dll
-```
+The current `reach` template builds only the environment. With an installed SDK,
+its post-build step copies `myreach_environment` and `ppokit_graph_network` beside
+`project.json`. If a library is missing, check that the environment target linked
+successfully and that the generated project uses the installed package.
 
 ## pong
 
