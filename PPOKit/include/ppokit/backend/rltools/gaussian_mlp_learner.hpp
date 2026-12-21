@@ -285,8 +285,8 @@ private:
         {
             criticProbes_->ObserveGradients(networks_->critic);
         }
-        // The accumulated KL uses the physical batch divisor. Average only the actor samples
-        // for the guard, without changing gradient scaling or the arithmetic of dense batches.
+        // Keep the historical physical batch divisor for actor gradients: masked rows contribute
+        // zero. Only the KL guard averages over actor samples. Do not rescale dense batches.
         double const sampledKl = actorSamples != 0 && actorSamples < end - start
             ? minibatchSampledKl_ * (size / static_cast<double>(actorSamples))
             : minibatchSampledKl_;
