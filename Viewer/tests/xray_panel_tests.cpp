@@ -229,6 +229,56 @@ void CategoricalLogitGap()
     Check(actionText() == "+1", "gap: omit an unverified distribution");
 }
 
+void ShiftIndices()
+{
+    view::Xray xray;
+    xray.header.verified = true;
+    xray.header.update = 0;
+    xray.header.policySha256 = std::string(64, 'a');
+    xray.header.action = {"move"};
+    xray.header.heads.categorical = {{0, 3, std::nullopt}};
+    xray.header.observationGroups = {{"ball", 0, 2, 1, {"x", "y"}}, {"paddle", 2, 1, 1, {"position"}}};
+    xray.layout = view::XrayLayoutOf(xray.header);
+    std::vector<float> rows(xray.layout.RecordFloats(), 0.F);
+    rows[view::XrayLayout::Available] = 1.F;
+    xray.episodes = {{0, 0, 2}, {1, 2, 3}};
+    xray.records = {{0, 0, PPOKIT_STEP_TERMINATED, false, rows}, {0, 1, PPOKIT_STEP_TERMINATED, true, rows},
+        {1, 0, PPOKIT_STEP_RUNNING, false, rows}, {1, 1, PPOKIT_STEP_TERMINATED, false, rows},
+        {1, 2, PPOKIT_STEP_TERMINATED, true, rows}};
+    auto const model = viewer::BuildXrayPanel(xray, 1, 1, 0);
+    auto const* ball = Find(model, "observation.ball");
+    auto const* paddle = Find(model, "observation.paddle");
+    Check(model.title == "episode 2  step 1  record 3" && ball && paddle
+            && ball->rows.at(0).label == "[0] x" && ball->rows.at(1).label == "[1] y"
+            && paddle->rows.at(0).label == "[2] position",
+        "shift: the record counts earlier terminal frames and coordinates span observation groups");
+
+    auto const unchanged = [&](std::size_t step) {
+        auto const panel = viewer::BuildXrayPanel(xray, 1, step, 0);
+        auto const* group = Find(panel, "observation.paddle");
+        return panel.title.find("agent 1 of 1") != std::string::npos && group && group->rows.at(0).label == "position";
+    };
+    Check(unchanged(2), "shift: no indices for a terminal frame");
+    xray.records[2].rows[view::XrayLayout::Available] = 0.F;
+    Check(unchanged(0), "shift: no indices for an absent agent");
+    xray.records[2].rows[view::XrayLayout::Available] = 0.5F;
+    Check(unchanged(0), "shift: no indices for a malformed availability flag");
+    xray.header.update.reset();
+    Check(unchanged(1), "shift: no indices without a recorded update");
+    xray.header.update = 0;
+    xray.header.policySha256.clear();
+    Check(unchanged(1), "shift: no indices without a policy hash");
+    xray.header.policySha256 = std::string(64, 'a');
+    xray.header.verified = false;
+    Check(unchanged(1), "shift: no indices for an unverified shadow");
+    xray.header.verified = true;
+    xray.header.recurrent = true;
+    Check(unchanged(1), "shift: no indices for a recurrent model");
+    xray.header.recurrent = false;
+    xray.header.heads.categorical.front().maskOffset = 0;
+    Check(unchanged(1), "shift: no indices for a masked head");
+}
+
 void CurvesAndCursor()
 {
     view::Xray const xray = PanelFile(true);
@@ -293,6 +343,7 @@ int main()
 {
     DecisionOfAnAgent();
     CategoricalLogitGap();
+    ShiftIndices();
     CurvesAndCursor();
     StatesWithoutDecision();
     FileWithoutValue();

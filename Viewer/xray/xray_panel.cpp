@@ -54,8 +54,13 @@ XrayPanelRow SignedRow(std::string label, double value, double scale)
 }
 
 /** @brief Label of value `index` of a group: its feature name, with the element for a set. */
-std::string FeatureLabel(view::XrayGroup const& group, std::size_t index)
+std::string FeatureLabel(view::XrayGroup const& group, std::size_t index, bool showCoordinate)
 {
+    if (showCoordinate && group.capacity == 1)
+    {
+        std::string const coordinate = "[" + std::to_string(group.offset + index) + "]";
+        return group.featureNames.empty() ? coordinate : coordinate + " " + group.featureNames[index];
+    }
     std::size_t const feature = index % group.features;
     std::string const name =
         group.featureNames.empty() ? "[" + std::to_string(feature) + "]" : group.featureNames[feature];
@@ -68,7 +73,7 @@ std::string FeatureLabel(view::XrayGroup const& group, std::size_t index)
 
 /** @brief One section per group of an input row, each value a signed bar. */
 void AddGroups(std::vector<view::XrayGroup> const& groups, float const* values, char const* prefix,
-    std::vector<XrayPanelSection>& sections)
+    std::vector<XrayPanelSection>& sections, bool showCoordinates = false)
 {
     for (view::XrayGroup const& group : groups)
     {
@@ -78,7 +83,7 @@ void AddGroups(std::vector<view::XrayGroup> const& groups, float const* values, 
         double const scale = ScaleOf(first, group.Size());
         for (std::size_t index = 0; index < group.Size(); ++index)
         {
-            section.rows.push_back(SignedRow(FeatureLabel(group, index), first[index], scale));
+            section.rows.push_back(SignedRow(FeatureLabel(group, index, showCoordinates), first[index], scale));
         }
         sections.push_back(std::move(section));
     }
@@ -307,16 +312,24 @@ XrayPanelModel BuildXrayPanel(view::Xray const& xray, std::size_t episode, std::
         throw std::out_of_range("X-ray panel: episode " + std::to_string(episode) + ", step " + std::to_string(step)
             + " or agent " + std::to_string(agent) + " is not in the file");
     }
-    view::XrayRecord const& record = xray.records[xray.episodes[episode].first + step];
+    std::size_t const recordIndex = xray.episodes[episode].first + step;
+    view::XrayRecord const& record = xray.records[recordIndex];
     float const* const row = record.Row(xray.layout, agent);
     XrayPanelModel model;
-    model.title = "episode " + std::to_string(record.episode + 1) + "  step " + std::to_string(record.step)
-        + "  agent " + std::to_string(agent + 1) + " of " + std::to_string(xray.layout.agents);
     model.available = row[view::XrayLayout::Available] != 0.F;
     model.terminal = record.terminal;
     model.notes = NotesOf(xray, model.available, model.terminal);
     model.cursor = step;
     bool const decided = model.available && !model.terminal;
+    // xray-shift uses zero-based file and observation indices. A terminal row counts in the file.
+    auto const& categorical = xray.header.heads.categorical;
+    bool const showIndices = !model.terminal && row[view::XrayLayout::Available] == 1.F && xray.header.verified
+        && xray.header.update.has_value() && !xray.header.policySha256.empty() && !xray.header.recurrent
+        && xray.layout.agents == 1 && xray.layout.actionSize == 1 && categorical.size() == 1
+        && !categorical.front().maskOffset;
+    model.title = "episode " + std::to_string(record.episode + 1) + "  step " + std::to_string(record.step);
+    model.title += showIndices ? "  record " + std::to_string(recordIndex)
+                               : "  agent " + std::to_string(agent + 1) + " of " + std::to_string(xray.layout.agents);
     if (decided)
     {
         model.sections.push_back(DistributionOf(xray, row));
@@ -331,7 +344,7 @@ XrayPanelModel BuildXrayPanel(view::Xray const& xray, std::size_t episode, std::
         model.sections.push_back(RewardOf(xray, row));
     }
     AddGroups(xray.header.observationGroups, row + view::XrayLayout::Observation, XrayObservationPrefix,
-        model.sections);
+        model.sections, showIndices);
     if (xray.header.hasCriticInput && !model.terminal)
     {
         AddGroups(xray.header.criticGroups, row + xray.layout.CriticInput(), XrayCriticPrefix, model.sections);

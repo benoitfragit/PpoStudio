@@ -61,7 +61,9 @@ struct XrayPanelCurve final
 /** @brief Everything the panel shows for one agent at one frame. */
 struct XrayPanelModel final
 {
-    /** @brief "episode 3  step 12  agent 1 of 3": episodes and agents counted from 1, as the views label them. */
+    /** @brief Episodes and agents count from 1. For single-agent decisions with shift indices,
+     * the zero-based file record replaces the agent label and counts earlier terminal records.
+     */
     std::string title;
     /** @brief Lines under the title: verification, missing value, limits, absent agent. */
     std::vector<std::string> notes;

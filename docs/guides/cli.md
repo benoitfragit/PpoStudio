@@ -219,6 +219,13 @@ Both values must lie inside the inclusive bounds and differ at float precision.
 Record and coordinate indices start at zero. Terminal rows count towards the record
 index and cannot be selected. The coordinate indexes the flattened observation.
 
+In the viewer, pause with **Space** and open **X**. For a verified single-agent
+categorical decision with a recorded update and policy hash, look for **record**
+in the title and a bracketed index beside the observation, for example
+`[4] paddle_x`. Use these two indices directly. The episode number displayed in
+the viewer starts at one, while the JSON carries the raw episode ID. The indices
+locate data. The command separately checks the graph and task for eligibility.
+
 Standard output is one JSON object. Compare `original` and `shifted` for the
 input, deterministic action index and probabilities in category order. A movement
 in the distribution can leave the chosen action unchanged. This measures a local

@@ -103,8 +103,25 @@ void DrawRow(Cursor& cursor, XrayPanelRow const& row)
     float const valueWidth = static_cast<float>(MeasureText(row.value.c_str(), TextSize));
     float const valueLeft = std::max(barLeft, cursor.x + cursor.width - valueWidth);
     float const barWidth = std::min(cursor.width * BarShare, valueLeft - Margin - barLeft);
-    DrawText(row.label.c_str(), static_cast<int>(cursor.x), static_cast<int>(cursor.y), TextSize, color);
-    if (row.bar != XrayBar::None && barWidth >= SmallestBar)
+    float const labelWidth = static_cast<float>(MeasureText(row.label.c_str(), TextSize));
+    float const labelRoom = valueLeft - Margin - cursor.x;
+    if (labelWidth <= labelRoom)
+    {
+        DrawText(row.label.c_str(), static_cast<int>(cursor.x), static_cast<int>(cursor.y), TextSize, color);
+    }
+    else
+    {
+        // Keep the coordinate visible even when the name cannot fit next to its value.
+        int const room = static_cast<int>(labelRoom) - MeasureText("...", TextSize);
+        if (room > 0)
+        {
+            BeginScissorMode(static_cast<int>(cursor.x), static_cast<int>(cursor.y), room, static_cast<int>(RowHeight));
+            DrawText(row.label.c_str(), static_cast<int>(cursor.x), static_cast<int>(cursor.y), TextSize, color);
+            EndScissorMode();
+            DrawText("...", static_cast<int>(cursor.x) + room, static_cast<int>(cursor.y), TextSize, color);
+        }
+    }
+    if (row.bar != XrayBar::None && barWidth >= SmallestBar && labelWidth <= barLeft - cursor.x)
     {
         DrawBar(row, barLeft, cursor.y, barWidth);
     }
