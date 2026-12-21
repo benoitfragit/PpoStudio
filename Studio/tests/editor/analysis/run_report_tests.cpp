@@ -5,6 +5,7 @@
  *        reduction of long curves.
  */
 #include "ppokit/editor/run_report.hpp"
+#include "ppokit/editor/run_health.hpp"
 
 #include <cctype>
 #include <clocale>
@@ -160,6 +161,105 @@ std::string Slice(std::string const& text, std::string const& open, std::string 
     }
     std::size_t const end = text.find(close, begin);
     return end == std::string::npos ? std::string() : text.substr(begin, end + close.size() - begin);
+}
+
+/** @brief Feed each counterexample to the Studio model and the exported verdict. */
+void DiagnosticCorpus()
+{
+    using editor::Health;
+    auto const check = [](runtime::RunLog const& log, std::string const& name, Health health,
+                           std::string const& badge, std::string const& advice) {
+        auto const questions = editor::LearningQuestions(log);
+        Check(questions.size() == 1, name + ": one Learning question");
+        if (questions.size() != 1)
+        {
+            return;
+        }
+        auto const& question = questions.front();
+        Check(question.health == health && Contains(question.verdict, advice)
+                && !Contains(question.verdict, "Yes") && question.setting.empty(),
+            name + ": Studio verdict: " + question.verdict);
+        auto const html = editor::RunReportHtml(log);
+        if (health == Health::Unknown)
+        {
+            bool const young = badge == "Too early";
+            Check(question.tooEarly == young && !question.figures.empty()
+                    && Contains(question.figures.front().text, "too early") == young
+                    && (young || !Contains(html, "too early for a trend")),
+                name + ": figure and verdict agree about missing evidence");
+        }
+        auto const card = Slice(html, "<h3>" + editor::EscapeHtml(question.question), "</div>");
+        Check(Contains(card, ">" + badge + "</span>") && Contains(card, editor::EscapeHtml(question.verdict))
+                && !Contains(card, "Setting to change"),
+            name + ": same evidence and advice in the report");
+    };
+
+    runtime::RunLog log;
+    for (std::size_t i = 1; i <= 15; ++i)
+    {
+        runtime::UpdateRecord update;
+        update.update = i;
+        update.rewards.episodes = 3;
+        update.ppo = {{"entropy", 0.0}};
+        log.updates.push_back(update);
+    }
+    check(log, "zero entropy without action type", Health::Unknown, "Inconclusive", "action");
+    for (auto& update : log.updates)
+    {
+        update.ppo.emplace_back("action_std_mean", 0.0);
+    }
+    check(log, "one legal action", Health::Unknown, "Inconclusive", "legal actions");
+    auto emptyActor = log;
+    emptyActor.updates.back().ppo.emplace_back("learnable_rows", 0.0);
+    check(emptyActor, "no actor sample", Health::Unknown, "Inconclusive", "comparable");
+    auto gaussian = log;
+    for (auto& update : gaussian.updates)
+    {
+        // A Gaussian with this positive deviation has zero differential entropy.
+        update.ppo.back().second = 1.0 / std::sqrt(2.0 * std::acos(-1.0) * std::exp(1.0));
+    }
+    check(gaussian, "Gaussian entropy zero", Health::Unknown, "Inconclusive", "action deviation");
+    for (auto& update : log.updates)
+    {
+        update.ppo.front().second = update.update <= 5 ? 0.0 : 1e-10;
+    }
+    check(log, "tiny relative rise", Health::Unknown, "Inconclusive", "legal actions");
+    for (auto& update : log.updates)
+    {
+        update.ppo.front().second = 0.6;
+    }
+    check(log, "sustained entropy", Health::Unknown, "Inconclusive", "sampled actions");
+    auto falling = log;
+    for (auto& update : falling.updates)
+    {
+        update.ppo = {{"entropy", update.update <= 5 ? 0.6 : 0.0}};
+        update.rewards.episodeReturnMean = static_cast<double>(update.update);
+    }
+    check(falling, "zero entropy despite rising returns", Health::Unknown, "Inconclusive", "legal actions");
+    log.updates[7].stage = "other";
+    check(log, "change between windows", Health::Unknown, "Inconclusive", "comparable");
+    log.updates[7].stage.clear();
+    auto sparse = log;
+    for (auto& update : sparse.updates)
+    {
+        update.rewards.episodes = update.update == 15 ? 3 : 0;
+    }
+    Check(editor::SummariseRun(editor::RunHealth(sparse)).headline == "Inconclusive."
+            && Contains(editor::RunReportHtml(sparse), "Episode return<span class=\"badge unknown\">Inconclusive"),
+        "sparse returns after fifteen updates do not imply a young run");
+    log.updates.resize(14);
+    check(log, "fourteen updates", Health::Unknown, "Too early", "15 updates");
+    Check(editor::SummariseRun(editor::RunHealth(log)).headline == "Too early to say."
+            && Contains(editor::RunReportHtml(log), "Episode return<span class=\"badge unknown\">Too early"),
+        "a partial first window cannot establish a return trend");
+    log.updates.resize(4);
+    check(log, "four updates", Health::Unknown, "Too early", "15 updates");
+    for (auto& update : log.updates)
+    {
+        // A constant offset of ten leaves explained variance at one.
+        update.ppo = {{"explained_variance", 1.0}, {"value_loss", 50.0}};
+    }
+    check(log, "biased critic", Health::Good, "Good", "offset");
 }
 
 /** @brief A journal of three updates with one statistic and a timing: small enough to check by hand. */
@@ -366,6 +466,7 @@ void LongCurvesAreReduced()
 int main()
 {
     SectionsInOrder();
+    DiagnosticCorpus();
     TextIsEscaped();
     Deterministic();
     IsolatedPoints();

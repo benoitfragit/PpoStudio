@@ -256,7 +256,7 @@ void Questions()
         "every number comes with its meaning and its threshold");
     editor::LearningQuestion const* const exploring = Question(questions, "Is it still exploring");
     Check(exploring != nullptr && exploring->health == editor::Health::Unknown && exploring->setting.empty()
-            && exploring->verdict == "Average policy entropy changed little. This alone cannot confirm exploration."
+            && exploring->verdict == "Average policy entropy changed little. This alone cannot confirm exploration. Check sampled actions."
             && exploring->figures[0].text == "1.4 \xC2\xB7 steady over the last 10 updates",
         "steady positive entropy describes a trend without certifying exploration");
     editor::LearningQuestion const* const critic = Question(questions, "Does the critic");

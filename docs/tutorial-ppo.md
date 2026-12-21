@@ -126,7 +126,7 @@ at the top: the return wobbles just under its maximum of 5 and the evaluation pa
 | Policy change (approximate KL) | above `target_kl` (or 0.05 without one): worth a look; above twice that: problem | lower `actor_learning_rate` |
 | Clipped samples (clip fraction) | above 30 % | lower `actor_learning_rate` |
 | Skipped actor steps | any skip in the last update | the policy tried to move too far: lower `actor_learning_rate` |
-| Exploration (entropy) | falling while the return does not rise | raise `entropy_coefficient` |
+| Exploration (entropy) | falling without a clear rise in comparable returns | check an independent evaluation before changing `entropy_coefficient` |
 | Numerical stability | a non-finite statistic, or a value loss grown a thousandfold | restart from a good checkpoint with a lower learning rate; check the rewards' scale |
 
 Explained variance measures how well predictions track changes in the targets.

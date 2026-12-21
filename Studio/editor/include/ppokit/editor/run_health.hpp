@@ -27,7 +27,7 @@ enum class Health : std::uint8_t
     Good,
     Watch,
     Problem,
-    /** @brief Not enough updates yet to say. */
+    /** @brief Too few updates or inconclusive evidence. */
     Unknown,
 };
 
@@ -52,6 +52,8 @@ struct HealthCard final
     std::string message;
     /** @brief Journal metric behind the card (help entry), empty for the episode return. */
     std::string metric;
+    /** @brief The journal has not reached the minimum update count for this comparison. */
+    bool tooEarly = false;
 };
 
 /** @brief Updates averaged for the latest value, and distance of the trend comparison. */
@@ -84,7 +86,7 @@ struct RunSummary final
  * @brief Sums the cards of a run up in one line.
  * @param cards The cards of RunHealth.
  * @return Green when every card is, amber with the titles of the cards to look at otherwise,
- *         and "too early" while the return has no trend yet.
+ *         and "too early" or "inconclusive" when the return has no trend.
  */
 RunSummary SummariseRun(std::vector<HealthCard> const& cards);
 
@@ -115,6 +117,8 @@ struct LearningQuestion final
     std::string setting;
     /** @brief The statistics of the journal behind the answer, in display order. */
     std::vector<LearningFigure> figures;
+    /** @brief The journal has not reached the minimum update count for this comparison. */
+    bool tooEarly = false;
 };
 
 /**

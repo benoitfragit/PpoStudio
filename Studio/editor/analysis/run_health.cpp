@@ -207,6 +207,13 @@ bool SignificantReturnFall(std::vector<double> const& returns, std::vector<doubl
     return drop > SignificantFall * error;
 }
 
+/** @brief A missing measurement in an older journal is not a young run. */
+bool TooEarlyForTrend(runtime::RunLog const& log)
+{
+    return log.updates.size() < HealthWindow + TrendDistance
+        && log.updates.back().update < HealthWindow + TrendDistance;
+}
+
 HealthCard ReturnCard(runtime::RunLog const& log)
 {
     HealthCard card;
@@ -229,7 +236,7 @@ HealthCard ReturnCard(runtime::RunLog const& log)
     {
         return card;
     }
-    card.trend = TrendOf(returns);
+    card.trend = returns.size() >= HealthWindow + TrendDistance ? TrendOf(returns) : Trend::Unknown;
     if (card.trend == Trend::Down && !SignificantReturnFall(returns, EpisodeCounts(log)))
     {
         // Few episodes per update, or a dip within the spread of the update means: not a fall.
@@ -256,7 +263,10 @@ HealthCard ReturnCard(runtime::RunLog const& log)
         break;
     case Trend::Unknown:
         card.health = Health::Unknown;
-        card.message = "Needs about " + std::to_string(HealthWindow + TrendDistance) + " updates to show a trend.";
+        card.tooEarly = TooEarlyForTrend(log);
+        card.message = card.tooEarly
+            ? "Needs about " + std::to_string(HealthWindow + TrendDistance) + " updates to show a trend."
+            : "Too few updates with completed episodes to show a return trend.";
         break;
     }
     return card;
@@ -661,6 +671,10 @@ std::optional<LearningQuestion> PaceQuestion(runtime::RunLog const& log)
     return question;
 }
 
+// A display threshold in nats, independent of the action type. Gaussian differential
+// entropy can be zero or negative even when actions vary.
+constexpr double NearZeroEntropy = 0.01;
+
 struct ExplorationWindow final
 {
     double entropy = 0.0;
@@ -684,7 +698,10 @@ std::optional<ExplorationWindow> MeasureExplorationWindow(runtime::RunLog const&
     {
         auto const& update = log.updates[index];
         auto const sample = Value(update.ppo, "entropy");
-        if (update.update != firstUpdate + (index - begin) || !sample || !std::isfinite(*sample))
+        // A MAPPO update without an actor sample can report zero as a placeholder.
+        auto const rows = Value(update.ppo, "learnable_rows");
+        if (update.update != firstUpdate + (index - begin) || !sample || !std::isfinite(*sample)
+            || (rows && (!std::isfinite(*rows) || *rows <= 0.0)))
         {
             return std::nullopt;
         }
@@ -709,6 +726,27 @@ std::optional<ExplorationWindow> MeasureExplorationWindow(runtime::RunLog const&
     return window;
 }
 
+/** @brief Called only after both windows have been measured successfully. */
+bool ComparableWindows(runtime::RunLog const& log)
+{
+    auto const last = log.updates.back().update;
+    auto const first = last - (TrendDistance + HealthWindow - 1);
+    bool const changedWeights = std::any_of(log.weightChanges.begin(), log.weightChanges.end(), [&](auto const& change) {
+        return change.fromUpdate >= first && change.fromUpdate <= last;
+    });
+    auto const& stage = log.updates.back().stage;
+    auto const begin = log.updates.size() - (TrendDistance + HealthWindow);
+    // A duplicate immediately before the first compared update is also ambiguous.
+    bool comparable = !changedWeights && (begin == 0 || log.updates[begin - 1].update < first);
+    // The middle updates need no entropy samples, but a missing row may hide a regime change.
+    for (auto index = begin; index < log.updates.size() && comparable; ++index)
+    {
+        auto const& update = log.updates[index];
+        comparable = update.update == first + (index - begin) && update.stage == stage;
+    }
+    return comparable;
+}
+
 std::optional<LearningQuestion> ExplorationQuestion(runtime::RunLog const& log)
 {
     std::vector<double> const values = Metric(log, "entropy");
@@ -722,64 +760,57 @@ std::optional<LearningQuestion> ExplorationQuestion(runtime::RunLog const& log)
     question.technical = "entropy";
     auto const recent = MeasureExplorationWindow(log, 0);
     auto const earlier = MeasureExplorationWindow(log, TrendDistance);
-    Trend const trend = recent && earlier ? CompareMeans(recent->entropy, earlier->entropy) : Trend::Unknown;
+    Trend const trend = recent && earlier && ComparableWindows(log)
+        ? CompareMeans(recent->entropy, earlier->entropy) : Trend::Unknown;
     LearningFigure figure;
     figure.metric = "entropy";
-    figure.text = std::isfinite(*entropy) ? Format(*entropy) + " \xC2\xB7 " + TrendWords(trend) : std::string(NotANumber);
+    question.tooEarly = trend == Trend::Unknown && TooEarlyForTrend(log);
+    auto const trendText = trend == Trend::Unknown && !question.tooEarly ? "inconclusive trend" : TrendWords(trend);
+    figure.text = std::isfinite(*entropy) ? Format(*entropy) + " \xC2\xB7 " + trendText : std::string(NotANumber);
     question.figures.push_back(std::move(figure));
     if (!std::isfinite(*entropy))
     {
         SayDiverged(question);
         return question;
     }
+    if (trend != Trend::Unknown && std::abs(recent->entropy) <= NearZeroEntropy)
+    {
+        question.verdict = "Mean entropy is near zero. Check legal actions for discrete policies or action deviation "
+                           "for continuous policies.";
+        return question;
+    }
     switch (trend)
     {
     case Trend::Up:
-        question.health = Health::Good;
-        question.verdict = "Yes: it explores more than " + TrendSpan() + " ago.";
-        break;
     case Trend::Flat:
-        question.health = Health::Unknown;
-        // A single legal action also yields a flat entropy curve.
-        question.verdict = "Average policy entropy changed little. This alone cannot confirm exploration.";
+        question.verdict = trend == Trend::Up
+            ? "Mean entropy rose. Check sampled actions to assess exploration."
+            : "Average policy entropy changed little. This alone cannot confirm exploration. Check sampled actions.";
         break;
     case Trend::Down:
     {
-        auto const last = log.updates.back().update;
-        auto const first = last - (TrendDistance + HealthWindow - 1);
-        bool const changedWeights = std::any_of(log.weightChanges.begin(), log.weightChanges.end(), [&](auto const& change) {
-            return change.fromUpdate >= first && change.fromUpdate <= last;
-        });
-        auto const& stage = log.updates.back().stage;
-        auto const begin = log.updates.size() - (TrendDistance + HealthWindow);
-        // A duplicate immediately before the first compared update is also ambiguous.
-        bool comparable = !changedWeights && (begin == 0 || log.updates[begin - 1].update < first);
-        // The middle updates need no entropy samples, but a missing row may hide a regime change.
-        for (auto index = begin; index < log.updates.size() && comparable; ++index)
-        {
-            auto const& update = log.updates[index];
-            comparable = update.update == first + (index - begin) && update.stage == stage;
-        }
-        if (!recent->episodeReturn || !earlier->episodeReturn || !comparable)
+        if (!recent->episodeReturn || !earlier->episodeReturn)
         {
             question.health = Health::Unknown;
-            question.verdict = "Less measured exploration, but not enough comparable episode returns in the same update windows.";
+            question.verdict = "Lower entropy, but not enough comparable episode returns in the same update windows.";
         }
         else if (CompareMeans(*recent->episodeReturn, *earlier->episodeReturn) == Trend::Up)
         {
             question.health = Health::Good;
-            question.verdict = "Less exploration, while the observed episode return rises.";
+            question.verdict = "Lower entropy, while the observed episode return rises.";
         }
         else
         {
             question.health = Health::Watch;
-            question.verdict = "Less exploration and no clear rise in episode return. Check an independent evaluation.";
+            question.verdict = "Lower entropy and no clear rise in episode return. Check an independent evaluation.";
         }
         break;
     }
     case Trend::Unknown:
         question.health = Health::Unknown;
-        question.verdict = "Not enough comparable entropy data over the two update windows.";
+        question.verdict = question.tooEarly
+            ? "Too early. Compare entropy after " + std::to_string(HealthWindow + TrendDistance) + " updates."
+            : "Not enough comparable entropy data over the two update windows.";
         break;
     }
     return question;
@@ -952,7 +983,7 @@ RunSummary SummariseRun(std::vector<HealthCard> const& cards)
     HealthCard const& first = cards.front();
     if (first.health == Health::Unknown)
     {
-        summary.headline = "Too early to say.";
+        summary.headline = first.tooEarly ? "Too early to say." : "Inconclusive.";
         summary.sentence = first.message;
         return summary;
     }

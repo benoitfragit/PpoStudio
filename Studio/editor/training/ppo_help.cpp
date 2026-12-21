@@ -182,7 +182,7 @@ std::vector<HelpEntry> const& PpoMetricHelp()
         {"entropy", "Entropy",
             "Width of the action distribution, summed over action components.",
             "Decreases slowly as the policy becomes confident.",
-            "A fast collapse means exploration stops early: consider the entropy bonus."},
+            "Check legal actions and sampled actions before changing the entropy bonus."},
         {"approx_kl", "Approximate KL",
             "How far an update moved the policy from the one that collected the data.",
             "Below about 0.02 per update.",
