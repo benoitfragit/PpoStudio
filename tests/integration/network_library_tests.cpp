@@ -417,8 +417,38 @@ int main()
         sharedPolicy.Act(observation.data(), mean.data(), true);
         Check(mean == reference.Mean(observation), "shared graph DLL opens the unchanged policy format");
         network::Learner sharedResumed(shared, project, Seed);
+        Check(sharedLearner.Probes().empty(), "single-agent probes are off by default");
+        sharedResumed.SetProbeInterval(2);
         sharedResumed.Load(training);
         Check(sharedResumed.Updates() == 1, "shared graph DLL resumes the unchanged training format");
+
+        auto nextUpdate = [&] {
+            auto probeTask = reach_example::MakeTask(3);
+            CollectThroughDll(sharedResumed, probeTask);
+            return sharedResumed.Update().updates;
+        };
+        Check(sharedResumed.Probes().empty(), "no probes before the first resumed update");
+        Check(nextUpdate() == 2, "resume schedules probes from the loaded counter");
+        auto const probes = sharedResumed.Probes();
+        Check(probes.size() >= 2 && probes.front().network && probes.back().network
+                && std::string(probes.front().network) == "actor"
+                && std::string(probes.back().network) == "critic" && probes.front().samples > 0
+                && probes.back().samples > 0,
+            "update two publishes both networks, with names valid after reading all blocks");
+        bool emptyRefused = false;
+        try { sharedResumed.Update(); }
+        catch (std::exception const& error) { emptyRefused = Contains(error.what(), "full rollout"); }
+        Check(emptyRefused && sharedResumed.Updates() == 2 && sharedResumed.Probes().empty(),
+            "a rejected update hides old probes without advancing the schedule");
+        Check(nextUpdate() == 3 && sharedResumed.Probes().empty(), "the odd update has no probes");
+        Check(nextUpdate() == 4 && !sharedResumed.Probes().empty(), "the next even update is probed");
+        sharedResumed.Load(training);
+        Check(sharedResumed.Probes().empty(), "loading invalidates the previous update's probes");
+        Check(nextUpdate() == 2 && !sharedResumed.Probes().empty(), "the interval survives loading");
+        sharedResumed.SetProbeInterval(0);
+        Check(sharedResumed.Probes().empty(), "disabling clears the published probes");
+        sharedResumed.Load(training);
+        Check(nextUpdate() == 2 && sharedResumed.Probes().empty(), "disabled probes stay off on even updates");
 
         // A partially collected rollout belongs to the current policy and must not be
         // silently dropped by a save or combined with the weights of another checkpoint.

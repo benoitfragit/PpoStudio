@@ -1486,6 +1486,80 @@ bool SameRun(fs::path const& first, fs::path const& second)
         && published.at("update") == other.at("update") && JournalEvents(first) == JournalEvents(second);
 }
 
+/** @brief Single-agent graph probes are opt-in per invocation and use absolute update numbers. */
+void SingleAgentProbes(fs::path const& root)
+{
+    auto fixture = [&](char const* name) {
+        auto const project = MakeProject(root / name, 100.0);
+        auto training = ReadJson(project / "training.json");
+        training["ppo"]["rollout_steps"] = 32;
+        training["ppo"]["minibatch"] = 16;
+        training["probes"]["every"] = 1; // A legacy configuration alone must not enable new journal events.
+        WriteJson(project / "training.json", training);
+        return project;
+    };
+    auto const plain = fixture("probes-off");
+    auto const sampled = fixture("probes-on");
+    auto const at = [](fs::path const& project) { return " --project \"" + project.string() + "\""; };
+    auto const runPair = [&](std::string const& args, std::string const& option) {
+        auto const reference = Run("train " + args + at(plain));
+        auto const measured = Run("train " + args + option + at(sampled));
+        Check(reference.code == 0 && measured.code == 0,
+            "paired probe training " + args + ": " + reference.output + measured.output);
+        return reference.code == 0 && measured.code == 0;
+    };
+    auto const journal = [](fs::path const& project) {
+        return ppokit::runtime::LoadRunLog(project / "checkpoints" / "metrics.jsonl");
+    };
+    if (!runPair("--fresh --updates 3", " --probe-every 2")) return;
+    Check(journal(sampled).probes.size() == 2, "one pair of probe records after three updates");
+    if (!runPair("--resume --updates 1", " --probe-every 2")) return;
+    auto const log = journal(sampled);
+    Check(log.updates.size() == 4 && log.probes.size() == 4, "resuming adds one pair at update four");
+    for (std::size_t i = 0; i < log.probes.size(); ++i)
+    {
+        auto const& record = log.probes[i];
+        Check(record.update == 2 * (1 + i / 2) && record.network == (i % 2 == 0 ? "actor" : "critic")
+                && std::any_of(record.blocks.begin(), record.blocks.end(), [](auto const& block) {
+                       return block.samples > 0 && std::isfinite(block.deviation) && block.deviation > 0.0
+                           && block.hasGradient && std::isfinite(block.gradientNorm) && block.gradientNorm > 0.0;
+                   }),
+            "scheduled actor and critic records contain measured outputs and parameter gradients");
+    }
+    if (!runPair("--resume --updates 2", "")) return;
+    auto const disabled = journal(sampled);
+    Check(disabled.updates.size() == 6 && disabled.probes.size() == 4 && journal(plain).probes.empty(),
+        "omitting the option preserves past records and disables further single-agent probes");
+    for (char const* file : {"latest.ppokit", "policy.ppokit"})
+    {
+        Check(CheckpointWithoutDate(plain / "checkpoints" / file) == CheckpointWithoutDate(sampled / "checkpoints" / file),
+            std::string("probes preserve the resumed checkpoint: ") + file);
+    }
+    auto const before = Fingerprint(sampled / "checkpoints");
+    for (std::string const value : {"", " 0", " -1", " 2junk", " 4294967296"})
+    {
+        auto const result = Run("train --fresh --updates 1" + at(sampled) + " --probe-every" + value);
+        Check(result.code == 2 && Contains(result.output, "--probe-every"),
+            "invalid probe interval is a usage error: " + value + " / " + result.output);
+    }
+    auto const wrongCommand = Run("play --episodes 1 --probe-every 1" + at(sampled));
+    Check(wrongCommand.code == 2 && Contains(wrongCommand.output, "--probe-every"), "only train accepts a probe interval");
+    auto const upper = Run("train --updates 1 --probe-every 4294967295" + at(root / "absent-probe-project"));
+    Check(upper.code == 1, "the largest uint32 interval passes parsing and reaches project loading: " + upper.output);
+    Check(Fingerprint(sampled / "checkpoints") == before && Archives(sampled).empty(),
+        "invalid probe intervals leave the run untouched");
+}
+
+/** @brief A request the loaded network cannot honour must fail before --fresh archives the existing run. */
+void RefuseUnsupportedProbes(fs::path const& project)
+{
+    auto const before = Fingerprint(project);
+    auto const result = Run("train --fresh --updates 1 --probe-every 1 --project \"" + project.string() + "\"");
+    Check(result.code > 0 && Contains(result.output, "--probe-every") && !before.empty()
+            && Fingerprint(project) == before && Archives(project).empty(),
+        "unsupported probe request preserves " + project.filename().string() + ": " + result.output);
+}
+
 /** @brief The trained episodes each environment of the published state counts (the reach test environment's state). */
 std::vector<unsigned long long> PublishedEpisodes(fs::path const& project)
 {
@@ -2383,6 +2457,7 @@ void TeamOnSeveralEnvironments(fs::path const& root)
         "a team trains on two environments: " + first.output + second.output);
     if (first.code != 0 || second.code != 0) return;
     Check(SameRun(oneThread, threads), "a team's run does not depend on the number of threads");
+    RefuseUnsupportedProbes(oneThread);
     auto const log = ppokit::runtime::LoadRunLog(oneThread / "checkpoints" / "metrics.jsonl");
     Check(log.updates.size() == 6 && log.updates.front().rewards.steps > 0,
         "the journal of a team on several environments has its updates");
@@ -3323,6 +3398,8 @@ void LibrariesSeeTheirCallOrder(fs::path const& root)
         training["ppo"]["rollout_steps"] = RecordedRolloutSteps;
         training["ppo"]["minibatch"] = RecordedRolloutSteps;
         WriteJson(project / "training.json", training);
+        // Even constructing this learner creates abi-calls.txt.
+        RefuseUnsupportedProbes(project);
         Outcome const trained = Run("train --updates 3 --fresh --project \"" + project.string() + "\"");
         std::vector<RecordedCall> const calls = RecordedCalls(project);
         std::size_t steps = 0;
@@ -3333,6 +3410,7 @@ void LibrariesSeeTheirCallOrder(fs::path const& root)
         Check(trained.code == 0 && ordered && updates == 3 && steps == 3 * RecordedRolloutSteps / RecordedEnvironments && values > 0,
             std::string(item.description) + " (" + std::to_string(steps) + " steps, " + std::to_string(values)
                 + " values): " + trained.output);
+        if (trained.code == 0) RefuseUnsupportedProbes(project);
     }
 }
 
@@ -4408,6 +4486,7 @@ int main()
     try
     {
         CliNumbersAreStrict();
+        SingleAgentProbes(root);
         FlagsWithoutValueEndTheCommandLine();
         fs::path const project = MakeProject(root / "reach", 100.0);
         std::string const at = " --project \"" + project.string() + "\"";

@@ -37,6 +37,24 @@ void BindOptional(void* module, char const* name, Function& function)
     function = reinterpret_cast<Function>(component::NativeSymbol(module, name));
 }
 
+/** @brief Resolve only on explicit requests, keeping ABI 6 function tables unchanged. */
+struct ProbeExtension final
+{
+    explicit ProbeExtension(void* module)
+    {
+        if (module == nullptr) return;
+        BindOptional(module, "ppokit_learner_set_probe_interval_v1", set);
+        BindOptional(module, "ppokit_learner_probe_count_v1", count);
+        BindOptional(module, "ppokit_learner_probe_v1", read);
+    }
+
+    bool Available() const noexcept { return set && count && read; }
+
+    PpokitSetProbeIntervalV1 set = nullptr;
+    PpokitProbeCountV1 count = nullptr;
+    PpokitReadProbeV1 read = nullptr;
+};
+
 /** @brief Refuses a single-agent object on a team DLL, or the reverse. */
 void RequireKind(NetworkLibrary const& library, bool team)
 {
@@ -169,6 +187,11 @@ void NetworkLibrary::VerifyTaskContract(std::uint64_t expected) const
         return;
     }
     component::RequireNativeTaskContract(handle_, path_, expected);
+}
+
+bool NetworkLibrary::SupportsSingleAgentProbes() const
+{
+    return info_.agentCapacity == 1 && graphContract_ && ProbeExtension(handle_).Available();
 }
 
 NetworkLibrary::~NetworkLibrary()
@@ -346,6 +369,35 @@ PpokitUpdateStatistics Learner::Update()
     statistics.valueDeviation = 1.0;
     Require(library_->Functions().learnerUpdate(learner_, &statistics), "update");
     return statistics;
+}
+
+void Learner::SetProbeInterval(std::uint32_t every)
+{
+    ProbeExtension const probes(library_->graphContract_ ? library_->handle_ : nullptr);
+    if (!probes.Available())
+    {
+        if (every == 0) return;
+        throw std::runtime_error(library_->Path().string() + ": single-agent probe extension v1 unavailable");
+    }
+    Require(probes.set(learner_, every), "set probe interval");
+}
+
+std::vector<PpokitBlockProbe> Learner::Probes() const
+{
+    ProbeExtension const probes(library_->graphContract_ ? library_->handle_ : nullptr);
+    if (!probes.Available()) return {};
+    std::uint32_t const count = probes.count(learner_);
+    std::vector<PpokitBlockProbe> result(count);
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        Require(probes.read(learner_, i, &result[i]), "read probe");
+        auto const& block = result[i];
+        if (!block.network || !block.block || !block.type || block.samples > std::numeric_limits<std::size_t>::max())
+        {
+            throw std::runtime_error("invalid single-agent probe record");
+        }
+    }
+    return result;
 }
 
 void Learner::Save(std::filesystem::path const& trainingFile, std::filesystem::path const& policyFile)

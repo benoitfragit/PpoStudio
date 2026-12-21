@@ -125,7 +125,8 @@ five tabs:
   saturation, so the warning requires an explicit tanh or sigmoid label. A small
   gradient on one update cannot establish that learning has stopped. Recording
   depends on the backend. The graph MAPPO runner exports these events at the
-  configured interval. The single-agent graph runner currently exports none.
+  configured interval. For a single-agent graph, start training with
+  [`--probe-every N`](cli.md) and open the project to inspect the recorded updates.
   Open **Inspect block values** for the selected network at its latest probe.
   Each row gives the output count, mean, standard deviation, range and recorded
   gradient norm. The count refers to scalar outputs across samples and units.

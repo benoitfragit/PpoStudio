@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -169,6 +170,48 @@ ppokit::runtime::StepEnd ToStepEnd(std::uint32_t end)
 }
 
 #if defined(PPOKIT_DYNAMIC_GRAPH)
+/** @brief Created only on request, once the learner and its graphs have their final addresses. */
+struct LearnerProbes final
+{
+    LearnerProbes(Learner& learner, std::uint32_t interval)
+        : every(interval), actor(learner.ActorProbes()), critic(learner.CriticProbes())
+    {
+        // Graph topology is fixed at creation. Count queries need no allocation, even on failure.
+        std::size_t const actors = actor.Summary().size();
+        std::size_t const critics = critic.Summary().size();
+        if (actors > UINT32_MAX || critics > UINT32_MAX - actors)
+        {
+            throw std::length_error("too many blocks for PPO probes");
+        }
+        count = static_cast<std::uint32_t>(actors + critics);
+    }
+
+    /** @brief Build the summaries on first read, keeping borrowed strings stable across queries. */
+    void Read(std::uint32_t index, PpokitBlockProbe& output)
+    {
+        if (!cached)
+        {
+            actorSummary = actor.Summary();
+            criticSummary = critic.Summary();
+            cached = true;
+        }
+        bool const fromActor = index < actorSummary.size();
+        auto const& probe = fromActor ? actorSummary[index] : criticSummary[index - actorSummary.size()];
+        output = PpokitBlockProbe{fromActor ? "actor" : "critic", probe.block.c_str(), probe.type.c_str(),
+            probe.samples, probe.mean, probe.deviation, probe.minimum, probe.maximum, probe.deadShare,
+            probe.saturatedShare, probe.hasGradient ? 1 : 0, probe.gradientNorm};
+    }
+
+    std::uint32_t every;
+    std::uint32_t count = 0;
+    ppokit::graph::GraphProbes actor;
+    ppokit::graph::GraphProbes critic;
+    std::vector<ppokit::runtime::BlockProbe> actorSummary;
+    std::vector<ppokit::runtime::BlockProbe> criticSummary;
+    bool ready = false;
+    bool cached = false;
+};
+
 /** @brief The step ends of a team learner's environments, as the learner reads them. */
 void ReadStepEnds(std::uint32_t const* ends, std::vector<ppokit::runtime::StepEnd>& converted)
 {
@@ -194,8 +237,9 @@ struct PpokitLearner final
     Learner learner;
     Rollout buffer;
     Transition row;
-    std::string error;
+    mutable std::string error;
 #if defined(PPOKIT_DYNAMIC_GRAPH)
+    std::unique_ptr<LearnerProbes> probes;
     /** @brief Threads of the updates (ppokit_learner_set_threads); none until the host asks. */
     std::unique_ptr<ppokit::runtime::UpdateThreads> threads;
 #endif
@@ -463,7 +507,26 @@ PPOKIT_NETWORK_EXPORT int ppokit_learner_full(PpokitLearner const* learner)
 PPOKIT_NETWORK_EXPORT int ppokit_learner_update(PpokitLearner* learner, PpokitUpdateStatistics* statistics)
 {
     return Guarded(learner->error, [&] {
+#if defined(PPOKIT_DYNAMIC_GRAPH)
+        auto* probes = learner->probes.get();
+        bool due = false;
+        if (probes != nullptr)
+        {
+            // Use the live counter, including after a checkpoint load. Update resets the
+            // attached accumulators before training. A failed update publishes nothing.
+            probes->ready = false;
+            probes->cached = false;
+            due = learner->learner.Updates() % probes->every == probes->every - 1;
+            learner->learner.SetProbes(due ? &probes->actor : nullptr, due ? &probes->critic : nullptr);
+        }
+#endif
         ppokit::core::UpdateStatistics const result = learner->learner.Update(learner->buffer);
+#if defined(PPOKIT_DYNAMIC_GRAPH)
+        if (due)
+        {
+            probes->ready = true;
+        }
+#endif
         statistics->updates = result.updates;
         statistics->policyLoss = result.policyLoss;
         statistics->valueLoss = result.valueLoss;
@@ -511,6 +574,12 @@ PPOKIT_NETWORK_EXPORT int ppokit_learner_load(PpokitLearner* learner, char const
             throw std::logic_error("PPOKit graph learner: loading training state requires an empty rollout (update boundary)");
         }
         learner->learner.LoadTraining(trainingFile, learner->project.identity);
+#if defined(PPOKIT_DYNAMIC_GRAPH)
+        if (learner->probes)
+        {
+            learner->probes->ready = false;
+        }
+#endif
     });
 }
 
@@ -530,6 +599,45 @@ PPOKIT_NETWORK_EXPORT void ppokit_learner_destroy(PpokitLearner* learner)
 }
 
 #if defined(PPOKIT_DYNAMIC_GRAPH)
+PPOKIT_NETWORK_EXPORT int ppokit_learner_set_probe_interval_v1(PpokitLearner* learner, std::uint32_t every)
+{
+    if (learner == nullptr)
+    {
+        return 1;
+    }
+    return Guarded(learner->error, [&] {
+        // Prepare both probes before withdrawing the old ones. Zero opts out entirely.
+        std::unique_ptr<LearnerProbes> next;
+        if (every != 0)
+        {
+            next = std::make_unique<LearnerProbes>(learner->learner, every);
+        }
+        learner->learner.SetProbes(nullptr, nullptr);
+        learner->probes = std::move(next);
+    });
+}
+
+PPOKIT_NETWORK_EXPORT std::uint32_t ppokit_learner_probe_count_v1(PpokitLearner const* learner)
+{
+    return learner != nullptr && learner->probes && learner->probes->ready ? learner->probes->count : 0;
+}
+
+PPOKIT_NETWORK_EXPORT int ppokit_learner_probe_v1(PpokitLearner const* learner, std::uint32_t index,
+    PpokitBlockProbe* output)
+{
+    if (learner == nullptr)
+    {
+        return 1;
+    }
+    return Guarded(learner->error, [&] {
+        if (output == nullptr || index >= ppokit_learner_probe_count_v1(learner))
+        {
+            throw std::invalid_argument("invalid PPO probe output or index");
+        }
+        learner->probes->Read(index, *output);
+    });
+}
+
 PPOKIT_NETWORK_EXPORT int ppokit_learner_set_threads(PpokitLearner* learner, std::uint32_t threads)
 {
     return Guarded(learner->error, [&] {

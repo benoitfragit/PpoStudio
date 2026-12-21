@@ -226,6 +226,18 @@ typedef PpokitTeamPolicy* (*PpokitGraphTeamPolicyOpen)(const char* project, cons
 typedef PpokitTeamLearner* (*PpokitGraphTeamLearnerCreate)(const char* project, uint64_t seed,
     uint64_t expectedContract, char* error, size_t errorSize);
 
+/**
+ * @brief Optional single-agent shared graph extension v1. Resolve all three symbols
+ * together. ABI 6 modules without them continue to train without probes.
+ * ppokit_learner_set_probe_interval_v1 selects absolute update multiples (zero disables).
+ * ppokit_learner_probe_count_v1 returns zero before a successful scheduled update.
+ * ppokit_learner_probe_v1 reads one block by index, actor first. Its strings remain
+ * valid across reads until update, successful load, reconfiguration or destruction.
+ */
+typedef int (*PpokitSetProbeIntervalV1)(PpokitLearner* learner, uint32_t every);
+typedef uint32_t (*PpokitProbeCountV1)(const PpokitLearner* learner);
+typedef int (*PpokitReadProbeV1)(const PpokitLearner* learner, uint32_t index, PpokitBlockProbe* output);
+
 /** @brief Fills `info`; never fails. */
 PPOKIT_NETWORK_EXPORT void ppokit_network_info(PpokitNetworkInfo* info);
 

@@ -60,7 +60,7 @@ latest policy.
 
 ```
 ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N] [--fresh | --resume]
-                 [--until-passed SUITE] [--evaluate-every N] [--max-seconds S] [--threads auto|N]
+                 [--until-passed SUITE] [--evaluate-every N] [--max-seconds S] [--threads auto|N] [--probe-every N]
                  [--no-curriculum | --curriculum FILE] [--history-every N [--history-keep K]]
                  [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage]
 ```
@@ -71,6 +71,7 @@ ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N]
 | `--until-update N` | train until update N (an absolute number); not with `--updates` |
 | `--fresh` | start over; the former run moves to `checkpoints/archive/run-<date>-<time>/` once the new run is accepted |
 | `--resume` | resume, and fail if there is no checkpoint (without either flag, train resumes when it can) |
+| `--probe-every N` | record actor and critic block measurements on multiples of N (single-agent graph PPO only, off by default) |
 | `--save-every N` | updates between two checkpoints (default 10) |
 | `--until-passed SUITE` | stop at the first campaign of SUITE that passes its gates (and its `"goal"`); exit code 3 if it never does. The suite must run during training (`"during_training"`) |
 | `--evaluate-every N` | replace the rhythm of every suite that runs during training |
@@ -83,6 +84,17 @@ ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N]
 | `--until-curriculum` | train until the last stage of the curriculum is passed |
 | `--curriculum-stage NAME` | start at that stage when no curriculum state exists |
 | `--one-curriculum-stage` | stop when the stage changes |
+
+To inspect block outputs and gradient norms in Studio under **Run → Probes**, use
+`ppokit-run train --project . --updates 50 --probe-every 10`. The interval is a
+positive 32-bit unsigned integer. Resuming at update 75 records the next pair at 80.
+Each pair adds data to `metrics.jsonl`. Omit the option on the next launch to stop
+recording and keep previous entries. No checkpoint conversion is required.
+
+This needs a runner and shared graph module with the optional v1 probe extension.
+Older ABI 6 modules continue to work with the default command. An unsupported request
+fails before training or archiving a run. Graph MAPPO uses `probes.every` in
+`training.json` independently.
 
 ```sh
 ppokit-run train --project . --updates 1000 --until-passed mypong_validation --history-every 25
