@@ -201,6 +201,37 @@ panel, Tab next agent. Changing replay keeps the matched step, pause state and s
 but starts a fresh visualiser: view-local trails and interactive camera return to
 their defaults. Pausing, stepping within a replay and live viewing do not recreate it.
 
+## xray-shift
+
+How sensitive was one decision to a single input? Supply the exact actor file used
+for the recording. Both file paths resolve relative to the project unless absolute.
+
+```sh
+ppokit-run xray-shift --project . --policy checkpoints/policy.ppokit \
+  --xray-file checkpoints/evaluation_mypong_validation.xray \
+  --record 0 --coordinate 4 --delta 0.1 --lower -1 --upper 1
+```
+
+This Pong example moves the observed paddle position by 0.1 while keeping the ball
+inputs fixed. Choose a continuous input and supply its valid range in observation
+units. The task schema alone cannot determine whether a number is continuous.
+Both values must lie inside the inclusive bounds and differ at float precision.
+Record and coordinate indices start at zero. Terminal rows count towards the record
+index and cannot be selected. The coordinate indexes the flattened observation.
+
+Standard output is one JSON object. Compare `original` and `shifted` for the
+input, deterministic action index and probabilities in category order. A movement
+in the distribution can leave the chosen action unchanged. This measures a local
+response of the actor. It does not simulate the next state or predict a reward.
+
+The command checks a verified X-ray header against the task, update and policy
+SHA-256, then reproduces the selected action and logits exactly. It reads the
+selected record directly. It does not validate the chronology of other records
+or compare the companion replay. No project file is written. Observer libraries
+are unnecessary. Supported graphs are single-agent and feed-forward, with one
+always-active unmasked categorical action, no native component blocks and no
+embeddings. A set element cannot be the changed input.
+
 ## play
 
 ```

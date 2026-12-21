@@ -31,7 +31,7 @@ target_link_libraries(ppokit-new PRIVATE PPOKit::Scaffold)
 # Decision X-ray: ppokit.xray/1 files (include/ppokit/view/xray.hpp, header-only + nlohmann_json), the host-side
 # shadow of a played policy (run/xray_probe.*) and the viewer's panel model (Viewer/xray/xray_panel.cpp).
 # ppokit-run links PPOKit::XrayProbe for `eval --replay --xray` and `timeline --xray`.
-add_library(ppokit_xray_probe STATIC run/xray_probe.cpp)
+add_library(ppokit_xray_probe STATIC run/xray_probe.cpp run/xray_shift.cpp)
 add_library(PPOKit::XrayProbe ALIAS ppokit_xray_probe)
 target_include_directories(ppokit_xray_probe PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/run")
 target_compile_features(ppokit_xray_probe PUBLIC cxx_std_17)

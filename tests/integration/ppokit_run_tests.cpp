@@ -3027,6 +3027,75 @@ ppokit::view::Xray CheckEvaluationXray(fs::path const& project, std::string cons
     return xray;
 }
 
+/** @brief Shift the recorded paddle input without writing to the project or trusting a different policy. */
+void CheckPongShift(fs::path const& project, ppokit::view::Xray const& xray)
+{
+    fs::path const folder = project / "checkpoints";
+    fs::path const source = folder / "evaluation_smoke.xray";
+    fs::path const mismatch = folder / "mismatched.xray";
+    std::string bytes = ReadText(source);
+    char& digit = bytes.at(bytes.find(xray.header.policySha256));
+    digit = digit == '0' ? '1' : '0';
+    std::ofstream(mismatch, std::ios::binary) << bytes;
+    Check(ppokit::view::ReadXray(mismatch).header.policySha256 != xray.header.policySha256,
+        "shift: the second recording is readable and differs only in the policy digest");
+
+    auto command = [&](fs::path const& file) {
+        return "xray-shift --project \"" + project.string() + "\" --policy \"" + (folder / "policy.ppokit").string()
+            + "\" --xray-file \"" + file.string() + "\" --record 0 --coordinate 4 --delta 0.1 --lower -1";
+    };
+    auto const before = Fingerprint(project);
+    std::string const base = command(source);
+    Outcome const result = Run(base + " --upper 1");
+    Json const report = Json::parse(result.output, nullptr, false);
+    Check(result.code == 0 && report.is_object(), "shift: expected a JSON decision pair: " + result.output);
+    if (report.is_object())
+    {
+        auto const& record = xray.records.front();
+        float const* row = record.Row(xray.layout, 0);
+        float const paddle = row[ppokit::view::XrayLayout::Observation + 4];
+        auto const& original = report.at("original");
+        auto const& shifted = report.at("shifted");
+        Check(report.at("record") == 0 && report.at("coordinate") == 4 && report.at("episode") == record.episode
+                && report.at("step") == record.step && original.at("input").get<float>() == paddle
+                && shifted.at("input").get<float>() == paddle + 0.1F,
+            "shift: zero-based decision and paddle coordinate, with the requested offset");
+        auto const expected = ppokit::view::CategoricalProbabilities(row + xray.layout.CategoricalLogit(), nullptr, 3);
+        auto const actual = original.at("probabilities").get<std::vector<double>>();
+        auto const changed = shifted.at("probabilities").get<std::vector<double>>();
+        Check(original.at("action") == row[xray.layout.Action()] && actual == expected,
+            "shift: the reference action and distribution match the recording");
+        auto const mode = std::distance(changed.begin(), std::max_element(changed.begin(), changed.end()));
+        Check(changed.size() == 3 && std::abs(changed[0] + changed[1] + changed[2] - 1.0) < 1e-12
+                && shifted.at("action") == mode,
+            "shift: the reported action is a mode of the shifted distribution");
+    }
+    Outcome const relative = Run("xray-shift --project \"" + project.string()
+        + "\" --policy checkpoints/policy.ppokit --xray-file checkpoints/evaluation_smoke.xray"
+          " --record 0 --coordinate 4 --delta 0.1 --lower -1 --upper 1");
+    Check(relative.code == 0 && relative.output == result.output, "shift: resolve files relative to the project");
+    Check(Run(base).code == 2 && Run(base + " --upper 1 --record 0").code == 2,
+        "shift: missing and duplicate arguments are usage errors");
+    Outcome const outside = Run(base + " --upper 0.01");
+    Check(outside.code == 1 && Contains(outside.output, "bounds"), "shift: the paddle must stay inside the bounds");
+    Outcome const wrong = Run(command(mismatch) + " --upper 1");
+    Check(wrong.code == 1 && Contains(wrong.output, "SHA-256"), "shift: refuse an unrelated policy digest");
+    Check(Fingerprint(project) == before, "shift: accepted and rejected requests leave all project files unchanged");
+    // An offline analyst need not have the DLLs of the project's observers.
+    fs::path const offline = project.parent_path() / "offline-shift";
+    fs::create_directories(offline);
+    for (auto const* name : {"project.json", "task.json", "training.json"})
+        fs::copy_file(project / name, offline / name, fs::copy_options::overwrite_existing);
+    auto graph = ReadJson(project / "network.json");
+    graph["components"] = {"uninstalled_observer"};
+    WriteJson(offline / "network.json", graph);
+    auto offlineCommand = base;
+    offlineCommand.replace(offlineCommand.find(project.string()), project.string().size(), offline.string());
+    Outcome const offlineResult = Run(offlineCommand + " --upper 1");
+    Check(offlineResult.code == 0 && offlineResult.output == result.output,
+        "shift: offline analysis opens no observer library: " + offlineResult.output);
+}
+
 /**
  * @brief The decision X-ray (eval --replay --xray, timeline --xray): PPO (reach), a
  *        categorical action (pong), MAPPO (team_line with a world); the options checked; a
@@ -3101,6 +3170,7 @@ void DecisionXray(fs::path const& root)
         Check(xray.header.hasValue && xray.header.heads.categorical.size() == 1
                 && xray.header.heads.categorical.front().categories == 3,
             "the X-ray of a categorical policy has its three logits and the value");
+        if (!xray.records.empty()) CheckPongShift(pong, xray);
     }
 
     // MAPPO: the team with a centralized critic, in the environment that publishes a world.

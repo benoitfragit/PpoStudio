@@ -1,0 +1,30 @@
+/** @file xray_shift.hpp
+ * @brief A local, single-coordinate sensitivity check on a recorded categorical decision.
+ */
+#pragma once
+
+#include "xray_probe.hpp"
+
+namespace ppokit::tools {
+struct XrayShiftResult final
+{
+    std::uint32_t episode = 0;
+    std::uint32_t step = 0;
+    float before = 0.F;
+    float after = 0.F;
+    std::size_t originalAction = 0;
+    std::size_t shiftedAction = 0;
+    std::vector<double> originalProbabilities;
+    std::vector<double> shiftedProbabilities;
+    std::string policySha256;
+};
+
+/**
+ * @brief Verify a recorded decision and vary one continuous input inside caller-supplied bounds.
+ * @param record Zero-based index including terminal rows.
+ * @param coordinate Zero-based position in the flattened observation.
+ * @throws std::exception On unsupported policies, mismatched inputs or invalid shifts.
+ */
+XrayShiftResult MeasureXrayShift(XrayProbeSetup const& setup, std::filesystem::path const& file,
+    std::size_t record, std::size_t coordinate, float delta, float lower, float upper);
+} // namespace ppokit::tools

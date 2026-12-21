@@ -22,6 +22,16 @@ The build registers the libraries. Use the runner from that build with `examples
 The installed example under `share/PPOStudio/examples/pong` has the libraries beside the
 project files and works with the installed runner.
 
+To check a decision before training further, change only the observed paddle
+position (coordinate 4) and compare the probabilities of left, stay and right.
+
+```sh
+./build/ppokit-run xray-shift --project examples/pong/project --policy checkpoints/policy.ppokit --xray-file checkpoints/evaluation_pong_confirmation.xray --record 0 --coordinate 4 --delta 0.1 --lower -1 --upper 1
+```
+
+The [sensitivity check](../../docs/guides/cli.md#xray-shift) leaves both the
+recording and the policy untouched.
+
 Start in `src/task.hpp` for reset, physics and rewards. `src/environment.cpp` connects the task
 to PPOKit. `src/world.hpp` and `src/visualiser.cpp` define what the viewer receives and draws.
 
