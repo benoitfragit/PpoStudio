@@ -1068,6 +1068,79 @@ void TeamReplayIsExact()
         "a team with memory trains on minibatches of whole sequences, the same from the same seed");
 }
 
+/**
+ * @brief Two members, each with five steps split into sequences of three and two before shuffling.
+ *        The second member dies after its first action. The third slot is always absent.
+ *        Both minibatches hold all four sequences, with two or four null rows at the end.
+ */
+void TeamSequencePadding()
+{
+    TeamNetworks const networks;
+    auto run = [&](std::size_t minibatch) {
+        auto settings = ReplaySettings();
+        settings.minibatch = minibatch;
+        settings.gamma = 0.0;
+        settings.initialLogStd = 0.0;
+        graph::TeamGraphLearner learner(networks.task, networks.graphs, settings, 5, 1, 3);
+        auto& actor = learner.Models().Actor();
+        auto& critic = learner.Models().Critic();
+        for (auto* parameter : critic.Parameters())
+        {
+            std::fill(parameter->value.begin(), parameter->value.end(), 0.F);
+        }
+
+        // Zero baseline and gamma zero give six active advantages (+1 and -1, three each).
+        // The four destroyed rows have target 3. The absent slot's reward must be ignored.
+        std::array<float, TeamCapacity * TeamObservationSize> const observations{1.F, 0.5F, -1.F, 1.F, 9.F, 9.F};
+        std::array<std::uint8_t, TeamCapacity> available{1, 1, 0};
+        std::array<float, TeamCapacity> actions{};
+        double residuals = 0.0;
+        for (std::size_t step = 0; step < 5; ++step)
+        {
+            learner.Act(observations.data(), available.data(), actions.data(), false);
+            for (std::size_t agent = 0; agent < TeamCapacity; ++agent)
+            {
+                if (available[agent])
+                {
+                    residuals += std::abs(actions[agent] - learner.Means()[agent]);
+                }
+            }
+            std::array<double, TeamCapacity> const rewards{
+                step % 2 == 0 ? 1.0 : -1.0, step == 0 ? -1.0 : 3.0, 97.0};
+            available[1] = 0;
+            bool const updated = learner.Observe(observations.data(), available.data(), rewards.data(),
+                step == 4 ? StepEnd::Terminated : StepEnd::Running);
+            Check(updated == (step == 4), "team padding: a single update after five steps");
+        }
+
+        auto const& stats = learner.LastUpdate();
+        Check(stats.learnableRows == 6 && stats.criticRows == 10 && stats.approximateKl == 0.F,
+            "team padding: exact replay of six actions, ten member rows");
+        // At ratio one and unit variance, |dL/dmean| = |action - mean| * |normalized advantage| / 6.
+        double const expected = residuals / (6.0 * std::sqrt(1.0 + 1e-8));
+        double const entropy = 0.5 * (1.0 + std::log(2.0 * std::acos(-1.0)));
+        Check(expected > 0.0 && std::abs(stats.actorDerivativeL1 - expected) < 1e-5
+                && std::abs(stats.entropy - entropy) < 1e-5,
+            "team padding: only active decisions contribute to the mean policy gradient and entropy");
+        // Only the zero critic's output bias has a gradient. The six active targets cancel.
+        Check(std::abs(stats.valueLoss - 42.0 / 10.0) < 1e-5
+                && std::abs(stats.criticDerivativeL1 - 36.0 / 10.0) < 1e-5
+                && std::abs(learner.LastOptimization().criticGradientNorm - 24.0 / 10.0) < 1e-5,
+            "team padding: squared loss and its gradient include destroyed members and exclude absent agents");
+
+        std::vector<std::vector<float>> gradients;
+        for (auto* network : {&actor, &critic})
+        {
+            for (auto const* parameter : network->Parameters())
+            {
+                gradients.push_back(parameter->gradient);
+            }
+        }
+        return gradients;
+    };
+    Check(run(12) == run(14), "team padding: extra null rows leave every actor and critic gradient unchanged");
+}
+
 /** @brief Deterministic actions of `learner` over a short scripted episode whose third agent arrives late. */
 std::vector<float> PlayTeam(graph::TeamGraphLearner& learner)
 {
@@ -1171,6 +1244,7 @@ int main()
         Refusals();
         MemoryIsLearned();
         TeamReplayIsExact();
+        TeamSequencePadding();
         TeamPolicyRemembersAndForgets();
         TeamRefusals();
     }
