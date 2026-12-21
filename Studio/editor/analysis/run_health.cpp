@@ -266,7 +266,7 @@ HealthCard ReturnCard(runtime::RunLog const& log)
         card.tooEarly = TooEarlyForTrend(log);
         card.message = card.tooEarly
             ? "Needs about " + std::to_string(HealthWindow + TrendDistance) + " updates to show a trend."
-            : "Too few updates with completed episodes to show a return trend.";
+            : "The journal has too little return history to show a trend.";
         break;
     }
     return card;
@@ -773,16 +773,16 @@ std::optional<LearningQuestion> ExplorationQuestion(runtime::RunLog const& log)
         SayDiverged(question);
         return question;
     }
-    if (trend != Trend::Unknown && std::abs(recent->entropy) <= NearZeroEntropy)
-    {
-        question.verdict = "Mean entropy is near zero. Check legal actions for discrete policies or action deviation "
-                           "for continuous policies.";
-        return question;
-    }
+    bool const nearZero = trend != Trend::Unknown && std::abs(recent->entropy) <= NearZeroEntropy;
     switch (trend)
     {
     case Trend::Up:
     case Trend::Flat:
+        if (nearZero)
+        {
+            question.verdict = "Mean entropy is near zero.";
+            break;
+        }
         question.verdict = trend == Trend::Up
             ? "Mean entropy rose. Check sampled actions to assess exploration."
             : "Average policy entropy changed little. This alone cannot confirm exploration. Check sampled actions.";
@@ -796,7 +796,7 @@ std::optional<LearningQuestion> ExplorationQuestion(runtime::RunLog const& log)
         }
         else if (CompareMeans(*recent->episodeReturn, *earlier->episodeReturn) == Trend::Up)
         {
-            question.health = Health::Good;
+            question.health = nearZero ? Health::Unknown : Health::Good;
             question.verdict = "Lower entropy, while the observed episode return rises.";
         }
         else
@@ -812,6 +812,10 @@ std::optional<LearningQuestion> ExplorationQuestion(runtime::RunLog const& log)
             ? "Too early. Compare entropy after " + std::to_string(HealthWindow + TrendDistance) + " updates."
             : "Not enough comparable entropy data over the two update windows.";
         break;
+    }
+    if (nearZero)
+    {
+        question.verdict += " Check legal actions for discrete policies or action deviation for continuous policies.";
     }
     return question;
 }

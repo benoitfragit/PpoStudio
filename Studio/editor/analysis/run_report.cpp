@@ -178,7 +178,7 @@ char const* HealthWord(Health health, bool tooEarly) noexcept
     return tooEarly ? "Too early" : "Inconclusive";
 }
 
-char const* TrendWord(Trend trend) noexcept
+char const* TrendWord(Trend trend, bool tooEarly) noexcept
 {
     switch (trend)
     {
@@ -191,7 +191,7 @@ char const* TrendWord(Trend trend) noexcept
     case Trend::Unknown:
         break;
     }
-    return "no trend yet";
+    return tooEarly ? "no trend yet" : "inconclusive trend";
 }
 
 std::string Badge(Health health, bool tooEarly)
@@ -283,7 +283,7 @@ std::string CardHtml(HealthCard const& card)
 {
     std::string html = std::string("<div class=\"card ") + HealthClass(card.health) + "\"><h3>" + EscapeHtml(card.title)
         + Badge(card.health, card.tooEarly) + "</h3>";
-    html += "<p><strong>" + EscapeHtml(card.value) + "</strong> <span class=\"muted\">(" + TrendWord(card.trend)
+    html += "<p><strong>" + EscapeHtml(card.value) + "</strong> <span class=\"muted\">(" + TrendWord(card.trend, card.tooEarly)
         + ")</span></p>";
     html += "<p>" + EscapeHtml(card.message) + "</p>";
     if (HelpEntry const* const help = card.metric.empty() ? nullptr : FindHelp(card.metric))

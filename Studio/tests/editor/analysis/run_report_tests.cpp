@@ -236,6 +236,25 @@ void DiagnosticCorpus()
         update.rewards.episodeReturnMean = static_cast<double>(update.update);
     }
     check(falling, "zero entropy despite rising returns", Health::Unknown, "Inconclusive", "legal actions");
+    for (auto& update : falling.updates)
+    {
+        update.ppo.front().second = update.update <= 5 ? 0.6 : 0.001;
+        update.rewards.episodeReturnMean = 1.0;
+    }
+    check(falling, "entropy drop with flat returns", Health::Watch, "Worth a look", "legal actions");
+    falling.updates.back().rewards.episodes = 0;
+    check(falling, "entropy drop without comparable returns", Health::Unknown, "Inconclusive", "comparable");
+
+    auto resumed = log;
+    resumed.updates.resize(5);
+    for (auto& update : resumed.updates)
+        update.update += 199;
+    auto const summary = editor::SummariseRun(editor::RunHealth(resumed));
+    auto const card = Slice(editor::RunReportHtml(resumed), "<h3>Episode return", "</div>");
+    Check(summary.headline == "Inconclusive." && Contains(summary.sentence, "journal"),
+        "a short resumed journal lacks history even when all updates have episodes");
+    Check(Contains(card, "Inconclusive") && Contains(card, "(inconclusive trend)") && !Contains(card, "no trend yet"),
+        "an inconclusive return card does not imply a young run");
     log.updates[7].stage = "other";
     check(log, "change between windows", Health::Unknown, "Inconclusive", "comparable");
     log.updates[7].stage.clear();
