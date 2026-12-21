@@ -5,13 +5,27 @@
 #include "xray_shift.hpp"
 
 #include "ppokit/artifacts/sha256.hpp"
+#include "ppokit/schema/project.hpp"
+#include "ppokit/schema/train_schema.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 #include <stdexcept>
 
 namespace ppokit::tools {
+
+void RequireShiftHeader(view::XrayHeader const& header)
+{
+    if (!header.verified || header.recurrent || header.agentCapacity != 1 || !header.update)
+    {
+        throw std::invalid_argument("X-ray shift needs a verified, non-recurrent single-agent recording with an update");
+    }
+}
+
 namespace {
 
 void RequireSupportedShift(XrayProbeSetup const& setup, std::size_t coordinate)
@@ -66,26 +80,22 @@ void ReadDecision(XrayProbe const& probe, std::size_t& action, std::vector<doubl
     probabilities = view::CategoricalProbabilities(logits, nullptr, layout.categoricalLogits);
 }
 
-} // namespace
-
-XrayShiftResult MeasureXrayShift(XrayProbeSetup const& setup, std::filesystem::path const& file,
-    std::size_t record, std::size_t coordinate, float delta, float lower, float upper)
+XrayShiftResult MeasureDecisionShift(XrayProbeSetup const& setup, view::XrayHeader const& header,
+    view::XrayRecord const& decision, std::size_t coordinate, float delta, float lower, float upper)
 {
     RequireSupportedShift(setup, coordinate);
     if (!std::isfinite(delta) || !std::isfinite(lower) || !std::isfinite(upper) || lower >= upper)
     {
         throw std::invalid_argument("X-ray shift requires a finite delta and increasing finite bounds");
     }
-    view::XrayReader reader(file);
-    auto const& header = reader.Header();
-    auto const& layout = reader.Layout();
-    if (!header.verified || header.recurrent || header.agentCapacity != 1 || !header.update)
+    RequireShiftHeader(header);
+    // A snapshot supplied by a caller need not have passed through XrayReader.
+    auto const layout = view::XrayLayoutOf(header);
+    auto const& row = decision.rows;
+    if (row.size() != layout.RecordFloats() || decision.end > PPOKIT_STEP_TRUNCATED)
     {
-        throw std::invalid_argument("X-ray shift needs a verified, non-recurrent single-agent recording with an update");
+        throw std::invalid_argument("X-ray record size or step end does not match the recording format");
     }
-    view::XrayRecord decision;
-    reader.Read(record, decision);
-    auto& row = decision.rows;
     if (decision.terminal || row[view::XrayLayout::Available] != 1.F)
     {
         throw std::invalid_argument("X-ray shift cannot use a terminal record or an unavailable agent");
@@ -98,7 +108,7 @@ XrayShiftResult MeasureXrayShift(XrayProbeSetup const& setup, std::filesystem::p
     {
         throw std::invalid_argument("X-ray coordinate outside the recorded observation");
     }
-    auto* observation = row.data() + view::XrayLayout::Observation;
+    auto const* observation = row.data() + view::XrayLayout::Observation;
     XrayShiftResult result;
     result.episode = decision.episode;
     result.step = decision.step;
@@ -140,10 +150,68 @@ XrayShiftResult MeasureXrayShift(XrayProbeSetup const& setup, std::filesystem::p
     ReadDecision(probe, result.originalAction, result.originalProbabilities);
     double const reward = 0.0;
     probe.Close(&reward, nullptr, runtime::StepEnd::Running);
-    observation[coordinate] = result.after;
-    probe.Decide(observation, nullptr, recordedAction);
+    std::vector<float> shifted(observation, observation + layout.observationSize);
+    shifted[coordinate] = result.after;
+    probe.Decide(shifted.data(), nullptr, recordedAction);
     ReadDecision(probe, result.shiftedAction, result.shiftedProbabilities);
     return result;
+}
+
+} // namespace
+
+XrayShiftResult MeasureXrayShift(XrayProbeSetup const& setup, std::filesystem::path const& file,
+    std::size_t record, std::size_t coordinate, float delta, float lower, float upper)
+{
+    view::XrayReader reader(file);
+    RequireShiftHeader(reader.Header());
+    view::XrayRecord decision;
+    reader.Read(record, decision);
+    return MeasureDecisionShift(setup, reader.Header(), decision, coordinate, delta, lower, upper);
+}
+
+XrayShiftResult MeasureProjectShift(std::filesystem::path const& projectFolder, std::filesystem::path const& policy,
+    view::XrayHeader const& header, view::XrayRecord const& decision, std::size_t coordinate,
+    float delta, float lower, float upper)
+{
+    return MeasureProjectShift(schema::LoadProject(projectFolder), policy, header, decision, coordinate, delta,
+        lower, upper);
+}
+
+XrayShiftResult MeasureProjectShift(schema::Project const& project, std::filesystem::path const& policy,
+    view::XrayHeader const& header, view::XrayRecord const& decision, std::size_t coordinate,
+    float delta, float lower, float upper)
+{
+    auto const task = schema::LoadTaskSchema(project.Task());
+    // Strip observer-only dependencies before parsing. A component in either network
+    // will fail resolution without ever opening the project's native libraries.
+    std::ifstream input(project.Network(), std::ios::binary);
+    if (!input)
+    {
+        throw std::runtime_error("cannot read " + project.Network().string());
+    }
+    nlohmann::ordered_json graph;
+    try
+    {
+        graph = nlohmann::ordered_json::parse(input);
+    }
+    catch (nlohmann::ordered_json::parse_error const& error)
+    {
+        throw std::runtime_error(project.Network().string() + ": " + error.what());
+    }
+    graph.erase("observers");
+    graph.erase("components");
+    auto const graphs = schema::ParseBlockGraph(graph.dump(), "network.json", task);
+    XrayProbeSetup setup;
+    setup.task = &task;
+    setup.graphs = &graphs;
+    setup.policyFile = project.root / policy;
+    if (std::filesystem::exists(project.Training()))
+    {
+        auto const ppo = schema::LoadTrainingPlan(project.Training()).ppo;
+        setup.settings = ppo.Settings();
+        setup.sequenceLength = ppo.SequenceLength();
+    }
+    return MeasureDecisionShift(setup, header, decision, coordinate, delta, lower, upper);
 }
 
 } // namespace ppokit::tools

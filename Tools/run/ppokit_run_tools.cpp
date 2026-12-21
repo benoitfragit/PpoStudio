@@ -2057,25 +2057,12 @@ int XrayShift(int argc, char** argv)
     number("--upper", upper);
 
     auto const project = schema::LoadProject(values.at("--project"));
-    auto const task = schema::LoadTaskSchema(project.Task());
-    // Strip observer-only dependencies before parsing. A component in either network
-    // will fail resolution without ever opening the project's native libraries.
-    auto graph = ReadJson(project.Network());
-    graph.erase("observers");
-    graph.erase("components");
-    auto const graphs = schema::ParseBlockGraph(graph.dump(), "network.json", task);
-    XrayProbeSetup setup;
-    setup.task = &task;
-    setup.graphs = &graphs;
-    setup.policyFile = project.root / values.at("--policy");
-    if (fs::exists(project.Training()))
-    {
-        auto const ppo = schema::LoadTrainingPlan(project.Training()).ppo;
-        setup.settings = ppo.Settings();
-        setup.sequenceLength = ppo.SequenceLength();
-    }
-    auto const result = MeasureXrayShift(
-        setup, project.root / values.at("--xray-file"), record, coordinate, delta, lower, upper);
+    view::XrayReader reader(project.root / values.at("--xray-file"));
+    RequireShiftHeader(reader.Header());
+    view::XrayRecord decision;
+    reader.Read(record, decision);
+    auto const result = MeasureProjectShift(project, values.at("--policy"), reader.Header(), decision,
+        coordinate, delta, lower, upper);
     Json const output{
         {"policy_sha256", result.policySha256}, {"record", record}, {"episode", result.episode}, {"step", result.step},
         {"coordinate", coordinate}, {"delta", delta}, {"lower", lower}, {"upper", upper},

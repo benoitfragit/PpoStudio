@@ -574,6 +574,28 @@ void RecordedPaddleShift(tools::XrayProbeSetup const& setup, std::filesystem::pa
     auto const policyDigest = artifacts::Sha256OfFile(setup.policyFile);
     auto const recording = view::ReadXray(file);
     auto const paddle = recording.layout.observationSize - 1;
+    auto const folder = file.parent_path();
+    WriteText(folder / "project.json", R"({"schema":"ppokit.project/1","name":"paddle_shift",
+        "program":{"executable":"ppokit-run","train":["train","--project","{project}"]}})");
+    auto const snapshot = [&](view::XrayRecord const& decision) {
+        return tools::MeasureProjectShift(folder, setup.policyFile.filename(), recording.header, decision,
+            paddle, 0.75F, -1.F, 1.F);
+    };
+    auto const saved = recording.records.front().rows;
+    auto const measured = snapshot(recording.records.front());
+    Check(measured.originalAction == 1 && measured.shiftedAction == 2
+            && PaddleProbabilities(measured.shiftedProbabilities, 0.75) && saved == recording.records.front().rows,
+        "shift: the in-memory decision is unchanged and matches the analytical response");
+    for (bool truncate : {false, true})
+    {
+        auto malformed = recording.records.front();
+        if (truncate) malformed.rows.clear();
+        else malformed.end = 99;
+        bool refused = false;
+        try { (void)snapshot(malformed); }
+        catch (std::invalid_argument const&) { refused = true; }
+        Check(refused, "shift: reject malformed snapshots before accessing the observation");
+    }
     schema::BlockGraphSchema discrete;
     discrete.actor.blocks.emplace_back();
     discrete.actor.blocks.back().type = schema::BlockType::Embedding;
@@ -638,6 +660,14 @@ void RecordedPaddleShift(tools::XrayProbeSetup const& setup, std::filesystem::pa
                 Check(writer.Write(row.episode, row.step, row.end, row.terminal, row.rows.data()), "write altered row");
             }
             Check(writer.Finish(copy.header.verified), "finish altered recording");
+        }
+        if (!copy.header.verified)
+        {
+            bool refusedBeforeRead = false;
+            try { (void)tools::MeasureXrayShift(setup, path, copy.records.size(), paddle, 0.25F, -1.F, 1.F); }
+            catch (std::invalid_argument const&) { refusedBeforeRead = true; }
+            catch (std::out_of_range const&) {}
+            Check(refusedBeforeRead, "shift: reject the header before fetching any record");
         }
         reject(path, 0, paddle, 0.25F, reason);
     };
