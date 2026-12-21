@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <system_error>
 #include <utility>
@@ -79,6 +80,74 @@ TuneRow RowOf(editor::TuneDocument const& document, editor::TuneEntry const& ent
     row.winner = !document.winner.empty() && entry.candidate.name == document.winner;
     row.current = entry.candidate.name == editor::TuneBaselineName;
     return row;
+}
+
+std::string SeedText(editor::TuneSeedScore const& result)
+{
+    if (result.stoppedAt) return "stopped at update " + std::to_string(*result.stoppedAt);
+    std::string text = result.score ? editor::GeneralText(*result.score, 8) : "failed";
+    if (result.curriculumCompletedAt)
+    {
+        text += " (curriculum completed at update " + std::to_string(*result.curriculumCompletedAt) + ")";
+    }
+    return text;
+}
+
+/** @brief Pair the last rung by seed, never by file order. Do not silently drop failed runs. */
+std::vector<std::string> CompareSeeds(editor::TuneDocument const& document)
+{
+    if (!document.complete || !document.problem.empty() || document.challenger.empty()
+        || document.challenger == editor::TuneBaselineName || document.seeds.size() < 2
+        || document.rungUpdates.empty() || document.rungsDone != document.rungUpdates.size()
+        || document.budgetUpdates == 0 || document.rungUpdates.back() != document.budgetUpdates)
+    {
+        return {};
+    }
+    auto const* current = editor::TuneBaseline(document);
+    auto const* other = editor::FindTuneEntry(document, document.challenger);
+    using Scores = std::map<std::uint64_t, editor::TuneSeedScore const*>;
+    auto index = [&](editor::TuneEntry const* entry, Scores& scores) {
+        if (!entry || entry->rungs.size() != document.rungUpdates.size()) return false;
+        auto const sameName = [&](editor::TuneEntry const& candidate) {
+            return candidate.candidate.name == entry->candidate.name;
+        };
+        if (std::count_if(document.candidates.begin(), document.candidates.end(), sameName) != 1) return false;
+        auto const& last = entry->rungs.back();
+        if (last.rung != document.rungUpdates.size() || last.updates != document.budgetUpdates
+            || last.seeds.size() != document.seeds.size()) return false;
+        for (auto const& result : last.seeds)
+        {
+            if ((result.score && !std::isfinite(*result.score))
+                || (result.stoppedAt && (result.score || result.curriculumCompletedAt || *result.stoppedAt >= last.updates))
+                || (result.curriculumCompletedAt && *result.curriculumCompletedAt >= last.updates)
+                || !scores.emplace(result.seed, &result).second)
+            {
+                return false;
+            }
+        }
+        return true;
+    };
+    Scores baseline;
+    Scores challenger;
+    if (!index(current, baseline) || !index(other, challenger)) return {};
+    std::vector<std::string> lines;
+    lines.reserve(document.seeds.size() + 1);
+    std::size_t paired = 0;
+    lines.push_back(document.suite + " / " + document.rankBy
+        + (document.higherIsBetter ? " (higher is better)" : " (lower is better)")
+        + " / budget: " + std::to_string(document.budgetUpdates) + " updates");
+    for (auto seed : document.seeds)
+    {
+        auto const left = baseline.find(seed);
+        auto const right = challenger.find(seed);
+        if (left == baseline.end() || right == challenger.end()) return {};
+        if (left->second->score && right->second->score) ++paired;
+        lines.push_back("Seed " + std::to_string(seed) + "   current: " + SeedText(*left->second)
+            + "   " + document.challenger + ": " + SeedText(*right->second));
+        baseline.erase(left); // Each requested seed must match exactly once.
+    }
+    lines.front() += " / both scored: " + std::to_string(paired) + " of " + std::to_string(document.seeds.size());
+    return lines;
 }
 
 /** @brief The score of an entry at the last rung it reached; nothing without an evaluated one. */
@@ -212,6 +281,13 @@ TuneModel BuildTuneModel(editor::TuneDocument const& document, bool searching, T
         return model;
     }
     DescribeAtRest(document, verdict, model);
+    if (model.state == TuneModel::State::CurrentWon || model.state == TuneModel::State::WinnerReady
+        || model.state == TuneModel::State::NoClearWinner)
+    {
+        model.seedComparison = CompareSeeds(document);
+        model.inconsistentSeedSummary = !document.challenger.empty() && document.seeds.size() >= 2
+            && model.seedComparison.empty();
+    }
     return model;
 }
 
@@ -249,6 +325,10 @@ void TunePanel::ReadWhenChanged(bool searching)
     searching_ = searching;
     read_ = true;
     document_ = editor::ReadTuneDocument(checkpoints_);
+    if (!searching && document_.complete && document_.challenger != expandedChallenger_)
+    {
+        expandedChallenger_.clear();
+    }
     verdict_ = ReadTuneVerdict(editor::TuneSummaryPath(checkpoints_));
     model_ = BuildTuneModel(document_, searching, verdict_);
 }
@@ -285,6 +365,28 @@ std::optional<TuneAction> TunePanel::Draw(TuneContext const& context)
         action = TuneAction::Search;
     }
     DrawLeaderboard();
+    if (model_.inconsistentSeedSummary)
+    {
+        MutedWrapped("Cannot compare scores by seed: inconsistent summary.");
+    }
+    else if (!model_.seedComparison.empty())
+    {
+        char const* label = !expandedChallenger_.empty() ? "Hide scores by seed###tune_seed_comparison"
+                                                        : "Compare scores by seed###tune_seed_comparison";
+        if (ImGui::TextLink(label))
+        {
+            expandedChallenger_ = expandedChallenger_.empty() ? document_.challenger : std::string{};
+        }
+        hotspots_.compare = LastItemCenter();
+        if (!expandedChallenger_.empty())
+        {
+            MutedWrapped("Only seeds with scores for both finalists can be compared.");
+            for (auto const& line : model_.seedComparison)
+            {
+                ImGui::TextWrapped("%s", line.c_str());
+            }
+        }
+    }
     return action;
 }
 
