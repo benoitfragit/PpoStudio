@@ -797,6 +797,7 @@ struct OverviewHost final
     bool openRun = false;
     /** @brief Middle of the "Open run" link: it ends the first line of the reading column. */
     ImVec2 link{};
+    float columnHeight = 0.F;
 
     void Draw()
     {
@@ -805,6 +806,7 @@ struct OverviewHost final
             studio::ViewColumnWidth * ImGui::GetFontSize() / studio::StudioFontSize);
         link = ImVec2(start.x + column - ImGui::CalcTextSize("Open run").x * 0.5F, start.y + ImGui::GetTextLineHeight() * 0.5F);
         openRun = studio::DrawOverview(model, state) || openRun;
+        columnHeight = ImGui::GetItemRectSize().y;
     }
 };
 
@@ -854,6 +856,17 @@ void OverviewGuide(OverviewHost& host)
     Frame(host, &text);
     Check(text.find("Repeat") != std::string::npos && text.find("Centralized critic") != std::string::npos,
         "a narrow window keeps every box");
+    // A log contains even clipped text. Check that the column actually grows for the
+    // full update sentence. AutoResizeY uses the previous frame's content height.
+    host.model.trained = false;
+    host.model.guide = studio::GuideOf(editor::NumbersOf(values), 0, "");
+    Frame(host);
+    Frame(host);
+    float const wrappedHeight = host.columnHeight;
+    host.model.guide.updateSentence = "One line.";
+    Frame(host);
+    Frame(host);
+    Check(wrappedHeight > host.columnHeight, "a narrow Overview wraps the update sentence above the boxes");
     io.DisplaySize = previousSize;
     host.state = {};
     host.model.guide = {};

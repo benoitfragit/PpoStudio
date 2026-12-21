@@ -406,7 +406,7 @@ void DrawGuide(OverviewGuide const& guide, OverviewState& state)
     SectionHeader("How it learns", guide.teamAgents > 0 ? "one update of MAPPO" : "one update of PPO");
     if (!guide.updateSentence.empty())
     {
-        ImGui::TextColored(MutedText, "%s", guide.updateSentence.c_str());
+        MutedWrapped(guide.updateSentence.c_str());
     }
     ImGui::Spacing();
     DrawPipeline(guide, state);
