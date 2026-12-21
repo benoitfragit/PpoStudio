@@ -320,6 +320,9 @@ int Run()
         Check(Has(probes, "[ Actor ]") && Has(probes, "[ Output spread ]") && Has(probes, "[ Gradient size ]")
                 && Has(probes, "of the outputs of 'trunk' are exactly zero") && !Has(probes, "looks healthy"),
             "Probes: the network and the statistic are choices, and a block with a problem gets its remark: " + probes);
+        Check(Has(probes, "Inspect block values") && Has(probes, "64 values")
+                && Has(probes, "Mean 0 / SD 0.5") && Has(probes, "0.01"),
+            "inspection reports the observed outputs and parameter gradient: " + probes);
         auto const original = io.DisplaySize;
         io.DisplaySize.x = 480.F;
         Frame(view);
@@ -395,7 +398,8 @@ int Run()
         maskedWriter.WriteProbes({1, "actor", {probe}});
         studio::TrainingDashboardView masked(maskedPath);
         auto const empty = TabText(masked, studio::TrainingDashboardView::Tab::Probes);
-        Check(Has(empty, "No sampled blocks with parameters") && !Has(empty, "looks healthy"),
+        Check(Has(empty, "No sampled blocks with parameters") && Has(empty, "No output samples")
+                && !Has(empty, "looks healthy"),
             "an empty observation is not a clean bill of health");
         WriteUpdate(maskedWriter, maskedLedger, 2);
         probe.samples = 64;
@@ -409,7 +413,7 @@ int Run()
         maskedWriter.WriteProbes({3, "actor", {probe}});
         masked.Refresh();
         auto const missing = TabText(masked, studio::TrainingDashboardView::Tab::Probes);
-        Check(Has(missing, "incomplete probe data") && !Has(missing, "No threshold crossed"),
+        Check(Has(missing, "incomplete probe data") && Has(missing, "missing") && !Has(missing, "No threshold crossed"),
             "JSON null for a parameter gradient cannot certify the block");
     }
     std::filesystem::remove(maskedPath);

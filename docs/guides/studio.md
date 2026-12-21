@@ -126,6 +126,10 @@ five tabs:
   gradient on one update cannot establish that learning has stopped. Recording
   depends on the backend. The graph MAPPO runner exports these events at the
   configured interval. The single-agent graph runner currently exports none.
+  Open **Inspect block values** for the selected network at its latest probe.
+  Each row gives the output count, mean, standard deviation, range and recorded
+  gradient norm. The count refers to scalar outputs across samples and units.
+  A gradient can be recorded independently of the output count.
 - **Speed**: where the time goes (decisions, environment, record, update) and what would
   make training faster.
 - **Settings**: the run's hyper-parameters, read only.
