@@ -5,6 +5,7 @@
  * @verbatim
  * ppokit-viewer --view LIBRARY [--view-name NAME] [--port 47000] [--config JSON]
  * ppokit-viewer --view LIBRARY --replay FILE [--replay-rate FRAMES_PER_SECOND] [--xray FILE]
+ *               [--shift-project DIR --shift-policy FILE --coordinate J --delta D --lower L --upper U]
  * ppokit-viewer --view LIBRARY --replay FILE --replay-label TEXT --replay FILE --replay-label TEXT ...
  *               [--replay-start INDEX]
  * @endverbatim
@@ -15,6 +16,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -31,6 +33,17 @@ struct ReplaySource final
     std::string file;
     /** @brief Text of --replay-label; the name of the file without its extension when not given. */
     std::string label;
+};
+
+/** @brief A bounded change to one recorded observation, requested for a single replay. */
+struct ShiftOptions final
+{
+    std::string project;
+    std::string policy;
+    std::size_t coordinate = 0;
+    float delta = 0.F;
+    float lower = 0.F;
+    float upper = 0.F;
 };
 
 /** @brief What the command line asks of the viewer. */
@@ -51,6 +64,8 @@ struct ViewerOptions final
     std::string xray;
     /** @brief --help (or -h) was given: print ViewerUsage() and stop; nothing else is read. */
     bool help = false;
+    /** @brief Absent unless all six shift options are supplied. */
+    std::optional<ShiftOptions> shift;
 };
 
 /** @brief The usage text of ppokit-viewer, for --help and after a mistake on the command line. */
@@ -63,7 +78,7 @@ std::string ViewerUsage();
  * @throws std::invalid_argument for an unknown option, a missing --view, a number that does
  *         not read or is out of range (named with its option: "--port 'abc': expected a whole
  *         number from 1 to 65535"), a --replay-label before any --replay or after one that
- *         already has a label, or a --replay-start that is not the position of a replay given.
+ *         already has a label, a --replay-start outside the list, or invalid shift options.
  */
 ViewerOptions ParseViewerOptions(std::vector<std::string> const& arguments);
 

@@ -22,6 +22,7 @@
 #include "replay_switch.hpp"
 #include "viewer_options.hpp"
 #include "xray_panel.hpp"
+#include "shift_controller.hpp"
 
 #include "ppokit/view/replay.hpp"
 #include "ppokit/view/view_library.hpp"
@@ -37,6 +38,7 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -195,7 +197,17 @@ int main(int argc, char** argv)
             bool const replaying = playback.player != nullptr;
             std::string const firstReplay = replaying ? options.replays[playback.current].file : std::string();
             // X shows the panel, Tab changes the agent; nothing without a file beside the replay.
-            ppokit::viewer::XrayOverlay xray(options.xray, firstReplay);
+            auto const initialXray = options.shift && options.xray.empty()
+                ? ppokit::view::XrayPathFor(firstReplay).string() : options.xray;
+            ppokit::viewer::XrayOverlay xray(initialXray, firstReplay);
+            std::optional<ppokit::viewer::ShiftController> shift;
+            if (options.shift)
+            {
+                if (!xray.Loaded()) throw std::invalid_argument("input shift requires a recorded X-ray");
+                ppokit::viewer::ValidateShiftReplay(xray.Recording(), playback.Frames(), *options.shift);
+                shift.emplace(*options.shift);
+                playback.player->Step(0);
+            }
             std::uint16_t const port = replaying ? std::uint16_t{0} : options.port;
             std::optional<ppokit::view::ViewerSession> session(std::in_place, library, options.viewName, port, options.config);
             SetWindowTitle((std::string("PPOKit viewer - ") + session->ViewName()).c_str());
@@ -226,6 +238,17 @@ int main(int argc, char** argv)
                 {
                     session->Poll();
                 }
+                ppokit::viewer::XrayPanelSection const* comparison = nullptr;
+                if (shift)
+                {
+                    using ppokit::viewer::ShiftKey;
+                    auto key = ShiftKey::None;
+                    if (IsKeyPressed(KEY_R)) key = ShiftKey::Reset;
+                    else if (IsKeyPressed(KEY_F7)) key = ShiftKey::Decrease;
+                    else if (IsKeyPressed(KEY_F8)) key = ShiftKey::Increase;
+                    comparison = shift->Update(xray.Recording(), playback.player->Index(),
+                        xray.Visible() && playback.player->Paused(), key);
+                }
                 session->Input(ReadInput());
                 BeginDrawing();
                 PpokitDraw const draw =
@@ -236,7 +259,7 @@ int main(int argc, char** argv)
                     ppokit::view::ReplayFrame const& frame = playback.Frames()[*shown];
                     DrawReplayStatus(*playback.player, frame, ppokit::viewer::ReplayStatusName(options, playback.current),
                         ppokit::viewer::ReplayKeysHint(playback.replays.size() > 1, xray.Loaded(), xray.Agents()));
-                    xray.Draw(frame.episode, frame.step);
+                    xray.Draw(frame.episode, frame.step, comparison);
                 }
                 else
                 {

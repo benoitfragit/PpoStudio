@@ -115,7 +115,8 @@ inline constexpr float XrayPanelWidth = 380.F;
  *        the room. Rows that do not fit above the curves are left out, and a last line says
  *        how many ("... 6 more rows").
  */
-void DrawXrayPanel(XrayPanelModel const& model, float x, float y, float width, float height);
+void DrawXrayPanel(XrayPanelModel const& model, float x, float y, float width, float height,
+    XrayPanelSection const* shift = nullptr);
 
 /**
  * @brief The panel as the viewer uses it during a replay: the file, whether it is shown, and
@@ -149,7 +150,10 @@ public:
     /** @brief Applies the X and Tab keys pressed since the previous frame. */
     void ReadKeys() noexcept;
     /** @brief Draws the panel for the replay frame shown, when it is visible. */
-    void Draw(std::uint32_t episode, std::uint32_t step);
+    void Draw(std::uint32_t episode, std::uint32_t step, XrayPanelSection const* shift = nullptr);
+    /** @brief The shift controller is bound to this single replay for its entire lifetime. */
+    view::Xray const& Recording() const { return xray_.value(); }
+    bool Visible() const noexcept { return visible_; }
 
 private:
     std::optional<view::Xray> xray_;

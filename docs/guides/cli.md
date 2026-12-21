@@ -239,6 +239,37 @@ are unnecessary. Supported graphs are single-agent and feed-forward, with one
 always-active unmasked categorical action, no native component blocks and no
 embeddings. A set element cannot be the changed input.
 
+### Try a shift in the viewer
+
+Open one replay and its matching X-ray. From the installed Pong project directory,
+after evaluating `pong_confirmation` with `--replay --xray`, run
+
+```sh
+ppokit-viewer --view pong_visualiser --replay checkpoints/evaluation_pong_confirmation.ppkr \
+  --shift-project . --shift-policy checkpoints/policy.ppokit \
+  --coordinate 4 --delta 0.1 --lower -1 --upper 1
+```
+
+The replay starts paused with the X-ray open. Press **F7** to subtract one step
+or **F8** to add one. Repeated steps are relative to the original input. Use a
+positive step and valid bounds in the same units as the recording. The example
+changes the paddle position. Read each line from recorded to shifted. Green
+marks the shifted choice in the comparison. The distribution and curves below
+still describe the recording.
+
+**R** clears the comparison. Moving to a different frame, resuming playback or
+hiding the panel also clears it. One calculation runs at a time. While it runs,
+further step keys are ignored. A discarded calculation can finish in the
+background, and closing the viewer waits for it. If the panel reports an
+unavailable shift, the console gives the reason.
+
+Use an unchanged policy file. Relative policy paths start at the shift project.
+The viewer checks frame count and episode and step numbers against the X-ray.
+Matching numbers alone cannot establish that the two files came from the same
+evaluation. Keep the replay and its X-ray together. The same policy, graph
+and coordinate restrictions as `xray-shift` apply. Omit all six shift options
+for ordinary playback.
+
 ## play
 
 ```

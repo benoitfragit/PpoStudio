@@ -30,7 +30,8 @@ position (coordinate 4) and compare the probabilities of left, stay and right.
 ```
 
 The [sensitivity check](../../docs/guides/cli.md#xray-shift) leaves both the
-recording and the policy untouched.
+recording and the policy untouched. To change the input while paused, use the
+[interactive viewer](../../docs/guides/cli.md#try-a-shift-in-the-viewer).
 
 Start in `src/task.hpp` for reset, physics and rewards. `src/environment.cpp` connects the task
 to PPOKit. `src/world.hpp` and `src/visualiser.cpp` define what the viewer receives and draws.
