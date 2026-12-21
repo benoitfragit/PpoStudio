@@ -89,7 +89,7 @@ void DrawBar(XrayPanelRow const& row, float x, float y, float width)
     DrawLineV({middle, y + 1.F}, {middle, y + RowHeight - 1.F}, Frame);
 }
 
-void DrawRow(Cursor& cursor, XrayPanelRow const& row)
+void DrawRow(Cursor& cursor, XrayPanelRow const& row, float reservedWidth)
 {
     if (!cursor.Fits(RowHeight))
     {
@@ -102,9 +102,27 @@ void DrawRow(Cursor& cursor, XrayPanelRow const& row)
     // The value ends the row, whole: the bar gives up the room it needs.
     float const valueWidth = static_cast<float>(MeasureText(row.value.c_str(), TextSize));
     float const valueLeft = std::max(barLeft, cursor.x + cursor.width - valueWidth);
-    float const barWidth = std::min(cursor.width * BarShare, valueLeft - Margin - barLeft);
-    DrawText(row.label.c_str(), static_cast<int>(cursor.x), static_cast<int>(cursor.y), TextSize, color);
-    if (row.bar != XrayBar::None && barWidth >= SmallestBar)
+    float const barRight = std::min(valueLeft, cursor.x + cursor.width - reservedWidth);
+    float const barWidth = std::min(cursor.width * BarShare, barRight - Margin - barLeft);
+    float const labelWidth = static_cast<float>(MeasureText(row.label.c_str(), TextSize));
+    float const labelRoom = valueLeft - Margin - cursor.x;
+    if (labelWidth <= labelRoom)
+    {
+        DrawText(row.label.c_str(), static_cast<int>(cursor.x), static_cast<int>(cursor.y), TextSize, color);
+    }
+    else
+    {
+        // Keep the coordinate visible even when the name cannot fit next to its value.
+        int const room = static_cast<int>(labelRoom) - MeasureText("...", TextSize);
+        if (room > 0)
+        {
+            BeginScissorMode(static_cast<int>(cursor.x), static_cast<int>(cursor.y), room, static_cast<int>(RowHeight));
+            DrawText(row.label.c_str(), static_cast<int>(cursor.x), static_cast<int>(cursor.y), TextSize, color);
+            EndScissorMode();
+            DrawText("...", static_cast<int>(cursor.x) + room, static_cast<int>(cursor.y), TextSize, color);
+        }
+    }
+    if (row.bar != XrayBar::None && barWidth >= SmallestBar && labelWidth <= barLeft - cursor.x)
     {
         DrawBar(row, barLeft, cursor.y, barWidth);
     }
@@ -112,13 +130,13 @@ void DrawRow(Cursor& cursor, XrayPanelRow const& row)
     cursor.y += RowHeight;
 }
 
-void DrawSection(Cursor& cursor, XrayPanelSection const& section)
+void DrawSection(Cursor& cursor, XrayPanelSection const& section, float reservedWidth = 0.F)
 {
     cursor.y += SectionGap;
     DrawLine(cursor, section.title, TextSize, SectionColor);
     for (XrayPanelRow const& row : section.rows)
     {
-        DrawRow(cursor, row);
+        DrawRow(cursor, row, reservedWidth);
     }
 }
 
@@ -215,7 +233,8 @@ void DrawCurves(XrayPanelModel const& model, Rectangle area)
 
 } // namespace
 
-void DrawXrayPanel(XrayPanelModel const& model, float x, float y, float width, float height)
+void DrawXrayPanel(XrayPanelModel const& model, float x, float y, float width, float height,
+    XrayPanelSection const* shift)
 {
     DrawRectangleRec({x, y, width, height}, Background);
     DrawRectangleLinesEx({x, y, width, height}, 1.F, Frame);
@@ -226,6 +245,12 @@ void DrawXrayPanel(XrayPanelModel const& model, float x, float y, float width, f
     for (std::string const& note : model.notes)
     {
         DrawLine(cursor, note, TextSize, NoteColor);
+    }
+    if (shift)
+    {
+        // The two percentages vary in width. Compare all shifted probabilities on one scale.
+        auto const reserved = static_cast<float>(MeasureText("100.00% -> 100.00%", TextSize));
+        DrawSection(cursor, *shift, reserved);
     }
     for (XrayPanelSection const& section : model.sections)
     {
@@ -279,7 +304,7 @@ void XrayOverlay::ReadKeys() noexcept
     }
 }
 
-void XrayOverlay::Draw(std::uint32_t episode, std::uint32_t step)
+void XrayOverlay::Draw(std::uint32_t episode, std::uint32_t step, XrayPanelSection const* shift)
 {
     if (!xray_ || !visible_)
     {
@@ -301,7 +326,7 @@ void XrayOverlay::Draw(std::uint32_t episode, std::uint32_t step)
     float const x = static_cast<float>(GetScreenWidth()) - XrayPanelWidth;
     if (modelValid_)
     {
-        DrawXrayPanel(model_, x, 0.F, XrayPanelWidth, std::max(0.F, static_cast<float>(GetScreenHeight()) - StatusBand));
+        DrawXrayPanel(model_, x, 0.F, XrayPanelWidth, std::max(0.F, static_cast<float>(GetScreenHeight()) - StatusBand), shift);
         return;
     }
     DrawText("X-ray: this frame was not recorded", static_cast<int>(x + Margin), static_cast<int>(Margin), TextSize,

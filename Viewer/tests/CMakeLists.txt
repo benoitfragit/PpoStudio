@@ -17,3 +17,11 @@ add_executable(PPOKitXrayPanelTests xray_panel_tests.cpp "${PROJECT_SOURCE_DIR}/
 target_include_directories(PPOKitXrayPanelTests PRIVATE "${PROJECT_SOURCE_DIR}/Viewer/xray")
 target_link_libraries(PPOKitXrayPanelTests PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)
 add_test(NAME PPOKitXrayPanelTests COMMAND PPOKitXrayPanelTests)
+
+add_executable(PPOKitShiftControllerTests shift_controller_tests.cpp
+    "${PROJECT_SOURCE_DIR}/Viewer/xray/shift_controller.cpp")
+target_include_directories(PPOKitShiftControllerTests PRIVATE
+    "${PROJECT_SOURCE_DIR}/Viewer/xray" "${PROJECT_SOURCE_DIR}/Viewer/playback")
+target_link_libraries(PPOKitShiftControllerTests PRIVATE PPOKit::XrayProbe PPOKit::View)
+add_test(NAME PPOKitShiftControllerTests COMMAND PPOKitShiftControllerTests)
+set_tests_properties(PPOKitShiftControllerTests PROPERTIES TIMEOUT 20)

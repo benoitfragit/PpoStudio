@@ -1,7 +1,7 @@
 /**
  * @file tools/ppokit_run_tools.hpp
  * @brief The commands of ppokit-run that need no library of the project: `rewards`, `report`, `sweep`,
- *        `export` and `tune`; and the project copy and file writer they share with `bench`.
+ *        `export`, `xray-shift` and `tune`; and the project copy and file writer they share with `bench`.
  */
 #pragma once
 
@@ -53,7 +53,7 @@ public:
     explicit ToolUsageError(std::string const& message);
 };
 
-/** @brief True when argv names a tool command (rewards, report, sweep, export, tune). */
+/** @brief True when argv names a tool command (rewards, report, sweep, export, xray-shift, tune). */
 bool IsTool(int argc, char** argv);
 
 /** @brief Runs the tool command; its exit code. @throws ToolUsageError, std::exception. */

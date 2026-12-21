@@ -26,6 +26,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <iterator>
 #include <memory>
@@ -402,6 +403,33 @@ int main()
         auto const other = network::NetworkLibrary::Open(PPOKIT_SHARED_GRAPH_NETWORK, {}, &differentTask);
         shared->VerifyTaskContract(schema::SemanticHash(graphTask));
         other->VerifyTaskContract(schema::SemanticHash(differentTask));
+        {
+            // Exercise the raw optional ABI, including failures hidden by the C++ wrapper.
+            std::unique_ptr<void, decltype(&component::CloseNativeModule)> const module(
+                component::OpenNativeModule(PPOKIT_SHARED_GRAPH_NETWORK), &component::CloseNativeModule);
+            auto const read = reinterpret_cast<PpokitReadProbeV1>(
+                component::NativeSymbol(module.get(), "ppokit_learner_probe_v1"));
+            auto const& api = shared->Functions();
+            char error[512]{};
+            std::unique_ptr<PpokitLearner, decltype(api.learnerDestroy)> const raw(
+                api.graphLearnerCreate(project.string().c_str(), Seed, schema::SemanticHash(graphTask), error,
+                    sizeof(error)), api.learnerDestroy);
+            Check(read && raw, "open a raw learner for probe error checks");
+            if (read && raw)
+            {
+                auto invalid = [&] {
+                    PpokitBlockProbe output{};
+                    return read(raw.get(), 0, &output) != 0;
+                };
+                auto otherReader = std::async(std::launch::async, invalid);
+                bool const invalidRefused = invalid();
+                Check(otherReader.get() && invalidRefused && Contains(api.learnerError(raw.get()), "probe"),
+                    "concurrent out-of-range reads leave a diagnostic after both readers finish");
+                PpokitUpdateStatistics empty{};
+                Check(api.learnerUpdate(raw.get(), &empty) != 0 && Contains(api.learnerError(raw.get()), "full rollout"),
+                    "a later update failure replaces the probe diagnostic");
+            }
+        }
         Check(std::string(shared->Info().task) == graphTask.name && std::string(other->Info().task) == differentTask.name
                 && shared->Info().observationSize == graphTask.observation.size
                 && other->Info().observationSize == differentTask.observation.size,
@@ -417,8 +445,51 @@ int main()
         sharedPolicy.Act(observation.data(), mean.data(), true);
         Check(mean == reference.Mean(observation), "shared graph DLL opens the unchanged policy format");
         network::Learner sharedResumed(shared, project, Seed);
+        Check(sharedLearner.Probes().empty(), "single-agent probes are off by default");
+        sharedResumed.SetProbeInterval(2);
         sharedResumed.Load(training);
         Check(sharedResumed.Updates() == 1, "shared graph DLL resumes the unchanged training format");
+
+        auto nextUpdate = [&] {
+            auto probeTask = reach_example::MakeTask(3);
+            CollectThroughDll(sharedResumed, probeTask);
+            return sharedResumed.Update().updates;
+        };
+        Check(sharedResumed.Probes().empty(), "no probes before the first resumed update");
+        Check(nextUpdate() == 2, "resume schedules probes from the loaded counter");
+        // Share the first read of a fresh snapshot. In a race-enabled build both
+        // readers must see the same storage even when neither has read a block yet.
+        std::promise<void> start;
+        auto reading = std::async(std::launch::async, [&sharedResumed, gate = start.get_future()] {
+            gate.wait();
+            return sharedResumed.Probes();
+        });
+        start.set_value();
+        auto const probes = sharedResumed.Probes();
+        auto const concurrent = reading.get();
+        Check(probes.size() == concurrent.size() && !probes.empty()
+                && probes.front().block == concurrent.front().block && probes.back().type == concurrent.back().type
+                && probes.front().mean == concurrent.front().mean && probes.back().samples == concurrent.back().samples,
+            "concurrent first reads share stable actor and critic summaries");
+        Check(probes.size() >= 2 && probes.front().network && probes.back().network
+                && std::string(probes.front().network) == "actor"
+                && std::string(probes.back().network) == "critic" && probes.front().samples > 0
+                && probes.back().samples > 0,
+            "update two publishes both networks, with names valid after reading all blocks");
+        bool emptyRefused = false;
+        try { sharedResumed.Update(); }
+        catch (std::exception const& error) { emptyRefused = Contains(error.what(), "full rollout"); }
+        Check(emptyRefused && sharedResumed.Updates() == 2 && sharedResumed.Probes().empty(),
+            "a rejected update hides old probes without advancing the schedule");
+        Check(nextUpdate() == 3 && sharedResumed.Probes().empty(), "the odd update has no probes");
+        Check(nextUpdate() == 4 && !sharedResumed.Probes().empty(), "the next even update is probed");
+        sharedResumed.Load(training);
+        Check(sharedResumed.Probes().empty(), "loading invalidates the previous update's probes");
+        Check(nextUpdate() == 2 && !sharedResumed.Probes().empty(), "the interval survives loading");
+        sharedResumed.SetProbeInterval(0);
+        Check(sharedResumed.Probes().empty(), "disabling clears the published probes");
+        sharedResumed.Load(training);
+        Check(nextUpdate() == 2 && sharedResumed.Probes().empty(), "disabled probes stay off on even updates");
 
         // A partially collected rollout belongs to the current policy and must not be
         // silently dropped by a save or combined with the weights of another checkpoint.

@@ -32,6 +32,13 @@ absolute target), the policy evaluated and played (BEST, LATEST, a custom file),
 collection threads, **Keep learning history** (`--history-every`, needed by the Time
 machine) and the graceful stop timeout.
 
+For a single-agent project that trains with `ppokit-run` and `ppokit_graph_network`,
+check **Record PPO probes** and choose the interval in updates (initially 10).
+Inspect the results in **Run → Probes**. Smaller intervals grow the journal faster.
+Unchecking restores the project command, including any interval it declares.
+If an older module refuses the option, uncheck it or update the runner and graph
+module together. This choice stays in the current window.
+
 The menu has four parts. A page whose files have a problem carries an amber dot; hovering
 it shows the message, which is also the first line of the page.
 
@@ -125,7 +132,12 @@ five tabs:
   saturation, so the warning requires an explicit tanh or sigmoid label. A small
   gradient on one update cannot establish that learning has stopped. Recording
   depends on the backend. The graph MAPPO runner exports these events at the
-  configured interval. The single-agent graph runner currently exports none.
+  configured interval. For a single-agent graph, use **Record PPO probes** or start training with
+  [`--probe-every N`](cli.md) and open the project to inspect the recorded updates.
+  Open **Inspect block values** for the selected network at its latest probe.
+  Each row gives the output count, mean, standard deviation, range and recorded
+  gradient norm. The count refers to scalar outputs across samples and units.
+  A gradient can be recorded independently of the output count.
 - **Speed**: where the time goes (decisions, environment, record, update) and what would
   make training faster.
 - **Settings**: the run's hyper-parameters, read only.

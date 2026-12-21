@@ -7,6 +7,7 @@
 
 #include <imgui.h>
 #include <algorithm>
+#include <charconv>
 #include <filesystem>
 #include <initializer_list>
 #include <stdexcept>
@@ -26,6 +27,7 @@ constexpr float ThreadsFieldWidthInEms = 8.F;
 constexpr int MinimumHistoryEvery = 1;
 constexpr int MaximumHistoryEvery = 1000000;
 constexpr float HistoryFieldWidthInEms = 6.F;
+constexpr int MaximumProbeEvery = 1000000;
 
 void EraseOptions(std::vector<std::string>& args, std::initializer_list<std::string_view> flags, bool withValue)
 {
@@ -78,10 +80,35 @@ void DrawPolicy(schema::Project const& project, schema::ProjectCommand command, 
 }
 } // namespace
 
+void LaunchSettings::ConfigureProbes(schema::Project const& project, std::size_t maximumAgents)
+{
+    // Use the loaded manifest only. The runner checks the actual extension before training.
+    auto const& train = project.program.train;
+    offerProbes_ = maximumAgents == 1 && train && !train->arguments.empty() && train->arguments.front() == "train"
+        && std::filesystem::path(schema::CommandExecutable(project, schema::ProjectCommand::Train)).stem() == "ppokit-run"
+        && std::filesystem::path(project.networkLibrary).stem() == "ppokit_graph_network";
+    if (!offerProbes_) recordProbes = false;
+}
+
 std::vector<std::string> LaunchSettings::Arguments(schema::ProjectCommand command, std::vector<std::string> args) const
 {
     if (command == schema::ProjectCommand::Train)
     {
+        if (offerProbes_ && recordProbes)
+        {
+            // Validate before any rewrites. A missing interval must never consume --resume or --fresh.
+            for (std::size_t i = 0; i < args.size(); ++i)
+            {
+                if (args[i] != "--probe-every") continue;
+                if (++i == args.size()) throw std::runtime_error("Missing project value for --probe-every.");
+                auto const& value = args[i];
+                auto const end = value.data() + value.size();
+                std::uint32_t interval = 0;
+                auto const parsed = std::from_chars(value.data(), end, interval);
+                if (parsed.ec != std::errc{} || parsed.ptr != end || interval == 0)
+                    throw std::runtime_error("Cannot override an invalid or ambiguous --probe-every in the project command.");
+            }
+        }
         if (start != Start::Project)
         {
             EraseOptions(args, {"--fresh", "--resume"}, false);
@@ -105,6 +132,11 @@ std::vector<std::string> LaunchSettings::Arguments(schema::ProjectCommand comman
             EraseOptions(args, {"--history-every"}, true);
             args.insert(args.end(), {"--history-every",
                 std::to_string(std::clamp(historyEvery, MinimumHistoryEvery, MaximumHistoryEvery))});
+        }
+        if (offerProbes_ && recordProbes)
+        {
+            EraseOptions(args, {"--probe-every"}, true);
+            args.insert(args.end(), {"--probe-every", std::to_string(std::clamp(probeEvery, 1, MaximumProbeEvery))});
         }
     }
     else
@@ -216,6 +248,19 @@ void LaunchSettings::DrawRunnerOptions(schema::Project const& project,
         resume.string().c_str());
     ImGui::SeparatorText("Learning history");
     DrawHistory();
+    if (offerProbes_)
+    {
+        ImGui::Checkbox("Record PPO probes", &recordProbes);
+        ItemTooltip("Record actor and critic block outputs and gradients for Run > Probes. "
+                    "Requires a runner and graph module with probe support. Uncheck to use the project command.");
+        if (recordProbes)
+        {
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * HistoryFieldWidthInEms);
+            ImGui::InputInt("Updates between probes", &probeEvery, 0);
+            probeEvery = std::clamp(probeEvery, 1, MaximumProbeEvery);
+            ItemTooltip("Smaller intervals add more records to the training journal.");
+        }
+    }
     DrawCollectionThreads();
     ImGui::SeparatorText("Evaluation and inference");
     MutedWrapped("Choose a policy for each command. LATEST is the last trained policy. BEST uses the promoted "

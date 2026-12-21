@@ -13,6 +13,7 @@
  * docs/guides/training-stability.md. CopyProject, the copy of a project, is shared with `bench`.
  */
 #include "ppokit_run_tools.hpp"
+#include "xray_shift.hpp"
 
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/component/native_module.hpp"
@@ -35,6 +36,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -43,6 +45,7 @@
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -2021,6 +2024,56 @@ int Export(int argc, char** argv)
     return 0;
 }
 
+/** @brief Read one X-ray decision and compare it with a bounded change of one input. */
+int XrayShift(int argc, char** argv)
+{
+    std::map<std::string, std::string> values;
+    for (int i = 2; i < argc; ++i)
+    {
+        std::string const name = argv[i];
+        if (!values.emplace(name, Value(argc, argv, i, name)).second)
+            throw ToolUsageError("duplicate xray-shift argument: " + name);
+    }
+    for (auto const* name : {"--project", "--policy", "--xray-file", "--record", "--coordinate", "--delta", "--lower", "--upper"})
+    {
+        if (!values.count(name) || values.at(name).empty())
+            throw ToolUsageError(std::string("xray-shift requires ") + name);
+    }
+    if (values.size() != 8) throw ToolUsageError("unknown xray-shift argument");
+
+    auto const number = [&](char const* name, auto& result) {
+        auto const& text = values.at(name);
+        auto const end = text.data() + text.size();
+        auto const parsed = std::from_chars(text.data(), end, result);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(result))
+            throw ToolUsageError(std::string("invalid xray-shift value for ") + name);
+    };
+    std::size_t record, coordinate;
+    float delta, lower, upper;
+    number("--record", record);
+    number("--coordinate", coordinate);
+    number("--delta", delta);
+    number("--lower", lower);
+    number("--upper", upper);
+
+    auto const project = schema::LoadProject(values.at("--project"));
+    view::XrayReader reader(project.root / values.at("--xray-file"));
+    RequireShiftHeader(reader.Header());
+    view::XrayRecord decision;
+    reader.Read(record, decision);
+    auto const result = MeasureProjectShift(project, values.at("--policy"), reader.Header(), decision,
+        coordinate, delta, lower, upper);
+    Json const output{
+        {"policy_sha256", result.policySha256}, {"record", record}, {"episode", result.episode}, {"step", result.step},
+        {"coordinate", coordinate}, {"delta", delta}, {"lower", lower}, {"upper", upper},
+        {"original", {{"input", result.before}, {"action", result.originalAction},
+                         {"probabilities", result.originalProbabilities}}},
+        {"shifted", {{"input", result.after}, {"action", result.shiftedAction},
+                        {"probabilities", result.shiftedProbabilities}}}};
+    std::cout << output.dump() << '\n';
+    return 0;
+}
+
 } // namespace
 
 schema::Project CopyProject(fs::path const& project, fs::path const& target)
@@ -2044,7 +2097,7 @@ bool IsTool(int argc, char** argv)
     if (argc < 2) return false;
     std::string const command = argv[1];
     return command == "rewards" || command == "report" || command == "sweep" || command == "export"
-        || command == "tune";
+        || command == "tune" || command == "xray-shift";
 }
 
 int RunTool(int argc, char** argv)
@@ -2053,6 +2106,7 @@ int RunTool(int argc, char** argv)
     if (command == "rewards") return Rewards(argc, argv);
     if (command == "report") return Report(argc, argv);
     if (command == "export") return Export(argc, argv);
+    if (command == "xray-shift") return XrayShift(argc, argv);
     if (command == "tune") return Tune(argc, argv);
     return Sweep(argc, argv);
 }
@@ -2060,6 +2114,8 @@ int RunTool(int argc, char** argv)
 void PrintToolUsage(std::ostream& stream)
 {
     stream << "ppokit-run rewards --project DIR | --journal FILE [--last N]\n"
+              "ppokit-run xray-shift --project DIR --policy FILE --xray-file FILE --record I --coordinate J\n"
+              "                      --delta D --lower L --upper U\n"
               "ppokit-run report (--project DIR [--journal FILE] | --journal FILE) [--output FILE.html]\n"
               "ppokit-run sweep --project DIR --spec FILE [--parallel N] [--resume]\n"
               "ppokit-run export --project DIR --output FILE.h [--model BEST|LATEST | --policy FILE] [--name PREFIX]\n"

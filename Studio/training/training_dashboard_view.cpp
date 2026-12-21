@@ -9,6 +9,7 @@
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/ppo_help.hpp"
 #include "ppokit/editor/run_health.hpp"
 #include "ppokit/schema/task_schema.hpp"
@@ -201,6 +202,52 @@ void TimeBar(char const* caption, editor::TimeShares const& shares)
     }
     ImGui::SameLine();
     MonoText(total.c_str(), FaintText);
+}
+
+/** @brief Inspect one recorded update without averaging across networks or filling gaps. */
+void DrawBlockValues(runtime::ProbeRecord const& record)
+{
+    if (!ImGui::TreeNodeEx("Inspect block values", ImGuiTreeNodeFlags_SpanAvailWidth))
+    {
+        return;
+    }
+    MutedWrapped("SD is the standard deviation of the outputs. Gradient is the recorded mean L2 norm.");
+    auto number = [](double value) { return std::isfinite(value) ? editor::GeneralText(value, 5) : "missing"; };
+    if (ImGui::BeginTable("probe-values", 3, ImGuiTableFlags_BordersInnerH))
+    {
+        ImGui::TableSetupColumn("Block", ImGuiTableColumnFlags_WidthStretch, 1.F);
+        ImGui::TableSetupColumn("Outputs", ImGuiTableColumnFlags_WidthStretch, 1.8F);
+        ImGui::TableSetupColumn("Gradient", ImGuiTableColumnFlags_WidthStretch, 1.F);
+        ImGui::TableHeadersRow();
+        for (auto const& block : record.blocks)
+        {
+            ImGui::TableNextColumn();
+            ImGui::TextWrapped("%s", block.block.c_str());
+            MutedWrapped(block.type.c_str());
+            ImGui::TableNextColumn();
+            if (block.samples == 0)
+            {
+                MutedWrapped("No output samples");
+            }
+            else
+            {
+                ImGui::TextWrapped("%zu values", block.samples);
+                ImGui::TextWrapped("Mean %s / SD %s", number(block.mean).c_str(), number(block.deviation).c_str());
+                ImGui::TextWrapped("Range %s to %s", number(block.minimum).c_str(), number(block.maximum).c_str());
+            }
+            ImGui::TableNextColumn();
+            if (block.hasGradient)
+            {
+                ImGui::TextWrapped("%s", number(block.gradientNorm).c_str());
+            }
+            else
+            {
+                MutedWrapped("Not recorded");
+            }
+        }
+        ImGui::EndTable();
+    }
+    ImGui::TreePop();
 }
 
 } // namespace
@@ -948,6 +995,7 @@ void TrainingDashboardView::DrawProbeRemarks(std::string const& network)
     if (checked == 0)
     {
         StatusLine(editor::Health::Unknown, "No sampled blocks with parameters.", scope.c_str());
+        DrawBlockValues(*latest);
         return;
     }
     std::vector<editor::ProbeRemark> const remarks = editor::CheckProbes(*log_, network);
@@ -956,13 +1004,16 @@ void TrainingDashboardView::DrawProbeRemarks(std::string const& network)
     if (remarks.empty())
     {
         StatusLine(editor::Health::Unknown, "No threshold crossed.", coverage.c_str());
-        return;
     }
-    MutedWrapped(coverage.c_str());
-    for (editor::ProbeRemark const& remark : remarks)
+    else
     {
-        StatusLine(editor::Health::Watch, remark.message.c_str());
+        MutedWrapped(coverage.c_str());
+        for (editor::ProbeRemark const& remark : remarks)
+        {
+            StatusLine(editor::Health::Watch, remark.message.c_str());
+        }
     }
+    DrawBlockValues(*latest);
 }
 
 void TrainingDashboardView::DrawProbePlot(std::string const& network)

@@ -9,7 +9,7 @@
  *
  * @verbatim
  * ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N] [--fresh | --resume] [--until-passed SUITE]
- *                  [--evaluate-every N] [--max-seconds S] [--threads auto|N]
+ *                  [--evaluate-every N] [--max-seconds S] [--threads auto|N] [--probe-every N]
  * ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--replay [--xray]]
  * ppokit-run play  --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE] [--realtime [--step-seconds S]]
  * ppokit-run timeline --project DIR [--suite NAME] [--episodes E] [--xray]
@@ -167,6 +167,8 @@ struct Options final
     /** @brief With --until-update: the update to reach (absolute), instead of `updates` more. */
     std::optional<std::uint64_t> untilUpdate;
     std::optional<std::uint64_t> saveEvery;
+    /** @brief Single-agent train only: updates between probe records, zero when omitted. */
+    std::uint32_t probeEvery = 0;
     bool fresh = false;
     bool requireResume = false;
     std::optional<std::uint64_t> episodes;
@@ -393,6 +395,13 @@ Options ParseOptions(int argc, char** argv)
         {
             options.policy = argv[++index];
         }
+        else if (argument == "--probe-every")
+        {
+            std::string const value = argv[++index];
+            auto const parsed = std::from_chars(value.data(), value.data() + value.size(), options.probeEvery);
+            if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || options.probeEvery == 0)
+                throw UsageError("--probe-every requires a positive 32-bit integer: '" + value + "'");
+        }
         else if (argument == "--evaluate-every")
         {
             options.evaluateEvery = ReadCount(argument, argv[++index]);
@@ -467,6 +476,8 @@ Options ParseOptions(int argc, char** argv)
     }
     if (options.threads && options.command != "train" && options.command != "bench")
         throw UsageError("--threads applies to train and bench");
+    if (options.probeEvery != 0 && options.command != "train")
+        throw UsageError("--probe-every applies only to train");
     if (!options.json.empty() && options.command != "bench")
         throw UsageError("--json applies to bench");
     if (!options.rewardWeights.empty() && options.command != "train")
@@ -514,7 +525,7 @@ Options ParseOptions(int argc, char** argv)
 void PrintUsage(std::ostream& stream)
 {
     stream << "ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N] [--fresh | --resume] [--until-passed SUITE]\n"
-              "                 [--evaluate-every N] [--max-seconds S] [--threads auto|N] [--reward-weights FILE]\n"
+              "                 [--evaluate-every N] [--max-seconds S] [--threads auto|N] [--probe-every N] [--reward-weights FILE]\n"
               "                 [--no-curriculum | --curriculum FILE] [--history-every N [--history-keep K]]\n"
               "                 [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage]\n"
               "ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--environment-state FILE]\n"
@@ -2042,12 +2053,14 @@ public:
 class SingleTrainee final : public Trainee
 {
 public:
-    SingleTrainee(RunSetupNetwork const& network, fs::path const& project)
-        : learner_(network, project), undoesFailedUpdates_(network::UndoesFailedUpdates(network->Info().backend)),
+    SingleTrainee(RunSetupNetwork const& network, fs::path const& project, std::uint32_t probeEvery)
+        : learner_(network, project), probeEvery_(probeEvery),
+          undoesFailedUpdates_(network::UndoesFailedUpdates(network->Info().backend)),
           logProbabilities_(learner_.Environments()), values_(learner_.Environments()),
           nextValues_(learner_.Environments()), observations_(learner_.Environments()),
           actions_(learner_.Environments()), valued_(learner_.Environments())
     {
+        if (probeEvery_ != 0) learner_.SetProbeInterval(probeEvery_);
     }
 
     std::size_t Environments() const override { return values_.size(); }
@@ -2105,7 +2118,11 @@ public:
     {
         return Metrics(statistics);
     }
-    std::vector<runtime::ProbeRecord> UpdateProbes(std::uint64_t /*update*/) const override { return {}; }
+    std::vector<runtime::ProbeRecord> UpdateProbes(std::uint64_t update) const override
+    {
+        if (probeEvery_ == 0 || update % probeEvery_ != 0) return {};
+        return ProbeRecords(update, learner_.Probes());
+    }
     bool SetUpdateThreads(std::size_t threads) override { return learner_.SetUpdateThreads(threads); }
 
 private:
@@ -2173,6 +2190,7 @@ private:
     }
 
     network::Learner learner_;
+    std::uint32_t const probeEvery_;
     /** @brief The backend undoes a failed update (network::UndoesFailedUpdates). */
     bool undoesFailedUpdates_ = false;
     /** @brief What the learner decided for each environment, kept until its step is recorded. */
@@ -2336,7 +2354,7 @@ private:
     bool updated_ = false;
 };
 
-std::unique_ptr<Trainee> CreateTrainee(RunSetup const& setup)
+std::unique_ptr<Trainee> CreateTrainee(RunSetup const& setup, std::uint32_t probeEvery = 0)
 {
     RunSetupNetwork const& network = setup.network;
     fs::path const& project = setup.project.root;
@@ -2344,7 +2362,7 @@ std::unique_ptr<Trainee> CreateTrainee(RunSetup const& setup)
     {
         return std::make_unique<TeamTrainee>(network, project, setup.rolloutSteps);
     }
-    return std::make_unique<SingleTrainee>(network, project);
+    return std::make_unique<SingleTrainee>(network, project, probeEvery);
 }
 
 /**
@@ -2897,6 +2915,9 @@ std::vector<fs::path> TrainingOutputs(schema::Project const& project)
 int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
 {
     schema::Project const& project = setup.project;
+    // Reject unsupported probes before even creating a lock file or recovering an interrupted publication.
+    if (options.probeEvery != 0 && !setup.network->SupportsSingleAgentProbes())
+        throw UsageError("--probe-every: single-agent probe extension v1 unavailable. MAPPO uses its own probe settings.");
     runtime::WriterLock const writer(TrainingOutputs(project));
     fs::path const checkpoints = project.Checkpoints();
     fs::path const journalPath = project.Journal();
@@ -2913,7 +2934,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         throw std::runtime_error("published training checkpoint is missing: " + project.LatestCheckpoint().string());
     // From here to the journal nothing of a former run is moved or written: a run that is
     // refused (learner, curriculum, options, environment, observers) leaves the project as it is.
-    std::unique_ptr<Trainee> const trainee = CreateTrainee(setup);
+    std::unique_ptr<Trainee> const trainee = CreateTrainee(setup, options.probeEvery);
     RequireEnvironments(setup, *trainee);
     (void)GiveUpdateThreads(*trainee, options);
     std::optional<runtime::PublishedGeneration> generation;

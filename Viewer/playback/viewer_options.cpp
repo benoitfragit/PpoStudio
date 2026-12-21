@@ -4,11 +4,16 @@
  */
 #include "viewer_options.hpp"
 
+#include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <limits>
+#include <map>
 #include <stdexcept>
+#include <string_view>
 
 namespace ppokit::viewer {
 namespace {
@@ -62,6 +67,51 @@ bool AsksForHelp(std::vector<std::string> const& arguments)
         }
     }
     return false;
+}
+
+constexpr std::array<std::string_view, 6> ShiftFlags{
+    "--shift-project", "--shift-policy", "--coordinate", "--delta", "--lower", "--upper"};
+
+bool IsShiftFlag(std::string_view name)
+{
+    return std::find(ShiftFlags.begin(), ShiftFlags.end(), name) != ShiftFlags.end();
+}
+
+/** @brief Validate the complete group before the viewer opens a library or a window. */
+ShiftOptions ReadShift(std::vector<std::string> const& arguments)
+{
+    std::map<std::string_view, std::string_view> values;
+    for (std::size_t index = 0; index < arguments.size(); index += 2)
+    {
+        auto const& name = arguments[index];
+        if (index + 1 == arguments.size() || arguments[index + 1].empty() || arguments[index + 1].find("--") == 0)
+            throw std::invalid_argument("missing value for " + name);
+        if (!values.emplace(name, arguments[index + 1]).second)
+            throw std::invalid_argument("duplicate option for a single replay shift: " + name);
+    }
+    if (!values.count("--replay"))
+        throw std::invalid_argument("a shift requires exactly one --replay FILE");
+    for (auto const name : ShiftFlags)
+    {
+        if (!values.count(name)) throw std::invalid_argument("a shift requires " + std::string(name));
+    }
+    auto const number = [&](char const* name, auto& result) {
+        auto const text = values.at(name);
+        auto const end = text.data() + text.size();
+        auto const parsed = std::from_chars(text.data(), end, result);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(result))
+            throw std::invalid_argument(std::string("invalid shift value for ") + name);
+    };
+    ShiftOptions shift;
+    shift.project = values.at("--shift-project");
+    shift.policy = values.at("--shift-policy");
+    number("--coordinate", shift.coordinate);
+    number("--delta", shift.delta);
+    number("--lower", shift.lower);
+    number("--upper", shift.upper);
+    if (shift.delta <= 0.F) throw std::invalid_argument("--delta must be positive");
+    if (shift.lower >= shift.upper) throw std::invalid_argument("--lower must be less than --upper");
+    return shift;
 }
 
 /** @brief Names the replay given last, which must exist and have no label yet. */
@@ -146,11 +196,15 @@ std::string ViewerUsage()
 {
     return "Usage: ppokit-viewer --view LIBRARY [--view-name NAME] [--port 47000] [--config JSON]\n"
            "       ppokit-viewer --view LIBRARY --replay FILE [--replay-rate FRAMES_PER_SECOND] [--xray FILE]\n"
+           "                     [--shift-project DIR --shift-policy FILE --coordinate J --delta D --lower L --upper U]\n"
            "       ppokit-viewer --view LIBRARY --replay FILE --replay-label TEXT --replay FILE ... [--replay-start INDEX]\n"
            "\n"
            "Draws the world of a run with the view library (the visualiser of a project): live, listening\n"
            "for the frames its observer sends on --port, or playing back replays of `ppokit-run eval --replay`\n"
            "and `ppokit-run timeline`.\n"
+           "For one replay, give all six shift options together. J is a zero-based observation index,\n"
+           "D a positive step, and L and U finite bounds with L < U.\n"
+           "With the panel paused, F7/F8 subtract/add one step and R resets the input shift.\n"
            "Replay keys: Space pauses, Left and Right step, Up and Down change the speed, Home starts again;\n"
            "PageUp and PageDown change replay at the same step; X shows the decision X-ray, Tab its agent.\n";
 }
@@ -163,9 +217,15 @@ ViewerOptions ParseViewerOptions(std::vector<std::string> const& arguments)
         options.help = true;
         return options;
     }
-    // Options go by pairs; a last option without value is ignored, as it always was.
-    for (std::size_t index = 0; index + 1 < arguments.size(); index += 2)
+    for (std::size_t index = 0; index < arguments.size(); index += 2)
     {
+        if (IsShiftFlag(arguments[index]))
+        {
+            if (!options.shift) options.shift = ReadShift(arguments);
+            continue;
+        }
+        // Legacy invocations ignore a trailing option. ReadShift rejects it for shifts.
+        if (index + 1 == arguments.size()) break;
         ApplyOption(options, arguments[index], arguments[index + 1]);
     }
     if (options.library.empty())

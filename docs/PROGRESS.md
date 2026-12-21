@@ -23,8 +23,12 @@ The user documentation starts at [docs/mainpage.md](mainpage.md).
   Curricula promote by episodes, by evaluation or by update budget, and rehearse earlier
   stages by blocks counted per stage or over the whole run (`rehearsal_clock`).
 - **Inspection.** Replays and X-ray files for the viewer, `timeline`, `rewards` (reward
-  channel diagnosis), `report` (one HTML page), `bench`.
-- **Tuning.** `sweep` (variants of `training.json`) and `tune` (a short search around it).
+  channel diagnosis), `report` (one HTML page), `bench`. Single-agent graph PPO can
+  record block measurements with `--probe-every`. Use [xray-shift](guides/cli.md#xray-shift)
+  to compare categorical decisions before and after a bounded input change.
+- **Tuning.** [`sweep`](guides/cli.md#sweep) compares training settings and reward
+  weights across seeds and can rank runs by a task metric. `tune` performs a short
+  search around the current settings.
 - **Shipping.** `export` writes the trained actor as one self-contained C99 header; see
   [docs/guides/ship-your-agent.md](guides/ship-your-agent.md).
 - **Formats.** Checkpoints `ppokit.artifact/1`, BEST manifests `ppokit.best/2`, generations
@@ -32,14 +36,10 @@ The user documentation starts at [docs/mainpage.md](mainpage.md).
 
 ## Known limits
 
-- Behaviour that does not work yet is marked "a known bug" in
-  [docs/guides/troubleshooting.md](guides/troubleshooting.md) and the guides, with a
-  workaround where there is one. Among them: `--xray` must come before
-  `--project`; `sweep` cannot rank by a task metric and its `weights` variants have no
-  effect; the `reach` template needs its environment library copied next to the project
-  when it is built against an installed package.
-- `export` refuses actors with set inputs, convolutions or component libraries (so the
-  `team` template); see the limits in the shipping guide.
+- [Troubleshooting](guides/troubleshooting.md) covers missing libraries, command
+  errors and mismatches between an X-ray and the selected policy.
+- `export` supports set inputs and convolutions. It refuses actor blocks that require
+  a component library. See the [supported blocks](guides/ship-your-agent.md#limits).
 - Reward weights are compiled into the environment library: editing them in `task.json`
   without a rebuild changes nothing.
 - Time budgets (`--max-seconds`, `max_seconds`) limit one invocation; they take no part in

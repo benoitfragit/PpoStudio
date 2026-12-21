@@ -118,6 +118,8 @@ public:
     NetworkLibrary& operator=(NetworkLibrary const&) = delete;
 
     PpokitNetworkInfo const& Info() const noexcept { return info_; }
+    /** @brief Check the optional v1 interface before creating a learner. */
+    bool SupportsSingleAgentProbes() const;
     NetworkFunctions const& Functions() const noexcept { return functions_; }
     std::filesystem::path const& Path() const noexcept { return path_; }
 
@@ -205,6 +207,14 @@ public:
     void RestartEpisode();
     bool Full() const;
     PpokitUpdateStatistics Update();
+    /** @brief Sample single-agent graph updates divisible by every. Off by default.
+     *  Zero disables probing. A positive interval requires the optional v1 extension.
+     */
+    void SetProbeInterval(std::uint32_t every);
+    /** @brief Last update's probes, or empty when unavailable. Strings belong to the learner
+     *  until update, successful load, reconfiguration or destruction.
+     */
+    std::vector<PpokitBlockProbe> Probes() const;
     /** @brief Empty paths skip a file. */
     void Save(std::filesystem::path const& trainingFile, std::filesystem::path const& policyFile);
     void Load(std::filesystem::path const& trainingFile);

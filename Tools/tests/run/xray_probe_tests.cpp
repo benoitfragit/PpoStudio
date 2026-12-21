@@ -10,6 +10,7 @@
  * the checkpoint after N updates is the same with and without calling them.
  */
 #include "xray_probe.hpp"
+#include "xray_shift.hpp"
 
 #include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/component/native_module.hpp"
@@ -26,10 +27,12 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -552,6 +555,229 @@ void ShadowOfACategoricalPolicy()
     Check(sameValue, "categorical probe: the recorded value equals the learner's own value");
 }
 
+/** @brief Independent softmax for the synthetic paddle policy. */
+bool PaddleProbabilities(std::vector<double> const& probabilities, double x)
+{
+    double const left = std::exp(-x);
+    double const stay = std::exp(0.5);
+    double const right = std::exp(x);
+    double const total = left + stay + right;
+    return probabilities.size() == 3 && std::abs(probabilities[0] - left / total) < ProbabilityTolerance
+        && std::abs(probabilities[1] - stay / total) < ProbabilityTolerance
+        && std::abs(probabilities[2] - right / total) < ProbabilityTolerance;
+}
+
+/** @brief Replay two actual decisions and reject independently changed copies of the recording. */
+void RecordedPaddleShift(tools::XrayProbeSetup const& setup, std::filesystem::path const& file)
+{
+    auto const digest = artifacts::Sha256OfFile(file);
+    auto const policyDigest = artifacts::Sha256OfFile(setup.policyFile);
+    auto const recording = view::ReadXray(file);
+    auto const paddle = recording.layout.observationSize - 1;
+    auto const folder = file.parent_path();
+    WriteText(folder / "project.json", R"({"schema":"ppokit.project/1","name":"paddle_shift",
+        "program":{"executable":"ppokit-run","train":["train","--project","{project}"]}})");
+    auto const snapshot = [&](view::XrayRecord const& decision) {
+        return tools::MeasureProjectShift(folder, setup.policyFile.filename(), recording.header, decision,
+            paddle, 0.75F, -1.F, 1.F);
+    };
+    auto const saved = recording.records.front().rows;
+    auto const measured = snapshot(recording.records.front());
+    Check(measured.originalAction == 1 && measured.shiftedAction == 2
+            && PaddleProbabilities(measured.shiftedProbabilities, 0.75) && saved == recording.records.front().rows,
+        "shift: the in-memory decision is unchanged and matches the analytical response");
+    for (bool truncate : {false, true})
+    {
+        auto malformed = recording.records.front();
+        if (truncate) malformed.rows.clear();
+        else malformed.end = 99;
+        bool refused = false;
+        try { (void)snapshot(malformed); }
+        catch (std::invalid_argument const&) { refused = true; }
+        Check(refused, "shift: reject malformed snapshots before accessing the observation");
+    }
+    schema::BlockGraphSchema discrete;
+    discrete.actor.blocks.emplace_back();
+    discrete.actor.blocks.back().type = schema::BlockType::Embedding;
+    auto categoricalInput = setup;
+    categoricalInput.graphs = &discrete;
+    bool refusedEmbedding = false;
+    try { (void)tools::MeasureXrayShift(categoricalInput, file, 0, paddle, 1.F, -1.F, 1.F); }
+    catch (std::exception const& error) { refusedEmbedding = std::string(error.what()).find("embedding") != std::string::npos; }
+    Check(refusedEmbedding, "shift: reject discrete embedding inputs before constructing a shadow");
+    for (float delta : {-0.75F, -0.25F, 0.25F, 0.75F})
+    {
+        auto const result = tools::MeasureXrayShift(setup, file, 0, paddle, delta, -1.F, 1.F);
+        std::size_t const expected = std::abs(delta) < 0.5F ? 1 : (delta > 0.F ? 2 : 0);
+        Check(result.policySha256 == policyDigest && result.episode == 7 && result.step == 0
+                && result.before == 0.F && result.after == delta
+                && result.originalAction == 1 && result.shiftedAction == expected
+                && PaddleProbabilities(result.originalProbabilities, 0.0)
+                && PaddleProbabilities(result.shiftedProbabilities, delta),
+            "recorded shift: both distributions and modes agree with the analytical policy");
+    }
+    auto const second = tools::MeasureXrayShift(setup, file, 1, paddle, -1.F, -1.F, 1.F);
+    Check(second.step == 1 && second.before == 0.75F && second.after == -0.25F
+            && second.originalAction == 2 && second.shiftedAction == 1
+            && PaddleProbabilities(second.originalProbabilities, 0.75)
+            && PaddleProbabilities(second.shiftedProbabilities, -0.25),
+        "recorded shift: add the delta to the selected observation, not the first one");
+    auto const control = tools::MeasureXrayShift(setup, file, 0, 0, 0.75F, -1.F, 1.F);
+    Check(control.originalAction == control.shiftedAction && control.originalProbabilities == control.shiftedProbabilities,
+        "recorded shift: an unused ball coordinate does not affect the paddle policy");
+
+    auto reject = [&](std::filesystem::path const& source, std::size_t record, std::size_t coordinate,
+                      float delta, char const* reason, float low = -1.F, float high = 1.F) {
+        try
+        {
+            (void)tools::MeasureXrayShift(setup, source, record, coordinate, delta, low, high);
+        }
+        catch (std::exception const&)
+        {
+            return;
+        }
+        Check(false, std::string("recorded shift must reject ") + reason);
+    };
+    reject(file, 2, paddle, 0.25F, "a terminal row with a valid observation");
+    reject(file, 3, paddle, 0.25F, "a missing record");
+    reject(file, 0, paddle + 1, 0.25F, "an invalid coordinate");
+    reject(file, 0, paddle, 0.F, "a zero delta");
+    reject(file, 1, paddle, 1e-10F, "a delta lost to float rounding");
+    reject(file, 1, paddle, 0.5F, "a shifted value outside the bounds");
+    reject(file, 0, paddle, std::numeric_limits<float>::quiet_NaN(), "a non-finite delta");
+    reject(file, 0, paddle, 0.25F, "reversed bounds", 1.F, -1.F);
+    reject(file, 1, paddle, -0.5F, "an original value outside bounds", -0.5F, 0.5F);
+    reject(file, 0, paddle, 0.25F, "an infinite bound", -1.F, std::numeric_limits<float>::infinity());
+
+    auto altered = [&](auto change, char const* reason) {
+        auto copy = recording;
+        change(copy);
+        auto const path = file.parent_path() / "altered.xray";
+        {
+            view::XrayWriter writer(path, copy.header);
+            for (auto const& row : copy.records)
+            {
+                Check(writer.Write(row.episode, row.step, row.end, row.terminal, row.rows.data()), "write altered row");
+            }
+            Check(writer.Finish(copy.header.verified), "finish altered recording");
+        }
+        if (!copy.header.verified)
+        {
+            bool refusedBeforeRead = false;
+            try { (void)tools::MeasureXrayShift(setup, path, copy.records.size(), paddle, 0.25F, -1.F, 1.F); }
+            catch (std::invalid_argument const&) { refusedBeforeRead = true; }
+            catch (std::out_of_range const&) {}
+            Check(refusedBeforeRead, "shift: reject the header before fetching any record");
+        }
+        reject(path, 0, paddle, 0.25F, reason);
+    };
+    altered([](auto& copy) {
+        auto& digit = copy.header.policySha256.at(0);
+        digit = digit == '0' ? '1' : '0';
+    }, "a different policy digest");
+    altered([](auto& copy) { copy.header.observationGroups.back().name = "other"; }, "a renamed observation group");
+    altered([](auto& copy) { copy.records[0].rows[copy.layout.Action()] = 0.F; }, "a different recorded action");
+    altered([](auto& copy) { copy.records[0].rows[copy.layout.CategoricalLogit()] = 0.125F; },
+        "a changed logit even when the action still matches");
+    altered([](auto& copy) { copy.records[0].rows[view::XrayLayout::Available] = 0.F; }, "an absent agent");
+    altered([](auto& copy) { copy.header.verified = false; }, "an unverified recording");
+    altered([](auto& copy) { copy.header.update.reset(); }, "a missing update");
+    altered([](auto& copy) { copy.header.update = 1; }, "another update of the policy");
+    altered([](auto& copy) { copy.header.recurrent = true; }, "a recurrent recording");
+    Check(artifacts::Sha256OfFile(file) == digest, "recorded shift leaves the original X-ray file untouched");
+}
+
+/** @brief A synthetic Pong policy with logits (-paddle_x, 0.5, paddle_x).
+ * A small shift changes the probabilities even when the deterministic action stays put.
+ */
+void ControlledPaddleShift()
+{
+    TestProject const project(WriteProject("paddle_shift", std::filesystem::path(PPOKIT_PONG_DIR) / "task.json",
+        R"({
+          "schema": "ppokit.graph/2",
+          "actor": {
+            "nodes": {
+              "x": { "type": "input", "from": "observation.paddle" },
+              "move": { "type": "categorical_head" }
+            },
+            "edges": [["x", "move"]]
+          },
+          "critic": {
+            "nodes": {
+              "x": { "type": "input", "from": "observation.paddle" },
+              "v": { "type": "value" }
+            },
+            "edges": [["x", "v"]]
+          }
+        })"));
+    auto learner = MakeSingle(project);
+    auto const parameters = learner.Actor().Parameters();
+    if (project.task.actionSize != 1 || parameters.size() != 2 || parameters[0]->value.size() != 3
+        || parameters[1]->value.size() != 3)
+    {
+        throw std::logic_error("paddle shift: expected one scalar input and three logits");
+    }
+    parameters[0]->value = {-1.F, 0.F, 1.F};
+    parameters[1]->value = {0.F, 0.5F, 0.F};
+    auto const file = project.root / "policy.ppokit";
+    learner.SavePolicy(file, project.Identity());
+    auto const digest = artifacts::Sha256OfFile(file);
+    auto const library = network::NetworkLibrary::Open(PPOKIT_SHARED_GRAPH_NETWORK, {}, &project.task);
+    network::Policy policy(library, project.root, file);
+    tools::XrayProbe baseline(project.Setup(file, {}));
+    tools::XrayProbe shifted(project.Setup(file, {}));
+    auto const recording = project.root / "paddle.xray";
+    view::XrayWriter writer(recording, baseline.Header());
+    baseline.RecordTo(&writer);
+    baseline.StartEpisode(7);
+    shifted.StartEpisode(0);
+    std::vector<float> const origin(project.task.observation.size, 0.F);
+    float action = -1.F;
+    policy.Act(origin.data(), &action, true);
+    baseline.Decide(origin.data(), nullptr, &action);
+    auto const offset = baseline.Layout().CategoricalLogit();
+    std::vector<float> const saved(baseline.Rows(), baseline.Rows() + baseline.Layout().RowFloats());
+    double const reward = 0.0;
+    for (float x : {0.F, -0.25F, 0.25F, 0.75F, -0.75F, 0.25F, -0.25F, 0.F})
+    {
+        auto observation = origin;
+        observation.back() = x;
+        float move = -1.F;
+        policy.Act(observation.data(), &move, true);
+        shifted.Decide(observation.data(), nullptr, &move);
+        auto const probabilities = view::CategoricalProbabilities(shifted.Rows() + offset, nullptr, 3);
+        Check(PaddleProbabilities(probabilities, x),
+            "paddle shift: the recorded probabilities follow the analytical policy");
+        float const expectedMove = std::abs(x) < 0.5F ? 1.F : (x > 0.F ? 2.F : 0.F);
+        Check(move == expectedMove, "paddle shift: only the larger shifts change the mode");
+        shifted.Close(&reward, nullptr, runtime::StepEnd::Running);
+    }
+    auto invalid = origin;
+    invalid.back() = std::numeric_limits<float>::quiet_NaN();
+    bool rejected = false;
+    try
+    {
+        shifted.Decide(invalid.data(), nullptr, &action);
+    }
+    catch (std::invalid_argument const&)
+    {
+        rejected = true;
+    }
+    Check(rejected, "paddle shift: a non-finite observation is rejected");
+    Check(action == 1.F && SameBits(saved.data(), baseline.Rows(), saved.size()),
+        "paddle shift: probing a copy leaves the pending reference decision unchanged");
+    baseline.Close(&reward, nullptr, runtime::StepEnd::Running);
+    auto next = origin;
+    next.back() = 0.75F;
+    policy.Act(next.data(), &action, true);
+    baseline.Decide(next.data(), nullptr, &action);
+    baseline.Close(&reward, nullptr, runtime::StepEnd::Terminated, origin.data());
+    Check(baseline.Finish(), "paddle shift: write the two decisions and their terminal state");
+    RecordedPaddleShift(project.Setup(file, {}), recording);
+    Check(baseline.Verified() && shifted.Verified() && artifacts::Sha256OfFile(file) == digest,
+        "paddle shift: both probes match the DLL and leave the policy unchanged");
+}
+
 /** @brief Networks of the switch task with a gru block in the actor, and in the critic when asked. */
 std::string SwitchNetworks(bool criticMemory)
 {
@@ -940,6 +1166,7 @@ int main()
         ValueNeedsAMatchingTrainingArtifact();
         NormalizedCriticIsRecordedInReturnUnits();
         ShadowOfACategoricalPolicy();
+        ControlledPaddleShift();
         ShadowOfAPolicyWithMemory(false);
         ShadowOfAPolicyWithMemory(true);
         ShadowOfATeam(false);

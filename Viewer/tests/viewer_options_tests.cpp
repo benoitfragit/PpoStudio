@@ -72,7 +72,7 @@ void ReadsLiveAndSingleReplay()
     viewer::ViewerOptions const live = viewer::ParseViewerOptions(
         {"--view", "view.so", "--view-name", "dots", "--port", "47010", "--config", "{\"a\":1}", "--control", "9/s"});
     Check(live.library == "view.so" && live.viewName == "dots" && live.port == 47010 && live.config == "{\"a\":1}"
-            && live.controlEndpoint == "9/s" && live.replays.empty(),
+            && live.controlEndpoint == "9/s" && live.replays.empty() && !live.shift,
         "a live viewer reads its view, its port, its configuration and its control channel");
     viewer::ViewerOptions const defaults = viewer::ParseViewerOptions({"--view", "view.so"});
     Check(defaults.port == viewer::DefaultViewerPort && defaults.config == "{}"
@@ -82,7 +82,7 @@ void ReadsLiveAndSingleReplay()
     viewer::ViewerOptions const one = viewer::ParseViewerOptions(
         {"--view", "view.so", "--replay", "runs/evaluation_smoke.ppkr", "--replay-rate", "25", "--xray", "x.ppkx"});
     Check(one.replays.size() == 1 && one.replays[0].file == "runs/evaluation_smoke.ppkr" && one.replayRate == 25.0
-            && one.xray == "x.ppkx" && one.replayStart == 0,
+            && one.xray == "x.ppkx" && one.replayStart == 0 && !one.shift,
         "one --replay is read as before, with its rate and its X-ray file");
     Check(one.replays[0].label == "evaluation_smoke", "a replay without label is named after its file");
     Check(viewer::ReplayStatusName(one, 0) == "replay", "the status line of a single replay starts as before");
@@ -116,6 +116,61 @@ void ReadsSeveralReplays()
         "a start beyond the replays is refused");
     Check(Has(ErrorOf({"--view", "v", "--replay-start", "1"}), "0 replay(s) given"),
         "a start without replay is refused");
+}
+
+void ShiftArguments()
+{
+    Arguments const flags{"--shift-project", "my pong", "--shift-policy", "latest/policy.ppokit",
+        "--coordinate", "0", "--delta", "1e-1", "--lower", "-1", "--upper", "1"};
+    Arguments const replay{"--view", "pong", "--replay", "episode.ppkr"};
+    auto withReplay = [&](Arguments args) {
+        args.insert(args.end(), replay.begin(), replay.end());
+        return args;
+    };
+    Arguments valid = withReplay(flags);
+    auto const options = viewer::ParseViewerOptions(valid);
+    Check(options.shift && options.shift->project == "my pong" && options.shift->policy == "latest/policy.ppokit"
+            && options.shift->coordinate == 0 && options.shift->delta == 0.1F && options.shift->lower == -1.F
+            && options.shift->upper == 1.F && options.xray.empty(),
+        "one replay accepts a complete shift, even before --view, with automatic X-ray discovery");
+    valid.insert(valid.end(), {"--xray", "record.xray"});
+    Check(viewer::ParseViewerOptions(valid).xray == "record.xray", "a shift accepts an explicit X-ray");
+    Arguments live = flags;
+    live.insert(live.end(), {"--view", "pong"});
+    Check(Has(ErrorOf(live), "--replay"), "a live run cannot be shifted");
+    Arguments multiple = valid;
+    multiple.insert(multiple.end(), {"--replay", "another.ppkr"});
+    Check(Has(ErrorOf(multiple), "--replay"), "a shift must name exactly one replay");
+
+    for (std::size_t i = 0; i < flags.size(); i += 2)
+    {
+        auto const& name = flags[i];
+        Arguments partial = flags;
+        partial.erase(partial.begin() + i, partial.begin() + i + 2);
+        Check(Has(ErrorOf(withReplay(partial)), name.c_str()), "missing shift option " + name);
+        Arguments duplicate = valid;
+        duplicate.insert(duplicate.end(), {name, flags[i + 1]});
+        Check(Has(ErrorOf(duplicate), name.c_str()), "duplicate shift option " + name);
+        Arguments dangling = replay;
+        dangling.push_back(name);
+        Check(Has(ErrorOf(dangling), name.c_str()), "trailing shift option " + name);
+    }
+    auto invalid = [&](std::size_t index, std::string const& value) {
+        Arguments args = flags;
+        args[index] = value;
+        Check(Has(ErrorOf(withReplay(args)), flags[index - 1].c_str()),
+            "invalid " + flags[index - 1] + " value '" + value + "'");
+    };
+    invalid(1, "");
+    invalid(3, "--coordinate");
+    for (auto value : {"-1", "1.5", "1x", "18446744073709551616"}) invalid(5, value);
+    for (auto value : {"-1", "0", "nan", "inf", "1e99", "1e-99", " 1", "1x"}) invalid(7, value);
+    invalid(9, "nan");
+    invalid(9, "1");
+    invalid(11, "-2");
+    invalid(11, "inf");
+    Check(Has(viewer::ViewerUsage(), "--shift-project DIR --shift-policy FILE --coordinate J --delta D --lower L --upper U"),
+        "usage groups all shift options");
 }
 
 void SwitchesReplay()
@@ -280,6 +335,7 @@ int main(int argc, char** argv)
         HelpAndNumbers();
         ReadsLiveAndSingleReplay();
         ReadsSeveralReplays();
+        ShiftArguments();
         SwitchesReplay();
     }
     else if (argc == 2)

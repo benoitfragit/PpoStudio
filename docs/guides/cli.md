@@ -60,7 +60,7 @@ latest policy.
 
 ```
 ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N] [--fresh | --resume]
-                 [--until-passed SUITE] [--evaluate-every N] [--max-seconds S] [--threads auto|N]
+                 [--until-passed SUITE] [--evaluate-every N] [--max-seconds S] [--threads auto|N] [--probe-every N]
                  [--no-curriculum | --curriculum FILE] [--history-every N [--history-keep K]]
                  [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage]
 ```
@@ -71,6 +71,7 @@ ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N]
 | `--until-update N` | train until update N (an absolute number); not with `--updates` |
 | `--fresh` | start over; the former run moves to `checkpoints/archive/run-<date>-<time>/` once the new run is accepted |
 | `--resume` | resume, and fail if there is no checkpoint (without either flag, train resumes when it can) |
+| `--probe-every N` | record actor and critic block measurements on multiples of N (single-agent graph PPO only, off by default) |
 | `--save-every N` | updates between two checkpoints (default 10) |
 | `--until-passed SUITE` | stop at the first campaign of SUITE that passes its gates (and its `"goal"`); exit code 3 if it never does. The suite must run during training (`"during_training"`) |
 | `--evaluate-every N` | replace the rhythm of every suite that runs during training |
@@ -83,6 +84,17 @@ ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N]
 | `--until-curriculum` | train until the last stage of the curriculum is passed |
 | `--curriculum-stage NAME` | start at that stage when no curriculum state exists |
 | `--one-curriculum-stage` | stop when the stage changes |
+
+To inspect block outputs and gradient norms in Studio under **Run → Probes**, use
+`ppokit-run train --project . --updates 50 --probe-every 10`. The interval is a
+positive 32-bit unsigned integer. Resuming at update 75 records the next pair at 80.
+Each pair adds data to `metrics.jsonl`. Omit the option on the next launch to stop
+recording and keep previous entries. No checkpoint conversion is required.
+
+This needs a runner and shared graph module with the optional v1 probe extension.
+Older ABI 6 modules continue to work with the default command. An unsupported request
+fails before training or archiving a run. Graph MAPPO uses `probes.every` in
+`training.json` independently.
 
 ```sh
 ppokit-run train --project . --updates 1000 --until-passed mypong_validation --history-every 25
@@ -149,6 +161,17 @@ campaign of the suite that declares `"best"` may become the BEST.
 | `--environment-state FILE` | evaluate in an explicit environment context (a `context.json` of the history, for instance) |
 | `--curriculum-stage NAME` | evaluate at that stage of the curriculum. Without it, the BEST is evaluated at the stage its campaign played (`"campaign_stage"` of its manifest), on top of its saved environment state |
 
+In the viewer, press **X** to inspect the recorded decisions. The **verified** line
+means the shadow policy chose the recorded action. It does not verify that the
+X-ray and world replay came from the same capture. By default the viewer finds the
+sidecar by filename and displays records at the matching episode and step.
+`--xray` selects a file explicitly. Keep the two files from the same capture together.
+
+For a categorical action, **logit gap** compares the recorded category's score with
+the highest other eligible score before softmax. Zero means a tie. The gap is hidden
+when the recorded category is masked, fails to lead or has no eligible rival. It cannot
+establish whether the task used that component or explain which input caused the choice.
+
 ```sh
 ppokit-run eval --replay --xray --project . --suite mypong_validation
 ```
@@ -182,6 +205,75 @@ live run. Keys: Space pause, Left/Right one frame, Up/Down speed, Home restart, 
 panel, Tab next agent. Changing replay keeps the matched step, pause state and speed,
 but starts a fresh visualiser: view-local trails and interactive camera return to
 their defaults. Pausing, stepping within a replay and live viewing do not recreate it.
+
+## xray-shift
+
+How sensitive was one decision to a single input? Supply the exact actor file used
+for the recording. Both file paths resolve relative to the project unless absolute.
+
+```sh
+ppokit-run xray-shift --project . --policy checkpoints/policy.ppokit \
+  --xray-file checkpoints/evaluation_mypong_validation.xray \
+  --record 0 --coordinate 4 --delta 0.1 --lower -1 --upper 1
+```
+
+This Pong example moves the observed paddle position by 0.1 while keeping the ball
+inputs fixed. Choose a continuous input and supply its valid range in observation
+units. The task schema alone cannot determine whether a number is continuous.
+Both values must lie inside the inclusive bounds and differ at float precision.
+Record and coordinate indices start at zero. Terminal rows count towards the record
+index and cannot be selected. The coordinate indexes the flattened observation.
+
+In the viewer, pause with **Space** and open **X**. For a verified single-agent
+categorical decision with a recorded update and policy hash, look for **record**
+in the title and a bracketed index beside the observation, for example
+`[4] paddle_x`. Use these two indices directly. The episode number displayed in
+the viewer starts at one, while the JSON carries the raw episode ID. The indices
+locate data. The command separately checks the graph and task for eligibility.
+
+Standard output is one JSON object. Compare `original` and `shifted` for the
+input, deterministic action index and probabilities in category order. A movement
+in the distribution can leave the chosen action unchanged. This measures a local
+response of the actor. It does not simulate the next state or predict a reward.
+
+The command checks a verified X-ray header against the task, update and policy
+SHA-256, then reproduces the selected action and logits exactly. It reads the
+selected record directly. It does not validate the chronology of other records
+or compare the companion replay. No project file is written. Observer libraries
+are unnecessary. Supported graphs are single-agent and feed-forward, with one
+always-active unmasked categorical action, no native component blocks and no
+embeddings. A set element cannot be the changed input.
+
+### Try a shift in the viewer
+
+Open one replay and its matching X-ray. From the installed Pong project directory,
+after evaluating `pong_confirmation` with `--replay --xray`, run
+
+```sh
+ppokit-viewer --view pong_visualiser --replay checkpoints/evaluation_pong_confirmation.ppkr \
+  --shift-project . --shift-policy checkpoints/policy.ppokit \
+  --coordinate 4 --delta 0.1 --lower -1 --upper 1
+```
+
+The replay starts paused with the X-ray open. Press **F7** to subtract one step
+or **F8** to add one. Repeated steps are relative to the original input. Use a
+positive step and valid bounds in the same units as the recording. The example
+changes the paddle position. Read each line from recorded to shifted. Green
+marks the shifted choice in the comparison. The distribution and curves below
+still describe the recording.
+
+**R** clears the comparison. Moving to a different frame, resuming playback or
+hiding the panel also clears it. One calculation runs at a time. While it runs,
+further step keys are ignored. A discarded calculation can finish in the
+background, and closing the viewer waits for it. If the panel reports an
+unavailable shift, the console gives the reason.
+
+Use an unchanged policy file. Relative policy paths start at the shift project.
+The viewer checks frame count and episode and step numbers against the X-ray.
+Matching numbers alone cannot establish that the two files came from the same
+evaluation. Keep the replay and its X-ray together. The same policy, graph
+and coordinate restrictions as `xray-shift` apply. Omit all six shift options
+for ordinary playback.
 
 ## play
 
@@ -226,9 +318,13 @@ replays, X-rays and `timeline.json` are made in `checkpoints/timeline/.stage-<su
 take the place of the former folder at once. A build that fails or is stopped (Stop in the
 Studio, Ctrl+C) leaves the former timeline as it was, its replays included; the next build
 removes what it left. A build stopped between the two renames of that last step has a
-complete new timeline: the next build puts it in place first. On Windows, close the viewer
-playing a replay of the timeline before building it again: a folder whose files are open
-cannot be replaced, and the build then fails with the former timeline in place.
+complete new timeline: the next build puts it in place first. On Windows, an open file
+can prevent the folder from being replaced; the former timeline is kept.
+
+Close and reopen the Viewer after regenerating a timeline. The Viewer loads the replays
+when it opens, but reads the X-ray next to a replay when you switch to it. If the timeline
+was replaced in the meantime, you can see an old replay with a new X-ray. For analysis,
+keep a stable copy of the complete `checkpoints/timeline/<suite>/` folder and open that copy.
 
 ```sh
 ppokit-run timeline --xray --project . --suite mypong_validation
@@ -236,16 +332,17 @@ ppokit-run timeline --xray --project . --suite mypong_validation
 
 ```
 Timeline of 'mypong_validation': 7 snapshots, 32 episodes each.
-X-ray without value: the training artifact is of another generation than the policy file (another update, run or actor)
-X-ray of 109 records (verified): ./checkpoints/timeline/mypong_validation/00000000.xray
+X-ray of 109 records (verified): ./checkpoints/timeline/.stage-mypong_validation/00000000.xray
 update 0: mean return -0.625, not passed
 ...
 update 150: mean return 5, passed
 Timeline: ./checkpoints/timeline/mypong_validation/timeline.json
 ```
 
-"X-ray without value": a snapshot keeps the policy only, so the critic's value is shown for
-the latest snapshot alone. The same `--xray` placement bug as `eval` applies.
+A snapshot stores only the policy. A critic value is available when the training
+artifact matches that snapshot and the probe supports its critic. The runner
+summarizes missing values once per reason. Both `timeline` and `eval` accept
+`--xray` before or after `--project`. Only `eval` also requires `--replay`.
 
 ## transfer
 

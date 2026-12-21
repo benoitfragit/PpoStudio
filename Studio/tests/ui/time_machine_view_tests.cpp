@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
 #include <optional>
 #include <string>
 #include <vector>
@@ -197,6 +198,79 @@ void LaunchArguments()
         "Build timeline runs ppokit-run timeline on the suite chosen, with clips of three episodes and their X-ray");
     Check(Joined(studio::TimelineArguments("proj", "")) == "timeline --project proj --episodes 3 --xray",
         "without a suite, every suite of the project is played");
+}
+
+/** @brief The optional probe interval belongs only to a compatible Train launch in this window. */
+void ProbeArguments()
+{
+    using Command = schema::ProjectCommand;
+    Arguments const train{"train", "--project", "p"};
+    Arguments const manifest{"train", "--project", "p", "--history-every", "3", "--probe-every", "7"};
+    schema::Project project;
+    project.program.executable = "ppokit-run";
+    project.program.train = schema::ProjectCommandLine{"", train};
+    project.networkLibrary = "ppokit_graph_network";
+    LaunchSettings settings;
+    settings.ConfigureProbes(project, 1);
+    Check(!settings.recordProbes && settings.probeEvery == 10 && settings.Arguments(Command::Train, train) == train
+            && settings.Arguments(Command::Train, manifest) == manifest,
+        "probes default to the project command, including an explicit project interval");
+    settings.recordProbes = true;
+    Check(Joined(settings.Arguments(Command::Train, train)) == "train --project p --probe-every 10",
+        "recording adds the launch interval to Train");
+    settings.probeEvery = 15;
+    Check(Joined(settings.Arguments(Command::Train, manifest)) == "train --project p --history-every 3 --probe-every 15",
+        "a launch replaces the project probe interval once and preserves its history settings");
+    for (auto const& malformed : {Arguments{"train", "--probe-every", "--resume"}, Arguments{"train", "--probe-every"},
+             Arguments{"train", "--curriculum-stage", "--probe-every", "--fresh"}, Arguments{"train", "--probe-every", "0"}})
+    {
+        bool refused = false;
+        try { (void)settings.Arguments(Command::Train, malformed); }
+        catch (std::runtime_error const& error)
+        {
+            refused = std::string(error.what()).find("--probe-every") != std::string::npos;
+        }
+        Check(refused, "an override cannot swallow --resume or mask a missing probe interval");
+    }
+    Arguments const eval{"eval", "--project", "p", "--suite", "validation"};
+    Arguments const play{"play", "--project", "p", "--best"};
+    Check(settings.Arguments(Command::Evaluate, eval) == eval && settings.Arguments(Command::Inference, play) == play,
+        "recording never changes evaluation or inference");
+    settings.probeEvery = 0;
+    Check(Joined(settings.Arguments(Command::Train, train)) == "train --project p --probe-every 1",
+        "a probe interval below one is raised to one");
+    settings.probeEvery = 1000001;
+    Check(Joined(settings.Arguments(Command::Train, train)) == "train --project p --probe-every 1000000",
+        "the launch panel caps the probe interval");
+    settings.recordProbes = false;
+    Check(settings.Arguments(Command::Train, manifest) == manifest && settings.Arguments(Command::Train, train) == train,
+        "disabling the override restores the exact project command");
+
+    auto reload = [&](schema::Project const& changed, std::size_t agents, char const* reason) {
+        settings.ConfigureProbes(project, 1);
+        settings.recordProbes = true;
+        settings.ConfigureProbes(changed, agents);
+        Check(!settings.recordProbes && settings.Arguments(Command::Train, train) == train,
+            std::string("reload clears the probe override for ") + reason);
+    };
+    reload(project, 3, "a MAPPO task");
+    reload(project, 0, "an unavailable task");
+    auto custom = project;
+    custom.networkLibrary = "external_network";
+    reload(custom, 1, "a custom network");
+    custom = project;
+    custom.program.train->executable = "custom-trainer";
+    reload(custom, 1, "a custom Train command overriding ppokit-run");
+    custom = project;
+    custom.program.train->arguments = {"bench", "--project", "p"};
+    reload(custom, 1, "a Train command that launches a benchmark");
+    custom.program.train->arguments.clear();
+    reload(custom, 1, "an empty Train command");
+    custom.program.train.reset();
+    reload(custom, 1, "a project without Train");
+    settings.ConfigureProbes(project, 1);
+    Check(!settings.recordProbes && settings.Arguments(Command::Train, train) == train,
+        "a later compatible reload does not silently re-enable recording");
 }
 
 void Requests(fs::path const& root)
@@ -445,6 +519,7 @@ int Run()
     fs::path const root = fs::temp_directory_path() / "ppokit_time_machine_view";
     fs::remove_all(root);
     LaunchArguments();
+    ProbeArguments();
     Requests(root);
     Models(root);
     EmptyProject(root);
