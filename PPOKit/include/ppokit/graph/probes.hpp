@@ -3,8 +3,8 @@
  * @brief Probes on the blocks of a graph: what each block outputs, and how much gradient
  *        reaches it, during an update.
  * @details For every block (inputs excluded) the probes keep the mean, spread, minimum
- * and maximum of its outputs, the share of outputs exactly zero (dead ReLU units), the
- * share at |x| >= 0.99 (saturated tanh or sigmoid units) and the mean size (L2 norm) of
+ * and maximum of its outputs, the share of outputs exactly zero, the
+ * share at |x| >= 0.99 (both tanh tails, upper sigmoid tail) and the mean size (L2 norm) of
  * the gradient of its parameters per optimizer step. Set outputs count present entities
  * only.
  *
@@ -123,7 +123,7 @@ public:
         {
             runtime::BlockProbe probe;
             probe.block = graph_.NameOf(block.node);
-            probe.type = graph_.At(block.node).Type();
+            probe.type = OutputType(graph_.At(block.node));
             block.values.Fill(probe);
             probe.hasGradient = !block.parameters.empty();
             if (block.steps > 0)
@@ -136,6 +136,30 @@ public:
     }
 
 private:
+    /** @brief Qualify only measured bounded outputs. Node types still identify the graph unchanged. */
+    static std::string OutputType(Node& node)
+    {
+        std::string type = node.Type();
+        Activation activation = Activation::Identity;
+        if (auto* dense = dynamic_cast<DenseNode*>(&node))
+        {
+            activation = dense->Layer().ActivationKind();
+        }
+        else if (auto* mlp = dynamic_cast<MlpNode*>(&node))
+        {
+            activation = mlp->Layers().back().ActivationKind();
+        }
+        if (activation == Activation::Tanh)
+        {
+            type += " tanh";
+        }
+        else if (activation == Activation::Sigmoid)
+        {
+            type += " sigmoid";
+        }
+        return type;
+    }
+
     struct Block final
     {
         NodeId node = 0;

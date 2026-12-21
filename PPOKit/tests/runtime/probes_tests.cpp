@@ -176,7 +176,7 @@ void ProbeCounterexamples()
     auto high = measure({1.F, 2.F, 3.F});
     auto& block = high.probes.front().blocks.front();
     Check(block.saturatedShare == 1.0 && editor::CheckProbes(high, "actor").empty(),
-        "a graph dense block does not identify its activation, even when all outputs exceed the threshold");
+        "large unbounded graph outputs do not establish saturation");
     block.type = "dense relu";
     Check(editor::CheckProbes(high, "actor").empty(), "large positive ReLU outputs are not saturation");
 
@@ -203,6 +203,57 @@ void ProbeCounterexamples()
         Check(curve.values.size() == 1 && (statistic == editor::ProbeStatistic::GradientNorm
                     ? curve.values[0] == block.gradientNorm : std::isnan(curve.values[0])),
             "no observed outputs leave a gap in output curves, independent of the recorded parameter gradient");
+    }
+}
+
+/** @brief Exercise actual graph outputs, including both tails of tanh and unbounded controls. */
+void GraphSaturation()
+{
+    auto check = [](bool mlp, graph::Activation activation, std::string const& expected, bool warn) {
+        graph::Graph network;
+        auto const input = network.AddInput("state", graph::Shape::Vector(1));
+        std::unique_ptr<graph::Node> node;
+        if (mlp)
+            node = std::make_unique<graph::MlpNode>(1, 2, 1, activation);
+        else
+            node = std::make_unique<graph::DenseNode>(1, 1, activation);
+        network.AddOutput(network.AddNode("hidden", std::move(node), {input}));
+        network.Reserve(3);
+        auto const parameters = network.Parameters();
+        for (std::size_t i = 0; i < parameters.size(); ++i)
+            parameters[i]->value[0] = i % 2 == 0 ? 6.F : 0.F;
+        graph::GraphProbes probes(network);
+        float const values[] = {-1.F, 1.F, 2.F};
+        network.Forward({graph::Signal{values, nullptr}}, 3);
+        probes.ObserveForward();
+        network.ZeroGradients();
+        float const ones[] = {1.F, 1.F, 1.F};
+        network.Backward(ones);
+        probes.ObserveGradients();
+        runtime::RunLog log;
+        log.probes.push_back({1, "critic", probes.Summary()});
+        auto& block = log.probes.front().blocks.front();
+        double const share = activation == graph::Activation::Sigmoid || activation == graph::Activation::Relu
+            ? 2.0 / 3.0 : 1.0;
+        Check(block.type == expected && std::abs(block.saturatedShare - share) < 1e-12,
+            expected + " counts only outputs at or beyond the magnitude threshold");
+        auto hasWarning = [&] {
+            for (auto const& remark : editor::CheckProbes(log, "critic"))
+                if (remark.message.find("|x| >= 0.99") != std::string::npos)
+                    return true;
+            return false;
+        };
+        Check(hasWarning() == warn, expected + " screens only known bounded outputs");
+        block.type = mlp ? "mlp" : "dense";
+        Check(!hasWarning(), "legacy records with unknown activation stay unclassified");
+    };
+    for (bool mlp : {false, true})
+    {
+        std::string const name = mlp ? "mlp" : "dense";
+        check(mlp, graph::Activation::Tanh, name + " tanh", true);
+        check(mlp, graph::Activation::Sigmoid, name + " sigmoid", true);
+        check(mlp, graph::Activation::Relu, name, false);
+        check(mlp, graph::Activation::Identity, name, false);
     }
 }
 
@@ -335,6 +386,7 @@ int main()
         ConvolutionsAreProbed();
         MemoriesAreProbed();
         ProbeCounterexamples();
+        GraphSaturation();
         JournalAndDiagnostics();
         Schedule();
     }

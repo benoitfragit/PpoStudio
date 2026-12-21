@@ -77,7 +77,7 @@ runtime::ProbeRecord const* Latest(runtime::RunLog const& log, std::string const
 /** @brief Only explicit activation names give the magnitude threshold a saturation meaning. */
 bool CanSaturate(std::string const& type)
 {
-    return type == "dense tanh" || type == "dense sigmoid";
+    return type == "dense tanh" || type == "dense sigmoid" || type == "mlp tanh" || type == "mlp sigmoid";
 }
 
 } // namespace
@@ -185,7 +185,7 @@ std::vector<ProbeRemark> CheckProbes(runtime::RunLog const& log, std::string con
         if (probe.saturatedShare > SaturationThreshold && CanSaturate(probe.type))
         {
             remarks.push_back({probe.block, Percent(probe.saturatedShare) + " of the outputs of '" + probe.block
-                + "' reach |x| >= 0.99 (" + probe.type + ")."});
+                + "' reach |x| >= 0.99 (" + probe.type + "). Compare input ranges across updates."});
         }
         if (probe.deviation < SmallSpread)
         {
