@@ -390,7 +390,11 @@ std::vector<PpokitBlockProbe> Learner::Probes() const
     std::vector<PpokitBlockProbe> result(count);
     for (std::uint32_t i = 0; i < count; ++i)
     {
-        Require(probes.read(learner_, i, &result[i]), "read probe");
+        // Another reader may fail concurrently. The handle's last error is shared.
+        if (probes.read(learner_, i, &result[i]) != 0)
+        {
+            throw std::runtime_error("cannot read single-agent probe " + std::to_string(i));
+        }
         auto const& block = result[i];
         if (!block.network || !block.block || !block.type || block.samples > std::numeric_limits<std::size_t>::max())
         {

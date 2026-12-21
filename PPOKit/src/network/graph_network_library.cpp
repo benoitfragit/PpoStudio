@@ -239,6 +239,8 @@ struct PpokitLearner final
     Transition row;
     mutable std::string error;
 #if defined(PPOKIT_DYNAMIC_GRAPH)
+    // Readers share the lazy summaries and the error string, even when probes are disabled.
+    mutable std::mutex probeReadMutex;
     std::unique_ptr<LearnerProbes> probes;
     /** @brief Threads of the updates (ppokit_learner_set_threads); none until the host asks. */
     std::unique_ptr<ppokit::runtime::UpdateThreads> threads;
@@ -629,13 +631,23 @@ PPOKIT_NETWORK_EXPORT int ppokit_learner_probe_v1(PpokitLearner const* learner, 
     {
         return 1;
     }
-    return Guarded(learner->error, [&] {
-        if (output == nullptr || index >= ppokit_learner_probe_count_v1(learner))
-        {
-            throw std::invalid_argument("invalid PPO probe output or index");
-        }
-        learner->probes->Read(index, *output);
-    });
+    try
+    {
+        // Keep allocations on the read path. A summary failure cannot undo an already committed update.
+        std::lock_guard<std::mutex> lock(learner->probeReadMutex);
+        return Guarded(learner->error, [&] {
+            if (output == nullptr || index >= ppokit_learner_probe_count_v1(learner))
+            {
+                throw std::invalid_argument("invalid PPO probe output or index");
+            }
+            learner->probes->Read(index, *output);
+        });
+    }
+    catch (...)
+    {
+        // A failed lock cannot safely publish an error to the shared handle.
+        return 1;
+    }
 }
 
 PPOKIT_NETWORK_EXPORT int ppokit_learner_set_threads(PpokitLearner* learner, std::uint32_t threads)
