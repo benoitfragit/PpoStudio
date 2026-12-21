@@ -23,6 +23,7 @@
 #include "viewer_options.hpp"
 #include "xray_panel.hpp"
 #include "shift_controller.hpp"
+#include "viewer_metrics.hpp"
 
 #include "ppokit/view/replay.hpp"
 #include "ppokit/view/view_library.hpp"
@@ -45,6 +46,7 @@
 namespace {
 
 using ppokit::viewer::Playback;
+using ppokit::viewer::ViewerMetrics;
 using ppokit::viewer::ViewerOptions;
 
 /** @brief Outlive all view resources, including when opening a replay throws. */
@@ -53,14 +55,44 @@ class ViewerWindow final
 public:
     ViewerWindow()
     {
-        SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
+        unsigned int flags = FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT;
+#if defined(_WIN32)
+        flags |= FLAG_WINDOW_HIGHDPI;
+#endif
+        SetConfigFlags(flags);
         InitWindow(1280, 720, "PPOKit viewer");
+#if defined(_WIN32)
+        int const monitor = GetCurrentMonitor();
+        if (ppokit::viewer::NeedsMaximize(GetRenderWidth(), GetRenderHeight(),
+                GetMonitorWidth(monitor), GetMonitorHeight(monitor)))
+        {
+            MaximizeWindow();
+        }
+#endif
         SetTargetFPS(60);
+    }
+
+    ViewerMetrics const& Metrics() noexcept
+    {
+#if defined(_WIN32)
+        // GLFW reports physical framebuffer sizes even when GetScreenWidth changes
+        // units after a resize. raylib already scales the drawing matrix.
+        Vector2 const scale = GetWindowScaleDPI();
+        metrics_.Update(GetRenderWidth(), GetRenderHeight(), scale.x, scale.y);
+        // GetMousePosition uses this scale, but GetMouseDelta returns raw pixels.
+        SetMouseScale(1.F / metrics_.scaleX, 1.F / metrics_.scaleY);
+#else
+        metrics_.Update(GetScreenWidth(), GetScreenHeight(), 1.F, 1.F);
+#endif
+        return metrics_;
     }
 
     ~ViewerWindow() { CloseWindow(); }
     ViewerWindow(ViewerWindow const&) = delete;
     ViewerWindow& operator=(ViewerWindow const&) = delete;
+
+private:
+    ViewerMetrics metrics_;
 };
 
 /** @brief The command line as the options reader takes it: without the program name. */
@@ -86,7 +118,7 @@ Playback OpenPlayback(ViewerOptions const& options)
 }
 
 /** @brief The mouse since the previous frame, for the view's camera. */
-PpokitViewInput ReadInput() noexcept
+PpokitViewInput ReadInput(ViewerMetrics const& metrics) noexcept
 {
     PpokitViewInput input{};
     Vector2 const mouse = GetMousePosition();
@@ -96,8 +128,8 @@ PpokitViewInput ReadInput() noexcept
     if (IsMouseButtonDown(MOUSE_BUTTON_LEFT))
     {
         Vector2 const delta = GetMouseDelta();
-        input.dragX = delta.x;
-        input.dragY = delta.y;
+        input.dragX = metrics.DragX(delta.x);
+        input.dragY = metrics.DragY(delta.y);
         input.buttons |= 1U;
     }
     if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT))
@@ -108,7 +140,7 @@ PpokitViewInput ReadInput() noexcept
 }
 
 /** @brief One line at the bottom: the port, and whether frames arrive. */
-void DrawStatus(ppokit::view::ViewerSession const& session)
+void DrawStatus(int height, ppokit::view::ViewerSession const& session)
 {
     char text[160];
     double const age = session.SecondsSinceLast();
@@ -126,7 +158,7 @@ void DrawStatus(ppokit::view::ViewerSession const& session)
         std::snprintf(text, sizeof(text), "port %u  |  no frame for %.0f s (run paused or ended)",
             static_cast<unsigned>(session.Port()), age);
     }
-    DrawText(text, 10, GetScreenHeight() - 24, 16, Color{200, 200, 200, 255});
+    DrawText(text, 10, height - 24, 16, Color{200, 200, 200, 255});
 }
 
 /** @brief Applies the playback keys pressed since the previous frame. */
@@ -162,9 +194,9 @@ void ReadReplayKeys(ppokit::view::ReplayPlayer& player) noexcept
 /**
  * @brief One line at the bottom: where the playback is, and its keys.
  * @param name Start of the line: "replay", or the replay shown among several (ReplayStatusName).
- * @param several True with more than one replay: PageUp and PageDown are then among the keys.
+ * @param keys Hints for the available controls.
  */
-void DrawReplayStatus(ppokit::view::ReplayPlayer const& player, ppokit::view::ReplayFrame const& frame,
+void DrawReplayStatus(int height, ppokit::view::ReplayPlayer const& player, ppokit::view::ReplayFrame const& frame,
     std::string const& name, std::string const& keys)
 {
     char text[400];
@@ -172,7 +204,7 @@ void DrawReplayStatus(ppokit::view::ReplayPlayer const& player, ppokit::view::Re
         name.c_str(), static_cast<unsigned>(frame.episode + 1), static_cast<unsigned>(frame.step), player.Index() + 1,
         player.Count(), player.Paused() ? "paused" : (player.AtEnd() ? "ended" : "playing"), player.Speed(),
         keys.c_str());
-    DrawText(text, 10, GetScreenHeight() - 24, 16, Color{200, 200, 200, 255});
+    DrawText(text, 10, height - 24, 16, Color{200, 200, 200, 255});
 }
 
 /** @brief Shows the X-ray beside the replay switched to, when it has one; says why on the console otherwise. */
@@ -263,21 +295,23 @@ int main(int argc, char** argv)
                     comparison = shift->Update(xray.Recording(), playback.player->Index(),
                         xray.Visible() && playback.player->Paused(), key);
                 }
-                session->Input(ReadInput());
+                ViewerMetrics const& metrics = window.Metrics();
+                int const height = static_cast<int>(metrics.height);
+                session->Input(ReadInput(metrics));
                 BeginDrawing();
-                PpokitDraw const draw =
-                    drawing.Table(static_cast<float>(GetScreenWidth()), static_cast<float>(GetScreenHeight()));
+                PpokitDraw const draw = drawing.Table(metrics.width, metrics.height);
                 session->Render(draw);
                 if (replaying)
                 {
                     ppokit::view::ReplayFrame const& frame = playback.Frames()[*shown];
-                    DrawReplayStatus(*playback.player, frame, ppokit::viewer::ReplayStatusName(options, playback.current),
+                    DrawReplayStatus(height, *playback.player, frame,
+                        ppokit::viewer::ReplayStatusName(options, playback.current),
                         ppokit::viewer::ReplayKeysHint(playback.replays.size() > 1, xray.Loaded(), xray.Agents()));
-                    xray.Draw(frame.episode, frame.step, comparison);
+                    xray.Draw(metrics.width, metrics.height, frame.episode, frame.step, comparison);
                 }
                 else
                 {
-                    DrawStatus(*session);
+                    DrawStatus(height, *session);
                 }
                 EndDrawing();
             }

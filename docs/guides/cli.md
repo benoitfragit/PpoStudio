@@ -206,6 +206,11 @@ panel, Tab next agent. Changing replay keeps the matched step, pause state and s
 but starts a fresh visualiser: view-local trails and interactive camera return to
 their defaults. Pausing, stepping within a replay and live viewing do not recreate it.
 
+On Windows the viewer requests a 1280 × 720 window in logical units. At 150% scaling
+this corresponds to a 1920 × 1080 drawing area. If the drawing area reaches the
+monitor width or height, the viewer starts maximized. The replay, X-ray panel and mouse
+share the same logical coordinates when you resize or move the window.
+
 ## xray-shift
 
 How sensitive was one decision to a single input? Supply the exact actor file used
