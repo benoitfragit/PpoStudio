@@ -134,6 +134,28 @@ void HeaderActionsFitANarrowWindow()
     Check(under > top + ImGui::GetTextLineHeight(), "on a narrow window the actions go under the title");
 }
 
+void SectionSubtitleFitsTheColumn()
+{
+    auto const height = [](float width, char const* subtitle) {
+        float used = 0.F;
+        Frame([&]() {
+            float const top = ImGui::GetCursorPosY();
+            float const right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+            studio::SectionHeader("Find good settings", subtitle);
+            used = ImGui::GetCursorPosY() - top;
+            Check(ImGui::GetCurrentWindow()->DC.CursorMaxPos.x <= right + 1.F,
+                "the section subtitle stays inside its column");
+        }, width);
+        return used;
+    };
+    char const* const subtitle = "a short search around the settings below";
+    Check(height(1000.F, subtitle) == height(1000.F, nullptr), "a short subtitle shares the title line");
+    float const stacked = height(320.F, subtitle);
+    Check(stacked > height(320.F, nullptr), "the subtitle moves below the title when space runs out");
+    Check(height(240.F, subtitle) > stacked,
+        "a long subtitle wraps below the section title");
+}
+
 void StatusLineSaysTheStateInPlainWords()
 {
     std::string const text = Frame([]() {
@@ -390,6 +412,7 @@ int Run()
 
     HeaderSaysWhatTheViewIsFor();
     HeaderActionsFitANarrowWindow();
+    SectionSubtitleFitsTheColumn();
     StatusLineSaysTheStateInPlainWords();
     SettingsSayDefaultOrOfferReset();
     SettingsFitAfterResize();

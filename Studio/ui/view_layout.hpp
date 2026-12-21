@@ -76,18 +76,14 @@ std::optional<std::size_t> ViewHeader(char const* title, char const* purpose,
     std::initializer_list<ViewAction> actions = {}, char const* note = nullptr);
 
 /**
- * @brief Starts a flat section: its title, a short muted subtitle on the same line, then a
- *        thin line. The content follows directly: a section is not a box.
- * @param title Name of the section.
- * @param subtitle Short precision, or nullptr.
- */
-/**
  * @brief Where the header drawn last put one of its actions: the tests click there.
  * @param index Position of the action in the list given to ViewHeader.
  * @return The middle of its button, in screen coordinates; (0, 0) for an action it did not have.
  */
 ImVec2 ViewActionCenter(std::size_t index);
 
+/** @brief Draws the title and separator. An optional muted subtitle shares the title
+ *         line when it fits and wraps below it otherwise. */
 void SectionHeader(char const* title, char const* subtitle = nullptr);
 
 /** @brief A problem in plain words, as a status line shows it. */

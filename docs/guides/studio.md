@@ -84,7 +84,7 @@ Block reference: [Network blocks](blocks.md).
 
 The Training page edits the PPO settings in `training.json`. A status line says whether
 the values work together. In a narrow window each control and its reset link move
-below the explanation.
+below the explanation. Section subtitles wrap below their titles when space runs out.
 The five settings that matter most come first (learning rate, horizon, data per update,
 exploration, parallel environments), each with a sentence, a suited widget and its state
 ("default", or a Reset link). The rest is behind **Show N advanced settings**. **Find good

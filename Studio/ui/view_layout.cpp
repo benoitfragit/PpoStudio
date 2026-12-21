@@ -168,8 +168,15 @@ void SectionHeader(char const* title, char const* subtitle)
     TitleText(title);
     if (subtitle != nullptr && subtitle[0] != '\0')
     {
-        ImGui::SameLine();
+        float const required = ImGui::GetItemRectSize().x + ImGui::GetStyle().ItemSpacing.x
+            + ImGui::CalcTextSize(subtitle).x;
+        if (required <= ImGui::GetContentRegionAvail().x)
+        {
+            ImGui::SameLine();
+        }
+        ImGui::PushTextWrapPos(0.F);
         FaintLine(subtitle);
+        ImGui::PopTextWrapPos();
     }
     ImGui::Separator();
 }
