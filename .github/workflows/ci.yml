@@ -24,6 +24,10 @@ on:
         type: choice
         options: [Release, Debug]
         default: Release
+      viewer_smoke_artifact:
+        description: "Save the Windows Release Pong Viewer validation bundle"
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
@@ -160,13 +164,125 @@ jobs:
             "$bin/ppokit-run" eval --project "$work/my_$template" --suite "my_${template}_confirmation"
           done
 
-      # The learner still learns: the installed ppokit-run trains the installed Pong example
-      # (a few hundred updates, a few seconds) until its validation suite passes, then the
-      # policy must pass the confirmation suite on other seeds. Both exit non-zero otherwise.
+      # Validate the installed Pong project with the build registry unavailable.
       - name: Train the Pong example with the installed ppokit-run
         shell: bash
+        env:
+          RECORD_VIEWER: ${{ github.event_name == 'workflow_dispatch' && runner.os == 'Windows' && inputs.configuration == 'Release' && inputs.viewer_smoke_artifact }}
         run: |
-          cp -r "$RUNNER_TEMP/ppostudio/share/PPOStudio/examples/pong" "$RUNNER_TEMP/pong"
+          project="$RUNNER_TEMP/pong"
+          if [ -e "$project" ] || [ -L "$project" ]; then
+            echo "Expected a fresh PPOStudio Pong project: $project already exists" >&2
+            exit 1
+          fi
+          cp -r "$RUNNER_TEMP/ppostudio/share/PPOStudio/examples/pong" "$project"
           run="$RUNNER_TEMP/ppostudio/bin/ppokit-run"
-          "$run" train --project "$RUNNER_TEMP/pong" --updates 1000 --until-passed pong_validation
-          "$run" eval --project "$RUNNER_TEMP/pong" --suite pong_confirmation
+          # This final step must use the installed example, not the build-tree module registry.
+          registry="build/ppokit_programs_${CONFIGURATION}.txt"
+          if [ ! -f "$registry" ]; then
+            echo "Expected PPOStudio build registry before package isolation: $registry" >&2
+            exit 1
+          fi
+          backup=$(mktemp -d "$registry.XXXXXX")
+          saved_registry="$backup/registry.txt"
+          restore_registry() {
+            local status=$?
+            if [ -f "$saved_registry" ] && ! mv -- "$saved_registry" "$registry"; then
+              echo "Could not restore PPOStudio build registry from $saved_registry" >&2
+              [ "$status" -ne 0 ] || status=1
+            fi
+            rmdir -- "$backup" || { [ "$status" -ne 0 ] || status=1; }
+            exit "$status"
+          }
+          trap restore_registry EXIT
+          mv -- "$registry" "$saved_registry"
+          "$run" train --project "$project" --updates 1000 --until-passed pong_validation
+          if [ "$RECORD_VIEWER" = true ]; then
+            "$run" eval --project "$project" --suite pong_confirmation --replay --xray | tee "$project/confirmation.log"
+            # FinishXray can report an unverified recording even when evaluation passes.
+            awk '
+              /^Replay of [1-9][0-9]* frames: / { frames=$3; ++replays }
+              /^X-ray of [1-9][0-9]* records [(]verified[)]: / { records=$3; ++traces }
+              END { exit !(replays == 1 && traces == 1 && frames == records) }
+            ' "$project/confirmation.log" || { echo "Expected one verified X-ray matching the frame count" >&2; exit 1; }
+          else
+            "$run" eval --project "$project" --suite pong_confirmation
+          fi
+
+      # A manual validation handoff only: reuse the existing install and Pong replay.
+      - name: Stage the Windows Pong Viewer validation bundle
+        if: ${{ github.event_name == 'workflow_dispatch' && runner.os == 'Windows' && inputs.configuration == 'Release' && inputs.viewer_smoke_artifact }}
+        shell: bash
+        run: |
+          install="$RUNNER_TEMP/ppostudio"
+          pong="$install/share/PPOStudio/examples/pong"
+          recording="$RUNNER_TEMP/pong/checkpoints/evaluation_pong_confirmation"
+          bundle="$RUNNER_TEMP/ppostudio-viewer-smoke"
+          notices="$install/share/doc/PPOStudio"
+
+          copy_file() {
+            if [ ! -f "$1" ] || [ ! -s "$1" ] || [ -L "$1" ]; then
+              echo "Expected a nonempty regular file for the Viewer bundle: $1" >&2
+              exit 1
+            fi
+            cp -- "$1" "$2"
+          }
+
+          mkdir -- "$bundle"
+          copy_file "$install/bin/ppokit-viewer.exe" "$bundle/ppokit-viewer.exe"
+          copy_file "$pong/pong_visualiser.dll" "$bundle/pong_visualiser.dll"
+          copy_file "$recording.ppkr" "$bundle/pong-confirmation.ppkr"
+          copy_file "$recording.xray" "$bundle/pong-confirmation.xray"
+          if [ "$(head -c 4 "$bundle/pong-confirmation.xray")" != PPKX ]; then
+            echo "Expected a native Pong X-ray for the Viewer bundle" >&2
+            exit 1
+          fi
+          if [ "$(head -c 4 "$bundle/pong-confirmation.ppkr")" != PPKR ]; then
+            echo "Expected a native Pong replay for the Viewer bundle" >&2
+            exit 1
+          fi
+          for file in LICENSE LICENSE-SDK THIRD_PARTY_NOTICES.md \
+              third_party/nlohmann_json/LICENSE.MIT third_party/rl_tools/LICENSE \
+              third_party/Dear_ImGui/LICENSE.txt third_party/ImPlot/LICENSE \
+              third_party/imnodes/LICENSE.md third_party/raylib/LICENSE \
+              third_party/GLFW/LICENSE.md third_party/rlImGui/LICENSE \
+              third_party/Khronos/LICENSE-2.0.txt; do
+            mkdir -p -- "$bundle/$(dirname "$file")"
+            copy_file "$notices/$file" "$bundle/$file"
+          done
+
+          cd "$bundle"
+          # The command line loads the EXE but returns before opening a window.
+          ./ppokit-viewer.exe --help
+          printf 'PPOStudio revision: %s\nConfiguration: Windows x64 Release\n' "$GITHUB_SHA" > BUILD.txt
+          sha256sum ppokit-viewer.exe pong_visualiser.dll pong-confirmation.ppkr pong-confirmation.xray > SHA256SUMS.txt
+          cat > README.txt <<'README'
+          PPOStudio Pong Viewer validation bundle (Windows x64 Release)
+          Extract the entire archive into one directory and open PowerShell there.
+          Requires a current Microsoft Visual C++ x64 Redistributable and OpenGL-capable graphics.
+          Microsoft runtime: https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist
+
+          .\ppokit-viewer.exe --view .\pong_visualiser.dll --replay .\pong-confirmation.ppkr
+
+          Press Space to pause. Press X to show or hide the recorded decisions.
+          Check text and panel edges on a 4K display at 150% scaling. Move the window
+          to a display at 100% and back. On a 1080p display at 150%, check maximize and restore.
+          To test switching, open the same recording twice with distinct labels.
+
+          .\ppokit-viewer.exe --view .\pong_visualiser.dll --replay .\pong-confirmation.ppkr --replay-label A --replay .\pong-confirmation.ppkr --replay-label B
+
+          Pause again with Space. PageUp and PageDown should switch labels at the same step.
+          Pong ignores mouse input. Use an interactive view to test pointer coordinates.
+          This archive contains one evaluation replay and its decision trace.
+          It does not contain checkpoints or training datasets.
+          CI has not verified a real window, the keyboard, display scaling, or the graphics driver.
+          README
+
+      - name: Upload the Windows Pong Viewer validation bundle
+        if: ${{ github.event_name == 'workflow_dispatch' && runner.os == 'Windows' && inputs.configuration == 'Release' && inputs.viewer_smoke_artifact }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ppostudio-viewer-pong-windows-x64
+          path: ${{ runner.temp }}/ppostudio-viewer-smoke
+          if-no-files-found: error
+          retention-days: 7
