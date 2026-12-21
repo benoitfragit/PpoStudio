@@ -22,6 +22,7 @@
 #include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -341,6 +342,112 @@ double CollectedValueLoss(DynamicRolloutBuffer rollout, PpoSettings const& setti
         loss += error * error;
     }
     return loss / static_cast<double>(rollout.Size());
+}
+
+/**
+ * @brief The first input is nonzero only on rows excluded from the actor loss. It can
+ *        influence the actor only through memory, but every row trains the shared critic.
+ *        Differentiate the joint loss by replaying individual steps, outside the batch path.
+ */
+void MaskedSharedGradient()
+{
+    Networks const networks(R"({
+      "schema": "ppokit.graph/2",
+      "actor": {
+        "nodes": {
+          "state": { "type": "input", "from": "observation.state" },
+          "seen": { "type": "dense", "width": 2, "activation": "tanh" },
+          "memory": { "type": ")" + MemoryBlock + R"(", "width": 2 },
+          "move": { "type": "gaussian_head" },
+          "press": { "type": "bernoulli_head" }
+        },
+        "edges": [["state","seen"], ["seen","memory"], ["memory","move"], ["memory","press"]]
+      },
+      "critic": {
+        "nodes": {
+          "state": { "type": "input", "from": "observation.state" },
+          "seen": { "type": "dense", "width": 2, "activation": "tanh", "share": "seen" },
+          "value": { "type": "value" }
+        },
+        "edges": [["state","seen"], ["seen","value"]]
+      }
+    })");
+    Plan const plan{1, 4, 4};
+    auto settings = ReplaySettings();
+    settings.gamma = 0.0;
+    settings.valueCoefficient = 0.375;
+    auto learner = MakeLearner(networks, settings, plan);
+    for (auto* network : {&learner.Actor(), &learner.Critic()})
+    {
+        for (auto* parameter : network->Parameters())
+        {
+            std::fill(parameter->value.begin(), parameter->value.end(), 0.25F);
+        }
+    }
+
+    // Fixed action (0, 1). Compute log p from the Gaussian mean and Bernoulli logit.
+    auto logProbability = [&]() {
+        double const logStd = learner.LogStd(0);
+        double const z = learner.Actor().Output(0).values[0] * std::exp(-logStd);
+        double const logit = learner.Actor().Output(1).values[0];
+        return -0.5 * (std::log(2.0 * std::acos(-1.0)) + z * z) - logStd - std::log1p(std::exp(-logit));
+    };
+    DynamicRolloutBuffer buffer(plan.Rows(), ObservationSize, ActionSize, plan.environments);
+    std::array<float, 4> const cues{1.F, 0.F, -0.5F, 0.F};
+    std::array<double, 4> const advantages{2.0, 1.0, 0.5, -1.0};
+    for (std::size_t step = 0; step < cues.size(); ++step)
+    {
+        DynamicTransition row;
+        row.observation = {cues[step], 0.F};
+        row.action.resize(ActionSize);
+        learner.Decide(row.observation.data(), row.action.data(), row.logProbability, row.value);
+        row.action = {0.F, 1.F};
+        row.logProbability = logProbability();
+        row.learnable = step % 2 == 1;
+        row.end = row.learnable ? StepEnd::Terminated : StepEnd::Running;
+        row.reward = row.value + advantages[step]; // gamma zero makes reward the target.
+        buffer.Append(row, 0);
+        learner.RecordStep(step, 0, row.end);
+    }
+
+    auto* actor = learner.Actor().Parameters().front();
+    auto* critic = learner.Critic().Parameters().front();
+    auto loss = [&](float weight) {
+        actor->value[0] = critic->value[0] = weight;
+        double policy = 0.0;
+        double value = 0.0;
+        for (std::size_t step = 0; step < buffer.Size(); ++step)
+        {
+            auto const& row = buffer[step];
+            if (step % 2 == 0)
+            {
+                learner.StartEpisode(0);
+            }
+            std::array<float, ActionSize> action{};
+            learner.Mean(row.observation.data(), action.data());
+            if (row.learnable)
+            {
+                double const ratio = std::exp(logProbability() - row.logProbability);
+                Check(std::abs(ratio - 1.0) < settings.clip, "finite difference stays inside PPO clipping");
+                // Two active advantages, +1 and -1, with population variance one.
+                policy -= ratio * advantages[step] / (2.0 * std::sqrt(1.0 + 1e-8));
+            }
+            double const error = learner.Value(row.observation.data()) - row.reward;
+            value += settings.valueCoefficient * error * error / 4.0;
+        }
+        return std::make_pair(policy, value);
+    };
+    constexpr float h = 1.F / 256.F;
+    auto const plus = loss(0.25F + h);
+    auto const minus = loss(0.25F - h);
+    actor->value[0] = critic->value[0] = 0.25F;
+    double const policyGradient = (plus.first - minus.first) / (2 * h);
+    double const valueGradient = (plus.second - minus.second) / (2 * h);
+    learner.Update(buffer);
+    Check(learner.Joint() && std::abs(policyGradient) > 1e-3 && std::abs(valueGradient) > 1e-3,
+        "both losses exercise the shared weight through masked observations");
+    Check(std::abs(actor->gradient[0] - (policyGradient + valueGradient)) < 1e-4,
+        "shared gradient matches the masked recurrent surrogate plus weighted value error");
 }
 
 /** @brief Two memories in a graph: their states follow one another, a step continues the step before it. */
@@ -1044,6 +1151,7 @@ int main()
     try
     {
         GraphCarriesStates();
+        MaskedSharedGradient();
         ReplayIsExact();
         PassesDoNotChangeTraining();
         CriticPeeksWithoutMoving();
