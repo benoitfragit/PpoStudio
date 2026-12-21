@@ -20,6 +20,7 @@
 #include <thread>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <string>
 
 namespace {
@@ -272,7 +273,7 @@ int Run()
         Check(Has(TabText(view, Tab::Rewards), "From update 5:"), "the weight history lists the change");
         view.SetHistoryShown(false);
         std::string const probes = TabText(view, Tab::Probes);
-        Check(Has(probes, "No probes in this run."), "without probes the tab keeps its explanation: " + probes);
+        Check(Has(probes, "No probe records in this journal.") && !Has(probes, "restart the run"), "without probes the tab keeps its explanation: " + probes);
         std::string const speed = TabText(view, studio::TrainingDashboardView::Tab::Speed);
         Check(Has(speed, "This journal has no timing"), "without timing, Speed says why it is empty: " + speed);
         std::string const settings = TabText(view, Tab::Settings);
@@ -372,6 +373,37 @@ int Run()
         "a malformed journal keeps the last good one, got: " + view.Error());
 
     VerdictsFirst();
+
+    // A masked set can produce a record without a single observed output.
+    auto const maskedPath = path.parent_path() / "ppokit_dashboard_masked.jsonl";
+    std::filesystem::remove(maskedPath);
+    {
+        runtime::RunLogWriter maskedWriter(maskedPath, header);
+        runtime::RewardLedger maskedLedger({1.0, 0.1}, 1);
+        WriteUpdate(maskedWriter, maskedLedger, 1);
+        probe.samples = 0;
+        probe.deadShare = 0.0;
+        maskedWriter.WriteProbes({1, "actor", {probe}});
+        studio::TrainingDashboardView masked(maskedPath);
+        auto const empty = TabText(masked, studio::TrainingDashboardView::Tab::Probes);
+        Check(Has(empty, "No sampled blocks with parameters") && !Has(empty, "looks healthy"),
+            "an empty observation is not a clean bill of health");
+        WriteUpdate(maskedWriter, maskedLedger, 2);
+        probe.samples = 64;
+        maskedWriter.WriteProbes({2, "actor", {probe}});
+        masked.Refresh();
+        auto const measured = TabText(masked, studio::TrainingDashboardView::Tab::Probes);
+        Check(Has(measured, "No threshold crossed") && Has(measured, "update 2") && !Has(measured, "looks healthy"),
+            "the latest probe identifies the scope of its checks");
+        WriteUpdate(maskedWriter, maskedLedger, 3);
+        probe.gradientNorm = std::numeric_limits<double>::quiet_NaN();
+        maskedWriter.WriteProbes({3, "actor", {probe}});
+        masked.Refresh();
+        auto const missing = TabText(masked, studio::TrainingDashboardView::Tab::Probes);
+        Check(Has(missing, "incomplete probe data") && !Has(missing, "No threshold crossed"),
+            "JSON null for a parameter gradient cannot certify the block");
+    }
+    std::filesystem::remove(maskedPath);
 
     std::error_code ignored;
     std::filesystem::remove(path, ignored);

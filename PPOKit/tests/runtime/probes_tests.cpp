@@ -12,6 +12,7 @@
 #include "ppokit/schema/train_schema.hpp"
 #include "support/corridor_task.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -149,6 +150,62 @@ void ConvolutionsAreProbed()
     Check(summary[0].hasGradient && summary[0].gradientNorm > 0.0, "a convolution has parameters: its gradient is measured");
 }
 
+/** @brief One active ReLU can give many zeros or large values without dying or saturating. */
+void ProbeCounterexamples()
+{
+    graph::Graph network;
+    auto const input = network.AddInput("state", graph::Shape::Vector(1));
+    network.AddOutput(network.AddNode("hidden", std::make_unique<graph::DenseNode>(1, 1, graph::Activation::Relu),
+        {input}));
+    network.Reserve(3);
+    network.Parameters()[0]->value[0] = 1.F;
+    network.Parameters()[1]->value[0] = 0.F;
+    auto measure = [&](std::array<float, 3> const& values) {
+        graph::GraphProbes probes(network);
+        network.Forward({graph::Signal{values.data(), nullptr}}, values.size());
+        probes.ObserveForward();
+        float const ones[] = {1.F, 1.F, 1.F};
+        network.ZeroGradients();
+        network.Backward(ones);
+        probes.ObserveGradients();
+        runtime::RunLog log;
+        log.probes.push_back({1, "actor", probes.Summary()});
+        return log;
+    };
+
+    auto high = measure({1.F, 2.F, 3.F});
+    auto& block = high.probes.front().blocks.front();
+    Check(block.saturatedShare == 1.0 && editor::CheckProbes(high, "actor").empty(),
+        "a graph dense block does not identify its activation, even when all outputs exceed the threshold");
+    block.type = "dense relu";
+    Check(editor::CheckProbes(high, "actor").empty(), "large positive ReLU outputs are not saturation");
+
+    auto const zeros = measure({-1.F, -1.F, 1.F});
+    auto const zeroRemarks = editor::CheckProbes(zeros, "actor");
+    Check(zeros.probes.front().blocks.front().gradientNorm > 1.0 && zeroRemarks.size() == 1
+            && zeroRemarks.front().message == "67 % of the outputs of 'hidden' are exactly zero.",
+        "zero outputs are counted across samples, even for a unit receiving a gradient");
+    auto const narrow = measure({1e-7F, 2e-7F, 3e-7F});
+    auto const spread = editor::CheckProbes(narrow, "actor");
+    Check(narrow.probes.front().blocks.front().deviation > 0.0 && spread.size() == 1
+            && spread.front().message.find("small output spread") != std::string::npos,
+        "distinct outputs can have very small spread");
+
+    block.gradientNorm = 1001.0;
+    auto const large = editor::CheckProbes(high, "actor");
+    Check(large.size() == 1 && large.front().message.find("large mean gradient norm") != std::string::npos
+            && large.front().message.find("learning rate") == std::string::npos,
+        "a large measured gradient alone cannot prescribe a learning rate");
+    block.samples = 0;
+    for (auto statistic : editor::ProbeStatistics)
+    {
+        auto const curve = editor::ProbeSeries(high, "actor", "hidden", statistic);
+        Check(curve.values.size() == 1 && (statistic == editor::ProbeStatistic::GradientNorm
+                    ? curve.values[0] == block.gradientNorm : std::isnan(curve.values[0])),
+            "no observed outputs leave a gap in output curves, independent of the recorded parameter gradient");
+    }
+}
+
 void JournalAndDiagnostics()
 {
     std::filesystem::path const path = std::filesystem::temp_directory_path() / "ppokit_probes_tests.jsonl";
@@ -189,7 +246,7 @@ void JournalAndDiagnostics()
     for (auto const& remark : remarks)
     {
         deadRemark = deadRemark || remark.message.find("90 % of the outputs of 'trunk'") != std::string::npos;
-        vanishingRemark = vanishingRemark || remark.message.find("Almost no gradient reaches 'trunk'") == 0;
+        vanishingRemark = vanishingRemark || remark.message == "'trunk' has a small mean gradient norm (0).";
     }
     Check(deadRemark && vanishingRemark && remarks.size() == 2, "the latest update is read in plain words");
     Check(editor::CheckProbes(log, "critic").empty(), "no probes, no remark");
@@ -277,6 +334,7 @@ int main()
         SetsCountPresentEntities();
         ConvolutionsAreProbed();
         MemoriesAreProbed();
+        ProbeCounterexamples();
         JournalAndDiagnostics();
         Schedule();
     }

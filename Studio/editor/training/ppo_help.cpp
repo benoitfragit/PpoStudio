@@ -322,29 +322,25 @@ std::vector<HelpEntry> const& ProbeHelp()
 {
     static std::vector<HelpEntry> const entries{
         {"probe_std", "Output spread",
-            "Standard deviation of the outputs of the block over the probed samples: how much it varies from one "
-            "sample to the next.",
-            "Around 0.1 to 1 for hidden blocks.",
-            "Near 0: the block outputs a constant and tells the next blocks nothing. Growing without bound: "
-            "activations explode; lower the learning rate or normalize the inputs."},
+            "Standard deviation across all observed output values, including different units.",
+            "The expected spread depends on the block and its inputs.",
+            "For a small spread, compare several updates with varied inputs."},
         {"probe_mean", "Output mean",
-            "Mean of the outputs of the block.",
-            "Close to 0 for tanh blocks, positive for ReLU blocks.",
-            "A mean drifting far from 0 often comes with saturated or dead units."},
-        {"probe_dead", "Dead units",
-            "Share of outputs exactly zero. For a ReLU block these units receive no gradient: they stopped "
-            "learning.",
-            "Below 0.5 for ReLU blocks; 0 for tanh blocks.",
-            "Rising towards 1: the block dies. Lower the learning rate, normalize the inputs, or use tanh."},
-        {"probe_saturated", "Saturated units",
-            "Share of outputs with |x| >= 0.99. A saturated tanh or sigmoid unit passes almost no gradient.",
-            "Below 0.2.",
-            "High: inputs are too large or the weights grew. Normalize the inputs or lower the learning rate."},
+            "Mean across all observed output values.",
+            "The expected mean depends on the activation and the data.",
+            "Compare with output spread and the input distribution."},
+        {"probe_dead", "Zero outputs",
+            "Share of observed output values that equal zero.",
+            "A ReLU can be inactive for some inputs and active for others.",
+            "Check individual units across varied inputs before concluding any have stopped learning."},
+        {"probe_saturated", "Large outputs",
+            "Share of observed output values with |x| >= 0.99.",
+            "For tanh and sigmoid, values near one in magnitude have small local derivatives.",
+            "Check the activation. Large positive outputs are normal for a ReLU."},
         {"probe_gradient_norm", "Gradient size",
-            "Mean L2 norm of the gradient of the block's parameters per optimizer step: how strongly the block is "
-            "being changed.",
-            "Steady values, of similar order across the blocks of a network.",
-            "Near 0: nothing reaches the block (vanishing gradient). Very large or growing: updates may explode."},
+            "Mean L2 norm of the recorded parameter gradients for this block.",
+            "The norm depends on the block size, the loss scale and which samples contribute.",
+            "Compare across updates. Masks, clipping and skipped steps can affect how much the weights change."},
     };
     return entries;
 }

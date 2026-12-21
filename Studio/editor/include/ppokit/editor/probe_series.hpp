@@ -2,8 +2,7 @@
  * @file include/ppokit/editor/probe_series.hpp
  * @brief The probes of a run journal for the studio: curves per block, and what they mean.
  * @details Pure data, no ImGui. CheckProbes reads the latest probed update of a network
- * and says in plain words which block looks unhealthy: units that never fire, saturated
- * units, a constant output, no gradient reaching a block, or an exploding gradient.
+ * and reports measured values outside screening thresholds for sampled blocks with parameters.
  */
 #pragma once
 
@@ -49,7 +48,7 @@ struct ProbeRemark final
     std::string message;
 };
 
-/** @brief Remarks on the latest probed update of `network`, most serious first; empty when healthy. */
+/** @brief Remarks on the latest probed update of `network`, in block order. Missing data can yield no remarks. */
 std::vector<ProbeRemark> CheckProbes(runtime::RunLog const& log, std::string const& network);
 
 } // namespace ppokit::editor
