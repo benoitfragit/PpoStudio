@@ -320,6 +320,15 @@ int Run()
         Check(Has(probes, "[ Actor ]") && Has(probes, "[ Output spread ]") && Has(probes, "[ Gradient size ]")
                 && Has(probes, "of the outputs of 'trunk' are exactly zero") && !Has(probes, "looks healthy"),
             "Probes: the network and the statistic are choices, and a block with a problem gets its remark: " + probes);
+        auto const original = io.DisplaySize;
+        io.DisplaySize.x = 480.F;
+        Frame(view);
+        Frame(view, &probes);
+        auto const first = probes.find("[ Actor ]");
+        auto const last = probes.find("[ Gradient size ]");
+        Check(first != std::string::npos && last != std::string::npos && probes.find('\n', first) < last,
+            "a narrow column wraps the probe buttons before Gradient size: " + probes);
+        io.DisplaySize = original;
         for (editor::ProbeStatistic const statistic : editor::ProbeStatistics)
         {
             view.SelectProbes(0, statistic);

@@ -890,27 +890,28 @@ void TrainingDashboardView::DrawProbes()
         return;
     }
     probeNetwork_ = std::min(probeNetwork_, networks.size() - 1);
+    float const right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    auto continueRow = [right](char const* label, float gap) {
+        float const width = ImGui::CalcTextSize(label, nullptr, true).x + 2.F * ImGui::GetStyle().FramePadding.x;
+        if (ImGui::GetItemRectMax().x + gap + width <= right)
+        {
+            ImGui::SameLine(0.F, gap);
+        }
+    };
     for (std::size_t network = 0; network < networks.size(); ++network)
     {
-        if (network != 0)
-        {
-            ImGui::SameLine(0.F, 0.F);
-        }
         std::string const label = Capitalised(networks[network]) + "###network-" + std::to_string(network);
+        if (network != 0) continueRow(label.c_str(), 0.F);
         if (ToggleChip(label.c_str(), probeNetwork_ == network, "The network whose blocks are shown."))
         {
             probeNetwork_ = network;
         }
     }
-    ImGui::SameLine(0.F, ImGui::GetFontSize() * 1.5F);
     bool first = true;
     for (editor::ProbeStatistic const statistic : editor::ProbeStatistics)
     {
         editor::HelpEntry const* const help = editor::FindHelp(editor::ProbeStatisticName(statistic));
-        if (!first)
-        {
-            ImGui::SameLine(0.F, 0.F);
-        }
+        continueRow(help->title, first ? ImGui::GetFontSize() * 1.5F : 0.F);
         first = false;
         if (ToggleChip(help->title, probeStatistic_ == statistic, nullptr))
         {
