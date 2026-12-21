@@ -14,6 +14,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <string>
 
 namespace {
@@ -48,6 +49,42 @@ void Frame(ppokit::studio::TrainSettingsView& view, std::string* rendered = null
     ImGui::Render();
 }
 
+// Gamma is the only explicit main setting. Its Reset is the first text link,
+// before the advanced settings link. The header's Reset to defaults is a button.
+std::optional<ImRect> GammaResetBounds()
+{
+    ImU32 const link = ImGui::GetColorU32(ImGuiCol_TextLink);
+    std::optional<ImRect> bounds;
+    for (ImDrawList const* list : ImGui::GetDrawData()->CmdLists)
+    {
+        for (ImDrawVert const& vertex : list->VtxBuffer)
+        {
+            if (vertex.col == link)
+            {
+                if (!bounds) bounds.emplace(vertex.pos, vertex.pos);
+                bounds->Add(vertex.pos);
+            }
+            else if (bounds)
+            {
+                return bounds;
+            }
+        }
+    }
+    return bounds;
+}
+
+void Click(ppokit::studio::TrainSettingsView& view, ImVec2 point)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(point.x, point.y);
+    Frame(view);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    Frame(view);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    Frame(view);
+    io.AddMousePosEvent(-1.F, -1.F);
+}
+
 std::string ReadFile(std::filesystem::path const& path)
 {
     std::ifstream stream(path, std::ios::binary);
@@ -62,6 +99,8 @@ void WriteFile(std::filesystem::path const& path, std::string const& text)
 int Run()
 {
     ImGui::CreateContext();
+    // Give links a unique color in the draw data, distinct from buttons and slider grabs.
+    ImGui::GetStyle().Colors[ImGuiCol_TextLink] = ImVec4(1.F, 0.F, 1.F, 1.F);
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2(1200.F, 900.F);
     io.DeltaTime = 1.F / 60.F;
@@ -133,13 +172,43 @@ int Run()
         Check(panel.find("this PC has ") != std::string::npos, "the environments are compared with the threads of the machine");
         // "default" for a value the file does not set; the default and Reset once it sets it.
         Check(panel.find("default 0.99") == std::string::npos, "a setting at its default does not repeat the default value");
-        view.Document().Set(PpoParameter::Gamma, 0.995);
-        Frame(view);
-        Frame(view, &panel);
-        Check(panel.find("default 0.99") != std::string::npos && panel.find("Reset") != std::string::npos
-                && panel.find("about 200 steps") != std::string::npos,
-            "a changed setting shows its default, offers Reset, and its explanation follows the value");
-        view.Document().Reset(PpoParameter::Gamma);
+        float const originalWidth = io.DisplaySize.x;
+        // An unsaved seed distinguishes a single Reset from reverting the whole document.
+        view.Document().Set(PpoParameter::Seed, 11);
+        for (float windowWidth : {1050.F, 480.F, 320.F, 1050.F})
+        {
+            std::string const atWidth = " at width " + std::to_string(static_cast<int>(windowWidth));
+            view.Document().Set(PpoParameter::Gamma, 0.995);
+            Frame(view);
+            io.DisplaySize.x = windowWidth;
+            Frame(view);
+            Frame(view, &panel);
+            Check(view.Document().IsSet(PpoParameter::Gamma) && view.Document().Values()[PpoParameter::Gamma] == 0.995,
+                "gamma is explicitly set before the click" + atWidth);
+            // The header also says "Reset to defaults". Look only in the gamma row.
+            auto const gamma = panel.find("Horizon (gamma)");
+            auto const next = panel.find("Data per update", gamma);
+            Check(next != std::string::npos && panel.find("default 0.99", gamma) < next
+                    && panel.find("Reset", gamma) < next
+                    && panel.find("about 200 steps", gamma) < next,
+                "resizing preserves the changed setting, its default and its explanation" + atWidth);
+            auto const reset = GammaResetBounds();
+            Check(reset && ImRect(ImVec2(0.F, 0.F), io.DisplaySize).Contains(*reset),
+                "the rendered gamma Reset bounds lie inside the display" + atWidth);
+            if (!reset) continue;
+            Click(view, reset->GetCenter());
+            Frame(view, &panel);
+            Check(!view.Document().IsSet(PpoParameter::Gamma) && view.Document().Values()[PpoParameter::Gamma] == 0.99
+                    && view.Document().Values()[PpoParameter::Seed] == 11.0,
+                "clicking Reset restores gamma alone" + atWidth);
+            auto const restored = panel.find("Horizon (gamma)");
+            auto const end = panel.find("Data per update", restored);
+            Check(end != std::string::npos && panel.find("about 100 steps", restored) < end
+                    && panel.find("Reset", restored) >= end,
+                "the restored horizon shows its default explanation without Reset" + atWidth);
+        }
+        io.DisplaySize.x = originalWidth;
+        view.Document().Set(PpoParameter::Seed, 7);
         view.SetAdvancedShown(true);
         Frame(view);
         Frame(view, &panel);

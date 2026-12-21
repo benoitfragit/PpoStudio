@@ -455,8 +455,41 @@ void LeaderboardWidths(fs::path const& folder)
     Check(Has(narrow, "@2 upd: 0.5") && Has(narrow, "@6 upd: 0.75")
             && Has(narrow, "critic_learning_rate 0.0003 -> 0.0009"),
         "each score keeps its own budget when the leaderboard stacks");
-    Click(page, page.view.Tune()->LastHotspots().compare);
-    Check(!page.asked && Has(Frame(page), "Seed 1   current: 0.9"), "the seed link still works below stacked results");
+    for (float width : {320.F, 480.F, 1050.F})
+    {
+        auto const closed = draw(width);
+        Check(Has(closed, "Compare scores by seed") && !Has(closed, "Seed 1   current:"),
+            "resizing keeps the comparison closed");
+        Click(page, page.view.Tune()->LastHotspots().compare);
+        Check(!page.asked && Has(Frame(page), "Seed 1   current: 0.9   lr_high: 0.75"),
+            "the seed link opens the same comparison after resizing");
+        Click(page, page.view.Tune()->LastHotspots().compare);
+        auto const afterClose = Frame(page);
+        Check(!page.asked && Has(afterClose, "Compare scores by seed") && !Has(afterClose, "Seed 1   current:"),
+            "the seed link closes the comparison");
+    }
+
+    auto resizeOpenComparison = [&](float fromWidth, float toWidth) {
+        std::string const resize = std::to_string(static_cast<int>(fromWidth)) + " to "
+            + std::to_string(static_cast<int>(toWidth));
+        draw(fromWidth);
+        Click(page, page.view.Tune()->LastHotspots().compare);
+        Check(Has(Frame(page), "Hide scores by seed"), "the comparison is open before resizing from " + resize);
+
+        auto const afterResize = draw(toWidth);
+        Check(!page.asked && Has(afterResize, "Hide scores by seed") && Has(afterResize, "both scored: 2 of 2")
+                && Has(afterResize, "Seed 1   current: 0.9   lr_high: 0.75")
+                && Has(afterResize, "Seed 2   current: 0.9   lr_high: 0.75"),
+            "the comparison keeps both scores when resizing from " + resize);
+        Click(page, page.view.Tune()->LastHotspots().compare);
+        auto const afterClose = Frame(page);
+        Check(!page.asked && Has(afterClose, "Compare scores by seed") && !Has(afterClose, "both scored: 2 of 2")
+                && !Has(afterClose, "Seed 1   current:") && !Has(afterClose, "Seed 2   current:"),
+            "the comparison closes on click after resizing from " + resize);
+    };
+    resizeOpenComparison(320.F, 1050.F);
+    resizeOpenComparison(1050.F, 320.F);
+
     draw(640.F);
     float const longChanges = page.view.Tune()->LastHotspots().compare.y;
     document.candidates[1].candidate.changes.pop_back();
