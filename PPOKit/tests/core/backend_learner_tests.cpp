@@ -57,6 +57,66 @@ PpoSettings CorridorSettings()
     return settings;
 }
 
+/** @brief Two synthetic terminal rows: vary the mask and sampled KL without an environment. */
+void TargetKlUsesLearnableRows()
+{
+    struct Result final
+    {
+        std::size_t skips;
+        double logStdChange;
+        double valueChange;
+        double approximateKl;
+    };
+    auto const run = [](bool secondLearnable, double sampledKl) {
+        PpoSettings settings;
+        settings.seed = 7;
+        settings.minibatch = 2;
+        settings.epochs = 1;
+        settings.targetKl = 0.04;
+        settings.actorLearningRate = settings.criticLearningRate = 0.01;
+        settings.entropyCoefficient = 0.01;
+        Learner learner(settings);
+        Learner::Observation observation{};
+        observation[0] = 0.25F;
+        double const beforeLogStd = learner.LogStd(0);
+        double const beforeValue = learner.Value(observation);
+        Learner::Buffer buffer(2);
+        for (std::size_t index = 0; index < 2; ++index)
+        {
+            auto const decision = learner.Decide(observation);
+            Learner::Buffer::Row row;
+            row.observation = observation;
+            row.action = decision.action;
+            row.logProbability = decision.logProbability + sampledKl;
+            row.value = decision.value;
+            row.reward = 1.5;
+            row.end = ppokit::runtime::StepEnd::Terminated;
+            row.learnable = index == 0 || secondLearnable;
+            buffer.Append(row);
+        }
+        auto const statistics = learner.Update(buffer);
+        Check(statistics.updates == 1, "target KL: the synthetic update completes");
+        return Result{statistics.actorKlSkips, learner.LogStd(0) - beforeLogStd,
+            learner.Value(observation) - beforeValue, statistics.approximateKl};
+    };
+
+    // The limit is 0.06. A mask cannot turn one learnable KL of 0.10 into 0.05.
+    auto const dense = run(true, 0.10);
+    auto const masked = run(false, 0.10);
+    auto const below = run(false, 0.02);
+    Check(dense.skips == 1 && dense.logStdChange == 0.0, "target KL: the dense high-KL minibatch skips");
+    Check(masked.skips == 1 && masked.logStdChange == 0.0, "target KL: an unlearnable row does not dilute the actor KL");
+    Check(below.skips == 0 && below.logStdChange > 0.0, "target KL: a masked minibatch below the limit still steps");
+    Check(dense.valueChange > 0.0 && dense.valueChange == masked.valueChange && dense.valueChange == below.valueChange,
+        "target KL: the critic still steps on both physical rows regardless of the actor gate");
+    double const expectedApproximate = std::expm1(-0.10) + 0.10;
+    auto const matchesApproximate = [expectedApproximate](double measured) {
+        return std::isfinite(measured) && std::abs(measured - expectedApproximate) < 1e-8;
+    };
+    Check(matchesApproximate(dense.approximateKl) && matchesApproximate(masked.approximateKl),
+        "target KL: the separate reported approximate KL is unchanged");
+}
+
 void LearnsTheCorridor()
 {
     CorridorTask task;
@@ -178,14 +238,25 @@ void RefusesGradientNormLimit()
     Check(refused, "rl_tools learner: max_gradient_norm is refused, not ignored");
 }
 
-int main()
+int main(int argc, char** argv)
 {
     try
     {
-        LearnsTheCorridor();
-        SameSeedSameTraining();
-        ProbesAreReadOnly();
-        RefusesGradientNormLimit();
+        if (argc == 2 && std::string(argv[1]) == "--kl-guard-only")
+        {
+            TargetKlUsesLearnableRows();
+        }
+        else if (argc == 1)
+        {
+            LearnsTheCorridor();
+            SameSeedSameTraining();
+            ProbesAreReadOnly();
+            RefusesGradientNormLimit();
+        }
+        else
+        {
+            throw std::invalid_argument("expected --kl-guard-only or no arguments");
+        }
     }
     catch (std::exception const& error)
     {

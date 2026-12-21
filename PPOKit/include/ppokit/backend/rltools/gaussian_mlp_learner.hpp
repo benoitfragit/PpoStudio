@@ -285,7 +285,12 @@ private:
         {
             criticProbes_->ObserveGradients(networks_->critic);
         }
-        if (core::ActorStepAllowed(minibatchSampledKl_, settings_.targetKl))
+        // The accumulated KL uses the physical batch divisor. Average only the actor samples
+        // for the guard, without changing gradient scaling or the arithmetic of dense batches.
+        double const sampledKl = actorSamples != 0 && actorSamples < end - start
+            ? minibatchSampledKl_ * (size / static_cast<double>(actorSamples))
+            : minibatchSampledKl_;
+        if (core::ActorStepAllowed(sampledKl, settings_.targetKl))
         {
             rlt::step(device_, networks_->actorOptimizer, networks_->actor);
             ClampLogStd();
