@@ -25,6 +25,7 @@ ppokit_generate_networks(TARGET PPOKitBackendLearnerTests TASK "${_fixtures}/cor
     GRAPH "${_fixtures}/corridor/graph.json" HEADER corridor_networks.hpp)
 add_test(NAME PPOKitBackendLearnerTests COMMAND PPOKitBackendLearnerTests)
 add_test(NAME PPOKitBackendKlGuardTests COMMAND PPOKitBackendLearnerTests --kl-guard-only)
+add_test(NAME PPOKitBackendEmptyActorTests COMMAND PPOKitBackendLearnerTests --empty-actor-only)
 
 add_executable(PPOKitCategoricalPolicyTests core/categorical_policy_tests.cpp)
 target_link_libraries(PPOKitCategoricalPolicyTests PRIVATE PPOKit::Schema PPOKit::Core)

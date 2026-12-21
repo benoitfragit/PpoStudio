@@ -290,12 +290,13 @@ private:
         double const sampledKl = actorSamples != 0 && actorSamples < end - start
             ? minibatchSampledKl_ * (size / static_cast<double>(actorSamples))
             : minibatchSampledKl_;
-        if (core::ActorStepAllowed(sampledKl, settings_.targetKl))
+        // No actor samples: do not apply Adam momentum or report a KL rejection.
+        if (actorSamples != 0 && core::ActorStepAllowed(sampledKl, settings_.targetKl))
         {
             rlt::step(device_, networks_->actorOptimizer, networks_->actor);
             ClampLogStd();
         }
-        else
+        else if (actorSamples != 0)
         {
             ++statistics.actorKlSkips;
         }
