@@ -30,6 +30,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -552,6 +553,91 @@ void ShadowOfACategoricalPolicy()
     Check(sameValue, "categorical probe: the recorded value equals the learner's own value");
 }
 
+/** @brief A synthetic Pong policy with logits (-paddle_x, 0.5, paddle_x).
+ * A small shift changes the probabilities even when the deterministic action stays put.
+ */
+void ControlledPaddleShift()
+{
+    TestProject const project(WriteProject("paddle_shift", std::filesystem::path(PPOKIT_PONG_DIR) / "task.json",
+        R"({
+          "schema": "ppokit.graph/2",
+          "actor": {
+            "nodes": {
+              "x": { "type": "input", "from": "observation.paddle" },
+              "move": { "type": "categorical_head" }
+            },
+            "edges": [["x", "move"]]
+          },
+          "critic": {
+            "nodes": {
+              "x": { "type": "input", "from": "observation.paddle" },
+              "v": { "type": "value" }
+            },
+            "edges": [["x", "v"]]
+          }
+        })"));
+    auto learner = MakeSingle(project);
+    auto const parameters = learner.Actor().Parameters();
+    if (project.task.actionSize != 1 || parameters.size() != 2 || parameters[0]->value.size() != 3
+        || parameters[1]->value.size() != 3)
+    {
+        throw std::logic_error("paddle shift: expected one scalar input and three logits");
+    }
+    parameters[0]->value = {-1.F, 0.F, 1.F};
+    parameters[1]->value = {0.F, 0.5F, 0.F};
+    auto const file = project.root / "policy.ppokit";
+    learner.SavePolicy(file, project.Identity());
+    auto const digest = artifacts::Sha256OfFile(file);
+    auto const library = network::NetworkLibrary::Open(PPOKIT_SHARED_GRAPH_NETWORK, {}, &project.task);
+    network::Policy policy(library, project.root, file);
+    tools::XrayProbe baseline(project.Setup(file, {}));
+    tools::XrayProbe shifted(project.Setup(file, {}));
+    baseline.StartEpisode(0);
+    shifted.StartEpisode(0);
+    std::vector<float> const origin(project.task.observation.size, 0.F);
+    float action = -1.F;
+    policy.Act(origin.data(), &action, true);
+    baseline.Decide(origin.data(), nullptr, &action);
+    auto const offset = baseline.Layout().CategoricalLogit();
+    std::vector<float> const saved(baseline.Rows(), baseline.Rows() + baseline.Layout().RowFloats());
+    double const reward = 0.0;
+    for (float x : {0.F, -0.25F, 0.25F, 0.75F, -0.75F, 0.25F, -0.25F, 0.F})
+    {
+        auto observation = origin;
+        observation.back() = x;
+        float move = -1.F;
+        policy.Act(observation.data(), &move, true);
+        shifted.Decide(observation.data(), nullptr, &move);
+        auto const probabilities = view::CategoricalProbabilities(shifted.Rows() + offset, nullptr, 3);
+        double const right = std::exp(static_cast<double>(x));
+        double const total = 1.0 / right + std::exp(0.5) + right;
+        Check(std::abs(probabilities[0] - 1.0 / right / total) < ProbabilityTolerance
+                && std::abs(probabilities[1] - std::exp(0.5) / total) < ProbabilityTolerance
+                && std::abs(probabilities[2] - right / total) < ProbabilityTolerance,
+            "paddle shift: the recorded probabilities follow the analytical policy");
+        float const expectedMove = std::abs(x) < 0.5F ? 1.F : (x > 0.F ? 2.F : 0.F);
+        Check(move == expectedMove, "paddle shift: only the larger shifts change the mode");
+        shifted.Close(&reward, nullptr, runtime::StepEnd::Running);
+    }
+    auto invalid = origin;
+    invalid.back() = std::numeric_limits<float>::quiet_NaN();
+    bool rejected = false;
+    try
+    {
+        shifted.Decide(invalid.data(), nullptr, &action);
+    }
+    catch (std::invalid_argument const&)
+    {
+        rejected = true;
+    }
+    Check(rejected, "paddle shift: a non-finite observation is rejected");
+    Check(action == 1.F && SameBits(saved.data(), baseline.Rows(), saved.size()),
+        "paddle shift: probing a copy leaves the pending reference decision unchanged");
+    baseline.Close(&reward, nullptr, runtime::StepEnd::Running);
+    Check(baseline.Verified() && shifted.Verified() && artifacts::Sha256OfFile(file) == digest,
+        "paddle shift: both probes match the DLL and leave the policy unchanged");
+}
+
 /** @brief Networks of the switch task with a gru block in the actor, and in the critic when asked. */
 std::string SwitchNetworks(bool criticMemory)
 {
@@ -940,6 +1026,7 @@ int main()
         ValueNeedsAMatchingTrainingArtifact();
         NormalizedCriticIsRecordedInReturnUnits();
         ShadowOfACategoricalPolicy();
+        ControlledPaddleShift();
         ShadowOfAPolicyWithMemory(false);
         ShadowOfAPolicyWithMemory(true);
         ShadowOfATeam(false);
