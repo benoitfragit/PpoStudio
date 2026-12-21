@@ -318,9 +318,13 @@ replays, X-rays and `timeline.json` are made in `checkpoints/timeline/.stage-<su
 take the place of the former folder at once. A build that fails or is stopped (Stop in the
 Studio, Ctrl+C) leaves the former timeline as it was, its replays included; the next build
 removes what it left. A build stopped between the two renames of that last step has a
-complete new timeline: the next build puts it in place first. On Windows, close the viewer
-playing a replay of the timeline before building it again: a folder whose files are open
-cannot be replaced, and the build then fails with the former timeline in place.
+complete new timeline: the next build puts it in place first. On Windows, an open file
+can prevent the folder from being replaced; the former timeline is kept.
+
+Close and reopen the Viewer after regenerating a timeline. The Viewer loads the replays
+when it opens, but reads the X-ray next to a replay when you switch to it. If the timeline
+was replaced in the meantime, you can see an old replay with a new X-ray. For analysis,
+keep a stable copy of the complete `checkpoints/timeline/<suite>/` folder and open that copy.
 
 ```sh
 ppokit-run timeline --xray --project . --suite mypong_validation
