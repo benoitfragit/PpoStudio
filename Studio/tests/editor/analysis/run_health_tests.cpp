@@ -279,8 +279,9 @@ void Questions()
             && Question(bad, "Is the policy changing")->figures[0].text == "0.09 \xC2\xB7 above target 0.02",
         "a KL above twice the target is too large, and the verdict names the setting to lower");
     Check(Question(bad, "Is it still exploring")->health == editor::Health::Watch
-            && Question(bad, "Is it still exploring")->setting == "entropy_coefficient",
-        "entropy falling while the return does not rise points at the exploration setting");
+            && Question(bad, "Is it still exploring")->setting.empty()
+            && Question(bad, "Is it still exploring")->verdict.find("independent evaluation") != std::string::npos,
+        "falling entropy and stable observed returns ask for independent evaluation, not a settings change");
     Check(Question(bad, "Does the critic")->health == editor::Health::Problem
             && Question(bad, "Does the critic")->setting.empty()
             && Question(bad, "Does the critic")->figures[0].text == "-0.5 \xC2\xB7 worse than a constant",
@@ -310,7 +311,7 @@ void Questions()
     });
     auto const sure = editor::LearningQuestions(narrowing);
     Check(sure.size() == 1 && sure[0].health == editor::Health::Good && sure[0].setting.empty()
-            && sure[0].verdict.find("as the return rises") != std::string::npos,
+            && sure[0].verdict.find("observed episode return rises") != std::string::npos,
         "entropy falling as the return rises is the normal course; only the journaled statistics get a question");
 
     auto const slightly = Journal(30, [](std::size_t, runtime::UpdateRecord& record) {
@@ -346,6 +347,80 @@ void Questions()
             && editor::LearningQuestions(diverged)[0].verdict.find("Diverged") == 0,
         "a non-finite statistic says the training diverged");
     Check(editor::LearningQuestions(runtime::RunLog{}).empty(), "no update: no question");
+}
+
+void ExplorationEvidence()
+{
+    auto const aligned = Journal(15, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodeReturnMean = 1.0;
+        record.ppo = {{"entropy", update <= 5 ? 1.0 : 0.5}};
+    });
+    auto const expect = [](runtime::RunLog const& log, editor::Health health, char const* reason) {
+        auto const questions = editor::LearningQuestions(log);
+        auto const* const q = Question(questions, "Is it still exploring");
+        Check(q != nullptr && q->health == health && q->setting.empty(), reason);
+    };
+
+    auto missing = aligned;
+    for (std::size_t i = 10; i < missing.updates.size(); ++i)
+    {
+        missing.updates[i].rewards.episodes = 0;
+    }
+    expect(missing, editor::Health::Unknown, "no recent episode is not a flat or falling return");
+    auto sparse = aligned;
+    --sparse.updates.back().rewards.episodes;
+    expect(sparse, editor::Health::Unknown, "14 recent episodes do not meet the existing comparison floor");
+    auto badReturn = aligned;
+    badReturn.updates.front().rewards.episodeReturnMean = std::numeric_limits<double>::quiet_NaN();
+    expect(badReturn, editor::Health::Unknown, "a non-finite completed return cannot support the comparison");
+
+    auto gap = aligned;
+    ++gap.updates.front().update;
+    expect(gap, editor::Health::Unknown, "a duplicated/missing update ID cannot silently shift the comparison");
+    gap = aligned;
+    auto const first = gap.updates.front();
+    gap.updates.insert(gap.updates.begin(), first);
+    expect(gap, editor::Health::Unknown, "a second copy of the first window ID is not a comparable update");
+    auto entropyGap = aligned;
+    entropyGap.updates.front().ppo.clear();
+    expect(entropyGap, editor::Health::Unknown, "a missing entropy sample inside a compared window is not a trend");
+    entropyGap = aligned;
+    entropyGap.updates[7].ppo.clear();
+    expect(entropyGap, editor::Health::Watch, "the middle interval does not contribute to either entropy window");
+    entropyGap = aligned;
+    entropyGap.updates.erase(entropyGap.updates.begin() + 7);
+    expect(entropyGap, editor::Health::Unknown, "a missing update row may hide a change between complete windows");
+    entropyGap = aligned;
+    --entropyGap.updates[7].update;
+    expect(entropyGap, editor::Health::Unknown, "a duplicate middle update may hide a change between windows");
+    entropyGap = aligned;
+    entropyGap.updates.front().ppo[0].second = std::numeric_limits<double>::quiet_NaN();
+    expect(entropyGap, editor::Health::Unknown, "past non-finite entropy does not look like steady exploration");
+
+    auto changed = aligned;
+    changed.updates.back().stage = "new stage";
+    expect(changed, editor::Health::Unknown, "different curriculum stages make the returns incomparable");
+    changed = aligned;
+    changed.updates[7].stage = "intermediate stage";
+    expect(changed, editor::Health::Unknown, "a known stage change between windows makes returns incomparable");
+    changed = aligned;
+    changed.weightChanges.push_back({6, {}, {}});
+    expect(changed, editor::Health::Unknown, "a reward-weight change between windows makes returns incomparable");
+    changed = aligned;
+    changed.weightChanges.push_back({1, {1.0, 1.0}, {1.0, 0.5}});
+    expect(changed, editor::Health::Unknown, "an episode spanning a weight change at the first anchor can mix regimes");
+
+    auto weighted = aligned;
+    for (auto& update : weighted.updates)
+    {
+        update.rewards.episodeReturnMean = 0.0;
+        if (update.update >= 11)
+        {
+            update.rewards.episodes = update.update == 15 ? 12 : 2;
+            update.rewards.episodeReturnMean = update.update == 15 ? 1.0 : -1.0;
+        }
+    }
+    expect(weighted, editor::Health::Good, "episode-weighted returns rise even when the average update return falls");
 }
 
 void Durations()
@@ -475,6 +550,7 @@ int main()
     EdgeCases();
     Summaries();
     Questions();
+    ExplorationEvidence();
     Durations();
     Stability();
     NoRawNonFiniteText();

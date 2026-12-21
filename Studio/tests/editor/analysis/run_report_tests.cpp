@@ -106,6 +106,9 @@ void SectionsInOrder()
     Check(Contains(html, "Going well.") && Contains(html, "Episode return") && Contains(html, "Critic fit"),
         "the verdict shows the run headline and the health cards");
     Check(Contains(html, "Is the policy changing at a safe pace?"), "the verdict shows the learning questions");
+    Check(Contains(html, "not enough comparable episode returns in the same update windows")
+            && !Contains(html, "raise the exploration"),
+        "the report uses the same uncertain exploration diagnostic for sparse returns");
     Check(Contains(html, "How far an update moved the policy"), "a curve carries its help text");
     Check(Contains(html, "target KL (0.02)"), "the KL chart draws the target");
     Check(CountOf(html, "<svg") == 9, "return, five statistics, two channels and the time bar are drawn");

@@ -87,16 +87,10 @@ std::optional<double> WindowMean(std::vector<double> const& values, std::size_t 
     return sum / static_cast<double>(end - begin);
 }
 
-Trend TrendOf(std::vector<double> const& values)
+Trend CompareMeans(double recent, double earlier)
 {
-    std::optional<double> const recent = WindowMean(values, 0, HealthWindow);
-    std::optional<double> const earlier = WindowMean(values, TrendDistance, HealthWindow);
-    if (!recent || !earlier)
-    {
-        return Trend::Unknown;
-    }
-    double const scale = std::max({std::abs(*recent), std::abs(*earlier), SmallestTrendScale});
-    double const change = (*recent - *earlier) / scale;
+    double const scale = std::max({std::abs(recent), std::abs(earlier), SmallestTrendScale});
+    double const change = (recent - earlier) / scale;
     if (change > FlatShare)
     {
         return Trend::Up;
@@ -106,6 +100,13 @@ Trend TrendOf(std::vector<double> const& values)
         return Trend::Down;
     }
     return Trend::Flat;
+}
+
+Trend TrendOf(std::vector<double> const& values)
+{
+    std::optional<double> const recent = WindowMean(values, 0, HealthWindow);
+    std::optional<double> const earlier = WindowMean(values, TrendDistance, HealthWindow);
+    return recent && earlier ? CompareMeans(*recent, *earlier) : Trend::Unknown;
 }
 
 /** @brief A value with three significant digits, the same under every locale; never "nan" nor "inf". */
@@ -660,6 +661,54 @@ std::optional<LearningQuestion> PaceQuestion(runtime::RunLog const& log)
     return question;
 }
 
+struct ExplorationWindow final
+{
+    double entropy = 0.0;
+    std::optional<double> episodeReturn;
+};
+
+/** @brief Compare complete, consecutive raw update windows, not two independently filtered lists. */
+std::optional<ExplorationWindow> MeasureExplorationWindow(runtime::RunLog const& log, std::size_t fromEnd)
+{
+    if (log.updates.size() < fromEnd + HealthWindow || log.updates.back().update < fromEnd + HealthWindow - 1)
+    {
+        return std::nullopt;
+    }
+    auto const end = log.updates.size() - fromEnd;
+    auto const begin = end - HealthWindow;
+    auto const firstUpdate = log.updates.back().update - fromEnd - (HealthWindow - 1);
+    double entropy = 0.0;
+    double episodes = 0.0;
+    double totalReturn = 0.0;
+    for (auto index = begin; index < end; ++index)
+    {
+        auto const& update = log.updates[index];
+        auto const sample = Value(update.ppo, "entropy");
+        if (update.update != firstUpdate + (index - begin) || !sample || !std::isfinite(*sample))
+        {
+            return std::nullopt;
+        }
+        entropy += *sample;
+        if (update.rewards.episodes > 0)
+        {
+            double const count = static_cast<double>(update.rewards.episodes);
+            episodes += count;
+            totalReturn += count * update.rewards.episodeReturnMean;
+        }
+    }
+    if (!std::isfinite(entropy))
+    {
+        return std::nullopt;
+    }
+    ExplorationWindow window;
+    window.entropy = entropy / static_cast<double>(HealthWindow);
+    if (episodes >= static_cast<double>(MinimumTrendEpisodes) && std::isfinite(totalReturn))
+    {
+        window.episodeReturn = totalReturn / episodes;
+    }
+    return window;
+}
+
 std::optional<LearningQuestion> ExplorationQuestion(runtime::RunLog const& log)
 {
     std::vector<double> const values = Metric(log, "entropy");
@@ -671,7 +720,9 @@ std::optional<LearningQuestion> ExplorationQuestion(runtime::RunLog const& log)
     LearningQuestion question;
     question.question = "Is it still exploring?";
     question.technical = "entropy";
-    Trend const trend = TrendOf(values);
+    auto const recent = MeasureExplorationWindow(log, 0);
+    auto const earlier = MeasureExplorationWindow(log, TrendDistance);
+    Trend const trend = recent && earlier ? CompareMeans(recent->entropy, earlier->entropy) : Trend::Unknown;
     LearningFigure figure;
     figure.metric = "entropy";
     figure.text = std::isfinite(*entropy) ? Format(*entropy) + " \xC2\xB7 " + TrendWords(trend) : std::string(NotANumber);
@@ -692,22 +743,42 @@ std::optional<LearningQuestion> ExplorationQuestion(runtime::RunLog const& log)
         question.verdict = "Yes: exploration is steady.";
         break;
     case Trend::Down:
-        // Less exploration is the normal course of a policy that improves, and a concern for one that does not.
-        if (TrendOf(Returns(log)) == Trend::Up)
+    {
+        auto const last = log.updates.back().update;
+        auto const first = last - (TrendDistance + HealthWindow - 1);
+        bool const changedWeights = std::any_of(log.weightChanges.begin(), log.weightChanges.end(), [&](auto const& change) {
+            return change.fromUpdate >= first && change.fromUpdate <= last;
+        });
+        auto const& stage = log.updates.back().stage;
+        auto const begin = log.updates.size() - (TrendDistance + HealthWindow);
+        // A duplicate immediately before the first compared update is also ambiguous.
+        bool comparable = !changedWeights && (begin == 0 || log.updates[begin - 1].update < first);
+        // The middle updates need no entropy samples, but a missing row may hide a regime change.
+        for (auto index = begin; index < log.updates.size() && comparable; ++index)
+        {
+            auto const& update = log.updates[index];
+            comparable = update.update == first + (index - begin) && update.stage == stage;
+        }
+        if (!recent->episodeReturn || !earlier->episodeReturn || !comparable)
+        {
+            question.health = Health::Unknown;
+            question.verdict = "Less measured exploration, but not enough comparable episode returns in the same update windows.";
+        }
+        else if (CompareMeans(*recent->episodeReturn, *earlier->episodeReturn) == Trend::Up)
         {
             question.health = Health::Good;
-            question.verdict = "Less, as the return rises: the policy is getting sure of itself.";
+            question.verdict = "Less exploration, while the observed episode return rises.";
         }
         else
         {
             question.health = Health::Watch;
-            question.verdict = "Less and less, while the return does not rise: raise the exploration.";
-            question.setting = "entropy_coefficient";
+            question.verdict = "Less exploration and no clear rise in episode return. Check an independent evaluation.";
         }
         break;
+    }
     case Trend::Unknown:
         question.health = Health::Unknown;
-        question.verdict = "Too early to say: a trend needs about " + std::to_string(HealthWindow + TrendDistance) + " updates.";
+        question.verdict = "Not enough comparable entropy data over the two update windows.";
         break;
     }
     return question;
