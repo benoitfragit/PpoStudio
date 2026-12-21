@@ -136,7 +136,9 @@ void DecisionOfAnAgent()
     viewer::XrayPanelModel const model = viewer::BuildXrayPanel(xray, 0, 1, 0);
     Check(model.title == "episode 5  step 1  agent 1 of 2" && model.available && !model.terminal && model.cursor == 1,
         "panel: the title names the frame as the replay status line does, agents counted from 1 as the views label them: " + model.title);
-    Check(!model.notes.empty() && model.notes[0].rfind("verified", 0) == 0, "panel: a verified file says so first");
+    Check(model.notes.size() >= 2 && model.notes[0] == "verified: shadow action = action taken"
+            && model.notes[1] == "Replay / trace pairing not verified",
+        "panel: shadow action agreement does not verify the replay/trace pairing");
 
     viewer::XrayPanelSection const* const distribution = Find(model, viewer::XrayDistributionTitle);
     Check(distribution != nullptr && distribution->rows.size() == 5, "panel: one row per Gaussian, Bernoulli and category");
@@ -271,6 +273,10 @@ void ShiftIndices()
     xray.header.policySha256 = std::string(64, 'a');
     xray.header.verified = false;
     Check(unchanged(1), "shift: no indices for an unverified shadow");
+    auto const unverified = viewer::BuildXrayPanel(xray, 1, 1, 0);
+    Check(unverified.notes.size() >= 2 && unverified.notes[0] == "NOT verified: distributions may be off"
+            && unverified.notes[1] == "Replay / trace pairing not verified",
+        "panel: pairing is also unverified when action agreement failed");
     xray.header.verified = true;
     xray.header.recurrent = true;
     Check(unchanged(1), "shift: no indices for a recurrent model");

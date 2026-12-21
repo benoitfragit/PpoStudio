@@ -272,6 +272,7 @@ std::vector<std::string> NotesOf(view::Xray const& xray, bool available, bool te
     std::vector<std::string> notes;
     notes.push_back(xray.header.verified ? "verified: shadow action = action taken"
                                          : "NOT verified: distributions may be off");
+    notes.push_back("Replay / trace pairing not verified");
     if (!xray.header.hasValue)
     {
         notes.push_back("no value: no matching training artifact");
