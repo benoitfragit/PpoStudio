@@ -349,7 +349,7 @@ double CollectedValueLoss(DynamicRolloutBuffer rollout, PpoSettings const& setti
  *        influence the actor only through memory, but every row trains the shared critic.
  *        Differentiate the joint loss by replaying individual steps, outside the batch path.
  */
-void MaskedSharedGradient()
+void MaskedSharedGradient(bool splitSecondEpisode)
 {
     Networks const networks(R"({
       "schema": "ppokit.graph/2",
@@ -372,7 +372,7 @@ void MaskedSharedGradient()
         "edges": [["state","seen"], ["seen","value"]]
       }
     })");
-    Plan const plan{1, 4, 4};
+    Plan const plan{1, 4, splitSecondEpisode ? 3U : 4U};
     auto settings = ReplaySettings();
     settings.gamma = 0.0;
     settings.valueCoefficient = 0.375;
@@ -385,10 +385,12 @@ void MaskedSharedGradient()
         }
     }
 
-    // Fixed action (0, 1). Compute log p from the Gaussian mean and Bernoulli logit.
+    // Keep the full-sequence reference and use a stronger Gaussian signal for the short tail.
+    float const move = splitSecondEpisode ? 1.F : 0.F;
     auto logProbability = [&]() {
         double const logStd = learner.LogStd(0);
-        double const z = learner.Actor().Output(0).values[0] * std::exp(-logStd);
+        double const mean = learner.Actor().Output(0).values[0];
+        double const z = (mean - move) * std::exp(-logStd);
         double const logit = learner.Actor().Output(1).values[0];
         return -0.5 * (std::log(2.0 * std::acos(-1.0)) + z * z) - logStd - std::log1p(std::exp(-logit));
     };
@@ -401,7 +403,7 @@ void MaskedSharedGradient()
         row.observation = {cues[step], 0.F};
         row.action.resize(ActionSize);
         learner.Decide(row.observation.data(), row.action.data(), row.logProbability, row.value);
-        row.action = {0.F, 1.F};
+        row.action = {move, 1.F};
         row.logProbability = logProbability();
         row.learnable = step % 2 == 1;
         row.end = row.learnable ? StepEnd::Terminated : StepEnd::Running;
@@ -424,7 +426,11 @@ void MaskedSharedGradient()
                 learner.StartEpisode(0);
             }
             std::array<float, ActionSize> action{};
+            // In the 3+1 case, reconstruct the tail's incoming memory at the collected
+            // weight. The last step inherits that state but cannot backpropagate through it.
+            actor->value[0] = splitSecondEpisode && step == 2 ? 0.25F : weight;
             learner.Mean(row.observation.data(), action.data());
+            actor->value[0] = weight;
             if (row.learnable)
             {
                 double const ratio = std::exp(logProbability() - row.logProbability);
@@ -443,7 +449,11 @@ void MaskedSharedGradient()
     actor->value[0] = critic->value[0] = 0.25F;
     double const policyGradient = (plus.first - minus.first) / (2 * h);
     double const valueGradient = (plus.second - minus.second) / (2 * h);
-    learner.Update(buffer);
+    auto const statistics = learner.Update(buffer);
+    Check(std::abs(statistics.valueLoss - 1.5625) < 1e-10,
+        "value loss averages the four squared errors, including both actor-masked rows");
+    Check(std::abs(statistics.approximateKl) < 1e-10 && statistics.clipFraction == 0.0,
+        "replay preserves the collected policy across sequence boundaries");
     Check(learner.Joint() && std::abs(policyGradient) > 1e-3 && std::abs(valueGradient) > 1e-3,
         "both losses exercise the shared weight through masked observations");
     Check(std::abs(actor->gradient[0] - (policyGradient + valueGradient)) < 1e-4,
@@ -1151,7 +1161,8 @@ int main()
     try
     {
         GraphCarriesStates();
-        MaskedSharedGradient();
+        MaskedSharedGradient(false);
+        MaskedSharedGradient(true);
         ReplayIsExact();
         PassesDoNotChangeTraining();
         CriticPeeksWithoutMoving();
