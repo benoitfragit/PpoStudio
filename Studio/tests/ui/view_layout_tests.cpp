@@ -134,6 +134,28 @@ void HeaderActionsFitANarrowWindow()
     Check(under > top + ImGui::GetTextLineHeight(), "on a narrow window the actions go under the title");
 }
 
+void SectionSubtitleFitsTheColumn()
+{
+    auto const height = [](float width, char const* subtitle) {
+        float used = 0.F;
+        Frame([&]() {
+            float const top = ImGui::GetCursorPosY();
+            float const right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+            studio::SectionHeader("Find good settings", subtitle);
+            used = ImGui::GetCursorPosY() - top;
+            Check(ImGui::GetCurrentWindow()->DC.CursorMaxPos.x <= right + 1.F,
+                "the section subtitle stays inside its column");
+        }, width);
+        return used;
+    };
+    char const* const subtitle = "a short search around the settings below";
+    Check(height(1000.F, subtitle) == height(1000.F, nullptr), "a short subtitle shares the title line");
+    float const stacked = height(320.F, subtitle);
+    Check(stacked > height(320.F, nullptr), "the subtitle moves below the title when space runs out");
+    Check(height(240.F, subtitle) > stacked,
+        "a long subtitle wraps below the section title");
+}
+
 void StatusLineSaysTheStateInPlainWords()
 {
     std::string const text = Frame([]() {
@@ -181,6 +203,50 @@ void SettingsSayDefaultOrOfferReset()
     Check(learningRate == defaultRate, "Reset puts the default value back");
     std::string const atDefault = Frame(draw);
     Check(Has(atDefault, "default") && !Has(atDefault, "Reset"), "a setting at its default says so and offers no Reset");
+}
+
+void SettingsFitAfterResize()
+{
+    bool changed = true;
+    ImVec2 reset{};
+    float labelSpace = 0.F;
+    float labelBottom = 0.F;
+    float valueTop = 0.F;
+    int rows = 0;
+    auto const draw = [&]() {
+        if (!studio::BeginSettings("resize")) return;
+        studio::BeginSettingRow("Learning rate", true);
+        labelSpace = ImGui::GetContentRegionAvail().x;
+        labelBottom = ImGui::GetItemRectMax().y;
+        studio::SettingExplanation("Size of each learning step.");
+        ImGui::Button("0.001");
+        valueTop = ImGui::GetItemRectMin().y;
+        if (studio::SettingState(changed ? studio::SettingMark::Changed : studio::SettingMark::Default,
+                changed ? "default 0.0003" : nullptr))
+        {
+            changed = false;
+        }
+        reset = ItemCenter();
+        studio::SettingLabel("Data per update", nullptr);
+        ImGui::TextUnformatted("2048");
+        studio::SettingUnit("steps");
+        studio::SettingState(studio::SettingMark::None);
+        rows = ImGui::TableGetRowIndex() + 1;
+        studio::EndSettings();
+    };
+    Frame(draw);
+    Check(valueTop < labelBottom, "wide settings place the editor beside the label");
+    for (float width : {480.F, 320.F})
+    {
+        std::string const text = Frame(draw, width);
+        Check(labelSpace > width * 0.8F && valueTop >= labelBottom, "narrow settings give the label its own line");
+        Check(rows == 2 && Has(text, "steps"), "each setting keeps one row and its unit");
+        Check(reset.x > 0.F && reset.x < width, "Reset stays inside the narrow window");
+    }
+    Click(draw, reset, 320.F);
+    Check(!changed, "Reset still responds after narrowing the settings");
+    Frame(draw);
+    Check(valueTop < labelBottom && rows == 2, "widening restores the original columns");
 }
 
 void AdvancedSettingsHideBehindALink()
@@ -346,8 +412,10 @@ int Run()
 
     HeaderSaysWhatTheViewIsFor();
     HeaderActionsFitANarrowWindow();
+    SectionSubtitleFitsTheColumn();
     StatusLineSaysTheStateInPlainWords();
     SettingsSayDefaultOrOfferReset();
+    SettingsFitAfterResize();
     AdvancedSettingsHideBehindALink();
     SentenceWithBlanksWraps();
     SentenceHoldsBoxesButtonsAndLinks();
