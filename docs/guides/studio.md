@@ -93,6 +93,16 @@ search measured on another `training.json`, `task.json`, `network.json`, `projec
 curriculum, environment library or suite than the project has now, and says which file
 changed: search again.
 
+After a search with multiple training seeds, open **Compare scores by seed** below
+the leaderboard. Each row pairs the current settings with the best challenger by
+seed at the final budget. The heading gives the suite, metric, preferred direction
+and number of seeds scored by both finalists. For example, each finalist might
+score one of two seeds, yet have no scored seeds in common. The rows show which runs
+failed, stopped early or completed the curriculum early.
+
+Opening the comparison leaves the ranking and training files unchanged. Studio
+hides the link if the finalists or their final seed results are ambiguous.
+
 ### Curriculum
 
 The stages of `curriculum.json`, the switch that turns the curriculum on or off

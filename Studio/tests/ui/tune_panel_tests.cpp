@@ -9,6 +9,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -146,6 +147,57 @@ void Click(Page& page, ImVec2 point)
 bool Drawn(ImVec2 point)
 {
     return point.x != 0.F || point.y != 0.F;
+}
+
+void SeedComparison()
+{
+    auto document = Search(false, true);
+    document.higherIsBetter = false;
+    auto& other = document.candidates.front().rungs.back();
+    auto& current = document.candidates[1].rungs.back();
+    Check(document.candidates.front().candidate.name == "lr_high", "fixture has a challenger first");
+    other.seeds[0].score.reset();
+    other.seeds[0].stoppedAt = 3;
+    current.seeds[1].curriculumCompletedAt = 4;
+    std::reverse(other.seeds.begin(), other.seeds.end());
+    auto const lines = studio::BuildTuneModel(document, false).seedComparison;
+    Check(lines.size() == 3 && Has(lines[0], "validation / success_rate (lower is better)")
+            && Has(lines[0], "both scored: 1 of 2")
+            && Has(lines[1], "Seed 1   current: 0.5   lr_high: stopped at update 3")
+            && Has(lines[2], "Seed 2   current: 0.5 (curriculum completed at update 4)   lr_high: 0.75"),
+        "the final scores follow seed IDs and show different stopping points");
+    other.seeds[1].stoppedAt.reset();
+    current.seeds[1].score.reset();
+    auto const failed = studio::BuildTuneModel(document, false).seedComparison;
+    Check(failed.size() == 3 && Has(failed[1], "lr_high: failed")
+            && Has(failed[2], "current: failed (curriculum completed at update 4)"),
+        "failed evaluations retain the curriculum completion point");
+    auto hidden = [&]() { return studio::BuildTuneModel(document, false).seedComparison.empty(); };
+    Check(studio::BuildTuneModel(document, true).seedComparison.empty(), "no previous comparison during search");
+    other.seeds[1].seed = 2;
+    Check(hidden(), "duplicate result IDs are ambiguous");
+    other.seeds[1].seed = 3;
+    Check(hidden(), "different seeds cannot be paired");
+    other.seeds[1].seed = 1;
+    document.seeds[0] = 2;
+    Check(hidden(), "duplicate requested seeds cannot count twice");
+    document.seeds[0] = 1;
+    other.seeds[1].score = 0.75;
+    other.seeds[1].stoppedAt = 3;
+    Check(hidden(), "a stopped run cannot also have a score");
+    other.seeds[1].stoppedAt.reset();
+    other.seeds[1].curriculumCompletedAt = 7;
+    Check(hidden(), "completion after the budget is inconsistent");
+    other.seeds[1].curriculumCompletedAt.reset();
+    other.updates = 2;
+    Check(hidden(), "different budgets cannot be paired");
+    other.updates = 6;
+    document.candidates.push_back(document.candidates.front());
+    Check(hidden(), "a duplicated challenger name is ambiguous");
+    document.candidates.pop_back();
+    auto& rungs = document.candidates.front().rungs;
+    rungs.erase(rungs.begin());
+    Check(hidden(), "a missing rung is not a complete search");
 }
 
 void Models()
@@ -306,6 +358,12 @@ void Section(fs::path const& folder)
             && Has(text, "3x larger") && Has(text, "Apply these settings") && Has(text, "your current settings"),
         "the winner, its changes in plain words and the leaderboard are shown: " + text);
     Check(Has(text, "Show all 7 candidates") && !Has(text, "lambda_low"), "the leaderboard shows the best first");
+    Check(Has(text, "Compare scores by seed") && !Has(text, "Seed 1   current:"), "comparison starts closed");
+    Click(page, page.view.Tune()->LastHotspots().compare);
+    Check(!page.asked && Has(Frame(page), "Seed 1   current: 0.5   lr_high: 0.75"),
+        "opening the comparison neither launches nor applies");
+    Click(page, page.view.Tune()->LastHotspots().compare);
+    Check(!page.asked && !Has(Frame(page), "Seed 1   current:"), "closing hides scores");
     page.view.Tune()->SetAllShown(true);
     Check(Has(Frame(page), "lambda_low"), "and every candidate on request");
     Click(page, page.view.Tune()->LastHotspots().apply);
@@ -319,12 +377,33 @@ void Section(fs::path const& folder)
     Check(!page.asked, "nothing is applied while a program runs");
     page.context.idle = true;
 
+    // A real summary with equal failure counts but disjoint evaluated seeds.
+    auto disjoint = Search(false, true);
+    for (std::size_t i = 0; i < 2; ++i)
+    {
+        auto& last = disjoint.candidates[i].rungs.back();
+        last.seeds[i].score.reset();
+        editor::SummarizeTuneRung(last);
+    }
+    editor::RankTuneDocument(disjoint);
+    WriteText(editor::TuneSummaryPath(checkpoints), editor::TuneSummaryText(disjoint));
+    page.view.Tune()->Refresh();
+    text = Frame(page);
+    Check(Has(text, "did not evaluate the same valid seeds") && !page.view.Tune()->Model().canApply
+            && !Drawn(page.view.Tune()->LastHotspots().apply),
+        "a new summary keeps the guard against comparing disjoint evaluations");
+    Click(page, page.view.Tune()->LastHotspots().compare);
+    text = Frame(page);
+    Check(Has(text, "both scored: 0 of 2") && Has(text, "Seed 1   current: 0.5   lr_high: failed")
+            && Has(text, "Seed 2   current: failed   lr_high: 0.75")
+            && !page.asked, "both unmatched outcomes remain visible without applying a winner");
+
     // The current settings won: nothing to apply.
     WriteText(editor::TuneSummaryPath(checkpoints), editor::TuneSummaryText(Search(true, true)));
     page.view.Tune()->Refresh();
     text = Frame(page);
     Check(page.view.Tune()->Model().state == TuneModel::State::CurrentWon && Has(text, "nothing to change")
-            && !Drawn(page.view.Tune()->LastHotspots().apply),
+            && !Drawn(page.view.Tune()->LastHotspots().apply) && !Has(text, "Seed 1   current:"),
         "when the current settings won, Apply is not offered: " + text);
 }
 
@@ -345,6 +424,7 @@ int Run()
     fs::remove_all(folder, ignored);
     fs::create_directories(folder);
     Models();
+    SeedComparison();
     Section(folder);
     fs::remove_all(folder, ignored);
     ImGui::DestroyContext();
