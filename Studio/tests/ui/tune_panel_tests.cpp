@@ -455,8 +455,19 @@ void LeaderboardWidths(fs::path const& folder)
     Check(Has(narrow, "@2 upd: 0.5") && Has(narrow, "@6 upd: 0.75")
             && Has(narrow, "critic_learning_rate 0.0003 -> 0.0009"),
         "each score keeps its own budget when the leaderboard stacks");
-    Click(page, page.view.Tune()->LastHotspots().compare);
-    Check(!page.asked && Has(Frame(page), "Seed 1   current: 0.9"), "the seed link still works below stacked results");
+    for (float width : {320.F, 480.F, 1050.F})
+    {
+        auto const closed = draw(width);
+        Check(Has(closed, "Compare scores by seed") && !Has(closed, "Seed 1   current:"),
+            "resizing keeps the comparison closed");
+        Click(page, page.view.Tune()->LastHotspots().compare);
+        Check(!page.asked && Has(Frame(page), "Seed 1   current: 0.9   lr_high: 0.75"),
+            "the seed link opens the same comparison after resizing");
+        Click(page, page.view.Tune()->LastHotspots().compare);
+        auto const afterClose = Frame(page);
+        Check(!page.asked && Has(afterClose, "Compare scores by seed") && !Has(afterClose, "Seed 1   current:"),
+            "the seed link closes the comparison");
+    }
     draw(640.F);
     float const longChanges = page.view.Tune()->LastHotspots().compare.y;
     document.candidates[1].candidate.changes.pop_back();

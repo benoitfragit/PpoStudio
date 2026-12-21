@@ -134,11 +134,21 @@ int Run()
         // "default" for a value the file does not set; the default and Reset once it sets it.
         Check(panel.find("default 0.99") == std::string::npos, "a setting at its default does not repeat the default value");
         view.Document().Set(PpoParameter::Gamma, 0.995);
-        Frame(view);
-        Frame(view, &panel);
-        Check(panel.find("default 0.99") != std::string::npos && panel.find("Reset") != std::string::npos
-                && panel.find("about 200 steps") != std::string::npos,
-            "a changed setting shows its default, offers Reset, and its explanation follows the value");
+        float const originalWidth = io.DisplaySize.x;
+        for (float windowWidth : {1050.F, 480.F, 320.F, 1050.F})
+        {
+            io.DisplaySize.x = windowWidth;
+            Frame(view);
+            Frame(view, &panel);
+            // The header also says "Reset to defaults". Look only in the gamma row.
+            auto const gamma = panel.find("Horizon (gamma)");
+            auto const next = panel.find("Data per update", gamma);
+            Check(next != std::string::npos && panel.find("default 0.99", gamma) < next
+                    && panel.find("Reset", gamma) < next
+                    && panel.find("about 200 steps", gamma) < next,
+                "resizing preserves the changed setting, its default and its explanation");
+        }
+        io.DisplaySize.x = originalWidth;
         view.Document().Reset(PpoParameter::Gamma);
         view.SetAdvancedShown(true);
         Frame(view);

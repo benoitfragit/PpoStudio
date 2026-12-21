@@ -209,6 +209,7 @@ void SettingsFitAfterResize()
 {
     bool changed = true;
     ImVec2 reset{};
+    bool resetFits = false;
     float labelSpace = 0.F;
     float labelBottom = 0.F;
     float valueTop = 0.F;
@@ -227,6 +228,7 @@ void SettingsFitAfterResize()
             changed = false;
         }
         reset = ItemCenter();
+        resetFits = ImGui::GetItemRectMin().x >= 0.F && ImGui::GetItemRectMax().x <= ImGui::GetWindowWidth();
         studio::SettingLabel("Data per update", nullptr);
         ImGui::TextUnformatted("2048");
         studio::SettingUnit("steps");
@@ -234,19 +236,23 @@ void SettingsFitAfterResize()
         rows = ImGui::TableGetRowIndex() + 1;
         studio::EndSettings();
     };
-    Frame(draw);
-    Check(valueTop < labelBottom, "wide settings place the editor beside the label");
-    for (float width : {480.F, 320.F})
+    for (float width : {1050.F, 480.F, 320.F, 1050.F})
     {
+        changed = true;
         std::string const text = Frame(draw, width);
-        Check(labelSpace > width * 0.8F && valueTop >= labelBottom, "narrow settings give the label its own line");
+        if (width == 1050.F)
+        {
+            Check(valueTop < labelBottom, "wide settings place the editor beside the label");
+        }
+        else
+        {
+            Check(labelSpace > width * 0.8F && valueTop >= labelBottom, "narrow settings give the label its own line");
+        }
         Check(rows == 2 && Has(text, "steps"), "each setting keeps one row and its unit");
-        Check(reset.x > 0.F && reset.x < width, "Reset stays inside the narrow window");
+        Check(Has(text, "Reset") && resetFits, "Reset stays inside the window");
+        Click(draw, reset, width);
+        Check(!changed && !Has(Frame(draw, width), "Reset"), "Reset responds and disappears at the default");
     }
-    Click(draw, reset, 320.F);
-    Check(!changed, "Reset still responds after narrowing the settings");
-    Frame(draw);
-    Check(valueTop < labelBottom && rows == 2, "widening restores the original columns");
 }
 
 void AdvancedSettingsHideBehindALink()
