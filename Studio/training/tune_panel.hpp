@@ -75,6 +75,7 @@ struct TuneModel final
     std::vector<TuneRow> rows;
     /** @brief Final scores aligned by training seed, empty without a comparable pair of finalists. */
     std::vector<std::string> seedComparison;
+    bool inconsistentSeedSummary = false;
     /** @brief What the winner changes, one setting per line, in plain words (WinnerReady only). */
     std::vector<std::string> changes;
     /** @brief Whether "Apply" is offered. */
@@ -204,7 +205,7 @@ private:
     bool searching_ = false;
     bool read_ = false;
     bool allShown_ = false;
-    bool comparing_ = false;
+    std::string expandedChallenger_;
     Hotspots hotspots_;
 };
 

@@ -101,7 +101,9 @@ score one of two seeds, yet have no scored seeds in common. The rows show which 
 failed, stopped early or completed the curriculum early.
 
 Opening the comparison leaves the ranking and training files unchanged. Studio
-hides the link if the finalists or their final seed results are ambiguous.
+keeps the comparison open when the same challenger returns after a refresh. If a
+multi-seed summary names a challenger but the results cannot be paired reliably,
+Studio replaces the link with a warning about the inconsistent summary.
 
 ### Curriculum
 

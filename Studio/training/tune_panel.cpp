@@ -144,7 +144,7 @@ std::vector<std::string> CompareSeeds(editor::TuneDocument const& document)
         if (left->second->score && right->second->score) ++paired;
         lines.push_back("Seed " + std::to_string(seed) + "   current: " + SeedText(*left->second)
             + "   " + document.challenger + ": " + SeedText(*right->second));
-        baseline.erase(left);
+        baseline.erase(left); // Each requested seed must match exactly once.
     }
     lines.front() += " / both scored: " + std::to_string(paired) + " of " + std::to_string(document.seeds.size());
     return lines;
@@ -285,6 +285,8 @@ TuneModel BuildTuneModel(editor::TuneDocument const& document, bool searching, T
         || model.state == TuneModel::State::NoClearWinner)
     {
         model.seedComparison = CompareSeeds(document);
+        model.inconsistentSeedSummary = !document.challenger.empty() && document.seeds.size() >= 2
+            && model.seedComparison.empty();
     }
     return model;
 }
@@ -322,8 +324,11 @@ void TunePanel::ReadWhenChanged(bool searching)
     stamp_ = stamp;
     searching_ = searching;
     read_ = true;
-    comparing_ = false;
     document_ = editor::ReadTuneDocument(checkpoints_);
+    if (!searching && document_.complete && document_.challenger != expandedChallenger_)
+    {
+        expandedChallenger_.clear();
+    }
     verdict_ = ReadTuneVerdict(editor::TuneSummaryPath(checkpoints_));
     model_ = BuildTuneModel(document_, searching, verdict_);
 }
@@ -360,17 +365,22 @@ std::optional<TuneAction> TunePanel::Draw(TuneContext const& context)
         action = TuneAction::Search;
     }
     DrawLeaderboard();
-    if (!model_.seedComparison.empty())
+    if (model_.inconsistentSeedSummary)
     {
-        char const* label = comparing_ ? "Hide scores by seed###tune_seed_comparison"
-                                       : "Compare scores by seed###tune_seed_comparison";
+        MutedWrapped("Cannot compare scores by seed: inconsistent summary.");
+    }
+    else if (!model_.seedComparison.empty())
+    {
+        char const* label = !expandedChallenger_.empty() ? "Hide scores by seed###tune_seed_comparison"
+                                                        : "Compare scores by seed###tune_seed_comparison";
         if (ImGui::TextLink(label))
         {
-            comparing_ = !comparing_;
+            expandedChallenger_ = expandedChallenger_.empty() ? document_.challenger : std::string{};
         }
         hotspots_.compare = LastItemCenter();
-        if (comparing_)
+        if (!expandedChallenger_.empty())
         {
+            MutedWrapped("Only seeds with scores for both finalists can be compared.");
             for (auto const& line : model_.seedComparison)
             {
                 ImGui::TextWrapped("%s", line.c_str());

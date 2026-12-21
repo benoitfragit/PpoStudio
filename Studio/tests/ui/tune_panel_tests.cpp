@@ -360,8 +360,9 @@ void Section(fs::path const& folder)
     Check(Has(text, "Show all 7 candidates") && !Has(text, "lambda_low"), "the leaderboard shows the best first");
     Check(Has(text, "Compare scores by seed") && !Has(text, "Seed 1   current:"), "comparison starts closed");
     Click(page, page.view.Tune()->LastHotspots().compare);
+    page.view.Tune()->Refresh();
     Check(!page.asked && Has(Frame(page), "Seed 1   current: 0.5   lr_high: 0.75"),
-        "opening the comparison neither launches nor applies");
+        "an open comparison survives a refresh without launching or applying");
     Click(page, page.view.Tune()->LastHotspots().compare);
     Check(!page.asked && !Has(Frame(page), "Seed 1   current:"), "closing hides scores");
     page.view.Tune()->SetAllShown(true);
@@ -394,17 +395,48 @@ void Section(fs::path const& folder)
         "a new summary keeps the guard against comparing disjoint evaluations");
     Click(page, page.view.Tune()->LastHotspots().compare);
     text = Frame(page);
+    Check(Has(text, "Only seeds with scores for both finalists can be compared."), "the panel explains paired scores");
     Check(Has(text, "both scored: 0 of 2") && Has(text, "Seed 1   current: 0.5   lr_high: failed")
             && Has(text, "Seed 2   current: failed   lr_high: 0.75")
             && !page.asked, "both unmatched outcomes remain visible without applying a winner");
+
+    // A running search may publish several intermediate summaries without a challenger.
+    page.context.searching = true;
+    WriteText(editor::TuneSummaryPath(checkpoints), editor::TuneSummaryText(Search(false, false)));
+    page.view.Tune()->Refresh();
+    Check(!Has(Frame(page), "Seed 1   current:"), "no stale comparison during a search");
+    page.context.searching = false;
 
     // The current settings won: nothing to apply.
     WriteText(editor::TuneSummaryPath(checkpoints), editor::TuneSummaryText(Search(true, true)));
     page.view.Tune()->Refresh();
     text = Frame(page);
     Check(page.view.Tune()->Model().state == TuneModel::State::CurrentWon && Has(text, "nothing to change")
-            && !Drawn(page.view.Tune()->LastHotspots().apply) && !Has(text, "Seed 1   current:"),
-        "when the current settings won, Apply is not offered: " + text);
+            && !Drawn(page.view.Tune()->LastHotspots().apply) && Has(text, "Seed 1   current: 0.9   lr_high: 0.75"),
+        "the same challenger stays expanded with updated scores and no Apply button: " + text);
+
+    auto changed = Search(true, true);
+    changed.challenger = "lr_low";
+    changed.candidates[1].candidate.name = changed.challenger;
+    WriteText(editor::TuneSummaryPath(checkpoints), editor::TuneSummaryText(changed));
+    page.view.Tune()->Refresh();
+    text = Frame(page);
+    Check(Has(text, "Compare scores by seed") && !Has(text, "Seed 1   current:"), "a new challenger starts closed");
+
+    auto legacy = changed;
+    legacy.challenger.clear();
+    WriteText(editor::TuneSummaryPath(checkpoints), editor::TuneSummaryText(legacy));
+    page.view.Tune()->Refresh();
+    text = Frame(page);
+    Check(!Has(text, "inconsistent summary") && !Drawn(page.view.Tune()->LastHotspots().compare),
+        "a legacy summary without a challenger needs no warning");
+
+    changed.seeds = {1, 1};
+    WriteText(editor::TuneSummaryPath(checkpoints), editor::TuneSummaryText(changed));
+    page.view.Tune()->Refresh();
+    text = Frame(page);
+    Check(Has(text, "inconsistent summary") && !Drawn(page.view.Tune()->LastHotspots().compare),
+        "duplicate seeds explain why comparison is unavailable");
 }
 
 int Run()
