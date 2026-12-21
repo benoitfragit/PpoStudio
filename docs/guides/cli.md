@@ -149,6 +149,12 @@ campaign of the suite that declares `"best"` may become the BEST.
 | `--environment-state FILE` | evaluate in an explicit environment context (a `context.json` of the history, for instance) |
 | `--curriculum-stage NAME` | evaluate at that stage of the curriculum. Without it, the BEST is evaluated at the stage its campaign played (`"campaign_stage"` of its manifest), on top of its saved environment state |
 
+In the viewer, press **X** to inspect a verified replay. For a categorical action,
+**logit gap** compares the recorded category's score with the highest other eligible
+score before softmax. Zero means a tie. The gap is hidden when the recorded category
+is masked, fails to lead or has no eligible rival. It cannot establish whether the
+task used that component or explain which input caused the choice.
+
 ```sh
 ppokit-run eval --replay --xray --project . --suite mypong_validation
 ```

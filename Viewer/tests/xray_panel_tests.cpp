@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -157,7 +158,7 @@ void DecisionOfAnAgent()
 
     viewer::XrayPanelSection const* const action = Find(model, viewer::XrayActionTitle);
     Check(action != nullptr && action->rows.size() == 3 && action->rows[0].label == "vx"
-            && action->rows[0].value == "+0.5" && action->rows[2].value == "+1",
+            && action->rows[0].value == "+0.5" && action->rows[2].value == "+1  logit gap 0.693",
         "panel: the action taken, component by component");
     viewer::XrayPanelSection const* const value = Find(model, viewer::XrayValueTitle);
     Check(value != nullptr && value->rows.size() == 1 && value->rows[0].value == "+1"
@@ -188,6 +189,44 @@ void DecisionOfAnAgent()
     viewer::XrayPanelSection const* const critic = Find(model, "critic input.own");
     Check(critic != nullptr && critic->rows.size() == 2 && critic->rows[0].value == "+0.75",
         "panel: the centralized critic input, group by group");
+}
+
+void CategoricalLogitGap()
+{
+    auto xray = PanelFile(false);
+    xray.header.heads.categorical.front().maskOffset = 0;
+    float* const row = xray.records.front().rows.data();
+    float* const mask = row + view::XrayLayout::Observation;
+    float* const logits = row + xray.layout.CategoricalLogit();
+    auto const actionText = [&]() {
+        auto const model = viewer::BuildXrayPanel(xray, 0, 0, 0);
+        auto const* action = Find(model, viewer::XrayActionTitle);
+        return action ? action->rows.at(2).value : std::string{};
+    };
+    mask[0] = 0.5F;
+    mask[1] = mask[2] = 1.F;
+    logits[0] = 2000.F;
+    logits[1] = 1000.F;
+    logits[2] = 100.F;
+    Check(actionText() == "+1  logit gap 900",
+        "gap: ignore a forbidden higher score and use logits even when probabilities saturate");
+    logits[2] = 1000.F;
+    Check(actionText() == "+1  logit gap 0", "gap: another eligible category ties the chosen one");
+    logits[2] = 1001.F;
+    Check(actionText() == "+1", "gap: omit a non-maximal choice");
+    logits[2] = std::numeric_limits<float>::infinity();
+    Check(actionText() == "+1", "gap: omit non-finite eligible scores");
+    logits[2] = 998.F;
+    mask[2] = 0.F;
+    Check(actionText() == "+1", "gap: no eligible alternative");
+    mask[2] = mask[0] = 1.F;
+    logits[0] = 999.F;
+    mask[1] = 0.F;
+    Check(actionText() == "+1", "gap: the recorded choice is forbidden");
+    mask[1] = 1.F;
+    Check(actionText() == "+1  logit gap 1", "gap: choose the nearest eligible rival");
+    xray.header.verified = false;
+    Check(actionText() == "+1", "gap: omit an unverified distribution");
 }
 
 void CurvesAndCursor()
@@ -253,6 +292,7 @@ void FileWithoutValue()
 int main()
 {
     DecisionOfAnAgent();
+    CategoricalLogitGap();
     CurvesAndCursor();
     StatesWithoutDecision();
     FileWithoutValue();

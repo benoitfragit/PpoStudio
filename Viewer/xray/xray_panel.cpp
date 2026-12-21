@@ -150,6 +150,33 @@ XrayPanelSection DistributionOf(view::Xray const& xray, float const* row)
     return section;
 }
 
+/**
+ * @brief Recorded category's logit minus the largest other allowed logit.
+ * A zero gap means a tie. This measures the scores only, since X-ray v1 does not
+ * record whether the task enabled each individual action component.
+ */
+std::optional<double> LogitGap(float const* logits, float const* mask, std::size_t count, float taken)
+{
+    std::optional<double> chosen;
+    std::optional<double> rival;
+    for (std::size_t index = 0; index < count; ++index)
+    {
+        if (mask && !std::isfinite(mask[index])) return std::nullopt;
+        if (mask && mask[index] <= 0.5F) continue; // Same eligibility as view::CategoricalProbabilities.
+        if (!std::isfinite(logits[index])) return std::nullopt;
+        if (taken == static_cast<float>(index))
+        {
+            chosen = logits[index];
+        }
+        else if (!rival || logits[index] > *rival)
+        {
+            rival = logits[index];
+        }
+    }
+    if (!chosen || !rival || *chosen < *rival) return std::nullopt;
+    return *chosen == *rival ? 0.0 : *chosen - *rival;
+}
+
 XrayPanelSection ActionOf(view::Xray const& xray, float const* row)
 {
     XrayPanelSection section;
@@ -159,6 +186,23 @@ XrayPanelSection ActionOf(view::Xray const& xray, float const* row)
     for (std::size_t axis = 0; axis < xray.layout.actionSize; ++axis)
     {
         section.rows.push_back(SignedRow(xray.header.action[axis], action[axis], scale));
+    }
+    if (xray.header.verified)
+    {
+        float const* logits = row + xray.layout.CategoricalLogit();
+        for (auto const& head : xray.header.heads.categorical)
+        {
+            float const* const mask =
+                head.maskOffset ? row + view::XrayLayout::Observation + *head.maskOffset : nullptr;
+            if (auto const gap = LogitGap(logits, mask, head.categories, action[head.axis]))
+            {
+                // Keep the distribution bars at their original common scale.
+                char detail[32];
+                std::snprintf(detail, sizeof(detail), "  logit gap %.3g", *gap);
+                section.rows[head.axis].value += detail;
+            }
+            logits += head.categories;
+        }
     }
     return section;
 }
