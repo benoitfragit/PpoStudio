@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <map>
@@ -33,6 +34,7 @@ constexpr std::size_t ConsoleLineCapacity = 110;
 constexpr int MarginDigits = 2;
 /** @brief Columns of the leaderboard beside one per rung: rank, candidate, changes. */
 constexpr int FixedColumns = 3;
+constexpr char CurrentSettings[] = "your current settings";
 
 constexpr char SearchLabel[] = "Find good settings";
 constexpr char ApplyLabel[] = "Apply these settings";
@@ -464,43 +466,120 @@ bool TunePanel::DrawWinner(TuneContext const& context)
     return clicked;
 }
 
+namespace {
+
+/** @brief Fix widths on the first frame so wrapping the last cell never moves the links on the next. */
+struct LeaderboardWidths final
+{
+    float rank = ImGui::CalcTextSize("Rank").x;
+    float candidate = ImGui::CalcTextSize("Candidate").x;
+    std::array<float, editor::TuneRungCount> scores{};
+
+    bool Fit(TuneModel const& model, std::size_t shown)
+    {
+        if (model.columns.size() > scores.size()) return false;
+        for (std::size_t i = 0; i < model.columns.size(); ++i)
+        {
+            scores[i] = ImGui::CalcTextSize(model.columns[i].c_str()).x;
+        }
+        PushMonoFont();
+        for (std::size_t index = 0; index < shown; ++index)
+        {
+            TuneRow const& row = model.rows[index];
+            rank = std::max(rank, ImGui::CalcTextSize(row.rank.c_str()).x);
+            candidate = std::max(candidate, ImGui::CalcTextSize(row.name.c_str()).x);
+            for (std::size_t i = 0; i < row.scores.size(); ++i)
+            {
+                scores[i] = std::max(scores[i], ImGui::CalcTextSize(row.scores[i].c_str()).x);
+            }
+        }
+        float required = rank + candidate + ImGui::CalcTextSize(CurrentSettings).x;
+        PopMonoFont();
+        for (float score : scores) required += score;
+        required += 2.F * ImGui::GetStyle().CellPadding.x * static_cast<float>(model.columns.size() + 2);
+        return required <= ImGui::GetContentRegionAvail().x;
+    }
+};
+
+void StackedScores(TuneRow const& row, std::vector<std::string> const& columns, ImVec4 color)
+{
+    PushMonoFont();
+    ImGui::PushTextWrapPos();
+    ImGui::TextColored(color, "%s  %s", row.rank.c_str(), row.name.c_str());
+    ItemTooltip(row.intent.c_str());
+    float const right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    for (std::size_t i = 0; i < columns.size(); ++i)
+    {
+        char const* label = columns[i].c_str();
+        char const* score = row.scores[i].c_str();
+        float const width = ImGui::CalcTextSize(label).x + ImGui::CalcTextSize(": ").x + ImGui::CalcTextSize(score).x;
+        if (i != 0 && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= right)
+        {
+            ImGui::SameLine();
+        }
+        ImGui::TextColored(color, "%s: %s", label, score);
+    }
+    ImGui::PopTextWrapPos();
+    PopMonoFont();
+}
+
+} // namespace
+
 void TunePanel::DrawLeaderboard()
 {
     if (model_.rows.empty())
     {
         return;
     }
-    int const columns = FixedColumns + static_cast<int>(model_.columns.size());
+    std::size_t const shown = allShown_ ? model_.rows.size() : std::min(model_.rows.size(), TuneRowsShown);
+    LeaderboardWidths widths;
+    bool const stacked = !widths.Fit(model_, shown);
+    int const columns = stacked ? 1 : FixedColumns + static_cast<int>(model_.columns.size());
     if (ImGui::BeginTable("tune-leaderboard", columns, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit))
     {
-        ImGui::TableSetupColumn("Rank", ImGuiTableColumnFlags_WidthFixed);
-        ImGui::TableSetupColumn("Candidate", ImGuiTableColumnFlags_WidthFixed);
-        for (std::string const& column : model_.columns)
+        if (stacked)
         {
-            ImGui::TableSetupColumn(column.c_str(), ImGuiTableColumnFlags_WidthFixed);
+            ImGui::TableSetupColumn("Results", ImGuiTableColumnFlags_WidthStretch);
         }
-        ImGui::TableSetupColumn("Changes", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::PushStyleColor(ImGuiCol_Text, MutedText);
-        ImGui::TableHeadersRow();
-        ImGui::PopStyleColor();
-        std::size_t const shown = allShown_ ? model_.rows.size() : std::min(model_.rows.size(), TuneRowsShown);
+        else
+        {
+            ImGui::TableSetupColumn("Rank", ImGuiTableColumnFlags_WidthFixed, widths.rank);
+            ImGui::TableSetupColumn("Candidate", ImGuiTableColumnFlags_WidthFixed, widths.candidate);
+            for (std::size_t i = 0; i < model_.columns.size(); ++i)
+            {
+                ImGui::TableSetupColumn(model_.columns[i].c_str(), ImGuiTableColumnFlags_WidthFixed, widths.scores[i]);
+            }
+            ImGui::TableSetupColumn("Changes", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::PushStyleColor(ImGuiCol_Text, MutedText);
+            ImGui::TableHeadersRow();
+            ImGui::PopStyleColor();
+        }
         for (std::size_t index = 0; index < shown; ++index)
         {
             TuneRow const& row = model_.rows[index];
             ImVec4 const color = row.winner ? HealthColor(editor::Health::Good) : ImGui::GetStyleColorVec4(ImGuiCol_Text);
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            MonoText(row.rank.c_str(), color);
-            ImGui::TableNextColumn();
-            MonoText(row.name.c_str(), color);
-            ItemTooltip(row.intent.c_str());
-            for (std::string const& score : row.scores)
+            if (stacked)
             {
-                ImGui::TableNextColumn();
-                MonoText(score.c_str(), color);
+                StackedScores(row, model_.columns, color);
             }
-            ImGui::TableNextColumn();
-            MonoText(row.current ? "your current settings" : row.changes.c_str(), FaintText);
+            else
+            {
+                MonoText(row.rank.c_str(), color);
+                ImGui::TableNextColumn();
+                MonoText(row.name.c_str(), color);
+                ItemTooltip(row.intent.c_str());
+                for (std::string const& score : row.scores)
+                {
+                    ImGui::TableNextColumn();
+                    MonoText(score.c_str(), color);
+                }
+                ImGui::TableNextColumn();
+            }
+            ImGui::PushTextWrapPos();
+            MonoText(row.current ? CurrentSettings : row.changes.c_str(), FaintText);
+            ImGui::PopTextWrapPos();
         }
         ImGui::EndTable();
     }

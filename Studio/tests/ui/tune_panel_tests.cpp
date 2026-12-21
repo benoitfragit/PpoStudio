@@ -439,6 +439,34 @@ void Section(fs::path const& folder)
         "duplicate seeds explain why comparison is unavailable");
 }
 
+void LeaderboardWidths(fs::path const& folder)
+{
+    auto const checkpoints = folder / "checkpoints";
+    Page page(folder / "training.json", checkpoints);
+    auto document = Search(true, true);
+    auto draw = [&](float width) {
+        ImGui::GetIO().DisplaySize.x = width;
+        Frame(page);
+        return Frame(page);
+    };
+    WriteText(editor::TuneSummaryPath(checkpoints), editor::TuneSummaryText(document));
+    auto const wide = draw(1400.F);
+    auto const narrow = draw(320.F);
+    Check(Has(narrow, "@2 upd: 0.5") && Has(narrow, "@6 upd: 0.75")
+            && Has(narrow, "critic_learning_rate 0.0003 -> 0.0009"),
+        "each score keeps its own budget when the leaderboard stacks");
+    Click(page, page.view.Tune()->LastHotspots().compare);
+    Check(!page.asked && Has(Frame(page), "Seed 1   current: 0.9"), "the seed link still works below stacked results");
+    draw(640.F);
+    float const longChanges = page.view.Tune()->LastHotspots().compare.y;
+    document.candidates[1].candidate.changes.pop_back();
+    WriteText(editor::TuneSummaryPath(checkpoints), editor::TuneSummaryText(document));
+    page.view.Tune()->Refresh();
+    draw(640.F);
+    Check(longChanges > page.view.Tune()->LastHotspots().compare.y, "long changes wrap onto another line");
+    Check(Has(wide, "Changes") && Has(draw(1400.F), "Changes"), "the column headers return after resizing");
+}
+
 int Run()
 {
     ImGui::CreateContext();
@@ -458,6 +486,7 @@ int Run()
     Models();
     SeedComparison();
     Section(folder);
+    LeaderboardWidths(folder);
     fs::remove_all(folder, ignored);
     ImGui::DestroyContext();
     if (failures != 0)
