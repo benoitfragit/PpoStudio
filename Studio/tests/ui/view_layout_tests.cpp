@@ -228,7 +228,8 @@ void SettingsFitAfterResize()
             changed = false;
         }
         reset = ItemCenter();
-        resetFits = ImGui::GetItemRectMin().x >= 0.F && ImGui::GetItemRectMax().x <= ImGui::GetWindowWidth();
+        float const left = ImGui::GetWindowPos().x;
+        resetFits = ImGui::GetItemRectMin().x >= left && ImGui::GetItemRectMax().x <= left + ImGui::GetWindowWidth();
         studio::SettingLabel("Data per update", nullptr);
         ImGui::TextUnformatted("2048");
         studio::SettingUnit("steps");
