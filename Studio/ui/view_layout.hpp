@@ -115,7 +115,7 @@ void StatusLine(editor::Health health, char const* sentence, char const* detail 
 
 /**
  * @brief Opens a list of settings: one row each, with the explanation on the left, the value
- *        in the middle and the state on the right.
+ *        in the middle and the state on the right. Narrow rows stack these in one cell.
  * @param id ImGui identifier of the list.
  * @return False when the list is clipped: draw nothing and do not call EndSettings.
  */

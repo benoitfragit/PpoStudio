@@ -22,6 +22,8 @@ constexpr float ViewTitleScale = 1.3F;
 constexpr float PurposeWidthShare = 0.7F;
 /** @brief Diameter of the dot of a status line, in font sizes. */
 constexpr float StatusDotInEms = 0.42F;
+/** @brief Leave room for the name and a readable line of help beside the controls. */
+constexpr float MinimumLabelInEms = 12.F;
 /** @brief Width of the value column of a list of settings, in font sizes. */
 constexpr float ValueColumnInEms = 12.F;
 /** @brief Width of the field of a value, in font sizes: the rest of its column holds the unit. */
@@ -211,16 +213,21 @@ void StatusLine(editor::Health health, char const* sentence, char const* detail)
 bool BeginSettings(char const* id)
 {
     float const em = ImGui::GetFontSize();
-    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(ImGui::GetStyle().CellPadding.x, em * SettingRowPaddingInEms));
-    bool const open = ImGui::BeginTable(id, 3, ImGuiTableFlags_BordersInnerH);
-    ImGui::PopStyleVar();
+    // Two internal boundaries, each with padding on both sides.
+    float const minimumWidth = em * (MinimumLabelInEms + ValueColumnInEms + StateColumnInEms)
+        + 4.F * ImGui::GetStyle().CellPadding.x;
+    bool const stacked = ImGui::GetContentRegionAvail().x < minimumWidth;
+    bool const open = ImGui::BeginTable(id, stacked ? 1 : 3, ImGuiTableFlags_BordersInnerH);
     if (!open)
     {
         return false;
     }
     ImGui::TableSetupColumn("Setting", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, em * ValueColumnInEms);
-    ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed, em * StateColumnInEms);
+    if (!stacked)
+    {
+        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, em * ValueColumnInEms);
+        ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed, em * StateColumnInEms);
+    }
     return true;
 }
 
@@ -237,10 +244,17 @@ void SettingLabel(char const* label, char const* explanation)
 
 void BeginSettingRow(char const* label, bool flagged)
 {
+    bool const stacked = ImGui::TableGetColumnCount() == 1;
+    // ImGui samples vertical padding at TableNextRow. Keep the wide layout unchanged.
+    if (stacked)
+    {
+        ImGui::PushStyleVarY(ImGuiStyleVar_CellPadding, ImGui::GetFontSize() * SettingRowPaddingInEms);
+    }
     ImGui::TableNextRow();
+    if (stacked) ImGui::PopStyleVar();
     ImGui::TableNextColumn();
-    // The name sits on the line of the value, whose widget has a frame.
-    ImGui::AlignTextToFramePadding();
+    if (stacked) ImGui::PushTextWrapPos(0.F);
+    else ImGui::AlignTextToFramePadding();
     if (flagged)
     {
         ImGui::TextColored(HealthColor(editor::Health::Watch), "%s", label);
@@ -249,6 +263,7 @@ void BeginSettingRow(char const* label, bool flagged)
     {
         ImGui::TextUnformatted(label);
     }
+    if (stacked) ImGui::PopTextWrapPos();
 }
 
 void SettingExplanation(char const* explanation)
@@ -259,7 +274,7 @@ void SettingExplanation(char const* explanation)
         ImGui::TextWrapped("%s", explanation);
         ImGui::PopStyleColor();
     }
-    ImGui::TableNextColumn();
+    if (ImGui::TableGetColumnCount() > 1) ImGui::TableNextColumn();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * ValueFieldInEms);
 }
 
@@ -271,8 +286,15 @@ void SettingUnit(char const* unit)
 
 bool SettingState(SettingMark mark, char const* note)
 {
-    ImGui::TableNextColumn();
-    ImGui::AlignTextToFramePadding();
+    if (ImGui::TableGetColumnCount() > 1)
+    {
+        ImGui::TableNextColumn();
+        ImGui::AlignTextToFramePadding();
+    }
+    else if (mark == SettingMark::None && note == nullptr)
+    {
+        return false;
+    }
     if (mark != SettingMark::Changed)
     {
         char const* const text = note != nullptr ? note : (mark == SettingMark::Default ? "default" : "");
