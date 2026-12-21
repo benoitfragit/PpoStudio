@@ -102,8 +102,8 @@ std::vector<HelpEntry> const& PpoParameterHelp()
             "contributes a shorter stretch of time per update: keep rollout_steps / environments well above "
             "the horizon the advantages need. The result does not depend on the number of threads."},
         {"target_kl", "Target KL",
-            "KL budget of one minibatch: when its sampled KL passes a multiple of it, the actor step is skipped "
-            "(the critic still learns).",
+            "When a minibatch's sampled KL reaches 1.5 times this target, its actor step is skipped. "
+            "A separate critic can still step. An optimizer shared by actor and critic skips the whole step.",
             "0 (off), or 0.01 to 0.05.",
             "Many skips (actor_kl_skips) mean the actor steps are too large: lower the actor learning rate."},
         {"learning_rate_schedule", "Learning rate schedule",
