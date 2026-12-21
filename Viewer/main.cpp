@@ -45,6 +45,22 @@ namespace {
 using ppokit::viewer::Playback;
 using ppokit::viewer::ViewerOptions;
 
+/** @brief Outlive all view resources, including when opening a replay throws. */
+class ViewerWindow final
+{
+public:
+    ViewerWindow()
+    {
+        SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
+        InitWindow(1280, 720, "PPOKit viewer");
+        SetTargetFPS(60);
+    }
+
+    ~ViewerWindow() { CloseWindow(); }
+    ViewerWindow(ViewerWindow const&) = delete;
+    ViewerWindow& operator=(ViewerWindow const&) = delete;
+};
+
 /** @brief The command line as the options reader takes it: without the program name. */
 std::vector<std::string> ArgumentsOf(int argc, char** argv)
 {
@@ -185,11 +201,9 @@ int main(int argc, char** argv)
         std::unique_ptr<ppokit::ipc::Worker> control;
         if (!options.controlEndpoint.empty()) control = std::make_unique<ppokit::ipc::Worker>(options.controlEndpoint, false);
         auto const library = ppokit::view::ViewLibrary::Open(options.library);
-        SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
-        InitWindow(1280, 720, "PPOKit viewer");
-        SetTargetFPS(60);
         {
-            // The replays are read before the window opens; a playback listens on no fixed port.
+            ViewerWindow window;
+            // A playback listens on no fixed port.
             Playback playback = OpenPlayback(options);
             std::vector<unsigned char> replayBytes;
             bool const replaying = playback.player != nullptr;
@@ -245,7 +259,6 @@ int main(int argc, char** argv)
                 EndDrawing();
             }
         }
-        CloseWindow();
         if (control) control->Finish();
         return 0;
     }
