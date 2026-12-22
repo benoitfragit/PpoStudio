@@ -162,7 +162,9 @@ void CheckIndeterminateAndLateAnswer()
     Check(host.SetRewards({7, {{0, 2.0}}}), "indeterminate reward request was refused");
     std::optional<runtime::WeightRequest> request;
     Await(host, [&] {
-        request = worker.TakeWeights();
+        // TakeWeights consumes the request. The supervisor may see its receipt on a later tick.
+        if (!request)
+            request = worker.TakeWeights();
         return request.has_value() && CommandIs(host, ipc::Command::SetRewards, ipc::CommandState::Received);
     });
     Await(host, [&] { return CommandIs(host, ipc::Command::SetRewards, ipc::CommandState::Indeterminate); }, 12s);
