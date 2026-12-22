@@ -1,6 +1,6 @@
 # PPOStudio: current state
 
-Version 0.4.0. This file says, in a few lines, what works today and what is known not to.
+Version 0.5.0. This file says, in a few lines, what works today and what is known not to.
 The user documentation starts at [docs/mainpage.md](mainpage.md).
 
 ## What is in place

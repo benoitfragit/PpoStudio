@@ -53,5 +53,10 @@ jobs:
             exit 0
           fi
 
+          notes="docs/releases/${GITHUB_REF_NAME#v}.md"
+          args=()
+          if [ -f "$notes" ]; then
+            args+=(--notes-file "$notes")
+          fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "PPOStudio ${GITHUB_REF_NAME#v}" --generate-notes
+            --title "PPOStudio ${GITHUB_REF_NAME#v}" --generate-notes "${args[@]}"
