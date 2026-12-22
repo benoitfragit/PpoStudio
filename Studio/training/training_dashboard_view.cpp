@@ -551,15 +551,26 @@ void TrainingDashboardView::DrawRunLine()
     }
 }
 
+void TrainingDashboardView::TrainingStarted()
+{
+    startedAt_ = std::filesystem::file_time_type::clock::now();
+    endedAt_.reset();
+}
+
 void TrainingDashboardView::TrainingEnded()
 {
+    startedAt_.reset();
     endedAt_ = std::filesystem::file_time_type::clock::now();
+    // The clock of a network drive may be ahead of this one.
+    std::error_code error;
+    if (auto const written = std::filesystem::last_write_time(path_, error); !error) endedAt_ = std::max(*endedAt_, written);
     if (follow_) Refresh();
 }
 
 bool TrainingDashboardView::Trains() const
 {
-    if (!log_ || (endedAt_ && fileTime_ <= *endedAt_)) return false;
+    if (!log_ || Ended()) return false;
+    if (Starting()) return true;
     // The journal is written at each update: its age says whether a run started elsewhere still trains.
     double const age = std::chrono::duration<double>(std::filesystem::file_time_type::clock::now() - fileTime_).count();
     std::size_t const updates = log_->updates.size();
@@ -572,9 +583,11 @@ void TrainingDashboardView::DrawRunState()
     double const age = std::chrono::duration<double>(std::filesystem::file_time_type::clock::now() - fileTime_).count();
     std::string const since = editor::FormatDuration(age);
     ImGui::AlignTextToFramePadding();
-    if (Trains())
+    if (Starting())
+        ImGui::TextColored(HealthColor(editor::Health::Good), "\xC2\xB7 starting (no new update yet)");
+    else if (Trains())
         ImGui::TextColored(HealthColor(editor::Health::Good), "\xC2\xB7 training (last update %s ago)", since.c_str());
-    else if (endedAt_ && fileTime_ <= *endedAt_)
+    else if (Ended())
         ImGui::TextColored(MutedText, "\xC2\xB7 ended (last update %s ago)", since.c_str());
     else
         ImGui::TextColored(MutedText, "\xC2\xB7 stopped or paused (no update for %s)", since.c_str());

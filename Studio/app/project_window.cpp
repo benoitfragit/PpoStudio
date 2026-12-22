@@ -344,7 +344,10 @@ void ProjectWindow::Open()
                 && std::filesystem::path(project_.networkLibrary).stem() == "ppokit_graph_network";
             training_ = std::make_unique<TrainSettingsView>(project_.Training(), separateTeamNetworks);
             std::vector<editor::SeedTrialInput> inputs;
-            for (std::filesystem::path const& file : {project_.Training(), project_.Task(), project_.Network()})
+            std::vector<std::filesystem::path> files{
+                project_.Training(), project_.Task(), project_.Network(), project_.Evaluations(), project_.root / "project.json"};
+            if (!project_.externalCurriculum.empty()) files.push_back(project_.root / project_.externalCurriculum);
+            for (std::filesystem::path const& file : files)
                 inputs.push_back({file, file.lexically_relative(project_.root)});
             training_->ShowTune(project_.Checkpoints(), std::move(inputs));
         }
@@ -603,6 +606,7 @@ bool ProjectWindow::Launch(schema::ProjectCommand command)
     if (command == schema::ProjectCommand::Train)
     {
         dashboard_->SetFollow(true);
+        dashboard_->TrainingStarted();
     }
     // Open the world's view for training and inference when the project has a Visualiseur.
     if ((command == schema::ProjectCommand::Train || command == schema::ProjectCommand::Inference)
@@ -1543,7 +1547,7 @@ void ProjectWindow::ReportEnd(std::string const& what, int code)
 {
     if (code == 0)
     {
-        Report(what + " finished.", false);
+        Report(what + (userStopped_ ? " stopped, as you asked." : " finished."), false);
     }
     else if (userStopped_ && tuneRunning_)
     {
@@ -2318,6 +2322,7 @@ TuneContext ProjectWindow::TuneState() const
     context.runner = TrainsWithRunner();
     context.hasSuite = evaluation_ && !evaluation_->Document().Suites().empty();
     context.idle = !ConfigurationLocked();
+    context.unsaved = Unsaved();
     context.searching = tuneRunning_ && !trialRunning_;
     context.tryingChange = trialRunning_;
     context.idleSettings = IdleSettings();

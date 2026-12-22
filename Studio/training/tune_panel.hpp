@@ -150,6 +150,8 @@ struct TuneContext final
     bool tryingChange = false;
     /** @brief Whether a search may start, or a winner be applied, now (nothing else runs). */
     bool idle = true;
+    /** @brief Whether some page has changes that are not saved: a trial would save them first. */
+    bool unsaved = false;
     /** @brief Whether a search is running. */
     bool searching = false;
     /** @brief Console lines of the search or trial in progress, oldest first; null without one. */

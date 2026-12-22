@@ -232,11 +232,48 @@ void Confirmation(fs::path const& checkpoints)
     write(3, *next, "worse");
     Check(Has(headline(), "Not confirmed on 8 new seeds. Learning rate 0.0009 is worse"), "nor is one that turns into a loss");
 
-    // Asking the first seeds again is no new evidence, and does not hide the failed confirmation.
+    // A second try after a failed confirmation: new seeds, and the failure is not forgotten.
+    write(3, *next, "no difference shown");
+    auto larger = Trial();
+    larger.firstSeed = read().unusedSeed;
+    larger.seeds = 17;
+    write(4, larger, "better");
+    Check(Has(editor::DescribeSeedTrial(read(), "Learning rate").detail, "the trial before, on other seeds, did not show it")
+            && editor::ConfirmationTrial(read()) && editor::ConfirmationTrial(read())->firstSeed == 38,
+        "a gain after a failed confirmation says so and is confirmed in turn");
     write(4, Trial(), "better");
-    Check(Has(editor::DescribeSeedTrial(read(), "Learning rate").detail, "an earlier trial on other seeds did not show it")
-            && !editor::ConfirmationTrial(read()),
-        "the first seeds again do not undo a failed confirmation");
+    Check(read().earlier == State::None, "older seeds asked again are no confirmation");
+    fs::remove(folder / "trial-4.json");
+
+    // Both values failed everywhere: neither confirmed nor refuted.
+    WriteText(folder / "trial-3.sweep" / "summary.json", Summary(Json{{"better", 0}, {"worse", 0}, {"equal", 8},
+        {"median_difference", nullptr}, {"adjusted_p_value", 1.0}, {"verdict", "no difference shown"}}, 8, 8));
+    Check(read().state == State::NothingToCompare && Has(headline(), "No verdict: every training failed")
+            && !Has(headline(), "onfirmed") && editor::ConfirmationTrial(read()),
+        "a confirmation that failed everywhere can start again: " + headline());
+
+    // The suite of the trial counts, another one does not.
+    std::vector<editor::SeedTrialInput> const suites{{checkpoints.parent_path() / "eval", "eval"}};
+    auto const suite = [](char const* name, int episodes) { return Json{{"suite", name}, {"episodes", episodes}}.dump(); };
+    WriteText(checkpoints.parent_path() / "eval" / "a.json", suite("pong_validation", 4));
+    WriteText(checkpoints.parent_path() / "eval" / "b.json", suite("pong_confirmation", 4));
+    WriteText(folder / "trial-3.sweep" / "base" / "eval" / "a.json", suite("pong_validation", 4));
+    Check(!editor::ReadLastSeedTrial(checkpoints, suites).outdated, "another suite does not make a verdict older");
+    WriteText(checkpoints.parent_path() / "eval" / "a.json", suite("pong_validation", 8));
+    Check(editor::ReadLastSeedTrial(checkpoints, suites).outdated, "a changed suite does");
+    Check(editor::ReadLastSeedTrial(checkpoints, suites).earlier == State::None,
+        "a trial scored on another version of the suite is not the first one of a confirmation");
+
+    // Taking the value is not a change of the project that makes the verdict older.
+    fs::path const training = checkpoints.parent_path() / "training.json";
+    std::vector<editor::SeedTrialInput> const settings{{training, "training.json"}};
+    WriteText(folder / "trial-3.sweep" / "base" / "training.json", R"({"ppo": {"actor_learning_rate": 0.0003, "epochs": 4}})");
+    WriteText(training, R"({"ppo": {"epochs": 4, "actor_learning_rate": 0.0009}})");
+    auto used = editor::ReadLastSeedTrial(checkpoints, settings);
+    Check(used.inUse && !used.outdated && !editor::ConfirmationTrial(used), "the value tried is now in use");
+    WriteText(training, R"({"ppo": {"epochs": 8, "actor_learning_rate": 0.0009}})");
+    used = editor::ReadLastSeedTrial(checkpoints, settings);
+    Check(!used.inUse && used.outdated, "another change with it makes the verdict older");
 
     write(3, *next, "better");
     WriteText(folder / "trial-3.sweep" / "base" / "task.json", "two");

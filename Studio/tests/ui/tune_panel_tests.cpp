@@ -592,8 +592,15 @@ void OneChange(fs::path const& folder)
         "a gain is confirmed with the same comparison on new seeds, whatever the fields say: " + text);
     page.asked.reset();
     Click(page, page.view.Trial()->LastHotspots().start);
-    Check(page.asked == std::optional<TuneAction>(TuneAction::TryChange) && page.view.Trial()->Trial().firstSeed == 1,
-        "a new trial starts at the first seed again");
+    Check(page.asked == std::optional<TuneAction>(TuneAction::TryChange) && page.view.Trial()->Trial().firstSeed == 9,
+        "a new trial takes new seeds too");
+    page.asked.reset();
+    page.context.unsaved = true;
+    text = Frame(page);
+    Click(page, page.view.Trial()->LastHotspots().confirm);
+    Check(!page.asked && Has(text, "Save or revert your changes first"), "unsaved changes would not repeat the trial: " + text);
+    page.context.unsaved = false;
+    text = Frame(page);
     Click(page, page.view.Trial()->LastHotspots().use);
     Check(page.view.Document().Values()[PpoParameter::ActorLearningRate] == 0.0009 && page.view.Dirty(),
         "Use puts the value in the page, unsaved");

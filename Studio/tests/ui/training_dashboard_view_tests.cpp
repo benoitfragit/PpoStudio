@@ -231,6 +231,11 @@ void RunState()
     text.clear();
     Frame(view, &text);
     Check(!view.Trains() && Has(text, "ended (last update"), "its end is shown at once: " + text);
+    view.TrainingStarted();
+    text.clear();
+    Frame(view, &text);
+    Check(view.Trains() && Has(text, "starting (no new update yet)"), "started again, it is not ended: " + text);
+    view.TrainingEnded();
     // Started again from a terminal: the journal is written after that end.
     std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now() + std::chrono::seconds(2));
     Check(view.Refresh() && view.Trains(), "a journal written after that end trains again");

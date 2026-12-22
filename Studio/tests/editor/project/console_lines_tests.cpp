@@ -46,6 +46,10 @@ void Sorting()
     Check(!update.evaluation && !update.warning && !update.good && !update.command, "an update line is a plain line");
 
     Check(ClassifyConsoleLine("Warning: the rollout was truncated").warning, "a warning is one, whatever its case");
+    Check(!ClassifyConsoleLine("  rank settings             weights          seeds failed      mean").warning
+            && !ClassifyConsoleLine("Against current / base, training seed by training seed (a failed seed is worse than any score):").warning
+            && ClassifyConsoleLine("  failed tried__base__seed1: no").warning,
+        "a result table that mentions failures is no warning, a failure is");
     Check(ClassifyConsoleLine("error: network.json: unknown block").warning, "an error is a warning to look at");
     Check(ClassifyConsoleLine("the task has no Gaussian action: training refused").warning, "a refusal is a warning");
     Check(ClassifyConsoleLine("! scenario.json: parse error at line 3").warning, "what the studio reports itself is a warning");

@@ -9,9 +9,10 @@
 #include <charconv>
 #include <cstdio>
 #include <fstream>
-#include <iterator>
+#include <sstream>
 #include <stdexcept>
 #include <system_error>
+#include <vector>
 
 namespace ppokit::editor {
 namespace {
@@ -36,13 +37,15 @@ std::size_t TrialNumber(fs::path const& file)
     return read.ec == std::errc() && read.ptr == end ? number : 0;
 }
 
-std::size_t LastTrialNumber(fs::path const& folder)
+/** @brief Numbers of the trials there, the last one first. */
+std::vector<std::size_t> TrialNumbers(fs::path const& folder)
 {
-    std::size_t last = 0;
+    std::vector<std::size_t> numbers;
     std::error_code error;
     for (fs::directory_iterator entry(folder, error), end; !error && entry != end; entry.increment(error))
-        last = std::max(last, TrialNumber(entry->path()));
-    return last;
+        if (std::size_t const number = TrialNumber(entry->path()); number != 0) numbers.push_back(number);
+    std::sort(numbers.rbegin(), numbers.rend());
+    return numbers;
 }
 
 fs::path TrialPath(fs::path const& checkpoints, std::size_t number)
@@ -91,8 +94,10 @@ SeedTrial ReadTrial(Json const& spec)
 std::optional<std::string> Bytes(fs::path const& file)
 {
     std::ifstream in(file, std::ios::binary);
-    if (!in) return std::nullopt;
-    return std::string(std::istreambuf_iterator<char>(in), {});
+    std::ostringstream text;
+    // A folder opens on some systems and fails when read: it has no text either.
+    if (!in || !(text << in.rdbuf())) return std::nullopt;
+    return text.str();
 }
 
 /** @brief A count of the summary ("failed", "never_passed") for one of the two values; 0 when absent. */
@@ -106,6 +111,13 @@ std::size_t CountOf(Json const& summary, char const* settings, char const* key)
 std::string Seeds(std::size_t count)
 {
     return std::to_string(count) + (count == 1 ? " seed" : " seeds");
+}
+
+/** @brief Whether both values failed in every training, or never passed the suite: equal, and nothing learned. */
+bool NothingToCompare(SeedTrialResult const& result)
+{
+    std::size_t const seeds = result.trial.seeds;
+    return result.failedCurrent + result.neverCurrent >= seeds && result.failedTried + result.neverTried >= seeds;
 }
 
 /** @brief One trial by itself: its settings and what its summary says. */
@@ -141,6 +153,7 @@ SeedTrialResult ReadResult(fs::path const& spec)
         result.state = verdict == "better" ? SeedTrialResult::State::Better
             : verdict == "worse"           ? SeedTrialResult::State::Worse
                                            : SeedTrialResult::State::NoDifference;
+        if (NothingToCompare(result)) result.state = SeedTrialResult::State::NothingToCompare;
     }
     catch (std::exception const&)
     {
@@ -155,15 +168,50 @@ bool SameQuestion(SeedTrial const& a, SeedTrial const& b)
         && a.suite == b.suite && a.speed == b.speed;
 }
 
-bool ShareSeeds(SeedTrial const& a, SeedTrial const& b)
+/** @brief Whether every seed of `later` comes after those of `first`: only then is it new evidence. */
+bool OnNewerSeeds(SeedTrial const& later, SeedTrial const& first)
 {
-    return a.firstSeed < b.firstSeed + b.seeds && b.firstSeed < a.firstSeed + a.seeds;
+    return later.firstSeed >= first.firstSeed + first.seeds;
 }
 
 bool Concludes(SeedTrialResult::State state)
 {
     using State = SeedTrialResult::State;
     return state == State::Better || state == State::Worse || state == State::NoDifference;
+}
+
+/** @brief The suite named `name` in a folder of suites, whatever its file is called; empty when absent. */
+std::string SuiteText(fs::path const& folder, std::string const& name)
+{
+    std::error_code error;
+    for (fs::directory_iterator entry(folder, error), end; !error && entry != end; entry.increment(error))
+    {
+        if (entry->path().extension() != ".json") continue;
+        Json const suite = Json::parse(Bytes(entry->path()).value_or(""), nullptr, false);
+        if (suite.is_object() && suite.contains("suite") && suite.at("suite") == name) return suite.dump();
+    }
+    return {};
+}
+
+/** @brief Whether two versions of a file, or of the trial's suite in a folder of suites, say the same. */
+bool SameInput(fs::path const& a, fs::path const& b, SeedTrial const& trial)
+{
+    std::error_code error;
+    if (fs::is_directory(a, error) || fs::is_directory(b, error)) return SuiteText(a, trial.suite) == SuiteText(b, trial.suite);
+    return Bytes(a) == Bytes(b);
+}
+
+/** @brief Whether `now` is training.json as the trial had it, with the value it tried. */
+bool UsesTriedValue(fs::path const& now, fs::path const& then, SeedTrial const& trial)
+{
+    Json const current = Json::parse(Bytes(now).value_or(""), nullptr, false);
+    Json before = Json::parse(Bytes(then).value_or(""), nullptr, false);
+    if (!current.is_object() || !before.is_object()) return false;
+    if (!before.contains("ppo")) before["ppo"] = Json::object();
+    if (!before.at("ppo").is_object()) return false;
+    before["ppo"][core::SpecOf(trial.parameter).name] = Written(trial.parameter, trial.tried);
+    // The order of the keys does not matter.
+    return nlohmann::json(current) == nlohmann::json(before);
 }
 
 /** @brief What this trial says, without whether it confirms another one. */
@@ -180,14 +228,15 @@ SeedTrialText Verdict(SeedTrialResult const& result, std::string const& name)
     if (result.state == State::NotCompared)
         return {"No verdict: " + std::to_string(result.notCarriedOut) + " trainings did not end as planned.",
             "Read the run.log files in " + result.folder.u8string() + ", remove the cause, then start again."};
-    if (result.failedCurrent == trial.seeds && result.failedTried == trial.seeds)
+    if (result.state == State::NothingToCompare && result.failedCurrent == trial.seeds && result.failedTried == trial.seeds)
         return {"No verdict: every training failed, with both values.",
             "Read a run.log file in " + result.folder.u8string() + ": the cause is not this setting."};
-    if (trial.speed && result.neverCurrent + result.failedCurrent == trial.seeds
-        && result.neverTried + result.failedTried == trial.seeds)
+    if (result.state == State::NothingToCompare)
         return {"No verdict: no training passed '" + trial.suite + "' within " + std::to_string(trial.updates) + " updates.",
             "Nothing tells which value is faster. Train longer, or compare the score at the end."};
-    std::string const outdated = result.outdated ? "Measured before the last changes to the project. " : "";
+    std::string const outdated = result.outdated ? "Measured before the last changes to the project. "
+        : result.inUse                            ? "Your settings now use " + tried + ". "
+                                                  : "";
     std::string detail = outdated + "Better on " + std::to_string(result.better) + ", worse on " + std::to_string(result.worse)
         + ", equal on " + std::to_string(result.equal) + " of " + Seeds(trial.seeds) + " (";
     detail += trial.speed ? "first update at which '" + trial.suite + "' passes, within " + std::to_string(trial.updates) + " updates"
@@ -213,14 +262,14 @@ SeedTrialText Verdict(SeedTrialResult const& result, std::string const& name)
                      "will not help: try another setting, a longer training or a harder suite."};
     if (result.state == State::Better)
         return {name + " " + tried + (trial.speed ? " learns faster than " : " is better than ") + current + ".",
-            detail + (confirmation ? "Seeds that had no part in choosing it agree. Last check: a suite no trial used."
+            detail + (confirmation ? "Seeds that had no part in choosing it agree."
                     : result.earlier != State::None
-                    ? "But an earlier trial on other seeds did not show it. Try once more with more seeds than both."
+                    ? "But the trial before, on other seeds, did not show it: confirm it on new seeds before you keep it."
                     : "A value picked because it won may only have been lucky: confirm it on new seeds before you keep it.")};
     if (result.state == State::Worse)
         return {name + " " + tried + (trial.speed ? " learns more slowly than " : " is worse than ") + current + ".", detail + "Keep " + current + "."};
     return {"No difference shown between " + name + " " + tried + " and " + current + ".",
-        detail + (confirmation ? "The first gain may have been luck: keep " + current + ", or try again with more seeds than both trials."
+        detail + (confirmation ? "The first gain may have been luck: keep " + current + ", or try again with more seeds: they will be new ones."
                                : "Luck could explain this. It does not mean that they are equal: more seeds can show a smaller difference.")};
 }
 
@@ -260,29 +309,32 @@ std::string SeedTrialSpec(SeedTrial const& trial)
 
 fs::path NextSeedTrialPath(fs::path const& checkpoints)
 {
-    return TrialPath(checkpoints, LastTrialNumber(checkpoints / SeedTrialFolderName) + 1);
+    auto const numbers = TrialNumbers(checkpoints / SeedTrialFolderName);
+    return TrialPath(checkpoints, numbers.empty() ? 1 : numbers.front() + 1);
 }
 
 SeedTrialResult ReadLastSeedTrial(fs::path const& checkpoints, std::vector<SeedTrialInput> const& inputs)
 {
-    std::size_t const last = LastTrialNumber(checkpoints / SeedTrialFolderName);
-    if (last == 0) return {};
-    SeedTrialResult result = ReadResult(TrialPath(checkpoints, last));
-    result.outdated = std::any_of(inputs.begin(), inputs.end(),
-        [&](SeedTrialInput const& input) { return Bytes(input.file) != Bytes(result.folder / "base" / input.inCopy); });
-    result.unusedSeed = result.trial.firstSeed + result.trial.seeds;
-    for (std::size_t number = last - 1; number > 0; --number)
+    auto const numbers = TrialNumbers(checkpoints / SeedTrialFolderName);
+    if (numbers.empty()) return {};
+    SeedTrialResult result = ReadResult(TrialPath(checkpoints, numbers.front()));
+    for (SeedTrialInput const& input : inputs)
     {
-        fs::path const spec = TrialPath(checkpoints, number);
-        std::error_code error;
-        if (!fs::is_regular_file(spec, error)) continue;
-        SeedTrialResult const other = ReadResult(spec);
+        fs::path const then = result.folder / "base" / input.inCopy;
+        if (SameInput(input.file, then, result.trial)) continue;
+        if (input.inCopy.filename() == "training.json" && UsesTriedValue(input.file, then, result.trial)) result.inUse = true;
+        else result.outdated = true;
+    }
+    result.unusedSeed = result.trial.firstSeed + result.trial.seeds;
+    for (auto number = numbers.begin() + 1; number != numbers.end(); ++number)
+    {
+        SeedTrialResult const other = ReadResult(TrialPath(checkpoints, *number));
         result.unusedSeed = std::max(result.unusedSeed, other.trial.firstSeed + other.trial.seeds);
         if (result.earlier != SeedTrialResult::State::None || !Concludes(other.state)
-            || !SameQuestion(other.trial, result.trial) || ShareSeeds(other.trial, result.trial))
+            || !SameQuestion(other.trial, result.trial) || !OnNewerSeeds(result.trial, other.trial))
             continue;
         bool const sameProject = std::all_of(inputs.begin(), inputs.end(), [&](SeedTrialInput const& input) {
-            return Bytes(other.folder / "base" / input.inCopy) == Bytes(result.folder / "base" / input.inCopy);
+            return SameInput(other.folder / "base" / input.inCopy, result.folder / "base" / input.inCopy, result.trial);
         });
         if (sameProject) result.earlier = other.state;
     }
@@ -292,10 +344,9 @@ SeedTrialResult ReadLastSeedTrial(fs::path const& checkpoints, std::vector<SeedT
 std::optional<SeedTrial> ConfirmationTrial(SeedTrialResult const& result)
 {
     using State = SeedTrialResult::State;
-    bool const firstGain = result.state == State::Better && result.earlier == State::None;
-    bool const interrupted = (result.state == State::Unfinished || result.state == State::NotCompared)
-        && result.earlier == State::Better;
-    if (result.outdated || !(firstGain || interrupted)) return std::nullopt;
+    bool const gain = result.state == State::Better && result.earlier != State::Better;
+    bool const interrupted = result.state != State::None && !Concludes(result.state) && result.earlier == State::Better;
+    if (result.outdated || result.inUse || !(gain || interrupted)) return std::nullopt;
     SeedTrial trial = result.trial;
     trial.firstSeed = result.unusedSeed;
     return trial;

@@ -320,7 +320,7 @@ void SupervisedProject(std::filesystem::path const& folder)
         "active inference protects every saved configuration even from direct save calls");
     Click(inference, button);
     WaitForProgram(inference);
-    Check(!inference.Running() && inference.Status() == "Inference finished.",
+    Check(!inference.Running() && inference.Status() == "Inference stopped, as you asked.",
         "the real inference Stop button reaches successful OS process exit: " + inference.Status() + '\n'
             + ConsoleText(inference));
     Check(inference.SaveAll() && !inference.Unsaved(), "configuration saving is available after process exit");
@@ -1649,7 +1649,7 @@ void StopTraining(std::filesystem::path const& folder, std::vector<std::filesyst
     Frame(window);
     Click(window, window.StopButtonCenter());
     WaitForProgram(window);
-    Check(ConsoleHas(window, "Stopped on request") && window.Status() == "Train finished.",
+    Check(ConsoleHas(window, "Stopped on request") && window.Status() == "Train stopped, as you asked.",
         "Stop ends training after an update, with a checkpoint: " + window.Status());
 }
 

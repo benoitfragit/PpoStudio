@@ -36,7 +36,7 @@ struct SeedTrial final
     double current = 0.0;
     double tried = 0.0;
     std::uint64_t updates = DefaultSeedTrialUpdates;
-    /** @brief Training seeds `firstSeed` to `firstSeed + seeds - 1`; a confirmation starts after those already used. */
+    /** @brief Training seeds `firstSeed` to `firstSeed + seeds - 1`: each trial starts after those already used. */
     std::size_t seeds = DefaultSeedTrialSeeds;
     std::uint64_t firstSeed = 1;
     /** @brief Evaluation suite that gives the scores. */
@@ -73,6 +73,8 @@ struct SeedTrialResult final
         Unfinished,
         /** @brief Some trainings did not end as planned: no verdict. */
         NotCompared,
+        /** @brief With both values, every training failed or never passed the suite: no verdict. */
+        NothingToCompare,
         Better,
         Worse,
         NoDifference,
@@ -96,19 +98,24 @@ struct SeedTrialResult final
     std::size_t neverTried = 0;
     /**
      * @brief Verdict of the last earlier trial that asked the same question of the same project on
-     *        other seeds: Better, Worse or NoDifference; None without one. After Better, this trial
+     *        older seeds: Better, Worse or NoDifference; None without one. After Better, this trial
      *        is its confirmation.
      */
     State earlier = State::None;
     /** @brief First training seed that no trial of the project used. */
     std::uint64_t unusedSeed = 1;
-    /** @brief Whether the settings, the task or the network of the project changed since the trial. */
+    /** @brief Whether the settings, the task, the network or the suite of the project changed since the trial. */
     bool outdated = false;
+    /** @brief Whether the settings of the project are now those of the trial with the value it tried. */
+    bool inUse = false;
     /** @brief Folder of its runs. */
     std::filesystem::path folder;
 };
 
-/** @brief A file of the project a verdict depends on: where it is, and its path in the copies of the project. */
+/**
+ * @brief A file of the project a verdict depends on: where it is, and its path in the copies of the project.
+ *        For the folder of the evaluation suites, only the suite of the trial counts.
+ */
 struct SeedTrialInput final
 {
     std::filesystem::path file;
@@ -123,7 +130,7 @@ SeedTrialResult ReadLastSeedTrial(std::filesystem::path const& checkpoints, std:
 
 /**
  * @brief The trial that checks a gain again on seeds no trial used, when that is the next step: after a
- *        first gain, or after a confirmation that did not reach its end. Else nothing.
+ *        gain that the trial before did not show, or after a confirmation without a verdict. Else nothing.
  */
 std::optional<SeedTrial> ConfirmationTrial(SeedTrialResult const& result);
 

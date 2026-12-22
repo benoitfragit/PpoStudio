@@ -236,7 +236,9 @@ void LaunchSettings::DrawRunnerOptions(schema::Project const& project,
     if (start == Start::Resume) MutedWrapped("Resume requires an existing checkpoint.");
     if (start == Start::Fresh) MutedWrapped("From scratch archives the previous run before starting again.");
     if (ImGui::Combo("Training budget", &budgetIndex, budgets, 3)) budget = static_cast<Budget>(budgetIndex);
-    if (budget != Budget::Project)
+    if (budget == Budget::Project)
+        MutedWrapped("The length written in project.json, else 100 more updates.");
+    else
     {
         ImGui::InputScalar("Updates", ImGuiDataType_U64, &updates);
         MutedWrapped(budget == Budget::Additional ? "Run this many updates in addition to the starting point."

@@ -118,6 +118,8 @@ public:
     void PollSupervisor();
     /** @brief Routes weight edits to the supervised training; null when the studio supervises none. */
     void SetSupervisor(ipc::Supervisor* supervisor) noexcept;
+    /** @brief The studio starts a training: the journal may be the one of the run before until its first update. */
+    void TrainingStarted();
     /** @brief The training the studio started has ended: what the journal holds now is no longer being written. */
     void TrainingEnded();
     /** @brief Whether the journal on screen belongs to a run that still trains, also one started elsewhere. */
@@ -128,7 +130,7 @@ private:
     int TabFlags(Tab tab) const noexcept;
     /** @brief The task, whether the run still trains, Follow and Reload, then the journal error if any. */
     void DrawRunLine();
-    /** @brief "training", "ended" or "stopped or paused". */
+    /** @brief "starting", "training", "ended" or "stopped or paused". */
     void DrawRunState();
     /** @brief Takes a new journal on screen. */
     void ShowLog(runtime::RunLog log);
@@ -190,7 +192,11 @@ private:
     std::string error_;
     std::uintmax_t fileSize_ = 0;
     std::filesystem::file_time_type fileTime_{};
+    /** @brief When the studio last saw a training of its own start, then end; a journal written later is news. */
+    std::optional<std::filesystem::file_time_type> startedAt_;
     std::optional<std::filesystem::file_time_type> endedAt_;
+    bool Starting() const { return startedAt_ && fileTime_ <= *startedAt_; }
+    bool Ended() const { return endedAt_ && fileTime_ <= *endedAt_; }
     bool follow_ = true;
     int framesSinceRefresh_ = 0;
     editor::RewardView view_ = editor::RewardView::WeightedStepMean;

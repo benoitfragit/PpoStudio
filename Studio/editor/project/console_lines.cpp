@@ -27,6 +27,14 @@ bool FailedExit(std::string_view line) noexcept
     return StartsWith(line, start) && line.substr(start.size()) != "0";
 }
 
+/** @brief True for the lines of a result table, which name failures without reporting one. */
+bool ExplainsFailures(std::string_view line) noexcept
+{
+    return line.find("seeds failed  ") != std::string_view::npos || line.find("fewer failed seeds first") != std::string_view::npos
+        || line.find("a failed seed is worse than") != std::string_view::npos
+        || line.find("never passed or failed is worse than") != std::string_view::npos;
+}
+
 } // namespace
 
 bool ConsoleLineContains(std::string_view line, std::string_view search) noexcept
@@ -43,7 +51,7 @@ ConsoleLine ClassifyConsoleLine(std::string_view line) noexcept
     // The studio prefixes what it reports itself with "! "; programs say it in words.
     sorted.warning = StartsWith(line, "! ") || FailedExit(line) || ConsoleLineContains(line, "warning")
         || ConsoleLineContains(line, "error") || ConsoleLineContains(line, "refused")
-        || ConsoleLineContains(line, "failed");
+        || (ConsoleLineContains(line, "failed") && !ExplainsFailures(line));
     bool const passed = ConsoleLineContains(line, "passed") && !ConsoleLineContains(line, "not passed");
     sorted.good = !sorted.warning && (line.find("new BEST") != std::string_view::npos || (sorted.evaluation && passed));
     return sorted;
