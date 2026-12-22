@@ -220,7 +220,7 @@ void Decisions(view::Xray const& xray)
     controller.Update(xray, 0, true, ShiftKey::Increase);
     auto const* result = Poll(controller, xray);
     Check(result && result->rows.size() == 5 && calls == 2, "retry shows input, action and all three categories");
-    Check(result->rows[0].label == "input [1]" && result->rows[0].value == "0 -> 0.25"
+    Check(result->rows[0].label == "[1] paddle_x" && result->rows[0].value == "0 -> 0.25"
             && result->rows[1].value == "1 -> 2" && result->rows[4].value == "20.00% -> 70.00%"
             && result->rows[4].chosen && !result->rows[3].chosen && result->rows[4].fraction == 0.7F,
         "comparison shows the shifted input, both actions and the selected probability");

@@ -12,6 +12,7 @@
 #include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/ppo_help.hpp"
 #include "ppokit/editor/run_health.hpp"
+#include "ppokit/editor/run_report.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/editor/run_assistant.hpp"
 #include "assistant_xray.hpp"
@@ -444,6 +445,72 @@ int TrainingDashboardView::TabFlags(Tab tab) const noexcept
     return pendingTab_ == tab ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
 }
 
+void TrainingDashboardView::PollReport()
+{
+    if (!report_.valid() || report_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    {
+        return;
+    }
+    std::filesystem::path const file = path_.parent_path() / editor::RunReportFile;
+    std::string const failure = report_.get();
+    reportText_ = !failure.empty() ? "The report was not written: " + failure
+        : openReport_(file) ? "Report written, it should open in your browser: " + file.u8string()
+                            : "Report written. Open it in a browser: " + file.u8string();
+}
+
+void TrainingDashboardView::DrawReport()
+{
+    reportButton_ = ImVec2();
+    PollReport();
+    std::filesystem::path const file = path_.parent_path() / editor::RunReportFile;
+    if (!log_ || log_->updates.empty())
+    {
+        return;
+    }
+    ImGui::SameLine();
+    bool const writing = report_.valid();
+    ImGui::BeginDisabled(writing);
+    bool const clicked = ImGui::Button(writing ? "Writing report...###report" : "Open report###report");
+    ImGui::EndDisabled();
+    ImVec2 const from = ImGui::GetItemRectMin();
+    ImVec2 const to = ImGui::GetItemRectMax();
+    reportButton_ = ImVec2(Half * (from.x + to.x), Half * (from.y + to.y));
+    ItemTooltip("One page that explains this run: verdict, curves with what they mean, possible reasons and how to "
+                "test them. It opens in your browser and can be sent as it is.");
+    if (clicked)
+    {
+        reportText_.clear();
+        try
+        {
+            report_ = std::async(std::launch::async, [log = *log_, project = project_, file]() -> std::string {
+                try
+                {
+                    editor::RunReportOptions options;
+                    if (project)
+                    {
+                        options.projectName = project->name;
+                        options.xray = tools::AssistantXray(*project, log.updates.back().update, {});
+                    }
+                    editor::WriteRunReport(file, log, options);
+                    return {};
+                }
+                catch (std::exception const& error)
+                {
+                    return error.what();
+                }
+            });
+        }
+        catch (std::exception const& error)
+        {
+            reportText_ = std::string("The report was not written: ") + error.what();
+        }
+    }
+    if (!reportText_.empty())
+    {
+        MutedWrapped(reportText_.c_str());
+    }
+}
+
 void TrainingDashboardView::DrawRunLine()
 {
     if (log_)
@@ -470,6 +537,7 @@ void TrainingDashboardView::DrawRunLine()
         Refresh();
     }
     ItemTooltip(path_.string().c_str());
+    DrawReport();
     if (!error_.empty())
     {
         if (log_)

@@ -295,9 +295,6 @@ int Rewards(int argc, char** argv)
 // ---------------------------------------------------------------------------------------------
 // ppokit-run report
 
-/** @brief File name of the report next to its journal when --output is not given. */
-constexpr char const* DefaultReportName = "report.html";
-
 int Compare(int argc, char** argv)
 {
     std::vector<fs::path> projects;
@@ -372,7 +369,7 @@ int Report(int argc, char** argv)
     }
     if (output.empty())
     {
-        output = journal.parent_path() / DefaultReportName;
+        output = journal.parent_path() / editor::RunReportFile;
     }
     auto const log = runtime::LoadRunLog(journal);
     if (loaded && !log.updates.empty())
@@ -381,7 +378,7 @@ int Report(int argc, char** argv)
         if (fs::equivalent(journal, loaded->Journal(), error))
             options.xray = AssistantXray(*loaded, log.updates.back().update, {});
     }
-    WriteText(output, editor::RunReportHtml(log, options), "run report");
+    editor::WriteRunReport(output, log, options);
     std::cout << output.string() << '\n';
     return 0;
 }

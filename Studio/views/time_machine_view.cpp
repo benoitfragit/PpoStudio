@@ -320,6 +320,11 @@ std::vector<std::string> ViewerReplayArguments(ReplayRequest const& request)
         arguments.insert(arguments.end(), {"--replay", replay.file.u8string(), "--replay-label", replay.label});
     }
     arguments.insert(arguments.end(), {"--replay-start", std::to_string(request.first)});
+    if (request.shift)
+    {
+        std::vector<std::string> const shift = ViewerShiftArguments(*request.shift);
+        arguments.insert(arguments.end(), shift.begin(), shift.end());
+    }
     return arguments;
 }
 
@@ -696,11 +701,53 @@ std::optional<TimeMachineAction> TimeMachineView::DrawSnapshotActions(TimeMachin
     hotspots_.flip = LastItemCenter();
     ItemTooltip("Opens the viewer on A and B only: PageDown (or PageUp) flips between them at the same step. "
                 "Choose B with \"Compare with\".");
+    if (context.project != nullptr)
+    {
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!viewer || play.replays.empty());
+        if (ImGui::Button(inputShift_.Open() ? "Hide inputs###try-input" : "Try another input...###try-input"))
+        {
+            inputShift_.SetOpen(!inputShift_.Open());
+        }
+        ImGui::EndDisabled();
+        hotspots_.tryInput = LastItemCenter();
+        ItemTooltip("Would the agent have decided otherwise with another value of one input? Choose the input, then "
+                    "change it at any moment of the replay.");
+    }
     if (!viewer)
     {
         MutedWrapped(context.viewerProblem.c_str());
     }
+    else if (std::optional<TimeMachineAction> asked = DrawInputShift(context, *timeline))
+    {
+        action = std::move(asked);
+    }
     return action;
+}
+
+std::optional<TimeMachineAction> TimeMachineView::DrawInputShift(
+    TimeMachineContext const& context, editor::Timeline const& timeline)
+{
+    if (context.project == nullptr || !inputShift_.Open())
+    {
+        return std::nullopt;
+    }
+    editor::TimelineSnapshot const& snapshot = timeline.snapshots[selected_];
+    if (snapshot.replay.empty())
+    {
+        return std::nullopt;
+    }
+    std::optional<InputShift> shift = inputShift_.Draw(*context.project, snapshot.replay,
+        runtime::HistorySnapshotFolder(checkpoints_, snapshot.update) / runtime::HistoryPolicyFile);
+    hotspots_.openShift = inputShift_.StartCenter();
+    if (!shift)
+    {
+        return std::nullopt;
+    }
+    ReplayRequest request;
+    request.replays.push_back({snapshot.replay, UpdateLabel(snapshot.update)});
+    request.shift = std::move(shift);
+    return TimeMachineAction{TimeMachineAction::Kind::Play, model_.SuiteName(), std::move(request)};
 }
 
 void TimeMachineView::DrawHistory(LaunchSettings& launch, TimeMachineContext const& context)

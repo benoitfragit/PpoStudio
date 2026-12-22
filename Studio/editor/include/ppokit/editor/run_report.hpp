@@ -15,6 +15,7 @@
 #include "ppokit/runtime/run_log.hpp"
 
 #include <cstddef>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -66,5 +67,15 @@ std::vector<std::size_t> DownsampleIndices(std::vector<double> const& values, st
  * @return A complete HTML document (UTF-8), identical for identical arguments.
  */
 std::string RunReportHtml(runtime::RunLog const& log, RunReportOptions const& options = {});
+
+/** @brief Name of the report beside its journal, unless the user asks for another file. */
+inline constexpr char RunReportFile[] = "report.html";
+
+/**
+ * @brief Writes RunReportHtml into `path`, atomically: a report being read is never half written.
+ * @throws std::runtime_error when the file cannot be written.
+ */
+void WriteRunReport(std::filesystem::path const& path, runtime::RunLog const& log,
+    RunReportOptions const& options = {});
 
 } // namespace ppokit::editor

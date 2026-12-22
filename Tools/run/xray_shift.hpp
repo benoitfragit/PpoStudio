@@ -5,6 +5,12 @@
 
 #include "xray_probe.hpp"
 
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
 namespace ppokit::schema {
 struct Project;
 }
@@ -62,4 +68,36 @@ XrayShiftResult MeasureProjectShift(std::filesystem::path const& projectFolder, 
 XrayShiftResult MeasureProjectShift(schema::Project const& project, std::filesystem::path const& policy,
     view::XrayHeader const& header, view::XrayRecord const& decision, std::size_t coordinate,
     float delta, float lower, float upper);
+
+/** @brief An input whose value a shift can change, and the values it took in a recording. */
+struct ShiftInput final
+{
+    /** @brief Name of the feature, with its group when two groups use the same name. */
+    std::string name;
+    std::size_t coordinate = 0;
+    float lowest = 0.F;
+    float highest = 0.F;
+    /** @brief True when only whole numbers were seen: a flag, a count or a position on a grid. */
+    bool whole = true;
+};
+
+/** @brief What can be shifted in a recording, or why nothing can. */
+struct ShiftInputs final
+{
+    /** @brief The inputs that took at least two values, in observation order. */
+    std::vector<ShiftInput> inputs;
+    /** @brief One sentence for the user; empty when `inputs` is not. */
+    std::string problem;
+};
+
+/**
+ * @brief Lists the inputs of a recording that a shift can change. Never throws for a file it
+ *        cannot use: `problem` says why.
+ * @details The first decision is played again, so that a task, a network or a policy that changed since the
+ *          recording is said here rather than at the first shift.
+ * @param policy Policy the recording was made with. Relative paths start at the project root.
+ * @param recording X-ray file.
+ */
+ShiftInputs ReadShiftInputs(schema::Project const& project, std::filesystem::path const& policy,
+    std::filesystem::path const& recording);
 } // namespace ppokit::tools

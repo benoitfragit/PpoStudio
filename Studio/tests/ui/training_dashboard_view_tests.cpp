@@ -8,6 +8,8 @@
  */
 #include "training_dashboard_view.hpp"
 
+#include "ppokit/editor/run_report.hpp"
+
 #include "ppokit/ipc/control.hpp"
 #include "ppokit/runtime/weight_request.hpp"
 
@@ -216,6 +218,59 @@ void WriteUpdate(runtime::RunLogWriter& writer, runtime::RewardLedger& ledger, s
     writer.WriteUpdate(record);
 }
 
+/** @brief "Open report" writes the page beside the journal, then hands it to the browser once. */
+void Report()
+{
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_dashboard_report";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    std::filesystem::path const path = folder / "metrics.jsonl";
+    std::filesystem::path const report = folder / editor::RunReportFile;
+    WriteRun(path, true);
+    studio::TrainingDashboardView view(path);
+    std::vector<std::filesystem::path> opened;
+    bool works = true;
+    view.SetReportOpener([&](std::filesystem::path const& file) {
+        opened.push_back(file);
+        return works;
+    });
+    auto const click = [&view] {
+        ImGuiIO& io = ImGui::GetIO();
+        ImVec2 const point = view.ReportButtonCenter();
+        io.AddMousePosEvent(point.x, point.y);
+        Frame(view);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        Frame(view);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        Frame(view);
+        io.AddMousePosEvent(-1.F, -1.F);
+    };
+    auto const until = [&view](char const* part) {
+        std::string text;
+        for (int attempt = 0; attempt < 500 && !Has(text, part); ++attempt)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            text.clear();
+            Frame(view, &text);
+        }
+        return Has(text, part);
+    };
+    Frame(view);
+    Check(view.ReportButtonCenter().x > 0.F && !std::filesystem::exists(report), "the report is written on demand only");
+    click();
+    Check(until("it should open in your browser") && opened == std::vector<std::filesystem::path>{report}
+            && std::filesystem::file_size(report) > 0,
+        "Open report writes the page and opens it once");
+    works = false;
+    click();
+    Check(until("Report written. Open it in a browser"), "without a browser the page says where the report is");
+    std::filesystem::remove(report);
+    std::filesystem::create_directories(report / "not-a-file");
+    click();
+    Check(until("The report was not written") && opened.size() == 2, "a report that cannot be written is said, and not opened");
+    std::filesystem::remove_all(folder);
+}
+
 /** @brief The checks; an exception is reported by main rather than aborting the process. */
 int Run()
 {
@@ -390,6 +445,7 @@ int Run()
         "a malformed journal keeps the last good one, got: " + view.Error());
 
     VerdictsFirst();
+    Report();
 
     // A masked set can produce a record without a single observed output.
     auto const maskedPath = path.parent_path() / "ppokit_dashboard_masked.jsonl";

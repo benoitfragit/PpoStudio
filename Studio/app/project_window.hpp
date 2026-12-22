@@ -436,6 +436,8 @@ private:
     bool RefuseWithoutLibraries();
     /** @brief Starts ppokit-viewer on replays; the previous viewer has exited. False with a status on failure. */
     bool StartReplayViewer(ReplayRequest const& request);
+    /** @brief Copies the messages of the viewer to the console; says when a replay viewer ends with an error. */
+    void PollViewerOutput();
     /** @brief Starts the replay viewer waiting in pendingReplay_ once the previous viewer has exited. */
     void StartPendingReplayViewer();
 
@@ -490,6 +492,10 @@ private:
     editor::Process process_;
     /** @brief ppokit-viewer, opened from the View button; independent of the run. */
     editor::Process viewer_;
+    /** @brief A replay viewer runs that nothing asked to stop: an error at its end is news. */
+    bool replayViewerWatched_ = false;
+    /** @brief Last message of the viewer: it may arrive some frames before the end of the program. */
+    std::string viewerMessage_;
     std::optional<schema::ProjectCommand> running_;
     std::chrono::steady_clock::time_point started_{};
     bool stopRequested_ = false;
