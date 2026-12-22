@@ -36,6 +36,10 @@ constexpr float FigureScale = 1.3F;
 constexpr float CurveHeight = 190.F;
 /** @brief Widest progress bar of the curriculum line, in font sizes. */
 constexpr float CurriculumBarInEms = 16.F;
+/** @brief Width of the names of the parts of the project, in font sizes. */
+constexpr float PartNameInEms = 8.F;
+/** @brief Room above and under the line of a part, in font sizes. */
+constexpr float PartPaddingInEms = 0.35F;
 /** @brief Seconds in a day. */
 constexpr std::time_t Day = 24 * 60 * 60;
 /** @brief Height of a box of "How it learns", in text lines (its title, its caption and a margin). */
@@ -164,19 +168,23 @@ void DrawCurve(editor::Series const& series)
     ImPlot::EndPlot();
 }
 
-/** @brief The three figures side by side, between two thin lines. */
+/** @brief The figures side by side, under a thin line. */
 void DrawFigures(OverviewModel const& model)
 {
     ImGui::Separator();
-    if (ImGui::BeginTable("##figures", 3, ImGuiTableFlags_SizingStretchSame))
+    // The journal holds the evaluations of the training: without it there is none to show.
+    if (ImGui::BeginTable("##figures", model.journal ? 3 : 2, ImGuiTableFlags_SizingStretchSame))
     {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         DrawFigure("BEST", model.best);
         ImGui::TableNextColumn();
         DrawFigure("LATEST", model.latest);
-        ImGui::TableNextColumn();
-        DrawFigure("Last evaluation", model.evaluation);
+        if (model.journal)
+        {
+            ImGui::TableNextColumn();
+            DrawFigure("Last evaluation", model.evaluation);
+        }
         ImGui::EndTable();
     }
 }
@@ -444,29 +452,91 @@ void DrawGuideLink(OverviewGuide const& guide, OverviewState& state)
     }
 }
 
-/** @brief A project never trained: the next step, and "How it learns" open with the numbers of training.json. */
-void DrawNotTrained(OverviewModel const& model, OverviewState& state)
+/** @brief The parts of the project, a line each: the name opens the page. Returns the one clicked. */
+std::optional<std::size_t> DrawParts(std::vector<OverviewPart> const& parts)
 {
-    if (BeginViewColumn("overview"))
+    std::optional<std::size_t> clicked;
+    if (parts.empty())
     {
-        TitleText("Not trained yet", TitleScale);
-        ImGui::Spacing();
-        if (model.buildHint.empty())
+        return clicked;
+    }
+    SectionHeader("Project");
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,
+        ImVec2(ImGui::GetStyle().CellPadding.x, ImGui::GetFontSize() * PartPaddingInEms));
+    bool const open = ImGui::BeginTable("##parts", 2, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit);
+    if (!open)
+    {
+        ImGui::PopStyleVar();
+        return clicked;
+    }
+    ImGui::TableSetupColumn("Part", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * PartNameInEms);
+    ImGui::TableSetupColumn("Fact", ImGuiTableColumnFlags_WidthStretch);
+    for (std::size_t index = 0; index < parts.size(); ++index)
+    {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        if (ImGui::TextLink(parts[index].name.c_str()))
         {
-            MutedWrapped("Build, then Train: a project with C++ sources is built once (README.md, \"Build it once\"); "
-                         "then press Train in the top bar.");
+            clicked = index;
+        }
+        ImGui::TableNextColumn();
+        if (parts[index].attention)
+        {
+            StatusLine(editor::Health::Watch, parts[index].fact.c_str());
         }
         else
         {
-            StatusLine(editor::Health::Watch, model.buildHint.c_str());
-        }
-        if (!model.guide.pipeline.empty())
-        {
-            ImGui::Spacing();
-            DrawGuide(model.guide, state);
+            MutedWrapped(parts[index].fact.c_str());
         }
     }
-    EndViewColumn();
+    ImGui::EndTable();
+    ImGui::PopStyleVar();
+    return clicked;
+}
+
+/** @brief The title of a training whose journal is here, with its date, and the link to its curves. */
+bool DrawTrainingTitle(OverviewModel const& model)
+{
+    float const lineStart = ImGui::GetCursorPosX();
+    float const available = ImGui::GetContentRegionAvail().x;
+    TitleText("Last training", TitleScale);
+    ImGui::SameLine();
+    std::string const when = model.when + Dot + model.duration;
+    ImGui::TextColored(FaintText, "%s", when.c_str());
+    ImGui::SameLine(lineStart + available - ImGui::CalcTextSize("Open progress").x);
+    return ImGui::TextLink("Open progress");
+}
+
+/** @brief Where the agent stands: its last training, a model without its journal, or nothing yet. True for "Open progress". */
+bool DrawAgent(OverviewModel const& model)
+{
+    bool openRun = false;
+    if (!model.trained)
+    {
+        TitleText("Not trained yet", TitleScale);
+    }
+    else if (model.journal)
+    {
+        openRun = DrawTrainingTitle(model);
+    }
+    else
+    {
+        TitleText("Trained", TitleScale);
+        ImGui::SameLine();
+        ImGui::TextColored(FaintText, "curves not on this computer");
+        ItemTooltip("The project came with its trained model, without the journal of its training "
+                    "(checkpoints/metrics.jsonl). The next Train writes one.");
+    }
+    ImGui::Spacing();
+    if (!model.buildHint.empty())
+    {
+        StatusLine(editor::Health::Watch, model.buildHint.c_str());
+    }
+    else if (!model.trained)
+    {
+        MutedWrapped("Press Train to start.");
+    }
+    return openRun;
 }
 
 } // namespace
@@ -509,7 +579,7 @@ OverviewFigure NoBestFigure(std::vector<std::string> const& bestSuites,
 {
     if (bestSuites.empty())
     {
-        return {NoFigure, "No BEST: no suite of eval/ keeps one (Evaluation: the criteria that keep a BEST)."};
+        return {NoFigure, "No test keeps one. See Evaluation > Keep as BEST."};
     }
     std::string names;
     for (std::string const& suite : bestSuites)
@@ -629,35 +699,29 @@ OverviewGuide GuideOf(editor::LearningNumbers const& numbers, std::size_t teamAg
     return guide;
 }
 
-bool DrawOverview(OverviewModel const& model, OverviewState& state)
+OverviewClick DrawOverview(OverviewModel const& model, OverviewState& state)
 {
-    if (!model.trained)
-    {
-        DrawNotTrained(model, state);
-        return false;
-    }
-    bool openRun = false;
+    OverviewClick click;
     if (BeginViewColumn("overview"))
     {
-        float const lineStart = ImGui::GetCursorPosX();
-        float const available = ImGui::GetContentRegionAvail().x;
-        TitleText("Last training", TitleScale);
-        ImGui::SameLine();
-        std::string const when = model.when + Dot + model.duration;
-        ImGui::TextColored(FaintText, "%s", when.c_str());
-        ImGui::SameLine(lineStart + available - ImGui::CalcTextSize("Open run").x);
-        openRun = ImGui::TextLink("Open run");
-        ImGui::Spacing();
-        DrawCurve(model.meanReturn);
-        DrawFigures(model);
-        if (model.curriculum)
+        click.run = DrawAgent(model);
+        if (model.trained)
         {
-            DrawCurriculum(*model.curriculum);
+            if (model.journal)
+            {
+                DrawCurve(model.meanReturn);
+            }
+            DrawFigures(model);
+            if (model.curriculum)
+            {
+                DrawCurriculum(*model.curriculum);
+            }
         }
+        click.part = DrawParts(model.parts);
         DrawGuideLink(model.guide, state);
     }
     EndViewColumn();
-    return openRun;
+    return click;
 }
 
 } // namespace ppokit::studio

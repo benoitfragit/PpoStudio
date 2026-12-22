@@ -60,7 +60,7 @@ public:
         flags |= FLAG_WINDOW_HIGHDPI;
 #endif
         SetConfigFlags(flags);
-        InitWindow(1280, 720, "PPOKit viewer");
+        InitWindow(1280, 720, "PPOStudio viewer");
 #if defined(_WIN32)
         int const monitor = GetCurrentMonitor();
         if (ppokit::viewer::NeedsMaximize(GetRenderWidth(), GetRenderHeight(),
@@ -256,7 +256,7 @@ int main(int argc, char** argv)
             }
             std::uint16_t const port = replaying ? std::uint16_t{0} : options.port;
             std::optional<ppokit::view::ViewerSession> session(std::in_place, library, options.viewName, port, options.config);
-            SetWindowTitle((std::string("PPOKit viewer - ") + session->ViewName()).c_str());
+            SetWindowTitle((std::string("PPOStudio viewer - ") + session->ViewName()).c_str());
             ppokit::viewer::RaylibDrawing drawing;
             // The frame the view was given last; none yet.
             std::optional<std::size_t> shown;

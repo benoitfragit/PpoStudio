@@ -78,6 +78,8 @@ std::string HorizonExplanation(double gamma)
 constexpr double DragPixelsPerRange = 2000.0;
 /** @brief Width of the widget of a value, in font sizes: it fits the value column of the page. */
 constexpr float ValueWidthInEms = 8.F;
+/** @brief Room of the buttons that halve and double a value, in font sizes. */
+constexpr float FactorButtonsInEms = 4.F;
 /** @brief Probe interval proposed when the probes are switched on. */
 constexpr std::size_t DefaultProbeEvery = 10;
 
@@ -128,10 +130,10 @@ std::string Footer(core::PpoParameterSpec const& spec, char const* gesture)
         {
             choices += (index == 0 ? "" : ", ") + std::string(spec.choices[index]);
         }
-        return std::string("train.json key: ") + spec.name + "\nDefault "
+        return std::string("training.json key: ") + spec.name + "\nDefault "
             + spec.choices[static_cast<std::size_t>(spec.defaultValue)] + ", one of: " + choices + "\n" + gesture;
     }
-    return std::string("train.json key: ") + spec.name + "\nDefault " + Shown(spec.defaultValue) + ", range ["
+    return std::string("training.json key: ") + spec.name + "\nDefault " + Shown(spec.defaultValue) + ", range ["
         + Shown(spec.minimum) + ", " + Shown(spec.maximum) + "]\n" + gesture;
 }
 
@@ -188,22 +190,9 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
         DrawHeader();
         ImGui::BeginDisabled(!editingAllowed_);
         DrawVerdict();
-        if (tune != nullptr && tune_)
-        {
-            // The search runs while the page is read-only: its section stays live.
-            ImGui::EndDisabled();
-            asked = tune_->Draw(*tune);
-            std::optional<SeedTrialAction> const trial = trial_->Draw(*tune, document_.Values(), ActingSettings(tune->idleSettings));
-            if (trial == std::optional<SeedTrialAction>(SeedTrialAction::Start)) asked = TuneAction::TryChange;
-            else if (trial && editingAllowed_)
-            {
-                editor::SeedTrial const& tried = trial_->LastResult().trial;
-                document_.Set(tried.parameter, tried.tried);
-                Focus(tried.parameter);
-            }
-            ImGui::BeginDisabled(!editingAllowed_);
-        }
-        SectionHeader("Main settings");
+        // A search or a trial in progress is what matters now: first. At rest the settings come first.
+        bool const running = tune != nullptr && (tune->searching || tune->tryingChange);
+        if (running) asked = DrawTools(*tune);
         if (BeginSettings("main"))
         {
             for (MainSetting const& setting : MainSettings)
@@ -213,8 +202,7 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
             EndSettings();
         }
         ImGui::Spacing();
-        std::string const summary = AdvancedSummary();
-        if (AdvancedSettingsLink(AdvancedCount, advancedShown_, summary.c_str()) && BeginSettings("advanced"))
+        if (AdvancedSettingsLink(AdvancedCount, advancedShown_) && BeginSettings("advanced"))
         {
             for (std::size_t index = 0; index < core::PpoParameterCount; ++index)
             {
@@ -226,7 +214,7 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
             DrawProbes();
             EndSettings();
         }
-        DrawAdvice();
+        if (tune != nullptr && !running) asked = DrawTools(*tune);
         ImGui::EndDisabled();
     }
     EndViewColumn();
@@ -237,6 +225,27 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
         scrollToFocused_ = false;
         focusedRowY_.reset();
     }
+    return asked;
+}
+
+std::optional<TuneAction> TrainSettingsView::DrawTools(TuneContext const& tune)
+{
+    if (!tune_) return std::nullopt;
+    // They run while the page is read only: they stay live.
+    ImGui::EndDisabled();
+    ImGui::Spacing();
+    std::optional<TuneAction> asked = tune_->Draw(tune);
+    // At rest they are two buttons side by side.
+    if (tune_->AtRest() && trial_->AtRest()) ImGui::SameLine();
+    std::optional<SeedTrialAction> const trial = trial_->Draw(tune, document_.Values(), ActingSettings(tune.idleSettings));
+    if (trial == std::optional<SeedTrialAction>(SeedTrialAction::Start)) asked = TuneAction::TryChange;
+    else if (trial && editingAllowed_)
+    {
+        editor::SeedTrial const& tried = trial_->LastResult().trial;
+        document_.Set(tried.parameter, tried.tried);
+        Focus(tried.parameter);
+    }
+    ImGui::BeginDisabled(!editingAllowed_);
     return asked;
 }
 
@@ -297,7 +306,7 @@ void TrainSettingsView::DrawHeader()
     std::string const file = path_.lexically_normal().string();
     std::string const saveHelp = "Write " + file + " (Ctrl+S). Only the parameters you set are written.";
     std::optional<std::size_t> const action = ViewHeader("Training",
-        "How PPO learns. The five settings that matter most are here; the rest keeps working values.",
+        "How PPO learns. The settings that matter most come first; the rest keeps working values.",
         {{"Reset to defaults", "Every parameter back to its default (Ctrl+Z undoes it).", editingAllowed_},
             {"Revert", "Drop the unsaved changes and read the file again.", editingAllowed_ && document_.Dirty() && exists},
             {"Save", saveHelp.c_str(), editingAllowed_ && document_.Dirty(), true}},
@@ -329,28 +338,15 @@ void TrainSettingsView::DrawVerdict()
             warned = true;
         }
     }
-    if (!warned)
+    if (warned) return;
+    StatusLine(editor::Health::Good, "These values work together.");
+    // What they add up to is for who asks.
+    std::string together;
+    for (editor::PpoAdvice const& entry : advice_)
     {
-        StatusLine(editor::Health::Good, "These values work together.");
+        if (entry.level == editor::AdviceLevel::Info) together += (together.empty() ? "" : "\n\n") + entry.message;
     }
-}
-
-std::string TrainSettingsView::AdvancedSummary() const
-{
-    std::string summary;
-    for (std::size_t index = 0; index < core::PpoParameterCount; ++index)
-    {
-        PpoParameter const parameter = static_cast<PpoParameter>(index);
-        if (FindMain(parameter) != nullptr)
-        {
-            continue;
-        }
-        double const value = document_.Values()[parameter];
-        char const* const choice = core::ChoiceName(parameter, value);
-        summary += (summary.empty() ? "" : " \xC2\xB7 ") + std::string(core::SpecOf(parameter).name) + " "
-            + (choice != nullptr ? std::string(choice) : Shown(value));
-    }
-    return summary;
+    if (!together.empty()) HelpMark(together.c_str());
 }
 
 bool TrainSettingsView::Save()
@@ -429,20 +425,20 @@ void TrainSettingsView::DrawRow(PpoParameter parameter)
     {
         focusedRowY_ = ImGui::GetItemRectMin().y;
     }
+    // The same explanation on the name and on its "?": what it does in plain words, then the detail.
+    std::string const plain = parameter == PpoParameter::Gamma ? HorizonExplanation(document_.Values()[parameter])
+        : main != nullptr ? main->explanation : "";
     if (help != nullptr)
     {
-        HelpTooltip(*help, Footer(spec, GestureHint(parameter)));
+        std::string const what = plain.empty() ? help->what : plain + "\n" + help->what;
+        editor::HelpEntry entry = *help;
+        entry.what = what.c_str();
+        std::string const footer = Footer(spec, GestureHint(parameter));
+        HelpTooltip(entry, footer);
+        HelpMark(nullptr);
+        HelpTooltip(entry, footer);
     }
-    std::string explanation = help != nullptr ? help->what : "";
-    if (parameter == PpoParameter::Gamma)
-    {
-        explanation = HorizonExplanation(document_.Values()[parameter]);
-    }
-    else if (main != nullptr)
-    {
-        explanation = main->explanation;
-    }
-    SettingExplanation(explanation.c_str());
+    SettingExplanation(help == nullptr ? plain.c_str() : nullptr);
 
     if (parameter == PpoParameter::ValueCoefficient && separateTeamNetworks_)
     {
@@ -477,7 +473,8 @@ void TrainSettingsView::DrawRow(PpoParameter parameter)
     }
 
     // State: the default applies, or the file sets the value and Reset removes it from the file.
-    if (document_.IsSet(parameter))
+    // A value written in the file but equal to the default changes nothing: it reads as the default.
+    if (document_.IsSet(parameter) && document_.Values()[parameter] != spec.defaultValue)
     {
         char const* const choice = core::ChoiceName(parameter, spec.defaultValue);
         std::string const fallback = "default " + (choice != nullptr ? std::string(choice) : Shown(spec.defaultValue));
@@ -507,6 +504,32 @@ char const* TrainSettingsView::Label(PpoParameter parameter)
     return help != nullptr ? help->title : name;
 }
 
+namespace {
+
+/** @brief A number typed, halved or doubled; true when it changed. */
+bool DrawFactorField(double& value, float width, char const* format)
+{
+    ImGui::SetNextItemWidth(width - ImGui::GetFontSize() * FactorButtonsInEms);
+    bool changed = ImGui::InputScalar("##value", ImGuiDataType_Double, &value, nullptr, nullptr, format);
+    ImGui::SameLine();
+    if (ImGui::SmallButton("/2"))
+    {
+        value /= 2.0;
+        changed = true;
+    }
+    ImGui::SetItemTooltip("Halve");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("x2"))
+    {
+        value *= 2.0;
+        changed = true;
+    }
+    ImGui::SetItemTooltip("Double");
+    return changed;
+}
+
+} // namespace
+
 bool TrainSettingsView::DrawValue(PpoParameter parameter, double& value)
 {
     core::PpoParameterSpec const& spec = core::SpecOf(parameter);
@@ -524,34 +547,20 @@ bool TrainSettingsView::DrawValue(PpoParameter parameter, double& value)
     }
     if (spec.logarithmic)
     {
-        ImGui::SetNextItemWidth(width);
-        return ImGui::SliderScalar("##value", ImGuiDataType_Double, &value, &spec.minimum, &spec.maximum, "%.2e",
-            ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+        // A rate is changed by factors: a slider over six powers of ten cannot be aimed.
+        bool const changed = DrawFactorField(value, width, "%.6g");
+        if (changed) value = std::clamp(value, spec.minimum, spec.maximum);
+        return changed;
     }
     if (spec.integral)
     {
         double const one = 1.0;
         double const ten = 10.0;
-        bool changed = false;
         if (IsSize(parameter))
         {
             // Sizes are usually powers of two: halve and double are one click away.
-            ImGui::SetNextItemWidth(width - ImGui::GetFontSize() * 4.F);
-            changed = ImGui::InputScalar("##value", ImGuiDataType_Double, &value, nullptr, nullptr, "%.0f");
-            ImGui::SameLine();
-            if (ImGui::SmallButton("/2"))
-            {
-                value = std::floor(value / 2.0);
-                changed = true;
-            }
-            ImGui::SetItemTooltip("Halve");
-            ImGui::SameLine();
-            if (ImGui::SmallButton("x2"))
-            {
-                value *= 2.0;
-                changed = true;
-            }
-            ImGui::SetItemTooltip("Double");
+            bool const changed = DrawFactorField(value, width, "%.0f");
+            if (changed) value = std::floor(value);
             return changed;
         }
         ImGui::SetNextItemWidth(width);
@@ -570,8 +579,8 @@ void TrainSettingsView::DrawProbes()
     ImGui::PushID("probes");
     SettingLabel("Probe the network blocks",
         "Measures every block of the actor and critic during a probed update: what it outputs and how much "
-        "gradient reaches it. Shown in the Probes tab of Run; a probed update is a little slower.\n"
-        "Teams (MAPPO) only. For a single agent, use Launch settings > Record PPO probes.");
+        "gradient reaches it. Shown in Progress > Probes; a probed update is a little slower.\n"
+        "Teams (MAPPO) only. For a single agent, use Launch settings > Probes.");
     if (ImGui::Checkbox("##enabled", &enabled))
     {
         document_.SetProbeEvery(enabled ? DefaultProbeEvery : 0);
@@ -593,24 +602,6 @@ void TrainSettingsView::DrawProbes()
         document_.SetProbeEvery(0);
     }
     ImGui::PopID();
-}
-
-void TrainSettingsView::DrawAdvice()
-{
-    bool titled = false;
-    for (editor::PpoAdvice const& entry : advice_)
-    {
-        if (entry.level != editor::AdviceLevel::Info)
-        {
-            continue;
-        }
-        if (!titled)
-        {
-            SectionHeader("How these values fit together");
-            titled = true;
-        }
-        MutedWrapped(entry.message.c_str());
-    }
 }
 
 void TrainSettingsView::Analyse()

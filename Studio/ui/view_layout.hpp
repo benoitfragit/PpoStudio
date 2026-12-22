@@ -34,6 +34,7 @@
 #include <initializer_list>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace ppokit::studio {
 
@@ -63,11 +64,48 @@ struct ViewAction final
     bool emphasized = false;
 };
 
+/** @brief The dot beside the name of a page, in the menu and in a tab. */
+enum class PageMark
+{
+    None,
+    /** @brief Amber: something is to look at. */
+    Problem,
+    /** @brief Green: a training runs. */
+    Live,
+    /** @brief A grey ring: the page has unsaved changes. */
+    Unsaved,
+};
+
+/** @brief Draws the dot of `mark`; nothing for None. */
+void DrawPageMark(PageMark mark, ImVec2 center);
+
+/** @brief One page of a menu entry that has several: ViewHeader draws them as tabs. */
+struct PageTab final
+{
+    std::string label;
+    /** @brief Tooltip; the problem itself when `mark` is Problem. */
+    std::string help;
+    PageMark mark = PageMark::None;
+};
+
 /**
- * @brief Header of a view: its title, one sentence that says what the view is for, and its
- *        actions on the right of the title (under it when the window is narrow).
+ * @brief Gives the next ViewHeader the tabs it draws in place of its title.
+ * @param tabs Pages of the menu entry, in reading order.
+ * @param shown Position of the page shown.
+ */
+void SetPageTabs(std::vector<PageTab> tabs, std::size_t shown);
+
+/** @brief Position of the tab clicked since SetPageTabs, if any. Forgets the tabs: a page drawn alone has its title. */
+std::optional<std::size_t> TakePageTab();
+
+/** @brief Middle of a tab drawn last, in screen coordinates; (0, 0) for a tab that was not drawn. */
+ImVec2 PageTabCenter(std::size_t index);
+
+/**
+ * @brief Header of a view: its title (or the tabs of SetPageTabs) and its actions on the right
+ *        of the title (under it when the window is narrow).
  * @param title Name of the view.
- * @param purpose One sentence, or nullptr.
+ * @param purpose What the view is for: the tooltip of the "?" beside the title, or nullptr.
  * @param actions At most three actions, in reading order.
  * @param note Short muted text before the actions ("3 unsaved changes"), or nullptr.
  * @return Position in `actions` of the action clicked in this frame, if any.
@@ -124,7 +162,7 @@ void EndSettings();
  * @brief Starts the row of a setting and leaves the cursor where its value is drawn: the next
  *        widget takes the width of the value column.
  * @param label Name of the setting, in plain words.
- * @param explanation One sentence under the name: what the setting does, or nullptr.
+ * @param explanation What the setting does: the tooltip of the "?" beside the name, or nullptr.
  */
 void SettingLabel(char const* label, char const* explanation);
 
@@ -137,7 +175,7 @@ void SettingLabel(char const* label, char const* explanation);
 void BeginSettingRow(char const* label, bool flagged = false);
 
 /**
- * @brief Second half of SettingLabel: the sentence under the name, then the cursor where the
+ * @brief Second half of SettingLabel: the "?" that explains the setting, then the cursor where the
  *        value is drawn (the next widget takes the width of the value column).
  * @param explanation One sentence: what the setting does, or nullptr.
  */
@@ -168,14 +206,12 @@ enum class SettingMark
 bool SettingState(SettingMark mark, char const* note = nullptr);
 
 /**
- * @brief The link that shows or hides the settings rarely needed. Hidden, a monospace
- *        summary of their values follows the link.
+ * @brief The link that shows or hides the settings rarely needed.
  * @param count Number of settings behind the link.
  * @param shown Whether they are shown; toggled by a click.
- * @param summary Their values on one line ("lambda 0.98 · epochs 4"), or nullptr.
  * @return `shown` after the click, if any.
  */
-bool AdvancedSettingsLink(std::size_t count, bool& shown, char const* summary = nullptr);
+bool AdvancedSettingsLink(std::size_t count, bool& shown);
 
 /**
  * @brief A thin horizontal bar filled from the left: a share or a progress.

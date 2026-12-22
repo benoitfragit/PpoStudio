@@ -77,7 +77,9 @@ std::optional<SeedTrialAction> SeedTrialPanel::Draw(TuneContext const& context, 
     hotspots_ = Hotspots{};
     std::optional<SeedTrialAction> action;
     ImGui::PushID("seed-trial");
-    SectionHeader("Try one change on several seeds", "is it really better, or was it luck?");
+    // At rest the button says it all; a title only opens a form, a trial in progress or its result.
+    if (open_ || context.tryingChange || result_.state != editor::SeedTrialResult::State::None)
+        SectionHeader("Try a change on several seeds");
     if (context.tryingChange)
     {
         auto const progress = context.console != nullptr ? editor::ParseSeedTrialProgress(*context.console)
@@ -96,7 +98,6 @@ std::optional<SeedTrialAction> SeedTrialPanel::Draw(TuneContext const& context, 
         ImGui::PopID();
         return action;
     }
-    if (result_.state == editor::SeedTrialResult::State::None) MutedWrapped(WhatItDoes);
     if (!open_)
     {
         open_ = ImGui::Button("Try a change...");
@@ -153,11 +154,10 @@ void SeedTrialPanel::DrawFields(TuneContext const& context, std::vector<core::Pp
     }
     SettingState(SettingMark::None);
 
-    std::string const now = "Compared with the current value, " + editor::SeedTrialValue(trial_.parameter, trial_.current) + "."
-        + (core::SpecOf(trial_.parameter).logarithmic ? " Ctrl+click the box to type a number." : "");
-    SettingLabel("Value to try", now.c_str());
+    std::string const now = "now " + editor::SeedTrialValue(trial_.parameter, trial_.current);
+    SettingLabel("Value to try", "Compared with the current value.");
     (void)TrainSettingsView::DrawValue(trial_.parameter, trial_.tried);
-    SettingState(SettingMark::None);
+    SettingState(SettingMark::None, now.c_str());
 
     SettingLabel("Seeds", "Trainings per value. At least 6; more seeds show smaller differences.");
     int seeds = static_cast<int>(trial_.seeds);
@@ -233,7 +233,7 @@ std::optional<SeedTrialAction> SeedTrialPanel::DrawResult(TuneContext const& con
     bool const clicked = ImGui::Button((label + "###use").c_str());
     ImGui::EndDisabled();
     hotspots_.use = LastItemCenter();
-    ItemTooltip("Puts the value in the settings below. Save keeps it; Ctrl+Z takes it back.");
+    ItemTooltip("Puts the value in the settings. Save keeps it; Ctrl+Z takes it back.");
     return clicked ? std::optional<SeedTrialAction>(SeedTrialAction::UseValue) : std::nullopt;
 }
 

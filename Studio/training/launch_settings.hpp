@@ -19,7 +19,7 @@ struct LaunchSettings final
     enum class Budget { Project, Additional, Absolute };
     Start start = Start::Project;
     Budget budget = Budget::Project;
-    std::uint64_t updates = 1;
+    std::uint64_t updates = 100;
     struct PolicyChoice
     {
         std::string role;
@@ -36,14 +36,17 @@ struct LaunchSettings final
 
     /**
      * @brief "Keep learning history": the training keeps a snapshot of its policy every
-     *        `historyEvery` updates (ppokit-run --history-every), for the Time machine. Off by
-     *        default: the command of the project is then left as it is.
+     *        `historyEvery` updates (ppokit-run --history-every), for the Time machine. Off until
+     *        the project asks for it (ConfigureHistory): its command is then left as it is.
      */
     bool keepHistory = false;
     /** @brief Updates between two snapshots of the learning history, when it is kept. */
     int historyEvery = DefaultHistoryEvery;
     /** @brief Updates between two snapshots unless the user says otherwise. */
     static constexpr int DefaultHistoryEvery = 10;
+
+    /** @brief Starts with the history the train command of the project asks for, so that the box shows what Train does. */
+    void ConfigureHistory(schema::Project const& project);
 
     /** @brief Offer an override only for a recognised single-agent graph training command. */
     void ConfigureProbes(schema::Project const& project, std::size_t maximumAgents);
@@ -64,6 +67,9 @@ struct LaunchSettings final
     void Draw(schema::Project const& project, std::vector<schema::PolicyReference> const& references,
         bool runnerOptions);
 
+    /** @brief Shows or hides the choices rarely needed, as a click on their link does. */
+    void SetAdvancedShown(bool shown) noexcept { advancedShown_ = shown; }
+
     /**
      * @brief Draws "Keep learning history" and its period: in the launch settings, and on the
      *        Time machine page of a project that has no history yet.
@@ -72,9 +78,15 @@ struct LaunchSettings final
     bool DrawHistory();
 
 private:
+    /** @brief The train command of the project keeps a history itself: unchecking the box then removes it. */
+    bool projectHistory_ = false;
     bool offerProbes_ = false;
     /** @brief Choices that become ppokit-run arguments: training start, budget, policies. */
     void DrawRunnerOptions(schema::Project const& project, std::vector<schema::PolicyReference> const& references);
+    /** @brief Whether the choices rarely needed are shown. */
+    bool advancedShown_ = false;
+    void DrawStopTimeout();
+    void DrawProbes();
     /** @brief The threads of a training's collection: automatic, or a number. */
     void DrawCollectionThreads();
 };

@@ -126,10 +126,9 @@ std::optional<InputShift> InputShiftPanel::Draw(schema::Project const& project, 
     if (BeginSettings("shift"))
     {
         float const width = ImGui::GetFontSize() * FieldWidthInEms;
-        std::string const range = "The one input that changes. In this replay it goes from "
-            + editor::GeneralText(chosen->lowest, RangeDigits) + " to " + editor::GeneralText(chosen->highest, RangeDigits)
-            + ", and the change stays within.";
-        SettingLabel("Input", range.c_str());
+        std::string const range = "from " + editor::GeneralText(chosen->lowest, RangeDigits) + " to "
+            + editor::GeneralText(chosen->highest, RangeDigits);
+        SettingLabel("Input", "The one input that changes. The change stays within the values it takes in this replay.");
         ImGui::SetNextItemWidth(width);
         if (ImGui::BeginCombo("##input", chosen->name.c_str()))
         {
@@ -144,7 +143,7 @@ std::optional<InputShift> InputShiftPanel::Draw(schema::Project const& project, 
             }
             ImGui::EndCombo();
         }
-        SettingState(SettingMark::None);
+        SettingState(SettingMark::None, range.c_str());
         SettingLabel("Step", "What each press of F8 adds and F7 removes, in the unit of the input.");
         ImGui::SetNextItemWidth(width);
         ImGui::InputFloat("##step", &step, 0.F, 0.F, "%.6g");

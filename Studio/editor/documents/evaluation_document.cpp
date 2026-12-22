@@ -217,10 +217,6 @@ std::string EvaluationDocument::Sha256(std::size_t index) const
 std::string EvaluationDocument::Problem(std::size_t index) const
 {
     EditableSuite const& suite = suites_.at(index);
-    if (suite.gates.empty())
-    {
-        return "A suite needs at least one gate: it is how a campaign passes or fails.";
-    }
     try
     {
         eval::ParseEvaluationSuite(Text(index), suite.name + ".json", metrics_);

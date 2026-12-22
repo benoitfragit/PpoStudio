@@ -112,7 +112,7 @@ std::vector<HelpEntry> const& PpoParameterHelp()
             "within the minimum and maximum below. The critic's rate never changes.",
             "constant; kl_adaptive with target_kl 0.01 to 0.02 for a new project.",
             "Use kl_adaptive when the right learning rate is unknown or changes during training (curriculum). "
-            "Follow actor_learning_rate in Run: pinned at a bound means the bound decides."},
+            "Follow actor_learning_rate in Training > Progress: pinned at a bound means the bound decides."},
         {"minimum_actor_learning_rate", "Lowest actor learning rate",
             "The KL-adaptive schedule never lowers the actor learning rate below this value.",
             "1e-6 to 1e-5.",
@@ -145,7 +145,7 @@ std::vector<HelpEntry> const& PpoParameterHelp()
             "Bounds how far one update moves the critic's value of a state from its value at collection "
             "(PPO2). 0 turns it off. In the critic's scale: normalized when value_normalization is running.",
             "0 (off); 0.2 with value_normalization running.",
-            "value_clip_fraction in Run says how often it holds the critic back; near 1, it is too small."},
+            "value_clip_fraction in Training > Progress says how often it holds the critic back; near 1, it is too small."},
         {"hidden_width", "Hidden width",
             "Neurons per hidden layer of the networks.",
             "64 to 256.",

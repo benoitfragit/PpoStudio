@@ -73,6 +73,19 @@ std::optional<ImRect> GammaResetBounds()
     return bounds;
 }
 
+/** @brief The text of the frame drawn with the pointer at `point`: its tooltip included. */
+std::string Hover(ppokit::studio::TrainSettingsView& view, ImVec2 point)
+{
+    std::string text;
+    ImGui::GetIO().AddMousePosEvent(point.x, point.y);
+    // Longer than the delay of a tooltip.
+    for (int frame = 0; frame < 40; ++frame) Frame(view);
+    Frame(view, &text);
+    ImGui::GetIO().AddMousePosEvent(-1.F, -1.F);
+    Frame(view);
+    return text;
+}
+
 void Click(ppokit::studio::TrainSettingsView& view, ImVec2 point)
 {
     ImGuiIO& io = ImGui::GetIO();
@@ -162,11 +175,9 @@ int Run()
         {
             Check(panel.find(main) != std::string::npos, std::string("a main setting is shown: ") + main);
         }
-        Check(panel.find("How far ahead the agent plans: about 100 steps.") != std::string::npos,
-            "the horizon is said in steps: " + panel);
-        Check(panel.find("Show 22 advanced settings") != std::string::npos && panel.find("lambda 0.95") != std::string::npos
-                && panel.find("seed 7") != std::string::npos && panel.find("learning_rate_schedule constant") != std::string::npos,
-            "the advanced settings are hidden, counted and summed up on one line");
+        Check(panel.find("How far ahead") == std::string::npos, "the page shows values, not sentences: " + panel);
+        Check(panel.find("Show 22 advanced settings") != std::string::npos && panel.find("learning_rate_schedule") == std::string::npos,
+            "the advanced settings are hidden and counted");
         Check(panel.find("Clip") == std::string::npos && panel.find("Probe the network blocks") == std::string::npos,
             "hidden, an advanced setting is not drawn");
         Check(panel.find("this PC has ") != std::string::npos, "the environments are compared with the threads of the machine");
@@ -189,13 +200,19 @@ int Run()
             auto const gamma = panel.find("Horizon (gamma)");
             auto const next = panel.find("Data per update", gamma);
             Check(next != std::string::npos && panel.find("default 0.99", gamma) < next
-                    && panel.find("Reset", gamma) < next
-                    && panel.find("about 200 steps", gamma) < next,
-                "resizing preserves the changed setting, its default and its explanation" + atWidth);
+                    && panel.find("Reset", gamma) < next,
+                "resizing preserves the changed setting and its default" + atWidth);
             auto const reset = GammaResetBounds();
             Check(reset && ImRect(ImVec2(0.F, 0.F), io.DisplaySize).Contains(*reset),
                 "the rendered gamma Reset bounds lie inside the display" + atWidth);
             if (!reset) continue;
+            // Narrow, the row is stacked: its name is above its value.
+            bool const stacked = windowWidth < 700.F;
+            if (!stacked)
+            {
+                Check(Hover(view, ImVec2(40.F, reset->GetCenter().y)).find("about 200 steps") != std::string::npos,
+                    "the name of the horizon explains it in steps" + atWidth);
+            }
             Click(view, reset->GetCenter());
             Frame(view, &panel);
             Check(!view.Document().IsSet(PpoParameter::Gamma) && view.Document().Values()[PpoParameter::Gamma] == 0.99
@@ -203,9 +220,8 @@ int Run()
                 "clicking Reset restores gamma alone" + atWidth);
             auto const restored = panel.find("Horizon (gamma)");
             auto const end = panel.find("Data per update", restored);
-            Check(end != std::string::npos && panel.find("about 100 steps", restored) < end
-                    && panel.find("Reset", restored) >= end,
-                "the restored horizon shows its default explanation without Reset" + atWidth);
+            Check(end != std::string::npos && panel.find("Reset", restored) >= end,
+                "the restored horizon has no Reset" + atWidth);
         }
         io.DisplaySize.x = originalWidth;
         view.Document().Set(PpoParameter::Seed, 7);
@@ -217,10 +233,13 @@ int Run()
             "shown, the advanced settings replace their summary");
         view.SetAdvancedShown(false);
         view.Document().Set(PpoParameter::Environments, 4);
-        Frame(view);
-        Frame(view, &panel);
-        Check(panel.find("4 environments step together: each collects 512 of the 2048 steps") != std::string::npos,
-            "the share of each environment is shown while editing");
+        // Behind the "?" of the line that says the values work together, right after its text.
+        bool shared = false;
+        for (float y = 40.F; y < 110.F && !shared; y += 8.F)
+            for (float x = 170.F; x < 300.F && !shared; x += 8.F)
+                shared = Hover(view, ImVec2(x, y)).find("4 environments step together: each collects 512 of the 2048 steps")
+                    != std::string::npos;
+        Check(shared, "the share of each environment is said while editing");
         view.Document().Set(PpoParameter::Environments, 3);
         Frame(view);
         Frame(view, &panel);

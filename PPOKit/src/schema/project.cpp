@@ -242,7 +242,7 @@ Project LoadProject(std::filesystem::path const& input)
     {
         if (explicitManifest)
             throw std::runtime_error("project manifest not found: " + manifest.string());
-        throw std::runtime_error(root.string() + " is not a PPOKit project: it has no project.json");
+        throw std::runtime_error(root.string() + " is not a PPOStudio project: it has no project.json");
     }
     ErrorReporter const errors(manifest.string());
     Json const document = detail::ParseRootObject(detail::ReadTextFile(manifest), errors);

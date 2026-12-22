@@ -248,7 +248,7 @@ std::string FieldCaption(std::string_view key)
     return caption;
 }
 
-std::string ShortenText(std::string_view text, std::size_t limit)
+std::string ShortenText(std::string_view text, std::size_t limit, bool counted)
 {
     if (text.size() <= limit)
     {
@@ -262,7 +262,8 @@ std::string ShortenText(std::string_view text, std::size_t limit)
     {
         --cut;
     }
-    return std::string(text.substr(0, cut)) + "... (" + std::to_string(text.size()) + " characters)";
+    std::string const shortened = std::string(text.substr(0, cut)) + "...";
+    return counted ? shortened + " (" + std::to_string(text.size()) + " characters)" : shortened;
 }
 
 bool IsPlainValue(SettingsJson const& value) noexcept

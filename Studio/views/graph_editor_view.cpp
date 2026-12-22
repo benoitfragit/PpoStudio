@@ -109,6 +109,16 @@ float NodeSize(ImNodesStyle const& style, ImNodesStyleVar variable) noexcept
     return 0.F;
 }
 
+/**
+ * @brief Whether the pointer is over the canvas just drawn. ImNodes::IsEditorHovered cannot tell:
+ *        after EndNodeEditor it looks at the window around the canvas, which imnodes draws in a child.
+ */
+bool CanvasHovered()
+{
+    return ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem
+        | ImGuiHoveredFlags_NoPopupHierarchy);
+}
+
 /** @brief Pushes the imnodes sizes and the font size of `zoom`; PopZoom undoes it. */
 void PushZoom(float zoom)
 {
@@ -737,14 +747,15 @@ void GraphEditorView::DrawCanvas()
     }
     ImNodes::MiniMap(0.15F, ImNodesMiniMapLocation_BottomRight);
     ImNodes::EndNodeEditor();
+    // The canvas is a child window of imnodes: the wheel over it zooms and must not scroll the page.
+    ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
     PopZoom();
     ++settledFrames_[networkIndex];
     MeasureNodes(settledFrames_[networkIndex] > SettlingFrames);
     ApplyPendingFit();
 
-    bool const hovered = ImNodes::IsEditorHovered();
     float const wheel = ImGui::GetIO().MouseWheel;
-    if (hovered && wheel != 0.F)
+    if (CanvasHovered() && wheel != 0.F)
     {
         ImVec2 const mouse = ImGui::GetMousePos();
         ZoomCanvas(std::pow(ZoomStep, wheel), ImVec2(mouse.x - origin.x, mouse.y - origin.y));
@@ -1132,7 +1143,7 @@ void GraphEditorView::DrawNode(std::size_t index)
 
 void GraphEditorView::TrackDrags()
 {
-    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImNodes::IsEditorHovered())
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && CanvasHovered())
     {
         document_.BeginMove();
         layoutAtDragStart_ = document_.LayoutJson();

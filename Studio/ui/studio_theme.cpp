@@ -9,6 +9,7 @@
 #include <implot.h>
 
 #include <algorithm>
+#include <cfloat>
 #include <array>
 #include <cmath>
 #include <filesystem>
@@ -31,6 +32,10 @@ constexpr float MaximumDisplayScale = 3.F;
 constexpr float HeadingScale = 1.12F;
 /** @brief Tooltips wrap after this many font sizes. */
 constexpr float TooltipWidthInFonts = 32.F;
+/** @brief Diameter of the "?" of an explanation, in font sizes. */
+constexpr float HelpMarkInEms = 1.F;
+/** @brief Size of its question mark, as a share of body text. */
+constexpr float HelpMarkTextScale = 0.75F;
 
 /** @brief Rounding of frames, buttons, panels and popups, in pixels. */
 constexpr float SmallRounding = 4.F;
@@ -356,11 +361,25 @@ void ItemTooltip(char const* text, ImGuiHoveredFlags hoverFlags)
     ImGui::EndTooltip();
 }
 
-void HelpMark(char const* text)
+void HelpMark(char const* help)
 {
+    ImVec2 const minimum = ImGui::GetItemRectMin();
+    float const middle = (minimum.y + ImGui::GetItemRectMax().y) * 0.5F;
+    float const diameter = ImGui::GetFontSize() * HelpMarkInEms;
     ImGui::SameLine();
-    ImGui::TextDisabled("(?)");
-    ItemTooltip(text);
+    ImVec2 const corner = ImGui::GetCursorScreenPos();
+    ImVec2 const center(corner.x + diameter * 0.5F, middle);
+    ImGui::Dummy(ImVec2(diameter, ImGui::GetTextLineHeight()));
+    ImVec2 const half(diameter * 0.5F, diameter * 0.5F);
+    bool const hovered = ImGui::IsMouseHoveringRect(ImVec2(center.x - half.x, center.y - half.y),
+        ImVec2(center.x + half.x, center.y + half.y));
+    ImU32 const color = ImGui::GetColorU32(hovered ? MutedText : FaintText);
+    ImDrawList& drawList = *ImGui::GetWindowDrawList();
+    drawList.AddCircle(center, half.x, color);
+    float const size = ImGui::GetFontSize() * HelpMarkTextScale;
+    ImVec2 const text = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.F, "?");
+    drawList.AddText(ImGui::GetFont(), size, ImVec2(center.x - text.x * 0.5F, center.y - text.y * 0.5F), color, "?");
+    if (help != nullptr) ItemTooltip(help, ImGuiHoveredFlags_None);
 }
 
 void MutedWrapped(char const* text)

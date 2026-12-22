@@ -2,6 +2,7 @@
  * @brief Display the configured JSON sources with their actual paths and parse diagnostics.
  */
 #include "scenario_view.hpp"
+#include "open_file.hpp"
 #include "settings_form.hpp"
 #include "studio_theme.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
@@ -478,7 +479,6 @@ void ScenarioView::DrawEnvironmentSettings()
     std::optional<std::filesystem::path> const path = project_.SettingsFile();
     if (!path)
     {
-        MutedWrapped("This project declares no separate scenario settings file. Its settings belong to the environment module.");
         return;
     }
     if (!scenarioError_.empty())
@@ -505,8 +505,8 @@ void ScenarioView::DrawEnvironmentSettings()
     }
     if (provider_ == nullptr)
     {
-        MutedWrapped("Read only: this environment exposes no validated editing of its scenario. The values below are "
-                     "the file as it is.");
+        ImGui::TextColored(MutedText, "Read only");
+        HelpMark("This environment has no way to check a change made here: edit the file itself.");
         DrawWholeScenario(*path);
         return;
     }
@@ -534,7 +534,7 @@ void ScenarioView::DrawEnvironmentSettings()
             continue;
         }
         any = true;
-        SectionHeader(table.label.c_str(), "a table: its values are edited in place");
+        SectionHeader(table.label.c_str());
         DrawSettingsForm(scenario_.at(Json::json_pointer(table.pointer)), Json::json_pointer(table.pointer), &access);
     }
     if (!any)
@@ -655,7 +655,10 @@ void ScenarioView::DrawCurriculumProgress() const
     }
     if (externalProgress_.is_null())
     {
-        StatusLine(editor::Health::Unknown, "No progress has been published yet: training starts at the first stage.");
+        std::error_code error;
+        // A project copied with its model but without its status file is trained all the same.
+        bool const trained = std::filesystem::exists(project_.LatestCheckpoint(), error);
+        StatusLine(editor::Health::Unknown, trained ? "Trained. Its progress is not on this computer." : "Not started yet.");
         return;
     }
     auto const progress = editor::ReadCurriculumProgress(externalProgress_);
@@ -837,18 +840,17 @@ void ScenarioView::DrawCommonCurriculum()
     {
         ImGui::Spacing();
         if (!editingAllowed_) MutedWrapped("Read-only while a process is running.");
-        else if (CurriculumEditable())
-            MutedWrapped("Thresholds, durations, zone and advance options, and the rehearsal period can be changed here. "
-                "Gate order and team sizes follow the project contract.");
-        else MutedWrapped("The stages are read-only here: edit the file to change them.");
+        if (!CurriculumEditable())
+        {
+            if (ImGui::TextLink("Open the file")) OpenWithDefaultProgram(source);
+            ItemTooltip("Change the stages in your text editor, then come back to this page.");
+        }
         ImGui::BeginDisabled(!editingAllowed_);
         DrawCurriculumStages(progress);
         DrawCurriculumRest();
         ImGui::EndDisabled();
     }
     SectionHeader("File");
-    MutedWrapped("Studio, CLI and CI execute this schedule through ppokit-run. Progress belongs to the "
-        "same published generation as learner and environment state; a changed plan is refused on resume.");
     DrawPath(source);
     if (ImGui::TextLink("Copy the path")) ImGui::SetClipboardText(source.lexically_normal().string().c_str());
     ImGui::SameLine();

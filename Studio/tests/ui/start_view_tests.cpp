@@ -130,6 +130,27 @@ void FormOffersTheTemplates(studio::StudioApp& app)
     Check(inside, "every card is drawn inside the window");
 }
 
+/** @brief The form and its Create button are inside a small window, and Create stays there when it is smaller still. */
+void CreateIsAlwaysVisible(studio::StudioApp& app)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    // 1366 x 768 at 100 % and at 150 % (as seen by a font of the usual size), then a window made very low.
+    for (ImVec2 const size : {ImVec2(1366.F, 768.F), ImVec2(911.F, 512.F), ImVec2(640.F, 240.F)})
+    {
+        io.DisplaySize = size;
+        Frame(app);
+        Frame(app);
+        Frame(app);
+        ImVec2 const create = app.Start().LastHotspots().create;
+        float const half = ImGui::GetFrameHeight() * 0.5F;
+        Check(create.x > 0.F && create.x < size.x && create.y - half > 0.F && create.y + half < size.y,
+            "Create is inside a window of " + std::to_string(static_cast<int>(size.x)) + " x "
+                + std::to_string(static_cast<int>(size.y)) + ": y " + std::to_string(create.y));
+    }
+    io.DisplaySize = ImVec2(WindowWidth, WindowHeight);
+    Frame(app);
+}
+
 /** @brief A click on a card selects its template; the others stay one click away. */
 void ClickSelectsACard(studio::StudioApp& app)
 {
@@ -216,6 +237,7 @@ int Run()
     {
         studio::StudioApp app(root / "recent.txt", {});
         FormOffersTheTemplates(app);
+        CreateIsAlwaysVisible(app);
         ClickSelectsACard(app);
     }
     for (tools::ProjectTemplate const& known : tools::ProjectTemplates())

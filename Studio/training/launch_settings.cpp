@@ -4,6 +4,7 @@
 #include "launch_settings.hpp"
 
 #include "studio_theme.hpp"
+#include "view_layout.hpp"
 
 #include <imgui.h>
 #include <algorithm>
@@ -15,10 +16,12 @@
 
 namespace ppokit::studio {
 namespace {
-/** @brief Bounds of the graceful stop timeout, in seconds, and the width of its slider. */
+/** @brief Bounds of the graceful stop timeout, in seconds. */
 constexpr int MinimumStopSeconds = 1;
 constexpr int MaximumStopSeconds = 300;
-constexpr float StopSliderWidthInEms = 8.F;
+/** @brief Column of the values of the panel, and the width of its fields, in font sizes. */
+constexpr float ValueColumnInEms = 11.F;
+constexpr float ValueFieldInEms = 15.F;
 /** @brief Bounds of an explicit number of collection threads, and the width of its field. */
 constexpr int MinimumCollectionThreads = 1;
 constexpr int MaximumCollectionThreads = 256;
@@ -48,11 +51,21 @@ void Option(std::string const& label, std::string const& value, std::string& sel
 {
     if (ImGui::Selectable(label.c_str(), selected == value)) selected = value;
 }
+/** @brief Name of a choice, its explanation behind a "?", then the cursor in the column of the values. */
+void Field(char const* label, char const* help)
+{
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    HelpMark(help);
+    ImGui::SameLine(ImGui::GetFontSize() * ValueColumnInEms);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * ValueFieldInEms);
+}
+
 /** @brief Show the mode's declared default next to its independent override. */
 void DrawPolicy(schema::Project const& project, schema::ProjectCommand command, LaunchSettings::PolicyChoice& choice,
     std::vector<schema::PolicyReference> const& references)
 {
-    auto const label = command == schema::ProjectCommand::Evaluate ? "Evaluation policy" : "Inference policy";
+    auto const label = command == schema::ProjectCommand::Evaluate ? "Evaluate with" : "Play with";
     std::string defaultLabel = "Project default";
     try
     {
@@ -61,12 +74,13 @@ void DrawPolicy(schema::Project const& project, schema::ProjectCommand command, 
         // Without a selection, inference plays the BEST when there is one (ppokit-run play).
         if (source.empty() && declared.file.empty() && command == schema::ProjectCommand::Inference)
             source = "BEST, else LATEST";
-        if (source.empty()) source = (declared.file.empty() ? project.Policy() : declared.file).string();
+        if (source.empty()) source = (declared.file.empty() ? project.Policy() : declared.file).filename().string();
         defaultLabel += " (" + source + ")";
     }
     catch (std::exception const& error) { defaultLabel = error.what(); }
+    Field(label, "BEST is the best agent an evaluation kept, LATEST the last one trained.");
     ImGui::PushID(label);
-    if (ImGui::BeginCombo(label, choice.role.empty() ? defaultLabel.c_str() : choice.role.c_str()))
+    if (ImGui::BeginCombo("##policy", choice.role.empty() ? defaultLabel.c_str() : choice.role.c_str()))
     {
         Option(defaultLabel, "", choice.role);
         Option("LATEST", "LATEST", choice.role);
@@ -88,6 +102,22 @@ void LaunchSettings::ConfigureProbes(schema::Project const& project, std::size_t
         && std::filesystem::path(schema::CommandExecutable(project, schema::ProjectCommand::Train)).stem() == "ppokit-run"
         && std::filesystem::path(project.networkLibrary).stem() == "ppokit_graph_network";
     if (!offerProbes_) recordProbes = false;
+}
+
+void LaunchSettings::ConfigureHistory(schema::Project const& project)
+{
+    // The files of a project may be read again while it is open: the choice of the user stays.
+    if (projectHistory_ || !project.program.train) return;
+    std::vector<std::string> const& arguments = project.program.train->arguments;
+    auto const flag = std::find(arguments.begin(), arguments.end(), "--history-every");
+    if (flag == arguments.end() || std::next(flag) == arguments.end()) return;
+    std::string const& value = *std::next(flag);
+    int every = 0;
+    auto const parsed = std::from_chars(value.data(), value.data() + value.size(), every);
+    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || every < MinimumHistoryEvery) return;
+    projectHistory_ = true;
+    keepHistory = true;
+    historyEvery = std::min(every, MaximumHistoryEvery);
 }
 
 std::vector<std::string> LaunchSettings::Arguments(schema::ProjectCommand command, std::vector<std::string> args) const
@@ -126,10 +156,10 @@ std::vector<std::string> LaunchSettings::Arguments(schema::ProjectCommand comman
             EraseOptions(args, {"--threads"}, true);
             args.insert(args.end(), {"--threads", std::to_string(collectionThreads)});
         }
-        // Unchecked leaves the command of the project as it is, its own --history-every included.
+        // Without a history the box knows of, unchecked leaves the command of the project as it is.
+        if (keepHistory || projectHistory_) EraseOptions(args, {"--history-every"}, true);
         if (keepHistory)
         {
-            EraseOptions(args, {"--history-every"}, true);
             args.insert(args.end(), {"--history-every",
                 std::to_string(std::clamp(historyEvery, MinimumHistoryEvery, MaximumHistoryEvery))});
         }
@@ -159,24 +189,28 @@ void LaunchSettings::Draw(schema::Project const& project, std::vector<schema::Po
     bool runnerOptions)
 {
     if (ImGui::Button("Launch settings...")) ImGui::OpenPopup("Launch settings");
-    ItemTooltip("Choose how the next Train, Evaluate or Inference command starts.");
+    ItemTooltip("Choose how the next Train, Evaluate or Play starts.");
 
     // Limit the panel to the viewport; ImGui scrolls it when the screen is small.
     ImVec2 const available = ImGui::GetMainViewport()->WorkSize;
     ImGui::SetNextWindowSizeConstraints(ImVec2(0.F, 0.F),
         ImVec2(std::max(1.F, available.x * 0.9F), std::max(1.F, available.y * 0.8F)));
     if (!ImGui::BeginPopup("Launch settings")) return;
-    Heading("Launch settings", "These choices apply to launches in this window. "
-        "Project default uses the command configured by the project.");
+    TitleText("Launch settings");
+    HelpMark("For the launches of this window. Nothing is written in the project.");
     if (runnerOptions) DrawRunnerOptions(project, references);
-    ImGui::SeparatorText("Stopping");
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * StopSliderWidthInEms);
-    ImGui::SliderInt("Graceful stop timeout (s)", &stopTimeoutSeconds, MinimumStopSeconds, MaximumStopSeconds);
-    ItemTooltip("Stop asks the training to save its checkpoint and end. A training that has not ended after "
-                "this many seconds is ended by the studio.");
+    if (!runnerOptions || advancedShown_) DrawStopTimeout();
     ImGui::Spacing();
-    if (ImGui::Button("Done")) ImGui::CloseCurrentPopup();
+    if (ImGui::Button("Done") || (!ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
+        ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
+}
+
+void LaunchSettings::DrawStopTimeout()
+{
+    Field("Wait when stopping", "Stop asks the training to save its checkpoint and end. A training that has not ended "
+                                "after this many seconds is ended by the Studio.");
+    ImGui::SliderInt("##stop-timeout", &stopTimeoutSeconds, MinimumStopSeconds, MaximumStopSeconds, "%d s");
 }
 
 bool LaunchSettings::DrawHistory()
@@ -202,85 +236,65 @@ bool LaunchSettings::DrawHistory()
 
 void LaunchSettings::DrawCollectionThreads()
 {
-    ImGui::SeparatorText("Collection threads");
+    Field("Threads", "Threads that step the parallel environments. Automatic uses what the processor allows when it "
+                     "pays. They change the speed only: the result is the same with any number.");
     bool automatic = collectionThreads == 0;
     if (ImGui::Checkbox("Automatic", &automatic))
     {
         collectionThreads = automatic ? 0 : MinimumCollectionThreads;
     }
-    ItemTooltip("The training times its first steps, then uses as many threads as its environments and the "
-                "processor allow when the steps cost enough for threads to pay, and one thread otherwise.");
-    if (!automatic)
-    {
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * ThreadsFieldWidthInEms);
-        ImGui::InputInt("Threads", &collectionThreads);
-        collectionThreads = std::clamp(collectionThreads, MinimumCollectionThreads, MaximumCollectionThreads);
-        ItemTooltip("Threads of the training program (ppokit-run) that step the environments, its main thread "
-                    "included. 1 steps them one after the other.");
-    }
-    MutedWrapped("A training that collects from several environments (training setting \"environments\") steps "
-                 "them on these threads when the environment library declares that its instances may run in "
-                 "parallel; otherwise they step one after the other. The number of threads changes the speed "
-                 "only: the training gives the same result with any number.");
+    if (automatic) return;
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * ThreadsFieldWidthInEms);
+    ImGui::InputInt("##threads", &collectionThreads);
+    collectionThreads = std::clamp(collectionThreads, MinimumCollectionThreads, MaximumCollectionThreads);
+}
+
+void LaunchSettings::DrawProbes()
+{
+    Field("Probes", "Measures the blocks of the network during the training, for Progress > Probes. Unchecked, the "
+                    "project decides.");
+    ImGui::Checkbox("Record", &recordProbes);
+    if (!recordProbes) return;
+    ImGui::SameLine();
+    ImGui::TextColored(MutedText, "every");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * HistoryFieldWidthInEms);
+    ImGui::InputInt("updates##probe-every", &probeEvery, 0);
+    probeEvery = std::clamp(probeEvery, 1, MaximumProbeEvery);
 }
 
 void LaunchSettings::DrawRunnerOptions(schema::Project const& project,
     std::vector<schema::PolicyReference> const& references)
 {
-    ImGui::SeparatorText("Training");
-    char const* starts[] = {"Project default", "Resume checkpoint", "From scratch (archive prior run)"};
-    char const* budgets[] = {"Project default", "Additional updates", "Absolute target update"};
+    std::error_code error;
+    bool const resumable = std::filesystem::is_regular_file(project.LatestCheckpoint(), error);
+    char const* const starts[] = {"As the project says", "Continue", "From scratch"};
+    char const* const budgets[] = {"As the project says", "More updates", "Up to update"};
     int startIndex = static_cast<int>(start), budgetIndex = static_cast<int>(budget);
-    if (ImGui::Combo("Training start", &startIndex, starts, 3)) start = static_cast<Start>(startIndex);
-    if (start == Start::Resume) MutedWrapped("Resume requires an existing checkpoint.");
-    if (start == Start::Fresh) MutedWrapped("From scratch archives the previous run before starting again.");
-    if (ImGui::Combo("Training budget", &budgetIndex, budgets, 3)) budget = static_cast<Budget>(budgetIndex);
-    if (budget == Budget::Project)
-        MutedWrapped("The length written in project.json, else 100 more updates.");
-    else
+    Field("Start", "Continue goes on with the last agent. From scratch starts a new one and archives the former run.");
+    if (ImGui::Combo("##start", &startIndex, starts, 3)) start = static_cast<Start>(startIndex);
+    if (start == Start::Resume && !resumable)
+        ImGui::TextColored(HealthColor(editor::Health::Watch), "Nothing to continue: this project is not trained yet.");
+    Field("Length", "As the project says: the length written in project.json, else 100 more updates.");
+    if (ImGui::Combo("##length", &budgetIndex, budgets, 3)) budget = static_cast<Budget>(budgetIndex);
+    if (budget != Budget::Project)
     {
-        ImGui::InputScalar("Updates", ImGuiDataType_U64, &updates);
-        MutedWrapped(budget == Budget::Additional ? "Run this many updates in addition to the starting point."
-                                                : "Stop when this total update number is reached.");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * ThreadsFieldWidthInEms);
+        ImGui::InputScalar("##updates", ImGuiDataType_U64, &updates);
         if (updates == 0) ImGui::TextColored(HealthColor(editor::Health::Problem), "Enter a positive update count.");
     }
-    auto const resume = project.LatestCheckpoint();
-    ImGui::TextWrapped("Resume checkpoint [%s]  %s", std::filesystem::is_regular_file(resume) ? "available" : "missing",
-        resume.string().c_str());
-    ImGui::SeparatorText("Learning history");
+    Field("History", "Snapshots of the agent along the training, for the Time machine.");
     DrawHistory();
-    if (offerProbes_)
-    {
-        ImGui::Checkbox("Record PPO probes", &recordProbes);
-        ItemTooltip("Record actor and critic block outputs and gradients for Run > Probes. "
-                    "Requires a runner and graph module with probe support. Uncheck to use the project command.");
-        if (recordProbes)
-        {
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * HistoryFieldWidthInEms);
-            ImGui::InputInt("Updates between probes", &probeEvery, 0);
-            probeEvery = std::clamp(probeEvery, 1, MaximumProbeEvery);
-            ItemTooltip("Smaller intervals add more records to the training journal.");
-        }
-    }
+    std::size_t const advanced = offerProbes_ ? 5 : 4;
+    if (!AdvancedSettingsLink(advanced, advancedShown_)) return;
+    if (offerProbes_) DrawProbes();
     DrawCollectionThreads();
-    ImGui::SeparatorText("Evaluation and inference");
-    MutedWrapped("Choose a policy for each command. LATEST is the last trained policy. BEST uses the promoted "
-                 "policy or the declared historical reference if no promotion exists.");
     DrawPolicy(project, schema::ProjectCommand::Evaluate, evaluation, references);
     DrawPolicy(project, schema::ProjectCommand::Inference, inference, references);
     if ((evaluation.role == "CUSTOM" && !evaluation.customFile.front())
         || (inference.role == "CUSTOM" && !inference.customFile.front()))
         ImGui::TextColored(HealthColor(editor::Health::Watch), "Enter a policy file for each custom selection.");
-    if (!references.empty() && ImGui::TreeNode("Policy reference details"))
-    {
-        for (auto const& ref : references)
-        {
-            ImGui::TextWrapped("%s [%s]  %s", ref.role.c_str(), std::filesystem::is_regular_file(ref.file) ? "available" : "missing",
-                ref.file.string().c_str());
-            ImGui::TextWrapped("Expected SHA-256  %s", ref.sha256.c_str());
-        }
-        ImGui::TreePop();
-    }
 }
 } // namespace ppokit::studio

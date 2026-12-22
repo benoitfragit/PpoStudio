@@ -1,6 +1,6 @@
 /**
  * @file studio/main.cpp
- * @brief PPOKit studio: open or create a project folder, then design, train, evaluate and
+ * @brief PPOStudio: open or create a project folder, then design, train, evaluate and
  *        run it.
  *
  * Usage: ppokit-studio                                   start screen
@@ -9,6 +9,7 @@
  *
  * --check exits with 0 when the network trains as written (used by the tests).
  */
+#include "desktop_window.hpp"
 #include "graph_editor_view.hpp"
 #include "studio_app.hpp"
 #include "studio_theme.hpp"
@@ -24,6 +25,7 @@
 #include <raylib.h>
 #include <rlImGui.h>
 
+#include <cmath>
 #include <exception>
 #include <filesystem>
 #include <iostream>
@@ -36,6 +38,10 @@
 
 namespace {
 
+/** @brief Size of the window at a display scale of 100 %, when the screen has room for it. */
+constexpr int WindowWidth = 1500;
+constexpr int WindowHeight = 920;
+
 int Check(std::filesystem::path const& taskPath, std::filesystem::path const& networkPath)
 {
     auto const task = ppokit::schema::LoadTaskSchema(taskPath);
@@ -44,11 +50,25 @@ int Check(std::filesystem::path const& taskPath, std::filesystem::path const& ne
     return validation.valid ? 0 : 1;
 }
 
+/** @brief Gives the window its usual size, at the scale of the display, or the whole work area of a smaller screen. */
+void FitToScreen()
+{
+    float const scale = GetWindowScaleDPI().y;
+    int const width = static_cast<int>(std::lround(static_cast<float>(WindowWidth) * scale));
+    int const height = static_cast<int>(std::lround(static_cast<float>(WindowHeight) * scale));
+    ppokit::viewer::DesktopArea const client = ppokit::viewer::FitWindow(
+        width, height, ppokit::viewer::PrimaryWorkArea(), ppokit::viewer::CurrentWindowFrame());
+    ppokit::viewer::PlaceWindow(client);
+}
+
 /** @brief Opens the window and the ImGui, imnodes and ImPlot contexts, in the studio's look. */
 void OpenWindow()
 {
-    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
-    InitWindow(1500, 920, "PPOKit studio");
+    // Hidden until it has the size of the screen: the size of the monitor is only known afterwards.
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_WINDOW_HIDDEN);
+    InitWindow(WindowWidth, WindowHeight, "PPOStudio");
+    FitToScreen();
+    ClearWindowState(FLAG_WINDOW_HIDDEN);
     SetTargetFPS(60);
     // Escape must not close the studio with unsaved work: only the window button does.
     SetExitKey(KEY_NULL);

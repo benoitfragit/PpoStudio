@@ -39,7 +39,7 @@ constexpr char CurrentSettings[] = "your current settings";
 constexpr char SearchLabel[] = "Find good settings";
 constexpr char ApplyLabel[] = "Apply these settings";
 constexpr char WhatItDoes[] =
-    "Trains about fifteen variations of the settings below (learning rates, exploration, clip, epochs, "
+    "Trains about fifteen variations of these settings (learning rates, exploration, clip, epochs, "
     "minibatch, horizon, lambda) for a short time, keeps the best third twice, and ranks the finalists on "
     "your evaluation suite. It costs about five short trainings. Your settings change only when you click Apply.";
 
@@ -279,7 +279,6 @@ TuneModel BuildTuneModel(editor::TuneDocument const& document, bool searching, T
     {
         model.state = TuneModel::State::NotSearched;
         model.headline = "Not searched yet.";
-        model.detail = WhatItDoes;
         return model;
     }
     DescribeAtRest(document, verdict, model);
@@ -340,7 +339,9 @@ std::optional<TuneAction> TunePanel::Draw(TuneContext const& context)
     ReadWhenChanged(context.searching);
     hotspots_ = Hotspots{};
     std::optional<TuneAction> action;
-    SectionHeader("Find good settings", "a short search around the settings below");
+    // At rest the button says it all; a title only opens what a search left or does.
+    bool const atRest = !context.searching && model_.state == TuneModel::State::NotSearched;
+    if (!atRest) SectionHeader("Find good settings");
     if (context.searching)
     {
         DrawProgress(context);
@@ -349,11 +350,7 @@ std::optional<TuneAction> TunePanel::Draw(TuneContext const& context)
     {
         bool const fine = model_.state == TuneModel::State::WinnerReady || model_.state == TuneModel::State::CurrentWon
             || model_.state == TuneModel::State::NoClearWinner;
-        if (model_.state == TuneModel::State::NotSearched)
-        {
-            MutedWrapped(model_.detail.c_str());
-        }
-        else
+        if (!atRest)
         {
             StatusLine(fine ? editor::Health::Good : editor::Health::Watch, model_.headline.c_str(), model_.detail.c_str());
         }
@@ -413,18 +410,15 @@ bool TunePanel::DrawSearchButton(TuneContext const& context)
     }
     bool clicked = false;
     ImGui::BeginDisabled(blocked != nullptr);
-    // After a search with a clear winner, Apply is the main action: searching again is the plain one.
-    if (model_.clearLead ? ImGui::Button(SearchLabel) : AccentButton(SearchLabel))
+    if (ImGui::Button(SearchLabel))
     {
         clicked = true;
     }
     ImGui::EndDisabled();
     hotspots_.search = LastItemCenter();
-    ItemTooltip(WhatItDoes);
-    if (blocked != nullptr)
-    {
-        MutedWrapped(blocked);
-    }
+    ItemTooltip(blocked != nullptr ? blocked : WhatItDoes);
+    // The one reason the user can remove: said without waiting for the pointer.
+    if (context.runner && !context.hasSuite) MutedWrapped(blocked);
     return clicked;
 }
 

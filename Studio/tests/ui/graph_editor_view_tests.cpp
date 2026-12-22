@@ -964,7 +964,17 @@ void RemovesBlocksAndWires(HeadlessImGui& imgui, schema::TaskSchema const& task)
     Check(view.Document().GraphJson() == before, "Remove does nothing while nothing is selected");
 
     Click(imgui, view, view.NodeCenter("dense_2"), ImGuiMouseButton_Right);
-    Click(imgui, view, MenuEntry(1));
+    // The menu lies over the canvas: the wheel and the clicks are for the menu.
+    float const zoom = view.Zoom();
+    ImVec2 const removeEntry = MenuEntry(1);
+    ImGui::GetIO().AddMousePosEvent(removeEntry.x, removeEntry.y);
+    imgui.Frame(view);
+    ImGui::GetIO().AddMouseWheelEvent(0.F, 1.F);
+    imgui.Frame(view);
+    imgui.Frame(view);
+    Check(view.Zoom() == zoom, "the wheel over the menu of a block does not zoom the canvas");
+    Click(imgui, view, removeEntry);
+    Check(view.UnsavedChangesText() == "removed dense_2", "Remove is the only change: " + view.UnsavedChangesText());
     Check(NodeCount(view) == 2 && WireCount(view) == 1 && Wired(view, "input_1", "dense_1"),
         "right-click then Remove removes the block and its connection");
     imgui.Chord(view, ImGuiKey_Z);
@@ -1070,6 +1080,45 @@ void AddsBlocksFromThePanel(HeadlessImGui& imgui, schema::TaskSchema const& task
     Check(view.DropBlock("No such block", ImVec2(10.F, 10.F)).empty(), "a block the panel does not offer is not added");
     view.SetReadOnly("compiled into its program");
     Check(view.DropBlock("MLP", ImVec2(10.F, 10.F)).empty() && NodeCount(view) == 4, "a read-only network takes no block");
+}
+
+/** @brief The mouse on the canvas: the wheel zooms, and moving a block is a change to save that one undo takes back. */
+void UsesTheMouseOnTheCanvas(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    float const before = view.Zoom();
+    ImVec2 const node = view.NodeCenter("dense_1");
+    io.AddMousePosEvent(node.x, node.y + 200.F);
+    imgui.Frame(view);
+    io.AddMouseWheelEvent(0.F, 1.F);
+    imgui.Frame(view);
+    imgui.Frame(view);
+    Check(view.Zoom() > before, "the wheel over the canvas zooms in");
+    io.AddMouseWheelEvent(0.F, -1.F);
+    imgui.Frame(view);
+    Settle(imgui, view);
+    Check(std::abs(view.Zoom() - before) < 1e-3F, "and back out");
+
+    std::string const layout = view.Document().LayoutJson();
+    ImVec2 const start = view.NodeCenter("dense_1");
+    io.AddMousePosEvent(start.x, start.y);
+    imgui.Frame(view);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    imgui.Frame(view);
+    for (int step = 1; step <= 5; ++step)
+    {
+        io.AddMousePosEvent(start.x, start.y + 20.F * static_cast<float>(step));
+        imgui.Frame(view);
+    }
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    imgui.Frame(view);
+    imgui.Frame(view);
+    Check(view.Document().LayoutJson() != layout, "a block follows the mouse");
+    Check(view.Dirty() && view.UnsavedChangesText() == "moved blocks", "a moved block is a change to save: " + view.UnsavedChangesText());
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(view.Document().LayoutJson() == layout, "one undo puts it back");
 }
 
 /**
@@ -1217,6 +1266,7 @@ int main()
         auto const blue = schema::LoadTaskSchema(PPOKIT_BLUE_TASK);
         DrawsTheBlueGraph(imgui, blue);
         ZoomsAndFits(imgui, blue);
+        UsesTheMouseOnTheCanvas(imgui, blue);
         PlacesWithoutOverlap();
         DrawsErrors(imgui, blue);
         DrawsConvolution(imgui, blue);

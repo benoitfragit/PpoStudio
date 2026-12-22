@@ -61,6 +61,17 @@ std::string Frame(std::function<void()> const& content, float width = 1000.F)
     return text;
 }
 
+/** @brief The text of the frame drawn with the pointer at `point`: its tooltip included. */
+std::string Hover(std::function<void()> const& content, ImVec2 point)
+{
+    ImGui::GetIO().AddMousePosEvent(point.x, point.y);
+    Frame(content);
+    std::string const text = Frame(content);
+    ImGui::GetIO().AddMousePosEvent(-1.F, -1.F);
+    Frame(content);
+    return text;
+}
+
 /** @brief A left click at `point`: the pointer moves, presses, then releases. */
 void Click(std::function<void()> const& content, ImVec2 point, float width = 1000.F)
 {
@@ -100,7 +111,11 @@ void HeaderSaysWhatTheViewIsFor()
         }
     };
     std::string const text = Frame(draw);
-    Check(Has(text, "Training") && Has(text, "How PPO learns."), "the header shows the title and the purpose of the view");
+    Check(Has(text, "Training") && !Has(text, "How PPO learns."), "the header shows the title of the view, not a sentence");
+    // The "?" follows the title, whose width depends on the font.
+    bool explained = false;
+    for (float x = 40.F; x < 300.F && !explained; x += 6.F) explained = Has(Hover(draw, ImVec2(x, save.y)), "How PPO learns.");
+    Check(explained, "the \"?\" beside the title says what the view is for");
     Check(Has(text, "2 unsaved changes") && Has(text, "Revert") && Has(text, "Save"),
         "the header shows its note and its actions");
     Click(draw, revert);
@@ -172,13 +187,16 @@ void SettingsSayDefaultOrOfferReset()
     double learningRate = 1e-3;
     double const defaultRate = 3e-4;
     ImVec2 reset{};
+    ImVec2 help{};
     auto const draw = [&]() {
         studio::SectionHeader("Main settings", "five of them");
         if (!studio::BeginSettings("main"))
         {
             return;
         }
-        studio::SettingLabel("Learning rate", "Size of each learning step.");
+        studio::BeginSettingRow("Learning rate");
+        help = ImVec2(ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + ImGui::GetFontSize() * 0.5F, ItemCenter().y);
+        studio::SettingExplanation("Size of each learning step.");
         ImGui::InputDouble("##learning-rate", &learningRate);
         bool const changed = learningRate != defaultRate;
         if (studio::SettingState(changed ? studio::SettingMark::Changed : studio::SettingMark::Default,
@@ -195,8 +213,8 @@ void SettingsSayDefaultOrOfferReset()
     };
     std::string const changed = Frame(draw);
     Check(Has(changed, "Main settings") && Has(changed, "five of them"), "a section shows its title and its subtitle");
-    Check(Has(changed, "Learning rate") && Has(changed, "Size of each learning step."),
-        "a setting shows its name and its explanation");
+    Check(Has(changed, "Learning rate") && !Has(changed, "Size of each learning step."), "a setting shows its name alone");
+    Check(Has(Hover(draw, help), "Size of each learning step."), "the \"?\" beside its name explains it");
     Check(Has(changed, "default 0.0003") && Has(changed, "Reset"), "a changed setting shows its default and offers Reset");
     Check(Has(changed, "steps") && Has(changed, "this PC has 16 threads"), "a setting shows its unit and its comparison");
     Click(draw, reset);
@@ -261,16 +279,15 @@ void AdvancedSettingsHideBehindALink()
     bool shown = false;
     ImVec2 link{};
     auto const draw = [&]() {
-        studio::AdvancedSettingsLink(8, shown, "lambda 0.98 \xC2\xB7 epochs 4");
+        studio::AdvancedSettingsLink(8, shown);
         link = ImVec2(ImGui::GetWindowPos().x + ImGui::GetStyle().WindowPadding.x + 20.F, ImGui::GetItemRectMin().y + 4.F);
     };
     std::string const hidden = Frame(draw);
-    Check(Has(hidden, "Show 8 advanced settings") && Has(hidden, "lambda 0.98"),
-        "hidden, the advanced settings are counted and summed up");
+    Check(Has(hidden, "Show 8 advanced settings"), "hidden, the advanced settings are counted");
     Click(draw, link);
     Check(shown, "a click on the link shows the advanced settings");
     std::string const open = Frame(draw);
-    Check(Has(open, "Hide advanced settings") && !Has(open, "lambda 0.98"), "shown, the link hides them and the summary goes");
+    Check(Has(open, "Hide advanced settings"), "shown, the link hides them");
     bool single = false;
     Check(Has(Frame([&]() { studio::AdvancedSettingsLink(1, single); }), "Show 1 advanced setting"),
         "one advanced setting is counted in the singular");

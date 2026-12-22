@@ -130,6 +130,18 @@ std::string Frame(Page& page)
     return text;
 }
 
+/** @brief The text of the page with the pointer at rest at `point`: its tooltip included. */
+std::string Hover(Page& page, ImVec2 point)
+{
+    ImGui::GetIO().AddMousePosEvent(point.x, point.y);
+    // Longer than the delay of a tooltip.
+    for (int frame = 0; frame < 60; ++frame) Frame(page);
+    std::string const text = Frame(page);
+    ImGui::GetIO().AddMousePosEvent(-1.F, -1.F);
+    Frame(page);
+    return text;
+}
+
 /** @brief A left click at `point`: the pointer moves, presses, then releases. */
 void Click(Page& page, ImVec2 point)
 {
@@ -203,9 +215,8 @@ void SeedComparison()
 void Models()
 {
     TuneModel const none = studio::BuildTuneModel(editor::TuneDocument{}, false);
-    Check(none.state == TuneModel::State::NotSearched && none.rows.empty() && !none.canApply
-            && Has(none.detail, "only when you click Apply"),
-        "before a search the section says what it does and that nothing changes by itself");
+    Check(none.state == TuneModel::State::NotSearched && none.rows.empty() && !none.canApply,
+        "before a search there is nothing to show");
 
     TuneModel const winner = studio::BuildTuneModel(Search(false, true), false);
     Check(winner.state == TuneModel::State::WinnerReady && winner.canApply && Has(winner.headline, "Winner: lr_high"),
@@ -316,8 +327,11 @@ void Section(fs::path const& folder)
     Page page(training, checkpoints);
     Frame(page);
     std::string text = Frame(page);
-    Check(Has(text, "Find good settings") && Has(text, "Main settings") && Has(text, "Trains about fifteen variations"),
-        "the section is on the Training page and says what the search does: " + text);
+    Check(text.find("Learning rate") < text.find("Find good settings") && Has(text, "Find good settings")
+            && !Has(text, "Trains about fifteen variations"),
+        "the search is one button, under the settings: " + text);
+    Check(Has(Hover(page, page.view.Tune()->LastHotspots().search), "Trains about fifteen variations"),
+        "its tooltip says what the search does");
     Check(Drawn(page.view.Tune()->LastHotspots().search) && !Drawn(page.view.Tune()->LastHotspots().apply),
         "before a search there is one button");
     Click(page, page.view.Tune()->LastHotspots().search);
@@ -326,13 +340,13 @@ void Section(fs::path const& folder)
     // Without a suite nothing ranks: the button is dimmed and says why.
     page.asked.reset();
     page.context.hasSuite = false;
-    text = Frame(page);
+    text = Hover(page, page.view.Tune()->LastHotspots().search);
     Click(page, page.view.Tune()->LastHotspots().search);
     Check(!page.asked && Has(text, "Add an evaluation suite first"), "without a suite the search is not offered: " + text);
     page.context.hasSuite = true;
     page.context.runner = false;
     Click(page, page.view.Tune()->LastHotspots().search);
-    Check(!page.asked && Has(Frame(page), "trains with its own program"), "nor for a project ppokit-run does not train");
+    Check(!page.asked && Has(Hover(page, page.view.Tune()->LastHotspots().search), "trains with its own program"), "nor for a project ppokit-run does not train");
     page.context.runner = true;
 
     // While the search runs: the progress read from its console, no button, the settings read-only.
@@ -518,12 +532,14 @@ void OneChange(fs::path const& folder)
     page.view.ShowTune(checkpoints);
     Frame(page);
     std::string text = Frame(page);
-    Check(Has(text, "Try one change on several seeds") && Has(text, "another seed can say the opposite")
+    Check(Has(text, "[ Try a change... ]") && !Has(text, "another seed can say the opposite")
             && !Has(text, "Value to try"),
-        "the section says what it is for and stays short: " + text);
+        "the trial is one button: " + text);
+    Check(Has(Hover(page, page.view.Trial()->LastHotspots().open), "another seed can say the opposite"),
+        "its tooltip says what it is for");
     Click(page, page.view.Trial()->LastHotspots().open);
     text = Frame(page);
-    Check(Has(text, "Value to try") && Has(text, "Compared with the current value, 0.0003")
+    Check(Has(text, "Value to try") && Has(text, "now 0.0003")
             && Has(text, "Try it on 8 seeds") && Has(text, "16 trainings of 150 updates"),
         "opened, it gives the current value and the cost: " + text);
     Click(page, page.view.Trial()->LastHotspots().start);
