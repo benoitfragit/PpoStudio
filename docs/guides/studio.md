@@ -1,5 +1,7 @@
 # The Studio: `ppokit-studio`
 
+New to PPOStudio? [Your first agent, in pictures](first-agent.md) shows these pages in use.
+
 `ppokit-studio` is the desktop front end of a project folder. It reads and writes the same
 files as the command line, and its Train, Evaluate and Play buttons run `ppokit-run` in
 the background. Everything it shows can also be done from a terminal: see

@@ -52,6 +52,8 @@ if (PPOSTUDIO_BUILD_DOCS)
     configure_file(docs/Doxyfile.in "${CMAKE_BINARY_DIR}/Doxyfile" @ONLY)
     add_custom_target(docs ALL
         COMMAND Doxygen::doxygen "${CMAKE_BINARY_DIR}/Doxyfile"
+        # The guides name their pictures ../images/...: beside html/, as in the repository.
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${PROJECT_SOURCE_DIR}/docs/images" "${PPOSTUDIO_DOCS_OUTPUT}/images"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
         COMMENT "Generating the HTML documentation"
         VERBATIM)

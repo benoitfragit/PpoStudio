@@ -163,6 +163,15 @@ jobs:
             "$bin/ppokit-run" train --project "$work/my_$template" --updates 1000 --until-passed "my_${template}_validation"
             "$bin/ppokit-run" eval --project "$work/my_$template" --suite "my_${template}_confirmation"
           done
+          # The C game of the first guide, played by the agent just trained.
+          if [ "$RUNNER_OS" != "Windows" ]; then
+            mkdir -p "$work/c_game"
+            "$bin/ppokit-run" export --project "$work/my_pong" --output "$work/c_game/pong_policy.h"
+            cp examples/pong/c/pong_game.c "$work/c_game/"
+            cc -std=c99 -pedantic -Wall -Wextra -Werror -O2 "$work/c_game/pong_game.c" -o "$work/c_game/pong_game" -lm
+            "$work/c_game/pong_game" 1000 | tee "$work/c_game/score.txt"
+            grep -Eq '^won (9[0-9][0-9]|1000) of 1000' "$work/c_game/score.txt"
+          fi
           # Then they change a rule of the game and build again: the project must get the new library.
           sed 's/PaddleHalfWidth = 0.1;/PaddleHalfWidth = 0.09;/' "$work/my_pong/task.hpp" > "$work/task.hpp"
           if cmp -s "$work/task.hpp" "$work/my_pong/task.hpp"; then echo "the edit changed nothing" >&2; exit 1; fi
