@@ -156,7 +156,7 @@ void VerdictsFirst()
         view.SetCurvesShown(false);
 
         std::string const learning = TabText(view, Tab::Learning);
-        Check(Has(learning, "Correlation does not establish a cause.") && Has(learning, "Undetermined"),
+        Check(Has(learning, "No known problem pattern") && !Has(learning, "Why isn't learning"),
             "Learning assistant abstains on incomplete evidence");
         Check(Has(learning, "Is the policy changing at a safe pace?") && Has(learning, "approximate KL, clip fraction")
                 && Has(learning, "Within target.") && Has(learning, "0.009 \xC2\xB7 within target 0.02")
@@ -275,7 +275,7 @@ int Run()
         Check(Has(TabText(view, Tab::Rewards), "From update 5:"), "the weight history lists the change");
         view.SetHistoryShown(false);
         std::string const probes = TabText(view, Tab::Probes);
-        Check(Has(probes, "No probe records in this journal.") && !Has(probes, "restart the run"), "without probes the tab keeps its explanation: " + probes);
+        Check(Has(probes, "No block measurements in this run yet.") && Has(probes, "Record PPO probes") && !Has(probes, "restart the run"), "without probes the tab keeps its explanation: " + probes);
         std::string const speed = TabText(view, studio::TrainingDashboardView::Tab::Speed);
         Check(Has(speed, "This journal has no timing"), "without timing, Speed says why it is empty: " + speed);
         std::string const compare = TabText(view, Tab::Compare);

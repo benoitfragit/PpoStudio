@@ -929,7 +929,7 @@ std::string RunReportHtml(runtime::RunLog const& log, RunReportOptions const& op
     }
     auto const findings = LearningAssistant(log, cards, questions);
     html += "<section id=\"assistant\">";
-    for (auto const& line : AssistantText(findings, options.comparison, options.xray))
+    for (auto const& line : AssistantText(log, findings, options.comparison, options.xray))
         html += "<p>" + EscapeHtml(line) + "</p>";
     html += "</section>";
     html += CriticInvestigation(log, cards);

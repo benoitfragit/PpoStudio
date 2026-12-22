@@ -32,7 +32,8 @@ int main()
     auto expect = [&](auto const& log, std::string const& hypothesis = "") {
         auto const findings = editor::LearningAssistant(log, editor::RunHealth(log), editor::LearningQuestions(log));
         auto const html = editor::RunReportHtml(log);
-        if (hypothesis.empty() ? !findings.empty() || html.find("Undetermined") == std::string::npos
+        if (hypothesis.empty() ? !findings.empty() || (html.find("No known problem pattern") == std::string::npos)
+                == (html.find("Cannot judge this run yet.") == std::string::npos)
             : findings.size() != 1 || findings.front().find(hypothesis) == std::string::npos
                 || findings.front().find("Test:") == std::string::npos
                 || html.find(editor::EscapeHtml(findings.front())) == std::string::npos)
@@ -42,6 +43,34 @@ int main()
         }
     };
     expect(healthy);
+    if (editor::AssistantText(healthy, {}, nullptr, "").back().find("No known problem pattern") != 0)
+    {
+        std::cerr << "A screened run without findings must say so\n";
+        ++failures;
+    }
+    // Nothing found is not the same as nothing screened.
+    auto unjudged = [&](auto const& log, std::string const& why) {
+        auto const text = editor::AssistantText(log, {}, nullptr, "");
+        if (text.size() == 2 && text[1].find("Cannot judge this run yet.") == 0 && text[1].find(why) != std::string::npos) return;
+        std::cerr << "Expected 'cannot judge: " << why << "', got " << text.back() << '\n';
+        ++failures;
+    };
+    auto shorter = healthy;
+    shorter.updates.resize(5);
+    unjudged(shorter, "this run has 5");
+    auto unfinished = healthy;
+    unfinished.updates.back().rewards.episodes = 0;
+    unjudged(unfinished, "No episode ended");
+    auto diverged = healthy;
+    diverged.updates.back().rewards.episodeReturnMean = std::numeric_limits<double>::quiet_NaN();
+    unjudged(diverged, "may have diverged");
+    auto reweighted = healthy;
+    reweighted.weightChanges.emplace_back();
+    reweighted.weightChanges.back().fromUpdate = healthy.updates.back().update;
+    unjudged(reweighted, "reward weights changed");
+    auto moved = healthy;
+    moved.updates.back().stage = "second";
+    unjudged(moved, "stage changed");
     auto drop = healthy;
     for (auto& row : drop.updates)
         if (row.update > 10) row.rewards.episodeReturnMean = 1;

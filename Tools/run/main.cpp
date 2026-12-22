@@ -274,10 +274,6 @@ double ReadDouble(std::string const& option, std::string const& text)
 
 Options ParseOptions(int argc, char** argv)
 {
-    if (argc < 2)
-    {
-        throw UsageError("give a command: train, eval, play, timeline, transfer, rewards, report or sweep");
-    }
     Options options;
     options.command = argv[1];
     if (options.command != "train" && options.command != "eval" && options.command != "play"
@@ -522,8 +518,24 @@ Options ParseOptions(int argc, char** argv)
     return options;
 }
 
+/** @brief What `ppokit-run --help` prints: what each command is for, then every option. */
 void PrintUsage(std::ostream& stream)
 {
+    stream << "Run it from anywhere; --project is the folder that holds project.json.\n\n"
+              "  train       learn, or continue from the last checkpoint\n"
+              "  eval        measure a policy on a suite of eval/\n"
+              "  play        run a policy, for example to watch it in the viewer\n"
+              "  timeline    replay what the agent could do at each saved step of its training\n"
+              "  report      one HTML page that explains a run: start here when it does not learn\n"
+              "  compare     two runs side by side\n"
+              "  rewards     which reward channels drive the learning\n"
+              "  sweep       try your own settings on several seeds\n"
+              "  tune        search better settings around the current ones\n"
+              "  xray-audit  check that a recorded evaluation matches the policy\n"
+              "  xray-shift  see how decisions change when one input moves\n"
+              "  bench       where the time goes\n"
+              "  transfer    start from the weights of another project\n"
+              "  export      the trained agent as one C header\n\n";
     stream << "ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N] [--fresh | --resume] [--until-passed SUITE]\n"
               "                 [--evaluate-every N] [--max-seconds S] [--threads auto|N] [--probe-every N] [--reward-weights FILE]\n"
               "                 [--no-curriculum | --curriculum FILE] [--history-every N [--history-keep K]]\n"
@@ -703,7 +715,8 @@ RunSetup Prepare(Options& options)
     {
         if (!named->empty() && FindSuite(setup.suites, *named) == nullptr)
         {
-            throw UsageError("no evaluation suite '" + *named + "' in " + setup.project.Evaluations().string());
+            throw UsageError("no evaluation suite '" + *named + "' in " + setup.project.Evaluations().string()
+                + tools::AvailableSuites(setup.suites));
         }
     }
     if (!options.untilPassed.empty() && FindSuite(setup.suites, options.untilPassed)->everyUpdates == 0)
@@ -2916,8 +2929,12 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
 {
     schema::Project const& project = setup.project;
     // Reject unsupported probes before even creating a lock file or recovering an interrupted publication.
+    if (options.probeEvery != 0 && setup.task.maximumAgents > 1)
+        throw UsageError("--probe-every is for a single agent and this project is a team. Remove the option and set "
+                         "\"probes\": { \"every\": 10 } in training.json.");
     if (options.probeEvery != 0 && !setup.network->SupportsSingleAgentProbes())
-        throw UsageError("--probe-every: single-agent probe extension v1 unavailable. MAPPO uses its own probe settings.");
+        throw UsageError("--probe-every: this network library cannot measure the blocks of a single agent. Remove the "
+                         "option (the train command of project.json may hold it). Teams use \"probes\" in training.json.");
     runtime::WriterLock const writer(TrainingOutputs(project));
     fs::path const checkpoints = project.Checkpoints();
     fs::path const journalPath = project.Journal();
@@ -4380,6 +4397,16 @@ int main(int argc, char** argv)
     std::unique_ptr<ipc::Worker> control;
     try
     {
+        std::string_view const first = argc > 1 ? argv[1] : "--help";
+        // `ppokit-run train --help` too: nobody should have to guess where the help is.
+        bool const asked = std::any_of(argv + std::min(argc, 2), argv + argc,
+            [](std::string_view const argument) { return argument == "--help" || argument == "-h"; });
+        if (asked || first == "--help" || first == "-h" || first == "help")
+        {
+            // Without a command, the same text is the answer to a mistake.
+            PrintUsage(argc > 1 ? std::cout : std::cerr);
+            return argc > 1 ? 0 : 2;
+        }
         if (tools::IsTool(argc, argv))
         {
             return tools::RunTool(argc, argv);
@@ -4427,14 +4454,12 @@ int main(int argc, char** argv)
     catch (UsageError const& error)
     {
         if (control) control->Fail(error.what());
-        std::cerr << "ppokit-run: " << error.what() << "\n";
-        PrintUsage(std::cerr);
+        std::cerr << "ppokit-run: " << error.what() << "\nEvery command and option: ppokit-run --help\n";
         return 2;
     }
     catch (tools::ToolUsageError const& error)
     {
-        std::cerr << "ppokit-run: " << error.what() << "\n";
-        PrintUsage(std::cerr);
+        std::cerr << "ppokit-run: " << error.what() << "\nEvery command and option: ppokit-run --help\n";
         return 2;
     }
     catch (std::exception const& error)

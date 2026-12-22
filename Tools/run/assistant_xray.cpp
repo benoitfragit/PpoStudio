@@ -14,10 +14,14 @@ std::string AssistantXray(schema::Project const& project, std::uint64_t lastUpda
     std::string const& requiredSuite)
 {
     namespace fs = std::filesystem;
+    // Printed as is in the report and in Studio: it says how to get what is missing.
+    std::string const command = "ppokit-run eval --project DIR --suite " + (requiredSuite.empty() ? "NAME" : requiredSuite)
+        + " --model LATEST --replay --xray";
+    std::string const missing = "No evaluation X-ray to check. To record one: " + command;
     try
     {
         auto const folder = project.Checkpoints();
-        if (!fs::exists(folder)) return "No evaluation X-ray found.";
+        if (!fs::exists(folder)) return missing;
         std::set<fs::path> traces;
         for (auto const& entry : fs::directory_iterator(folder))
         {
@@ -25,7 +29,7 @@ std::string AssistantXray(schema::Project const& project, std::uint64_t lastUpda
             if (file.extension() == ".xray" && file.stem().u8string().rfind("evaluation_", 0) == 0)
                 traces.insert(file);
         }
-        if (traces.empty()) return "No evaluation X-ray found.";
+        if (traces.empty()) return missing;
 
         // Use only the project's LATEST, never a path supplied by a report.
         if (!fs::is_regular_file(project.Task()) || !fs::is_regular_file(project.Network())
@@ -58,7 +62,8 @@ std::string AssistantXray(schema::Project const& project, std::uint64_t lastUpda
                 // A stale or unsupported recording must not hide a matching one.
             }
         }
-        return "X-ray unavailable. No recording passed audit with the latest policy and a matching report.";
+        return "X-ray unavailable. No recording matches the latest policy, for example because training went on after it. "
+               "To record a new one: " + command;
     }
     catch (std::exception const&)
     {

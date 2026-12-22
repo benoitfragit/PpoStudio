@@ -129,7 +129,8 @@ the rewards (`ppokit-run rewards`), consider `max_gradient_norm`; then resume:
 `train --resume` restarts from update 41's saved state, drops the failed rollout, and is not
 bit-identical to a run that never failed ([cli](cli.md#train)).
 
-**It trains but does not learn.** Read the verdicts of the report or the Run page and the
+**It trains but does not learn.** Follow [My agent does not learn](why-not-learning.md). In
+short: Read the verdicts of the report or the Run page and the
 reward analysis: [PPO step by step, section 6](../tutorial-ppo.md#6-when-it-does-not-learn).
 
 **I changed a reward weight in `task.json` and nothing changed.** The weights are compiled

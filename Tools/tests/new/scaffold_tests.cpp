@@ -12,6 +12,7 @@
 #include "ppokit/schema/train_schema.hpp"
 #include "ppokit/tools/scaffold.hpp"
 
+#include <algorithm>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -143,7 +144,11 @@ void TemplateWritesAProject(fs::path const& root, tools::ProjectTemplate const& 
     Check(task.name == name, what + ": task.json loads and carries the project's name");
     Check(task.world.has_value() == known.watchable, what + ": a world exactly when it can be watched");
     schema::TrainingPlan const plan = schema::LoadTrainingPlan(folder / "training.json");
-    Check(plan.probeEvery > 0, what + ": training.json loads");
+    // Studio's Probes page has something to show: a team reads training.json, a single agent the command.
+    std::vector<std::string> const& train = project.program.train->arguments;
+    bool const byCommand = std::find(train.begin(), train.end(), "--probe-every") != train.end();
+    Check(byCommand == (task.maximumAgents == 1) && (plan.probeEvery > 0) != byCommand,
+        what + ": training.json loads, the blocks are measured the way its trainer reads");
     for (auto const& [path, text] : FilesOf(folder))
     {
         Check(!Has(text, "@NAME@") && !Has(text, "@TYPE@") && !Has(text, "@CURRICULUM") && !Has(text, "\r"),

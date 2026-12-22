@@ -195,7 +195,9 @@ Next: [PPO step by step on Pong](docs/tutorial-ppo.md) explains what you just ra
 | Design the network | blocks in `network.json` | [Network blocks](docs/guides/blocks.md) |
 | See how and why the agent learned | `--history-every`, `timeline`, `eval --replay --xray` | [Command line](docs/guides/cli.md), [Studio](docs/guides/studio.md) |
 | Explain a run to someone | `ppokit-run report` | [Command line](docs/guides/cli.md) |
-| Find out why it does not learn | health verdicts, `ppokit-run rewards` | [PPO step by step](docs/tutorial-ppo.md), [Troubleshooting](docs/guides/troubleshooting.md) |
+| Find out why it does not learn | the learning assistant of `ppokit-run report`, `rewards`, Probes | [My agent does not learn](docs/guides/why-not-learning.md) |
+| Know whether a change really helped | `ppokit-run compare`, `sweep` with a `reference` | [My agent does not learn, steps 4 and 5](docs/guides/why-not-learning.md#4-change-one-thing-and-compare) |
+| Check a recorded evaluation, test one decision | `ppokit-run xray-audit`, `xray-shift` | [Command line](docs/guides/cli.md#xray-audit) |
 | Find better settings | `ppokit-run tune`, `ppokit-run sweep` | [Command line](docs/guides/cli.md), [Training stability](docs/guides/training-stability.md) |
 | Put the trained agent in your game | `ppokit-run export`: one C99 header | [Ship your agent](docs/guides/ship-your-agent.md) |
 | Make it faster | `ppokit-run bench`, `--threads` | [Performance](docs/guides/performance.md) |

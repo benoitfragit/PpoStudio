@@ -5,12 +5,14 @@
  */
 #pragma once
 
+#include "ppokit/eval/evaluation.hpp"
 #include "ppokit/schema/project.hpp"
 
 #include <filesystem>
 #include <ostream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace ppokit::tools {
 
@@ -46,7 +48,10 @@ schema::Project CopyProject(std::filesystem::path const& project, std::filesyste
  */
 void WriteText(std::filesystem::path const& path, std::string const& text, char const* what);
 
-/** @brief A mistake on the command line of a tool command (usage printed, exit code 2). */
+/** @brief ". Available: a, b", the names of `suites` for a message, or that there is none. */
+std::string AvailableSuites(std::vector<eval::EvaluationSuite> const& suites);
+
+/** @brief A mistake on the command line of a tool command (exit code 2). */
 class ToolUsageError final : public std::runtime_error
 {
 public:

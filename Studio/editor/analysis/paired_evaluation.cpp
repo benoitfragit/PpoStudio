@@ -165,6 +165,13 @@ std::string PairedReturns(Json const& left, Json const& right)
         + std::to_string(a.size() - higher - lower) + ". Median difference B - A " + GeneralText(median, 6)
         + ". This compares two policies, not two training settings.";
 }
+
+/** @brief success_rate counts every episode that ended by itself, lost ones included: say so beside a task's own success. */
+std::string Named(std::string const& metric)
+{
+    return metric == "success_rate" ? metric + " (episodes ended before the time limit, won or lost)" : metric;
+}
+
 } // namespace
 
 std::string CheckEvaluations(fs::path const& checkpointsA, fs::path const& checkpointsB, std::string const& suite,
@@ -174,6 +181,12 @@ std::string CheckEvaluations(fs::path const& checkpointsA, fs::path const& check
     if (path.empty()) return "invalid evaluation suite name";
     try
     {
+        for (auto const* const checkpoints : {&checkpointsA, &checkpointsB})
+        {
+            if (fs::exists(eval::EvaluationReportPath(*checkpoints, suite))) continue;
+            return std::string(checkpoints == &checkpointsA ? "A" : "B") + " has no evaluation on suite '" + suite
+                + "': check the name in eval/, then run ppokit-run eval --project DIR --suite " + suite + " --model LATEST";
+        }
         auto const left = ReadReport(path);
         auto const right = ReadReport(eval::EvaluationReportPath(checkpointsB, suite));
         if (auto reason = CheckReport(left, suite, a); !reason.empty()) return "A: " + reason;
@@ -198,7 +211,7 @@ std::string CheckEvaluations(fs::path const& checkpointsA, fs::path const& check
             for (auto const& item : left.at(key).items())
             {
                 if (item.value().is_number() && other.contains(item.key()) && other.at(item.key()).is_number())
-                    observations.push_back(item.key() + " A " + item.value().dump() + " / B " + other.at(item.key()).dump());
+                    observations.push_back(Named(item.key()) + " A " + item.value().dump() + " / B " + other.at(item.key()).dump());
             }
         }
         return {};

@@ -147,7 +147,9 @@ without an activation diagnosis.
 
 ## 6. When it does not learn
 
-Work from the cheapest check to the most expensive.
+Work from the cheapest check to the most expensive. The report's **Learning assistant** is the
+quickest start; [My agent does not learn](guides/why-not-learning.md) walks through every tool
+in order, with examples. This section covers the reward and the settings.
 
 **1. Is the reward what you think?** `ppokit-run rewards` reads the journal:
 
@@ -182,24 +184,22 @@ ppokit-run tune --project . --suite mypong_validation --parallel 2
 ```
 
 ```
-Tune: 15 candidates x 1 seed around training.json, successive halving over 3 rungs (to updates 10, 30, 90; the best third continues, resumed), ranked by success.rate (higher is better) on suite 'mypong_validation', 2 at once, into .../mypong/checkpoints/tune.
-Rung 1/3: 15 candidates, 15 runs, to update 10
+Tune: 15 candidates x 2 seeds around training.json, successive halving over 3 rungs (to updates 10, 30, 90; the best third continues, resumed), ranked by success.rate (higher is better) on suite 'mypong_validation', 2 at once, into .../mypong/checkpoints/tune.
+Rung 1/3: 15 candidates, 30 runs, to update 10
 ...
   rank candidate            @10 upd      @30 upd      @90 upd  changes
-  1    lr_high                    0       0.3125         0.75  actor_learning_rate 0.0003 -> 0.0009, critic_learning_rate 0.001 -> 0.003
-  2    gamma_long            0.0625       0.0625          0.5  gamma 0.99 -> 0.9967
-  3    current                    0            0        0.375  (no change)
+  1    lr_high                    0       0.2344        0.625  actor_learning_rate 0.0003 -> 0.0009, critic_learning_rate 0.001 -> 0.003
+  2    current                    0      0.01562       0.3906  (no change)
+  3    gamma_long           0.03125      0.03125         0.25  gamma 0.99 -> 0.9967
 ...
-Winner: lr_high, success.rate 0.75 after 90 updates, against 0.375 for the current settings.
-  Actor learning rate: 0.0003 -> 0.0009 (3x larger). Adam step size of the policy network.
-  Critic learning rate: 0.001 -> 0.003 (3x larger). Adam step size of the value network.
-Nothing was changed. To write these settings into training.json: ppokit-run tune --project "..." --apply
+Your current settings stay (success.rate 0.3906 after 90 updates): the best other candidate, lr_high (0.625), leads by 0.2344, not more than the noise of the seeds (1.504): nothing to change.
 ```
 
-Pass `--suite <name>_validation`: without it, `tune` ranks on the first suite of `eval/`,
-which for the templates is the confirmation suite you want to keep unseen. One seed is a hint,
-not a proof: use `--seeds 3` before you apply, then confirm with `eval`. `--apply` writes
-the winner into `training.json` and keeps the old file as `training.json.before-tune`.
+`lr_high` ranks first, but two seeds spread too much to trust its lead, so nothing changes.
+Raise `--seeds` to settle a lead like this one. When a candidate does win, the last line gives the
+command that applies it: `--apply` writes the winner into `training.json` and keeps the old
+file as `training.json.before-tune`. The search ranks on the validation suite; confirm the
+result on `mypong_confirmation`, which it never saw.
 
 **4. Make the task easier first.** A curriculum (`curriculum.json`, two ball speeds) trains
 on a slow ball, then a fast one. Switch it on in the Studio (Curriculum page) or remove

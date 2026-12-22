@@ -12,7 +12,8 @@ std::vector<std::string> LearningAssistant(runtime::RunLog const& log, std::vect
 
 runtime::ProbeRecord const* RecentCriticProbe(runtime::RunLog const& log, std::vector<HealthCard> const& cards);
 
-std::vector<std::string> AssistantText(std::vector<std::string> const& findings,
+// The findings in plain words. Without any, the text tells a screened run from one that cannot be judged yet.
+std::vector<std::string> AssistantText(runtime::RunLog const& log, std::vector<std::string> const& findings,
     RunComparison const* reference, std::string const& xray);
 
 } // namespace ppokit::editor
