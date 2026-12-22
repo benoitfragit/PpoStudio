@@ -467,16 +467,27 @@ task metrics are journal evaluations grouped by suite. Curves outside the
 checked window are descriptive only. Malformed ordering suppresses overlays.
 
 The observed return pools completed episodes over the final five updates.
-Require the same task, final update, stage, per-update steps and effective
-reward weights, complete samples and consecutive journals. For comparable
-observations also run `eval --model LATEST --suite NAME` in both projects.
-Checks include the suite digest, ordered seeds, repeats, episode rows, context,
-stage and weights. Missing evidence (including older reports or unrecorded
-curriculum stage) gives **Not comparable** with a reason. Built-in summaries
-are recomputed. Task aggregates are reported values. Journals cannot authenticate
-checkpoint provenance. Keep each run's files together. One pair of training
-seeds proves nothing about learning. Repeat on independent paired training seeds
-with equal budgets and held-out evaluations. A higher observed score can be noise.
+Require the same task, stage, per-update steps and effective reward weights,
+complete samples and consecutive journals. For comparable observations also run
+`eval --model LATEST --suite NAME` in both projects. Checks include the suite
+digest, ordered seeds, repeats, episode rows, context, stage and weights. Missing
+evidence (including older reports or unrecorded curriculum stage) gives
+**Not comparable** with a reason. Built-in summaries are recomputed. Task
+aggregates are reported values.
+
+Two runs that ended at different updates are read over the last five updates
+both have, for instance 376-380 for runs that ended at 380 and 850. This
+describes training only. `eval` measures the end of each run, so the verdict
+stays **Not comparable**. Train both with the same `--until-update` to pair them.
+
+With a suite, the return is also compared seed by seed: on how many evaluation
+seeds B is higher, and the median difference. That measures these two policies,
+not the settings that trained them.
+
+Journals cannot authenticate checkpoint provenance. Keep each run's files
+together. One pair of training seeds proves nothing about learning. Repeat on
+independent paired training seeds with equal budgets and held-out evaluations.
+A higher observed score can be noise.
 
 ## Learning assistant
 

@@ -69,5 +69,32 @@ int main()
     b = a;
     b.updates.back().ppo.front().second = std::numeric_limits<double>::infinity();
     rejects(b, "finite");
+
+    // Runs of different lengths: the last updates both have, and never a claim of comparability.
+    b = a;
+    b.updates.resize(7);
+    for (auto& row : b.updates) row.rewards.episodeReturnMean += 10;
+    rejects(b, "A ended at update 8 and B at update 7");
+    check(compare(b).messages[1] == "Updates 3-7, observed return per episode: A 5 / B 15.", "common window");
+    check(compare(b).messages[2].find("--until-update") != std::string::npos, "how to pair");
+    check(editor::CompareRuns(b, a, {}, {}, "").messages[1] == "Updates 3-7, observed return per episode: A 15 / B 5.",
+        "common window, shorter reference");
+    // What the longer run did afterwards does not matter, a change inside the window does.
+    auto longer = a;
+    longer.updates.back().stage = "hard";
+    longer.weightChanges = {{8, {1}, {2}}, {9, {2}, {3}}};
+    result = editor::CompareRuns(longer, b, {}, {}, "");
+    check(result.messages.front().find("A ended at update 8") != std::string::npos, "later change ignored");
+    longer.weightChanges = {{7, {1}, {2}}};
+    result = editor::CompareRuns(longer, b, {}, {}, "");
+    check(!result.comparable && result.messages.front().find("weight change") != std::string::npos, "common change");
+    check(result.messages.front().find("last common updates") != std::string::npos, "which window");
+    longer.weightChanges = {{8, {1}, {2}}, {2, {2}, {1}}};
+    result = editor::CompareRuns(longer, b, {}, {}, "");
+    check(result.messages.front().find("invalid") != std::string::npos, "disordered weight history");
+    b.updates.resize(4);
+    rejects(b, "too few updates");
+    b.updates.clear();
+    rejects(b, "too few updates");
     return failures != 0;
 }

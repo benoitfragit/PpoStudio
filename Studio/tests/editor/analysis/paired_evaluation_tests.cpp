@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 namespace fs = std::filesystem;
@@ -85,6 +86,46 @@ int main()
     noisy["policy_sha256"] = std::string(64, 'c');
     files.Write("B", noisy);
     check(true, "different observations on same schedule");
+    auto paired = [&](Json const& a, Json const& b, std::string const& expected) {
+        files.Write("A", a);
+        files.Write("B", b);
+        std::vector<std::string> lines;
+        auto const reason = ppokit::editor::CheckEvaluations(files.root / "A", files.root / "B", "holdout", log, log, lines);
+        if (!reason.empty() || lines.size() < 2 || lines[1].find(expected) == std::string::npos)
+        {
+            std::cerr << "expected '" << expected << "', got " << reason << (lines.size() < 2 ? "" : lines[1]) << '\n';
+            ++failures;
+        }
+        files.Write("A", valid);
+    };
+    paired(valid, valid, "B higher on 0 of 2 evaluation seeds, A higher on 0, equal on 2. Median difference B - A 0.");
+    paired(valid, noisy, "B higher on 1 of 2 evaluation seeds, A higher on 0, equal on 1. Median difference B - A 0.5.");
+    // Three seeds, `repeats` episodes each, in campaign order.
+    auto repeated = [&](std::size_t repeats, std::vector<double> const& returns) {
+        auto report = valid;
+        report["seeds"] = {4, 8, 2};
+        report["episodes_per_seed"] = repeats;
+        report["episodes"] = Json::array();
+        double total = 0;
+        for (std::size_t i = 0; i < returns.size(); ++i)
+        {
+            report["episodes"].push_back({{"seed", report["seeds"][i / repeats]}, {"return", returns[i]}, {"length", 4},
+                {"terminated", true}, {"metrics", {1}}});
+            total += returns[i];
+        }
+        report["metrics"] = {{"mean_return", total / static_cast<double>(returns.size())}, {"success_rate", 1.0},
+            {"truncation_rate", 0.0}, {"mean_length", 4.0}};
+        return report;
+    };
+    // Seed means 1, 3, 5 become 9, 2, 6: differences 8, -1, 1.
+    paired(repeated(2, {0, 2, 3, 3, 1, 9}), repeated(2, {9, 9, 0, 4, 6, 6}),
+        "B higher on 2 of 3 evaluation seeds, A higher on 1, equal on 0. Median difference B - A 1.");
+    // The same episodes in another order are equal, whatever the rounding.
+    paired(repeated(3, {.1, .2, .3, 1, 1, -1, 0, 0, 1}), repeated(3, {.3, .2, .1, -1, 1, 1, 1, 0, 0}),
+        "B higher on 0 of 3 evaluation seeds, A higher on 0, equal on 3. Median difference B - A 0.");
+    paired(repeated(3, {.1, .2, -.3, 0, 0, 1, 0, 0, 1}), repeated(3, {.1, -.3, .2, 0, 0, 1, 0, 0, 1}),
+        "equal on 3. Median difference B - A 0.");
+    paired(repeated(2, {-1e308, 0, 1e308, 1e308, 0, 0}), repeated(2, {-1e308, 0, 1, 1, 0, 0}), "out of range");
     auto change = [&](char const* path, Json value) {
         auto other = valid;
         other[Json::json_pointer(path)] = value;
