@@ -33,8 +33,9 @@ The user documentation starts at [docs/mainpage.md](mainpage.md).
   weights across seeds, can rank runs by a task metric and says whether a difference with a
   `reference` is more than luck. `tune` performs a short
   search around the current settings.
-- **Tools in the Studio.** Try one change on several seeds and confirm it on new ones, open the
-  report, try another input in a replay. See [My agent does not learn](guides/why-not-learning.md).
+- **Tools in the Studio.** Watch an AI learn Pong in one click, change the weight of a reward for the
+  next training, try one change on several seeds and confirm it on new ones, open the report, try another
+  input in a replay. See [Studio](guides/studio.md) and [My agent does not learn](guides/why-not-learning.md).
 - **Shipping.** `export` writes the trained actor as one self-contained C99 header; see
   [docs/guides/ship-your-agent.md](guides/ship-your-agent.md).
 - **Formats.** Checkpoints `ppokit.artifact/1`, BEST manifests `ppokit.best/2`, generations
