@@ -172,6 +172,17 @@ jobs:
             "$work/c_game/pong_game" 1000 | tee "$work/c_game/score.txt"
             grep -Eq '^won (9[0-9][0-9]|1000) of 1000' "$work/c_game/score.txt"
           fi
+          # The two games of docs/guides/write-your-own-game.md, copied and renamed as the guide says:
+          # each builds alone, with the default generator, and learns.
+          for example in lander cart; do
+            game="$work/my_$example"
+            cp -r "$RUNNER_TEMP/ppostudio/share/PPOStudio/examples/$example" "$game"
+            find "$game" -type f -exec sed -i "s/$example/my_$example/g" {} +
+            cmake -S "$game" -B "$game/build" -DCMAKE_BUILD_TYPE=$CONFIGURATION -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/ppostudio"
+            cmake --build "$game/build" --config $CONFIGURATION
+            "$bin/ppokit-run" train --project "$game" --updates 200 --until-passed "my_${example}_validation"
+            "$bin/ppokit-run" eval --project "$game" --suite "my_${example}_confirmation"
+          done
           # Then they change a rule of the game and build again: the project must get the new library.
           sed 's/PaddleHalfWidth = 0.1;/PaddleHalfWidth = 0.09;/' "$work/my_pong/task.hpp" > "$work/task.hpp"
           if cmp -s "$work/task.hpp" "$work/my_pong/task.hpp"; then echo "the edit changed nothing" >&2; exit 1; fi

@@ -45,6 +45,7 @@ With Visual Studio, add `--config Release` to the build command and use
 | [Viewer](Viewer) | Replay playback, rendering, Decision X-ray and [tests](Viewer/tests) |
 | [Tools](Tools) | Command line, code generation, artifact inspection, [project generator](Tools/new) and [tests](Tools/tests) |
 | [examples/pong](examples/pong) | [C++ sources](examples/pong/src) and [the project to open in Studio](examples/pong/project) |
+| [examples/lander](examples/lander), [examples/cart](examples/cart) | Two small complete games to copy, explained in [Write your own game](docs/guides/write-your-own-game.md) |
 | [tests](tests) | [Integration tests](tests/integration), [shared data](tests/fixtures), [helpers](tests/support) and [CTest setup](tests/cmake) |
 | [cmake](cmake) | Dependencies and installation |
 | [docs](docs) | Guides, tutorials and [project status](docs/PROGRESS.md) |
@@ -193,6 +194,7 @@ Next: [PPO step by step on Pong](docs/tutorial-ppo.md) explains what you just ra
 | You want to | Use | Guide |
 |---|---|---|
 | Start from zero, in the editor, with pictures | `ppokit-studio` | [Your first agent, in pictures](docs/guides/first-agent.md) |
+| Write your own game: its library, its evaluation | [examples/lander](examples/lander), [examples/cart](examples/cart) | [Write your own game](docs/guides/write-your-own-game.md) |
 | Understand PPO on a real example | the `pong` template | [PPO step by step](docs/tutorial-ppo.md) |
 | Train a team of agents | the `team` template | [MAPPO step by step](docs/tutorial-mappo.md) |
 | Start a project | `ppokit-new --template reach\|pong\|team\|memory` | [Templates](docs/guides/templates.md) |

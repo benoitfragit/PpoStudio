@@ -1,0 +1,23 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "lander",
+  "namespace": "lander",
+  "observation": {
+    "ship": { "fields": ["height", "speed", "fuel"] }
+  },
+  "actions": {
+    "motor": { "head": "categorical", "names": ["motor"], "categories": 2 }
+  },
+  "rewards": {
+    "Landed": { "label": "Soft landing", "weight": 1.0 },
+    "Crashed": { "label": "Crash or lost ship", "weight": 1.0 },
+    "Fuel": { "label": "Fuel burnt", "weight": 1.0 }
+  },
+  "metrics": {
+    "landed": { "kind": "flag", "label": "Soft landing" },
+    "touchdown_speed": { "kind": "number", "label": "Speed at touchdown" }
+  },
+  "world": {
+    "ship": { "fields": ["height", "speed", "fuel", "motor"] }
+  }
+}

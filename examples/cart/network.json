@@ -1,0 +1,19 @@
+{
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "cart":  { "type": "input", "from": "observation.cart" },
+      "trunk": { "type": "mlp", "layers": 2, "width": 32, "activation": "tanh" },
+      "push":  { "type": "gaussian_head" }
+    },
+    "edges": [ ["cart", "trunk"], ["trunk", "push"] ]
+  },
+  "critic": {
+    "nodes": {
+      "cart":  { "type": "input", "from": "observation.cart" },
+      "trunk": { "type": "mlp", "layers": 2, "width": 32, "activation": "tanh" },
+      "value": { "type": "value" }
+    },
+    "edges": [ ["cart", "trunk"], ["trunk", "value"] ]
+  }
+}

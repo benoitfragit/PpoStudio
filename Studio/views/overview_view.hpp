@@ -158,10 +158,11 @@ OverviewFigure NoBestFigure(std::vector<std::string> const& bestSuites,
  * @param project Name of the project folder.
  * @param prefix Where PPOStudio is installed (it holds lib/cmake/PPOStudio); empty when unknown.
  * @param cmakeProject Whether the folder has a CMakeLists.txt (C++ sources to build).
+ * @param buildsAlone Whether that CMakeLists.txt is a whole CMake project, built from the folder itself.
  * @return "Build the project first: ..." with the commands; empty when nothing is missing.
  */
 std::string BuildFirstText(std::vector<std::string> const& missing, std::string const& project,
-    std::filesystem::path const& prefix, bool cmakeProject);
+    std::filesystem::path const& prefix, bool cmakeProject, bool buildsAlone = false);
 
 /**
  * @brief The LATEST figure: the update of the training checkpoint, and what Train does with it.

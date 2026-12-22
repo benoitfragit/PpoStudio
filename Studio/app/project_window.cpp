@@ -62,6 +62,17 @@ constexpr int NotPassedExitCode = 3;
 /** @brief How often the Overview reads the journal and the checkpoints again. */
 constexpr auto OverviewPeriod = std::chrono::seconds(1);
 
+/** @brief Whether a CMakeLists.txt is a whole project (it calls project()), not a folder to add to one. */
+bool BuildsAlone(std::filesystem::path const& cmakeLists)
+{
+    std::ifstream file(cmakeLists);
+    for (std::string line; std::getline(file, line);)
+    {
+        if (line.rfind("project(", 0) == 0) return true;
+    }
+    return false;
+}
+
 /** @brief The component libraries network.json names ("components"); none when it does not read. */
 std::vector<std::string> NetworkComponents(std::filesystem::path const& network)
 {
@@ -1333,7 +1344,7 @@ std::string ProjectWindow::BuildHint() const
         prefix.clear();
     }
     return BuildFirstText(MissingLibraries(), project_.root.filename().u8string(), prefix,
-        std::filesystem::exists(project_.root / "CMakeLists.txt", error));
+        std::filesystem::exists(project_.root / "CMakeLists.txt", error), BuildsAlone(project_.root / "CMakeLists.txt"));
 }
 
 bool ProjectWindow::RefuseWithoutLibraries()

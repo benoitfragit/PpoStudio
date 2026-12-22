@@ -1,0 +1,13 @@
+{
+  "schema": "ppokit.eval/1",
+  "suite": "lander_validation",
+  "seeds": { "first": 2001, "count": 8 },
+  "episodes": 4,
+  "policy": "deterministic",
+  "during_training": { "every_updates": 10 },
+  "gates": { "landed.rate": ">= 0.95" },
+  "best": [
+    { "metric": "landed.rate", "prefer": "higher" },
+    { "metric": "touchdown_speed.mean", "prefer": "lower" }
+  ]
+}

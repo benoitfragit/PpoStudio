@@ -1045,6 +1045,11 @@ void OverviewFigures()
             && build.find("cmake --build build") != std::string::npos
             && build.find("not built yet: team_environment, team_visualiser") != std::string::npos,
         "the build hint gives the commands and the libraries: " + build);
+    Check(build.find("add_subdirectory(team)") != std::string::npos, "a generated project is built from its parent folder");
+    std::string const alone = studio::BuildFirstText({"lander_environment"}, "lander", "/opt/ppostudio", true, true);
+    Check(alone.find("in the folder lander, run cmake") != std::string::npos
+            && alone.find("add_subdirectory") == std::string::npos,
+        "a project with its own CMake project is built in its folder: " + alone);
     Check(studio::BuildFirstText({}, "team", "/opt/ppostudio", true).empty(), "nothing missing: no hint");
     Check(studio::BuildFirstText({"x"}, "team", {}, true).find("<where PPOStudio is installed>") != std::string::npos,
         "an unknown prefix is a placeholder");

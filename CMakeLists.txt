@@ -41,6 +41,11 @@ if (PPOSTUDIO_BUILD_DESKTOP)
 endif()
 if (PPOSTUDIO_BUILD_GAMES)
     add_subdirectory(examples/pong)
+    # The reader builds these two (docs/guides/write-your-own-game.md): sources only.
+    install(DIRECTORY examples/lander examples/cart
+        DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/PPOStudio/examples" COMPONENT examples
+        PATTERN "build" EXCLUDE PATTERN "checkpoints" EXCLUDE
+        PATTERN "*.so" EXCLUDE PATTERN "*.dll" EXCLUDE)
 endif()
 if (PPOSTUDIO_BUILD_TESTS)
     add_subdirectory(tests)

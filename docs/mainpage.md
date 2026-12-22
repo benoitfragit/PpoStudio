@@ -10,6 +10,8 @@ minutes.
 
 - [Your first agent, in pictures](guides/first-agent.md): the editor from an empty folder to an
   agent playing in a plain C program. Start here.
+- [Write your own game](guides/write-your-own-game.md): each file of a small complete game, from its C++ rules
+  to its evaluation.
 - [PPO step by step on Pong](tutorial-ppo.md): observation, actions, reward channels,
   collect, GAE, clipped update, critic; reading the health verdicts; what to change when
   it does not learn.

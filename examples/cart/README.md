@@ -1,0 +1,15 @@
+# cart
+
+A small complete game to copy: a cart rolls on a line, it must stop on the mark. The agent gives one fine value, how
+hard to push. There is no picture.
+[Write your own game](https://github.com/benoitfragit/PpoStudio/blob/main/docs/guides/write-your-own-game.md) explains
+each file and how to make it yours.
+
+In this folder, with PPOStudio installed in `$HOME/ppostudio`:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/ppostudio"
+cmake --build build --config Release
+ppokit-run train --project . --updates 100
+ppokit-run eval --project .
+```
