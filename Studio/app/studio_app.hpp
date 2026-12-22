@@ -70,4 +70,13 @@ private:
 /** @brief Executable files in `folder` (programs beside the studio). */
 std::vector<std::filesystem::path> ProgramsIn(std::filesystem::path const& folder);
 
+/**
+ * @brief Programs the projects may launch: those of `folder` (beside the studio), then those
+ *        the build registered under another file name.
+ * @details An installed studio still knows the build it comes from. While that build folder
+ * exists, each program has two copies: the one installed with the studio is used.
+ */
+std::vector<std::filesystem::path> KnownPrograms(std::filesystem::path const& folder,
+    std::vector<std::filesystem::path> const& registered);
+
 } // namespace ppokit::studio

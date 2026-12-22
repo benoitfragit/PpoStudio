@@ -1666,6 +1666,27 @@ void MissingProgram(std::filesystem::path const& folder)
     }
 }
 
+/** @brief An installed studio, while the build folder it comes from still exists: two copies of each program. */
+void InstalledBesideItsBuild(std::filesystem::path const& root, std::filesystem::path const& folder)
+{
+    std::string const extension = RunnerProgram().extension().string();
+    std::filesystem::path const installed = root / "installed" / "bin";
+    std::filesystem::path const build = root / "build";
+    std::filesystem::create_directories(installed);
+    std::filesystem::create_directories(build);
+    for (std::filesystem::path const& bin : {installed, build})
+    {
+        std::ofstream(bin / ("ppokit-run" + extension)) << "program";
+    }
+    std::filesystem::path const onlyBuilt = build / ("lander_environment" + extension);
+    auto const programs = studio::KnownPrograms(installed, {build / ("ppokit-run" + extension), onlyBuilt});
+    schema::Project const project = schema::LoadProject(folder);
+    Check(schema::FindProgram(project, schema::ProjectCommand::Train, programs) == installed / ("ppokit-run" + extension),
+        "the ppokit-run installed with the studio is used, not refused because the build has one too");
+    Check(std::find(programs.begin(), programs.end(), onlyBuilt) != programs.end(),
+        "what only the build has stays known");
+}
+
 void StartScreen(std::filesystem::path const& root, std::vector<std::filesystem::path> const& programs)
 {
     studio::StudioApp app(root / "recent.txt", programs);
@@ -2129,6 +2150,7 @@ int Run()
     WatchedEnvironment(root / "watched_environment");
     StopTraining(folder, programs);
     MissingProgram(folder);
+    InstalledBesideItsBuild(root / "two_copies", folder);
     UnbuiltProject(root / "unbuilt");
     ProgramSettingsProject(root / "own_program");
 #if defined(PPOKIT_REPOSITORY_ROOT)
