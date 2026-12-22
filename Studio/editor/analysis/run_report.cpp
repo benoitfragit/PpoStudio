@@ -7,6 +7,7 @@
 #include "ppokit/editor/learning_guide.hpp"
 #include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/ppo_help.hpp"
+#include "ppokit/editor/probe_series.hpp"
 #include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/run_series.hpp"
 
@@ -341,6 +342,46 @@ std::string VerdictSection(std::vector<HealthCard> const& cards, std::vector<Lea
         }
     }
     return html + "</section>";
+}
+
+bool InvalidMeasurement(runtime::BlockProbe const& block)
+{
+    return block.hasGradient && block.samples != 0
+        && (!std::isfinite(block.mean) || !std::isfinite(block.minimum) || !std::isfinite(block.maximum)
+            || !std::isfinite(block.deviation) || block.deviation < 0 || !std::isfinite(block.gradientNorm)
+            || block.gradientNorm < 0 || !(block.deadShare >= 0 && block.deadShare <= 1)
+            || !(block.saturatedShare >= 0 && block.saturatedShare <= 1));
+}
+
+std::string CriticInvestigation(runtime::RunLog const& log, std::vector<HealthCard> const& cards)
+{
+    if (log.probes.empty() || !HasComparableCriticDrop(log, cards))
+    {
+        return {};
+    }
+    auto const probe = std::find_if(log.probes.rbegin(), log.probes.rend(),
+        [](auto const& record) { return record.network == "critic"; });
+    auto const last = log.updates.back().update;
+    if (probe == log.probes.rend() || probe->update > last || last - probe->update >= HealthWindow
+        || std::any_of(probe->blocks.begin(), probe->blocks.end(), InvalidMeasurement))
+    {
+        return {};
+    }
+    auto const remarks = CheckProbes(log, "critic");
+    if (remarks.empty())
+    {
+        return {};
+    }
+    std::string html = "<section><h2>Investigating a return drop</h2><div class=\"card watch\">"
+        "<p>Episode return fell. Mean explained variance was negative over the last " + std::to_string(HealthWindow)
+        + " updates.</p><h3>Critic probe at update "
+        + std::to_string(probe->update) + "</h3><ul>";
+    for (auto const& remark : remarks)
+    {
+        html += "<li>" + EscapeHtml(remark.message) + "</li>";
+    }
+    return html + "</ul><p>This snapshot does not establish a cause. Compare these blocks across updates "
+        "and check which reward channels changed before the drop.</p></div></section>\n";
 }
 
 // --- Curves --------------------------------------------------------------------------------
@@ -863,6 +904,7 @@ std::string RunReportHtml(runtime::RunLog const& log, RunReportOptions const& op
         + EscapeHtml(title) + "</title><style>" + Style + "</style></head><body><main>\n";
     html += HeaderSection(log, options) + "\n";
     html += VerdictSection(cards, questions) + "\n";
+    html += CriticInvestigation(log, cards);
     if (!log.updates.empty())
     {
         html += CurvesSection(log, questions, options.maxPoints) + "\n";

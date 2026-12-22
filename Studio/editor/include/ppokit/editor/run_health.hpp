@@ -66,6 +66,12 @@ inline constexpr std::size_t TrendDistance = 10;
  */
 std::vector<HealthCard> RunHealth(runtime::RunLog const& log);
 
+/** @brief Falling return and negative recent mean explained variance on aligned windows.
+ *  @param log The journal used to compute cards.
+ *  @param cards The unmodified result of RunHealth(log).
+ */
+bool HasComparableCriticDrop(runtime::RunLog const& log, std::vector<HealthCard> const& cards);
+
 /** @brief "45 s", "12 min", "3 h 05", "2 d 4 h". */
 std::string FormatDuration(double seconds);
 

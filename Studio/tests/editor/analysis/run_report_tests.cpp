@@ -401,6 +401,101 @@ void NoRawNonFiniteText()
     Check(Contains(body, "reached.rate = n/a"), "a metric that is not finite reads n/a");
 }
 
+void CriticInvestigation()
+{
+    auto log = Journal(editor::TrendDistance + editor::HealthWindow, false);
+    for (auto& update : log.updates)
+    {
+        update.stage = "steady";
+        update.rewards.episodes = 8;
+        update.rewards.episodeReturnMean = update.update <= editor::HealthWindow ? 10.0 : 1.0;
+        update.ppo = {{"explained_variance", -0.5}};
+    }
+    auto const last = log.updates.back().update;
+    runtime::BlockProbe block;
+    block.block = "<hidden>";
+    block.type = "dense tanh";
+    block.samples = 100;
+    block.hasGradient = true;
+    block.gradientNorm = 1.0;
+    block.minimum = -1.0;
+    block.maximum = 1.0;
+    block.deviation = 0.9;
+    block.saturatedShare = 0.8;
+    auto const absent = [](runtime::RunLog const& candidate, std::string const& reason) {
+        Check(!Contains(editor::RunReportHtml(candidate), "Investigating a return drop"), reason);
+    };
+    absent(log, "no probes");
+    log.probes.push_back({last, "actor", {block}});
+    absent(log, "actor remarks do not describe the critic");
+    log.probes.push_back({last, "critic", {block}});
+    auto const html = editor::RunReportHtml(log);
+    Check(Contains(html, "Investigating a return drop") && Contains(html, "Critic probe at update 15")
+            && Contains(html, "80 %") && Contains(html, "&lt;hidden&gt;") && !Contains(html, "<hidden>")
+            && Contains(html, "does not establish a cause"),
+        "falling return, poor fit and an escaped critic observation with its update and limits");
+
+    auto changed = log;
+    // A periodic probe can precede the stop. Keep the actual probe date in the heading.
+    changed.probes.back().update = last - 3;
+    Check(Contains(editor::RunReportHtml(changed), "Critic probe at update 12</h3>"),
+        "a periodic critic measurement survives three unprobed updates");
+    changed.probes.back().update = last - (editor::HealthWindow - 1);
+    Check(Contains(editor::RunReportHtml(changed), "Critic probe at update 11</h3>"),
+        "the first update of the recent window is included");
+    changed.probes.back().update = last - editor::HealthWindow;
+    absent(changed, "probe just outside the recent window");
+    changed.probes.back().update = last + 1;
+    absent(changed, "future probe");
+    changed = log;
+    changed.probes.back().blocks.front().mean = std::numeric_limits<double>::quiet_NaN();
+    absent(changed, "incomplete probe");
+    changed = log;
+    changed.updates[2].update += 1;
+    absent(changed, "gap in the comparison");
+    changed = log;
+    changed.updates.insert(changed.updates.begin(), log.updates.front());
+    absent(changed, "duplicate at the comparison boundary");
+    changed = log;
+    changed.probes.back().blocks.front().samples = 0;
+    absent(changed, "unsampled block");
+    changed = log;
+    changed.updates.front().stage = "easier";
+    absent(changed, "curriculum change");
+    changed = log;
+    changed.weightChanges.push_back({last, {1, 2}, {2, 1}});
+    absent(changed, "reward weight change");
+    changed.weightChanges.front().fromUpdate = log.updates.front().update;
+    absent(changed, "reward weight change at the comparison boundary");
+    changed = log;
+    changed.updates.back().ppo.clear();
+    absent(changed, "stale fit");
+    changed = log;
+    changed.updates.back().rewards.episodes = 0;
+    absent(changed, "incomplete return history");
+    changed = log;
+    changed.updates.back().ppo.front().second = std::numeric_limits<double>::quiet_NaN();
+    absent(changed, "invalid fit");
+    changed = log;
+    changed.updates.back().ppo.front().second = -std::numeric_limits<double>::max();
+    changed.updates[changed.updates.size() - 2].ppo.front().second = -std::numeric_limits<double>::max();
+    absent(changed, "overflowing fit window");
+    changed = log;
+    changed.probes.back().blocks.front().saturatedShare = 0.0;
+    absent(changed, "no critic remark");
+    changed = log;
+    for (auto& update : changed.updates)
+    {
+        update.ppo.front().second = 0.5;
+    }
+    absent(changed, "healthy fit");
+    for (auto& update : log.updates)
+    {
+        update.rewards.episodeReturnMean = 1.0;
+    }
+    absent(log, "flat return");
+}
+
 /**
  * @brief A team (MAPPO) journal counts one step per agent: the header says agent steps, and
  *        the speed is the journal's rate (environments), not the agent steps over the time.
@@ -490,6 +585,7 @@ int main()
     Deterministic();
     IsolatedPoints();
     NoRawNonFiniteText();
+    CriticInvestigation();
     TeamJournal();
     OptionalSections();
     LongCurvesAreReduced();

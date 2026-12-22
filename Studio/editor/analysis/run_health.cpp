@@ -726,7 +726,7 @@ std::optional<ExplorationWindow> MeasureExplorationWindow(runtime::RunLog const&
     return window;
 }
 
-/** @brief Called only after both windows have been measured successfully. */
+/** @brief Both windows must fit the journal and its update numbering. */
 bool ComparableWindows(runtime::RunLog const& log)
 {
     auto const last = log.updates.back().update;
@@ -916,6 +916,37 @@ std::vector<HealthCard> RunHealth(runtime::RunLog const& log)
         cards.push_back(*stability);
     }
     return cards;
+}
+
+bool HasComparableCriticDrop(runtime::RunLog const& log, std::vector<HealthCard> const& cards)
+{
+    constexpr auto span = HealthWindow + TrendDistance;
+    if (cards.empty() || cards.front().trend != Trend::Down || log.updates.size() < span
+        || log.updates.back().update < span - 1 || !ComparableWindows(log))
+    {
+        return false;
+    }
+    // ReturnCard skips rows without episodes. Require the exact same comparison period here.
+    double sum = 0.0;
+    for (auto index = log.updates.size() - span; index < log.updates.size(); ++index)
+    {
+        auto const& update = log.updates[index];
+        if (update.rewards.episodes == 0 || !std::isfinite(update.rewards.episodeReturnMean))
+        {
+            return false;
+        }
+        if (index >= log.updates.size() - HealthWindow)
+        {
+            auto const fit = Value(update.ppo, "explained_variance");
+            if (!fit || !std::isfinite(*fit) || *fit > 1.0)
+            {
+                return false;
+            }
+            sum += *fit;
+        }
+    }
+    double const mean = sum / static_cast<double>(HealthWindow);
+    return std::isfinite(mean) && mean < 0.0;
 }
 
 std::string FormatDuration(double seconds)

@@ -96,7 +96,8 @@ recording and keep previous entries. No checkpoint conversion is required.
 This needs a runner and shared graph module with the optional v1 probe extension.
 Older ABI 6 modules continue to work with the default command. An unsupported request
 fails before training or archiving a run. Graph MAPPO uses `probes.every` in
-`training.json` independently.
+`training.json` independently. Its `probes` events in `metrics.jsonl` use the same
+`network` names as single-agent runs, `actor` and `critic`.
 
 ```sh
 ppokit-run train --project . --updates 1000 --until-passed mypong_validation --history-every 25
@@ -458,6 +459,15 @@ ppokit-run report (--project DIR [--journal FILE] | --journal FILE) [--output FI
 
 Writes one self-contained HTML page (no network access needed): totals, the verdict, the
 health cards, the PPO questions, every curve with what it means, the reward channels.
+An optional “Investigating a return drop” section pairs a falling return with negative
+mean explained variance over the last five updates and Studio’s remarks on the latest
+critic probe within those five updates. The heading shows the probe’s actual update.
+For example, a run ending at update 23 can use a probe from update 20.
+It needs 15 consecutive updates with completed episodes in one
+stage, unchanged reward weights and all five recent fit measurements. Missing or
+incomplete evidence can hide the section. A single probe cannot explain a drop or
+establish that training failed. Compare reward channels and neighbouring probes.
+
 Default output: `report.html` beside the journal. It prints the path:
 
 ```
