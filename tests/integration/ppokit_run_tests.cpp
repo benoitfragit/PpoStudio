@@ -3938,9 +3938,25 @@ void SweepWeightsAndTaskMetrics(fs::path const& root, fs::path const& project)
         "sweep: an unknown rank_by is refused before anything runs: " + unknown.output);
     fs::path const trained = output / "base__base__seed1" / "project";
     Outcome const resumed = Run("train --reward-weights \"" + (output / "base__no-progress__seed1" / "reward_weights.json").string()
-        + "\" --project \"" + trained.string() + "\" --resume");
-    Check(resumed.code == 2 && Contains(resumed.output, "add --fresh"), "train: --reward-weights is for a new run: "
-        + resumed.output);
+        + "\" --project \"" + trained.string() + "\" --resume --updates 1");
+    ppokit::runtime::RunLog const continued = ppokit::runtime::LoadRunLog(trained / "checkpoints" / "metrics.jsonl");
+    Check(resumed.code == 0 && !continued.weightChanges.empty() && continued.weightChanges.back().weights.at(0) == 0.0
+            && continued.weightChanges.back().fromUpdate == continued.updates.back().update,
+        "train: --reward-weights changes the weights of a resumed run, and its journal says from which update: " + resumed.output);
+    Outcome const kept = Run("train --project \"" + trained.string() + "\" --resume --updates 1");
+    ppokit::runtime::RunLog const after = ppokit::runtime::LoadRunLog(trained / "checkpoints" / "metrics.jsonl");
+    Check(kept.code == 0 && after.weightChanges.size() == continued.weightChanges.size(),
+        "train: the next resume keeps them, with nothing new to record: " + kept.output);
+    // Nothing left to train: the weights are in the checkpoint all the same, for the run after.
+    fs::path const changed = root / "changed_weights.json";
+    std::string const channel = after.header.channels.at(0).name;
+    WriteJson(changed, Json{{channel, 3.0}});
+    std::string const last = std::to_string(after.updates.back().update);
+    Outcome const idle = Run("train --project \"" + trained.string() + "\" --resume --until-update " + last
+        + " --reward-weights \"" + changed.string() + "\"");
+    Json const published = ReadJson(trained / "checkpoints" / "generation.json");
+    Check(idle.code == 0 && published.at("reward_weights").at(0) == 3.0 && published.at("update") == after.updates.back().update,
+        "train: the weights are saved before the first update: " + idle.output + published.dump());
 }
 
 /**

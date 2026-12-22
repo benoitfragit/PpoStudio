@@ -79,7 +79,7 @@ ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N]
 | `--until-passed SUITE` | stop at the first campaign of SUITE that passes its gates (and its `"goal"`); exit code 3 if it never does. The suite must run during training (`"during_training"`) |
 | `--evaluate-every N` | replace the rhythm of every suite that runs during training |
 | `--max-seconds S` | stop at the first update boundary after S seconds (a whole number) |
-| `--reward-weights FILE` | a new run (`--fresh`, or the first) starts with these reward weights, a JSON object `{"Channel": weight}`; the channels it does not name keep the weights compiled into the environment library |
+| `--reward-weights FILE` | the run starts with these reward weights, a JSON object `{"Channel": weight}`. The channels it does not name keep their weight: the one a resumed run was trained with, or the one compiled into the environment library for a new run. The journal records a change made on resume |
 | `--history-every N` | keep a snapshot of the policy every N updates in `checkpoints/history/`, for `timeline` and the Time machine |
 | `--history-keep K` | keep at most K snapshots (default 32, at least 2): the first and the newest stay, the others thin out evenly in proportion |
 | `--no-curriculum` | train without the curriculum this time; its progress is kept |

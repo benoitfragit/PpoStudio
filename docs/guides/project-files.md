@@ -90,7 +90,7 @@ hash of it: a library built from another `task.json` is refused ("rebuild the li
 | `critic` | groups the centralized critic of a team reads (`size` each); see [MAPPO](../tutorial-mappo.md) |
 | `world` | groups only the viewer and the observers read; the policy never sees them |
 | `actions` | groups with a `head`: `gaussian` (`bounds`, `map`: `clip` or `none`), `bernoulli` (`on_zero`), `categorical` (`categories`, optional `mask`: a plain observation group with one flag per category). `names` or `size`. Optional `active`: `{"brake": {"when": "rollout", "above": 0.5}}` (or `at_most`): an inactive component is not drawn and takes no part in the loss |
-| `rewards` | channels, in order: `label`, default `weight` (compiled into the environment library: rebuild after a change), `potential` (shaping, see [Training stability](training-stability.md#potential-based-channel)) |
+| `rewards` | channels, in order: `label`, default `weight` (compiled into the environment library: rebuild after a change, or change it on the Task page of the Studio), `potential` (shaping, see [Training stability](training-stability.md#potential-based-channel)) |
 | `metrics` | per-episode values the environment reports: `kind` `flag` (gives `<m>.rate` in evaluations) or `number` (gives `<m>.mean`); optional `label`, `unit` |
 | `scenario` | settings a curriculum may change: `type` `float`, `int` (`range`, `default`), `bool`, `enum` (`values`) |
 | `contract` | optional name of the environment the networks are trained in (for instance an aircraft and its version); a checkpoint of another contract needs [`transfer`](cli.md#transfer) |
@@ -242,6 +242,7 @@ which archives it).
 | `generation.json` | the published update: digests of both files, reward weights, environment state (`ppokit.generation/2`) | train |
 | `environment_state/<update>.json` | the environment and curriculum state saved with a checkpoint (`ppokit.environment_state/1`) | train |
 | `metrics.jsonl` | the run journal, one JSON line per event (`ppokit.run/1`) | train |
+| `reward_weights.json` | the rewards whose weight was changed on the Task page and that no training took yet | the Studio, until the next Train |
 | `curriculum-status.json` | the curriculum's progress (`ppokit.curriculum-status/1`) | train with a curriculum |
 | `best/` | the BEST: `policy.ppokit`, `training.ppokit`, and the manifest `<suite>.json` (`ppokit.best/2`); `best/stages/<stage>/` keeps the BEST of each curriculum stage left behind | a passing campaign that ranks above it |
 | `evaluation_<suite>.json` | the last evaluation report of a suite | eval |

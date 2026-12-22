@@ -224,9 +224,9 @@ struct Options final
     /** @brief bench: also write the measures to this file (--json FILE, ppokit.bench/1). */
     fs::path json;
     /**
-     * @brief train: the reward weights a new run starts with (--reward-weights FILE, a JSON
+     * @brief train: the reward weights the run starts with (--reward-weights FILE, a JSON
      *        object {"Channel": weight}); the channels it does not name keep the weights of
-     *        the environment library.
+     *        the environment library, or those a resumed run was trained with.
      */
     fs::path rewardWeights;
 };
@@ -1698,17 +1698,24 @@ std::optional<std::size_t> ChannelIndex(std::vector<schema::RewardChannel> const
 }
 
 /**
- * @brief The weights --reward-weights FILE asks for: the environment library's, with those
- *        the file names replaced.
+ * @brief The weights --reward-weights FILE asks for: those the run would have without it, with
+ *        the ones the file names replaced.
+ * @param weights The weights of the resumed run; empty for a new one, which has the library's.
  * @param environment An environment of the run, which reports the library's weights.
  * @param file A JSON object {"Channel": weight}: channels of task.json, finite numbers.
  * @throws std::runtime_error for a file that is not such an object.
  */
-std::vector<double> RequestedWeights(RunSetup const& setup, environment::Environment& environment, fs::path const& file)
+std::vector<double> RequestedWeights(RunSetup const& setup, environment::Environment& environment, std::vector<double> weights,
+    fs::path const& file)
 {
     std::vector<schema::RewardChannel> const& rewards = setup.task.rewards;
-    std::vector<double> weights(rewards.size());
-    environment.Weights(weights.data());
+    if (weights.empty())
+    {
+        weights.resize(rewards.size());
+        environment.Weights(weights.data());
+    }
+    if (weights.size() != rewards.size())
+        throw std::runtime_error("the reward weights of the run do not fit the rewards of task.json");
     std::ifstream input(file);
     if (!input) throw std::runtime_error("cannot read the reward weights " + file.string());
     nlohmann::json const requested = nlohmann::json::parse(input, nullptr, false);
@@ -1720,7 +1727,9 @@ std::vector<double> RequestedWeights(RunSetup const& setup, environment::Environ
         if (!channel || !value.is_number() || !std::isfinite(value.get<double>()))
             throw std::runtime_error(file.string() + ": '" + name
                 + "' is not a reward channel of task.json, or its weight is not a finite number");
-        weights[*channel] = value.get<double>();
+        // An environment that stores floats reports 0.1 as 0.10000000149: the same weight changes nothing.
+        double const weight = value.get<double>();
+        if (static_cast<float>(weight) != static_cast<float>(weights[*channel])) weights[*channel] = weight;
     }
     return weights;
 }
@@ -3064,14 +3073,13 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     std::size_t const initialCurriculumStage = curriculum ? curriculum->Stage() : 0;
     std::size_t const channels = setup.task.rewards.size();
     std::vector<double> restoredWeights;
-    if (!options.rewardWeights.empty())
-    {
-        // The weights are those of the run: a resumed run keeps the ones it was trained with.
-        if (resume) throw UsageError("--reward-weights sets the weights of a new run: add --fresh");
-        restoredWeights = RequestedWeights(setup, environments.At(0).environment, options.rewardWeights);
-    }
-    else if (generation) restoredWeights = generation->rewardWeights;
+    // A resumed run keeps the weights it was trained with, but for those --reward-weights names; its journal
+    // then records the change (RunLogWriter::Resume).
+    if (generation) restoredWeights = generation->rewardWeights;
     else if (resume) restoredWeights = WeightsInForce(journalPath, updates, channels);
+    std::vector<double> const formerWeights = restoredWeights;
+    if (!options.rewardWeights.empty())
+        restoredWeights = RequestedWeights(setup, environments.At(0).environment, std::move(restoredWeights), options.rewardWeights);
     auto const weights = EffectiveTrainingWeights(environments, channels, restoredWeights);
 
     runtime::RunHeader header;
@@ -3123,6 +3131,10 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     // for the next start.
     std::optional<std::uint64_t> published;
     if (resume) published = startUpdate;
+    // The new weights belong to the checkpoint from now on: a run killed before its next save keeps them.
+    if (resume && !options.rewardWeights.empty() && restoredWeights != formerWeights)
+        SaveRun(*trainee, project, environments, ledger.Weights(), curriculum ? &*curriculum : nullptr,
+            pausedCurriculum ? &*pausedCurriculum : nullptr);
     runtime::HistorySettings const history{options.historyEvery,
         static_cast<std::size_t>(options.historyKeep.value_or(runtime::DefaultHistoryKeep))};
     // Every resume drops the snapshots beyond its checkpoint, with or without --history-every.
