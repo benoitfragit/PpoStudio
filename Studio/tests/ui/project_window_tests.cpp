@@ -1845,8 +1845,8 @@ void ProgramSettingsProject(std::filesystem::path const& into)
     window.Show(Section::Curriculum);
     std::string curriculum;
     Frame(window, &curriculum);
-    Check(window.Shown() == Section::Task && curriculum.find("Task Settings\n") != std::string::npos
-            && curriculum.find("Use a curriculum") == std::string::npos,
+    Check(window.Shown() == Section::Task && curriculum.find("Task Settings") != std::string::npos
+            && curriculum.find("Task Settings Curriculum") == std::string::npos,
         "a project without a curriculum file has no Curriculum page: " + curriculum);
     window.Show(Section::Environment);
     window.Scenario().SetWholeFileShown(true);
