@@ -3685,24 +3685,6 @@ struct XrayRecording final
     tools::XrayProbe* Probe() const noexcept { return probe.get(); }
 };
 
-/** @brief Name of a training artifact kept beside its policy (BEST, and layouts with one folder per generation). */
-constexpr char const* SiblingTrainingFile = "training.ppokit";
-
-/**
- * @brief The training artifact that may hold the critic of a policy file: the one kept
- *        beside it, else the project's LATEST checkpoint.
- * @return The file, or an empty path when there is none. The probe checks that it holds the
- *         same actor as the policy and gives no value otherwise.
- */
-fs::path TrainingArtifactFor(RunSetup const& setup, fs::path const& policyFile)
-{
-    fs::path const sibling = policyFile.parent_path() / SiblingTrainingFile;
-    if (fs::is_regular_file(sibling)) return sibling;
-    fs::path const latest = setup.project.LatestCheckpoint();
-    if (fs::is_regular_file(latest)) return latest;
-    return {};
-}
-
 /** @brief What the probe of `policyFile` is built from. */
 tools::XrayProbeSetup XrayProbeSetupFor(RunSetup const& setup, fs::path const& policyFile)
 {
@@ -3712,7 +3694,7 @@ tools::XrayProbeSetup XrayProbeSetupFor(RunSetup const& setup, fs::path const& p
     probe.settings = setup.settings;
     probe.sequenceLength = setup.sequenceLength;
     probe.policyFile = policyFile;
-    probe.trainingFile = TrainingArtifactFor(setup, policyFile);
+    probe.trainingFile = tools::TrainingArtifactFor(setup.project, policyFile);
     return probe;
 }
 

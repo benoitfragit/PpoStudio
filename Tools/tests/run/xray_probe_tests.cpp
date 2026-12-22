@@ -22,6 +22,8 @@
 #include "ppokit/schema/task_schema.hpp"
 #include "ppokit/schema/train_schema.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -37,6 +39,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace {
@@ -993,6 +996,7 @@ void AuditTeam(TestProject const& project, std::filesystem::path const& folder, 
     };
     auto const result = audit(folder / "episode.xray");
     Check(result.episodes == 1 && result.records == EpisodeSteps + 1, "team audit: complete episode");
+    Check(result.criticValuesChecked, "team audit: verify values with the matching training checkpoint");
     Check(result.agentDecisions == std::vector<std::size_t>{EpisodeSteps, DestroyedAt, 0}
             && result.decisions == EpisodeSteps + DestroyedAt, "team audit: count only available slots");
 
@@ -1040,19 +1044,27 @@ void AuditTeam(TestProject const& project, std::filesystem::path const& folder, 
     reject(0, trace.layout.GaussianMean(), 7.F, "distribution");
     reject(0, view::XrayLayout::Available, 0.5F, "availability");
     reject(DestroyedAt, trace.layout.CriticInput(), 7.F, "critic input");
+    for (auto const step : {std::size_t{0}, DestroyedAt, EpisodeSteps})
+    {
+        float const value = trace.records[step].Row(trace.layout, 1)[trace.layout.Value()];
+        reject(step, trace.layout.Value(), std::nextafter(value, 1000.F), "critic value");
+    }
 }
 
 /** @brief tests/fixtures/team_graph: the team policy, the centralized critic input and its value. */
 void ShadowOfATeam(bool normalizedValues)
 {
     constexpr double RewardOffset = 5.0;
-    TestProject project(PPOKIT_TEAM_GRAPH_PROJECT);
-    if (normalizedValues)
-    {
-        project.settings.valueNormalization = core::ValueNormalization::Running;
-    }
     std::string const name = normalizedValues ? "team_normalized" : "team";
     std::filesystem::path const folder = Folder(name);
+    std::filesystem::path const fixture = PPOKIT_TEAM_GRAPH_PROJECT;
+    for (auto const* file : {"task.json", "network.json"})
+        std::filesystem::copy_file(fixture / file, folder / file);
+    auto training = nlohmann::ordered_json::parse(TextOf(fixture / "training.json"));
+    if (normalizedValues)
+        training["ppo"]["value_normalization"] = "running";
+    WriteText(folder / "training.json", training.dump());
+    TestProject project(folder);
     if (!normalizedValues)
     {
         TeamAccessorsChangeNothing(project, folder);
@@ -1128,7 +1140,7 @@ void ShadowOfATeam(bool normalizedValues)
     Check(probe.Finish(), name + ": the file is finished");
 
     view::Xray const xray = view::ReadXray(file);
-    if (!normalizedValues) AuditTeam(project, folder, xray);
+    AuditTeam(project, folder, xray);
     TeamReference const last = ReferenceOf(learner, project, TeamStepOf(EpisodeSteps, 2));
     float const* const terminal = xray.records[EpisodeSteps].rows.data();
     Check(xray.header.verified && xray.records.size() == EpisodeSteps + 1
@@ -1142,6 +1154,106 @@ void ShadowOfATeam(bool normalizedValues)
     Check(destroyed[view::XrayLayout::Available] == 0.F && destroyed[layout.GaussianMean()] == 0.F
             && destroyed[layout.Value()] != 0.F,
         name + ": a destroyed member keeps a value and has no distribution");
+
+    schema::Project manifest;
+    manifest.root = folder;
+    auto const checked = [&] {
+        return tools::AuditProjectDecisions(manifest, folder / "policy.ppokit", file).criticValuesChecked;
+    };
+    std::filesystem::rename(folder / "training.ppokit", folder / "saved.ppokit");
+    Check(!checked(), name + ": missing checkpoint leaves values unchecked");
+    std::error_code error;
+    std::filesystem::create_symlink("training.ppokit", folder / "training.ppokit", error);
+    if (!error) // Creating symlinks can require additional privileges on Windows.
+    {
+        Check(!checked(), name + ": an unresolvable checkpoint leaves values unchecked");
+        std::filesystem::remove(folder / "training.ppokit");
+    }
+    TrainTeam(learner, 1, false);
+    learner.SaveTraining(folder / "training.ppokit", project.Identity());
+    Check(!checked(), name + ": another generation leaves values unchecked");
+}
+
+/** @brief Identical actor inputs isolate the per-slot mask and activity rule from the raw logits. */
+void AuditMaskedCategoricalTeam()
+{
+    auto const fixture = std::filesystem::path(PPOKIT_TEAM_GRAPH_PROJECT);
+    auto const root = Folder("masked_categorical_team");
+    auto task = nlohmann::ordered_json::parse(TextOf(fixture / "task.json"));
+    task["observation"]["allowed"] = {{"size", 3}};
+    task["observation"]["gate"] = {{"fields", {"enabled"}}};
+    task["actions"]["move"] = {{"head", "categorical"}, {"names", {"move"}}, {"categories", 3},
+        {"mask", "allowed"}, {"active", {{"move", {{"when", "enabled"}, {"above", 0}}}}}};
+    auto graph = nlohmann::ordered_json::parse(TextOf(fixture / "network.json"));
+    graph["actor"]["nodes"]["policy"]["type"] = "categorical_head";
+    WriteText(root / "task.json", task.dump());
+    WriteText(root / "network.json", graph.dump());
+    std::filesystem::copy_file(fixture / "training.json", root / "training.json");
+
+    TestProject const project(root);
+    graph::TeamGraphLearner learner(project.task, project.graphs, project.settings, RolloutSteps);
+    auto const training = root / "training.ppokit";
+    auto const policyFile = root / "policy.ppokit";
+    learner.SaveTraining(training, project.Identity());
+    learner.SavePolicy(policyFile, project.Identity());
+    auto const library = network::NetworkLibrary::Open(PPOKIT_SHARED_GRAPH_NETWORK, {}, &project.task);
+    network::TeamPolicy policy(library, root, policyFile);
+    tools::XrayProbe probe(project.Setup(policyFile, training));
+    auto const file = root / "episode.xray";
+    view::XrayWriter writer(file, probe.Header());
+    probe.RecordTo(&writer);
+    policy.StartEpisode();
+    probe.StartEpisode(0);
+    // Two actor inputs, three mask bits and the activity flag, in task declaration order.
+    std::array<float, 6 * TeamCapacity> const observations{
+        0.25F, 0.5F, 0, 1, 0, 1,
+        0.25F, 0.5F, 0, 0, 1, 1,
+        0.25F, 0.5F, 0, 0, 1, 0};
+    std::array<std::uint8_t, TeamCapacity> const available{1, 1, 1};
+    std::array<float, TeamCapacity> actions{};
+    policy.Act(observations.data(), available.data(), actions.data());
+    Check(actions == std::array<float, TeamCapacity>{1.F, 2.F, 0.F},
+        "categorical team: distinct forced categories and an available slot with an inactive action");
+    probe.Decide(observations.data(), available.data(), actions.data());
+    std::array<double, TeamCapacity> const rewards{};
+    probe.Close(rewards.data(), nullptr, runtime::StepEnd::Terminated, observations.data(), available.data());
+    Check(probe.Verified() && probe.Finish(), "categorical team: record decisions verified against the policy DLL");
+
+    schema::Project manifest;
+    manifest.root = root;
+    auto const audit = tools::AuditProjectDecisions(manifest, policyFile, file);
+    Check(audit.criticValuesChecked && audit.decisions == 3 && audit.agentDecisions == std::vector<std::size_t>{1, 1, 1}
+            && audit.episodes == 1 && audit.records == 2,
+        "categorical team: the audit counts every available slot, including the inactive action");
+    auto const trace = view::ReadXray(file);
+    auto reject = [&](std::size_t step, std::size_t agent, auto change, std::string const& reason) {
+        auto records = trace.records;
+        change(records[step].rows.data() + agent * trace.layout.RowFloats());
+        auto const altered = root / "altered.xray";
+        {
+            view::XrayWriter changed(altered, trace.header);
+            for (auto const& record : records)
+                Check(changed.Write(record.episode, record.step, record.end, record.terminal, record.rows.data()),
+                    "categorical team: write altered record");
+            Check(changed.Finish(true), "categorical team: publish altered trace");
+        }
+        try
+        {
+            (void)tools::AuditProjectDecisions(manifest, policyFile, altered);
+            Check(false, "categorical team: accepted " + reason);
+        }
+        catch (std::runtime_error const& error)
+        {
+            Check(Contains(error.what(), reason) && Contains(error.what(), "agent " + std::to_string(agent)),
+                "categorical team: identify " + reason + " on the altered slot");
+        }
+    };
+    auto const mask = view::XrayLayout::Observation + *project.task.actions.front().maskOffset;
+    auto const gate = view::XrayLayout::Observation + project.task.activities.front().feature;
+    reject(0, 1, [mask](float* row) { std::swap(row[mask + 1], row[mask + 2]); }, "action");
+    reject(0, 2, [gate](float* row) { row[gate] = 1.F; }, "action");
+    reject(0, 1, [&](float* row) { row[trace.layout.CategoricalLogit()] += 1.F; }, "distribution");
+    reject(1, 2, [&](float* row) { row[trace.layout.Value()] = 1.F; }, "critic value");
 }
 
 /** @brief team_line_graph with a gru block in the actor: actions verified, no value (version 1). */
@@ -1232,6 +1344,7 @@ int main()
         ShadowOfAPolicyWithMemory(true);
         ShadowOfATeam(false);
         ShadowOfATeam(true);
+        AuditMaskedCategoricalTeam();
         ShadowOfATeamWithMemory();
     }
     catch (std::exception const& failure)

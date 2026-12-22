@@ -107,7 +107,7 @@ XrayProbeSetup CheckedActorSetup(XrayProbeSetup const& setup, view::XrayHeader c
 void CheckActorHeader(XrayProbe const& probe, view::XrayHeader const& header)
 {
     // Compare every serialized field, including ordered groups, names, contract, update and policy hash.
-    // The writer verified the recording, and only the recording may have included critic values.
+    // The audit can replay a recording even when its training checkpoint is no longer available.
     auto expected = probe.Header();
     expected.verified = true;
     expected.hasValue = header.hasValue;
@@ -142,6 +142,34 @@ public:
     void Replay(XrayProbe& probe, view::XrayRecord const& record, XrayAudit& audit)
     {
         auto const& layout = probe.Layout();
+        Unpack(layout, record);
+        probe.Decide(observations_.data(), available_.data(), actions_.data());
+        CheckDecisions(probe, record, audit);
+        if (audit.criticValuesChecked)
+            CheckValues(layout, record, probe.Rows());
+    }
+
+    void FinishEpisode(XrayProbe& probe, view::XrayRecord const& record, std::vector<double> const& rewards,
+        runtime::StepEnd outcome)
+    {
+        Unpack(probe.Layout(), record);
+        probe.Close(rewards.data(), nullptr, outcome, observations_.data(), available_.data());
+        CheckValues(probe.Layout(), record, probe.FinalRows());
+    }
+
+private:
+    static void CheckValues(view::XrayLayout const& layout, view::XrayRecord const& record, float const* rows)
+    {
+        for (std::size_t agent = 0; agent < layout.agents; ++agent)
+        {
+            auto const* expected = rows + agent * layout.RowFloats() + layout.Value();
+            if (std::memcmp(record.Row(layout, agent) + layout.Value(), expected, sizeof(float)) != 0)
+                throw std::runtime_error("critic value mismatch for agent " + std::to_string(agent));
+        }
+    }
+
+    void Unpack(view::XrayLayout const& layout, view::XrayRecord const& record)
+    {
         for (std::size_t agent = 0; agent < layout.agents; ++agent)
         {
             auto const* row = record.Row(layout, agent);
@@ -153,7 +181,11 @@ public:
                 observations_.data() + agent * layout.observationSize);
             std::copy_n(row + layout.Action(), layout.actionSize, actions_.data() + agent * layout.actionSize);
         }
-        probe.Decide(observations_.data(), available_.data(), actions_.data());
+    }
+
+    void CheckDecisions(XrayProbe const& probe, view::XrayRecord const& record, XrayAudit& audit) const
+    {
+        auto const& layout = probe.Layout();
         for (std::size_t agent = 0; agent < layout.agents; ++agent)
         {
             auto const* row = record.Row(layout, agent);
@@ -174,7 +206,6 @@ public:
         }
     }
 
-private:
     std::vector<float> observations_;
     std::vector<float> actions_;
     std::vector<std::uint8_t> available_;
@@ -323,7 +354,11 @@ XrayAudit AuditProjectDecisions(schema::Project const& project, std::filesystem:
     audit.records = reader.Records();
     WithProjectActor(project, policy, [&](XrayProbeSetup const& setup) {
         RequireSupportedActor(setup, team);
-        XrayProbe probe(CheckedActorSetup(setup, header));
+        auto replaySetup = CheckedActorSetup(setup, header);
+        if (team && header.hasValue)
+            replaySetup.trainingFile = TrainingArtifactFor(project, setup.policyFile);
+        XrayProbe probe(replaySetup);
+        audit.criticValuesChecked = team && header.hasValue && probe.Header().hasValue;
         CheckActorHeader(probe, header);
         auto const& layout = reader.Layout();
         std::optional<TeamReplay> replay;
@@ -350,17 +385,21 @@ XrayAudit AuditProjectDecisions(schema::Project const& project, std::filesystem:
             auto const& row = record.rows;
             if (!std::all_of(row.begin(), row.end(), [](float x) { return std::isfinite(x); }))
                 throw std::runtime_error("non-finite X-ray record " + std::to_string(index));
-            if (record.terminal)
-            {
-                ++audit.episodes;
-                step = 0;
-                end = PPOKIT_STEP_RUNNING;
-                continue;
-            }
-            if (!team && row[view::XrayLayout::Available] != 1.F)
+            auto const outcome = record.end == PPOKIT_STEP_TERMINATED ? runtime::StepEnd::Terminated
+                : record.end == PPOKIT_STEP_TRUNCATED ? runtime::StepEnd::Truncated : runtime::StepEnd::Running;
+            if (!record.terminal && !team && row[view::XrayLayout::Available] != 1.F)
                 throw std::runtime_error("unavailable agent at X-ray record " + std::to_string(index));
             try
             {
+                if (record.terminal)
+                {
+                    if (audit.criticValuesChecked)
+                        replay->FinishEpisode(probe, record, rewards, outcome);
+                    ++audit.episodes;
+                    step = 0;
+                    end = PPOKIT_STEP_RUNNING;
+                    continue;
+                }
                 if (replay)
                     replay->Replay(probe, record, audit);
                 else
@@ -378,9 +417,9 @@ XrayAudit AuditProjectDecisions(schema::Project const& project, std::filesystem:
                 throw std::runtime_error("X-ray record " + std::to_string(index) + ": " + error.what());
             }
             end = record.end;
-            auto const outcome = end == PPOKIT_STEP_TERMINATED ? runtime::StepEnd::Terminated
-                : end == PPOKIT_STEP_TRUNCATED ? runtime::StepEnd::Truncated : runtime::StepEnd::Running;
-            probe.Close(rewards.data(), nullptr, outcome);
+            // The next record supplies the final observations needed for a truncated bootstrap.
+            if (!audit.criticValuesChecked || end == PPOKIT_STEP_RUNNING)
+                probe.Close(rewards.data(), nullptr, outcome);
             ++step;
         }
         if (step != 0)

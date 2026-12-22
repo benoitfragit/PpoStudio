@@ -10,15 +10,28 @@
 #include "ppokit/graph/graph_learner.hpp"
 #include "ppokit/graph/team_graph_learner.hpp"
 #include "ppokit/network/network_abi.h"
+#include "ppokit/schema/project.hpp"
 
 #include <algorithm>
 #include <cstring>
 #include <exception>
 #include <optional>
 #include <stdexcept>
+#include <system_error>
 #include <utility>
 
 namespace ppokit::tools {
+
+std::filesystem::path TrainingArtifactFor(schema::Project const& project, std::filesystem::path const& policyFile)
+{
+    std::filesystem::path const sibling = policyFile.parent_path() / "training.ppokit";
+    std::error_code error;
+    if (std::filesystem::is_regular_file(sibling, error)) return sibling;
+    if (error && error != std::errc::no_such_file_or_directory) return {};
+    std::filesystem::path const latest = project.LatestCheckpoint();
+    if (std::filesystem::is_regular_file(latest, error)) return latest;
+    return {};
+}
 
 namespace {
 
@@ -624,6 +637,11 @@ bool XrayProbe::Finish()
 float const* XrayProbe::Rows() const noexcept
 {
     return state_->rows_.data();
+}
+
+float const* XrayProbe::FinalRows() const noexcept
+{
+    return state_->finalRows_.data();
 }
 
 float const* XrayProbe::ShadowActions() const noexcept

@@ -242,16 +242,28 @@ episodes fail before any JSON is printed.
   replays all slots together, using the recorded observations and availability
   flags (0 or 1). The audit compares actions, distribution parameters and critic
   inputs bit for bit, including inactive slots. An agent that leaves can retain
-  a critic input. The report gives `agent_decisions` in zero-based slot order
-  instead of a category histogram. Only available slots count toward `decisions`.
-  The audit rejects a recording with no available decisions. Slot numbers do
-  not establish persistent identities across episodes.
+  a critic input. Each entry in `agent_decisions` counts available decisions
+  for one zero-based slot **summed across all episodes**. An available slot
+  counts once per step even when an action head is inactive. Terminal rows
+  never count. The entries sum to `decisions`, which must be positive.
+  Slot numbers do not establish persistent identities across episodes.
+
+  If the recording includes values, the audit looks for `training.ppokit`
+  beside the policy, then for the project's latest checkpoint if that file
+  is absent. The probe checks the task and network identity, update, seed and
+  actor parameters. With a matching checkpoint, the audit compares every
+  slot's value bit for bit in return units, including agents that have left
+  and the bootstrap at truncation. Termination requires zero final values.
+  A mismatch fails the audit. The MAPPO report sets `critic_values_checked`
+  to `true` on success. If values were omitted or the checkpoint is missing,
+  unreadable or incompatible, the other checks still run and this flag is
+  `false`.
 
 The JSON also reports `records` including terminal rows, `episodes`, `decisions`,
 `update`, `policy_sha256`, `xray_sha256` and `task_contract`. An empty contract means the project declares
 no environment identity. Matching the actor confirms its decisions on these
 inputs. It cannot authenticate their source, establish expertise, confirm
-rewards or critic values, or match the recording to a replay. Keep the report
+rewards, or match the recording to a replay. Keep the report
 with the evaluation metadata. The command writes no project files.
 
 ## xray-shift

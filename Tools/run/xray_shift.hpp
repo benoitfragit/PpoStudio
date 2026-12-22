@@ -19,6 +19,7 @@ struct XrayAudit final
     std::size_t records = 0;
     std::size_t episodes = 0;
     std::size_t decisions = 0;
+    bool criticValuesChecked = false;
     std::vector<std::size_t> agentDecisions;
     std::vector<std::size_t> actionCounts;
 };
