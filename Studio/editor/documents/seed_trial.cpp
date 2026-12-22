@@ -198,6 +198,10 @@ bool SameInput(fs::path const& a, fs::path const& b, SeedTrial const& trial)
 {
     std::error_code error;
     if (fs::is_directory(a, error) || fs::is_directory(b, error)) return SuiteText(a, trial.suite) == SuiteText(b, trial.suite);
+    // Libraries are large: their sizes often tell enough.
+    std::error_code missing;
+    std::uintmax_t const size = fs::file_size(a, missing);
+    if (!missing && size != fs::file_size(b, error) && !error) return false;
     return Bytes(a) == Bytes(b);
 }
 
@@ -262,7 +266,8 @@ SeedTrialText Verdict(SeedTrialResult const& result, std::string const& name)
                      "will not help: try another setting, a longer training or a harder suite."};
     if (result.state == State::Better)
         return {name + " " + tried + (trial.speed ? " learns faster than " : " is better than ") + current + ".",
-            detail + (confirmation ? "Seeds that had no part in choosing it agree."
+            detail + (result.outdated ? "Try it again on the project as it is now."
+                    : confirmation    ? "Seeds that had no part in choosing it agree."
                     : result.earlier != State::None
                     ? "But the trial before, on other seeds, did not show it: confirm it on new seeds before you keep it."
                     : "A value picked because it won may only have been lucky: confirm it on new seeds before you keep it.")};
@@ -346,7 +351,7 @@ std::optional<SeedTrial> ConfirmationTrial(SeedTrialResult const& result)
     using State = SeedTrialResult::State;
     bool const gain = result.state == State::Better && result.earlier != State::Better;
     bool const interrupted = result.state != State::None && !Concludes(result.state) && result.earlier == State::Better;
-    if (result.outdated || result.inUse || !(gain || interrupted)) return std::nullopt;
+    if (result.outdated || !(gain || interrupted)) return std::nullopt;
     SeedTrial trial = result.trial;
     trial.firstSeed = result.unusedSeed;
     return trial;

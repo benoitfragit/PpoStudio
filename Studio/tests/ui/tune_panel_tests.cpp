@@ -604,7 +604,9 @@ void OneChange(fs::path const& folder)
     Click(page, page.view.Trial()->LastHotspots().use);
     Check(page.view.Document().Values()[PpoParameter::ActorLearningRate] == 0.0009 && page.view.Dirty(),
         "Use puts the value in the page, unsaved");
-    Check(!Has(Frame(page), "Use 0.0009"), "a value in use is not offered again");
+    text = Frame(page);
+    Check(!Has(text, "Use 0.0009") && Has(text, "To confirm, set Learning rate back to 0.0003 and save"),
+        "a value in use is not offered again, and the way to confirm it is said: " + text);
 }
 
 int Run()

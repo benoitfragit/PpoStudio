@@ -192,10 +192,11 @@ private:
     std::string error_;
     std::uintmax_t fileSize_ = 0;
     std::filesystem::file_time_type fileTime_{};
-    /** @brief When the studio last saw a training of its own start, then end; a journal written later is news. */
-    std::optional<std::filesystem::file_time_type> startedAt_;
+    /** @brief While a training of the studio runs: when the journal was last written before it started. */
+    std::optional<std::filesystem::file_time_type> writtenBefore_;
+    /** @brief When a training of the studio ended; a journal written later is news. */
     std::optional<std::filesystem::file_time_type> endedAt_;
-    bool Starting() const { return startedAt_ && fileTime_ <= *startedAt_; }
+    bool Starting() const { return writtenBefore_ && log_ && (log_->updates.empty() || fileTime_ == *writtenBefore_); }
     bool Ended() const { return endedAt_ && fileTime_ <= *endedAt_; }
     bool follow_ = true;
     int framesSinceRefresh_ = 0;

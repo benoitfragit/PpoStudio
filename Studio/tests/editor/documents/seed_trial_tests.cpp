@@ -270,7 +270,7 @@ void Confirmation(fs::path const& checkpoints)
     WriteText(folder / "trial-3.sweep" / "base" / "training.json", R"({"ppo": {"actor_learning_rate": 0.0003, "epochs": 4}})");
     WriteText(training, R"({"ppo": {"epochs": 4, "actor_learning_rate": 0.0009}})");
     auto used = editor::ReadLastSeedTrial(checkpoints, settings);
-    Check(used.inUse && !used.outdated && !editor::ConfirmationTrial(used), "the value tried is now in use");
+    Check(used.inUse && !used.outdated, "the value tried is now in use");
     WriteText(training, R"({"ppo": {"epochs": 8, "actor_learning_rate": 0.0009}})");
     used = editor::ReadLastSeedTrial(checkpoints, settings);
     Check(!used.inUse && used.outdated, "another change with it makes the verdict older");

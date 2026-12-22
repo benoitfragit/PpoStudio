@@ -347,6 +347,9 @@ void ProjectWindow::Open()
             std::vector<std::filesystem::path> files{
                 project_.Training(), project_.Task(), project_.Network(), project_.Evaluations(), project_.root / "project.json"};
             if (!project_.externalCurriculum.empty()) files.push_back(project_.root / project_.externalCurriculum);
+            // A rebuilt game or network is another project too.
+            for (std::string const& library : {project_.environmentLibrary, project_.networkLibrary})
+                for (std::filesystem::path const& file : schema::LocalLibraryFiles(project_, library)) files.push_back(file);
             for (std::filesystem::path const& file : files)
                 inputs.push_back({file, file.lexically_relative(project_.root)});
             training_->ShowTune(project_.Checkpoints(), std::move(inputs));

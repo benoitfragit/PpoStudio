@@ -226,7 +226,8 @@ std::optional<SeedTrialAction> SeedTrialPanel::DrawResult(TuneContext const& con
     if (DrawConfirm(context, values)) return SeedTrialAction::Start;
     if (result_.state != State::Better || result_.outdated || values[result_.trial.parameter] == result_.trial.tried)
         return std::nullopt;
-    if (hotspots_.confirm.x > 0.F && !context.unsaved) ImGui::SameLine();
+    // Beside Confirm, unless the reason that blocks it is written below.
+    if (hotspots_.confirm.x > 0.F && !context.unsaved && values[result_.trial.parameter] == result_.trial.current) ImGui::SameLine();
     ImGui::BeginDisabled(!context.idle);
     std::string const label = "Use " + editor::SeedTrialValue(result_.trial.parameter, result_.trial.tried);
     bool const clicked = ImGui::Button((label + "###use").c_str());
@@ -239,12 +240,18 @@ std::optional<SeedTrialAction> SeedTrialPanel::DrawResult(TuneContext const& con
 bool SeedTrialPanel::DrawConfirm(TuneContext const& context, core::PpoParameterValues const& values)
 {
     std::optional<editor::SeedTrial> const next = editor::ConfirmationTrial(result_);
-    // The same question only: the current value is still the one compared, and the suite still exists.
-    if (!next || !context.runner || values[next->parameter] != next->current
+    if (!next || !context.runner
         || std::find(context.suites.begin(), context.suites.end(), next->suite) == context.suites.end())
         return false;
     if (next->speed && !TimesSuite(context, next->suite)) return false;
-    ImGui::BeginDisabled(!context.idle || context.unsaved);
+    // The same question only: the current value is the one compared, and nothing else changes.
+    std::string blocked;
+    if (values[next->parameter] != next->current)
+        blocked = "To confirm, set " + std::string(TrainSettingsView::Label(next->parameter)) + " back to "
+            + editor::SeedTrialValue(next->parameter, next->current) + " and save: the trial compares both values again.";
+    else if (context.unsaved)
+        blocked = "Save or revert your changes first: a confirmation repeats the trial with the same settings.";
+    ImGui::BeginDisabled(!context.idle || !blocked.empty());
     std::string const label = "Confirm on " + std::to_string(next->seeds) + " new seeds";
     bool const clicked = AccentButton((label + "###confirm").c_str());
     ImGui::EndDisabled();
@@ -253,7 +260,7 @@ bool SeedTrialPanel::DrawConfirm(TuneContext const& context, core::PpoParameterV
         + std::to_string(next->firstSeed + next->seeds - 1) + ", which no trial used: "
         + std::to_string(2 * next->seeds) + " trainings of " + std::to_string(next->updates) + " updates.";
     ItemTooltip(help.c_str());
-    if (context.unsaved) MutedWrapped("Save or revert your changes first: a confirmation repeats the trial with the same settings.");
+    if (!blocked.empty()) MutedWrapped(blocked.c_str());
     if (clicked)
     {
         trial_ = *next;
