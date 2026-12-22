@@ -146,7 +146,7 @@ Updates 61-80: 61440 steps, 3300 episodes
 `Spread` grows first (the agents approach targets), then `AllCovered` appears (they
 finish), while `Crowding` stays small.
 
-**The Time machine.** Build the timeline, then open it in the Studio (Follow > Time
+**The Time machine.** Build the timeline, then open it in the Studio (Training → Time
 machine) or in the viewer:
 
 ```sh
@@ -192,7 +192,7 @@ Exit code 0 means that all 1056 decisions were reproduced, 352 for each of the t
 [`xray-audit`](guides/cli.md#xray-audit).
 
 **It does not learn?** Follow [My agent does not learn](guides/why-not-learning.md). To record the
-Probes of a team, tick **Training settings → Probe the network blocks**.
+Probes of a team, tick **Training → Settings → Show N advanced settings → Probe the network blocks**.
 
 **Export.** `ppokit-run export` writes the actor one agent runs, sets and attention
 included, as one C99 header: keep one state per agent (see

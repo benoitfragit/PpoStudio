@@ -88,7 +88,7 @@ ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N]
 | `--curriculum-stage NAME` | start at that stage when no curriculum state exists |
 | `--one-curriculum-stage` | stop when the stage changes |
 
-To inspect block outputs and gradient norms in Studio under **Run → Probes**, use
+To inspect block outputs and gradient norms in Studio under **Training → Progress → Probes**, use
 `ppokit-run train --project . --updates 50 --probe-every 10`. The interval is a
 positive 32-bit unsigned integer. Resuming at update 75 records the next pair at 80.
 Each pair adds data to `metrics.jsonl`. Omit the option on the next launch to stop
@@ -218,8 +218,8 @@ share the same logical coordinates when you resize or move the window.
 ## xray-audit
 
 Before you draw conclusions from an X-ray file, check that it really comes from this policy and
-that no decision is missing. The command replays the actor on every recorded decision. In Studio: **Run → Learning →
-Check evaluation X-ray**.
+that no decision is missing. The command replays the actor on every recorded decision. In Studio: **Training → Progress →
+Learning → Check evaluation X-ray**.
 
 Record the evaluation first, then audit it with the exact policy that produced it. Do not train
 the project in between. Both file paths resolve relative to the project unless absolute.
@@ -334,7 +334,7 @@ embeddings. A set element cannot be the changed input.
 
 ### Try a shift in the viewer
 
-The easy way is Studio: **Time machine → Try another input...** fills in the options below for you.
+The easy way is Studio: **Training → Time machine → Try another input...** fills in the options below for you.
 
 Open one replay and its matching X-ray. From the installed Pong project directory,
 after evaluating `pong_confirmation` with `--replay --xray`, run
@@ -490,7 +490,7 @@ ppokit-run compare --project A --project B --suite NAME --html > comparison.html
 Did a change help this run? Train the project and a changed copy for the same number of
 updates, evaluate both on the same suite, then compare. The complete recipe:
 [Change one thing and compare](why-not-learning.md#4-change-one-thing-and-compare). Open
-`comparison.html` in a browser, or use **Run → Compare** in Studio. A is the first project:
+`comparison.html` in a browser, or use **Training → Progress → Compare** in Studio. A is the first project:
 
 ```
 Comparable observations. Learning advantage undetermined.
@@ -535,7 +535,7 @@ A higher observed score can be noise.
 ## Learning assistant
 
 Your agent stopped improving and you want a first lead? Read the Learning assistant in the
-[report](#report) or in Studio (**Run → Learning**). It never changes a setting. On a run
+[report](#report) or in Studio (**Training → Progress → Learning**). It never changes a setting. On a run
 stuck at 15 % of successful landings it says:
 
 ```
@@ -635,8 +635,8 @@ ppokit-run sweep --project DIR --spec FILE [--parallel N] [--resume]
 Trains a **copy** of the project for every combination of settings × weights × seeds,
 evaluates each copy on one suite, and ranks the configurations. The settings of the
 project are never written (see [Copies of a project](#copies-of-a-project), which `tune` shares).
-To try one value of one setting without writing a file, use **Training → Try one change on several
-seeds** in Studio. The spec (`ppokit.sweep/1`):
+To try one value of one setting without writing a file, use **Training → Settings → Try a
+change...** in Studio. The spec (`ppokit.sweep/1`):
 
 ```json
 {
@@ -793,8 +793,8 @@ updates.
 
 The suite needs gates and `"during_training": { "every_updates": 10 }`, as the validation suite of the
 templates has. That interval is also the precision: with 10, a gain of 5 updates cannot be seen. Take
-a budget long enough for most runs of the reference to pass. In Studio: **Training → Try one change on
-several seeds**, then **Compare: how soon it passes**.
+a budget long enough for most runs of the reference to pass. In Studio: **Training → Settings →
+Try a change...**, then **Compare: how soon it passes**.
 
 It does not work with a curriculum yet: during training the suite is played at the current stage, and passing
 an easy stage is not success. The evaluations made during training count in `steps/s`, so do not
@@ -903,7 +903,7 @@ The search lives in `checkpoints/tune/` (`summary.json`, `ppokit.tune/1`, `base/
 `runs/`); a new search replaces it. `summary.json` is rewritten after each rung; a write
 that fails then (a full disk, say) is reported and the search goes on, since the next rung
 writes it whole again. Only a failure of the last write ends the search with an error. The
-Studio's Training page shows it as "Find good settings".
+Studio shows it in Training → Settings, under **Find good settings**.
 
 Before the first run, the project is copied once into `checkpoints/tune/base/`; the search
 reads its settings, task and suites there, and every run copies that snapshot. Editing the

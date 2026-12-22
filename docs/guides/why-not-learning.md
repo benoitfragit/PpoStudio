@@ -7,12 +7,12 @@ inside it, `cd ..` first.
 
 | Step | Question | Tool | In Studio |
 |---|---|---|---|
-| 1 | What does the run look like? | `report` | Run → Open report |
-| 2 | Does the reward say what I want? | `rewards` | Run → Rewards |
-| 3 | Is a layer of the network stuck? | `train --probe-every` | Run → Probes |
-| 4 | Did my change help this run? | `compare` | Run → Compare |
-| 5 | Does it help on other seeds too? | `sweep` with a `reference` | Training → Try one change on several seeds |
-| 6 | Can the computer look for me? | `tune` | Training → Find good settings |
+| 1 | What does the run look like? | `report` | Training → Progress → Open report |
+| 2 | Does the reward say what I want? | `rewards` | Training → Progress → Rewards |
+| 3 | Is a layer of the network stuck? | `train --probe-every` | Training → Progress → Probes |
+| 4 | Did my change help this run? | `compare` | Training → Progress → Compare |
+| 5 | Does it help on other seeds too? | `sweep` with a `reference` | Training → Settings → Try a change... |
+| 6 | Can the computer look for me? | `tune` | Training → Settings → Find good settings |
 
 ## 1. Read the report
 
@@ -20,8 +20,8 @@ inside it, `cd ..` first.
 ppokit-run report --project mypong
 ```
 
-**In Studio**, click **Run → Open report**. Both write one page, `mypong/checkpoints/report.html`: a verdict, the curves with what each one
-means, and the **Learning assistant**. The assistant looks for known patterns in the last
+**In Studio**, click **Training → Progress → Open report**. Both write one page,
+`mypong/checkpoints/report.html`: a verdict, the curves with what each one means, and the **Learning assistant**. The assistant looks for known patterns in the last
 updates. On a run without problems, as `mypong` should be, it finds none. Here is what it said
 about a real run of another project, an aircraft that stayed at 15 % of successful landings:
 
@@ -65,12 +65,12 @@ ppokit-run train --project mypong --updates 50 --probe-every 10
 ```
 
 Every 10 updates, the run also measures each block: how large its outputs are, how many are
-saturated, how much gradient reaches it. Open the project in Studio, **Run → Probes**. A layer
-that is mostly saturated or receives almost no gradient has stopped learning.
+saturated, how much gradient reaches it. Open the project in Studio, **Training → Progress →
+Probes**. A layer that is mostly saturated or receives almost no gradient has stopped learning.
 
 When you train from Studio, a project created with `ppokit-new` already records probes. For an older
-one, tick **Launch settings → Record PPO probes**. A team does not take `--probe-every`: tick
-**Training settings → Probe the network blocks** instead.
+one, tick **Launch settings → Show N advanced settings → Probes**. A team does not take `--probe-every`: tick
+**Training → Settings → Show N advanced settings → Probe the network blocks** instead.
 
 ## 4. Change one thing and compare
 
@@ -109,7 +109,7 @@ step 5 exists.
 
 ## 5. Repeat on several seeds
 
-**In Studio**, open **Training → Try one change on several seeds → Try a change...** Choose the
+**In Studio**, open **Training → Settings** and click **Try a change...** Choose the
 setting and the value to try, then click **Try it on 8 seeds**. Studio trains the current value and
 the new one on the same seeds. On `mypong` it takes less than a minute, then it answers:
 
@@ -189,10 +189,10 @@ Your current settings stay (success.rate 0.3906 after 90 updates): the best othe
 
 ## Does the agent look at the right thing?
 
-In Studio, open **Time machine → Try another input...**, choose an input that should matter and
+In Studio, open **Training → Time machine → Try another input...**, choose an input that should matter and
 change it at any moment of a replay. If the action and its probabilities do not move, the agent
 ignores that input there: check that it is in a sensible unit and range in `task.json`
-([how it works](studio.md#time-machine)).
+([how it works](studio.md#training-time-machine)).
 
 ## Still stuck?
 
