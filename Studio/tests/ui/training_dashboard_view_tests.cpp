@@ -218,6 +218,31 @@ void WriteUpdate(runtime::RunLogWriter& writer, runtime::RewardLedger& ledger, s
     writer.WriteUpdate(record);
 }
 
+/** @brief A run the studio saw end is not shown as training while its journal is still recent. */
+void RunState()
+{
+    std::filesystem::path const path = std::filesystem::temp_directory_path() / "ppokit_dashboard_state.jsonl";
+    WriteRun(path, true);
+    studio::TrainingDashboardView view(path);
+    std::string text;
+    Frame(view, &text);
+    Check(view.Trains() && Has(text, "training (last update"), "a journal just written is a run that trains: " + text);
+    view.TrainingEnded();
+    text.clear();
+    Frame(view, &text);
+    Check(!view.Trains() && Has(text, "ended (last update"), "its end is shown at once: " + text);
+    // Started again from a terminal: the journal is written after that end.
+    std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now() + std::chrono::seconds(2));
+    Check(view.Refresh() && view.Trains(), "a journal written after that end trains again");
+    std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
+    studio::TrainingDashboardView old(path);
+    text.clear();
+    Frame(old, &text);
+    Check(!old.Trains() && Has(text, "stopped or paused"), "an old journal is a stopped run: " + text);
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+}
+
 /** @brief "Open report" writes the page beside the journal, then hands it to the browser once. */
 void Report()
 {
@@ -445,6 +470,7 @@ int Run()
         "a malformed journal keeps the last good one, got: " + view.Error());
 
     VerdictsFirst();
+    RunState();
     Report();
 
     // A masked set can produce a record without a single observed output.

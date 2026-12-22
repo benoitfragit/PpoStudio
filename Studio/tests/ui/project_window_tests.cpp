@@ -383,6 +383,10 @@ void WatchedEnvironment(std::filesystem::path const& folder)
     Click(window, window.StopButtonCenter());
     WaitForProgram(window);
     Check(!window.Running() && ConsoleHas(window, "< exit code 0"), "the training of four environments stops cleanly");
+    std::string ended;
+    Frame(window, &ended);
+    Check(ended.find("ended (last update") != std::string::npos && ended.find("training (last update") == std::string::npos,
+        "the Run page says at once that the training ended: " + ended);
 
     // A training of one environment has nothing to choose.
     window.Training()->Document().Set(core::PpoParameter::Environments, 1.0);

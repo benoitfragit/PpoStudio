@@ -518,8 +518,7 @@ void TrainingDashboardView::DrawRunLine()
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(MutedText, "%s", log_->header.task.c_str());
         ImGui::SameLine();
-        std::size_t const updates = log_->updates.size();
-        DrawRunState(updates, updates == 0 ? 0.0 : log_->updates.back().elapsedSeconds);
+        DrawRunState();
     }
     else
     {
@@ -552,22 +551,33 @@ void TrainingDashboardView::DrawRunLine()
     }
 }
 
-void TrainingDashboardView::DrawRunState(std::size_t updates, double elapsed)
+void TrainingDashboardView::TrainingEnded()
 {
-    // The journal is written at each update: its age says whether the run still trains.
+    endedAt_ = std::filesystem::file_time_type::clock::now();
+    if (follow_) Refresh();
+}
+
+bool TrainingDashboardView::Trains() const
+{
+    if (!log_ || (endedAt_ && fileTime_ <= *endedAt_)) return false;
+    // The journal is written at each update: its age says whether a run started elsewhere still trains.
     double const age = std::chrono::duration<double>(std::filesystem::file_time_type::clock::now() - fileTime_).count();
-    double const interval = updates == 0 ? 0.0 : elapsed / static_cast<double>(updates);
-    bool const live = age < std::max(StoppedAfterSeconds, 3.0 * interval);
+    std::size_t const updates = log_->updates.size();
+    double const interval = updates == 0 ? 0.0 : log_->updates.back().elapsedSeconds / static_cast<double>(updates);
+    return age < std::max(StoppedAfterSeconds, 3.0 * interval);
+}
+
+void TrainingDashboardView::DrawRunState()
+{
+    double const age = std::chrono::duration<double>(std::filesystem::file_time_type::clock::now() - fileTime_).count();
+    std::string const since = editor::FormatDuration(age);
     ImGui::AlignTextToFramePadding();
-    if (live)
-    {
-        ImGui::TextColored(HealthColor(editor::Health::Good), "\xC2\xB7 training (last update %s ago)",
-            editor::FormatDuration(age).c_str());
-    }
+    if (Trains())
+        ImGui::TextColored(HealthColor(editor::Health::Good), "\xC2\xB7 training (last update %s ago)", since.c_str());
+    else if (endedAt_ && fileTime_ <= *endedAt_)
+        ImGui::TextColored(MutedText, "\xC2\xB7 ended (last update %s ago)", since.c_str());
     else
-    {
-        ImGui::TextColored(MutedText, "\xC2\xB7 stopped or paused (no update for %s)", editor::FormatDuration(age).c_str());
-    }
+        ImGui::TextColored(MutedText, "\xC2\xB7 stopped or paused (no update for %s)", since.c_str());
 }
 
 bool TrainingDashboardView::WeightsEditable() const

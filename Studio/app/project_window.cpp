@@ -974,6 +974,7 @@ void ProjectWindow::Poll()
         viewerForRun_ = false;
         dashboard_->SetSupervisor(nullptr);
         control_.reset();
+        if (*running_ == schema::ProjectCommand::Train) dashboard_->TrainingEnded();
         if (evaluation_ && *running_ != schema::ProjectCommand::Inference && !timelineRunning_ && !tuneRunning_)
             evaluation_->RefreshResults();
         // A search just wrote its summary: the Training page reads it again.
