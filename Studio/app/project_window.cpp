@@ -359,7 +359,7 @@ void ProjectWindow::Open()
             ReportUnreadable(Section::Evaluation, "The evaluation suites (eval/)", error.what());
         }
     }
-    dashboard_ = std::make_unique<TrainingDashboardView>(project_.Journal(), project_.Checkpoints());
+    dashboard_ = std::make_unique<TrainingDashboardView>(project_.Journal(), project_.Checkpoints(), project_);
 }
 
 void ProjectWindow::ReportUnreadable(Section section, std::string const& file, std::string const& error)

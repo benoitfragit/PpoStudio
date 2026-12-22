@@ -14,6 +14,7 @@
  */
 #include "ppokit_run_tools.hpp"
 #include "xray_shift.hpp"
+#include "assistant_xray.hpp"
 
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/component/native_module.hpp"
@@ -261,6 +262,7 @@ int Compare(int argc, char** argv)
         editor::RunReportOptions options;
         options.projectName = b.name;
         options.comparison = &result;
+        if (!log.updates.empty()) options.xray = AssistantXray(b, log.updates.back().update, suite);
         std::cout << editor::RunReportHtml(log, options);
     }
     else
@@ -294,17 +296,25 @@ int Report(int argc, char** argv)
         throw ToolUsageError("report reads --project DIR and/or --journal FILE");
     }
     editor::RunReportOptions options;
+    std::optional<schema::Project> loaded;
     if (!project.empty())
     {
-        schema::Project const loaded = schema::LoadProject(project);
-        options.projectName = loaded.name;
-        if (journal.empty()) journal = loaded.Journal();
+        loaded = schema::LoadProject(project);
+        options.projectName = loaded->name;
+        if (journal.empty()) journal = loaded->Journal();
     }
     if (output.empty())
     {
         output = journal.parent_path() / DefaultReportName;
     }
-    WriteText(output, editor::RunReportHtml(runtime::LoadRunLog(journal), options), "run report");
+    auto const log = runtime::LoadRunLog(journal);
+    if (loaded && !log.updates.empty())
+    {
+        std::error_code error;
+        if (fs::equivalent(journal, loaded->Journal(), error))
+            options.xray = AssistantXray(*loaded, log.updates.back().update, {});
+    }
+    WriteText(output, editor::RunReportHtml(log, options), "run report");
     std::cout << output.string() << '\n';
     return 0;
 }

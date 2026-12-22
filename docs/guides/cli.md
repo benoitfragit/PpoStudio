@@ -478,6 +478,40 @@ checkpoint provenance. Keep each run's files together. One pair of training
 seeds proves nothing about learning. Repeat on independent paired training seeds
 with equal budgets and held-out evaluations. A higher observed score can be noise.
 
+## Learning assistant
+
+The [report](#report), [comparison HTML](#compare) and Studio's Learning panel
+use the same screening rules. No settings are applied. **Undetermined** means
+there is no supported lead. A correlation cannot establish causation. Follow
+the test with each hypothesis using held-out evaluations and independent runs.
+
+The last 15 updates must be consecutive, with unchanged weights and completed
+episodes throughout. Compare the first and last five. A fall must clear
+RunHealth's noise and episode gates and also lower the pooled episode mean.
+The order below is a triage order by evidence type, not a probability estimate.
+
+- A single named stage transition between windows isolates curriculum difficulty
+  as a question for a paired test. Cross-stage scores may use different scales.
+- Otherwise, check a fall with negative recent mean explained variance and
+  a recent critic probe showing over half of measured tanh/sigmoid outputs
+  near saturation. Conflicting probes invalidate the observation.
+- Check a fall with all five KL values above twice the explicit target, clip
+  fractions above 30% and the same positive effective actor rate throughout.
+- Check entropy falling from at least 0.1 to 0–0.01 nat throughout the windows
+  with falling returns or two zero pooled returns and a Learning warning.
+  Skip known Gaussian action spread. Missing action-type data and action
+  restrictions can confound this check.
+- Check zero returns with at least 100 steps per update and a sum of active
+  channel shares of at most 1% in every update. Older journals without
+  activity samples cannot support this hypothesis.
+
+On the project's own journal the HTML assistant also runs the
+[X-ray audit](#xray-audit) on available evaluation recordings. It shows the
+first passing file by name matching LATEST, update, reported policy digest
+and episode count. Comparison HTML restricts this to the selected suite.
+This can take time. A journal alone has no project audit. An audit describes
+recorded decisions, never the cause of a training outcome.
+
 ## report
 
 ```

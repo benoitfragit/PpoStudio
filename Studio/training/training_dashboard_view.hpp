@@ -36,7 +36,10 @@
 #include "ppokit/ipc/control.hpp"
 #include "ppokit/runtime/run_log.hpp"
 
+#include "ppokit/schema/project.hpp"
+
 #include <array>
+#include <future>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -58,7 +61,8 @@ public:
         Compare,
     };
 
-    explicit TrainingDashboardView(std::filesystem::path journal, std::filesystem::path checkpoints = {});
+    explicit TrainingDashboardView(std::filesystem::path journal, std::filesystem::path checkpoints = {},
+        std::optional<schema::Project> project = {});
 
     /** @brief Draws the state of the run, its summary line and the tabs in the current ImGui window. */
     void Draw();
@@ -150,6 +154,11 @@ private:
 
     std::filesystem::path path_;
     std::filesystem::path checkpoints_;
+    std::optional<schema::Project> project_;
+    std::vector<std::string> findings_;
+    std::string auditText_;
+    std::future<std::string> audit_;
+    bool discardAudit_ = false;
     std::array<char, 4096> referenceProject_{};
     std::array<char, 512> comparisonSuite_{};
     std::optional<editor::RunComparison> comparison_;

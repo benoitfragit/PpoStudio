@@ -13,6 +13,8 @@
 #include "ppokit/editor/ppo_help.hpp"
 #include "ppokit/editor/run_health.hpp"
 #include "ppokit/schema/project.hpp"
+#include "ppokit/editor/run_assistant.hpp"
+#include "assistant_xray.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
 #include <imgui.h>
@@ -254,8 +256,10 @@ void DrawBlockValues(runtime::ProbeRecord const& record)
 
 } // namespace
 
-TrainingDashboardView::TrainingDashboardView(std::filesystem::path journal, std::filesystem::path checkpoints)
-    : path_(std::move(journal)), checkpoints_(checkpoints.empty() ? path_.parent_path() : std::move(checkpoints))
+TrainingDashboardView::TrainingDashboardView(std::filesystem::path journal, std::filesystem::path checkpoints,
+    std::optional<schema::Project> project)
+    : path_(std::move(journal)), checkpoints_(checkpoints.empty() ? path_.parent_path() : std::move(checkpoints)),
+      project_(std::move(project))
 {
     Refresh();
 }
@@ -299,6 +303,8 @@ void TrainingDashboardView::ShowLog(runtime::RunLog log)
 {
     comparison_.reset();
     comparisonError_.clear();
+    discardAudit_ = true;
+    auditText_.clear();
     log_ = std::move(log);
     error_.clear();
     if (visible_.size() != log_->header.channels.size())
@@ -342,6 +348,7 @@ void TrainingDashboardView::RebuildSeries()
     health_ = editor::RunHealth(*log_);
     summary_ = editor::SummariseRun(health_);
     questions_ = editor::LearningQuestions(*log_);
+    findings_ = editor::LearningAssistant(*log_, health_, questions_);
     breakdown_ = editor::ReturnBreakdown(*log_);
     lastTime_.reset();
     for (auto update = log_->updates.rbegin(); update != log_->updates.rend() && !lastTime_; ++update)
@@ -818,6 +825,8 @@ void TrainingDashboardView::DrawCompare()
         {
             comparison_.reset();
             comparisonError_.clear();
+            auditText_.clear();
+            discardAudit_ = true;
         }
         return entered;
     };
@@ -831,6 +840,8 @@ void TrainingDashboardView::DrawCompare()
     {
         comparison_.reset();
         comparisonError_.clear();
+        auditText_.clear();
+        discardAudit_ = true;
         try
         {
             auto const project = schema::LoadProject(std::filesystem::u8path(referenceProject_.data()));
@@ -880,6 +891,30 @@ void TrainingDashboardView::DrawCompare()
 
 void TrainingDashboardView::DrawLearning()
 {
+    if (audit_.valid() && audit_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+    {
+        auto const text = audit_.get();
+        if (!discardAudit_) auditText_ = text;
+    }
+    if (error_.empty())
+    {
+        auto const* reference = comparison_ ? &*comparison_ : nullptr;
+        for (auto const& line : editor::AssistantText(findings_, reference, auditText_))
+            ImGui::TextWrapped("%s", line.c_str());
+        if (audit_.valid()) MutedWrapped("Checking X-ray...");
+        else if (project_ && !log_->updates.empty() && ImGui::Button("Check evaluation X-ray"))
+        {
+            discardAudit_ = false;
+            auditText_.clear();
+            try
+            {
+                std::string const suite = comparison_ ? comparisonSuite_.data() : "";
+                audit_ = std::async(std::launch::async, tools::AssistantXray, *project_, log_->updates.back().update, suite);
+            }
+            catch (std::exception const&) { auditText_ = "X-ray unavailable. Cannot start audit."; }
+        }
+        ImGui::Separator();
+    }
     if (metricSeries_.empty())
     {
         MutedWrapped("No update yet: the statistics of PPO come with the first one.");

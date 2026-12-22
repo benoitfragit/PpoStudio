@@ -11,6 +11,7 @@
 #include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/run_series.hpp"
 #include "ppokit/editor/run_compare.hpp"
+#include "ppokit/editor/run_assistant.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -345,29 +346,10 @@ std::string VerdictSection(std::vector<HealthCard> const& cards, std::vector<Lea
     return html + "</section>";
 }
 
-bool InvalidMeasurement(runtime::BlockProbe const& block)
-{
-    return block.hasGradient && block.samples != 0
-        && (!std::isfinite(block.mean) || !std::isfinite(block.minimum) || !std::isfinite(block.maximum)
-            || !std::isfinite(block.deviation) || block.deviation < 0 || !std::isfinite(block.gradientNorm)
-            || block.gradientNorm < 0 || !(block.deadShare >= 0 && block.deadShare <= 1)
-            || !(block.saturatedShare >= 0 && block.saturatedShare <= 1));
-}
-
 std::string CriticInvestigation(runtime::RunLog const& log, std::vector<HealthCard> const& cards)
 {
-    if (log.probes.empty() || !HasComparableCriticDrop(log, cards))
-    {
-        return {};
-    }
-    auto const probe = std::find_if(log.probes.rbegin(), log.probes.rend(),
-        [](auto const& record) { return record.network == "critic"; });
-    auto const last = log.updates.back().update;
-    if (probe == log.probes.rend() || probe->update > last || last - probe->update >= HealthWindow
-        || std::any_of(probe->blocks.begin(), probe->blocks.end(), InvalidMeasurement))
-    {
-        return {};
-    }
+    auto const* probe = RecentCriticProbe(log, cards);
+    if (!probe) return {};
     auto const remarks = CheckProbes(log, "critic");
     if (remarks.empty())
     {
@@ -945,6 +927,11 @@ std::string RunReportHtml(runtime::RunLog const& log, RunReportOptions const& op
         }
         html += "</section>";
     }
+    auto const findings = LearningAssistant(log, cards, questions);
+    html += "<section id=\"assistant\">";
+    for (auto const& line : AssistantText(findings, options.comparison, options.xray))
+        html += "<p>" + EscapeHtml(line) + "</p>";
+    html += "</section>";
     html += CriticInvestigation(log, cards);
     if (!log.updates.empty())
     {

@@ -34,6 +34,7 @@ struct RunReportOptions final
     /** @brief Most points per curve (at least 4). */
     std::size_t maxPoints = ReportMaxPoints;
     RunComparison const* comparison = nullptr;
+    std::string xray;
 };
 
 /** @brief The PPOStudio version this library was built as ("0.2.1"). */

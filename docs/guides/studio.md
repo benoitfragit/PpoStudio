@@ -143,7 +143,12 @@ six tabs:
 - **Rewards**: the return per episode and what its trend means; "Where the return comes
   from", one row per reward channel with its share and its weight. While the Studio
   supervises a training, a weight can be changed live; it applies at the next update.
-- **Learning**: at most three questions (is the policy changing at a safe pace, is it still
+- **Learning** opens with the [learning assistant](cli.md#learning-assistant).
+  It lists hypotheses with measurements and follow-up tests, or **Undetermined**.
+  Compare a reference first to include its comparability result. Choose
+  **Check evaluation X-ray** for a background audit. A new journal snapshot
+  invalidates an earlier audit. No settings change.
+  Below it are at most three questions (is the policy changing at a safe pace, is it still
   exploring, does the critic track changes in its targets), each with a verdict and curves.
   A suggested setting links to Training. Explained variance alone cannot tell you
   whether to raise or lower the critic learning rate.
