@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -140,6 +141,9 @@ struct TuneContext final
     bool hasSuite = true;
     /** @brief Suites of the project that can score a trial, the one that validates trainings first. */
     std::vector<std::string> suites;
+    /** @brief With their interval in updates, those that can tell how soon a training passes: they run during training and
+               have a gate. None with a curriculum: the suite is then played at the stage being learned. */
+    std::map<std::string, std::uint64_t> speedSuites;
     /** @brief Settings that change nothing in this project: no Gaussian action, no memory... */
     std::vector<core::PpoParameter> idleSettings;
     /** @brief Whether a trial of one change is running ("Try one change on several seeds"). */

@@ -118,6 +118,10 @@ Learning rate 0.0006 is worse than 0.0003.
 Better on 1, worse on 6, equal on 1 of 8 seeds (success.rate on 'mypong_validation' after 150 updates, median difference -0.1094; p 0.0469). Keep 0.0003.
 ```
 
+To know which one learns **faster** rather than which one ends better, set **Compare** to
+"how soon it passes" (on the command line, add `"rank_by": "first_pass_update"` to the file below). Use at
+least 300 updates on `mypong`: a training that never passes says nothing about speed.
+
 When the new value is better, a **Use** button puts it in your settings. Your settings do not
 change otherwise.
 

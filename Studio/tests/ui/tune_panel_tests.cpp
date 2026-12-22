@@ -532,6 +532,27 @@ void OneChange(fs::path const& folder)
             && asked.tried != asked.current && asked.suite == "validation",
         "the button asks for the trial, scored on the validation suite");
 
+    Check(!Has(text, "how soon it"), "a suite that does not run during training cannot time a training");
+    page.context.speedSuites = {{"validation", 10}};
+    editor::SeedTrial speed = asked;
+    speed.speed = true;
+    page.view.Trial()->SetTrial(speed);
+    text = Frame(page);
+    Check(Has(text, "how soon it passes") && page.view.Trial()->Trial().speed, "one that does can: " + text);
+    speed.updates = 5;
+    page.view.Trial()->SetTrial(speed);
+    Frame(page);
+    Check(Has(Frame(page), "runs every 10 updates"), "too few updates to run the suite are refused with the reason");
+    speed.updates = editor::DefaultSeedTrialUpdates;
+    speed.suite = "confirmation";
+    page.view.Trial()->SetTrial(speed);
+    Frame(page);
+    Check(!page.view.Trial()->Trial().speed, "another suite goes back to the score at the end");
+    speed.suite = "validation";
+    speed.speed = false;
+    page.view.Trial()->SetTrial(speed);
+    Frame(page);
+
     page.asked.reset();
     editor::SeedTrial few = asked;
     few.seeds = 3;
