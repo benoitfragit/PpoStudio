@@ -259,7 +259,9 @@ episodes fail before any JSON is printed.
   A mismatch fails the audit. The MAPPO report sets `critic_values_checked`
   to `true` on success. If values were omitted or the checkpoint is missing,
   unreadable or incompatible, the other checks still run and this flag is
-  `false`.
+  `false`, with exit code 0. In a script or CI, add `--require-critic-values`: the
+  command then fails unless the values were checked. It always fails for a
+  single agent, whose critic is not audited.
 
 The JSON also reports `records` including terminal rows, `episodes`, `decisions`,
 `update`, `policy_sha256`, `xray_sha256` and `task_contract`. An empty contract means the project declares
@@ -467,16 +469,27 @@ task metrics are journal evaluations grouped by suite. Curves outside the
 checked window are descriptive only. Malformed ordering suppresses overlays.
 
 The observed return pools completed episodes over the final five updates.
-Require the same task, final update, stage, per-update steps and effective
-reward weights, complete samples and consecutive journals. For comparable
-observations also run `eval --model LATEST --suite NAME` in both projects.
-Checks include the suite digest, ordered seeds, repeats, episode rows, context,
-stage and weights. Missing evidence (including older reports or unrecorded
-curriculum stage) gives **Not comparable** with a reason. Built-in summaries
-are recomputed. Task aggregates are reported values. Journals cannot authenticate
-checkpoint provenance. Keep each run's files together. One pair of training
-seeds proves nothing about learning. Repeat on independent paired training seeds
-with equal budgets and held-out evaluations. A higher observed score can be noise.
+Require the same task, stage, per-update steps and effective reward weights,
+complete samples and consecutive journals. For comparable observations also run
+`eval --model LATEST --suite NAME` in both projects. Checks include the suite
+digest, ordered seeds, repeats, episode rows, context, stage and weights. Missing
+evidence (including older reports or unrecorded curriculum stage) gives
+**Not comparable** with a reason. Built-in summaries are recomputed. Task
+aggregates are reported values.
+
+Two runs that ended at different updates are read over the last five updates
+both have, for instance 376-380 for runs that ended at 380 and 850. This
+describes training only. `eval` measures the end of each run, so the verdict
+stays **Not comparable**. Train both with the same `--until-update` to pair them.
+
+With a suite, the return is also compared seed by seed: on how many evaluation
+seeds B is higher, and the median difference. That measures these two policies,
+not the settings that trained them.
+
+Journals cannot authenticate checkpoint provenance. Keep each run's files
+together. One pair of training seeds proves nothing about learning. Repeat on
+independent paired training seeds with equal budgets and held-out evaluations.
+A higher observed score can be noise.
 
 ## Learning assistant
 
@@ -500,10 +513,35 @@ The order below is a triage order by evidence type, not a probability estimate.
 - Check entropy falling from at least 0.1 to 0–0.01 nat throughout the windows
   with falling returns or two zero pooled returns and a Learning warning.
   Skip known Gaussian action spread. Missing action-type data and action
-  restrictions can confound this check.
+  restrictions can confound this check. On a plateau the next list applies instead.
 - Check zero returns with at least 100 steps per update and a sum of active
   channel shares of at most 1% in every update. Older journals without
   activity samples cannot support this hypothesis.
+
+**Plateaus.** A flat training return alone may be a finished run. The assistant
+speaks of a plateau only when a journaled suite supports it. Within the current
+stage and weights, its last 6 or more evaluations, over at least 30 updates, must
+all have failed the same gate, with no clear change between the first and second
+halves (within two standard errors, or 5% of the distance to the threshold; with
+an odd count the middle one is left out). A latest value far outside the first
+half, better or worse, rules a plateau out.
+
+The latest evaluation must be current. The journal does not name the stage of an
+evaluation, so one played right after a promotion, at the very last update,
+counts for the old stage. Without such a suite (use `--evaluate-every`), or when
+rehearsals keep changing the stage, the answer stays **Undetermined**. Each lead
+quotes the gate. The KL, clip and rate check above then applies too, with:
+
+- explained variance at most 0.01 at each of the 15 updates. Exactly zero is
+  ignored: it means that the targets do not vary;
+- a narrow action distribution against the first five updates of the journal:
+  mean action deviation halved (teams), else a negative entropy at least 1 nat
+  lower, or an entropy of categories fallen from 0.1 or more to 0-0.01. Entropy adds up over
+  action dimensions, so 1 nat means less with many of them. Successful runs narrow too;
+- KL below 5% of the explicit target and clip fraction below 1% at each of the
+  15 updates, with a positive actor rate;
+- rare feedback with a return other than zero. A channel that pays the same amount at every
+  step, when it is a penalty, is left out of the 1% bound and named.
 
 On the project's own journal the HTML assistant also runs the
 [X-ray audit](#xray-audit) on available evaluation recordings. It shows the

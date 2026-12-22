@@ -1,9 +1,11 @@
 #include "ppokit/editor/paired_evaluation.hpp"
 
+#include "ppokit/editor/number_text.hpp"
 #include "ppokit/eval/evaluation.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <limits>
@@ -106,6 +108,63 @@ std::string CheckReport(Json const& report, std::string const& suite, runtime::R
     if (!CompleteCampaign(report)) return "invalid evaluation seeds, episodes or summary";
     return {};
 }
+struct SeedReturn final
+{
+    double mean = 0;
+    /** @brief Mean absolute return: the scale of the rounding of `mean`. */
+    double scale = 0;
+};
+
+/** @brief Return of each seed over its repeats, in campaign order. The report passed CompleteCampaign. */
+std::vector<SeedReturn> ReturnsBySeed(Json const& report)
+{
+    auto const repeats = report.at("episodes_per_seed").get<std::size_t>();
+    std::vector<SeedReturn> seeds(report.at("seeds").size());
+    std::size_t row = 0;
+    for (auto const& episode : report.at("episodes"))
+    {
+        auto& seed = seeds[row++ / repeats];
+        double const value = episode.at("return").get<double>();
+        seed.mean += value;
+        seed.scale += std::abs(value);
+    }
+    // One division after the sum: equal totals of whole rewards stay equal.
+    for (auto& seed : seeds)
+    {
+        seed.mean /= static_cast<double>(repeats);
+        seed.scale /= static_cast<double>(repeats);
+    }
+    return seeds;
+}
+
+/** @brief Counts seeds rather than testing them: evaluation seeds do not replace training seeds. */
+std::string PairedReturns(Json const& left, Json const& right)
+{
+    auto const a = ReturnsBySeed(left);
+    auto const b = ReturnsBySeed(right);
+    std::vector<double> differences;
+    std::size_t higher = 0, lower = 0;
+    for (std::size_t i = 0; i < a.size(); ++i)
+    {
+        double difference = b[i].mean - a[i].mean;
+        double const rounding = 1e-12 * std::max(a[i].scale, b[i].scale);
+        if (!std::isfinite(difference) || !std::isfinite(rounding))
+            return "Return seed by seed: unavailable, returns out of range.";
+        // The same returns summed in another order differ by rounding only.
+        if (std::abs(difference) <= rounding) difference = 0;
+        higher += difference > 0 ? 1 : 0;
+        lower += difference < 0 ? 1 : 0;
+        differences.push_back(difference);
+    }
+    std::sort(differences.begin(), differences.end());
+    auto const middle = differences.size() / 2;
+    double const median = differences.size() % 2 ? differences[middle]
+        : differences[middle - 1] / 2 + differences[middle] / 2;
+    return "Return seed by seed: B higher on " + std::to_string(higher) + " of " + std::to_string(a.size())
+        + " evaluation seeds, A higher on " + std::to_string(lower) + ", equal on "
+        + std::to_string(a.size() - higher - lower) + ". Median difference B - A " + GeneralText(median, 6)
+        + ". This compares two policies, not two training settings.";
+}
 } // namespace
 
 std::string CheckEvaluations(fs::path const& checkpointsA, fs::path const& checkpointsB, std::string const& suite,
@@ -132,6 +191,7 @@ std::string CheckEvaluations(fs::path const& checkpointsA, fs::path const& check
             if (!right.at("aggregates").contains(item.key())) return "different task metrics";
         observations.push_back("Reported " + suite + " at update " + left.at("update").dump() + ", "
             + std::to_string(left.at("seeds").size()) + " seeds. Journal provenance is unverified.");
+        observations.push_back(PairedReturns(left, right));
         for (auto key : {"metrics", "aggregates"})
         {
             auto const& other = right.at(key);

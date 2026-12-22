@@ -3122,6 +3122,12 @@ void CheckPongAudit(fs::path const& project, ppokit::view::Xray const& xray)
         lastDecision = index;
         ++decisions;
     }
+    Outcome const strict = Run(command(source) + " --require-critic-values");
+    Check(strict.code != 0 && Contains(strict.output, "needs a team recording"),
+        "audit: critic values cannot be required of a single agent: " + strict.output);
+    Outcome const twice = Run(command(source) + " --require-critic-values --require-critic-values");
+    Check(twice.code == 2 && Contains(twice.output, "duplicate xray-audit argument: --require-critic-values"),
+        "audit: a repeated flag is named: " + twice.output);
     Check(decisions > 1 && xray.records.back().terminal,
         "audit: the fixture has a later decision and a terminal record to remove");
     Outcome const result = Run(command(source));
@@ -3322,6 +3328,22 @@ void DecisionXray(fs::path const& root)
                 && report.at("decisions") == total && report.at("episodes") == xray.episodes.size()
                 && report.at("critic_values_checked") == true && !report.contains("action_counts"),
             "team audit: count available decisions by slot across episodes: " + audit.output);
+        std::string const strict = "xray-audit --require-critic-values --project \"" + team.string()
+            + "\" --policy checkpoints/policy.ppokit --xray-file checkpoints/evaluation_smoke.xray";
+        Outcome const verified = Run(strict);
+        Check(verified.code == 0 && verified.output == audit.output,
+            "team audit: requiring critic values changes nothing when they were checked: " + verified.output);
+        // An unreadable training artifact beside the policy hides the matching one of the project.
+        fs::path const unreadable = team / "checkpoints" / "training.ppokit";
+        std::ofstream(unreadable) << "not an artifact";
+        Outcome const tolerant = Run("xray-audit --project \"" + team.string() + "\" --policy checkpoints/policy.ppokit"
+            " --xray-file checkpoints/evaluation_smoke.xray");
+        Check(tolerant.code == 0 && Contains(tolerant.output, "\"critic_values_checked\":false"),
+            "team audit: critic values stay optional by default: " + tolerant.output);
+        Outcome const unverified = Run(strict);
+        fs::remove(unreadable);
+        Check(unverified.code != 0 && Contains(unverified.output, "critic values not checked"),
+            "team audit: requiring critic values fails without a usable training checkpoint: " + unverified.output);
     }
 
     // A native network library has no shadow: the evaluation goes on, without X-ray.

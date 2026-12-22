@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <set>
@@ -121,6 +122,23 @@ std::string Window(RunLog const& log, std::vector<double>& weights, double& mean
     return std::isfinite(mean) ? "" : "non-finite weighted return";
 }
 
+/**
+ * @brief The journal as it stood at `update`: later rows and weight changes are left out.
+ * @details A disordered weight history is kept whole, for Window to refuse.
+ */
+RunLog Until(RunLog const& log, std::uint64_t update)
+{
+    RunLog result;
+    result.header = log.header;
+    std::copy_if(log.updates.begin(), log.updates.end(), std::back_inserter(result.updates),
+        [&](auto const& row) { return row.update <= update; });
+    bool const ordered = std::is_sorted(log.weightChanges.begin(), log.weightChanges.end(),
+        [](auto const& x, auto const& y) { return x.fromUpdate < y.fromUpdate; });
+    std::copy_if(log.weightChanges.begin(), log.weightChanges.end(), std::back_inserter(result.weightChanges),
+        [&](auto const& change) { return !ordered || change.fromUpdate <= update; });
+    return result;
+}
+
 std::string CompareWindow(RunLog const& a, RunLog const& b, std::vector<std::string>& messages)
 {
     if (a.header.task.empty() || a.header.task != b.header.task) return "different or unknown tasks";
@@ -134,13 +152,28 @@ std::string CompareWindow(RunLog const& a, RunLog const& b, std::vector<std::str
     if (wa != wb) return "different reward weights";
     if (a.updates.back().stage != b.updates.back().stage) return "different stages";
     auto const last = a.updates.back().update;
-    if (last != b.updates.back().update) return "different final updates";
     for (std::size_t i = 1; i <= HealthWindow; ++i)
         if (a.updates[a.updates.size() - i].rewards.steps != b.updates[b.updates.size() - i].rewards.steps)
             return "different step budgets";
     messages.push_back("Updates " + std::to_string(last - HealthWindow + 1) + "-" + std::to_string(last)
         + ", observed return per episode: A " + GeneralText(ma, 8) + " / B " + GeneralText(mb, 8) + ".");
     return {};
+}
+
+/** @brief Compares the last updates both runs have; runs of different lengths have no paired evaluation. */
+std::string CompareCommonWindow(RunLog const& a, RunLog const& b, std::vector<std::string>& messages)
+{
+    if (a.updates.empty() || b.updates.empty()) return "too few updates";
+    auto const lastA = a.updates.back().update;
+    auto const lastB = b.updates.back().update;
+    if (lastA == lastB) return CompareWindow(a, b, messages);
+    bool const longerA = lastA > lastB;
+    auto reason = longerA ? CompareWindow(Until(a, lastB), b, messages) : CompareWindow(a, Until(b, lastA), messages);
+    if (!reason.empty()) return reason + " (last common updates)";
+    messages.push_back("These are the last updates both runs have. A run that stopped on success was "
+        "stopped at a favourable moment. For a paired evaluation, train both with the same --until-update.");
+    return "paired evaluation unavailable, A ended at update " + std::to_string(lastA) + " and B at update "
+        + std::to_string(lastB);
 }
 } // namespace
 
@@ -176,7 +209,7 @@ RunComparison CompareRuns(RunLog const& a, RunLog const& b, std::filesystem::pat
         }
         for (auto& curve : result.curves) Align(curve);
     }
-    if (reason.empty()) reason = CompareWindow(a, b, result.messages);
+    if (reason.empty()) reason = CompareCommonWindow(a, b, result.messages);
     if (reason.empty())
         reason = suite.empty() ? "suite and evaluation seeds unverified (choose a suite)"
             : CheckEvaluations(checkpointsA, checkpointsB, suite, a, b, result.messages);
