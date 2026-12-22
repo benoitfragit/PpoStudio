@@ -204,7 +204,9 @@ ppokit-viewer --view mypong_visualiser --replay checkpoints/evaluation_mypong_va
 `ppokit-viewer` options: `--view LIBRARY` (required: the project's visualiser), `--replay FILE`
 (repeatable; PageDown and PageUp switch), `--replay-label TEXT` (names the `--replay`
 before it), `--replay-start I` (first replay shown, from 0), `--replay-rate FPS`, `--xray
-FILE` (by default the `.xray` beside the replay is used). Without `--replay` it shows a
+FILE` (by default the `.xray` beside the replay is used), `--place X,Y,WIDTH,HEIGHT` (a place
+on the desktop in pixels, above the other windows and without taking the keyboard: the Studio puts the
+player of a training beside its curves with it). Without `--replay` it shows a
 live run. Keys: Space pause, Left/Right one frame, Up/Down speed, Home restart, X X-ray
 panel, Tab next agent. Changing replay keeps the matched step, pause state and speed,
 but starts a fresh visualiser: view-local trails and interactive camera return to

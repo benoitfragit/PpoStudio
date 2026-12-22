@@ -121,6 +121,21 @@ void ReadsSeveralReplays()
         "a start without replay is refused");
 }
 
+void ReadsAPlace()
+{
+    Check(!viewer::ParseViewerOptions({"--view", "v"}).place, "without --place, the viewer has a window of its own");
+    viewer::ViewerOptions const placed = viewer::ParseViewerOptions({"--view", "v", "--place", "-1366,40,560,365"});
+    Check(placed.place && placed.place->x == -1366 && placed.place->y == 40 && placed.place->width == 560
+            && placed.place->height == 365,
+        "--place gives the corner, which may be on a screen to the left, and the size");
+    for (char const* wrong : {"", "1,2,3", "1,2,3,4,5", "1,2,3,x", "1;2;3;4", "1,2,3,4 "})
+    {
+        Check(Has(ErrorOf({"--view", "v", "--place", wrong}), "expected X,Y,WIDTH,HEIGHT"),
+            std::string("a wrong place is refused: '") + wrong + "'");
+    }
+    Check(Has(ErrorOf({"--view", "v", "--place", "0,0,0,365"}), "WIDTH and HEIGHT go from 1"), "an empty place is refused");
+}
+
 void ShiftArguments()
 {
     Arguments const flags{"--shift-project", "my pong", "--shift-policy", "latest/policy.ppokit",
@@ -402,6 +417,7 @@ int main(int argc, char** argv)
         HelpAndNumbers();
         ReadsLiveAndSingleReplay();
         ReadsSeveralReplays();
+        ReadsAPlace();
         ShiftArguments();
         WindowsFitTheScreen();
         ViewerDpiTransitions();

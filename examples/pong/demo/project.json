@@ -1,0 +1,15 @@
+{
+  "schema": "ppokit.project/1",
+  "name": "pong_demo",
+  "controlProtocol": "udp/1",
+  "program": {
+    "executable": "ppokit-run",
+    "train": ["train", "--project", "{project}", "--fresh", "--updates", "800", "--until-passed", "pong_validation", "--history-every", "5", "--probe-every", "10"],
+    "evaluate": ["eval", "--project", "{project}"],
+    "inference": ["play", "--project", "{project}", "--realtime", "--episodes", "1000"]
+  },
+  "libraries": {
+    "environment": "pong_environment",
+    "network": "ppokit_graph_network"
+  }
+}

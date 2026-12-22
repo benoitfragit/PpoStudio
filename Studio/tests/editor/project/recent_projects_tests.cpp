@@ -60,6 +60,9 @@ int main()
     }
     Check(editor::LoadRecentProjects(file).size() == editor::MaximumRecentProjects, "the list is bounded");
     Check(!editor::DefaultRecentProjectsFile().empty(), "there is a default place for the list");
+    std::filesystem::path const projects = editor::DefaultProjectsFolder();
+    Check(projects.empty() || (projects.is_absolute() && projects.filename() == "PPOStudio"),
+        "new projects go in one folder of the home folder, or nowhere without a home");
 
     std::filesystem::remove_all(root, removed);
     if (failures != 0)

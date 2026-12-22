@@ -1,0 +1,14 @@
+{
+  "schema": "ppokit.eval/1",
+  "suite": "pong_validation",
+  "seeds": { "first": 2001, "count": 32 },
+  "episodes": 2,
+  "policy": "deterministic",
+  "during_training": { "every_updates": 5 },
+  "gates": {
+    "success.rate": ">= 1"
+  },
+  "best": [
+    { "metric": "mean_return", "prefer": "higher" }
+  ]
+}

@@ -17,6 +17,12 @@ inline constexpr std::size_t MaximumRecentProjects = 8;
 /** @brief %APPDATA%/PPOKit/recent_projects.txt on Windows, ~/.config/ppokit/recent_projects.txt elsewhere. */
 std::filesystem::path DefaultRecentProjectsFile();
 
+/**
+ * @brief Where new projects go unless the user chooses another folder: PPOStudio in the home folder.
+ * @return An empty path when the account has no home folder.
+ */
+std::filesystem::path DefaultProjectsFolder();
+
 /** @brief The remembered folders that still exist, most recent first (none when the file is missing). */
 std::vector<std::filesystem::path> LoadRecentProjects(std::filesystem::path const& file);
 

@@ -24,6 +24,8 @@ struct StartChoice final
         Open,
         /** @brief Create project `name` in `folder`, then open it. */
         Create,
+        /** @brief Open the Pong demo and train it (StudioApp::StartDemo). */
+        Demo,
     };
     Kind kind = Kind::Open;
     std::filesystem::path folder;
@@ -37,8 +39,14 @@ struct StartChoice final
 class StartView final
 {
 public:
-    /** @param recentFile Where the recent folders are kept (editor/recent_projects.hpp). */
-    explicit StartView(std::filesystem::path recentFile);
+    /**
+     * @param recentFile Where the recent folders are kept (editor/recent_projects.hpp).
+     * @param projects Folder the "New project" form proposes; empty for the current one.
+     */
+    explicit StartView(std::filesystem::path recentFile, std::filesystem::path const& projects = {});
+
+    /** @brief Whether the button of the demo is shown. */
+    void OfferDemo(bool offered) noexcept { demo_ = offered; }
 
     void Draw();
 
@@ -76,6 +84,8 @@ public:
     /** @brief Where the last frame drew what a user clicks, in pixels; (-1, -1) for what it did not draw. */
     struct Hotspots final
     {
+        /** @brief Centre of the button of the demo. */
+        ImVec2 demo{-1.F, -1.F};
         /** @brief Centre of the "New project" tile. */
         ImVec2 newProject{-1.F, -1.F};
         /** @brief Centre of each template card, in tools::ProjectTemplates() order; empty while the form is closed. */
@@ -89,6 +99,7 @@ private:
     /** @brief Height of the content, to center it in the window. */
     float EstimatedHeight() const;
     void DrawBrand(float width);
+    void DrawDemo(float width);
     void DrawActions(float width);
     void OpenFolder();
     void DrawOpenByPath(float width);
@@ -104,6 +115,7 @@ private:
     std::vector<std::filesystem::path> recent_;
     std::optional<StartChoice> choice_;
     std::string error_;
+    bool demo_ = false;
     bool creating_ = false;
     /** @brief The form just opened: the name is typed first. */
     bool focusName_ = false;

@@ -114,6 +114,31 @@ ShiftOptions ReadShift(std::vector<std::string> const& arguments)
     return shift;
 }
 
+/** @brief Reads "X,Y,WIDTH,HEIGHT". */
+WindowPlace ReadPlace(std::string const& value)
+{
+    std::array<int, 4> numbers{};
+    char const* at = value.data();
+    char const* const end = value.data() + value.size();
+    for (std::size_t index = 0; index < numbers.size(); ++index)
+    {
+        auto const parsed = std::from_chars(at, end, numbers[index]);
+        bool const last = index + 1 == numbers.size();
+        if (parsed.ec != std::errc{} || (last ? parsed.ptr != end : parsed.ptr == end || *parsed.ptr != ','))
+        {
+            throw std::invalid_argument("--place '" + value + "': expected X,Y,WIDTH,HEIGHT in whole pixels");
+        }
+        at = parsed.ptr + 1;
+    }
+    WindowPlace const place{numbers[0], numbers[1], numbers[2], numbers[3]};
+    constexpr int LargestSide = 16384;
+    if (place.width < 1 || place.height < 1 || place.width > LargestSide || place.height > LargestSide)
+    {
+        throw std::invalid_argument("--place '" + value + "': WIDTH and HEIGHT go from 1 to " + std::to_string(LargestSide));
+    }
+    return place;
+}
+
 /** @brief Names the replay given last, which must exist and have no label yet. */
 void LabelLastReplay(ViewerOptions& options, std::string const& label)
 {
@@ -168,6 +193,10 @@ void ApplyOption(ViewerOptions& options, std::string const& option, std::string 
     {
         options.replayRate = PositiveNumber(option, value);
     }
+    else if (option == "--place")
+    {
+        options.place = ReadPlace(value);
+    }
     else if (option == "--xray")
     {
         options.xray = value;
@@ -194,7 +223,7 @@ void NameUnlabelledReplays(ViewerOptions& options)
 
 std::string ViewerUsage()
 {
-    return "Usage: ppokit-viewer --view LIBRARY [--view-name NAME] [--port 47000] [--config JSON]\n"
+    return "Usage: ppokit-viewer --view LIBRARY [--view-name NAME] [--port 47000] [--config JSON] [--place X,Y,WIDTH,HEIGHT]\n"
            "       ppokit-viewer --view LIBRARY --replay FILE [--replay-rate FRAMES_PER_SECOND] [--xray FILE]\n"
            "                     [--shift-project DIR --shift-policy FILE --coordinate J --delta D --lower L --upper U]\n"
            "       ppokit-viewer --view LIBRARY --replay FILE --replay-label TEXT --replay FILE ... [--replay-start INDEX]\n"
@@ -202,6 +231,8 @@ std::string ViewerUsage()
            "Draws the world of a run with the view library (the visualiser of a project): live, listening\n"
            "for the frames its observer sends on --port, or playing back replays of `ppokit-run eval --replay`\n"
            "and `ppokit-run timeline`.\n"
+           "--place gives the picture a place on the desktop, in pixels, above the other windows and\n"
+           "without taking the keyboard.\n"
            "For one replay, give all six shift options together. J is a zero-based observation index,\n"
            "D a positive step, and L and U finite bounds with L < U.\n"
            "With the panel paused, F7/F8 subtract/add one step and R resets the input shift.\n"

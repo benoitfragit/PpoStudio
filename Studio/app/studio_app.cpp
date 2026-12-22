@@ -26,9 +26,15 @@ constexpr float QuestionWidthInEms = 34.F;
 
 } // namespace
 
-StudioApp::StudioApp(std::filesystem::path recentFile, std::vector<std::filesystem::path> programs)
-    : recentFile_(std::move(recentFile)), programs_(std::move(programs)), start_(recentFile_)
+StudioApp::StudioApp(std::filesystem::path recentFile, std::vector<std::filesystem::path> programs, StudioFolders folders)
+    : recentFile_(std::move(recentFile)), programs_(std::move(programs)), folders_(std::move(folders)),
+      start_(recentFile_, folders_.projects)
 {
+    if (!folders_.projects.empty())
+    {
+        pong_ = FindPongLibraries(folders_.installedPong, programs_);
+    }
+    start_.OfferDemo(pong_.has_value());
 }
 
 bool StudioApp::OpenProject(std::filesystem::path const& folder)
@@ -66,6 +72,31 @@ bool StudioApp::CreateProject(std::string const& name, std::filesystem::path con
         return false;
     }
     return OpenProject(folder);
+}
+
+bool StudioApp::StartDemo()
+{
+    if (!pong_)
+    {
+        start_.ShowError("This PPOStudio was built without its Pong example.");
+        return false;
+    }
+    PongDemo demo;
+    try
+    {
+        demo = PreparePongDemo(folders_.projects, *pong_);
+    }
+    catch (std::exception const& error)
+    {
+        start_.ShowError(error.what());
+        return false;
+    }
+    if (!OpenProject(demo.folder))
+    {
+        return false;
+    }
+    if (desktopPosition_) project_->SetDesktopPosition(*desktopPosition_);
+    return project_->TrainThenPlay(demo.busy);
 }
 
 bool StudioApp::RequestQuit()
@@ -114,6 +145,10 @@ void StudioApp::Draw()
             {
                 OpenProject(choice->folder);
             }
+            else if (choice->kind == StartChoice::Kind::Demo)
+            {
+                StartDemo();
+            }
             else
             {
                 CreateProject(choice->name, choice->folder, choice->enableCurriculum, choice->projectTemplate);
@@ -121,6 +156,7 @@ void StudioApp::Draw()
         }
         return;
     }
+    if (desktopPosition_) project_->SetDesktopPosition(*desktopPosition_);
     project_->Draw();
     if (stopping_ != Pending::None)
     {

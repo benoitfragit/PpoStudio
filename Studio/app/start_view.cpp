@@ -78,11 +78,12 @@ tools::ProjectTemplate const& TemplateAt(std::size_t index)
 
 } // namespace
 
-StartView::StartView(std::filesystem::path recentFile) : recentFile_(std::move(recentFile))
+StartView::StartView(std::filesystem::path recentFile, std::filesystem::path const& projects)
+    : recentFile_(std::move(recentFile))
 {
     Refresh();
     std::error_code error;
-    CopyInto(locationBuffer_, std::filesystem::current_path(error).string());
+    CopyInto(locationBuffer_, (projects.empty() ? std::filesystem::current_path(error) : projects).u8string());
 }
 
 void StartView::Refresh()
@@ -114,6 +115,7 @@ void StartView::Draw()
     if (!creating_)
     {
         DrawBrand(width);
+        DrawDemo(width);
         DrawActions(width);
     }
     if (!error_.empty())
@@ -147,7 +149,7 @@ float StartView::EstimatedHeight() const
         return CardRows() * (CardHeight() + ImGui::GetStyle().ItemSpacing.y) + line * FormLines;
     }
     float const recentRows = static_cast<float>(recent_.size());
-    return Scaled(LogoSide + TileSide) + line * (4.F + (typingPath_ ? 2.F : 0.F) + 1.6F * recentRows);
+    return Scaled(LogoSide + TileSide) + line * (4.F + (demo_ ? 2.5F : 0.F) + (typingPath_ ? 2.F : 0.F) + 1.6F * recentRows);
 }
 
 void StartView::DrawBrand(float width)
@@ -164,6 +166,29 @@ void StartView::DrawBrand(float width)
     ImGui::Dummy(ImVec2(width, side + ImGui::GetStyle().ItemSpacing.y));
     CenteredText("P P O S T U D I O", MutedText);
     ImGui::Dummy(ImVec2(width, ImGui::GetFontSize()));
+}
+
+/** @brief The first thing a new user can do: one large button, no file, no form. */
+void StartView::DrawDemo(float width)
+{
+    if (!demo_)
+    {
+        return;
+    }
+    constexpr char Label[] = "Watch an AI learn Pong";
+    ImVec2 const padding = ImGui::GetStyle().FramePadding;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(padding.x * 1.6F, padding.y * 1.7F));
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.F, (width - IconLabelButtonWidth(Label)) * 0.5F));
+    bool const pressed = IconLabelButton(Label, StudioIcon::Train,
+        "It starts from zero, learns in a few seconds, then plays. Nothing to install or to build.", true, true);
+    ImGui::PopStyleVar();
+    hotspots_.demo = LastItemCenter();
+    ImGui::Dummy(ImVec2(width, ImGui::GetFontSize() * 0.6F));
+    if (pressed)
+    {
+        creating_ = false;
+        choice_ = StartChoice{StartChoice::Kind::Demo, {}, {}};
+    }
 }
 
 void StartView::DrawActions(float width)
@@ -215,7 +240,7 @@ void StartView::DrawOpenByPath(float width)
             || entered)
         && pathBuffer_[0] != '\0')
     {
-        choice_ = StartChoice{StartChoice::Kind::Open, std::filesystem::path(pathBuffer_.data()), {}};
+        choice_ = StartChoice{StartChoice::Kind::Open, std::filesystem::u8path(pathBuffer_.data()), {}};
     }
     EndPanel();
 }
@@ -248,7 +273,7 @@ std::string const& StartView::ChosenTemplate() const
 void StartView::FillCreateForm(std::string const& name, std::filesystem::path const& parent)
 {
     CopyInto(nameBuffer_, name);
-    CopyInto(locationBuffer_, parent.string());
+    CopyInto(locationBuffer_, parent.u8string());
 }
 
 bool StartView::RequestCreate()
@@ -258,7 +283,7 @@ bool StartView::RequestCreate()
     {
         return false;
     }
-    choice_ = StartChoice{StartChoice::Kind::Create, std::filesystem::path(locationBuffer_.data()), name,
+    choice_ = StartChoice{StartChoice::Kind::Create, std::filesystem::u8path(locationBuffer_.data()), name,
         enableCurriculum_ && TemplateAt(template_).hasCurriculum, ChosenTemplate()};
     creating_ = false;
     return true;
@@ -375,9 +400,9 @@ void StartView::DrawCreateFields()
         if (IconButton("browse", StudioIcon::Open, "Choose the folder"))
         {
             if (std::optional<std::filesystem::path> const folder =
-                    PickFolder(std::filesystem::path(locationBuffer_.data()), L"Where to create the project"))
+                    PickFolder(std::filesystem::u8path(locationBuffer_.data()), L"Where to create the project"))
             {
-                CopyInto(locationBuffer_, folder->string());
+                CopyInto(locationBuffer_, folder->u8string());
             }
         }
     }
@@ -422,7 +447,7 @@ void StartView::DrawRecent(float width)
     std::optional<std::filesystem::path> forgotten;
     for (std::filesystem::path const& folder : recent_)
     {
-        ImGui::PushID(folder.string().c_str());
+        ImGui::PushID(folder.u8string().c_str());
         if (DrawRecentRow(folder, width))
         {
             forgotten = folder;
@@ -458,9 +483,9 @@ bool StartView::DrawRecentRow(std::filesystem::path const& folder, float width)
     drawList.AddRectFilled(topLeft, bottomRight, ImGui::ColorConvertFloat4ToU32(hovered ? RaisedSurface : PanelSurface),
         height * 0.2F);
     ImVec2 const text(topLeft.x + padding * 1.5F, topLeft.y + padding * 0.8F);
-    drawList.AddText(text, ImGui::GetColorU32(ImGuiCol_Text), folder.filename().string().c_str());
+    drawList.AddText(text, ImGui::GetColorU32(ImGuiCol_Text), folder.filename().u8string().c_str());
     drawList.AddText(ImVec2(text.x, text.y + line), ImGui::ColorConvertFloat4ToU32(MutedText),
-        folder.parent_path().string().c_str());
+        folder.parent_path().u8string().c_str());
     ImGui::SameLine(0.F, 0.F);
     ImGui::SetCursorScreenPos(ImVec2(bottomRight.x - trash - padding, topLeft.y + (height - trash) * 0.5F));
     bool const forget = IconButton("forget", StudioIcon::Remove, "Remove from this list (the folder is not touched).");

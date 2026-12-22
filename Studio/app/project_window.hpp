@@ -94,6 +94,9 @@ public:
 
     void Draw();
 
+    /** @brief Where the window of the studio is on the desktop, for the player to open over a part of it. */
+    void SetDesktopPosition(ImVec2 position) noexcept { desktopPosition_ = position; }
+
     schema::Project const& Project() const noexcept { return project_; }
     Section Shown() const noexcept { return section_; }
     void Show(Section section) noexcept { section_ = section; }
@@ -117,6 +120,13 @@ public:
      * @return False, with the reason in Status(), when it cannot start.
      */
     bool Launch(schema::ProjectCommand command, std::string const& suite = {});
+    /**
+     * @brief The demo of the start screen: trains from zero (a former run is archived), with the
+     *        player beside the curves, then plays the BEST in the same player.
+     * @param busy Another program trains this project already: nothing starts, and Status() says so.
+     * @return False, with the reason in Status(), when it cannot start.
+     */
+    bool TrainThenPlay(bool busy);
     /** @brief Whether a command of the project may start now: it exists, nothing runs, no viewer is closing. */
     bool CanLaunch(schema::ProjectCommand command) const;
     /**
@@ -301,6 +311,10 @@ private:
      */
     void ReportEnd(std::string const& what, int code);
     void StopOrKill();
+    /** @brief The part of this window the player covers during a training: its right side, under the top bar. */
+    ImVec4 PlayerPlace() const;
+    /** @brief Whether the player is still over its place here, on a window wide enough for a page beside it. */
+    bool PlayerFits() const;
     /** @brief Stop the viewer independently, with a short forced-termination deadline. */
     void RequestViewerStop();
     /**
@@ -535,6 +549,13 @@ private:
     std::vector<std::string> console_;
     /** @brief Model the running evaluation or inference reported loading (shown in the header). */
     editor::LoadedModelTracker loadedModel_;
+    /** @brief The training that runs is followed by the BEST playing (TrainThenPlay). */
+    bool playAfterTraining_ = false;
+    /** @brief Position and size of this window when the player was placed over its right; none for another viewer. */
+    std::optional<ImVec4> playerWindow_;
+    /** @brief The live viewer opens once the replay one it replaces is closed. */
+    bool livePending_ = false;
+    std::optional<ImVec2> desktopPosition_;
     /** @brief "Latest checkpoint: update 870. Train resumes from it.", empty when it does not apply. */
     std::string trainStart_;
     /** @brief BuildHint(), read again with trainStart_: the tooltip of the launch buttons while it is not empty. */

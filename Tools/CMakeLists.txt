@@ -40,6 +40,7 @@ target_link_libraries(ppokit_xray_probe PUBLIC PPOKit::Schema PPOKit::Core PPOKi
 
 # ppokit-run: trains, evaluates and plays a project from its environment and network DLLs.
 add_executable(ppokit-run run/main.cpp run/ppokit_run_tools.cpp run/stop_request.cpp)
+ppokit_use_utf8_paths(ppokit-artifact ppokit-codegen ppokit-new ppokit-run)
 target_link_libraries(ppokit-run PRIVATE nlohmann_json::nlohmann_json PPOKit::Network PPOKit::Live PPOKit::Training PPOKit::Schema
     PPOKit::Editor PPOKit::XrayProbe PPOKit::PolicyExport)
 target_compile_definitions(ppokit-run PRIVATE PPOKIT_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")

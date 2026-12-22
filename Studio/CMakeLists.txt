@@ -9,6 +9,7 @@ endif()
 add_library(ppokit_studio_view STATIC
     app/studio_app.cpp
     app/start_view.cpp
+    app/pong_demo.cpp
     app/project_window.cpp
     app/file_dialogs.cpp
     views/overview_view.cpp
@@ -36,10 +37,23 @@ if (WIN32)
 endif()
 target_link_libraries(ppokit_studio_view PUBLIC PPOKit::XrayProbe)
 target_compile_features(ppokit_studio_view PUBLIC cxx_std_17)
+# The one-click Pong demo: the task and the network of the example, with settings of its own.
+set(_pong "${PROJECT_SOURCE_DIR}/examples/pong")
+ppokit_embed_files(TARGET ppokit_studio_view HEADER pong_demo_files.hpp NAMESPACE ppokit::studio::pong_demo FILES
+    ProjectJson ${_pong}/demo/project.json
+    TrainingJson ${_pong}/demo/training.json
+    ValidationJson ${_pong}/demo/validation.json
+    TaskJson ${_pong}/project/task.json
+    NetworkJson ${_pong}/project/network.json
+    ConfirmationJson ${_pong}/project/eval/confirmation.json)
 
 add_executable(ppokit-studio main.cpp "${PROJECT_SOURCE_DIR}/Viewer/render/desktop_window.cpp")
+ppokit_use_utf8_paths(ppokit-studio)
 target_include_directories(ppokit-studio PRIVATE "${PROJECT_SOURCE_DIR}/Viewer/render")
 target_link_libraries(ppokit-studio PRIVATE ppokit_studio_view raylib rlImGui)
 # Where the studio finds the programs of the projects (ppokit_register_program).
 target_compile_definitions(ppokit-studio PRIVATE
     PPOKIT_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
+# Where an installed studio finds the built Pong example, from its own folder (examples/pong/CMakeLists.txt).
+file(RELATIVE_PATH _bin_to_pong "/prefix/${CMAKE_INSTALL_BINDIR}" "/prefix/${CMAKE_INSTALL_DATAROOTDIR}/PPOStudio/examples/pong")
+target_compile_definitions(ppokit-studio PRIVATE PPOSTUDIO_INSTALLED_PONG="${_bin_to_pong}")
