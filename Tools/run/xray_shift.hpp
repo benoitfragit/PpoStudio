@@ -18,10 +18,12 @@ struct XrayAudit final
     std::uint64_t update = 0;
     std::size_t records = 0;
     std::size_t episodes = 0;
+    std::size_t decisions = 0;
+    std::vector<std::size_t> agentDecisions;
     std::vector<std::size_t> actionCounts;
 };
 
-/** @brief Replay all categorical decisions, rejecting incomplete episodes and inconsistent labels. */
+/** @brief Replay single-agent categorical or team decisions, rejecting incomplete episodes and inconsistent labels. */
 XrayAudit AuditProjectDecisions(schema::Project const& project, std::filesystem::path const& policy,
     std::filesystem::path const& recording);
 

@@ -18,6 +18,7 @@
 #include "ppokit/graph/team_graph_learner.hpp"
 #include "ppokit/network/network_library.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
+#include "ppokit/schema/project.hpp"
 #include "ppokit/schema/task_schema.hpp"
 #include "ppokit/schema/train_schema.hpp"
 
@@ -982,6 +983,65 @@ void TeamAccessorsChangeNothing(TestProject const& project, std::filesystem::pat
     Check(values[2] == 0.F && std::isfinite(values[0]), "PeekCritic: without members, the available agents are the team");
 }
 
+/** @brief Two active agents, one lost mid-episode, one slot never filled. */
+void AuditTeam(TestProject const& project, std::filesystem::path const& folder, view::Xray const& trace)
+{
+    schema::Project manifest;
+    manifest.root = project.root;
+    auto audit = [&](std::filesystem::path const& file) {
+        return tools::AuditProjectDecisions(manifest, folder / "policy.ppokit", file);
+    };
+    auto const result = audit(folder / "episode.xray");
+    Check(result.episodes == 1 && result.records == EpisodeSteps + 1, "team audit: complete episode");
+    Check(result.agentDecisions == std::vector<std::size_t>{EpisodeSteps, DestroyedAt, 0}
+            && result.decisions == EpisodeSteps + DestroyedAt, "team audit: count only available slots");
+
+    auto const empty = folder / "empty.xray";
+    {
+        view::XrayWriter writer(empty, trace.header);
+        std::vector<float> const zeros(trace.layout.RecordFloats());
+        Check(writer.Write(0, 0, PPOKIT_STEP_TERMINATED, false, zeros.data())
+                && writer.Write(0, 1, PPOKIT_STEP_TERMINATED, true, zeros.data()) && writer.Finish(true),
+            "team audit: write a structurally complete episode without decisions");
+    }
+    try
+    {
+        audit(empty);
+        Check(false, "team audit accepted zero available decisions");
+    }
+    catch (std::runtime_error const& error)
+    {
+        Check(Contains(error.what(), "no available decisions"), "team audit: diagnose empty population");
+    }
+
+    auto reject = [&](std::size_t step, std::size_t field, float value, std::string const& reason) {
+        auto records = trace.records;
+        records[step].rows[trace.layout.RowFloats() + field] = value;
+        auto const file = folder / "altered.xray";
+        {
+            view::XrayWriter writer(file, trace.header);
+            for (auto const& record : records)
+                Check(writer.Write(record.episode, record.step, record.end, record.terminal, record.rows.data()),
+                    "team audit: write altered record");
+            Check(writer.Finish(true), "team audit: publish altered trace");
+        }
+        try
+        {
+            audit(file);
+            Check(false, "team audit accepted altered " + reason);
+        }
+        catch (std::runtime_error const& error)
+        {
+            Check(Contains(error.what(), reason) && Contains(error.what(), "agent 1"),
+                "team audit: identify altered " + reason + " on agent 1");
+        }
+    };
+    reject(0, trace.layout.Action(), 7.F, "action");
+    reject(0, trace.layout.GaussianMean(), 7.F, "distribution");
+    reject(0, view::XrayLayout::Available, 0.5F, "availability");
+    reject(DestroyedAt, trace.layout.CriticInput(), 7.F, "critic input");
+}
+
 /** @brief tests/fixtures/team_graph: the team policy, the centralized critic input and its value. */
 void ShadowOfATeam(bool normalizedValues)
 {
@@ -1068,6 +1128,7 @@ void ShadowOfATeam(bool normalizedValues)
     Check(probe.Finish(), name + ": the file is finished");
 
     view::Xray const xray = view::ReadXray(file);
+    if (!normalizedValues) AuditTeam(project, folder, xray);
     TeamReference const last = ReferenceOf(learner, project, TeamStepOf(EpisodeSteps, 2));
     float const* const terminal = xray.records[EpisodeSteps].rows.data();
     Check(xray.header.verified && xray.records.size() == EpisodeSteps + 1

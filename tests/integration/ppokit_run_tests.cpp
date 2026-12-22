@@ -3301,6 +3301,27 @@ void DecisionXray(fs::path const& root)
         Check(xray.header.hasValue && xray.header.agentCapacity == 3 && !xray.header.criticGroups.empty()
                 && xray.header.hasCriticInput,
             "the X-ray of a team has a row per agent, the centralized critic's input and its value");
+        std::vector<std::size_t> counts(xray.layout.agents);
+        std::size_t total = 0;
+        for (auto const& record : xray.records)
+        {
+            if (record.terminal) continue;
+            for (std::size_t agent = 0; agent < counts.size(); ++agent)
+            {
+                if (record.Row(xray.layout, agent)[ppokit::view::XrayLayout::Available] == 1.F)
+                {
+                    ++counts[agent];
+                    ++total;
+                }
+            }
+        }
+        Outcome const audit = Run("xray-audit --project \"" + team.string() + "\" --policy checkpoints/policy.ppokit"
+            " --xray-file checkpoints/evaluation_smoke.xray");
+        Json const report = Json::parse(audit.output, nullptr, false);
+        Check(audit.code == 0 && report.is_object() && report.at("agent_decisions") == Json(counts)
+                && report.at("decisions") == total && report.at("episodes") == xray.episodes.size()
+                && !report.contains("action_counts"),
+            "team audit: count available decisions by slot across episodes: " + audit.output);
     }
 
     // A native network library has no shadow: the evaluation goes on, without X-ray.
