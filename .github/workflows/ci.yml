@@ -163,6 +163,14 @@ jobs:
             "$bin/ppokit-run" train --project "$work/my_$template" --updates 1000 --until-passed "my_${template}_validation"
             "$bin/ppokit-run" eval --project "$work/my_$template" --suite "my_${template}_confirmation"
           done
+          # Then they change a rule of the game and build again: the project must get the new library.
+          sed 's/PaddleHalfWidth = 0.1;/PaddleHalfWidth = 0.09;/' "$work/my_pong/task.hpp" > "$work/task.hpp"
+          if cmp -s "$work/task.hpp" "$work/my_pong/task.hpp"; then echo "the edit changed nothing" >&2; exit 1; fi
+          cp "$work/task.hpp" "$work/my_pong/task.hpp"
+          cmake --build "$work/build"
+          extension=so
+          if [ "$RUNNER_OS" = "Windows" ]; then extension=dll; fi
+          cmp "$work/build/my_pong/my_pong_environment.$extension" "$work/my_pong/my_pong_environment.$extension"
 
       # Validate the installed Pong project with the build registry unavailable.
       - name: Train the Pong example with the installed ppokit-run
