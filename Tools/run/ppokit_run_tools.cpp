@@ -246,7 +246,15 @@ void RequireSuite(schema::Project const& a, schema::Project const& b, std::strin
     {
         fs::path const report = eval::EvaluationReportPath(project->Checkpoints(), name);
         if ((!report.empty() && fs::exists(report)) || !fs::is_regular_file(project->Task())) return;
-        auto const suites = ProjectSuites(*project, schema::LoadTaskSchema(project->Task()));
+        std::vector<eval::EvaluationSuite> suites;
+        try
+        {
+            suites = ProjectSuites(*project, schema::LoadTaskSchema(project->Task()));
+        }
+        catch (std::exception const&)
+        {
+            return; // An unreadable draft in eval/ does not prevent the comparison of two journals.
+        }
         if (std::any_of(suites.begin(), suites.end(), [&](auto const& suite) { return suite.name == name; })) return;
         if (project == &b)
             throw std::runtime_error("compare: no evaluation suite named '" + name + "' in eval/" + AvailableSuites(suites));

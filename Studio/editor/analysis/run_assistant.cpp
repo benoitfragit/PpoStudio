@@ -389,10 +389,16 @@ std::string WhyNotJudged(runtime::RunLog const& log)
     std::string const span = std::to_string(Span);
     if (log.updates.size() < Span)
         return "It needs " + span + " updates and this run has " + std::to_string(log.updates.size()) + ": train longer.";
-    if (!Complete(log))
-        return "It needs " + span + " updates in a row, each with finished episodes, and the same reward weights. "
-               "Train longer, or make the episodes shorter than an update.";
     auto const first = log.updates.end() - Span;
+    if (std::any_of(first, log.updates.end(), [](auto const& row) { return row.rewards.episodes == 0; }))
+        return "No episode ended during some of its last " + span + " updates: train longer, or make the episodes "
+               "shorter than an update.";
+    if (std::any_of(log.weightChanges.begin(), log.weightChanges.end(),
+            [&](auto const& change) { return change.fromUpdate >= first->update; }))
+        return "The reward weights changed during the last " + span + " updates: train longer with these weights.";
+    if (!Complete(log))
+        return "Some values of its last " + span + " updates are missing or not finite. Training may have diverged: read "
+               "the health verdicts, then try a lower learning rate from an earlier checkpoint.";
     if (std::any_of(first, log.updates.end(), [&](auto const& row) { return row.stage != first->stage; }))
         return "The curriculum stage changed during the last " + span + " updates: train longer on this stage.";
     return {};

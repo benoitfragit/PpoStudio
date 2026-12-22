@@ -60,7 +60,14 @@ int main()
     unjudged(shorter, "this run has 5");
     auto unfinished = healthy;
     unfinished.updates.back().rewards.episodes = 0;
-    unjudged(unfinished, "finished episodes");
+    unjudged(unfinished, "No episode ended");
+    auto diverged = healthy;
+    diverged.updates.back().rewards.episodeReturnMean = std::numeric_limits<double>::quiet_NaN();
+    unjudged(diverged, "may have diverged");
+    auto reweighted = healthy;
+    reweighted.weightChanges.emplace_back();
+    reweighted.weightChanges.back().fromUpdate = healthy.updates.back().update;
+    unjudged(reweighted, "reward weights changed");
     auto moved = healthy;
     moved.updates.back().stage = "second";
     unjudged(moved, "stage changed");
