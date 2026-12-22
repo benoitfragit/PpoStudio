@@ -162,7 +162,7 @@ char const* HealthClass(Health health) noexcept
     return "unknown";
 }
 
-char const* HealthWord(Health health) noexcept
+char const* HealthWord(Health health, bool tooEarly) noexcept
 {
     switch (health)
     {
@@ -175,10 +175,10 @@ char const* HealthWord(Health health) noexcept
     case Health::Unknown:
         break;
     }
-    return "Inconclusive";
+    return tooEarly ? "Too early" : "Inconclusive";
 }
 
-char const* TrendWord(Trend trend) noexcept
+char const* TrendWord(Trend trend, bool tooEarly) noexcept
 {
     switch (trend)
     {
@@ -191,12 +191,12 @@ char const* TrendWord(Trend trend) noexcept
     case Trend::Unknown:
         break;
     }
-    return "no trend yet";
+    return tooEarly ? "no trend yet" : "inconclusive trend";
 }
 
-std::string Badge(Health health)
+std::string Badge(Health health, bool tooEarly)
 {
-    return std::string("<span class=\"badge ") + HealthClass(health) + "\">" + HealthWord(health) + "</span>";
+    return std::string("<span class=\"badge ") + HealthClass(health) + "\">" + HealthWord(health, tooEarly) + "</span>";
 }
 
 /** @brief "What it is. Healthy: typical." from a help entry, or empty without one. */
@@ -282,8 +282,8 @@ std::string HeaderSection(runtime::RunLog const& log, RunReportOptions const& op
 std::string CardHtml(HealthCard const& card)
 {
     std::string html = std::string("<div class=\"card ") + HealthClass(card.health) + "\"><h3>" + EscapeHtml(card.title)
-        + Badge(card.health) + "</h3>";
-    html += "<p><strong>" + EscapeHtml(card.value) + "</strong> <span class=\"muted\">(" + TrendWord(card.trend)
+        + Badge(card.health, card.tooEarly) + "</h3>";
+    html += "<p><strong>" + EscapeHtml(card.value) + "</strong> <span class=\"muted\">(" + TrendWord(card.trend, card.tooEarly)
         + ")</span></p>";
     html += "<p>" + EscapeHtml(card.message) + "</p>";
     if (HelpEntry const* const help = card.metric.empty() ? nullptr : FindHelp(card.metric))
@@ -296,7 +296,7 @@ std::string CardHtml(HealthCard const& card)
 std::string QuestionHtml(LearningQuestion const& question)
 {
     std::string html = std::string("<div class=\"card ") + HealthClass(question.health) + "\"><h3>"
-        + EscapeHtml(question.question) + Badge(question.health) + "</h3>";
+        + EscapeHtml(question.question) + Badge(question.health, question.tooEarly) + "</h3>";
     html += "<p><strong>" + EscapeHtml(question.verdict) + "</strong></p>";
     html += "<p class=\"muted\">Measured by " + EscapeHtml(question.technical);
     for (LearningFigure const& figure : question.figures)

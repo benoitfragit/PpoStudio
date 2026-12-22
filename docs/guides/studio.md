@@ -143,6 +143,13 @@ five tabs:
   exploring, does the critic track changes in its targets), each with a verdict and curves.
   A suggested setting links to Training. Explained variance alone cannot tell you
   whether to raise or lower the critic learning rate.
+  Studio and the HTML report need 15 updates to compare two five-update entropy
+  windows ten updates apart. A gap, a change of stage or reward weights, or a
+  window with missing actor samples makes the comparison inconclusive.
+  Mean entropy within 0.01 nats of zero prompts a check of legal actions or
+  continuous action deviation. A single legal action gives zero entropy, and
+  a Gaussian can have zero differential entropy with nonzero deviation.
+  Check sampled actions before concluding that exploration stopped.
 - **Probes** shows the recorded output distribution and parameter gradient norms per
   block. Check the update number and how many blocks had parameters and observed
   outputs. A gap in an output curve means no usable measurement. A zero output can come
