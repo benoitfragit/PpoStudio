@@ -138,11 +138,17 @@ struct TuneContext final
     bool runner = true;
     /** @brief Whether the project has an evaluation suite: it ranks the candidates. */
     bool hasSuite = true;
+    /** @brief Suites of the project that can score a trial, the one that validates trainings first. */
+    std::vector<std::string> suites;
+    /** @brief Settings that change nothing in this project: no Gaussian action, no memory... */
+    std::vector<core::PpoParameter> idleSettings;
+    /** @brief Whether a trial of one change is running ("Try one change on several seeds"). */
+    bool tryingChange = false;
     /** @brief Whether a search may start, or a winner be applied, now (nothing else runs). */
     bool idle = true;
     /** @brief Whether a search is running. */
     bool searching = false;
-    /** @brief Console lines of the search in progress, oldest first; null without one. */
+    /** @brief Console lines of the search or trial in progress, oldest first; null without one. */
     std::vector<std::string> const* console = nullptr;
 };
 
@@ -153,6 +159,8 @@ enum class TuneAction
     Search,
     /** @brief Write the winner into training.json (editor::ApplyTuneWinner). */
     Apply,
+    /** @brief Start the trial set up in the section "Try one change on several seeds". */
+    TryChange,
 };
 
 class TunePanel final

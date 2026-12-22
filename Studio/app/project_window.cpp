@@ -15,6 +15,7 @@
 #include "ppokit/editor/task_actions.hpp"
 #include "ppokit/editor/tune_document.hpp"
 #include "ppokit/artifacts/artifact.hpp"
+#include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/component/native_module.hpp"
 #include "ppokit/eval/best_store.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
@@ -117,6 +118,8 @@ constexpr char TimelineCommandWord[] = " timeline ";
 constexpr char TuneVerb[] = "Searching settings";
 /** @brief The word of a console command line that says it started a search of settings. */
 constexpr char TuneCommandWord[] = " tune ";
+constexpr char TrialVerb[] = "Trying a change";
+constexpr char TrialCommandWord[] = " sweep ";
 /** @brief Share of the threads of the PC a search trains on at the same time: the studio stays responsive. */
 constexpr std::size_t TuneThreadDivisor = 2;
 
@@ -340,7 +343,10 @@ void ProjectWindow::Open()
             bool const separateTeamNetworks = task_ && task_->maximumAgents > 1
                 && std::filesystem::path(project_.networkLibrary).stem() == "ppokit_graph_network";
             training_ = std::make_unique<TrainSettingsView>(project_.Training(), separateTeamNetworks);
-            training_->ShowTune(project_.Checkpoints());
+            std::vector<editor::SeedTrialInput> inputs;
+            for (std::filesystem::path const& file : {project_.Training(), project_.Task(), project_.Network()})
+                inputs.push_back({file, file.lexically_relative(project_.root)});
+            training_->ShowTune(project_.Checkpoints(), std::move(inputs));
         }
     }
     catch (std::exception const& error)
@@ -577,6 +583,7 @@ bool ProjectWindow::Launch(schema::ProjectCommand command)
     running_ = command;
     timelineRunning_ = false;
     tuneRunning_ = false;
+    trialRunning_ = false;
     // A training starts with its observers on environment 0; the saved settings say how many it steps.
     runEnvironments_ = command == schema::ProjectCommand::Train && training_
         ? training_->Document().Values().Environments() : 1;
@@ -678,6 +685,41 @@ void ProjectWindow::BeginReadOnlyRun()
 
 bool ProjectWindow::LaunchTune(std::uint64_t budgetUpdates)
 {
+    std::size_t const parallel = std::thread::hardware_concurrency() / TuneThreadDivisor;
+    return LaunchSearch([&] { return TuneArguments(project_.root, parallel, budgetUpdates); }, "Searching for good settings");
+}
+
+bool ProjectWindow::LaunchTrial(editor::SeedTrial const& trial)
+{
+    if (std::string const problem = editor::SeedTrialProblem(trial); !problem.empty())
+    {
+        Report(problem, true);
+        return false;
+    }
+    std::filesystem::path spec;
+    auto const arguments = [&] {
+        spec = editor::NextSeedTrialPath(project_.Checkpoints());
+        std::filesystem::create_directories(spec.parent_path());
+        artifacts::WriteFileAtomically(spec, [&](std::ostream& out) { out << editor::SeedTrialSpec(trial); },
+            artifacts::AtomicWriteOptions::Binary(), "trial");
+        std::size_t const parallel = std::max<std::size_t>(1, std::thread::hardware_concurrency() / TuneThreadDivisor);
+        return std::vector<std::string>{"sweep", "--project", project_.root.u8string(), "--spec", spec.u8string(),
+            "--parallel", std::to_string(parallel)};
+    };
+    // Refused while a trial runs: that one goes on.
+    if (!LaunchSearch(arguments, "Trying one change on " + std::to_string(trial.seeds) + " seeds"))
+    {
+        // A trial that never started must not hide the verdict of the last one.
+        std::error_code ignored;
+        if (!spec.empty()) std::filesystem::remove(spec, ignored);
+        return false;
+    }
+    trialRunning_ = true;
+    return true;
+}
+
+bool ProjectWindow::LaunchSearch(std::function<std::vector<std::string>()> const& command, std::string const& what)
+{
     Poll();
     if (ConfigurationLocked())
     {
@@ -709,8 +751,7 @@ bool ProjectWindow::LaunchTune(std::uint64_t budgetUpdates)
     }
     try
     {
-        std::size_t const parallel = std::thread::hardware_concurrency() / TuneThreadDivisor;
-        std::vector<std::string> const arguments = TuneArguments(project_.root, parallel, budgetUpdates);
+        std::vector<std::string> const arguments = command();
         // The search supervises its own trainings: the studio has no session with it, and Stop ends it.
         process_.Start(program, arguments, project_.root);
         control_.reset();
@@ -725,7 +766,7 @@ bool ProjectWindow::LaunchTune(std::uint64_t budgetUpdates)
     // A search trains copies: the project is read, as by an evaluation, and its settings are not touched.
     tuneRunning_ = true;
     BeginReadOnlyRun();
-    Report(std::string("Searching for good settings") + (unsaved ? " (changes saved first)." : "."), false);
+    Report(what + (unsaved ? " (changes saved first)." : "."), false);
     return true;
 }
 
@@ -904,7 +945,7 @@ void ProjectWindow::Poll()
         }
         console_.push_back("< exit code " + std::to_string(code));
         std::string const what = timelineRunning_ ? "The timeline build"
-            : (tuneRunning_ ? "The search of settings" : schema::CommandName(*running_));
+            : (trialRunning_ ? "The trial" : tuneRunning_ ? "The search of settings" : schema::CommandName(*running_));
         ReportEnd(what, code);
         if (escalated_) Report(what + " exceeded its stop timeout and was terminated.", true);
         if (viewerForRun_) RequestViewerStop();
@@ -915,7 +956,9 @@ void ProjectWindow::Poll()
             evaluation_->RefreshResults();
         // A search just wrote its summary: the Training page reads it again.
         if (tuneRunning_ && training_ && training_->Tune() != nullptr) training_->Tune()->Refresh();
+        if (trialRunning_ && training_ && training_->Trial() != nullptr) training_->Trial()->Refresh();
         tuneRunning_ = false;
+        trialRunning_ = false;
         // A training may have kept snapshots, a timeline has new scores: the Time machine reads again.
         timeMachine_.Refresh();
         timelineRunning_ = false;
@@ -1167,7 +1210,7 @@ std::string ProjectWindow::RunStateText() const
 {
     if (running_)
     {
-        char const* verb = timelineRunning_ ? TimelineVerb : (tuneRunning_ ? TuneVerb : Verb(*running_));
+        char const* verb = timelineRunning_ ? TimelineVerb : (trialRunning_ ? TrialVerb : tuneRunning_ ? TuneVerb : Verb(*running_));
         if (stopRequested_)
         {
             verb = "Stopping";
@@ -1482,7 +1525,7 @@ void ProjectWindow::ReportEnd(std::string const& what, int code)
     else if (userStopped_ && tuneRunning_)
     {
         // Ended at the user's request: the exit code of a killed program is not an error.
-        Report("Search stopped; your settings are unchanged.", false);
+        Report(trialRunning_ ? "Trial stopped; your settings are unchanged." : "Search stopped; your settings are unchanged.", false);
     }
     else if (userStopped_)
     {
@@ -1821,7 +1864,8 @@ void ProjectWindow::DrawTraining()
     if (training_)
     {
         TuneContext context = TuneState();
-        std::vector<std::string> const console = tuneRunning_ ? ConsoleSince(TuneCommandWord) : std::vector<std::string>();
+        std::vector<std::string> const console = tuneRunning_
+            ? ConsoleSince(trialRunning_ ? TrialCommandWord : TuneCommandWord) : std::vector<std::string>();
         context.console = tuneRunning_ ? &console : nullptr;
         std::optional<TuneAction> const asked = training_->Draw(context);
         if (asked == std::optional<TuneAction>(TuneAction::Search))
@@ -1831,6 +1875,10 @@ void ProjectWindow::DrawTraining()
         else if (asked == std::optional<TuneAction>(TuneAction::Apply))
         {
             ApplyTune();
+        }
+        else if (asked == std::optional<TuneAction>(TuneAction::TryChange))
+        {
+            LaunchTrial(training_->Trial()->Trial());
         }
         return;
     }
@@ -2219,13 +2267,43 @@ std::vector<std::string> ProjectWindow::ConsoleSince(char const* commandWord) co
     return std::vector<std::string>(console_.begin() + static_cast<std::ptrdiff_t>(start), console_.end());
 }
 
+std::vector<core::PpoParameter> ProjectWindow::IdleSettings() const
+{
+    using core::PpoParameter;
+    // The actor and the critic of a graph have their own optimizers: the weight of the value loss changes nothing.
+    std::vector<PpoParameter> idle{PpoParameter::ValueCoefficient};
+    bool const gaussian = !task_ || std::any_of(task_->actions.begin(), task_->actions.end(),
+        [](auto const& group) { return group.head == schema::ActionHead::Gaussian; });
+    if (!gaussian)
+        idle.insert(idle.end(), {PpoParameter::InitialLogStd, PpoParameter::MinimumLogStd, PpoParameter::MaximumLogStd});
+    // Sequences only matter to a memory, or to a component that may hold one.
+    auto const remembers = [](auto const& node) {
+        return node.type == "gru" || node.type == "lstm" || node.type.rfind("component:", 0) == 0;
+    };
+    auto const holdsMemory = [&](editor::Network network) {
+        auto const& nodes = network_->Document().At(network).nodes;
+        return std::any_of(nodes.begin(), nodes.end(), remembers);
+    };
+    if (network_ && !holdsMemory(editor::Network::Actor) && !holdsMemory(editor::Network::Critic))
+        idle.push_back(PpoParameter::SequenceLength);
+    return idle;
+}
+
 TuneContext ProjectWindow::TuneState() const
 {
     TuneContext context;
     context.runner = TrainsWithRunner();
     context.hasSuite = evaluation_ && !evaluation_->Document().Suites().empty();
     context.idle = !ConfigurationLocked();
-    context.searching = tuneRunning_;
+    context.searching = tuneRunning_ && !trialRunning_;
+    context.tryingChange = trialRunning_;
+    context.idleSettings = IdleSettings();
+    if (evaluation_)
+    {
+        for (bool const validation : {true, false})
+            for (editor::EditableSuite const& suite : evaluation_->Document().Suites())
+                if (suite.duringTraining == validation) context.suites.push_back(suite.name);
+    }
     return context;
 }
 

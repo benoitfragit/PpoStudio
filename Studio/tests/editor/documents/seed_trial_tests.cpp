@@ -1,0 +1,181 @@
+/**
+ * @file seed_trial_tests.cpp
+ * @brief "Try one change on several seeds" without a training: the sweep it writes, the
+ *        numbered files, the verdict of a summary in plain words, the progress of a run.
+ */
+#include "ppokit/editor/seed_trial.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+
+namespace {
+
+namespace fs = std::filesystem;
+using namespace ppokit;
+using core::PpoParameter;
+using State = editor::SeedTrialResult::State;
+using Json = nlohmann::ordered_json;
+
+int failures = 0;
+
+void Check(bool condition, std::string const& description)
+{
+    if (condition) return;
+    std::cerr << "FAILED: " << description << '\n';
+    ++failures;
+}
+
+bool Has(std::string const& text, char const* part) { return text.find(part) != std::string::npos; }
+
+void WriteText(fs::path const& file, std::string const& text)
+{
+    fs::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary) << text;
+}
+
+editor::SeedTrial Trial()
+{
+    editor::SeedTrial trial;
+    trial.current = 0.0003;
+    trial.tried = 0.0009;
+    trial.suite = "pong_validation";
+    return trial;
+}
+
+std::string Summary(Json const& row, int failedCurrent = 0, int failedTried = 0)
+{
+    return Json{{"rank_by", "success.rate"},
+        {"configurations", Json::array({Json{{"settings", "current"}, {"failed", failedCurrent}}, Json{{"settings", "tried"}, {"failed", failedTried}}})},
+        {"reference", Json{{"comparisons", Json::array({row})}}}}.dump();
+}
+
+void Problems()
+{
+    Check(editor::SeedTrialProblem(Trial()).empty(), "a valid trial can start");
+    auto trial = Trial();
+    trial.tried = trial.current;
+    Check(Has(editor::SeedTrialProblem(trial), "differs from the current"), "the same value twice is refused");
+    trial = Trial();
+    trial.tried = 5.0;
+    Check(Has(editor::SeedTrialProblem(trial), "range"), "a value out of range is refused");
+    trial = Trial();
+    trial.seeds = 5;
+    Check(Has(editor::SeedTrialProblem(trial), "Fewer than 6 seeds"), "seeds that cannot conclude are refused");
+    trial = Trial();
+    Check(!editor::CanTry(PpoParameter::Seed) && !editor::CanTry(PpoParameter::RolloutSteps) && editor::CanTry(PpoParameter::Clip),
+        "the seed and the data per update cannot be tried on equal terms");
+    trial.suite.clear();
+    Check(Has(editor::SeedTrialProblem(trial), "evaluation suite"), "a trial needs a suite");
+}
+
+void Specs()
+{
+    Json const spec = Json::parse(editor::SeedTrialSpec(Trial()));
+    Check(spec.at("schema") == "ppokit.sweep/1" && spec.at("seeds").size() == 8 && spec.at("seeds").at(0) == 1
+            && spec.at("settings").at(1).at("ppo").at("actor_learning_rate") == 0.0009
+            && spec.at("reference").at("settings") == spec.at("settings").at(0).at("name"),
+        "the sweep compares the tried value with the current one: " + spec.dump());
+    auto choice = Trial();
+    choice.parameter = PpoParameter::LearningRateSchedule;
+    choice.current = 0.0;
+    choice.tried = 1.0;
+    Check(Json::parse(editor::SeedTrialSpec(choice)).at("settings").at(1).at("ppo").at("learning_rate_schedule") == "kl_adaptive",
+        "a choice is written by its name");
+    auto whole = Trial();
+    whole.parameter = PpoParameter::Epochs;
+    whole.current = 4;
+    whole.tried = 8;
+    Check(Json::parse(editor::SeedTrialSpec(whole)).at("settings").at(1).at("ppo").at("epochs").is_number_unsigned(),
+        "a whole number is written as one");
+}
+
+void Results(fs::path const& checkpoints)
+{
+    Check(editor::ReadLastSeedTrial(checkpoints).state == State::None, "a project starts without a trial");
+    fs::path const first = editor::NextSeedTrialPath(checkpoints);
+    Check(first.filename() == "trial-1.json", "the first trial is number 1");
+    WriteText(first, editor::SeedTrialSpec(Trial()));
+    Check(editor::ReadLastSeedTrial(checkpoints).state == State::Unfinished, "a trial without a summary did not finish");
+    fs::path const summary = first.parent_path() / "trial-1.sweep" / "summary.json";
+
+    Json row{{"better", 8}, {"worse", 0}, {"equal", 0}, {"median_difference", 0.25}, {"p_value", 0.0078},
+        {"adjusted_p_value", 0.0078}, {"verdict", "better"}};
+    WriteText(summary, Summary(row));
+    auto result = editor::ReadLastSeedTrial(checkpoints);
+    auto text = editor::DescribeSeedTrial(result, "Learning rate");
+    Check(result.state == State::Better && result.trial.tried == 0.0009 && result.trial.seeds == 8
+            && text.headline == "Learning rate 0.0009 is better than 0.0003." && Has(text.detail, "Better on 8")
+            && Has(text.detail, "p 0.0078"),
+        "a clear gain is said: " + text.headline + " " + text.detail);
+    row["verdict"] = "worse";
+    WriteText(summary, Summary(row));
+    text = editor::DescribeSeedTrial(editor::ReadLastSeedTrial(checkpoints), "Learning rate");
+    Check(Has(text.headline, "is worse than") && Has(text.detail, "Keep 0.0003."), "a loss says to keep the value: " + text.detail);
+    row["verdict"] = "no difference shown";
+    row["median_difference"] = nullptr;
+    WriteText(summary, Summary(row));
+    text = editor::DescribeSeedTrial(editor::ReadLastSeedTrial(checkpoints), "Learning rate");
+    Check(Has(text.headline, "No difference shown") && Has(text.detail, "does not mean that they are equal"),
+        "an open question stays open: " + text.detail);
+    WriteText(summary, Summary(Json{{"not_carried_out", 2}, {"verdict", "not compared"}}));
+    result = editor::ReadLastSeedTrial(checkpoints);
+    Check(result.state == State::NotCompared && Has(editor::DescribeSeedTrial(result, "Learning rate").headline, "2 trainings"),
+        "trainings that did not end give no verdict");
+    row = Json{{"better", 0}, {"worse", 3}, {"equal", 5}, {"median_difference", 0.0}, {"adjusted_p_value", 0.25}, {"verdict", "no difference shown"}};
+    WriteText(summary, Summary(row, 0, 3));
+    text = editor::DescribeSeedTrial(editor::ReadLastSeedTrial(checkpoints), "Learning rate");
+    Check(Has(text.detail, "Trainings that failed: 3 with 0.0009, 0 with 0.0003."), "failed trainings are said: " + text.detail);
+    row["worse"] = 0;
+    row["equal"] = 8;
+    WriteText(summary, Summary(row));
+    text = editor::DescribeSeedTrial(editor::ReadLastSeedTrial(checkpoints), "Learning rate");
+    Check(Has(text.headline, "gave the same scores") && Has(text.detail, "More seeds will not help"),
+        "a setting without effect is not an open question: " + text.detail);
+    WriteText(summary, Summary(row, 8, 8));
+    text = editor::DescribeSeedTrial(editor::ReadLastSeedTrial(checkpoints), "Learning rate");
+    Check(Has(text.headline, "every training failed"), "no verdict when nothing trained: " + text.headline);
+
+    // The project files are compared with the copy the trial was made from.
+    fs::path const project = checkpoints.parent_path() / "task.json";
+    std::vector<editor::SeedTrialInput> const inputs{{project, "task.json"}};
+    WriteText(project, "one");
+    WriteText(first.parent_path() / "trial-1.sweep" / "base" / "task.json", "one");
+    Check(!editor::ReadLastSeedTrial(checkpoints, inputs).outdated, "an unchanged project keeps its verdict");
+    WriteText(project, "two");
+    Check(editor::ReadLastSeedTrial(checkpoints, inputs).outdated, "a changed project says that the verdict is older");
+
+    WriteText(summary, "{");
+    Check(editor::ReadLastSeedTrial(checkpoints).state == State::Unfinished, "a damaged summary gives no verdict");
+
+    WriteText(first.parent_path() / "trial-10.json", R"({"settings": [{"ppo": {}}, {"ppo": {}}]})");
+    Check(editor::ReadLastSeedTrial(checkpoints).state == State::Unfinished, "a damaged trial gives no verdict");
+    WriteText(first.parent_path() / "trial-x.json", "{}");
+    Check(editor::NextSeedTrialPath(checkpoints).filename() == "trial-11.json", "trials are numbered, 10 after 9");
+}
+
+void Progress()
+{
+    auto const progress = editor::ParseSeedTrialProgress({"Sweep: 16 runs (2 settings x 1 weight sets x 8 seeds), 16 to run",
+        "  start current__base__seed1", "  done  current__base__seed1", "  failed tried__base__seed1: no"});
+    Check(progress.total == 16 && progress.done == 2, "the progress counts the trainings that ended");
+}
+
+} // namespace
+
+int main()
+{
+    fs::path const root = fs::temp_directory_path() / "ppokit_seed_trial_tests";
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+    Problems();
+    Specs();
+    Results(root / "checkpoints");
+    Progress();
+    fs::remove_all(root, ignored);
+    if (failures == 0) std::cout << "PPOKit seed trial tests passed\n";
+    return failures == 0 ? 0 : 1;
+}

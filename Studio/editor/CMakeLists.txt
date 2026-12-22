@@ -9,6 +9,7 @@ add_library(ppokit_editor STATIC
     documents/evaluation_document.cpp
     documents/timeline_document.cpp
     documents/tune_document.cpp
+    documents/seed_trial.cpp
     documents/train_settings_document.cpp
     training/settings_layout.cpp
     training/train_start.cpp

@@ -48,7 +48,7 @@ it shows the message, which is also the first line of the page.
 | Environment | Set up | Which simulation, with which scenario settings? |
 | Task | Set up | What does the agent see, control and get rewarded for? |
 | Network | Set up | Which blocks turn observations into actions and values? |
-| Training | Train | Which PPO settings, and could better ones be found? |
+| Training | Train | Which PPO settings, could better ones be found, and is a change really better? |
 | Curriculum | Train | Should training start easy, and how far has it got? |
 | Evaluation | Train | On which seeds, and with which pass conditions, is the policy judged? |
 | Run | Follow | Is the training going well, right now? |
@@ -110,6 +110,15 @@ Opening the comparison leaves the ranking and training files unchanged. Studio
 keeps the comparison open when the same challenger returns after a refresh. If a
 multi-seed summary names a challenger but the results cannot be paired reliably,
 Studio replaces the link with a warning about the inconsistent summary.
+
+**Try one change on several seeds** answers "is this value really better, or was it luck?".
+Choose a setting, a value and the number of seeds. Studio trains the current value and the new
+one on the same seeds, on copies of the project, then says *better*, *worse* or *no difference
+shown*. When it is better, **Use** puts the value in the page, and **Save** keeps it. Example and
+advice: [My agent does not learn, step 5](why-not-learning.md#5-repeat-on-several-seeds). The seed
+and the data per update are not offered: at the same number of updates, more data is more
+experience, not a better setting. A verdict made before the project changed says so. Each
+trial keeps its runs in `checkpoints/seed-trials/`: you can delete that folder to free space.
 
 ### Curriculum
 

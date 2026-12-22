@@ -11,7 +11,7 @@ inside it, `cd ..` first.
 | 2 | Does the reward say what I want? | `rewards` | Run → Rewards |
 | 3 | Is a layer of the network stuck? | `train --probe-every` | Run → Probes |
 | 4 | Did my change help this run? | `compare` | Run → Compare |
-| 5 | Does it help on other seeds too? | `sweep` with a `reference` | command line only |
+| 5 | Does it help on other seeds too? | `sweep` with a `reference` | Training → Try one change on several seeds |
 | 6 | Can the computer look for me? | `tune` | Training → Find good settings |
 
 ## 1. Read the report
@@ -109,7 +109,20 @@ step 5 exists.
 
 ## 5. Repeat on several seeds
 
-Describe the two settings in a file, `rate.json`, beside the project:
+**In Studio**, open **Training → Try one change on several seeds → Try a change...** Choose the
+setting and the value to try, then click **Try it on 8 seeds**. Studio trains the current value and
+the new one on the same seeds. On `mypong` it takes less than a minute, then it answers:
+
+```
+Learning rate 0.0006 is worse than 0.0003.
+Better on 1, worse on 6, equal on 1 of 8 seeds (success.rate on 'mypong_validation' after 150 updates, median difference -0.1094; p 0.0469). Keep 0.0003.
+```
+
+When the new value is better, a **Use** button puts it in your settings. Your settings do not
+change otherwise.
+
+**On the command line**, you can also compare several settings or reward weights at once. Describe
+the settings in a file, `rate.json`, beside the project:
 
 ```json
 {

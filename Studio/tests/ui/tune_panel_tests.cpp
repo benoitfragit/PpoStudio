@@ -500,6 +500,72 @@ void LeaderboardWidths(fs::path const& folder)
     Check(Has(wide, "Changes") && Has(draw(1400.F), "Changes"), "the column headers return after resizing");
 }
 
+/** @brief "Try one change on several seeds": its fields, what it asks, its verdict and "Use". */
+void OneChange(fs::path const& folder)
+{
+    fs::path const training = folder / "trial" / "training.json";
+    fs::path const checkpoints = folder / "trial" / "checkpoints";
+    WriteText(training, R"({ "schema": "ppokit.train/1", "ppo": { "actor_learning_rate": 0.0003 } })");
+    Page page(training, checkpoints);
+    page.context.suites = {"validation", "confirmation"};
+    page.context.idleSettings = {PpoParameter::ActorLearningRate};
+    Frame(page);
+    Click(page, page.view.Trial()->LastHotspots().open);
+    Check(page.view.Trial()->Trial().parameter != PpoParameter::ActorLearningRate
+            && page.view.Trial()->Trial().parameter != PpoParameter::RolloutSteps,
+        "a setting that changes nothing in the project is not offered");
+    page.context.idleSettings.clear();
+    page.view.ShowTune(checkpoints);
+    Frame(page);
+    std::string text = Frame(page);
+    Check(Has(text, "Try one change on several seeds") && Has(text, "another seed can say the opposite")
+            && !Has(text, "Value to try"),
+        "the section says what it is for and stays short: " + text);
+    Click(page, page.view.Trial()->LastHotspots().open);
+    text = Frame(page);
+    Check(Has(text, "Value to try") && Has(text, "Compared with the current value, 0.0003")
+            && Has(text, "Try it on 8 seeds") && Has(text, "16 trainings of 150 updates"),
+        "opened, it gives the current value and the cost: " + text);
+    Click(page, page.view.Trial()->LastHotspots().start);
+    editor::SeedTrial const& asked = page.view.Trial()->Trial();
+    Check(page.asked == std::optional<TuneAction>(TuneAction::TryChange) && asked.current == 0.0003
+            && asked.tried != asked.current && asked.suite == "validation",
+        "the button asks for the trial, scored on the validation suite");
+
+    page.asked.reset();
+    editor::SeedTrial few = asked;
+    few.seeds = 3;
+    page.view.Trial()->SetTrial(few);
+    text = Frame(page);
+    Click(page, page.view.Trial()->LastHotspots().start);
+    Check(!page.asked && Has(text, "cannot tell a difference from luck"), "too few seeds are refused with the reason: " + text);
+
+    std::vector<std::string> const console{"Sweep: 16 runs (2 settings", "  done  current__base__seed1"};
+    page.context.tryingChange = true;
+    page.context.idle = false;
+    page.context.console = &console;
+    Check(Has(Frame(page), "1 of 16 trainings done"), "a running trial shows how far it is");
+    page.context.tryingChange = false;
+    page.context.idle = true;
+    page.context.console = nullptr;
+
+    editor::SeedTrial done = asked;
+    done.tried = 0.0009;
+    fs::path const spec = editor::NextSeedTrialPath(checkpoints);
+    WriteText(spec, editor::SeedTrialSpec(done));
+    WriteText(spec.parent_path() / "trial-1.sweep" / "summary.json",
+        R"({"rank_by": "success.rate", "configurations": [], "reference": {"comparisons": [{"better": 8, "worse": 0, "equal": 0,
+            "median_difference": 0.2, "adjusted_p_value": 0.0078, "verdict": "better"}]}})");
+    page.view.Trial()->Refresh();
+    text = Frame(page);
+    Check(Has(text, "Learning rate 0.0009 is better than 0.0003.") && Has(text, "Use 0.0009"),
+        "the verdict comes with the value to use: " + text);
+    Click(page, page.view.Trial()->LastHotspots().use);
+    Check(page.view.Document().Values()[PpoParameter::ActorLearningRate] == 0.0009 && page.view.Dirty(),
+        "Use puts the value in the page, unsaved");
+    Check(!Has(Frame(page), "Use 0.0009"), "a value in use is not offered again");
+}
+
 int Run()
 {
     ImGui::CreateContext();
@@ -520,6 +586,7 @@ int Run()
     SeedComparison();
     Section(folder);
     LeaderboardWidths(folder);
+    OneChange(folder);
     fs::remove_all(folder, ignored);
     ImGui::DestroyContext();
     if (failures != 0)

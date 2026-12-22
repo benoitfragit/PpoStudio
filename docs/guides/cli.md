@@ -631,9 +631,10 @@ ppokit-run sweep --project DIR --spec FILE [--parallel N] [--resume]
 ```
 
 Trains a **copy** of the project for every combination of settings × weights × seeds,
-evaluates each copy on one suite, and ranks the configurations. The project itself is
-never written (see [Copies of a project](#copies-of-a-project), which `tune` shares). The
-spec (`ppokit.sweep/1`):
+evaluates each copy on one suite, and ranks the configurations. The settings of the
+project are never written (see [Copies of a project](#copies-of-a-project), which `tune` shares).
+To try one value of one setting without writing a file, use **Training → Try one change on several
+seeds** in Studio. The spec (`ppokit.sweep/1`):
 
 ```json
 {
@@ -662,7 +663,8 @@ Keys: `updates` (required), `seeds` (required, 0 to 4294967295), `suite` (requir
 {"Channel": weight}}`), `rank_by` (a metric the suite reports, built-in or of the task such
 as `success.rate`; default: the suite's own goal, its first `"best"` criterion, else its
 first gate, else `mean_return`), `threads` (per run, default 1),
-`output` (relative to the spec; default `<spec name>.sweep`, outside the project),
+`output` (relative to the spec; default `<spec name>.sweep`; outside
+the project, or in its checkpoints folder),
 `reference` (compares the other configurations with one of them, below). An
 existing output that holds runs is refused unless `--resume`, which runs only the unfinished
 runs (a start that was refused leaves nothing but the lock file, so the next start is not

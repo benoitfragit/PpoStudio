@@ -8,6 +8,11 @@ add_executable(PPOKitTuneDocumentTests editor/documents/tune_document_tests.cpp)
 target_link_libraries(PPOKitTuneDocumentTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitTuneDocumentTests COMMAND PPOKitTuneDocumentTests)
 
+# "Try one change on several seeds": the sweep it writes and what its summary says, without a training.
+add_executable(PPOKitSeedTrialTests editor/documents/seed_trial_tests.cpp)
+target_link_libraries(PPOKitSeedTrialTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitSeedTrialTests COMMAND PPOKitSeedTrialTests)
+
 add_executable(PPOKitRunSeriesTests editor/analysis/run_series_tests.cpp)
 target_link_libraries(PPOKitRunSeriesTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitRunSeriesTests COMMAND PPOKitRunSeriesTests)

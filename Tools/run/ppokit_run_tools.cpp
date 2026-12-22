@@ -1012,10 +1012,14 @@ SweepSpec ReadSweep(fs::path const& path, fs::path const& project)
     // Beside the spec unless it says otherwise: the project folder itself is never written.
     fs::path const folder = fs::absolute(path).parent_path();
     spec.output = folder / root.value("output", path.stem().string() + ".sweep");
-    if (Within(spec.output, project))
+    // Its checkpoints folder is the exception: no copy of the project holds it, and `tune` writes there too.
+    fs::path const checkpoints = schema::LoadProject(project).Checkpoints();
+    bool const besideRuns = Within(spec.output, checkpoints) && !Within(checkpoints, spec.output)
+        && !Within(spec.output, checkpoints / editor::TuneFolderName);
+    if (Within(spec.output, project) && !besideRuns)
     {
         throw std::runtime_error(path.string() + ": the sweep output " + spec.output.string()
-            + " is inside the project; the project is never written: put the spec or its \"output\" outside it");
+            + " is inside the project; put the spec or its \"output\" outside it, or in a new folder of its checkpoints");
     }
     if (!root.contains("updates") || !root.at("updates").is_number_unsigned() || root.at("updates").get<std::uint64_t>() == 0)
     {

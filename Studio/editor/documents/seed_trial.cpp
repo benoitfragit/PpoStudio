@@ -1,0 +1,243 @@
+#include "ppokit/editor/seed_trial.hpp"
+
+#include "ppokit/editor/number_text.hpp"
+#include "ppokit/editor/seed_comparison.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <charconv>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <stdexcept>
+#include <system_error>
+
+namespace ppokit::editor {
+namespace {
+
+namespace fs = std::filesystem;
+using Json = nlohmann::ordered_json;
+
+constexpr char TrialPrefix[] = "trial-";
+constexpr char CurrentName[] = "current";
+constexpr char TriedName[] = "tried";
+constexpr int ShownDigits = 4;
+
+/** @brief Number of a spec file `trial-N.json`; 0 for any other file. */
+std::size_t TrialNumber(fs::path const& file)
+{
+    std::string const stem = file.stem().u8string();
+    std::string const prefix = TrialPrefix;
+    if (file.extension() != ".json" || stem.rfind(prefix, 0) != 0) return 0;
+    std::size_t number = 0;
+    char const* const end = stem.data() + stem.size();
+    auto const read = std::from_chars(stem.data() + prefix.size(), end, number);
+    return read.ec == std::errc() && read.ptr == end ? number : 0;
+}
+
+std::size_t LastTrialNumber(fs::path const& folder)
+{
+    std::size_t last = 0;
+    std::error_code error;
+    for (fs::directory_iterator entry(folder, error), end; !error && entry != end; entry.increment(error))
+        last = std::max(last, TrialNumber(entry->path()));
+    return last;
+}
+
+fs::path TrialPath(fs::path const& checkpoints, std::size_t number)
+{
+    return checkpoints / SeedTrialFolderName / (TrialPrefix + std::to_string(number) + ".json");
+}
+
+Json ReadJson(fs::path const& file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return Json::parse(in);
+}
+
+Json Written(core::PpoParameter parameter, double value)
+{
+    core::PpoParameterSpec const& spec = core::SpecOf(parameter);
+    if (spec.choices != nullptr) return spec.choices[static_cast<std::size_t>(value)];
+    if (spec.integral) return static_cast<std::uint64_t>(value);
+    return value;
+}
+
+double ReadValue(core::PpoParameter parameter, Json const& value)
+{
+    if (!value.is_string()) return value.get<double>();
+    return static_cast<double>(core::FindChoice(parameter, value.get<std::string>()).value());
+}
+
+SeedTrial ReadTrial(Json const& spec)
+{
+    SeedTrial trial;
+    Json const& current = spec.at("settings").at(0).at("ppo");
+    if (!current.is_object() || current.empty()) throw std::runtime_error("a trial changes one setting");
+    Json const& tried = spec.at("settings").at(1).at("ppo");
+    std::string const name = current.begin().key();
+    trial.parameter = core::FindPpoParameter(name).value();
+    trial.current = ReadValue(trial.parameter, current.at(name));
+    trial.tried = ReadValue(trial.parameter, tried.at(name));
+    trial.updates = spec.at("updates").get<std::uint64_t>();
+    trial.seeds = spec.at("seeds").size();
+    trial.suite = spec.at("suite").get<std::string>();
+    return trial;
+}
+
+std::optional<std::string> Bytes(fs::path const& file)
+{
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return std::nullopt;
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+std::size_t Failed(Json const& summary, char const* settings)
+{
+    for (Json const& configuration : summary.at("configurations"))
+        if (configuration.at("settings") == settings) return configuration.at("failed").get<std::size_t>();
+    return 0;
+}
+
+std::string Seeds(std::size_t count)
+{
+    return std::to_string(count) + (count == 1 ? " seed" : " seeds");
+}
+
+} // namespace
+
+bool CanTry(core::PpoParameter parameter) noexcept
+{
+    return parameter != core::PpoParameter::Seed && parameter != core::PpoParameter::RolloutSteps;
+}
+
+std::string SeedTrialProblem(SeedTrial const& trial)
+{
+    if (trial.suite.empty()) return "Add an evaluation suite first (Evaluation page): it gives the scores.";
+    if (!core::AcceptsValue(trial.parameter, trial.tried)) return "This value is outside the range of the setting.";
+    if (trial.current == trial.tried) return "Choose a value to try that differs from the current one.";
+    if (trial.updates == 0) return "Each training needs at least one update.";
+    if (std::size_t const fewest = FewestSeedsToConclude(1); trial.seeds < fewest)
+        return "Fewer than " + Seeds(fewest) + " cannot tell a difference from luck.";
+    return {};
+}
+
+std::string SeedTrialSpec(SeedTrial const& trial)
+{
+    std::string const name = core::SpecOf(trial.parameter).name;
+    Json seeds = Json::array();
+    for (std::size_t seed = 1; seed <= trial.seeds; ++seed) seeds.push_back(seed);
+    Json const settings = Json::array({Json{{"name", CurrentName}, {"ppo", Json{{name, Written(trial.parameter, trial.current)}}}},
+        Json{{"name", TriedName}, {"ppo", Json{{name, Written(trial.parameter, trial.tried)}}}}});
+    return Json{{"schema", "ppokit.sweep/1"}, {"updates", trial.updates}, {"seeds", seeds}, {"suite", trial.suite},
+               {"settings", settings}, {"reference", Json{{"settings", CurrentName}}}}
+               .dump(2) + "\n";
+}
+
+fs::path NextSeedTrialPath(fs::path const& checkpoints)
+{
+    return TrialPath(checkpoints, LastTrialNumber(checkpoints / SeedTrialFolderName) + 1);
+}
+
+SeedTrialResult ReadLastSeedTrial(fs::path const& checkpoints, std::vector<SeedTrialInput> const& inputs)
+{
+    SeedTrialResult result;
+    std::size_t const number = LastTrialNumber(checkpoints / SeedTrialFolderName);
+    if (number == 0) return result;
+    fs::path const spec = TrialPath(checkpoints, number);
+    result.state = SeedTrialResult::State::Unfinished;
+    result.folder = spec.parent_path() / (spec.stem().u8string() + ".sweep");
+    try
+    {
+        result.trial = ReadTrial(ReadJson(spec));
+        result.outdated = std::any_of(inputs.begin(), inputs.end(),
+            [&](SeedTrialInput const& input) { return Bytes(input.file) != Bytes(result.folder / "base" / input.inCopy); });
+        fs::path const file = result.folder / "summary.json";
+        if (!fs::is_regular_file(file)) return result;
+        Json const summary = ReadJson(file);
+        Json const& row = summary.at("reference").at("comparisons").at(0);
+        result.metric = summary.at("rank_by").get<std::string>();
+        if (row.contains("not_carried_out"))
+        {
+            result.notCarriedOut = row.at("not_carried_out").get<std::size_t>();
+            result.state = SeedTrialResult::State::NotCompared;
+            return result;
+        }
+        result.failedCurrent = Failed(summary, CurrentName);
+        result.failedTried = Failed(summary, TriedName);
+        result.better = row.at("better").get<std::size_t>();
+        result.worse = row.at("worse").get<std::size_t>();
+        result.equal = row.at("equal").get<std::size_t>();
+        if (row.at("median_difference").is_number()) result.medianDifference = row.at("median_difference").get<double>();
+        result.pValue = row.at("adjusted_p_value").get<double>();
+        std::string const verdict = row.at("verdict").get<std::string>();
+        result.state = verdict == "better" ? SeedTrialResult::State::Better
+            : verdict == "worse"           ? SeedTrialResult::State::Worse
+                                           : SeedTrialResult::State::NoDifference;
+    }
+    catch (std::exception const&)
+    {
+        result.state = SeedTrialResult::State::Unfinished;
+    }
+    return result;
+}
+
+std::string SeedTrialValue(core::PpoParameter parameter, double value)
+{
+    core::PpoParameterSpec const& spec = core::SpecOf(parameter);
+    if (spec.choices != nullptr && value >= 0.0 && value < static_cast<double>(spec.choiceCount))
+        return spec.choices[static_cast<std::size_t>(value)];
+    return spec.integral ? FixedText(value, 0) : GeneralText(value, ShownDigits);
+}
+
+SeedTrialText DescribeSeedTrial(SeedTrialResult const& result, std::string const& name)
+{
+    using State = SeedTrialResult::State;
+    if (result.state == State::None) return {};
+    SeedTrial const& trial = result.trial;
+    std::string const tried = SeedTrialValue(trial.parameter, trial.tried);
+    std::string const current = SeedTrialValue(trial.parameter, trial.current);
+    if (result.state == State::Unfinished)
+        return {"The last trial did not finish.", "It was stopped, or ppokit-run refused it: the Console says why."};
+    if (result.state == State::NotCompared)
+        return {"No verdict: " + std::to_string(result.notCarriedOut) + " trainings did not end as planned.",
+            "Read the run.log files in " + result.folder.u8string() + ", remove the cause, then start again."};
+    if (result.failedCurrent == trial.seeds && result.failedTried == trial.seeds)
+        return {"No verdict: every training failed, with both values.",
+            "Read a run.log file in " + result.folder.u8string() + ": the cause is not this setting."};
+    std::string const outdated = result.outdated ? "Measured before the last changes to the project. " : "";
+    std::string detail = outdated + "Better on " + std::to_string(result.better) + ", worse on " + std::to_string(result.worse)
+        + ", equal on " + std::to_string(result.equal) + " of " + Seeds(trial.seeds) + " (" + result.metric + " on '"
+        + trial.suite + "' after " + std::to_string(trial.updates) + " updates";
+    if (result.medianDifference) detail += ", median difference " + GeneralText(*result.medianDifference, ShownDigits);
+    detail += "; p " + GeneralText(result.pValue, 3) + "). ";
+    if (result.failedCurrent + result.failedTried != 0)
+        detail += "Trainings that failed: " + std::to_string(result.failedTried) + " with " + tried + ", "
+            + std::to_string(result.failedCurrent) + " with " + current + ". A failure is worse than any score. ";
+    if (result.equal == trial.seeds)
+        return {name + " " + tried + " and " + current + " gave the same scores.",
+            detail + "Either this setting changes nothing in this project, or the suite cannot tell them apart. More seeds "
+                     "will not help: try another setting, a longer training or a harder suite."};
+    if (result.state == State::Better)
+        return {name + " " + tried + " is better than " + current + ".",
+            detail + "The seeds agree more than luck explains. Confirm it on a suite this trial did not use."};
+    if (result.state == State::Worse)
+        return {name + " " + tried + " is worse than " + current + ".", detail + "Keep " + current + "."};
+    return {"No difference shown between " + name + " " + tried + " and " + current + ".",
+        detail + "Luck could explain this. It does not mean that they are equal: more seeds can show a smaller difference."};
+}
+
+SeedTrialProgress ParseSeedTrialProgress(std::vector<std::string> const& lines)
+{
+    SeedTrialProgress progress;
+    for (std::string const& line : lines)
+    {
+        unsigned long long total = 0;
+        if (std::sscanf(line.c_str(), "Sweep: %llu runs", &total) == 1) progress.total = static_cast<std::size_t>(total);
+        else if (line.rfind("  done  ", 0) == 0 || line.rfind("  failed ", 0) == 0) ++progress.done;
+    }
+    return progress;
+}
+
+} // namespace ppokit::editor
