@@ -88,9 +88,9 @@ std::string CompactValue(SettingsJson const& value);
 
 /**
  * @brief A long text cut for display: its first `limit` bytes (never inside a UTF-8
- *        character), then "... (N characters)". A shorter text is returned whole.
+ *        character), then "... (N characters)". `counted` false leaves the count out. A shorter text is returned whole.
  */
-std::string ShortenText(std::string_view text, std::size_t limit);
+std::string ShortenText(std::string_view text, std::size_t limit, bool counted = true);
 
 /**
  * @brief True when CompactValue(value) says everything `value` holds. False when it only

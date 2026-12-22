@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ppokit::studio {
@@ -18,8 +19,14 @@ namespace {
 
 /** @brief The title of a view is this much larger than body text. */
 constexpr float ViewTitleScale = 1.3F;
-/** @brief Widest purpose sentence of a header, as a share of the reading column. */
-constexpr float PurposeWidthShare = 0.7F;
+/** @brief Size of the names of the tabs of a page, as a share of body text. */
+constexpr float PageTabScale = 1.15F;
+/** @brief Room between two tabs of a page, in font sizes. */
+constexpr float PageTabGapInEms = 1.4F;
+/** @brief Thickness of the line under the tab shown, in font sizes. */
+constexpr float PageTabLineInEms = 0.13F;
+/** @brief Radius of the dot of a page, in text lines. */
+constexpr float PageMarkInLines = 0.18F;
 /** @brief Diameter of the dot of a status line, in font sizes. */
 constexpr float StatusDotInEms = 0.42F;
 /** @brief Leave room for the name and a readable line of help beside the controls. */
@@ -37,6 +44,11 @@ constexpr float ThinBarInEms = 0.25F;
 
 /** @brief Middle of each action of the header drawn last (ViewActionCenter). */
 std::vector<ImVec2> lastActionCenters;
+/** @brief Tabs of the next header (SetPageTabs), the one shown, the one clicked and where they were drawn. */
+std::vector<PageTab> pageTabs;
+std::size_t pageTabShown = 0;
+std::optional<std::size_t> pageTabClicked;
+std::vector<ImVec2> pageTabCenters;
 
 /** @brief End of the visible part of an ImGui label: its "##identifier" suffix is not shown. */
 char const* VisibleEnd(char const* label) noexcept
@@ -87,7 +99,85 @@ void FaintLine(char const* text)
     ImGui::PopStyleColor();
 }
 
+/** @brief One tab: its name, a line under the one shown, and its dot. */
+void DrawPageTab(std::size_t index)
+{
+    PageTab const& tab = pageTabs[index];
+    bool const shown = index == pageTabShown;
+    float const em = ImGui::GetFontSize();
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * PageTabScale);
+    ImVec2 const text = ImGui::CalcTextSize(tab.label.c_str());
+    float const mark = tab.mark == PageMark::None ? 0.F : em;
+    ImVec2 const corner = ImGui::GetCursorScreenPos();
+    ImVec2 const size(text.x + mark, ImGui::GetFrameHeight());
+    ImGui::PushID("page-tab");
+    if (ImGui::InvisibleButton(tab.label.c_str(), size)) pageTabClicked = index;
+    ImGui::PopID();
+    bool const hovered = ImGui::IsItemHovered();
+    ItemTooltip(tab.help.c_str(), tab.mark == PageMark::Problem ? ImGuiHoveredFlags_None : ImGuiHoveredFlags_ForTooltip);
+    pageTabCenters[index] = ImVec2(corner.x + size.x * 0.5F, corner.y + size.y * 0.5F);
+    // Drawn as text of the window: the names of the pages can be read and copied like any other.
+    ImVec2 const next = ImGui::GetCursorScreenPos();
+    ImGui::SetCursorScreenPos(ImVec2(corner.x, corner.y + (size.y - text.y) * 0.5F));
+    ImGui::TextColored(shown || hovered ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : MutedText, "%s", tab.label.c_str());
+    ImGui::PopFont();
+    if (shown)
+    {
+        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(corner.x, corner.y + size.y - em * PageTabLineInEms),
+            ImVec2(corner.x + text.x, corner.y + size.y), ImGui::GetColorU32(PrimaryAccent));
+    }
+    DrawPageMark(tab.mark, ImVec2(corner.x + size.x - em * 0.3F, pageTabCenters[index].y));
+    ImGui::SetCursorScreenPos(next);
+}
+
+/** @brief The title of a view, or the tabs of its menu entry, then the "?" of its purpose. */
+void DrawTitle(char const* title, char const* purpose)
+{
+    ImGui::BeginGroup();
+    pageTabCenters.assign(pageTabs.size(), ImVec2(0.F, 0.F));
+    if (pageTabs.empty()) TitleText(title, ViewTitleScale);
+    ImVec2 const start = ImGui::GetCursorScreenPos();
+    for (std::size_t index = 0; index < pageTabs.size(); ++index)
+    {
+        if (index != 0) ImGui::SetCursorScreenPos(ImVec2(ImGui::GetItemRectMax().x + ImGui::GetFontSize() * PageTabGapInEms, start.y));
+        DrawPageTab(index);
+    }
+    if (purpose != nullptr && purpose[0] != '\0') HelpMark(purpose);
+    // Dear ImGui refuses a group that ends on a moved cursor, outside of what it holds.
+    else if (!pageTabs.empty()) ImGui::SetCursorScreenPos(start);
+    ImGui::EndGroup();
+}
+
 } // namespace
+
+void DrawPageMark(PageMark mark, ImVec2 center)
+{
+    if (mark == PageMark::None) return;
+    ImDrawList& drawList = *ImGui::GetWindowDrawList();
+    float const radius = ImGui::GetTextLineHeight() * PageMarkInLines;
+    if (mark == PageMark::Unsaved) drawList.AddCircle(center, radius, ImGui::GetColorU32(MutedText));
+    else drawList.AddCircleFilled(center, radius,
+            ImGui::GetColorU32(HealthColor(mark == PageMark::Problem ? editor::Health::Watch : editor::Health::Good)));
+}
+
+void SetPageTabs(std::vector<PageTab> tabs, std::size_t shown)
+{
+    pageTabs = std::move(tabs);
+    pageTabShown = shown;
+    pageTabClicked.reset();
+    pageTabCenters.clear();
+}
+
+std::optional<std::size_t> TakePageTab()
+{
+    pageTabs.clear();
+    return std::exchange(pageTabClicked, std::nullopt);
+}
+
+ImVec2 PageTabCenter(std::size_t index)
+{
+    return index < pageTabCenters.size() ? pageTabCenters[index] : ImVec2(0.F, 0.F);
+}
 
 bool BeginViewColumn(char const* id)
 {
@@ -107,7 +197,7 @@ std::optional<std::size_t> ViewHeader(char const* title, char const* purpose,
 {
     float const lineStart = ImGui::GetCursorPosX();
     float const available = ImGui::GetContentRegionAvail().x;
-    TitleText(title, ViewTitleScale);
+    DrawTitle(title, purpose);
     float const titleWidth = ImGui::GetItemRectSize().x;
     std::optional<std::size_t> clicked;
     lastActionCenters.clear();
@@ -144,14 +234,6 @@ std::optional<std::size_t> ViewHeader(char const* title, char const* purpose,
             lastActionCenters.emplace_back((minimum.x + maximum.x) * 0.5F, (minimum.y + maximum.y) * 0.5F);
             ++index;
         }
-    }
-    if (purpose != nullptr && purpose[0] != '\0')
-    {
-        ImGui::PushTextWrapPos(lineStart + available * PurposeWidthShare);
-        ImGui::PushStyleColor(ImGuiCol_Text, MutedText);
-        ImGui::TextUnformatted(purpose);
-        ImGui::PopStyleColor();
-        ImGui::PopTextWrapPos();
     }
     ImGui::Spacing();
     return clicked;
@@ -277,9 +359,7 @@ void SettingExplanation(char const* explanation)
 {
     if (explanation != nullptr && explanation[0] != '\0')
     {
-        ImGui::PushStyleColor(ImGuiCol_Text, FaintText);
-        ImGui::TextWrapped("%s", explanation);
-        ImGui::PopStyleColor();
+        HelpMark(explanation);
     }
     if (ImGui::TableGetColumnCount() > 1) ImGui::TableNextColumn();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * ValueFieldInEms);
@@ -319,7 +399,7 @@ bool SettingState(SettingMark mark, char const* note)
     return reset;
 }
 
-bool AdvancedSettingsLink(std::size_t count, bool& shown, char const* summary)
+bool AdvancedSettingsLink(std::size_t count, bool& shown)
 {
     std::string const label = shown ? std::string("Hide advanced settings###advanced-settings")
                                     : "Show " + std::to_string(count) + " advanced setting" + (count == 1 ? "" : "s")
@@ -327,17 +407,6 @@ bool AdvancedSettingsLink(std::size_t count, bool& shown, char const* summary)
     if (ImGui::TextLink(label.c_str()))
     {
         shown = !shown;
-    }
-    if (!shown && summary != nullptr && summary[0] != '\0')
-    {
-        ImGui::SameLine();
-        PushMonoFont();
-        ImGui::PushStyleColor(ImGuiCol_Text, FaintText);
-        ImGui::PushTextWrapPos(0.F);
-        ImGui::TextUnformatted(summary);
-        ImGui::PopTextWrapPos();
-        ImGui::PopStyleColor();
-        PopMonoFont();
     }
     return shown;
 }

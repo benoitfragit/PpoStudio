@@ -17,86 +17,107 @@ ppokit-studio --check task.json network.json   # validate a network, no window (
 
 **Question: which project do I work on?** Open a folder that holds a `project.json`, reopen
 one of the recent projects (the Studio never searches the disk), or **New project**: pick a
-card (Reach, Pong, Team, Memory, the [templates](templates.md)), a name and a parent
-folder, and optionally "Use a curriculum". Create writes the same files as `ppokit-new`
+card (Reach, Pong, Team, Memory, the [templates](templates.md)), a name and a folder, and
+optionally "Use a curriculum". Create writes the same files as `ppokit-new`
 and opens the project. A template project has C++ sources: build it once (see the
-[quickstart](../../README.md)) before Train; until then the Network page reports
-`component library not found: <name>_visualiser`.
+[quickstart](../../README.md)) before Train; until then Train, Evaluate and Play are dimmed,
+and hovering over them gives the commands.
 
 ## The project window
 
 The top bar names the project and what is running. It holds **Train**, **Evaluate** and
 **Play** (Pause and Stop while a program runs; Stop asks the run to save at the next update
 boundary, Kill ends it at once). Unsaved network or training changes are saved before a
-launch. **Launch settings...** chooses, for this window only: start from scratch
-(the former run is archived) or resume, the training budget (additional updates or an
-absolute target; by default the length written in `project.json`, else 100 more updates), the policy evaluated and played (BEST, LATEST, a custom file),
-collection threads, **Keep learning history** (`--history-every`, needed by the Time
-machine) and the graceful stop timeout.
+launch. A training that `project.json` stops at a goal (`--until-passed`) ends with "Goal reached at
+update N. Press Play to watch it."
+
+**Launch settings...** opens a small panel with the choices of this window: **Start** (as the project
+says, continue, or from scratch: the former run is archived), **Length** (more updates, or up to an
+update; by default the length written in `project.json`, else 100 more updates) and **History**
+(**Keep learning history**, `--history-every`, needed by the Time machine; already ticked when
+the project asks for it, as Pong does). Behind **Show N advanced settings**: probes, threads, the
+policy evaluated and played (BEST, LATEST, a custom file) and how long Studio waits for a stopped
+training.
 
 For a single-agent project that trains with `ppokit-run` and `ppokit_graph_network`,
-check **Record PPO probes** and choose the interval in updates (initially 10).
-Inspect the results in **Run → Probes**. Smaller intervals grow the journal faster.
-Unchecking restores the project command, including any interval it declares.
+check **Launch settings → Show N advanced settings → Probes** and choose the interval in updates (initially 10).
+Inspect the results in **Training → Progress → Probes**. Smaller intervals grow the journal faster.
+Unchecking restores the project command, including any interval it declares:
+a project made by `ppokit-new` or New project may already record probes with the box unticked.
 If an older module refuses the option, uncheck it or update the runner and graph
 module together. This choice stays in the current window.
 
-The menu has four parts. A page whose files have a problem carries an amber dot; hovering
-it shows the message, which is also the first line of the page.
+The menu has six entries, in the order of the work. Two of them have tabs. An amber dot marks
+a page whose files have a problem: hover over it to read the message. A green dot marks a
+training in progress, a grey ring unsaved changes. A **?** beside a name holds its explanation:
+hover over it.
 
-| Page | Group | The question it answers |
+| Entry | Tab | The question it answers |
 |---|---|---|
 | Overview | | Where does my project stand? |
-| Environment | Set up | Which simulation, with which scenario settings? |
-| Task | Set up | What does the agent see, control and get rewarded for? |
-| Network | Set up | Which blocks turn observations into actions and values? |
-| Training | Train | Which PPO settings, could better ones be found, and is a change really better? |
-| Curriculum | Train | Should training start easy, and how far has it got? |
-| Evaluation | Train | On which seeds, and with which pass conditions, is the policy judged? |
-| Run | Follow | Is the training going well, right now? |
-| Time machine | Follow | How did the agent learn, and when did it click? |
-| Console | Follow | What did the program print? |
+| Environment | Task | What does the agent see, control and get rewarded for? |
+| | Settings | With which settings does the simulation run? |
+| | Curriculum | Should training start easy, and how far has it got? |
+| Network | | Which blocks turn observations into actions and values? |
+| Training | Settings | Which PPO settings, could better ones be found, and is a change really better? |
+| | Progress | Is the training going well, right now? |
+| | Time machine | How did the agent learn, and when did it click? |
+| Evaluation | | On which seeds, and with which conditions, is the agent judged? |
+| Console | | What did the program print? |
 
 ### Overview
 
-One block, "Last training": when it ran and for how long, the curve of the mean episode
-reward, three figures (BEST, LATEST, the last evaluation) and, with a curriculum, the
-current stage. A project never trained shows nothing yet. The link **How it learns** draws
-one PPO update as boxes (collect, advantages, policy, critic, repeat) with the project's own
-numbers; for a team it adds what MAPPO changes.
+First the agent. **Last training** says when it ran and for how long, and draws the mean episode
+reward, with three figures (BEST, LATEST, the last evaluation) and, with a curriculum, the
+current stage. **Open progress** shows the full curves. A project that came with its model
+but not its journal says **Trained**, without a curve. A new one says **Not trained yet**.
 
-### Environment and Task
+Then the project, one line per part; a name opens its page. **Show how it learns** draws one PPO
+update as boxes (collect, advantages, policy, critic, repeat) with the project's own numbers; for
+a team it adds what MAPPO changes.
 
-Environment shows the simulation library and the scenario settings it accepts; a value is
-editable only where the environment allows it. Task shows `task.json`: observation groups,
-actions, reward channels, metrics. The task is set by the environment library: change it in
-`task.json` and rebuild.
+### Environment
+
+**Task** shows `task.json`: what the agent sees, what it controls, what it is rewarded for (a table:
+**Reward**, **Name**, **Weight**) and the metrics it is judged on. The environment library
+sets the task: click **Open task.json**, change it, then rebuild. **Change a kind** changes the type of an action here;
+it needs a rebuild and a new training too. **Show details** gives the files and the scenario parameters.
+
+**Settings** exists only when the project has a settings file. A value is editable only where the
+environment allows it.
+
+**Curriculum** exists only when `project.json` declares a curriculum, as the templates do. It holds
+the switch **Use a curriculum** (`"curriculumEnabled"` in `project.json`), then the stages of
+`curriculum.json` and the progress of the current run. Switching it off keeps both.
 
 ### Network
 
 The actor and critic graphs of `network.json`, and the Observers canvas (what feeds the
 viewer). "+ Add block" opens the palette; drag a block onto the canvas or onto a wire.
 Drag from pin to pin to wire. Double-click a block for its settings. Delete removes,
-Ctrl+Z / Ctrl+Y undo and redo, Ctrl+S saves. The status line runs the same validation as
-training after every change, and the faulty node, port or wire turns red with the message.
+Ctrl+Z / Ctrl+Y undo and redo, Ctrl+S saves. The mouse wheel zooms, the middle button moves the
+canvas. The status line runs the same validation as training after every change, and the faulty
+node, port or wire turns red with the message.
 Components are the "Custom" family; "Add a DLL..." copies a library into `components/`.
 Block reference: [Network blocks](blocks.md).
 
-### Training
+### Training: Settings
 
-The Training page edits the PPO settings in `training.json`. A status line says whether
-the values work together. In a narrow window each control and its reset link move
-below the explanation. Section subtitles wrap below their titles when space runs out.
-The five settings that matter most come first (learning rate, horizon, data per update,
-exploration, parallel environments), each with a sentence, a suited widget and its state
-("default", or a Reset link when `training.json` sets it). Ctrl+click a slider to type an exact
-number. The rest is behind **Show N advanced settings**. **Find good
-settings** runs `ppokit-run tune` and shows its leaderboard (a score over fewer seeds than
+This tab edits the PPO settings in `training.json`. A status line says whether the values work
+together. The five settings that matter most come first (learning rate, horizon, data per update,
+exploration, parallel environments), each with its state ("default", or a Reset link when
+`training.json` sets it). The **?** beside a name says what the setting does. Rates and
+sizes have **/2** and **x2** beside the number. The rest is behind **Show N advanced settings**. In a narrow window each
+control moves below its name.
+
+Under the settings, two buttons help you to improve them.
+
+**Find good settings** runs `ppokit-run tune` and shows its leaderboard (a score over fewer seeds than
 the search ran says how many failed, `0.75 (1 failed)`: a failed seed counts against its
-candidate); nothing changes in `training.json` until you click **Apply**. Apply refuses a
-search measured on another `training.json`, `task.json`, `network.json`, `project.json`,
-curriculum, environment library or suite than the project has now, and says which file
-changed: search again.
+candidate). Nothing changes in `training.json` until you click **Apply these settings**. That
+button refuses a search measured on another `training.json`, `task.json`, `network.json`,
+`project.json`, curriculum, environment library or suite than the project has now, and says which
+file changed: search again.
 
 In a narrow window, the leaderboard lists scores below each candidate. The label
 next to each score gives the update budget for that stage of the search. Long
@@ -114,7 +135,7 @@ keeps the comparison open when the same challenger returns after a refresh. If a
 multi-seed summary names a challenger but the results cannot be paired reliably,
 Studio replaces the link with a warning about the inconsistent summary.
 
-**Try one change on several seeds** answers "is this value really better, or was it luck?".
+**Try a change...** answers "is this value really better, or was it luck?".
 Choose a setting, a value and the number of seeds. Studio trains the current value and the new
 one on the same seeds, on copies of the project, then says *better*, *worse* or *no difference
 shown*. Each trial takes seeds that no trial of the project used. After a gain, **Confirm on N new
@@ -125,38 +146,17 @@ and the data per update are not offered: at the same number of updates, more dat
 experience, not a better setting. A verdict made before the project changed says so. Each
 trial keeps its runs in `checkpoints/seed-trials/`: you can delete that folder to free space.
 
-### Curriculum
-
-The stages of `curriculum.json`, the switch that turns the curriculum on or off
-(`"curriculumEnabled"` in `project.json`), and the progress of the current run.
-
-### Evaluation
-
-One tab per suite of `eval/`, and "+ Add suite". The results come first: the BEST, the
-last evaluation on demand, then the campaigns of the training journal, newest first, with
-"passed" or the first condition that failed. Below, the rules as sentences: the scenarios
-(seeds, episodes per seed), the pass conditions, whether a campaign runs every N updates
-during training, and the criteria that decide whether a passing campaign replaces the BEST.
-A suite that `ppokit-run` would refuse is never saved.
-
-In BEST results, **termination rate** is the built-in `success_rate`, the fraction of
-episodes that ended by termination instead of truncation. A missed ball ends a
-Pong episode too. Use the task metric `success.rate` to gate or rank Pong by
-wins. Check the default `success_rate` gate when adding a suite.
-
-### Run
+### Training: Progress
 
 The curves and the health of the last training, live while it runs, read from
-`checkpoints/metrics.jsonl`. A summary line says in plain words whether it goes well, then
-six tabs:
+`checkpoints/metrics.jsonl`. A summary line says in plain words whether it goes well.
 
 **Open report** writes the page of [`ppokit-run report`](cli.md#report) as `checkpoints/report.html` and
 opens it in your browser: the verdict, the curves with what they mean, and the learning
-assistant, in one file that you can send as it is.
+assistant, in one file that you can send as it is. The **...** menu beside it stops following the
+run, or reads the journal again now.
 
-- **Compare** overlays a reference project A with the displayed run B. Enter A's folder,
-  optionally a suite, and choose **Compare runs**. Refresh the snapshot after either run
-  changes. See [comparison checks and limitations](cli.md#compare).
+Six tabs give the detail:
 
 - **Rewards**: the return per episode and what its trend means; "Where the return comes
   from", one row per reward channel with its share and its weight. While the Studio
@@ -169,7 +169,7 @@ assistant, in one file that you can send as it is.
   invalidates an earlier audit. No settings change.
   Below it are at most three questions (is the policy changing at a safe pace, is it still
   exploring, does the critic track changes in its targets), each with a verdict and curves.
-  A suggested setting links to Training. Explained variance alone cannot tell you
+  A suggested setting links to **Training → Settings**. Explained variance alone cannot tell you
   whether to raise or lower the critic learning rate.
   Studio and the HTML report need 15 updates to compare two five-update entropy
   windows ten updates apart. A gap, a change of stage or reward weights, or a
@@ -185,7 +185,7 @@ assistant, in one file that you can send as it is.
   saturation, so the warning requires an explicit tanh or sigmoid label. A small
   gradient on one update cannot establish that learning has stopped. Recording
   depends on the backend. The graph MAPPO runner exports these events at the
-  configured interval. For a single-agent graph, use **Record PPO probes** or start training with
+  configured interval. For a single-agent graph, use **Launch settings → Probes** or start training with
   [`--probe-every N`](cli.md) and open the project to inspect the recorded updates.
   Open **Inspect block values** for the selected network at its latest probe.
   Each row gives the output count, mean, standard deviation, range and recorded
@@ -193,17 +193,20 @@ assistant, in one file that you can send as it is.
   A gradient can be recorded independently of the output count.
 - **Speed**: where the time goes (decisions, environment, record, update) and what would
   make training faster.
-- **Settings**: the run's hyper-parameters, read only.
+- **Settings used**: the settings this run was started with, read only.
+- **Compare** overlays a reference project A with the displayed run B. Enter A's folder,
+  optionally a suite, and choose **Compare runs**. Refresh the snapshot after either run
+  changes. See [comparison checks and limitations](cli.md#compare).
 
 "Open viewer" starts `ppokit-viewer` on the run's world. The verdicts are explained in
 [PPO step by step](../tutorial-ppo.md#5-read-the-run-the-health-verdicts).
 
-### Time machine
+### Training: Time machine
 
 The same seeded episodes replayed by the policy of update 0, 25, 50...: how the agent
 learned and where it clicked. It needs a learning history: tick **Keep learning
-history** in the launch settings (or train with `--history-every N`). **Build timeline**
-runs `ppokit-run timeline`. Then the page shows "where it clicked" in one sentence, the
+history** at the bottom of the page or in the launch settings (or train with `--history-every N`).
+**Build timeline** runs `ppokit-run timeline`. Then the page shows "where it clicked" in one sentence, the
 score against the update (click a point or drag the slider), **Play** (the viewer opens on
 that snapshot with all snapshots loaded: PageUp and PageDown switch at the same step), and
 **Compare with** (a second snapshot) and **Flip A/B**.
@@ -229,6 +232,31 @@ edited (seeds, episodes, gates: the scores and pass marks shown are the former s
 unsaved edits included, since a build saves them first); the task contract changed; or the
 file does not record its suite and task and cannot be checked.
 
+### Evaluation
+
+One tab per suite of `eval/`, and **+ Add suite**. A suite is a test: games the agent never trained
+on, and what it must reach. **Evaluate now** plays the suite shown; **Evaluate** in the top bar plays
+them all and opens this page.
+
+The rules are a table:
+
+| Rule | What you choose |
+|---|---|
+| **Play** | the seeds, and the number of games for each |
+| **Pass if** | the conditions. Without any, the suite always passes: it only measures. **Metrics** shows what a condition can use |
+| **During training** | whether the suite also runs every N updates, and what more it must reach for the training to be finished |
+| **Keep as BEST** | the criteria that decide whether a passing agent replaces the BEST. **Never** until you add one with **Change** |
+| **Name** | the name of the suite and of its file, with **Duplicate** and **Remove** |
+
+The results are below: the BEST, the last evaluation on demand, then the campaigns of the training,
+newest first, with "passed" or the first condition that failed. A suite that `ppokit-run` would refuse
+is never saved.
+
+In BEST results, **termination rate** is the built-in `success_rate`, the fraction of
+episodes that ended by termination instead of truncation. A missed ball ends a
+Pong episode too. Use the task metric `success.rate` to gate or rank Pong by
+wins. Check the default `success_rate` gate when adding a suite.
+
 ### Console
 
 What `ppokit-run` printed for the last Train, Evaluate, Play or timeline.
@@ -237,5 +265,5 @@ What `ppokit-run` printed for the last Train, Evaluate, Play or timeline.
 
 The Studio supervises a run through a UDP session (`"controlProtocol": "udp/1"` in
 `project.json`): pause, resume, stop with a save, reward weights applied at the next update
-boundary. A training started from a terminal is not supervised; the Run page still follows
+boundary. A training started from a terminal is not supervised; the Progress tab still follows
 its journal.

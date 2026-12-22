@@ -40,7 +40,7 @@ Benchmark of 'squad' (.): 3 updates, 1 environment, nothing is written into the 
 | update | PPO epochs over the rollout | `--threads`, fewer `epochs`, a larger `minibatch` |
 | inference | one decision of the deterministic policy, what a game would pay | |
 
-The Studio's Run page has the same split live (Speed tab).
+The Studio shows the same split live in **Training → Progress → Speed**.
 
 ## `--threads`
 

@@ -171,7 +171,7 @@ ppokit-viewer --view mypong_visualiser \
 | Home | start again |
 
 At update 0 the paddle drifts while the ball falls beside it. At update 150 it waits under
-the ball. In `ppokit-studio`, the **Time machine** page does the same with a slider.
+the ball. In `ppokit-studio`, **Training → Time machine** does the same with a slider.
 
 ### 6. Read the report
 

@@ -111,8 +111,8 @@ instead of the `gru` it passes at 40 / 80 / 110 updates. A policy with memory ex
 
 ## Curricula
 
-Each new template ships a two-stage `curriculum.json`, off by default. Switch it on (Studio
-Curriculum page, `ppokit-new --curriculum`, or remove `"curriculumEnabled": false` from
+Each new template ships a two-stage `curriculum.json`, off by default. Switch it on (**Environment →
+Curriculum** in the Studio, `ppokit-new --curriculum`, or remove `"curriculumEnabled": false` from
 `project.json`) and train with `--until-curriculum`:
 
 ```sh

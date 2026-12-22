@@ -183,6 +183,8 @@ public:
 
     /** @brief Reads the summary again at the next Draw (a search just ended, the winner was applied). */
     void Refresh() noexcept { read_ = false; }
+    /** @brief Whether the section is only its button: no search runs and none left a result (as of the last Draw). */
+    bool AtRest() const noexcept { return model_.state == TuneModel::State::NotSearched; }
 
     /** @brief What the last Draw showed. */
     TuneModel const& Model() const noexcept { return model_; }

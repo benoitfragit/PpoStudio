@@ -351,24 +351,23 @@ int Run()
         std::string const young = TabText(view, Tab::Rewards);
         Check(Has(young, "Return per episode") && Has(young, "Needs about 15 updates to show a trend."),
             "four updates: the return has no trend yet, and says so: " + young);
-        Check(Has(young, "Weight history") && Has(young, "Weights can be changed while a training started from the studio")
+        Check(Has(young, "Weight history")
                 && !Has(young, "change a weight and it applies to the running training")
                 && Has(young, "Distance to the targets") && Has(young, "Control effort"),
-            "a run the studio does not supervise shows its weights read-only, says when they can be changed, "
+            "a run the studio does not supervise shows its weights read-only "
             "and offers the history of the change it journaled: " + young);
         view.SetHistoryShown(true);
         Check(Has(TabText(view, Tab::Rewards), "From update 5:"), "the weight history lists the change");
         view.SetHistoryShown(false);
         std::string const probes = TabText(view, Tab::Probes);
-        Check(Has(probes, "No block measurements in this run yet.") && Has(probes, "Record PPO probes") && !Has(probes, "restart the run"), "without probes the tab keeps its explanation: " + probes);
+        Check(Has(probes, "No block measurements in this run yet.") && Has(probes, "Launch settings > Probes") && !Has(probes, "restart the run"), "without probes the tab keeps its explanation: " + probes);
         std::string const speed = TabText(view, studio::TrainingDashboardView::Tab::Speed);
         Check(Has(speed, "This journal has no timing"), "without timing, Speed says why it is empty: " + speed);
         std::string const compare = TabText(view, Tab::Compare);
         Check(Has(compare, "A is the reference project") && Has(compare, "Compare runs"),
             "Compare identifies the two runs and waits for an explicit request: " + compare);
         std::string const settings = TabText(view, Tab::Settings);
-        Check(Has(settings, "The settings this run was started with, read only.") && Has(settings, "Discount factor (gamma)")
-                && Has(settings, "Weight of future rewards"),
+        Check(Has(settings, "Read only: as at the start of this run.") && Has(settings, "Discount factor (gamma)"),
             "Settings: the run's hyper-parameters, read only: " + settings);
         view.SelectTab(Tab::Rewards);
         Frame(view);

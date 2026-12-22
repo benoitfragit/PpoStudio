@@ -654,17 +654,17 @@ std::string ProjectTemplate::ValidationSuite(std::string const& project) const
 std::vector<ProjectTemplate> const& ProjectTemplates()
 {
     static std::vector<ProjectTemplate> const templates = {
-        {"reach", "Reach", "PPO: continuous actions",
+        {"reach", "Reach", "A point finds its target",
             "A point moves to a target. The smallest project that trains: start here to write your own task.", true,
             false},
-        {"pong", "Pong", "PPO: discrete actions",
+        {"pong", "Pong", "A paddle returns a ball",
             "A paddle returns a bouncing ball by choosing left, stay or right. Watch it miss, then follow the ball.",
             true, true},
-        {"team", "Team", "MAPPO: teamwork",
+        {"team", "Team", "Three agents share the work",
             "Three agents must each cover a different target, with one reward for the team. Watch them stop "
             "crowding one target and spread out.",
             true, true},
-        {"memory", "Memory", "PPO with memory (gru)",
+        {"memory", "Memory", "An agent that remembers",
             "A lamp lit at the first step only tells which door to take at the end of a corridor. Watch the "
             "runner stop guessing and take the right door.",
             true, true},

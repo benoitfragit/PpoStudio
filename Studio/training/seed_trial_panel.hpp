@@ -60,6 +60,8 @@ public:
     editor::SeedTrialResult const& LastResult() const noexcept { return result_; }
     /** @brief Reads the last trial again at the next Draw (one just ended). */
     void Refresh() noexcept { read_ = false; }
+    /** @brief Whether the section is only its button: closed, no trial made. */
+    bool AtRest() const noexcept { return !open_ && result_.state == editor::SeedTrialResult::State::None; }
 
     /** @brief Where the last frame drew its buttons, in screen coordinates; (0, 0) when not drawn. */
     struct Hotspots final

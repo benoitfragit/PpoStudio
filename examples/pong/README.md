@@ -63,7 +63,7 @@ ppokit-run play --project .
 Training stops as soon as the `pong_validation` suite passes (every 10 updates, 8 seeds ×
 4 episodes, success rate ≥ 0.95). The update count can vary across platforms.
 `pong_confirmation` then evaluates the policy on 32 other seeds (success rate ≥ 0.85).
-You can also open the folder in `ppokit-studio` and use Train, Evaluate and Inference there.
+You can also open the folder in `ppokit-studio` and use Train, Evaluate and Play there.
 
 ## Watch it
 

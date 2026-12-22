@@ -71,7 +71,7 @@ public:
         std::optional<schema::Project> project = {});
 
     /** @brief Draws the state of the run, its summary line and the tabs in the current ImGui window. */
-    void Draw();
+    void Draw(std::string const& where = {});
     /** @brief "Update 4210 · trained 3 h 05": the run in a few words, for the header of the page; empty without journal. */
     std::string Subtitle() const;
     /**
@@ -128,8 +128,10 @@ public:
 private:
     /** @brief SetSelected for the tab requested by SelectTab. */
     int TabFlags(Tab tab) const noexcept;
-    /** @brief The task, whether the run still trains, Follow and Reload, then the journal error if any. */
-    void DrawRunLine();
+    /** @brief Where the run is, whether it still trains, the report and the "..." menu, then the journal error if any. */
+    void DrawRunLine(std::string const& where);
+    /** @brief The "..." menu: Follow and Reload, rarely needed. */
+    void DrawMoreMenu();
     /** @brief "starting", "training", "ended" or "stopped or paused". */
     void DrawRunState();
     /** @brief Takes a new journal on screen. */

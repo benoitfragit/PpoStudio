@@ -16,7 +16,7 @@ project first" with the commands.
 
 **`network.json: components[0]: mypong_visualiser: component library not found; looked for: ...`**
 The visualiser of a template project was not built. Build the project. In the Studio, the
-Network page shows `component library not found: <name>_visualiser` until then.
+Network page shows `<name>_visualiser: component library not found` until then.
 
 **CMake prints `Syntax Warning in cmake code at column 29` from `RLtoolsConfig.cmake`**
 A dev warning of the bundled rl_tools package. Harmless; `-Wno-dev` hides it.
@@ -137,13 +137,13 @@ the rewards (`ppokit-run rewards`), consider `max_gradient_norm`; then resume:
 bit-identical to a run that never failed ([cli](cli.md#train)).
 
 **It trains but does not learn.** Follow [My agent does not learn](why-not-learning.md). In
-short: Read the verdicts of the report or the Run page and the
+short: Read the verdicts of the report or of **Training → Progress** in the Studio, and the
 reward analysis: [PPO step by step, section 6](../tutorial-ppo.md#6-when-it-does-not-learn).
 
 **I changed a reward weight in `task.json` and nothing changed.** The weights are compiled
 into the environment library: rebuild. A new run can also start with other weights without
 a rebuild: `train --fresh --reward-weights FILE` (`{"Channel": weight}`), which is what the
-`weights` variants of `sweep` use. The Studio's Run page changes the weights of a supervised
+`weights` variants of `sweep` use. The Studio (**Training → Progress → Rewards**) changes the weights of a supervised
 run live.
 
 **`sweep` ranks every configuration the same.** Without `rank_by`, a sweep ranks by the

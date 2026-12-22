@@ -3,7 +3,7 @@ if (NOT PPOSTUDIO_BUILD_DESKTOP)
     return()
 endif()
 
-# PPOKit studio: block graph editor, training dashboard and PPO settings (ImGui views, raylib window).
+# PPOStudio: block graph editor, training dashboard and PPO settings (ImGui views, raylib window).
 # Built with PPOSTUDIO_BUILD_DESKTOP; cmake/Dependencies.cmake provides imgui, imnodes, implot, raylib and rlImGui.
 
 add_library(ppokit_studio_view STATIC
@@ -37,7 +37,8 @@ endif()
 target_link_libraries(ppokit_studio_view PUBLIC PPOKit::XrayProbe)
 target_compile_features(ppokit_studio_view PUBLIC cxx_std_17)
 
-add_executable(ppokit-studio main.cpp)
+add_executable(ppokit-studio main.cpp "${PROJECT_SOURCE_DIR}/Viewer/render/desktop_window.cpp")
+target_include_directories(ppokit-studio PRIVATE "${PROJECT_SOURCE_DIR}/Viewer/render")
 target_link_libraries(ppokit-studio PRIVATE ppokit_studio_view raylib rlImGui)
 # Where the studio finds the programs of the projects (ppokit_register_program).
 target_compile_definitions(ppokit-studio PRIVATE

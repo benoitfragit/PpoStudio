@@ -80,6 +80,8 @@ public:
     void DrawCurriculumHeader();
     /** @brief Under the header: where the declared curriculum stands, its stages as a form, its files. */
     void DrawCurriculum();
+    /** @brief Stages of the curriculum ppokit-run executes; 0 when its file does not read. */
+    std::size_t CurriculumStageCount() const noexcept { return externalPlan_ ? externalPlan_->stages.size() : 0; }
     /** @brief Whether the Studio may change values of the curriculum the project declares. */
     bool CurriculumEditable() const noexcept;
     /** @brief Selects a stage of the curriculum ppokit-run executes, as a click on its button does. */

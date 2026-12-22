@@ -103,8 +103,8 @@ Pong a missed ball terminates too.
 
 ## 5. Read the run: the health verdicts
 
-`ppokit-run report --project .` writes `checkpoints/report.html`; the Studio's **Run**
-page shows the same verdicts live. Each one compares the mean of the last 5 updates with
+`ppokit-run report --project .` writes `checkpoints/report.html`; **Training →
+Progress** in the Studio shows the same verdicts live. Each one compares the mean of the last 5 updates with
 10 updates earlier. Excerpt for the run above:
 
 ```
@@ -170,8 +170,8 @@ active", "saturated", "high variance", "contradictory" and "non-finite"
 ([details](guides/training-stability.md#the-reward-analyzer-ppokit-run-rewards)).
 
 The weights of `task.json` are compiled into the environment library: after changing one,
-rebuild (`cmake --build build`). The Studio's Run page can change the weights of a running
-training live.
+rebuild (`cmake --build build`). The Studio can change the weights of a running
+training live, in **Training → Progress → Rewards**.
 
 **2. Is the policy stepping too far or not at all?** Read the verdicts above.
 
@@ -202,7 +202,7 @@ file as `training.json.before-tune`. The search ranks on the validation suite; c
 result on `mypong_confirmation`, which it never saw.
 
 **4. Make the task easier first.** A curriculum (`curriculum.json`, two ball speeds) trains
-on a slow ball, then a fast one. Switch it on in the Studio (Curriculum page) or remove
+on a slow ball, then a fast one. Switch it on in the Studio (Environment → Curriculum) or remove
 `"curriculumEnabled": false` from `project.json`, then train with `--until-curriculum`:
 on seed 1 this took 371 updates and the confirmation passed.
 

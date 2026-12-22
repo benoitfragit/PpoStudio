@@ -39,6 +39,9 @@ std::filesystem::file_time_type FileTime(std::filesystem::path const& file) noex
     return std::filesystem::last_write_time(file, error);
 }
 
+/** @brief Width of the name of a rule, in font sizes. */
+constexpr float RuleNameInEms = 8.F;
+
 /** @brief The text of a value: "n/a" for NaN (a metric that never applied). */
 std::string ValueText(double value)
 {
@@ -129,6 +132,28 @@ ImVec2 ItemCenter()
     return ImVec2((minimum.x + maximum.x) * 0.5F, (minimum.y + maximum.y) * 0.5F);
 }
 
+/** @brief Opens the rules of a suite: a row each, what it is about on the left. Closed by ImGui::EndTable. */
+bool BeginRules()
+{
+    if (!ImGui::BeginTable("rules", 2, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit))
+    {
+        return false;
+    }
+    ImGui::TableSetupColumn("Rule", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * RuleNameInEms);
+    ImGui::TableSetupColumn("Values", ImGuiTableColumnFlags_WidthStretch);
+    return true;
+}
+
+/** @brief Starts the row of a rule and leaves the cursor where its values are drawn. */
+void RuleLabel(char const* label)
+{
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(MutedText, "%s", label);
+    ImGui::TableNextColumn();
+}
+
 /** @brief True when the next item of `width` still fits on the line of the last one. */
 bool FitsOnTheLine(float width)
 {
@@ -144,6 +169,10 @@ EvaluationView::EvaluationView(std::filesystem::path folder, std::filesystem::pa
 {
     for (auto const& ref : references)
         if (ref.role == "HISTORICAL_BEST") historicalBest_ = ref;
+    // Opens on the suite that follows the training, else on the first one.
+    std::vector<editor::EditableSuite> const& suites = document_.Suites();
+    for (std::size_t index = suites.size(); index-- > 0;)
+        if (suites[index].duringTraining) selected_ = index;
 }
 
 bool EvaluationView::Save()
@@ -182,6 +211,16 @@ void EvaluationView::RefreshResults() noexcept
     evaluationFile_.clear();
 }
 
+bool EvaluationView::TakeMetricsRequest() noexcept
+{
+    return std::exchange(metricsAsked_, false);
+}
+
+std::string EvaluationView::SelectedSuite() const
+{
+    return selected_ < document_.Suites().size() ? document_.Suites()[selected_].name : std::string();
+}
+
 bool EvaluationView::Draw(runtime::RunLog const* journal, bool canEvaluate)
 {
     bool evaluate = false;
@@ -191,17 +230,17 @@ bool EvaluationView::Draw(runtime::RunLog const* journal, bool canEvaluate)
         DrawSuiteTabs();
         if (document_.Suites().empty())
         {
-            MutedWrapped("No evaluation suite yet. A suite plays a policy on seeds training never uses and checks its "
-                         "metrics. Select \"+ Add suite\", review its rules, save, then use Evaluate now.");
+            MutedWrapped("No test yet. \"+ Add suite\" creates one: how many games to play, and what to reach.");
         }
         else
         {
             selected_ = std::min(selected_, document_.Suites().size() - 1);
             editor::EditableSuite& suite = document_.Suite(selected_);
-            DrawResults(suite, journal);
             ImGui::BeginDisabled(!editingAllowed_);
             DrawRules(suite);
             ImGui::EndDisabled();
+            DrawResults(document_.Suites()[selected_], journal);
+            ApplySuiteChange();
         }
     }
     EndViewColumn();
@@ -221,8 +260,8 @@ bool EvaluationView::DrawHeader(bool canEvaluate)
     }
     bool const changed = editingAllowed_ && document_.Dirty();
     std::optional<std::size_t> const action = ViewHeader("Evaluation",
-        "Checks the agent on scenarios it never trained on, and decides which policy is kept as BEST.",
-        {{"Evaluate now", "Play the campaigns of the suites on the trained policy. Unsaved changes are saved first.",
+        "Plays the trained agent on games it never trained on, and checks what it reaches.",
+        {{"Evaluate now", "Play this suite with the trained agent. Unsaved changes are saved first.",
              canEvaluate && !document_.Suites().empty()},
             {"Revert", "Drop the unsaved changes and read the files again.", changed},
             {"Save", "Write the suites; a suite ppokit-run would refuse is not saved.", changed, true}},
@@ -292,7 +331,7 @@ void EvaluationView::DrawResults(editor::EditableSuite const& suite, runtime::Ru
         MutedWrapped("The results are filed under the name of the suite: give it a valid name first.");
         return;
     }
-    DrawBest(suite.name);
+    DrawBest(suite);
     DrawSavedEvaluation(file, suite.name);
     std::vector<runtime::EvaluationRecord const*> campaigns;
     if (journal != nullptr)
@@ -307,7 +346,7 @@ void EvaluationView::DrawResults(editor::EditableSuite const& suite, runtime::Ru
     }
     if (campaigns.empty())
     {
-        if (!savedEvaluation_) MutedWrapped("No campaign has been played for this suite yet.");
+        if (!savedEvaluation_ && !best_ && !(historicalBest_ && historicalBest_->suite == suite.name)) MutedWrapped("Not played yet.");
     }
     else
     {
@@ -398,51 +437,60 @@ void EvaluationView::DrawCampaignRow(runtime::EvaluationRecord const& campaign, 
 
 void EvaluationView::DrawRules(editor::EditableSuite& suite)
 {
-    SectionHeader("Rules", "read as sentences, edit the values");
     DrawVerdict();
+    if (!BeginRules())
+    {
+        return;
+    }
+    RuleLabel("Play");
+    DrawCampaign(suite);
+    RuleLabel("Pass if");
+    DrawGates(suite);
+    RuleLabel("During training");
+    DrawTraining(suite);
+    RuleLabel("Keep as BEST");
+    DrawRanking(suite);
+    RuleLabel("Name");
     char name[NameCapacity];
     std::snprintf(name, sizeof(name), "%s", suite.name.c_str());
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(MutedText, "Name");
-    ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.F);
     if (ImGui::InputText("##suite-name", name, sizeof(name)))
     {
         suite.name = name;
     }
     ItemTooltip("The file is eval/<name>.json; letters, digits and '_'.");
-    DrawCampaign(suite);
-    DrawGates(suite);
-    DrawTraining(suite);
-    DrawRanking(suite);
-    ImGui::Spacing();
-    if (ImGui::Button("Duplicate suite"))
-    {
-        selected_ = document_.Duplicate(selected_);
-        return;
-    }
+    ImGui::SameLine();
+    // Applied by Draw at the end of the frame: the suite is still being drawn.
+    if (ImGui::Button("Duplicate")) suiteChange_ = SuiteChange::Duplicate;
     ItemTooltip("A copy of this suite, under a free name.");
     ImGui::SameLine();
-    if (ImGui::Button("Remove suite"))
+    if (ImGui::Button("Remove")) suiteChange_ = SuiteChange::Remove;
+    ItemTooltip("Remove this suite; its file is deleted at the next Save.");
+    ImGui::EndTable();
+}
+
+void EvaluationView::ApplySuiteChange()
+{
+    if (suiteChange_ == SuiteChange::Duplicate)
+    {
+        selected_ = document_.Duplicate(selected_);
+    }
+    else if (suiteChange_ == SuiteChange::Remove)
     {
         document_.Remove(selected_);
         selected_ = selected_ == 0 ? 0 : selected_ - 1;
     }
-    ItemTooltip("Remove this suite; its file is deleted at the next Save.");
+    suiteChange_ = SuiteChange::None;
 }
 
 void EvaluationView::DrawVerdict()
 {
     std::string const problem = document_.Problem(selected_);
-    if (problem.empty())
+    if (!problem.empty())
     {
-        StatusLine(editor::Health::Good, "ppokit-run accepts this suite.");
+        StatusLine(editor::Health::Watch, "This suite cannot run.", problem.c_str());
+        ImGui::Spacing();
     }
-    else
-    {
-        StatusLine(editor::Health::Watch, "ppokit-run would refuse this suite.", problem.c_str());
-    }
-    ImGui::Spacing();
 }
 
 void EvaluationView::DrawCampaign(editor::EditableSuite& suite)
@@ -450,26 +498,25 @@ void EvaluationView::DrawCampaign(editor::EditableSuite& suite)
     FillInSentence sentence;
     if (!suite.seedList.empty())
     {
-        std::string const listed = "Play the " + std::to_string(suite.seedList.size()) + " seeds listed in the file,";
+        std::string const listed = "the " + std::to_string(suite.seedList.size()) + " seeds listed in the file,";
         sentence.Text(listed.c_str());
     }
     else
     {
-        sentence.Text("Play");
         int count = static_cast<int>(suite.seedCount);
         if (sentence.Whole("##seeds", count, 4.F))
         {
             suite.seedCount = static_cast<std::size_t>(std::max(count, 1));
         }
         ItemTooltip("Number of seeds: the environment is created once per seed.");
-        sentence.Text("scenarios, from seed");
+        sentence.Text("seeds from");
         int first = static_cast<int>(std::min<std::uint32_t>(suite.firstSeed, INT32_MAX));
         if (sentence.Whole("##first-seed", first, 6.F))
         {
             suite.firstSeed = static_cast<std::uint32_t>(std::max(first, 0));
         }
         ItemTooltip("Seeds training never uses: the episodes are new to the policy.");
-        sentence.Text("on, with");
+        sentence.Text(",");
     }
     int episodes = static_cast<int>(suite.episodesPerSeed);
     if (sentence.Whole("##episodes", episodes, 3.5F))
@@ -478,8 +525,7 @@ void EvaluationView::DrawCampaign(editor::EditableSuite& suite)
     }
     ItemTooltip("Episodes per seed. The environment is created once per seed; each episode knows its place in the "
                 "campaign, so the starts can be spread over it.");
-    std::string const total = "episode(s) each, never used in training: " + std::to_string(suite.Seeds().size() * suite.episodesPerSeed)
-        + " episodes per campaign.";
+    std::string const total = "game(s) each: " + std::to_string(suite.Seeds().size() * suite.episodesPerSeed) + " in all.";
     sentence.Text(total.c_str());
     if (!suite.seedList.empty() && sentence.Link("Use a range"))
     {
@@ -551,14 +597,23 @@ void EvaluationView::DrawConditions(FillInSentence& sentence, char const* id, st
 void EvaluationView::DrawGates(editor::EditableSuite& suite)
 {
     FillInSentence sentence;
-    sentence.Text("The campaign passes when");
+    if (suite.gates.empty())
+    {
+        sentence.Text("Always: it only measures.");
+    }
     DrawConditions(sentence, "gates", suite.gates, false);
+    if (sentence.Link("Metrics"))
+    {
+        metricsAsked_ = true;
+    }
+    ItemTooltip("What the conditions can use. The environment library measures them at the end of each episode: "
+                "to judge something else, add a metric to task.json and compute it in the library.");
 }
 
 void EvaluationView::DrawTraining(editor::EditableSuite& suite)
 {
     FillInSentence sentence;
-    sentence.Checkbox("During training, run it every", suite.duringTraining);
+    sentence.Checkbox("Run it every", suite.duringTraining);
     ItemTooltip("A campaign every N updates and after the last one, on the policy just saved. "
                 "Unchecked, the suite runs on demand only.");
     if (!suite.duringTraining)
@@ -573,9 +628,10 @@ void EvaluationView::DrawTraining(editor::EditableSuite& suite)
     }
     sentence.Text("updates.");
     FillInSentence goal;
-    goal.Text("Training is finished when the campaign passes");
+    goal.Text("Training is finished when it passes");
+    std::string const command = "In a terminal, ppokit-run train --until-passed " + suite.name + " stops at the first such evaluation.";
+    ItemTooltip(command.c_str());
     DrawConditions(goal, "goal", suite.goal, true);
-    MonoText(("ppokit-run train --until-passed " + suite.name + " stops at the first such campaign.").c_str(), FaintText);
 }
 
 void EvaluationView::DrawRanking(editor::EditableSuite& suite)
@@ -583,11 +639,11 @@ void EvaluationView::DrawRanking(editor::EditableSuite& suite)
     FillInSentence sentence;
     if (suite.ranking.empty())
     {
-        sentence.Text("Without criteria, the suite keeps no BEST.");
+        sentence.Text("Never.");
     }
     else
     {
-        sentence.Text("A passing campaign becomes BEST when it is better on, in order:");
+        sentence.Text("When it passes and is better on:");
         std::string order;
         for (editor::EditableRank const& rank : suite.ranking)
         {
@@ -654,7 +710,7 @@ void EvaluationView::DrawRanking(editor::EditableSuite& suite)
     }
     if (ImGui::Button("Add a criterion"))
     {
-        suite.ranking.push_back({"success_rate", true});
+        suite.ranking.push_back({"mean_return", true});
     }
 }
 
@@ -718,10 +774,6 @@ void EvaluationView::DrawSavedEvaluation(std::filesystem::path const& file, std:
             + (gate.gate.comparison == eval::Comparison::GreaterOrEqual ? ">= " : "<= ") + ValueText(gate.gate.threshold) + ")";
         MonoText(line.c_str(), gate.passed ? MutedText : HealthColor(editor::Health::Watch));
     }
-    if (!result.report.policySha256.empty())
-    {
-        MonoText(("policy SHA-256 " + result.report.policySha256).c_str(), FaintText);
-    }
     ImGui::Spacing();
 }
 
@@ -757,8 +809,9 @@ void EvaluationView::RefreshBest(std::string const& suite)
     bestFileTime_ = FileTime(bestFile_);
 }
 
-void EvaluationView::DrawBest(std::string const& suite)
+void EvaluationView::DrawBest(editor::EditableSuite const& rules)
 {
+    std::string const& suite = rules.name;
     RefreshBest(suite);
     if (!bestError_.empty())
     {
@@ -774,18 +827,34 @@ void EvaluationView::DrawBest(std::string const& suite)
             ImGui::TextUnformatted(line.c_str());
             MutedWrapped(historicalBest_->file.string().c_str());
         }
-        else MutedWrapped("No BEST policy yet.");
         return;
     }
-    std::string values = "update " + std::to_string(best_->update) + " \xC2\xB7 termination rate " + ValueText(best_->report.successRate);
+    // The metrics the suite judges on; the others are in the tooltip.
+    auto const judged = [&rules](std::string const& metric) {
+        return std::any_of(rules.gates.begin(), rules.gates.end(), [&](editor::EditableGate const& gate) { return gate.metric == metric; })
+            || std::any_of(rules.ranking.begin(), rules.ranking.end(), [&](editor::EditableRank const& rank) { return rank.metric == metric; });
+    };
+    std::string values = "update " + std::to_string(best_->update);
+    std::string all = "termination rate " + ValueText(best_->report.successRate);
+    if (judged("success_rate"))
+    {
+        values += " \xC2\xB7 " + all;
+    }
     for (eval::NamedValue const& aggregate : best_->report.aggregates)
     {
-        values += " \xC2\xB7 " + aggregate.name + " " + ValueText(aggregate.value);
+        std::string const value = aggregate.name + " " + ValueText(aggregate.value);
+        if (judged(aggregate.name))
+        {
+            values += " \xC2\xB7 " + value;
+        }
+        all += "\n" + value;
     }
     ImGui::TextColored(PrimaryAccent, "BEST");
     ImGui::SameLine();
-    MonoText(values.c_str(), ImGui::GetStyleColorVec4(ImGuiCol_Text));
-    std::string const detail = "Termination rate (success_rate) includes both successes and failures.\n"
+    PushMonoFont();
+    ImGui::TextWrapped("%s", values.c_str());
+    PopMonoFont();
+    std::string const detail = all + "\n\nTermination rate (success_rate) includes both successes and failures.\n"
         + best_->policy.string();
     ItemTooltip(detail.c_str());
 }

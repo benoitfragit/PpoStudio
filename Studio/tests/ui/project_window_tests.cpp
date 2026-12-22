@@ -97,6 +97,13 @@ void Click(View& view, ImVec2 point)
     Frame(view);
 }
 
+/** @brief Opens a page as a user does: its menu entry, then its tab when the entry opened another page. */
+void OpenPage(studio::ProjectWindow& window, studio::ProjectWindow::Section section)
+{
+    Click(window, window.NavigationEntryCenter(section));
+    if (window.Shown() != section) Click(window, window.NavigationEntryCenter(section));
+}
+
 bool ConsoleHas(studio::ProjectWindow const& window, std::string const& part)
 {
     for (std::string const& line : window.ConsoleLines())
@@ -228,6 +235,7 @@ void LaunchSettingsPanel(std::filesystem::path const& folder)
     LaunchSettingsHost host;
     host.project.root = folder;
     host.settings.start = studio::LaunchSettings::Start::Resume;
+    host.settings.SetAdvancedShown(true);
     ImGuiIO& io = ImGui::GetIO();
     ImVec2 const previousSize = io.DisplaySize;
     io.DisplaySize = ImVec2(640.F, 480.F);
@@ -246,15 +254,14 @@ void LaunchSettingsPanel(std::filesystem::path const& folder)
         Check(popup->Size.x <= io.DisplaySize.x * 0.9F + 1.F
                 && popup->Size.y <= io.DisplaySize.y * 0.8F + 1.F,
             "launch settings fit the small viewport");
-        Check(popup->ScrollMax.y > 0.F, "long launch settings remain accessible by scrolling");
     }
     std::string panel;
     Frame(host, &panel);
-    Check(panel.find("Training start") != std::string::npos && panel.find("Graceful stop timeout") != std::string::npos,
-        "a project run by ppokit-run chooses its start, its policies and its stop timeout here");
-    Check(panel.find("Collection threads") != std::string::npos && panel.find("Automatic") != std::string::npos
-            && panel.find("same result with any number") != std::string::npos,
-        "the threads of the collection are chosen here, with what they change");
+    Check(panel.find("Start") != std::string::npos && panel.find("Length") != std::string::npos
+            && panel.find("Wait when stopping") != std::string::npos,
+        "a project run by ppokit-run chooses its start, its policies and its stop timeout here: " + panel);
+    Check(panel.find("Threads") != std::string::npos && panel.find("Automatic") != std::string::npos,
+        "the threads of the collection are chosen here");
     host.settings.collectionThreads = 3;
     Frame(host, &panel);
     Check(panel.find("Threads") != std::string::npos && host.settings.collectionThreads == 3,
@@ -262,7 +269,7 @@ void LaunchSettingsPanel(std::filesystem::path const& folder)
     host.settings.collectionThreads = 0;
     host.runnerOptions = false;
     Frame(host, &panel);
-    Check(panel.find("Training start") == std::string::npos && panel.find("Graceful stop timeout") != std::string::npos,
+    Check(panel.find("Length") == std::string::npos && panel.find("Wait when stopping") != std::string::npos,
         "a project with its own program still has its stop timeout here");
     host.runnerOptions = true;
     Frame(host);
@@ -320,7 +327,7 @@ void SupervisedProject(std::filesystem::path const& folder)
         "active inference protects every saved configuration even from direct save calls");
     Click(inference, button);
     WaitForProgram(inference);
-    Check(!inference.Running() && inference.Status() == "Inference stopped, as you asked.",
+    Check(!inference.Running() && inference.Status() == "Play stopped, as you asked.",
         "the real inference Stop button reaches successful OS process exit: " + inference.Status() + '\n'
             + ConsoleText(inference));
     Check(inference.SaveAll() && !inference.Unsaved(), "configuration saving is available after process exit");
@@ -449,7 +456,7 @@ std::size_t PositionOfLine(std::string const& text, std::string const& line)
 
 /**
  * @brief The frame of every view: the top bar says what runs and offers Train, Evaluate and
- *        Play; the menu lists the sections in three groups and opens the one clicked.
+ *        Play; the menu and the tabs of its entries open every page.
  */
 void TopBarAndMenu(studio::ProjectWindow& window)
 {
@@ -462,16 +469,23 @@ void TopBarAndMenu(studio::ProjectWindow& window)
             && text.find("Inference") == std::string::npos,
         "the top bar offers Evaluate and Play");
     Check(text.find("To look at") == std::string::npos, "a complete project shows no list of problems");
-    std::size_t const setUp = PositionOfLine(text, "Set up");
-    std::size_t const train = PositionOfLine(text, "Train");
-    std::size_t const follow = PositionOfLine(text, "Follow");
-    Check(setUp < train && train < follow && follow < text.size(), "the menu has three groups: Set up, Train, Follow");
-    for (Section const section : {Section::Overview, Section::Environment, Section::Task, Section::Network, Section::Training,
+    for (Section const section : {Section::Overview, Section::Task, Section::Network, Section::Training,
              Section::Curriculum, Section::Evaluation, Section::Run, Section::Console})
     {
-        Click(window, window.NavigationEntryCenter(section));
-        Check(window.Shown() == section, "a click on a menu entry opens its section");
+        OpenPage(window, section);
+        Check(window.Shown() == section, "a click on the menu, then on a tab, opens a page");
     }
+    window.Show(Section::Environment);
+    Frame(window);
+    Check(window.Shown() == Section::Task, "without a settings file, the environment opens on its task");
+    // An entry opens the page last shown among its own.
+    OpenPage(window, Section::Run);
+    OpenPage(window, Section::Overview);
+    Click(window, window.NavigationEntryCenter(Section::Training));
+    Check(window.Shown() == Section::Run, "Training opens again on Progress, the page left");
+    OpenPage(window, Section::Training);
+    window.Show(Section::Console);
+    Frame(window);
 }
 
 /** @brief The text of the frame drawn with the pointer on the menu entry of `section`: its tooltip included. */
@@ -739,13 +753,14 @@ void LeavingAsksAboutTheNetwork(std::filesystem::path const& into)
 /** @brief What the frame shows after the menu: the view of the section. */
 std::string ViewText(std::string const& frame)
 {
-    // "Follow" is the caption of the last group of the menu, alone on its line.
-    std::size_t const caption = PositionOfLine(frame, "Follow");
-    if (caption == frame.size())
+    // The entries of the menu are drawn, not logged: the separator of the top bar comes just before the view.
+    std::size_t const caption = frame.find("\n---");
+    Check(caption != std::string::npos, "the frame has a top bar and a view: " + frame);
+    if (caption == std::string::npos)
     {
-        return frame;
+        return {};
     }
-    std::size_t const lineEnd = frame.find('\n', caption);
+    std::size_t const lineEnd = frame.find('\n', caption + 1);
     return lineEnd == std::string::npos ? std::string() : frame.substr(lineEnd + 1);
 }
 
@@ -769,6 +784,25 @@ void UnbuiltProject(std::filesystem::path const& folder)
     Check(!window.LaunchTimeline("") && window.Status().rfind("Build the project first:", 0) == 0,
         "so does Build timeline");
     Check(window.Overview().buildHint == window.Status(), "the Overview of the never trained project says the same");
+
+    // Hovering the launch buttons says it before any click, and a click then starts nothing.
+    studio::ProjectWindow idle(folder, {RunnerProgram()});
+    Frame(idle);
+    bool explained = false;
+    for (float x = ImGui::GetIO().DisplaySize.x; x > 0.F && !explained; x -= 10.F)
+    {
+        ImGui::GetIO().AddMousePosEvent(x, 25.F);
+        // A tooltip waits a little.
+        for (int frame = 0; frame < 30 && !explained; ++frame)
+        {
+            std::string text;
+            Frame(idle, &text);
+            std::size_t const first = text.find("Build the project first:");
+            explained = first != std::string::npos && text.find("Build the project first:", first + 1) != std::string::npos;
+        }
+        if (explained) Click(idle, ImVec2(x, 25.F));
+    }
+    Check(explained && !idle.Running() && idle.Status().empty(), "hovering Train on an unbuilt project says what to do");
 }
 
 /** @brief A project that was never trained: the Overview says what to do first and how it learns, on a wide or a narrow window. */
@@ -784,22 +818,22 @@ void OverviewOfANewProject(studio::ProjectWindow& window)
         std::string text;
         Frame(window, &text);
         Check(!window.Overview().trained, "a project without journal was never trained");
-        Check(ViewText(text).find("Not trained yet") != std::string::npos && ViewText(text).find("Build, then Train") != std::string::npos,
+        Check(ViewText(text).find("Not trained yet") != std::string::npos && ViewText(text).find("Press Train to start.") != std::string::npos,
             "the Overview of a project never trained says what to do first: [" + ViewText(text) + "]");
-        Check(ViewText(text).find("Collect experience") != std::string::npos
-                && ViewText(text).find("Numbers from training.json") != std::string::npos,
-            "and shows how it learns, with the numbers of training.json: [" + ViewText(text) + "]");
+        Check(ViewText(text).find("sees 3 values") != std::string::npos && ViewText(text).find("Show how it learns") != std::string::npos
+                && ViewText(text).find("Collect experience") == std::string::npos,
+            "then the project, a line per part; how it learns waits behind its link: [" + ViewText(text) + "]");
     }
     io.DisplaySize = previousSize;
 }
 
-/** @brief The Overview drawn alone, as the project window hosts it; remembers a click on "Open run". */
+/** @brief The Overview drawn alone, as the project window hosts it; remembers a click on "Open progress". */
 struct OverviewHost final
 {
     studio::OverviewModel model;
     studio::OverviewState state;
     bool openRun = false;
-    /** @brief Middle of the "Open run" link: it ends the first line of the reading column. */
+    /** @brief Middle of the "Open progress" link: it ends the first line of the reading column. */
     ImVec2 link{};
     float columnHeight = 0.F;
 
@@ -808,8 +842,8 @@ struct OverviewHost final
         ImVec2 const start = ImGui::GetCursorScreenPos();
         float const column = std::min(ImGui::GetContentRegionAvail().x,
             studio::ViewColumnWidth * ImGui::GetFontSize() / studio::StudioFontSize);
-        link = ImVec2(start.x + column - ImGui::CalcTextSize("Open run").x * 0.5F, start.y + ImGui::GetTextLineHeight() * 0.5F);
-        openRun = studio::DrawOverview(model, state) || openRun;
+        link = ImVec2(start.x + column - ImGui::CalcTextSize("Open progress").x * 0.5F, start.y + ImGui::GetTextLineHeight() * 0.5F);
+        openRun = studio::DrawOverview(model, state).run || openRun;
         columnHeight = ImGui::GetItemRectSize().y;
     }
 };
@@ -950,6 +984,7 @@ void OverviewFigures()
     // The block: everything with a curriculum, no curriculum line without one, nothing when never trained.
     OverviewHost host;
     host.model.trained = true;
+    host.model.journal = true;
     host.model.when = "today 06:10";
     host.model.duration = "2 h 04 min";
     host.model.meanReturn.updates = {1., 2., 3.};
@@ -960,7 +995,7 @@ void OverviewFigures()
     host.model.curriculum = line;
     std::string text;
     Frame(host, &text);
-    for (char const* part : {"Last training", "today 06:10", "2 h 04 min", "Open run", "Mean episode reward", "BEST", "0.875",
+    for (char const* part : {"Last training", "today 06:10", "2 h 04 min", "Open progress", "Mean episode reward", "BEST", "0.875",
              "LATEST", "4210", "Train resumes here", "Last evaluation", "failed", "Curriculum", "stage 3 / 6", "78 % / 92 %"})
     {
         Check(text.find(part) != std::string::npos, std::string("the Overview shows: ") + part);
@@ -968,26 +1003,33 @@ void OverviewFigures()
     Check(text.find("gamma") == std::string::npos && text.find("Actor") == std::string::npos,
         "the Overview shows neither PPO parameters nor the former diagram");
     Click(host, host.link);
-    Check(host.openRun, "a click on Open run is reported");
+    Check(host.openRun, "a click on Open progress is reported");
     host.model.curriculum.reset();
     Frame(host, &text);
     Check(text.find("Curriculum") == std::string::npos && text.find("stage") == std::string::npos && text.find("BEST") != std::string::npos,
         "a project without curriculum has no curriculum line");
+    host.model.journal = false;
+    Frame(host, &text);
+    Check(text.find("Trained") != std::string::npos && text.find("curves not on this computer") != std::string::npos
+            && text.find("BEST") != std::string::npos && text.find("4210") != std::string::npos
+            && text.find("Open progress") == std::string::npos && text.find("Mean episode reward") == std::string::npos
+            && text.find("Last evaluation") == std::string::npos,
+        "trained elsewhere: its models, neither curve nor evaluation of a journal that is not here: [" + text + "]");
     host.model.trained = false;
     Frame(host, &text);
-    Check(text.find("Not trained yet") != std::string::npos && text.find("Build, then Train") != std::string::npos
-            && text.find("BEST") == std::string::npos && text.find("Open run") == std::string::npos,
+    Check(text.find("Not trained yet") != std::string::npos && text.find("Press Train to start.") != std::string::npos
+            && text.find("BEST") == std::string::npos && text.find("Open progress") == std::string::npos,
         "never trained: the next step, and no figure: [" + text + "]");
     host.model.buildHint = studio::BuildFirstText({"team_environment"}, "team", {}, true);
     Frame(host, &text);
-    Check(text.find("Build the project first") != std::string::npos && text.find("Build, then Train") == std::string::npos,
+    Check(text.find("Build the project first") != std::string::npos && text.find("Press Train to start.") == std::string::npos,
         "never trained and not built: the build commands instead: [" + text + "]");
 
     // No BEST: the figure says how one comes, and why a passing evaluation did not promote one.
     runtime::EvaluationRecord passed;
     passed.suite = "team_validation";
     passed.passed = true;
-    Check(studio::NoBestFigure({}, passed).note.find("no suite of eval/ keeps one") != std::string::npos,
+    Check(studio::NoBestFigure({}, passed).note.find("No test keeps one") != std::string::npos,
         "a project whose suites keep no BEST says so, even after a pass");
     Check(studio::NoBestFigure({"team_confirmation"}, passed).note
             == "No BEST yet: 'team_validation' passed but keeps no BEST; a pass of 'team_confirmation' promotes one.",
@@ -1014,7 +1056,7 @@ void CurriculumFromTheMenu(studio::ProjectWindow& window)
     using Section = studio::ProjectWindow::Section;
     window.Show(Section::Overview);
     Frame(window);
-    Click(window, window.NavigationEntryCenter(Section::Curriculum));
+    OpenPage(window, Section::Curriculum);
     Check(window.Shown() == Section::Curriculum, "the Curriculum entry opens the curriculum");
     std::string rendered;
     Frame(window, &rendered);
@@ -1070,9 +1112,10 @@ void OverviewAfterTraining(std::filesystem::path const& into)
             "Run has four tabs: Rewards, Learning, Probes, Settings: " + run);
         Check(run.find("Return per episode") != std::string::npos && run.find("Where the return comes from") != std::string::npos,
             "Rewards opens on the return and where it comes from");
-        Check(!window.ConsoleLines().empty() && run.find(window.ConsoleLines().back()) != std::string::npos
-                && run.find("Open console") != std::string::npos,
-            "the last line of the console closes the page, with the link that opens it: " + run);
+        std::vector<std::string> const written = window.ConsoleLines();
+        Check(written.size() > 1 && written.back() == "< exit code 0" && run.find("< exit code") == std::string::npos
+                && run.find(written[written.size() - 2].substr(0, 12)) != std::string::npos && run.find("Open console") != std::string::npos,
+            "the last line the program wrote closes the page, with the link that opens it: " + run);
         window.Dashboard().SelectTab(studio::TrainingDashboardView::Tab::Learning);
         Frame(window);
         Frame(window, &text);
@@ -1108,8 +1151,7 @@ void OverviewAfterTraining(std::filesystem::path const& into)
         Frame(window);
         Frame(window, &text);
         std::string const console = ViewText(text);
-        Check(console.find("Everything the program writes while it trains, evaluates or plays.") != std::string::npos
-                && console.find("[ Copy ]") != std::string::npos && console.find("[ Clear ]") != std::string::npos
+        Check(console.find("Console") != std::string::npos && console.find("[ Copy ]") != std::string::npos && console.find("[ Clear ]") != std::string::npos
                 && console.find("[x] Follow the end") != std::string::npos
                 && console.find("All \xC2\xB7 " + std::to_string(lines.size())) != std::string::npos
                 && console.find("Evaluations \xC2\xB7 " + std::to_string(evaluations.size())) != std::string::npos
@@ -1173,7 +1215,7 @@ void ActionKindEditing(std::filesystem::path const& folder)
     Frame(window, &page);
     Check(page.find("The agent sees") != std::string::npos && page.find("The agent controls") != std::string::npos
             && page.find("It is rewarded for") != std::string::npos && page.find("(read-only)") == std::string::npos
-            && page.find("continuous") != std::string::npos && page.find("Changing a kind changes the network output.") != std::string::npos
+            && page.find("continuous") != std::string::npos && page.find("Change a kind") != std::string::npos
             && page.find("Validated schema") == std::string::npos,
         "the Task page offers the kind of each action, 'move' being continuous");
 
@@ -1483,12 +1525,11 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
         "the selected stage says its promotion rule as a sentence and shows only what it sets: " + page);
     Check(page.find("For every stage") != std::string::npos && page.find("| Schema | ppokit.curriculum/1 |") != std::string::npos
             && page.find("| Id | reach-distance |") != std::string::npos, "the values of the whole curriculum are rows of a form");
-    Check(page.find("No progress has been published yet") != std::string::npos
+    Check(page.find("Not started yet.") != std::string::npos
             && page.find("Show the progress file") == std::string::npos,
         "before a training, the page says nothing has progressed");
-    Check(page.find("Optional. Train on easy scenarios first") != std::string::npos
-            && page.find("[x] Use a curriculum") != std::string::npos && page.find("[ Save ]") == std::string::npos
-            && page.find("The stages are read-only here") != std::string::npos,
+    Check(page.find("[x] Use a curriculum") != std::string::npos && page.find("[ Save ]") == std::string::npos
+            && page.find("Open the file") != std::string::npos,
         "the page has its header and its switch; a curriculum the Studio cannot edit offers no Save: " + page);
 
     // Curriculum switched off: the header, the switch and the explanation; the stages are kept but not shown.
@@ -1498,9 +1539,8 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
     }
     page = CurriculumPage(folder);
     Check(page.find("[ ] Use a curriculum") != std::string::npos
-            && page.find("Train runs standard training on the environment as configured.") != std::string::npos
             && page.find("1  near") == std::string::npos && page.find("Moves on") == std::string::npos,
-        "a curriculum switched off shows only the explanation: " + page);
+        "a curriculum switched off shows only its switch: " + page);
     {
         auto switched = schema::LoadProject(folder);
         schema::SetCurriculumEnabled(switched, true);
@@ -1579,11 +1619,8 @@ void NoCurriculumUnderTheRunner(std::filesystem::path const& folder)
         schema::SaveProject(project);
     }
     std::string page = CurriculumPage(folder);
-    Check(page.find("This project has no curriculum") != std::string::npos
-            && page.find("\"externalCurriculum\": \"curriculum.json\"") != std::string::npos
-            && page.find("Use a curriculum") == std::string::npos && page.find("Add stage") == std::string::npos
-            && page.find("does not run") == std::string::npos,
-        "a ppokit-run project without a declared curriculum says where one is declared, and offers no stage editor: " + page);
+    Check(page.find("Curriculum") == std::string::npos && page.find("The agent sees") != std::string::npos,
+        "a ppokit-run project without a declared curriculum has no Curriculum page: " + page);
 
     auto training = ReadOrderedJson(folder / "training.json");
     training["curriculum"] = nlohmann::ordered_json::parse(R"({"window": 4, "promote_at": 0.5,
@@ -1632,6 +1669,23 @@ void Launches(studio::ProjectWindow& window)
     Check(ConsoleHas(window, "reach_smoke"), "the evaluation report is in the console");
     Check(window.LoadedModel() && window.LoadedModel()->sha256.size() == 64,
         "the evaluation reports the model it loaded");
+
+    Check(window.Launch(schema::ProjectCommand::Evaluate, "reach_smoke"), "one suite can be evaluated: " + window.Status());
+    WaitForProgram(window);
+    Check(ConsoleHas(window, "--suite reach_smoke") && window.Status().find("Evaluate finished: the conditions are not all met.") == 0,
+        "the program is asked for that suite; an agent that misses a condition is a result, not an error: " + window.Status());
+
+    // The project copied to another computer: its models came, the journal did not.
+    std::filesystem::remove(window.Project().Journal());
+    studio::ProjectWindow copied(window.Project().root, {RunnerProgram()});
+    studio::OverviewModel const overview = copied.Overview();
+    Check(overview.trained && !overview.journal && overview.latest.value == "3",
+        "a model without its journal is a trained project: LATEST " + overview.latest.value);
+    copied.Show(studio::ProjectWindow::Section::Run);
+    std::string run;
+    Frame(copied, &run);
+    Check(run.find("No curves yet") != std::string::npos && run.find("Reload") == std::string::npos,
+        "Run without a journal says how the curves come: " + run);
 }
 
 void StopTraining(std::filesystem::path const& folder, std::vector<std::filesystem::path> const& programs)
@@ -1651,6 +1705,51 @@ void StopTraining(std::filesystem::path const& folder, std::vector<std::filesyst
     WaitForProgram(window);
     Check(ConsoleHas(window, "Stopped on request") && window.Status() == "Train stopped, as you asked.",
         "Stop ends training after an update, with a checkpoint: " + window.Status());
+}
+
+/** @brief A training that stops when a suite passes: Studio says so, and trains without it once the suite is off. */
+void GoalOfTheTraining(std::filesystem::path const& folder, std::vector<std::filesystem::path> const& programs)
+{
+    CopyReach(folder);
+    std::filesystem::path const file = folder / "eval" / "smoke.json";
+    auto suite = ReadOrderedJson(file);
+    std::string const name = suite.at("suite");
+    suite["gates"] = {{"mean_length", ">= 0"}};
+    suite["during_training"] = {{"every_updates", 1}};
+    WriteOrderedJson(file, suite);
+    schema::Project project = schema::LoadProject(folder);
+    project.program.train = schema::ProjectCommandLine{{}, {"train", "--project", "{project}", "--updates", "2", "--until-passed", name}};
+    schema::SaveProject(project);
+    {
+        studio::ProjectWindow window(folder, programs);
+        Check(window.Launch(schema::ProjectCommand::Train), "a training with a goal starts: " + window.Status());
+        WaitForProgram(window);
+        Check(window.Status() == "Goal reached at update 1. Press Play to watch it.",
+            "the goal reached is said, with what to do next: " + window.Status());
+    }
+    suite["gates"] = {{"mean_length", ">= 1000000000"}};
+    WriteOrderedJson(file, suite);
+    {
+        studio::ProjectWindow window(folder, programs);
+        Check(window.Launch(schema::ProjectCommand::Train), "a training with a goal out of reach starts: " + window.Status());
+        WaitForProgram(window);
+        Check(window.Status() == "Train finished: the goal is not reached yet. Press Train to continue.",
+            "a goal not reached is a result, not an error: " + window.Status());
+    }
+    auto const trainsWithoutGoal = [&](std::string const& change) {
+        studio::ProjectWindow window(folder, programs);
+        Check(window.Launch(schema::ProjectCommand::Train), "a goal " + change + " does not block Train: " + window.Status());
+        WaitForProgram(window);
+        Check(window.Status() == "Train finished. Test '" + name + "' no longer runs during training, so it did not stop it.",
+            "a goal " + change + " is said at the end: " + window.Status());
+    };
+    suite.erase("during_training");
+    WriteOrderedJson(file, suite);
+    trainsWithoutGoal("taken off the training");
+    suite["suite"] = "renamed";
+    WriteOrderedJson(folder / "eval" / "renamed.json", suite);
+    std::filesystem::remove(file);
+    trainsWithoutGoal("renamed");
 }
 
 void MissingProgram(std::filesystem::path const& folder)
@@ -1743,12 +1842,12 @@ void ProgramSettingsProject(std::filesystem::path const& into)
     }
     window.Show(Section::Overview);
     Frame(window);
-    Click(window, window.NavigationEntryCenter(Section::Curriculum));
+    window.Show(Section::Curriculum);
     std::string curriculum;
     Frame(window, &curriculum);
-    Check(curriculum.find("its Train command runs a program of its own") != std::string::npos
-            && curriculum.find("Use a curriculum") == std::string::npos,
-        "the Curriculum page of an own-program project says that only ppokit-run runs a curriculum file: " + curriculum);
+    Check(window.Shown() == Section::Task && curriculum.find("Task Settings") != std::string::npos
+            && curriculum.find("Task Settings Curriculum") == std::string::npos,
+        "a project without a curriculum file has no Curriculum page: " + curriculum);
     window.Show(Section::Environment);
     window.Scenario().SetWholeFileShown(true);
     std::string environment;
@@ -2149,6 +2248,7 @@ int Run()
     SupervisedProject(root / "supervised");
     WatchedEnvironment(root / "watched_environment");
     StopTraining(folder, programs);
+    GoalOfTheTraining(root / "goal", programs);
     MissingProgram(folder);
     InstalledBesideItsBuild(root / "two_copies", folder);
     UnbuiltProject(root / "unbuilt");

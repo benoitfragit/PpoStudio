@@ -7,6 +7,7 @@
  */
 #include "replay_switch.hpp"
 #include "viewer_metrics.hpp"
+#include "window_fit.hpp"
 #include "viewer_options.hpp"
 
 #include <cmath>
@@ -173,6 +174,20 @@ void ShiftArguments()
     invalid(11, "inf");
     Check(Has(viewer::ViewerUsage(), "--shift-project DIR --shift-policy FILE --coordinate J --delta D --lower L --upper U"),
         "usage groups all shift options");
+}
+
+/** @brief A new window is never larger than the work area of the monitor, title bar included. */
+void WindowsFitTheScreen()
+{
+    auto const is = [](viewer::DesktopArea const& area, int x, int y, int width, int height) {
+        return area.x == x && area.y == y && area.width == width && area.height == height;
+    };
+    viewer::WindowFrame const frame{8, 31, 8, 8};
+    Check(is(viewer::FitWindow(1500, 920, {0, 0, 1920, 1040}, frame), 210, 71, 1500, 920), "a window with room keeps its size, centred");
+    Check(is(viewer::FitWindow(1500, 920, {0, 0, 1366, 728}, frame), 8, 31, 1350, 689), "a small screen is filled, never exceeded");
+    Check(is(viewer::FitWindow(2250, 1380, {0, 0, 1366, 768}, {}), 0, 0, 1366, 768), "so it is at 150 %");
+    Check(is(viewer::FitWindow(1500, 920, {60, 27, 2500, 1400}, {}), 560, 267, 1500, 920), "a panel on the left or at the top is left free");
+    Check(is(viewer::FitWindow(1500, 920, {}, frame), 0, 0, 1500, 920), "an unknown screen changes nothing");
 }
 
 /** @brief Keep the same logical canvas and drag distances across changes of monitor. */
@@ -388,6 +403,7 @@ int main(int argc, char** argv)
         ReadsLiveAndSingleReplay();
         ReadsSeveralReplays();
         ShiftArguments();
+        WindowsFitTheScreen();
         ViewerDpiTransitions();
         ViewerDpiFallbacks();
         SwitchesReplay();

@@ -93,6 +93,8 @@ private:
     void OpenFolder();
     void DrawOpenByPath(float width);
     void DrawCreate(float width);
+    void DrawCreateFields();
+    void DrawCreateButtons(bool typing);
     void DrawTemplateCards(float width);
     bool DrawTemplateCard(std::size_t index, ImVec2 size);
     void DrawRecent(float width);
@@ -103,6 +105,8 @@ private:
     std::optional<StartChoice> choice_;
     std::string error_;
     bool creating_ = false;
+    /** @brief The form just opened: the name is typed first. */
+    bool focusName_ = false;
     /** @brief "Use a curriculum" of the project being created; off by default. */
     bool enableCurriculum_ = false;
     /** @brief Position in tools::ProjectTemplates() of the card selected in the form. */

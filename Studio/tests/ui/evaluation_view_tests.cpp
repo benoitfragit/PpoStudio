@@ -155,22 +155,22 @@ int Run()
         EvaluationView view(folder, checkpoints, metrics, {reference});
         auto const empty = Frame(view, nullptr);
         Check(view.Document().Suites().empty() && !view.Dirty(), "a project without eval/ has no suite");
-        Check(Has(empty, "Checks the agent on scenarios it never trained on") && Has(empty, "[ Evaluate now ]")
-                && Has(empty, "No evaluation suite yet") && Has(empty, "+ Add suite") && !Has(empty, "Results"),
-            "the empty evaluation view says what it is for and how to create a suite: " + empty);
+        Check(Has(empty, "[ Evaluate now ]")
+                && Has(empty, "No test yet") && Has(empty, "+ Add suite") && !Has(empty, "Results"),
+            "the empty evaluation view says how to create a suite: " + empty);
 
         Click(view, nullptr, view.LastHotspots().addSuite);
         Check(view.Document().Suites().size() == 1, "\"+ Add suite\" adds a suite");
         std::size_t const added = 0;
         auto const fresh = Frame(view, nullptr);
-        Check(Has(fresh, "Unsaved changes") && Has(fresh, "ppokit-run accepts this suite.")
-                && fresh.find("Results") < fresh.find("Rules"),
-            "a new suite is selected, valid, and its results come before its rules: " + fresh);
-        Check(Has(fresh, "Play") && Has(fresh, "scenarios, from seed") && Has(fresh, "episode(s) each") && Has(fresh, "10 episodes per campaign.")
-                && Has(fresh, "The campaign passes when") && Has(fresh, "+ condition")
-                && Has(fresh, "[ ] During training, run it every") && !Has(fresh, "Training is finished when"),
-            "the rules read as sentences; a suite that does not run during training has no end condition: " + fresh);
-        Check(Has(fresh, "No campaign has been played for this suite yet."), "a suite never played says so");
+        Check(Has(fresh, "Unsaved changes") && !Has(fresh, "cannot run")
+                && fresh.find("Pass if") < fresh.find("Results"),
+            "a new suite is selected, valid, and says what it checks before its results: " + fresh);
+        Check(Has(fresh, "Play") && Has(fresh, "seeds from") && Has(fresh, "game(s) each: 10 in all.")
+                && Has(fresh, "Pass if") && Has(fresh, "+ condition") && Has(fresh, "Metrics")
+                && Has(fresh, "[ ] Run it every") && !Has(fresh, "Training is finished when"),
+            "the rules are a row each; a suite that does not run during training has no end condition: " + fresh);
+        Check(Has(fresh, "Not played yet."), "a suite never played says so");
         Check(view.Dirty() && view.Document().Problem(added).empty(), "a new suite is valid as it is");
         auto const& names = view.Document().MetricNames();
         Check(names.back() == "stop_m.mean" && names[names.size() - 2] == "stopped.rate",
@@ -187,9 +187,8 @@ int Run()
         suite.ranking = {{"stopped.rate", true}, {"stop_m.mean", false}};
         auto const edited = Frame(view, nullptr);
         Check(view.Document().Problem(added).empty(), "the T-6 validation is a valid suite");
-        Check(Has(edited, "[x] During training, run it every") && Has(edited, "Training is finished when the campaign passes")
-                && Has(edited, "--until-passed validation")
-                && Has(edited, "A passing campaign becomes BEST when it is better on, in order:")
+        Check(Has(edited, "[x] Run it every") && Has(edited, "Training is finished when it passes")
+                && Has(edited, "When it passes and is better on:")
                 && Has(edited, "stopped.rate \xE2\x86\x91 \xC2\xB7 stop_m.mean \xE2\x86\x93") && Has(edited, "Change")
                 && !Has(edited, "Add a criterion"),
             "frequency, end condition and BEST criteria are sentences; the criteria editor is behind Change: " + edited);
@@ -197,11 +196,20 @@ int Run()
         Check(Has(Frame(view, nullptr), "Add a criterion"), "Change opens the editor of the BEST criteria");
         view.SetRankingShown(false);
 
+        // A suite that only measures: ppokit-run plays it, so the Studio accepts and saves it.
         suite.gates.clear();
-        Check(!view.Save() && !fs::exists(folder / "validation.json"), "a suite without gate is not saved");
+        auto const measuring = Frame(view, nullptr);
+        Check(view.Document().Problem(added).empty() && Has(measuring, "it only measures") && !Has(measuring, "cannot run"),
+            "a suite without condition is valid and says that it only measures: " + measuring);
+        Check(view.Save() && ppokit::eval::LoadEvaluationSuite(folder / "validation.json", metrics).gates.empty(),
+            "it is saved, and ppokit-run reads it without a condition");
+        suite.gates = {{"stopped.rate", true, 0.92}};
+        suite.name = "not a name";
+        Check(!view.Save(), "a suite ppokit-run would refuse is not saved");
         auto const refused = Frame(view, nullptr);
-        Check(Has(refused, "ppokit-run would refuse this suite.") && Has(refused, "The suites were not saved."),
+        Check(Has(refused, "This suite cannot run.") && Has(refused, "The suites were not saved."),
             "the refusal is a status line of the rules, and the failed Save one of the header: " + refused);
+        suite.name = "validation";
         suite.gates = {{"stopped.rate", true, 0.92}};
         suite.name = "not a name";
         Check(!view.Document().Problem(added).empty() && !view.Save(), "a name that is not an identifier is refused");

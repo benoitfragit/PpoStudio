@@ -74,6 +74,7 @@ void LongTextsAreCut()
         "a text within the limit is whole");
     Check(ShortenText("0123456789abcdef", 10) == "0123456789... (16 characters)", "a long text is cut and counted");
     // "é" is two bytes: a cut in its middle moves back before it.
+    Check(ShortenText("0123456789abcdef", 10, false) == "0123456789...", "a cut text can go without its count");
     Check(ShortenText("abc\xC3\xA9" "def", 4) == "abc... (8 characters)", "a UTF-8 character is never cut in two");
     Check(ShortenText("\xC3\xA9\xC3\xA9", 1) == "... (4 characters)" && ShortenText("", 0).empty(), "edge cases");
 }

@@ -112,9 +112,11 @@ public:
 
     /**
      * @brief Starts the project's program for `command` (saving first).
+     * @param suite Evaluate only: the suite to play, by its name; empty for what the project command says
+     *        (every suite of eval/ unless it names one).
      * @return False, with the reason in Status(), when it cannot start.
      */
-    bool Launch(schema::ProjectCommand command);
+    bool Launch(schema::ProjectCommand command, std::string const& suite = {});
     /** @brief Whether a command of the project may start now: it exists, nothing runs, no viewer is closing. */
     bool CanLaunch(schema::ProjectCommand command) const;
     /**
@@ -321,11 +323,33 @@ private:
     bool HasObservers() const;
     /** @brief Asks the training to show the chosen environment, until it has taken the request. */
     void SendWatchedEnvironment();
+    /**
+     * @brief Removes "--until-passed SUITE" when that suite no longer runs during training: ppokit-run would refuse it.
+     * @return The suite removed, empty when the arguments are kept.
+     */
+    std::string DropGoalWithoutTest(std::vector<std::string>& arguments) const;
+    /** @brief The update at which the training in the console passed the suite it was asked to pass; empty when it did not. */
+    std::string GoalReached() const;
     void DrawNavigation();
-    void DrawNavigationEntry(Section section, char const* label, char const* help);
+    /** @brief One line of the menu, by its position: it opens the page last shown among its own. */
+    void DrawNavigationEntry(std::size_t entry);
+    /** @brief The page an entry opens: the last one shown, or the one that suits the project now. */
+    Section PageOfEntry(std::size_t entry) const;
+    /** @brief Whether the project has something for a page: Settings needs a settings file, Curriculum a curriculum. */
+    bool HasPage(Section section) const;
+    /** @brief Pages of an entry this project has. */
+    std::vector<Section> PagesOfEntry(std::size_t entry) const;
+    /** @brief Opens a page; the curriculum is read again. */
+    void Open(Section section);
+    /** @brief The dot of a page: a problem first, then a live training, then unsaved changes. */
+    PageMark MarkOf(Section section) const;
+    /** @brief Tooltip of a page: its problem, or what it is for. */
+    std::string HelpOf(Section section) const;
     /** @brief The section edits a file with unsaved changes. */
     bool SectionUnsaved(Section section) const;
+    /** @brief The page shown, under the tabs of its menu entry when it has several. */
     void DrawSection();
+    void DrawPage();
     /** @brief First lines of a view: the problems of its section, each as an amber status line. */
     void DrawSectionIssues();
     void DrawOverview();
@@ -336,8 +360,6 @@ private:
      *        curriculum is and where ppokit-run reads it.
      */
     void DrawCurriculum();
-    /** @brief The page of a project without a declared curriculum. */
-    void DrawNoCurriculum();
     /** @brief Whether Train starts ppokit-run, which runs the curriculum file of project.json and no other. */
     bool TrainsWithRunner() const;
     /**
@@ -351,7 +373,9 @@ private:
     void DrawTaskObservation();
     /** @brief "It is rewarded for": the reward channels, and where their weights are changed. */
     void DrawTaskRewards();
-    /** @brief Behind "Show details": the file, the modules, the scenario parameters, the episode metrics. */
+    /** @brief The episode metrics the environment measures: what an evaluation judges. */
+    void DrawTaskMetrics();
+    /** @brief Behind "Show details": the file, the modules, the scenario parameters. */
     void DrawTaskDetails();
     /** @brief The actions of the task, each with the selector of its kind. */
     void DrawActionKinds();
@@ -397,6 +421,10 @@ private:
     void DrawConsoleLines(std::vector<std::size_t> const& shown, float height);
     /** @brief Opens Curriculum, on the curriculum as it is on disk. */
     void OpenCurriculum();
+    /** @brief The parts of the project for the Overview, each named after its page. */
+    std::vector<OverviewPart> PartsOfProject() const;
+    /** @brief Whether a suite of the project has a BEST policy that reads. */
+    bool HasBest() const;
     /** @brief The BEST figure of the Overview: the BEST of the first suite that keeps one. */
     /** @param lastEvaluation The last evaluation of the training, to say why it promoted no BEST. */
     OverviewFigure BestOfProject(std::optional<runtime::EvaluationRecord> const& lastEvaluation) const;
@@ -488,6 +516,8 @@ private:
     bool escalated_ = false;
     /** @brief Whether the user asked the program in progress to stop (Stop or Kill). */
     bool userStopped_ = false;
+    /** @brief The suite the training was to pass, when it was left out of the last Train (DropGoalWithoutTest). */
+    std::string droppedGoal_;
     ImVec2 stopButtonCenter_{};
     editor::Process process_;
     /** @brief ppokit-viewer, opened from the View button; independent of the run. */
@@ -507,20 +537,26 @@ private:
     editor::LoadedModelTracker loadedModel_;
     /** @brief "Latest checkpoint: update 870. Train resumes from it.", empty when it does not apply. */
     std::string trainStart_;
+    /** @brief BuildHint(), read again with trainStart_: the tooltip of the launch buttons while it is not empty. */
+    std::string buildHint_;
     /** @brief When trainStart_ was last read from the disk; it is read again after TrainStartPeriod. */
     std::optional<std::chrono::steady_clock::time_point> trainStartReadAt_;
     /** @brief Problems found while opening the project. */
     std::vector<SectionIssue> openIssues_;
     /** @brief Issues() as of the frame being drawn: read once, used by the menu and by the view. */
     std::vector<SectionIssue> frameIssues_;
-    /** @brief Middle of each menu entry in the last Draw. */
+    /** @brief The page last shown by each menu entry. */
+    std::array<std::optional<Section>, SectionCount> lastPages_;
+    /** @brief Where each page is opened in the last Draw: its tab when it is drawn, else its menu entry. */
     std::array<ImVec2, SectionCount> navigationCenters_{};
     std::string status_;
     bool statusIsError_ = false;
     Section section_ = Section::Overview;
     bool closeRequested_ = false;
-    /** @brief Whether the Task view shows its details (file, modules, scenario parameters, metrics). */
+    /** @brief Whether the Task view shows its details (file, modules, scenario parameters). */
     bool taskDetailsShown_ = false;
+    /** @brief Whether the Task page offers to change the kind of the actions. */
+    bool actionKindsShown_ = false;
     /** @brief The change of kind waiting for its confirmation: the action group and what it becomes. */
     std::string actionKindGroup_;
     editor::ActionKind actionKindChoice_;

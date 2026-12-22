@@ -88,8 +88,12 @@ bool ToggleChip(char const* label, bool selected, char const* tooltip);
 void ItemTooltip(char const* text,
     ImGuiHoveredFlags hoverFlags = ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_NoSharedDelay);
 
-/** @brief A muted "(?)" after the last item, explaining it on hover. */
-void HelpMark(char const* text);
+/**
+ * @brief A small "?" on the line of the item drawn last: the explanation is its tooltip, so
+ *        that the page shows values and not sentences.
+ * @param help The explanation; nullptr draws the mark only, for a caller with a richer tooltip.
+ */
+void HelpMark(char const* help);
 
 /** @brief Muted wrapped text. */
 void MutedWrapped(char const* text);

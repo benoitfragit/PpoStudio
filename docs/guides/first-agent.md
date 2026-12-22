@@ -32,7 +32,7 @@ Five words are enough to read this page:
 ## 1. Create the project
 
 Start `ppokit-studio` and click **New project**. Choose **Pong**, type the name `mypong`, choose a
-folder, then click **Create** (scroll down if you do not see it).
+folder, then click **Create**.
 
 ![The New project form: the Pong card is selected, the name is mypong](../images/first-agent/create.png)
 
@@ -61,19 +61,19 @@ is harmless.
 
 ## 3. Train
 
-Open **Launch settings...** at the top right. Choose **Additional updates**, type `800`, and tick
-**Keep learning history** (step 4 needs it).
+Click **Train**. If it is dimmed, the game is not built yet: hover over it, it says what to do. The
+Pong project trains for 800 updates and keeps a picture of the agent every 10 updates, for step 4.
+A second window, the player, shows the agent playing while it learns.
 
-![Launch settings: Additional updates, 800, Keep learning history ticked](../images/first-agent/launch.png)
+The Studio opens **Training → Progress**. The curve is the reward per game: 5 means five balls
+returned, a perfect game.
 
-Click **Train**. A second window, the player, shows the agent playing while it learns. In the **Run** page, the
-curve is the reward per game: 5 means five balls returned, a perfect game.
-
-![The Run page: the curve climbs from below 0 to 5, and the verdict says Going well](../images/first-agent/run.png)
+![The Progress tab: the curve climbs from below 0 to 5, and the verdict says Going well](../images/first-agent/run.png)
 
 The curve jumps a lot, and that is normal: the agent tries random moves to discover better ones.
 To know how good it really is, click **Evaluate**. It plays games never used for training,
-without the random moves. The **Console** page then shows one line per series of games:
+without the random moves. The **Evaluation** page opens and says *passed*. The **Console** shows one
+line per series of games:
 
 ```
 evaluation 'mypong_confirmation' at update 800: 64 episodes, passed  [success.rate 1 ok]
@@ -84,7 +84,7 @@ evaluation 'mypong_validation' at update 800: 32 episodes, passed  [success.rate
 
 ## 4. Watch how it learned
 
-Open **Time machine** and click **Build timeline**. The same games are played again by the agent
+Open **Training → Time machine** and click **Build timeline**. The same games are played again by the agent
 as it was at each moment of its training. Move the slider, then click **Play**: the player opens.
 
 ![Time machine: one point per snapshot, and the sentence It clicked at update 240](../images/first-agent/time-machine.png)
@@ -144,15 +144,13 @@ Then:
 
 1. build again, with no training running: `cmake --build build`;
 2. in the Studio, go back with the arrow at the top left and reopen `mypong`;
-3. open **Launch settings...**: reopening the project has reset it. Set **Training start** to
-   **From scratch**, choose **Additional updates**, type `800`, and tick **Keep learning history** if
-   you want the Time machine again. The rewards changed, so the former agent cannot continue; its
-   files are archived, not lost;
+3. open **Launch settings...** and set **Start** to **From scratch**. The rewards changed,
+   so the former agent cannot continue; its files are archived, not lost;
 4. click **Train**.
 
-The **Run** page now shows the price of moving. A perfect game is worth a little less than 5:
+**Progress** now shows the price of moving. A perfect game is worth a little less than 5:
 
-![The Run page: three reward channels, Paddle moved costs 0.53 per game](../images/first-agent/rewards.png)
+![The Progress tab: three reward channels, Paddle moved costs 0.53 per game](../images/first-agent/rewards.png)
 
 | Reward for a move | Moves on | Games won (of 1000) |
 |---|---|---|
@@ -176,13 +174,11 @@ An agent can get worse for a moment, and training may stop just then. With anoth
 ended on such a dip and won only 452 games of 1000. The best one of the same training won 957.
 So ask for the best one:
 
-1. in **Evaluation**, select `mypong_validation` and scroll down to "Without criteria, the suite
-   keeps no BEST";
-2. click **Change**, then **Add a criterion**;
-3. in the list that appears, replace `success_rate` with `mean_return`;
-4. scroll up and click **Save**, then train again **From scratch**, as in step 5.
+1. in **Evaluation**, select `mypong_validation` and find **Keep as BEST**. It says "Never.";
+2. click **Change**, then **Add a criterion**: `mean_return` is proposed, keep it;
+3. click **Save** at the top, then train again **From scratch**, as in step 5.
 
-![The Evaluation page: a passing campaign becomes BEST when it is better on mean_return](../images/first-agent/best.png)
+![The Evaluation page: Keep as BEST, when it passes and is better on mean_return](../images/first-agent/best.png)
 
 **Play** and the export of step 7 then use the best agent, as soon as one evaluation has passed during
 training. **Evaluate** looks at the last one. When the last agent is also the best, as with the seed of
@@ -191,22 +187,24 @@ the template, nothing changes: you are only protected from a bad ending.
 ### Change the brain without code
 
 In **Network**, click **+ Add block** and drag a block onto a wire: it is connected for you. The
-line at the bottom says at once whether the network can train. **Ctrl+Z** undoes. If you save a new
+line at the bottom says at once whether the network can train. The mouse wheel zooms and **Ctrl+Z**
+undoes. If you save a new
 network, train **From scratch**: the former agent had another brain. To follow step 7 now, undo it.
 
 ![The Network page: a Layer norm block dropped between two blocks](../images/first-agent/network.png)
 
 ### Is this setting better, or was it luck?
 
-In **Training**, click **Try a change...**. The Studio trains agents with the current value and with
-yours, several times each, then gives the answer in one sentence. Your settings do not change. Here
-it is on the first agent, before we changed the rewards; yours may say *no difference shown*.
+In **Training → Settings**, click **Try a change...** under the settings, then **Try it on 8
+seeds**. The Studio trains agents with the current value and with yours, several times each, then
+gives the answer in one sentence. Your settings do not change. Here it is on the first agent, before
+we changed the rewards; yours may say *no difference shown*.
 
 ![The answer: learning rate 0.0006 is worse than 0.0003, on 8 seeds](../images/first-agent/trial.png)
 
 ### Ask why it does not learn
 
-In **Run**, open **Learning**. The assistant says what looks wrong and what to try.
+In **Training → Progress**, open **Learning**. The assistant says what looks wrong and what to try.
 [My agent does not learn](why-not-learning.md) goes through it step by step.
 
 ![The Learning tab: the assistant found no known problem, the policy changes at a safe pace](../images/first-agent/assistant.png)

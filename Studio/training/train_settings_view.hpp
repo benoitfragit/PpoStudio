@@ -96,13 +96,13 @@ public:
 private:
     /** @brief The page; the section "Find good settings" when `tune` is given and ShowTune was called. */
     std::optional<TuneAction> DrawPage(TuneContext const* tune);
+    /** @brief "Find good settings" and "Try a change": the two tools that improve the settings. */
+    std::optional<TuneAction> DrawTools(TuneContext const& tune);
     void HandleShortcuts();
     /** @brief Title, purpose, and the actions of the page: Reset to defaults, Revert, Save. */
     void DrawHeader();
     /** @brief The warnings on the values, or one line saying they work together. */
     void DrawVerdict();
-    /** @brief The values of the advanced settings on one line ("lambda 0.95 · epochs 10"). */
-    std::string AdvancedSummary() const;
     /** @brief State of the file for a header: a new file, unsaved changes, or the last save. */
     std::string HeaderNote() const;
     /** @brief Under a header: the refusal of the last Save, and why the page is read-only. */
@@ -113,7 +113,6 @@ private:
     std::vector<core::PpoParameter> ActingSettings(std::vector<core::PpoParameter> const& idle) const;
     /** @brief The row of the probes: on or off, and their interval. */
     void DrawProbes();
-    void DrawAdvice();
     /** @brief Recomputes the remarks and the warned parameters (when the document changed). */
     void Analyse();
 

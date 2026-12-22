@@ -383,7 +383,7 @@ std::optional<std::string> TrainingDashboardView::TakeSettingRequest()
     return request;
 }
 
-void TrainingDashboardView::Draw()
+void TrainingDashboardView::Draw(std::string const& where)
 {
     PollSupervisor();
     if (follow_ && ++framesSinceRefresh_ >= FollowInterval)
@@ -391,11 +391,16 @@ void TrainingDashboardView::Draw()
         framesSinceRefresh_ = 0;
         Refresh();
     }
-    DrawRunLine();
+    std::error_code error;
+    if (!log_ && !std::filesystem::exists(path_, error))
+    {
+        TitleText("No curves yet");
+        MutedWrapped(writtenBefore_ ? "They appear after the first update." : "Press Train: they appear after the first update.");
+        return;
+    }
+    DrawRunLine(where.empty() ? Subtitle() : where);
     if (!log_)
     {
-        MutedWrapped("No training journal is available yet. Start a run with Train above if needed. "
-                     "After its first update, results appear here automatically.");
         return;
     }
     StatusLine(summary_.health, summary_.headline.c_str(), summary_.sentence.c_str());
@@ -425,7 +430,7 @@ void TrainingDashboardView::Draw()
             DrawSpeed();
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("Settings", nullptr, TabFlags(Tab::Settings)))
+        if (ImGui::BeginTabItem("Settings used", nullptr, TabFlags(Tab::Settings)))
         {
             DrawSettings();
             ImGui::EndTabItem();
@@ -505,38 +510,43 @@ void TrainingDashboardView::DrawReport()
             reportText_ = std::string("The report was not written: ") + error.what();
         }
     }
-    if (!reportText_.empty())
-    {
-        MutedWrapped(reportText_.c_str());
-    }
 }
 
-void TrainingDashboardView::DrawRunLine()
+void TrainingDashboardView::DrawMoreMenu()
 {
-    if (log_)
-    {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(MutedText, "%s", log_->header.task.c_str());
-        ImGui::SameLine();
-        DrawRunState();
-    }
-    else
-    {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(MutedText, "%s", path_.filename().string().c_str());
-    }
-    ImGui::SameLine();
-    ImGui::Checkbox("Follow", &follow_);
-    ItemTooltip("Re-read the journal while the run writes it");
-    ImGui::SameLine();
-    ImGui::AlignTextToFramePadding();
-    if (ImGui::TextLink("Reload"))
+    if (ImGui::Button("...")) ImGui::OpenPopup("more");
+    ItemTooltip("How this page reads the journal of the run.");
+    if (!ImGui::BeginPopup("more")) return;
+    ImGui::MenuItem("Follow the run", nullptr, &follow_);
+    if (ImGui::MenuItem("Read again now"))
     {
         fileSize_ = 0;
         Refresh();
     }
     ItemTooltip(path_.string().c_str());
+    ImGui::EndPopup();
+}
+
+void TrainingDashboardView::DrawRunLine(std::string const& where)
+{
+    ImGui::AlignTextToFramePadding();
+    if (log_)
+    {
+        ImGui::TextUnformatted(where.c_str());
+        ImGui::SameLine();
+        DrawRunState();
+    }
+    else
+    {
+        ImGui::TextColored(MutedText, "%s", path_.filename().string().c_str());
+    }
     DrawReport();
+    ImGui::SameLine();
+    DrawMoreMenu();
+    if (!reportText_.empty())
+    {
+        MutedWrapped(reportText_.c_str());
+    }
     if (!error_.empty())
     {
         if (log_)
@@ -665,12 +675,6 @@ void TrainingDashboardView::DrawBreakdown()
     bool const editable = WeightsEditable();
     SectionHeader("Where the return comes from",
         editable ? "per episode \xC2\xB7 change a weight and it applies to the running training" : "per episode");
-    if (!editable && !supervisor_)
-    {
-        MutedWrapped("Weights can be changed while a training started from the studio is running. The "
-                     "weights in force are shown below; otherwise, change them in the run's settings "
-                     "and restart it.");
-    }
     if (breakdown_.empty())
     {
         MutedWrapped("No episode has ended yet: the rewards per episode and their shares come with the first one.");
@@ -728,6 +732,7 @@ void TrainingDashboardView::DrawChannelRow(std::size_t channel, bool editable)
         std::snprintf(weight, sizeof(weight), "%g", weights_.Current(channel));
         ImGui::AlignTextToFramePadding();
         MonoText(weight, ImGui::GetStyleColorVec4(ImGuiCol_Text));
+        ItemTooltip("It can be changed here while a training started from the Studio runs.");
     }
     else
     {
@@ -1070,7 +1075,7 @@ void TrainingDashboardView::DrawQuestion(editor::LearningQuestion const& questio
         {
             settingRequest_ = question.setting;
         }
-        ItemTooltip("Shows this setting on the Training page. A change applies to the next training.");
+        ItemTooltip("Shows this setting in Training > Settings. A change applies to the next training.");
     }
     if (!ImGui::BeginTable("figures", static_cast<int>(std::max<std::size_t>(question.figures.size(), 2)),
             ImGuiTableFlags_SizingStretchSame))
@@ -1186,7 +1191,7 @@ void TrainingDashboardView::DrawNoProbes() const
 {
     double const every = SettingOf(*log_, "probe_every").value_or(0.0);
     MutedWrapped("No block measurements in this run yet. They show which layers saturate or stop learning.");
-    MutedWrapped("To record them, train again after one change. One agent: Launch settings > Record PPO probes. "
+    MutedWrapped("To record them, train again after one change. One agent: Launch settings > Probes. "
                  "A team: Training settings > Probe the network blocks.");
     if (every > 0.0)
     {
@@ -1317,7 +1322,7 @@ void TrainingDashboardView::DrawTimeLegend(editor::TimeShares const& shares)
 
 void TrainingDashboardView::DrawSettings()
 {
-    MutedWrapped("The settings this run was started with, read only. Training edits those of the next training.");
+    MutedWrapped("Read only: as at the start of this run. A change made since applies from the next Train on.");
     if (!BeginSettings("run-settings"))
     {
         return;

@@ -5113,7 +5113,7 @@ int main()
 
         fs::remove(project / "project.json");
         Outcome const missing = Run("play" + at);
-        Check(missing.code == 1 && Contains(missing.output, "not a PPOKit project"), "a folder without project.json");
+        Check(missing.code == 1 && Contains(missing.output, "not a PPOStudio project"), "a folder without project.json");
     }
     catch (std::exception const& error)
     {

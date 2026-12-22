@@ -201,6 +201,24 @@ void LaunchArguments()
             && settings.Arguments(schema::ProjectCommand::Inference, {"play"}) == Arguments({"play"}),
         "the history is a choice of Train only");
 
+    // A project whose command keeps a history (Pong) shows it: the box says what Train does.
+    schema::Project project;
+    project.program.executable = "ppokit-run";
+    project.program.train = schema::ProjectCommandLine{{}, {"train", "--history-every", "4"}};
+    LaunchSettings declared;
+    declared.ConfigureHistory(project);
+    Check(declared.keepHistory && declared.historyEvery == 4, "the history of the project's command checks the box");
+    Check(Joined(declared.Arguments(schema::ProjectCommand::Train, {"train", "--history-every", "4"})) == "train --history-every 4",
+        "left checked, the command of the project is unchanged");
+    declared.keepHistory = false;
+    declared.ConfigureHistory(project);
+    Check(!declared.keepHistory && Joined(declared.Arguments(schema::ProjectCommand::Train, {"train", "--history-every", "4"})) == "train",
+        "unchecked by the user, it stays so and Train keeps no history");
+    project.program.train->arguments = {"train", "--history-every", "often"};
+    LaunchSettings unreadable;
+    unreadable.ConfigureHistory(project);
+    Check(!unreadable.keepHistory, "a period that does not read is left to ppokit-run to refuse");
+
     Check(Joined(studio::TimelineArguments("proj", "validation"))
             == "timeline --project proj --suite validation --episodes 3 --xray",
         "Build timeline runs ppokit-run timeline on the suite chosen, with clips of three episodes and their X-ray");
@@ -386,8 +404,8 @@ void EmptyProject(fs::path const& root)
     Page page(root / "empty" / "checkpoints");
     std::string text = Frame(page);
     text = Frame(page);
-    Check(Has(text, "Time machine") && Has(text, "Replays the same episodes with the policy of update 0, 10, 100"),
-        "the page says in one line what it is: " + text);
+    Check(Has(text, "Time machine") && !Has(text, "Replays the same episodes"),
+        "the page has its title and no sentence under it: " + text);
     Check(Has(text, "No learning history yet.") && Has(text, "Keep learning history") && Has(text, "Build timeline"),
         "without history: how to get one, the box, and Build timeline (dimmed)");
     Check(page.view.Model().state == TimeMachineModel::State::NoHistory && page.view.LastHotspots().points.empty(),
@@ -401,7 +419,7 @@ void EmptyProject(fs::path const& root)
     Check(Joined(page.launch.Arguments(schema::ProjectCommand::Train, {"train"})) == "train --history-every 10",
         "the next Train then asks for the history");
     text = Frame(page);
-    Check(Has(text, "The next Train keeps a snapshot of the policy"), "the page says what the box does: " + text);
+    Check(Has(text, "[x] Keep learning history"), "the box says it is kept: " + text);
 
     page.context.runner = false;
     text = Frame(page);

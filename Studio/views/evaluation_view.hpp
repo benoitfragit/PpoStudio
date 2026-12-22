@@ -58,7 +58,13 @@ public:
      */
     bool Draw(runtime::RunLog const* journal, bool canEvaluate);
 
+    /** @brief True once after "Metrics" was clicked: the caller shows the metrics of the task. */
+    bool TakeMetricsRequest() noexcept;
+    /** @brief Name of the suite shown, which "Evaluate now" plays; empty without a suite. */
+    std::string SelectedSuite() const;
+
     editor::EvaluationDocument& Document() noexcept { return document_; }
+    editor::EvaluationDocument const& Document() const noexcept { return document_; }
     bool Dirty() const { return document_.Dirty(); }
     /** @brief Temporarily blocks suite mutations and persistence while a run is active. */
     void SetEditingAllowed(bool allowed) noexcept { editingAllowed_ = allowed; }
@@ -92,8 +98,10 @@ private:
     void DrawCampaigns(std::vector<runtime::EvaluationRecord const*> const& campaigns);
     /** @brief One campaign: its update, the value of each condition, its goal, its result. */
     void DrawCampaignRow(runtime::EvaluationRecord const& campaign, bool withGoal);
-    /** @brief The rules of a suite as sentences, then Duplicate and Remove. */
+    /** @brief The rules of a suite, a row each, then its name with Duplicate and Remove. */
     void DrawRules(editor::EditableSuite& suite);
+    /** @brief Duplicates or removes the suite shown, as asked while it was drawn. */
+    void ApplySuiteChange();
     void DrawCampaign(editor::EditableSuite& suite);
     /**
      * @brief Conditions in the flow of a sentence: metric, comparison, threshold, "x", then "+ condition".
@@ -107,13 +115,24 @@ private:
     void DrawVerdict();
     /** @brief Display the last on-demand report, reading its file only after a change. */
     void DrawSavedEvaluation(std::filesystem::path const& file, std::string const& suite);
-    void DrawBest(std::string const& suite);
+    /** @brief The BEST of a suite, with the metrics the suite judges on. */
+    void DrawBest(editor::EditableSuite const& rules);
     /** @brief Rereads the BEST manifest of `suite` when it is another suite or the file changed. */
     void RefreshBest(std::string const& suite);
     /** @brief A combo of the metric names; true when changed. */
     bool MetricCombo(char const* id, std::string& metric) const;
 
+    /** @brief What a button of the suite shown asked for in this frame. */
+    enum class SuiteChange
+    {
+        None,
+        Duplicate,
+        Remove,
+    };
+
     editor::EvaluationDocument document_;
+    SuiteChange suiteChange_ = SuiteChange::None;
+    bool metricsAsked_ = false;
     std::filesystem::path checkpoints_;
     std::size_t selected_ = 0;
     std::string status_;

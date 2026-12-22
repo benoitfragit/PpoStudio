@@ -1,13 +1,15 @@
 /**
  * @file studio/overview_view.hpp
  * @brief The Overview answers one question: where does my project stand?
- * @details One block, "Last training": when it ran and for how long, the curve of the mean
- * episode reward, then three figures (BEST, LATEST, the last evaluation) and, only for a
- * project that has a curriculum, one line saying the stage it stands at. A project that was
- * never trained says so in one line ("Build, then Train", with the build commands when its
- * libraries are not built yet) and shows "How it learns" open, with the numbers of training.json.
+ * @details First the agent: "Last training", with the curve of the mean episode reward when this
+ * computer has the journal of the training; "Trained" when the project came with its model but
+ * without that journal; "Not trained yet" otherwise. A trained agent has three figures (BEST,
+ * LATEST, the last evaluation) and, with a curriculum, the stage it stands at.
  *
- * Under the block, a link opens "How it learns": the steps of one PPO update drawn as boxes
+ * Then the project: one line per part (environment, task, network, evaluation), with the fact
+ * that sums it up; its name opens the page of the part.
+ *
+ * Last, a link opens "How it learns": the steps of one PPO update drawn as boxes
  * (collect, advantages, policy, critic, repeat) with the numbers of the project; hovering a box
  * explains it, clicking it keeps its explanation under the boxes. A team (MAPPO) project adds
  * what MAPPO changes and a small diagram: the agents feed one shared policy, the team state
@@ -72,11 +74,26 @@ struct OverviewGuide final
     std::string teamSummary;
 };
 
+/** @brief One part of the project, on one line: its name opens its page. */
+struct OverviewPart final
+{
+    /** @brief Name of the page ("Task"). */
+    std::string name;
+    /** @brief What sums it up ("sees 373 values, controls 4"). */
+    std::string fact;
+    /** @brief True when something is to do about it (a library not built): the line has an amber dot. */
+    bool attention = false;
+};
+
 /** @brief What the Overview shows. */
 struct OverviewModel final
 {
-    /** @brief False for a project that was never trained: only the next step and the guide are drawn. */
+    /** @brief True when the project has a trained model, or the journal of a training. */
     bool trained = false;
+    /** @brief True when the journal of the last training is on this computer: the curve and its date are drawn. */
+    bool journal = false;
+    /** @brief The parts of the project, in the order of the menu. */
+    std::vector<OverviewPart> parts;
     /** @brief "Build the project first: ..." when its libraries are not built yet (BuildFirstText); else empty. */
     std::string buildHint;
     /** @brief When the last training wrote its journal ("today 06:10"). */
@@ -162,13 +179,21 @@ OverviewFigure EvaluationFigure(runtime::RunLog const& log);
  */
 std::optional<OverviewCurriculum> CurriculumLine(nlohmann::ordered_json const& status);
 
+/** @brief What was clicked on the Overview in a frame. */
+struct OverviewClick final
+{
+    /** @brief "Open progress". */
+    bool run = false;
+    /** @brief The name of a part, by its position in OverviewModel::parts. */
+    std::optional<std::size_t> part;
+};
+
 /**
- * @brief Draws the Overview in the current ImGui window; for a project never trained, what
- *        to do first and "How it learns".
+ * @brief Draws the Overview in the current ImGui window.
  * @param model What to show.
  * @param state Whether "How it learns" is open and which step it explains; changed by clicks.
- * @return True when "Open run" was clicked.
+ * @return The links clicked in this frame.
  */
-bool DrawOverview(OverviewModel const& model, OverviewState& state);
+OverviewClick DrawOverview(OverviewModel const& model, OverviewState& state);
 
 } // namespace ppokit::studio

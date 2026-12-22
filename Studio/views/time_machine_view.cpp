@@ -765,10 +765,6 @@ void TimeMachineView::DrawHistory(LaunchSettings& launch, TimeMachineContext con
     float const half = ImGui::GetFrameHeight() * 0.5F;
     hotspots_.keepHistory = ImVec2(corner.x + half, corner.y + half);
     launch.DrawHistory();
-    MutedWrapped(launch.keepHistory
-            ? "The next Train keeps a snapshot of the policy at this period (and of the untrained policy when it "
-              "starts from scratch). The same choice is in Launch settings."
-            : "Unchecked, Train runs the command of the project as it is. The same choice is in Launch settings.");
 }
 
 } // namespace ppokit::studio
