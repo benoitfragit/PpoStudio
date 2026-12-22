@@ -18,6 +18,7 @@
  */
 #pragma once
 
+#include "seed_trial_panel.hpp"
 #include "tune_panel.hpp"
 
 #include "ppokit/editor/train_settings_document.hpp"
@@ -46,12 +47,23 @@ public:
     /** @brief Draws the Training page (PPO and GAE parameters, probes, remarks) in the current ImGui window. */
     void Draw();
     /**
-     * @brief Adds the section "Find good settings" to the page drawn with a TuneContext.
+     * @brief Adds the sections "Find good settings" and "Try one change on several seeds" to the page drawn with a TuneContext.
      * @param checkpoints The checkpoints folder of the project, where a search writes its summary.
+     * @param inputs Files of the project the verdict of a trial depends on.
      */
-    void ShowTune(std::filesystem::path checkpoints) { tune_.emplace(std::move(checkpoints)); }
+    void ShowTune(std::filesystem::path checkpoints, std::vector<editor::SeedTrialInput> inputs = {})
+    {
+        trial_.emplace(checkpoints, std::move(inputs));
+        tune_.emplace(std::move(checkpoints));
+    }
     /** @brief The section added by ShowTune; null without one. */
     TunePanel* Tune() noexcept { return tune_ ? &*tune_ : nullptr; }
+    /** @brief The section "Try one change on several seeds", added by ShowTune too; null without it. */
+    SeedTrialPanel* Trial() noexcept { return trial_ ? &*trial_ : nullptr; }
+    /** @brief The name the page gives to a setting. */
+    static char const* Label(core::PpoParameter parameter);
+    /** @brief The value widget of a setting, for the item width of the pages; true when the user changed the value. */
+    static bool DrawValue(core::PpoParameter parameter, double& value);
     /**
      * @brief Draws the page with its section "Find good settings" (after ShowTune).
      * @param context What runs and what the project has.
@@ -97,8 +109,8 @@ private:
     void DrawHeaderState();
     /** @brief One setting: its name and explanation, its value, then "default" or the default with Reset. */
     void DrawRow(core::PpoParameter parameter);
-    /** @brief The value widget; true when the user changed the value. */
-    bool DrawValue(core::PpoParameter parameter, double& value);
+    /** @brief The settings that act on this project, main ones first: those a trial can change. `idle` ones do not act. */
+    std::vector<core::PpoParameter> ActingSettings(std::vector<core::PpoParameter> const& idle) const;
     /** @brief The row of the probes: on or off, and their interval. */
     void DrawProbes();
     void DrawAdvice();
@@ -109,6 +121,7 @@ private:
     editor::TrainSettingsDocument document_;
     /** @brief The section "Find good settings", when the owner asked for it. */
     std::optional<TunePanel> tune_;
+    std::optional<SeedTrialPanel> trial_;
     std::vector<editor::PpoAdvice> advice_;
     /** @brief Text of the document the remarks were computed for. */
     std::string analysedText_;

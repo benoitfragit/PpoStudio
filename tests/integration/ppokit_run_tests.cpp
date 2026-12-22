@@ -4100,6 +4100,16 @@ void SweepAndRewards(fs::path const& root)
     Check(refused.code == 1 && Contains(refused.output, "inside the project") && Snapshot(project) == withSpec
             && !fs::exists(project / "sweeps" / "inside.sweep"),
         "sweep: an output inside the project is refused: " + refused.output);
+    // Its checkpoints folder may hold one, in a folder of its own: never among the checkpoints or in a search.
+    for (std::string const name : {".", "tune", "tune/mine", "sweeps/ok"})
+    {
+        fs::path const output = project / "checkpoints" / name;
+        WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1}}, {"suite", "smoke"}, {"output", output.string()}});
+        Outcome const kept = Run("sweep --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
+        bool const accepted = name == "sweeps/ok";
+        Check(kept.code == (accepted ? 0 : 1) && fs::exists(output / "summary.txt") == accepted,
+            "sweep: output checkpoints/" + name + (accepted ? " is accepted: " : " is refused: ") + kept.output);
+    }
     WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {5000000000ULL}}, {"suite", "smoke"}});
     Outcome const seed = Run("sweep --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
     Check(seed.code == 1 && Contains(seed.output, "4294967295"), "sweep: a seed beyond 32 bits is refused: " + seed.output);

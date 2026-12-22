@@ -1243,6 +1243,24 @@ void FindGoodSettings(std::filesystem::path const& folder, std::vector<std::file
             && !window.StatusIsError() && ReadText(folder / "training.json") == before,
         "a search stopped by the user is not reported as an error: " + window.Status());
     std::filesystem::remove_all(folder / "checkpoints" / "tune");
+    // One change on several seeds: the same way, on copies, with a verdict at the end.
+    editor::SeedTrial trial;
+    trial.current = window.Training()->Document().Values()[trial.parameter];
+    trial.tried = 2.0 * trial.current;
+    trial.updates = 1;
+    trial.seeds = 6;
+    trial.suite = window.Evaluation()->Document().Suites().front().name;
+    Check(window.LaunchTrial(trial) && window.TryingChange() && !window.SearchingSettings(),
+        "a trial starts ppokit-run sweep: " + window.Status());
+    Check(!window.LaunchTrial(trial) && window.TryingChange(), "a second trial is refused and the first goes on");
+    WaitForProgram(window);
+    Frame(window);
+    Frame(window, &page);
+    editor::SeedTrialResult const& tried = window.Training()->Trial()->LastResult();
+    Check(!window.TryingChange() && window.Status() == "The trial finished." && tried.better + tried.worse + tried.equal == 6
+            && page.find(editor::DescribeSeedTrial(tried, "Learning rate").headline) != std::string::npos,
+        "the Training page gives the verdict of the trial: " + window.Status() + " / " + page);
+    Check(ReadText(folder / "training.json") == before, "a trial leaves training.json as it was");
     Check(window.LaunchTune(TinyBudget) && window.SearchingSettings(), "the search starts ppokit-run tune: " + window.Status());
     Check(!window.CanLaunch(schema::ProjectCommand::Train), "nothing else starts while the search runs");
     Frame(window);

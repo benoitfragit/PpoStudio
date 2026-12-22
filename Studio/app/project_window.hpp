@@ -36,6 +36,7 @@
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -135,7 +136,16 @@ public:
      */
     bool LaunchTune(std::uint64_t budgetUpdates = editor::DefaultTuneBudgetUpdates);
     /** @brief Whether a search of settings is running. */
-    bool SearchingSettings() const noexcept { return tuneRunning_; }
+    bool SearchingSettings() const noexcept { return tuneRunning_ && !trialRunning_; }
+    /**
+     * @brief Starts `ppokit-run sweep` on one change (saving first): "Try one change on several
+     *        seeds" of the Training page. Its files go to checkpoints/seed-trials; training.json
+     *        is not changed; Stop ends it.
+     * @return False, with the reason in Status(), when it cannot start.
+     */
+    bool LaunchTrial(editor::SeedTrial const& trial);
+    /** @brief Whether such a trial is running. */
+    bool TryingChange() const noexcept { return trialRunning_; }
     /**
      * @brief Writes the winner of the last search into training.json (editor::ApplyTuneWinner,
      *        as `ppokit-run tune --apply` does) and shows the new values on the Training page.
@@ -360,6 +370,14 @@ private:
     std::vector<std::string> ConsoleSince(char const* commandWord) const;
     /** @brief What the section "Find good settings" cannot know by itself: what runs, whether a suite ranks. */
     TuneContext TuneState() const;
+    /** @brief Settings that change nothing with the task and the network of the project. */
+    std::vector<core::PpoParameter> IdleSettings() const;
+    /**
+     * @brief Saves, then starts ppokit-run on copies of the project: a search of settings or a trial.
+     * @param command Gives the arguments, once the project is saved.
+     * @param what What the status says ("Searching for good settings").
+     */
+    bool LaunchSearch(std::function<std::vector<std::string>()> const& command, std::string const& what);
     /** @brief Marks the window as running a program that reads the project (a timeline, a search). */
     void BeginReadOnlyRun();
     /**
@@ -431,8 +449,10 @@ private:
     std::optional<std::chrono::steady_clock::time_point> replayViewerCheckedAt_;
     /** @brief Whether the program that runs is `ppokit-run timeline` (running_ then says Evaluate). */
     bool timelineRunning_ = false;
-    /** @brief Whether the program that runs is `ppokit-run tune` (running_ then says Evaluate). */
+    /** @brief Whether the program that runs is a search on copies: `ppokit-run tune` or a trial (running_ then says Evaluate). */
     bool tuneRunning_ = false;
+    /** @brief Whether that search is a trial of one change (`ppokit-run sweep`). */
+    bool trialRunning_ = false;
     std::vector<schema::PolicyReference> references_;
     std::vector<std::filesystem::path> programs_;
     std::optional<schema::TaskSchema> task_;

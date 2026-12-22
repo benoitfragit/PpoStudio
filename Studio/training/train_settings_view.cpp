@@ -193,6 +193,14 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
             // The search runs while the page is read-only: its section stays live.
             ImGui::EndDisabled();
             asked = tune_->Draw(*tune);
+            std::optional<SeedTrialAction> const trial = trial_->Draw(*tune, document_.Values(), ActingSettings(tune->idleSettings));
+            if (trial == std::optional<SeedTrialAction>(SeedTrialAction::Start)) asked = TuneAction::TryChange;
+            else if (trial && editingAllowed_)
+            {
+                editor::SeedTrial const& tried = trial_->LastResult().trial;
+                document_.Set(tried.parameter, tried.tried);
+                Focus(tried.parameter);
+            }
             ImGui::BeginDisabled(!editingAllowed_);
         }
         SectionHeader("Main settings");
@@ -230,6 +238,20 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
         focusedRowY_.reset();
     }
     return asked;
+}
+
+std::vector<PpoParameter> TrainSettingsView::ActingSettings(std::vector<PpoParameter> const& idle) const
+{
+    std::vector<PpoParameter> acting;
+    auto const add = [&](PpoParameter parameter) {
+        bool const shared = parameter == PpoParameter::ValueCoefficient && separateTeamNetworks_;
+        if (!shared && editor::CanTry(parameter) && std::find(idle.begin(), idle.end(), parameter) == idle.end()
+            && UnusedBecause(parameter, document_.Values()) == nullptr) acting.push_back(parameter);
+    };
+    for (MainSetting const& setting : MainSettings) add(setting.parameter);
+    for (std::size_t index = 0; index < core::PpoParameterCount; ++index)
+        if (FindMain(static_cast<PpoParameter>(index)) == nullptr) add(static_cast<PpoParameter>(index));
+    return acting;
 }
 
 void TrainSettingsView::Focus(core::PpoParameter parameter)
@@ -342,6 +364,7 @@ bool TrainSettingsView::Save()
     try
     {
         document_.Save(path_);
+        if (trial_) trial_->Refresh();
         status_ = "Saved " + path_.filename().string() + ".";
         statusIsError_ = false;
         return true;
@@ -398,11 +421,7 @@ void TrainSettingsView::DrawRow(PpoParameter parameter)
     MainSetting const* const main = FindMain(parameter);
     ImGui::PushID(spec.name);
     // Name: in amber when a warning above is about it; its tooltip keeps the detail.
-    char const* title = help != nullptr ? help->title : spec.name;
-    if (main != nullptr)
-    {
-        title = main->label;
-    }
+    char const* const title = Label(parameter);
     // A setting a link of Run asked to show is marked like one a warning is about.
     bool const focused = focused_ == parameter;
     BeginSettingRow(title, warned_[static_cast<std::size_t>(parameter)] || focused);
@@ -478,6 +497,14 @@ void TrainSettingsView::DrawRow(PpoParameter parameter)
         SettingState(SettingMark::Default);
     }
     ImGui::PopID();
+}
+
+char const* TrainSettingsView::Label(PpoParameter parameter)
+{
+    if (MainSetting const* const main = FindMain(parameter)) return main->label;
+    char const* const name = core::SpecOf(parameter).name;
+    editor::HelpEntry const* const help = editor::FindHelp(name);
+    return help != nullptr ? help->title : name;
 }
 
 bool TrainSettingsView::DrawValue(PpoParameter parameter, double& value)

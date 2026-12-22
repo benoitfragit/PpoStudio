@@ -20,6 +20,7 @@ add_library(ppokit_studio_view STATIC
     training/train_settings_view.cpp
     training/launch_settings.cpp
     training/tune_panel.cpp
+    training/seed_trial_panel.cpp
     ui/studio_icons.cpp
     ui/studio_theme.cpp
     ui/view_layout.cpp
