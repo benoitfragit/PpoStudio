@@ -134,7 +134,11 @@ wins. Check the default `success_rate` gate when adding a suite.
 
 The curves and the health of the last training, live while it runs, read from
 `checkpoints/metrics.jsonl`. A summary line says in plain words whether it goes well, then
-five tabs:
+six tabs:
+
+- **Compare** overlays a reference project A with the displayed run B. Enter A's folder,
+  optionally a suite, and choose **Compare runs**. Refresh the snapshot after either run
+  changes. See [comparison checks and limitations](cli.md#compare).
 
 - **Rewards**: the return per episode and what its trend means; "Where the return comes
   from", one row per reward channel with its share and its weight. While the Studio

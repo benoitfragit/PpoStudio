@@ -18,6 +18,7 @@ ppokit-run <command> --project DIR [options]
 | [`xray-shift`](#xray-shift) | measures the effect of changing one input on one decision |
 | [`transfer`](#transfer) | makes a checkpoint of another environment this project's starting point |
 | [`rewards`](#rewards) | analyzes the reward channels of the run journal |
+| [`compare`](#compare) | overlays two runs by update and checks paired evaluations |
 | [`report`](#report) | writes a self-contained HTML report of a run |
 | [`sweep`](#sweep) | trains and evaluates several settings on several seeds |
 | [`tune`](#tune) | searches for better settings around `training.json` |
@@ -450,6 +451,32 @@ Updates 131-150: 10240 steps, 34 episodes
 ```
 
 The verdicts and their thresholds: [Training stability](training-stability.md#the-reward-analyzer-ppokit-run-rewards).
+
+## compare
+
+```
+ppokit-run compare --project A --project B [--suite NAME]
+ppokit-run compare --project A --project B --suite NAME --html > comparison.html
+```
+
+Reads two project journals without loading plugins. Standard output is JSON
+(`ppokit.compare/1`, aligned updates, null for gaps, messages and comparability)
+or B's self-contained HTML report with Compare runs. Use a fresh destination.
+Return, entropy, approximate KL and explained variance are per update. Common
+task metrics are journal evaluations grouped by suite. Curves outside the
+checked window are descriptive only. Malformed ordering suppresses overlays.
+
+The observed return pools completed episodes over the final five updates.
+Require the same task, final update, stage, per-update steps and effective
+reward weights, complete samples and consecutive journals. For comparable
+observations also run `eval --model LATEST --suite NAME` in both projects.
+Checks include the suite digest, ordered seeds, repeats, episode rows, context,
+stage and weights. Missing evidence (including older reports or unrecorded
+curriculum stage) gives **Not comparable** with a reason. Built-in summaries
+are recomputed. Task aggregates are reported values. Journals cannot authenticate
+checkpoint provenance. Keep each run's files together. One pair of training
+seeds proves nothing about learning. Repeat on independent paired training seeds
+with equal budgets and held-out evaluations. A higher observed score can be noise.
 
 ## report
 

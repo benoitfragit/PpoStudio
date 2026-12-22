@@ -10,6 +10,7 @@
 #include "ppokit/editor/probe_series.hpp"
 #include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/run_series.hpp"
+#include "ppokit/editor/run_compare.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -514,17 +515,29 @@ std::string CurveMarks(std::vector<std::vector<PlotPoint>> const& runs)
     return (path.empty() ? std::string() : "<path class=\"curve\" d=\"" + path + "\"/>") + dots;
 }
 
-std::string ChartSvg(Series const& series, std::optional<Reference> const& reference, std::size_t maxPoints)
+std::string ChartSvg(Series const& series, std::optional<Reference> const& reference, std::size_t maxPoints,
+    Series const* overlay = nullptr)
 {
     Extremes const extremes = FindExtremes(series.values);
     double low = series.values[extremes.minimum];
     double high = series.values[extremes.maximum];
+    if (overlay)
+    {
+        auto const other = FindExtremes(overlay->values);
+        if (other.any)
+        {
+            low = std::min(low, overlay->values[other.minimum]);
+            high = std::max(high, overlay->values[other.maximum]);
+        }
+    }
     if (reference)
     {
         low = std::min(low, reference->value);
         high = std::max(high, reference->value);
     }
     std::pair<double, double> const yRange = Range(low, high);
+    if (overlay && (!std::isfinite(yRange.second - yRange.first) || yRange.first == yRange.second))
+        return "<p>Scale outside display range.</p>";
     double const firstUpdate = series.updates.front();
     double const lastUpdate = series.updates.back();
     std::pair<double, double> const xRange = lastUpdate > firstUpdate
@@ -547,7 +560,20 @@ std::string ChartSvg(Series const& series, std::optional<Reference> const& refer
             + Coordinate(PlotRight) + " " + Coordinate(y) + "\"/>";
         svg += SvgText(PlotRight, y - LabelGap, "end", ReferenceText(*reference), "reflabel");
     }
-    svg += CurveMarks(CurveRuns(series, DownsampleIndices(series.values, maxPoints), xRange, yRange));
+    auto marks = [&](Series const& curve) {
+        auto kept = DownsampleIndices(curve.values, maxPoints);
+        if (overlay)
+        {
+            // Never join across a gap lost during reduction.
+            for (std::size_t i = 1; i < curve.values.size(); ++i)
+                if (std::isfinite(curve.values[i - 1]) && !std::isfinite(curve.values[i])) kept.push_back(i);
+            std::sort(kept.begin(), kept.end());
+            kept.erase(std::unique(kept.begin(), kept.end()), kept.end());
+        }
+        return CurveMarks(CurveRuns(curve, kept, xRange, yRange));
+    };
+    svg += marks(series);
+    if (overlay) svg += "<g style=\"--line:#d57920;stroke-dasharray:5 3\">" + marks(*overlay) + "</g>";
     return svg + "</svg>";
 }
 
@@ -904,6 +930,21 @@ std::string RunReportHtml(runtime::RunLog const& log, RunReportOptions const& op
         + EscapeHtml(title) + "</title><style>" + Style + "</style></head><body><main>\n";
     html += HeaderSection(log, options) + "\n";
     html += VerdictSection(cards, questions) + "\n";
+    if (options.comparison)
+    {
+        html += "<section><h2>Compare runs</h2><p>A solid (reference), B dashed orange (this report).</p>";
+        for (auto const& message : options.comparison->messages) html += "<p>" + EscapeHtml(message) + "</p>";
+        for (auto const& curve : options.comparison->curves)
+        {
+            html += "<h3>" + EscapeHtml(curve.a.label) + "</h3>";
+            if (FindExtremes(curve.a.values).any)
+                html += ChartSvg(curve.a, std::nullopt, options.maxPoints, &curve.b);
+            else if (FindExtremes(curve.b.values).any)
+                html += "<p>B only (solid)</p>" + ChartSvg(curve.b, std::nullopt, options.maxPoints, &curve.a);
+            else html += "<p>No data.</p>";
+        }
+        html += "</section>";
+    }
     html += CriticInvestigation(log, cards);
     if (!log.updates.empty())
     {

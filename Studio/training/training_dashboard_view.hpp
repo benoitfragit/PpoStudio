@@ -2,7 +2,7 @@
  * @file studio/training_dashboard_view.hpp
  * @brief ImGui + ImPlot dashboard of a training run, read from its journal (metrics.jsonl).
  * @details A line says whether the run is still training; a summary line says, in plain
- * words, whether it is going well (editor/run_health.hpp). Four tabs:
+ * words, whether it is going well (editor/run_health.hpp). Six tabs:
  * - Rewards: the return per episode and what its trend means; "Where the return comes from"
  *   (one row per reward channel: its share, its reward per episode, its weight, which can be
  *   changed while the studio supervises the training); the weight history
@@ -16,6 +16,7 @@
  * - Speed: where the wall-clock time goes (decisions, environment, record, rest of the
  *   collection, update) for the last update and the whole run as stacked bars, what would
  *   make the training faster in one sentence, and the environment steps per second;
+ * - Compare: a snapshot of a reference project alongside this run;
  * - Settings: the run's hyper-parameters, read only.
  * Every curve, statistic and parameter has a help tooltip (ppokit/editor/ppo_help.hpp).
  *
@@ -29,11 +30,13 @@
 #include "ppokit/editor/learning_guide.hpp"
 #include "ppokit/editor/live_weights.hpp"
 #include "ppokit/editor/probe_series.hpp"
+#include "ppokit/editor/run_compare.hpp"
 #include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/run_series.hpp"
 #include "ppokit/ipc/control.hpp"
 #include "ppokit/runtime/run_log.hpp"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -52,9 +55,10 @@ public:
         Probes,
         Speed,
         Settings,
+        Compare,
     };
 
-    explicit TrainingDashboardView(std::filesystem::path journal);
+    explicit TrainingDashboardView(std::filesystem::path journal, std::filesystem::path checkpoints = {});
 
     /** @brief Draws the state of the run, its summary line and the tabs in the current ImGui window. */
     void Draw();
@@ -123,6 +127,7 @@ private:
     void DrawWeightHistory();
     /** @brief One curve per channel, in the reward view chosen. */
     void DrawRewardCurves();
+    void DrawCompare();
     void DrawLearning();
     /** @brief One question: its technical name, its verdict with a link to the setting, its curves. */
     void DrawQuestion(editor::LearningQuestion const& question);
@@ -144,6 +149,11 @@ private:
     void RebuildSeries();
 
     std::filesystem::path path_;
+    std::filesystem::path checkpoints_;
+    std::array<char, 4096> referenceProject_{};
+    std::array<char, 512> comparisonSuite_{};
+    std::optional<editor::RunComparison> comparison_;
+    std::string comparisonError_;
     std::optional<runtime::RunLog> log_;
     std::string error_;
     std::uintmax_t fileSize_ = 0;
