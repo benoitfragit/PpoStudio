@@ -276,6 +276,9 @@ int Run()
         Check(Has(probes, "No probe records in this journal.") && !Has(probes, "restart the run"), "without probes the tab keeps its explanation: " + probes);
         std::string const speed = TabText(view, studio::TrainingDashboardView::Tab::Speed);
         Check(Has(speed, "This journal has no timing"), "without timing, Speed says why it is empty: " + speed);
+        std::string const compare = TabText(view, Tab::Compare);
+        Check(Has(compare, "A is the reference project") && Has(compare, "Compare runs"),
+            "Compare identifies the two runs and waits for an explicit request: " + compare);
         std::string const settings = TabText(view, Tab::Settings);
         Check(Has(settings, "The settings this run was started with, read only.") && Has(settings, "Discount factor (gamma)")
                 && Has(settings, "Weight of future rewards"),

@@ -25,12 +25,15 @@ namespace ppokit::editor {
 inline constexpr std::size_t ReportMaxPoints = 600;
 
 /** @brief What the journal does not say about the run. */
+struct RunComparison;
+
 struct RunReportOptions final
 {
     /** @brief Project name (project.json "name"); empty to title the page with the task. */
     std::string projectName;
     /** @brief Most points per curve (at least 4). */
     std::size_t maxPoints = ReportMaxPoints;
+    RunComparison const* comparison = nullptr;
 };
 
 /** @brief The PPOStudio version this library was built as ("0.2.1"). */

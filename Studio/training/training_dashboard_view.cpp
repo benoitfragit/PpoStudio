@@ -1,7 +1,7 @@
 /**
  * @file studio/training_dashboard_view.cpp
  * @brief Drawing of the run dashboard: its state, its summary line, and the tabs Rewards,
- *        Learning, Probes, Speed and Settings.
+ *        Learning, Probes, Speed, Settings and Compare.
  */
 #include "training_dashboard_view.hpp"
 
@@ -12,6 +12,7 @@
 #include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/ppo_help.hpp"
 #include "ppokit/editor/run_health.hpp"
+#include "ppokit/schema/project.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
 #include <imgui.h>
@@ -23,6 +24,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cmath>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -252,7 +254,8 @@ void DrawBlockValues(runtime::ProbeRecord const& record)
 
 } // namespace
 
-TrainingDashboardView::TrainingDashboardView(std::filesystem::path journal) : path_(std::move(journal))
+TrainingDashboardView::TrainingDashboardView(std::filesystem::path journal, std::filesystem::path checkpoints)
+    : path_(std::move(journal)), checkpoints_(checkpoints.empty() ? path_.parent_path() : std::move(checkpoints))
 {
     Refresh();
 }
@@ -294,6 +297,8 @@ bool TrainingDashboardView::Refresh()
 
 void TrainingDashboardView::ShowLog(runtime::RunLog log)
 {
+    comparison_.reset();
+    comparisonError_.clear();
     log_ = std::move(log);
     error_.clear();
     if (visible_.size() != log_->header.channels.size())
@@ -415,6 +420,11 @@ void TrainingDashboardView::Draw()
         if (ImGui::BeginTabItem("Settings", nullptr, TabFlags(Tab::Settings)))
         {
             DrawSettings();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Compare", nullptr, TabFlags(Tab::Compare)))
+        {
+            DrawCompare();
             ImGui::EndTabItem();
         }
         pendingTab_.reset();
@@ -795,6 +805,77 @@ std::vector<editor::Series const*> TrainingDashboardView::OtherStatistics() cons
         }
     }
     return others;
+}
+
+void TrainingDashboardView::DrawCompare()
+{
+    MutedWrapped("A is the reference project. B is the displayed run. Compare again to refresh the snapshot.");
+    auto input = [this](char const* label, char const* hint, auto& buffer) {
+        ImGui::SetNextItemWidth(-1.F);
+        bool const entered = ImGui::InputTextWithHint(label, hint, buffer.data(), buffer.size(),
+            ImGuiInputTextFlags_EnterReturnsTrue);
+        if (ImGui::IsItemEdited())
+        {
+            comparison_.reset();
+            comparisonError_.clear();
+        }
+        return entered;
+    };
+    bool const projectEntered = input("##reference", "A: project folder", referenceProject_);
+    bool const suiteEntered = input("##suite", "Evaluation suite (optional)", comparisonSuite_);
+    bool const ready = referenceProject_.front() != '\0' && error_.empty();
+    ImGui::BeginDisabled(!ready);
+    bool const compare = ImGui::Button("Compare runs");
+    ImGui::EndDisabled();
+    if (ready && (compare || projectEntered || suiteEntered))
+    {
+        comparison_.reset();
+        comparisonError_.clear();
+        try
+        {
+            auto const project = schema::LoadProject(std::filesystem::u8path(referenceProject_.data()));
+            if (!std::filesystem::is_regular_file(project.Journal()))
+                throw std::runtime_error("Reference journal is missing or not a regular file.");
+            auto const reference = runtime::LoadRunLog(project.Journal());
+            comparison_ = editor::CompareRuns(reference, *log_, project.Checkpoints(), checkpoints_, comparisonSuite_.data());
+        }
+        catch (std::exception const& failure)
+        {
+            comparisonError_ = failure.what();
+        }
+    }
+    if (!comparisonError_.empty()) MutedWrapped(comparisonError_.c_str());
+    if (!comparison_ || !error_.empty()) return;
+
+    ImGui::PushTextWrapPos();
+    for (auto const& message : comparison_->messages) ImGui::TextUnformatted(message.c_str());
+    ImGui::PopTextWrapPos();
+    auto plot = [](char const* label, editor::Series const& series, ImPlotMarker marker) {
+        if (series.values.empty()) return;
+        ImPlot::SetNextMarkerStyle(marker, 2.F);
+        ImPlot::PlotLine(label, series.updates.data(), series.values.data(), static_cast<int>(series.values.size()));
+    };
+    int plotIndex = 0;
+    for (auto const& curve : comparison_->curves)
+    {
+        ImGui::TextWrapped("%s", curve.a.label.c_str());
+        if (curve.a.values.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())
+            || curve.b.values.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+        {
+            MutedWrapped("Too many samples to plot.");
+            continue;
+        }
+        ImGui::PushID(plotIndex++);
+        if (ImPlot::BeginPlot("##comparison", ImVec2(-1.F, MetricPlotHeight), ImPlotFlags_NoMenus))
+        {
+            ImPlot::SetupAxes("update", nullptr, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+            ImPlot::SetupLegend(ImPlotLocation_NorthEast, ImPlotLegendFlags_Outside);
+            plot("A", curve.a, ImPlotMarker_Circle);
+            plot("B", curve.b, ImPlotMarker_Square);
+            ImPlot::EndPlot();
+        }
+        ImGui::PopID();
+    }
 }
 
 void TrainingDashboardView::DrawLearning()

@@ -20,6 +20,7 @@
 #include "ppokit/editor/process.hpp"
 #include "ppokit/editor/reward_analyzer.hpp"
 #include "ppokit/editor/run_report.hpp"
+#include "ppokit/editor/run_compare.hpp"
 #include "ppokit/editor/settings_layout.hpp"
 #include "ppokit/editor/tune_document.hpp"
 #include "ppokit/eval/evaluation.hpp"
@@ -232,6 +233,48 @@ int Rewards(int argc, char** argv)
 
 /** @brief File name of the report next to its journal when --output is not given. */
 constexpr char const* DefaultReportName = "report.html";
+
+int Compare(int argc, char** argv)
+{
+    std::vector<fs::path> projects;
+    std::string suite;
+    bool html = false;
+    for (int index = 2; index < argc; ++index)
+    {
+        std::string const argument = argv[index];
+        if (argument == "--project") projects.emplace_back(Value(argc, argv, index, argument));
+        else if (argument == "--suite" && suite.empty()) suite = Value(argc, argv, index, argument);
+        else if (argument == "--html" && !html) html = true;
+        else throw ToolUsageError("unexpected compare argument '" + argument + "'");
+    }
+    if (projects.size() != 2 || projects.front().empty() || projects.back().empty())
+        throw ToolUsageError("compare requires --project A --project B");
+    auto const a = schema::LoadProject(projects.front());
+    auto const b = schema::LoadProject(projects.back());
+    if (!fs::is_regular_file(a.Journal()) || !fs::is_regular_file(b.Journal()))
+        throw std::runtime_error("compare requires two regular journal files");
+    auto const reference = runtime::LoadRunLog(a.Journal());
+    auto const log = runtime::LoadRunLog(b.Journal());
+    auto const result = editor::CompareRuns(reference, log, a.Checkpoints(), b.Checkpoints(), suite);
+    if (html)
+    {
+        editor::RunReportOptions options;
+        options.projectName = b.name;
+        options.comparison = &result;
+        std::cout << editor::RunReportHtml(log, options);
+    }
+    else
+    {
+        nlohmann::json curves = nlohmann::json::array();
+        for (auto const& curve : result.curves)
+            curves.push_back({{"metric", curve.a.name}, {"updates", curve.a.updates},
+                {"a", curve.a.values}, {"b", curve.b.values}});
+        nlohmann::json const document = {{"schema", "ppokit.compare/1"}, {"comparable", result.comparable},
+            {"messages", result.messages}, {"curves", std::move(curves)}};
+        std::cout << document.dump() << '\n';
+    }
+    return 0;
+}
 
 int Report(int argc, char** argv)
 {
@@ -2139,7 +2182,7 @@ bool IsTool(int argc, char** argv)
 {
     if (argc < 2) return false;
     std::string const command = argv[1];
-    return command == "rewards" || command == "report" || command == "sweep" || command == "export"
+    return command == "compare" || command == "rewards" || command == "report" || command == "sweep" || command == "export"
         || command == "tune" || command == "xray-shift" || command == "xray-audit";
 }
 
@@ -2147,6 +2190,7 @@ int RunTool(int argc, char** argv)
 {
     std::string const command = argv[1];
     if (command == "rewards") return Rewards(argc, argv);
+    if (command == "compare") return Compare(argc, argv);
     if (command == "report") return Report(argc, argv);
     if (command == "export") return Export(argc, argv);
     if (command == "xray-audit") return XrayAuditCommand(argc, argv);
@@ -2161,6 +2205,7 @@ void PrintToolUsage(std::ostream& stream)
               "ppokit-run xray-audit --project DIR --policy FILE --xray-file FILE [--expected-episodes N]\n"
               "ppokit-run xray-shift --project DIR --policy FILE --xray-file FILE --record I --coordinate J\n"
               "                      --delta D --lower L --upper U\n"
+              "ppokit-run compare --project A --project B [--suite NAME] [--html]\n"
               "ppokit-run report (--project DIR [--journal FILE] | --journal FILE) [--output FILE.html]\n"
               "ppokit-run sweep --project DIR --spec FILE [--parallel N] [--resume]\n"
               "ppokit-run export --project DIR --output FILE.h [--model BEST|LATEST | --policy FILE] [--name PREFIX]\n"

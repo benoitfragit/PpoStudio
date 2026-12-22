@@ -68,3 +68,11 @@ add_test(NAME PPOKitGraphDocumentTests COMMAND PPOKitGraphDocumentTests)
 if (PPOSTUDIO_BUILD_DESKTOP)
     add_subdirectory(ui)
 endif()
+
+add_executable(PPOKitRunCompareTests editor/analysis/run_compare_tests.cpp)
+target_link_libraries(PPOKitRunCompareTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitRunCompareTests COMMAND PPOKitRunCompareTests)
+
+add_executable(PPOKitPairedEvaluationTests editor/analysis/paired_evaluation_tests.cpp)
+target_link_libraries(PPOKitPairedEvaluationTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitPairedEvaluationTests COMMAND PPOKitPairedEvaluationTests)

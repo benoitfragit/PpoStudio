@@ -19,6 +19,8 @@ add_library(ppokit_editor STATIC
     analysis/probe_series.cpp
     analysis/run_health.cpp
     analysis/run_report.cpp
+    analysis/run_compare.cpp
+    analysis/paired_evaluation.cpp
     analysis/reward_analyzer.cpp)
 add_library(PPOKit::Editor ALIAS ppokit_editor)
 target_include_directories(ppokit_editor PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
