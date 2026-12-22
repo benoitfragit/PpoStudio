@@ -259,7 +259,9 @@ episodes fail before any JSON is printed.
   A mismatch fails the audit. The MAPPO report sets `critic_values_checked`
   to `true` on success. If values were omitted or the checkpoint is missing,
   unreadable or incompatible, the other checks still run and this flag is
-  `false`.
+  `false`, with exit code 0. In a script or CI, add `--require-critic-values`: the
+  command then fails unless the values were checked. It always fails for a
+  single agent, whose critic is not audited.
 
 The JSON also reports `records` including terminal rows, `episodes`, `decisions`,
 `update`, `policy_sha256`, `xray_sha256` and `task_contract`. An empty contract means the project declares

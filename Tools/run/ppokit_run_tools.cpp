@@ -2102,7 +2102,15 @@ std::map<std::string, std::string> XrayOptions(int argc, char** argv, std::initi
 
 int XrayAuditCommand(int argc, char** argv)
 {
-    auto const values = XrayOptions(argc, argv, {"--project", "--policy", "--xray-file"}, "--expected-episodes");
+    // A flag has no value: take it out before the pairs are read.
+    std::vector<char*> arguments(argv, argv + argc);
+    arguments.erase(std::remove(arguments.begin() + 2, arguments.end(), std::string("--require-critic-values")),
+        arguments.end());
+    auto const flags = static_cast<std::size_t>(argc) - arguments.size();
+    if (flags > 1) throw ToolUsageError("duplicate xray-audit argument: --require-critic-values");
+    bool const requireCriticValues = flags == 1;
+    auto const values = XrayOptions(static_cast<int>(arguments.size()), arguments.data(),
+        {"--project", "--policy", "--xray-file"}, "--expected-episodes");
     std::size_t expected = 0;
     if (values.count("--expected-episodes"))
     {
@@ -2117,6 +2125,10 @@ int XrayAuditCommand(int argc, char** argv)
     if (expected && expected != result.episodes)
         throw std::runtime_error("X-ray episode count mismatch: expected " + std::to_string(expected)
             + ", recorded " + std::to_string(result.episodes));
+    if (requireCriticValues && !result.criticValuesChecked)
+        throw std::runtime_error(result.agentDecisions.empty()
+            ? "xray-audit: --require-critic-values needs a team recording"
+            : "xray-audit: critic values not checked: the recording has none, or no training checkpoint matches the policy");
     Json output{{"policy_sha256", result.policySha256}, {"xray_sha256", result.xraySha256},
         {"task_contract", result.taskContract}, {"update", result.update}, {"records", result.records},
         {"episodes", result.episodes}, {"decisions", result.decisions}};
@@ -2213,6 +2225,7 @@ void PrintToolUsage(std::ostream& stream)
 {
     stream << "ppokit-run rewards --project DIR | --journal FILE [--last N]\n"
               "ppokit-run xray-audit --project DIR --policy FILE --xray-file FILE [--expected-episodes N]\n"
+              "                       [--require-critic-values]\n"
               "ppokit-run xray-shift --project DIR --policy FILE --xray-file FILE --record I --coordinate J\n"
               "                      --delta D --lower L --upper U\n"
               "ppokit-run compare --project A --project B [--suite NAME] [--html]\n"
