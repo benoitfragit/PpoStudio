@@ -1,6 +1,6 @@
 # PPOStudio: current state
 
-Version 0.6.0. This file says, in a few lines, what works today and what is known not to.
+Version 0.7.0. This file says, in a few lines, what works today and what is known not to.
 The user documentation starts at [docs/mainpage.md](mainpage.md).
 
 ## What is in place
@@ -33,6 +33,8 @@ The user documentation starts at [docs/mainpage.md](mainpage.md).
   weights across seeds, can rank runs by a task metric and says whether a difference with a
   `reference` is more than luck. `tune` performs a short
   search around the current settings.
+- **Tools in the Studio.** Try one change on several seeds and confirm it on new ones, open the
+  report, try another input in a replay. See [My agent does not learn](guides/why-not-learning.md).
 - **Shipping.** `export` writes the trained actor as one self-contained C99 header; see
   [docs/guides/ship-your-agent.md](guides/ship-your-agent.md).
 - **Formats.** Checkpoints `ppokit.artifact/1`, BEST manifests `ppokit.best/2`, generations

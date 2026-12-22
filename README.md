@@ -6,7 +6,7 @@ It ships a command line (`ppokit-run`), a project generator (`ppokit-new`), a de
 application (`ppokit-studio`), a replay viewer (`ppokit-viewer`) and the PPOKit libraries.
 Training runs on the CPU, with no Python and no GPU, and is deterministic for a seed.
 
-[What’s new in 0.6.0](docs/releases/0.6.0.md) · [Pong example](examples/pong) · [Project tutorial](#see-an-agent-learn-in-10-minutes) · [Guides](#what-is-in-the-box) · [Build](#build-options) ·
+[What’s new in 0.7.0](docs/releases/0.7.0.md) · [Pong example](examples/pong) · [Project tutorial](#see-an-agent-learn-in-10-minutes) · [Guides](#what-is-in-the-box) · [Build](#build-options) ·
 [CMake package](#use-ppostudio-from-your-cmake-project) · [Compatibility](#compatibility-promise) · [Licences](#licences)
 
 ## Run the included Pong example
@@ -84,7 +84,7 @@ cat > CMakeLists.txt <<'EOF'
 cmake_minimum_required(VERSION 3.21)
 project(MyAgents LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
-find_package(PPOStudio 0.6 CONFIG REQUIRED)
+find_package(PPOStudio 0.7 CONFIG REQUIRED)
 add_subdirectory(mypong)
 EOF
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/ppostudio"
@@ -231,7 +231,7 @@ Checked by CI: Windows x64 with MSVC and Linux x64 with GCC.
 cmake_minimum_required(VERSION 3.21)
 project(MyGame LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
-find_package(PPOStudio 0.6 CONFIG REQUIRED)
+find_package(PPOStudio 0.7 CONFIG REQUIRED)
 
 add_library(my_game_environment SHARED environment.cpp)
 target_link_libraries(my_game_environment PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)
@@ -276,8 +276,8 @@ of `ppokit_task_semantic_hash()` in your build directory through
   `ppokit_generate_task_layout`, `ppokit_generate_networks`, `ppokit_embed_files`,
   `ppokit_register_program`, `ppokit_write_program_registry`.
 
-The package accepts a request for the same minor version: `find_package(PPOStudio 0.6)`
-finds 0.6.x and refuses 0.5 or 0.7.
+The package accepts a request for the same minor version: `find_package(PPOStudio 0.7)`
+finds 0.7.x and refuses 0.6 or 0.8.
 
 ## Compatibility promise
 

@@ -36,7 +36,7 @@ cat > CMakeLists.txt <<'EOF'
 cmake_minimum_required(VERSION 3.21)
 project(MyAgents LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
-find_package(PPOStudio 0.6 CONFIG REQUIRED)
+find_package(PPOStudio 0.7 CONFIG REQUIRED)
 add_subdirectory(squad)
 EOF
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/ppostudio"
