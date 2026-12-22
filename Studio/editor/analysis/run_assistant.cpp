@@ -4,6 +4,8 @@
 #include "ppokit/editor/probe_series.hpp"
 #include "ppokit/editor/run_compare.hpp"
 
+#include "learning_plateau.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -11,6 +13,14 @@
 namespace ppokit::editor {
 namespace {
 constexpr auto Span = HealthWindow + TrendDistance;
+/** @brief Explained variance up to which the critic does no better than a constant. */
+constexpr double UselessFit = .01;
+/** @brief Share of the first action deviation that counts as narrow. */
+constexpr double NarrowedSpread = .5;
+/** @brief Fall of a continuous entropy, summed over the action dimensions, that counts as narrow. */
+constexpr double NarrowedNats = 1;
+/** @brief Share of the target KL under which an update hardly moves the policy. */
+constexpr double SmallKlShare = .05;
 
 std::optional<double> Sample(runtime::NamedValues const& values, std::string const& name)
 {
@@ -91,27 +101,148 @@ bool Complete(runtime::RunLog const& log)
     return true;
 }
 
-bool Sparse(runtime::RunLog const& log)
+/** @brief A channel that costs the same at every step (a time penalty) only tells how long episodes last. */
+std::vector<bool> TimePenalties(runtime::RunLog const& log)
 {
-    if (log.header.channels.empty()) return false;
+    std::vector<bool> penalty(log.header.channels.size(), true);
+    for (auto it = log.updates.end() - Span; it != log.updates.end(); ++it)
+        for (std::size_t i = 0; i < penalty.size(); ++i)
+        {
+            if (i >= it->rewards.channels.size()) return std::vector<bool>(penalty.size());
+            auto const& channel = it->rewards.channels[i];
+            penalty[i] = penalty[i] && channel.stepMinimum == channel.stepMaximum && channel.stepMaximum < 0
+                && channel.activeShare == 1;
+        }
+    return penalty;
+}
+
+/**
+ * @brief The proof that rewards are rare, or empty.
+ * @param stalled Admits other returns than zero: a stuck gate then tells rare feedback from a solved task.
+ */
+std::string Sparse(runtime::RunLog const& log, bool stalled)
+{
+    if (log.header.channels.empty()) return {};
+    auto const penalty = stalled ? TimePenalties(log) : std::vector<bool>(log.header.channels.size());
+    std::string excluded;
+    for (std::size_t i = 0; i < penalty.size(); ++i)
+        if (penalty[i]) excluded += (excluded.empty() ? "" : ", ") + log.header.channels[i].name;
+    if (std::all_of(penalty.begin(), penalty.end(), [](bool skipped) { return skipped; })) return {};
     for (auto it = log.updates.end() - Span; it != log.updates.end(); ++it)
     {
         auto const& rewards = it->rewards;
         if (!rewards.analyzed || rewards.channels.size() != log.header.channels.size()
-            || rewards.episodeReturnMean != 0 || rewards.steps < 100) return false;
+            || (!stalled && rewards.episodeReturnMean != 0) || rewards.steps < 100) return {};
         // The sum bounds the fraction of steps with any active channel, even without joint counts.
         double bound = 0;
-        for (auto const& channel : rewards.channels)
+        for (std::size_t i = 0; i < rewards.channels.size(); ++i)
         {
-            if (!(channel.activeShare >= 0 && channel.activeShare <= .01)) return false;
+            if (penalty[i]) continue;
+            auto const& channel = rewards.channels[i];
+            if (!(channel.activeShare >= 0 && channel.activeShare <= .01)) return {};
             bound += channel.activeShare;
         }
-        if (bound > .01) return false;
+        if (bound > .01) return {};
     }
-    return true;
+    return (excluded.empty() ? "Weighted channels" : "Apart from the constant penalty " + excluded + ", weighted channels")
+        + std::string(" together active on at most 1% of steps per update across all 15 updates. ");
 }
 
 std::string Show(double value) { return GeneralText(value, 6); }
+
+/** @brief One statistic over the first and last HealthWindow updates of the journal. */
+struct Extremes final
+{
+    double first = 0;
+    double recent = 0;
+    double recentMaximum = 0;
+    double recentMinimum = 0;
+};
+
+/** @brief Nothing when an update lacks a finite sample. */
+std::optional<Extremes> SinceStart(runtime::RunLog const& log, std::string const& name)
+{
+    Extremes result;
+    auto const recent = log.updates.size() - HealthWindow;
+    for (std::size_t i = 0; i < HealthWindow; ++i)
+    {
+        auto const old = Sample(log.updates[i].ppo, name);
+        auto const now = Sample(log.updates[recent + i].ppo, name);
+        if (!old || !now) return {};
+        result.first += *old / HealthWindow;
+        result.recent += *now / HealthWindow;
+        result.recentMaximum = i ? std::max(result.recentMaximum, *now) : *now;
+        result.recentMinimum = i ? std::min(result.recentMinimum, *now) : *now;
+    }
+    return result;
+}
+
+/**
+ * @brief How far the action distribution narrowed since the journal began, or empty.
+ * @details The spread is read directly when it is journaled (teams). Otherwise only a
+ * negative entropy proves continuous actions: an entropy of categories has a floor at zero.
+ */
+std::string Narrowed(runtime::RunLog const& log)
+{
+    auto const change = [&](std::string const& what, Extremes const& values, std::string const& unit) {
+        auto const* recent = log.updates.data() + (log.updates.size() - HealthWindow);
+        return what + " " + Show(values.first) + unit + " over updates " + std::to_string(log.updates.front().update)
+            + "-" + std::to_string(log.updates[HealthWindow - 1].update) + ", " + Show(values.recent) + unit
+            + " over updates " + std::to_string(recent->update) + "-" + std::to_string(log.updates.back().update) + ".";
+    };
+    auto const spread = SinceStart(log, "action_std_mean");
+    if (spread && spread->recentMinimum > 0)
+        return spread->recentMaximum <= NarrowedSpread * spread->first
+            ? change("Mean action deviation", *spread, "") : "";
+    auto const entropy = SinceStart(log, "entropy");
+    if (!entropy) return {};
+    bool const continuous = entropy->recentMaximum < 0 && entropy->first - entropy->recentMaximum >= NarrowedNats;
+    bool const categories = entropy->first >= .1 && entropy->recentMinimum >= 0 && entropy->recentMaximum <= .01;
+    return continuous || categories ? change("Entropy", *entropy, " nats") : "";
+}
+
+/** @brief Every update of the window satisfies `accept`, for a statistic each one journals. */
+template<typename Accept>
+bool Throughout(runtime::UpdateRecord const* first, std::string const& name, Accept accept)
+{
+    return std::all_of(first, first + Span, [&](auto const& row) {
+        auto const value = Sample(row.ppo, name);
+        return value && accept(*value);
+    });
+}
+
+double WindowMean(runtime::UpdateRecord const* first, std::string const& name)
+{
+    double sum = 0;
+    for (std::size_t i = 0; i < Span; ++i) sum += Sample(first[i].ppo, name).value_or(0);
+    return sum / Span;
+}
+
+/** @brief Leads only a proved plateau supports. `evidence` states the returns and the stuck gate. */
+void PlateauLeads(runtime::RunLog const& log, runtime::UpdateRecord const* first, std::string const& evidence,
+    std::vector<std::string>& findings)
+{
+    // Exactly zero means targets without variation, which says nothing about the critic.
+    if (Throughout(first, "explained_variance", [](double fit) { return fit <= UselessFit && fit != 0; }))
+        findings.push_back("Critic explains nothing." + evidence + "Explained variance at most " + Show(UselessFit)
+            + " at each of the 15 updates, mean " + Show(WindowMean(first, "explained_variance"))
+            + ". Test: vary only the critic rate, both up and down, in paired restarts, and check the scale of the "
+              "returns. An unchanged score with a better fit weakens this lead.");
+    if (auto const narrowed = Narrowed(log); !narrowed.empty())
+        findings.push_back("Narrow action distribution may limit exploration." + evidence + narrowed
+            + " A run that succeeds narrows too. Test: restart from the same checkpoint with a higher entropy "
+              "coefficient or minimum deviation, on paired seeds. No gain on held-out seeds weakens this lead.");
+    auto const target = Sample(log.header.settings, "target_kl");
+    if (target && *target > 0
+        && Throughout(first, "approx_kl", [&](double kl) { return kl >= 0 && kl < SmallKlShare * *target; })
+        && Throughout(first, "clip_fraction", [](double clip) { return clip >= 0 && clip < .01; })
+        && Throughout(first, "effective_actor_learning_rate", [](double rate) { return rate > 0; }))
+        findings.push_back("Actor updates may be too small." + evidence + "Mean KL " + Show(WindowMean(first, "approx_kl"))
+            + " (target " + Show(*target) + "), clip fraction below 0.01 at each of the 15 updates, last rate "
+            + Show(*Sample(first[Span - 1].ppo, "effective_actor_learning_rate"))
+            + ". Test: raise only the actor rate in paired restarts. A larger KL without a better score on held-out "
+              "seeds weakens this lead.");
+}
 
 bool InvalidMeasurement(runtime::BlockProbe const& block)
 {
@@ -162,7 +293,7 @@ std::vector<std::string> LearningAssistant(runtime::RunLog const& log, std::vect
     if (!std::isfinite(before.mean) || !std::isfinite(after.mean)
         || !std::isfinite(before.pooled) || !std::isfinite(after.pooled)) return {};
     bool const falling = cards.front().trend == Trend::Down && before.pooled > after.pooled;
-    auto const evidence = " Mean update return " + before.range + " = " + Show(before.mean)
+    auto evidence = " Mean update return " + before.range + " = " + Show(before.mean)
         + ", " + after.range + " = " + Show(after.mean) + ". ";
     std::size_t transitions = 0;
     std::size_t boundary = 0;
@@ -182,8 +313,11 @@ std::vector<std::string> LearningAssistant(runtime::RunLog const& log, std::vect
               "with paired seeds and a common success criterion. Similar success weakens this hypothesis."};
     }
 
+    // A flat return alone may be a finished run: only a suite that keeps failing makes it a plateau.
+    auto const stalled = cards.front().trend == Trend::Flat ? StalledGate(log) : std::nullopt;
+    if (stalled) evidence += *stalled + " ";
     std::vector<std::string> findings;
-    if (falling)
+    if (falling || stalled)
     {
         if (auto const* probe = RecentCriticProbe(log, cards))
         {
@@ -234,15 +368,15 @@ std::vector<std::string> LearningAssistant(runtime::RunLog const& log, std::vect
         auto const now = Sample(recent[i].ppo, "entropy");
         collapse = old && now && *old >= .1 && *now >= 0 && *now <= .01;
     }
-    if (collapse && (falling || (before.pooled == 0 && after.pooled == 0)))
+    if (collapse && !stalled && (falling || (before.pooled == 0 && after.pooled == 0)))
         findings.push_back("Entropy collapse may limit exploration." + evidence
             + "Every earlier entropy >= 0.1 nat, every recent entropy in [0, 0.01]. "
               "Test: compare sampled actions on fixed observations. Check legal actions and Gaussian spread. "
               "Diverse samples weaken this lead.");
-    if (Sparse(log))
+    if (stalled) PlateauLeads(log, first, evidence, findings);
+    if (auto const rare = Sparse(log, stalled.has_value()); !rare.empty())
         findings.push_back("Sparse reward may leave little feedback." + evidence
-            + "Weighted channels together active on at most 1% of steps per update across all 15 updates. "
-              "Test: replay a known success and a failure. Check raw events, weights and returned rewards. "
+            + rare + "Test: replay a known success and a failure. Check raw events, weights and returned rewards. "
               "Frequent distinct feedback weakens this lead.");
     return findings;
 }

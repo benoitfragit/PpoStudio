@@ -1,6 +1,8 @@
 #include "ppokit/editor/run_assistant.hpp"
 #include "ppokit/editor/run_report.hpp"
 
+#include <algorithm>
+#include <array>
 #include <iostream>
 #include <limits>
 
@@ -133,5 +135,199 @@ int main()
     expect(log, "Curriculum");
     log.updates[6].stage = "other";
     expect(log);
+
+    // A plateau: 40 flat updates in one stage, and a suite that failed the same gate at every fifth one.
+    runtime::RunLog plateau = healthy;
+    for (unsigned i = 16; i <= 40; ++i)
+    {
+        plateau.updates.push_back(healthy.updates.back());
+        plateau.updates.back().update = i;
+    }
+    for (unsigned i = 5; i <= 40; i += 5)
+    {
+        runtime::EvaluationRecord campaign;
+        campaign.update = i;
+        campaign.suite = "validation";
+        campaign.gates = {{"stopped.rate", ">=", .92, i % 10 ? .15 : .1, false}};
+        plateau.evaluations.push_back(campaign);
+    }
+    auto metric = [](runtime::RunLog& run, std::string const& name, double value, unsigned from) {
+        for (auto& row : run.updates)
+        {
+            if (row.update < from) continue;
+            auto const found = std::find_if(row.ppo.begin(), row.ppo.end(), [&](auto const& it) { return it.first == name; });
+            if (found == row.ppo.end()) row.ppo.emplace_back(name, value);
+            else found->second = value;
+        }
+    };
+    expect(plateau);
+
+    // The blocked landing run of 2026-12-21: gate stuck at 0.15, critic fine, Gaussian entropy far below its start.
+    auto narrow = plateau;
+    metric(narrow, "entropy", -2.4, 1);
+    metric(narrow, "entropy", -5.7, 20);
+    expect(narrow, "Narrow action distribution");
+    auto const lead = editor::LearningAssistant(narrow, editor::RunHealth(narrow), editor::LearningQuestions(narrow));
+    for (auto const* proof : {"validation failed stopped.rate >= 0.92 at 7 evaluations in a row, updates 10-40", "-2.4 nats over updates 1-5",
+             "-5.7 nats over updates 36-40"})
+        if (lead.empty() || lead.front().find(proof) == std::string::npos)
+        {
+            std::cerr << "Missing proof '" << proof << "' in " << (lead.empty() ? "none" : lead.front()) << '\n';
+            ++failures;
+        }
+    // The same curves prove nothing when the run may simply be finished, improving, or no longer evaluated.
+    auto other = narrow;
+    other.evaluations.clear();
+    expect(other);
+    other = narrow;
+    other.evaluations.back().gates.front() = {"stopped.rate", ">=", .92, .95, true};
+    expect(other);
+    other = narrow;
+    for (auto& campaign : other.evaluations) campaign.gates.front().value = .01 * static_cast<double>(campaign.update);
+    expect(other);
+    other = narrow;
+    for (auto& campaign : other.evaluations)
+        campaign.gates.front() = {"crash.rate", "<=", .01, 1 - .02 * static_cast<double>(campaign.update), false};
+    expect(other);
+    for (auto& campaign : other.evaluations) campaign.gates.front().value = .3;
+    expect(other, "Narrow action distribution");
+    // Evaluations every 5 updates stopped at 40: current at update 45, not at 46.
+    auto extend = [](runtime::RunLog run, unsigned last) {
+        while (run.updates.back().update < last)
+        {
+            run.updates.push_back(run.updates.back());
+            ++run.updates.back().update;
+        }
+        return run;
+    };
+    expect(extend(narrow, 45), "Narrow action distribution");
+    expect(extend(narrow, 46));
+    // An extra evaluation at the end of a run does not shorten the interval.
+    other = extend(narrow, 48);
+    other.evaluations.clear();
+    for (unsigned const update : {1U, 9U, 17U, 25U, 33U, 41U, 42U})
+    {
+        other.evaluations.push_back(narrow.evaluations.front());
+        other.evaluations.back().update = update;
+    }
+    expect(other, "Narrow action distribution");
+    auto gates = [&](std::array<double, 8> const& values) {
+        auto run = narrow;
+        for (std::size_t i = 0; i < values.size(); ++i) run.evaluations[i].gates.front().value = values[i];
+        return run;
+    };
+    // The window holds the last seven values: three, one left out, three.
+    expect(gates({0, .4, .6, .5, 0, .5, .7, .6}), "Narrow action distribution"); // within the noise
+    expect(gates({0, .5, .5, .5, 0, .51, .51, .51}), "Narrow action distribution"); // 5% of the distance
+    expect(gates({0, .5, .5, .5, 0, .55, .55, .55}));                              // steady gain
+    expect(gates({0, 0, 0, 0, 0, 0, .3, .6}));                                    // breaking through
+    expect(gates({0, 0, 0, 0, 0, 0, 0, .9}));
+    expect(gates({0, .9, .9, .9, .9, .2, .2, .2}));                                // a fall is no plateau
+    expect(gates({0, .9, .9, .9, .9, .9, .9, 0}));
+    expect(gates({0, .9, .9, .9, .9, .9, .3, 0}));
+    expect(gates({0, .8, .85, .9, .85, .8, .85, .91}), "Narrow action distribution"); // noise near the threshold
+    // Two gates of one name leave the evidence ambiguous.
+    other = narrow;
+    other.evaluations[5].gates.push_back(other.evaluations[5].gates.front());
+    expect(other);
+    other = narrow;
+    other.evaluations[4].update = 20;
+    expect(other);
+    other = narrow;
+    other.evaluations[5].gates.front().threshold = .5;
+    expect(other);
+    other = narrow;
+    other.evaluations[5].gates.front().value = std::numeric_limits<double>::quiet_NaN();
+    expect(other);
+    other = narrow;
+    for (auto& row : other.updates)
+        if (row.update < 20) row.stage = "earlier";
+    expect(other);
+    other = narrow;
+    other.weightChanges.push_back({20, {2}, {1}});
+    other.header.channels.front().weight = 2;
+    expect(other);
+    other = narrow;
+    for (auto& row : other.updates) row.rewards.episodeReturnMean = static_cast<double>(row.update);
+    expect(other);
+
+    // Teams journal the deviation itself; it decides, whatever the entropy.
+    other = narrow;
+    metric(other, "action_std_mean", .3, 1);
+    expect(other);
+    metric(other, "action_std_mean", .16, 30);
+    expect(other);
+    metric(other, "action_std_mean", .1, 30);
+    expect(other, "Narrow action distribution");
+    // Less than one nat lower, or a positive entropy that fell, proves nothing.
+    other = narrow;
+    metric(other, "entropy", -3.3, 20);
+    expect(other);
+    other = plateau;
+    metric(other, "entropy", 3, 1);
+    metric(other, "entropy", 1, 20);
+    expect(other);
+    // Categories: the collapse is older than the 15 updates.
+    other = plateau;
+    metric(other, "entropy", .002, 20);
+    expect(other, "Narrow action distribution");
+    metric(other, "entropy", 0, 1);
+    expect(other);
+
+    other = plateau;
+    metric(other, "explained_variance", -.02, 1);
+    expect(other, "Critic explains nothing");
+    metric(other, "explained_variance", 0, 1);
+    expect(other);
+    metric(other, "explained_variance", .02, 1);
+    expect(other);
+    metric(other, "explained_variance", -.02, 27);
+    expect(other);
+
+    other = plateau;
+    metric(other, "approx_kl", .0002, 1);
+    metric(other, "clip_fraction", 0, 1);
+    expect(other, "Actor updates may be too small");
+    metric(other, "effective_actor_learning_rate", 0, 1);
+    expect(other);
+    metric(other, "effective_actor_learning_rate", .001, 1);
+    metric(other, "clip_fraction", .02, 1);
+    expect(other);
+    metric(other, "clip_fraction", 0, 1);
+    metric(other, "approx_kl", .002, 1);
+    expect(other);
+    other = plateau;
+    metric(other, "approx_kl", .09, 1);
+    metric(other, "clip_fraction", .5, 1);
+    expect(other, "Actor learning rate may be too high");
+
+    // A time penalty at every step does not hide that the other channels never pay.
+    other = plateau;
+    other.header.channels.push_back({"time", "Time", 1});
+    for (auto& row : other.updates)
+    {
+        row.rewards.episodeReturnMean = -1;
+        row.rewards.channels.front().activeShare = .005;
+        row.rewards.channels.push_back({});
+        row.rewards.channels.back().activeShare = 1;
+        row.rewards.channels.back().stepMinimum = row.rewards.channels.back().stepMaximum = -.01;
+    }
+    expect(other, "Apart from the constant penalty time, weighted channels together active on at most 1%");
+    auto finished = other;
+    finished.evaluations.clear();
+    expect(finished);
+    other.updates.back().rewards.channels.back().stepMaximum = .01;
+    expect(other);
+    // A reward for every step survived is feedback, and so is a penalty nothing else completes.
+    for (double const amount : {1., -1.})
+    {
+        other = plateau;
+        for (auto& row : other.updates)
+        {
+            row.rewards.channels.front().activeShare = 1;
+            row.rewards.channels.front().stepMinimum = row.rewards.channels.front().stepMaximum = amount;
+        }
+        expect(other);
+    }
     return failures != 0;
 }

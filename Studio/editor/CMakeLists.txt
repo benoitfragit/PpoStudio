@@ -20,6 +20,7 @@ add_library(ppokit_editor STATIC
     analysis/run_health.cpp
     analysis/run_report.cpp
     analysis/run_compare.cpp
+    analysis/learning_plateau.cpp
     analysis/run_assistant.cpp
     analysis/paired_evaluation.cpp
     analysis/reward_analyzer.cpp)
