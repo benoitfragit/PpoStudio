@@ -14,7 +14,7 @@ ppokit-run <command> --project DIR [options]
 | [`eval`](#eval) | evaluates a policy on the seeds of an evaluation suite |
 | [`play`](#play) | plays a few episodes with the deterministic policy |
 | [`timeline`](#timeline) | replays the same episodes with every snapshot of the learning history |
-| [`xray-audit`](#xray-audit) | replays every recorded categorical decision and checks the action and logits |
+| [`xray-audit`](#xray-audit) | checks recorded PPO or MAPPO decisions against the policy |
 | [`xray-shift`](#xray-shift) | measures the effect of changing one input on one decision |
 | [`transfer`](#transfer) | makes a checkpoint of another environment this project's starting point |
 | [`rewards`](#rewards) | analyzes the reward channels of the run journal |
@@ -215,7 +215,7 @@ share the same logical coordinates when you resize or move the window.
 
 ## xray-audit
 
-Replay the categorical actor on every recorded decision before using a trace for
+Replay the actor on every recorded decision before using a trace for
 analysis. Use a stable copy of the project and the exact policy that produced it.
 Both file paths resolve relative to the project unless absolute.
 
@@ -231,16 +231,24 @@ the full suite. `timeline --episodes E --xray` can record just its first E episo
 
 The command streams one record at a time. Episode IDs and step numbers must
 start at zero and advance without gaps. Each episode must end with one terminal
-row whose end code matches the last decision. Only available decisions enter
-the action counts. An unavailable decision, non-finite row, mismatched header,
-action or logits, or incomplete episode fails the command before any JSON is
-printed. As for `xray-shift`, use verified, feed-forward single-agent traces
-with one always-active, unmasked categorical action and no embedding or native
-component blocks. No observer libraries are needed.
+row whose end code matches the last decision. Use verified feed-forward traces
+without embeddings or native component blocks. No observer libraries are needed.
+Non-finite rows, mismatched headers, inconsistent decisions and incomplete
+episodes fail before any JSON is printed.
 
-On success the JSON reports `records` including terminal rows, `episodes`,
-`decisions`, `action_counts` in category order, `update`, `policy_sha256`,
-`xray_sha256` and `task_contract`. An empty contract means the project declares
+- **Single agent** requires one always-active, unmasked categorical action.
+  The audit checks the action and logits and reports `action_counts` in category order.
+- **MAPPO** requires recorded centralized critic inputs. Each decision step
+  replays all slots together, using the recorded observations and availability
+  flags (0 or 1). The audit compares actions, distribution parameters and critic
+  inputs bit for bit, including inactive slots. An agent that leaves can retain
+  a critic input. The report gives `agent_decisions` in zero-based slot order
+  instead of a category histogram. Only available slots count toward `decisions`.
+  The audit rejects a recording with no available decisions. Slot numbers do
+  not establish persistent identities across episodes.
+
+The JSON also reports `records` including terminal rows, `episodes`, `decisions`,
+`update`, `policy_sha256`, `xray_sha256` and `task_contract`. An empty contract means the project declares
 no environment identity. Matching the actor confirms its decisions on these
 inputs. It cannot authenticate their source, establish expertise, confirm
 rewards or critic values, or match the recording to a replay. Keep the report

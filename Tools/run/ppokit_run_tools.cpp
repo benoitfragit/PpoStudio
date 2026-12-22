@@ -2064,10 +2064,13 @@ int XrayAuditCommand(int argc, char** argv)
     if (expected && expected != result.episodes)
         throw std::runtime_error("X-ray episode count mismatch: expected " + std::to_string(expected)
             + ", recorded " + std::to_string(result.episodes));
-    Json const output{{"policy_sha256", result.policySha256}, {"xray_sha256", result.xraySha256},
+    Json output{{"policy_sha256", result.policySha256}, {"xray_sha256", result.xraySha256},
         {"task_contract", result.taskContract}, {"update", result.update}, {"records", result.records},
-        {"episodes", result.episodes}, {"decisions", result.records - result.episodes},
-        {"action_counts", result.actionCounts}};
+        {"episodes", result.episodes}, {"decisions", result.decisions}};
+    if (result.agentDecisions.empty())
+        output["action_counts"] = result.actionCounts;
+    else
+        output["agent_decisions"] = result.agentDecisions;
     std::cout << output.dump() << '\n';
     return 0;
 }

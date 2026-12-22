@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <optional>
 #include <stdexcept>
 
 namespace ppokit::tools {
@@ -28,16 +29,16 @@ void RequireShiftHeader(view::XrayHeader const& header)
 
 namespace {
 
-void RequireCategoricalActor(XrayProbeSetup const& setup)
+void RequireSupportedActor(XrayProbeSetup const& setup, bool team)
 {
     if (!setup.task || !setup.graphs)
     {
         throw std::invalid_argument("X-ray analysis requires a task and its networks");
     }
     auto const& task = *setup.task;
-    if (task.maximumAgents != 1 || task.actions.size() != 1 || task.actionSize != 1
+    if (!team && (task.maximumAgents != 1 || task.actions.size() != 1 || task.actionSize != 1
         || task.actions.front().head != schema::ActionHead::Categorical || task.actions.front().maskOffset
-        || !task.activities.empty())
+        || !task.activities.empty()))
     {
         throw std::invalid_argument("X-ray analysis requires one agent and one unmasked, always active categorical action");
     }
@@ -128,10 +129,61 @@ void ReplayDecision(XrayProbe& probe, view::XrayLayout const& layout, std::vecto
     }
 }
 
+/** @brief Pack all slots together so the shadow retains the episode's team membership. */
+class TeamReplay final
+{
+public:
+    explicit TeamReplay(view::XrayLayout const& layout)
+        : observations_(layout.agents * layout.observationSize), actions_(layout.agents * layout.actionSize),
+          available_(layout.agents)
+    {
+    }
+
+    void Replay(XrayProbe& probe, view::XrayRecord const& record, XrayAudit& audit)
+    {
+        auto const& layout = probe.Layout();
+        for (std::size_t agent = 0; agent < layout.agents; ++agent)
+        {
+            auto const* row = record.Row(layout, agent);
+            float const flag = row[view::XrayLayout::Available];
+            if (flag != 0.F && flag != 1.F)
+                throw std::runtime_error("invalid availability for agent " + std::to_string(agent));
+            available_[agent] = static_cast<std::uint8_t>(flag);
+            std::copy_n(row + view::XrayLayout::Observation, layout.observationSize,
+                observations_.data() + agent * layout.observationSize);
+            std::copy_n(row + layout.Action(), layout.actionSize, actions_.data() + agent * layout.actionSize);
+        }
+        probe.Decide(observations_.data(), available_.data(), actions_.data());
+        for (std::size_t agent = 0; agent < layout.agents; ++agent)
+        {
+            auto const* row = record.Row(layout, agent);
+            auto const* shadow = probe.Rows() + agent * layout.RowFloats();
+            // The action in Rows() is the supplied label. Only ShadowActions() is recomputed.
+            if (std::memcmp(row + layout.Action(), probe.ShadowActions() + agent * layout.actionSize,
+                    layout.actionSize * sizeof(float)) != 0)
+                throw std::runtime_error("action mismatch for agent " + std::to_string(agent));
+            if (std::memcmp(row + layout.GaussianMean(), shadow + layout.GaussianMean(),
+                    (layout.Value() - layout.GaussianMean()) * sizeof(float)) != 0)
+                throw std::runtime_error("distribution mismatch for agent " + std::to_string(agent));
+            // An unavailable member may still have a centralized critic input.
+            if (std::memcmp(row + layout.CriticInput(), shadow + layout.CriticInput(),
+                    layout.criticSize * sizeof(float)) != 0)
+                throw std::runtime_error("critic input mismatch for agent " + std::to_string(agent));
+            audit.agentDecisions[agent] += available_[agent];
+            audit.decisions += available_[agent];
+        }
+    }
+
+private:
+    std::vector<float> observations_;
+    std::vector<float> actions_;
+    std::vector<std::uint8_t> available_;
+};
+
 XrayShiftResult MeasureDecisionShift(XrayProbeSetup const& setup, view::XrayHeader const& header,
     view::XrayRecord const& decision, std::size_t coordinate, float delta, float lower, float upper)
 {
-    RequireCategoricalActor(setup);
+    RequireSupportedActor(setup, false);
     RequireCoordinate(*setup.task, coordinate);
     if (!std::isfinite(delta) || !std::isfinite(lower) || !std::isfinite(upper) || lower >= upper)
     {
@@ -260,17 +312,29 @@ XrayAudit AuditProjectDecisions(schema::Project const& project, std::filesystem:
     audit.xraySha256 = FileDigest(file);
     view::XrayReader reader(file);
     auto const& header = reader.Header();
-    RequireShiftHeader(header);
+    bool const team = header.agentCapacity > 1;
+    if (!team)
+        RequireShiftHeader(header);
+    else if (!header.verified || header.recurrent || !header.update || !header.hasCriticInput)
+        throw std::invalid_argument("team audit needs verified feed-forward decisions with an update and critic inputs");
     audit.policySha256 = header.policySha256;
     audit.taskContract = header.taskContract;
     audit.update = *header.update;
     audit.records = reader.Records();
     WithProjectActor(project, policy, [&](XrayProbeSetup const& setup) {
-        RequireCategoricalActor(setup);
+        RequireSupportedActor(setup, team);
         XrayProbe probe(CheckedActorSetup(setup, header));
         CheckActorHeader(probe, header);
         auto const& layout = reader.Layout();
-        audit.actionCounts.resize(layout.categoricalLogits);
+        std::optional<TeamReplay> replay;
+        if (team)
+        {
+            replay.emplace(layout);
+            audit.agentDecisions.resize(layout.agents);
+        }
+        else
+            audit.actionCounts.resize(layout.categoricalLogits);
+        std::vector<double> const rewards(layout.agents, 0.0);
         view::XrayRecord record;
         std::size_t step = 0;
         std::uint32_t end = PPOKIT_STEP_RUNNING;
@@ -293,32 +357,38 @@ XrayAudit AuditProjectDecisions(schema::Project const& project, std::filesystem:
                 end = PPOKIT_STEP_RUNNING;
                 continue;
             }
-            if (row[view::XrayLayout::Available] != 1.F)
+            if (!team && row[view::XrayLayout::Available] != 1.F)
                 throw std::runtime_error("unavailable agent at X-ray record " + std::to_string(index));
             try
             {
-                ReplayDecision(probe, layout, row);
+                if (replay)
+                    replay->Replay(probe, record, audit);
+                else
+                {
+                    ReplayDecision(probe, layout, row);
+                    double const choice = probe.ShadowActions()[0];
+                    if (!(choice >= 0 && choice < audit.actionCounts.size() && choice == std::floor(choice)))
+                        throw std::runtime_error("invalid X-ray action");
+                    ++audit.actionCounts[static_cast<std::size_t>(choice)];
+                    ++audit.decisions;
+                }
             }
             catch (std::runtime_error const& error)
             {
                 throw std::runtime_error("X-ray record " + std::to_string(index) + ": " + error.what());
             }
-            double const choice = probe.ShadowActions()[0];
-            if (!(choice >= 0 && choice < audit.actionCounts.size() && choice == std::floor(choice)))
-                throw std::runtime_error("invalid X-ray action at record " + std::to_string(index));
-            ++audit.actionCounts[static_cast<std::size_t>(choice)];
-            // The actor is feed-forward. No writer or critic is attached.
-            double const reward = 0.0;
             end = record.end;
             auto const outcome = end == PPOKIT_STEP_TERMINATED ? runtime::StepEnd::Terminated
                 : end == PPOKIT_STEP_TRUNCATED ? runtime::StepEnd::Truncated : runtime::StepEnd::Running;
-            probe.Close(&reward, nullptr, outcome);
+            probe.Close(rewards.data(), nullptr, outcome);
             ++step;
         }
         if (step != 0)
             throw std::runtime_error("X-ray cut before the end of episode " + std::to_string(audit.episodes));
         if (!audit.episodes)
             throw std::runtime_error("X-ray audit requires complete episodes with terminal records");
+        if (audit.decisions == 0)
+            throw std::runtime_error("X-ray audit found no available decisions");
         if (FileDigest(setup.policyFile) != audit.policySha256)
             throw std::runtime_error("X-ray policy changed during audit");
     });
