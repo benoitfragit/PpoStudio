@@ -118,14 +118,20 @@ public:
     void PollSupervisor();
     /** @brief Routes weight edits to the supervised training; null when the studio supervises none. */
     void SetSupervisor(ipc::Supervisor* supervisor) noexcept;
+    /** @brief The studio starts a training: the journal may be the one of the run before until its first update. */
+    void TrainingStarted();
+    /** @brief The training the studio started has ended: what the journal holds now is no longer being written. */
+    void TrainingEnded();
+    /** @brief Whether the journal on screen belongs to a run that still trains, also one started elsewhere. */
+    bool Trains() const;
 
 private:
     /** @brief SetSelected for the tab requested by SelectTab. */
     int TabFlags(Tab tab) const noexcept;
     /** @brief The task, whether the run still trains, Follow and Reload, then the journal error if any. */
     void DrawRunLine();
-    /** @brief "training" or "stopped", from the age of the journal on disk. */
-    void DrawRunState(std::size_t updates, double elapsed);
+    /** @brief "starting", "training", "ended" or "stopped or paused". */
+    void DrawRunState();
     /** @brief Takes a new journal on screen. */
     void ShowLog(runtime::RunLog log);
     /** @brief Whether the run takes weight changes now. */
@@ -186,6 +192,12 @@ private:
     std::string error_;
     std::uintmax_t fileSize_ = 0;
     std::filesystem::file_time_type fileTime_{};
+    /** @brief While a training of the studio runs: when the journal was last written before it started. */
+    std::optional<std::filesystem::file_time_type> writtenBefore_;
+    /** @brief When a training of the studio ended; a journal written later is news. */
+    std::optional<std::filesystem::file_time_type> endedAt_;
+    bool Starting() const { return writtenBefore_ && log_ && (log_->updates.empty() || fileTime_ == *writtenBefore_); }
+    bool Ended() const { return endedAt_ && fileTime_ <= *endedAt_; }
     bool follow_ = true;
     int framesSinceRefresh_ = 0;
     editor::RewardView view_ = editor::RewardView::WeightedStepMean;

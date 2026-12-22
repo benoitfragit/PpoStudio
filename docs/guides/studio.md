@@ -28,7 +28,7 @@ The top bar names the project and what is running. It holds **Train**, **Evaluat
 boundary, Kill ends it at once). Unsaved network or training changes are saved before a
 launch. **Launch settings...** chooses, for this window only: start from scratch
 (the former run is archived) or resume, the training budget (additional updates or an
-absolute target), the policy evaluated and played (BEST, LATEST, a custom file),
+absolute target; by default the length written in `project.json`, else 100 more updates), the policy evaluated and played (BEST, LATEST, a custom file),
 collection threads, **Keep learning history** (`--history-every`, needed by the Time
 machine) and the graceful stop timeout.
 
@@ -87,7 +87,8 @@ the values work together. In a narrow window each control and its reset link mov
 below the explanation. Section subtitles wrap below their titles when space runs out.
 The five settings that matter most come first (learning rate, horizon, data per update,
 exploration, parallel environments), each with a sentence, a suited widget and its state
-("default", or a Reset link). The rest is behind **Show N advanced settings**. **Find good
+("default", or a Reset link when `training.json` sets it). Ctrl+click a slider to type an exact
+number. The rest is behind **Show N advanced settings**. **Find good
 settings** runs `ppokit-run tune` and shows its leaderboard (a score over fewer seeds than
 the search ran says how many failed, `0.75 (1 failed)`: a failed seed counts against its
 candidate); nothing changes in `training.json` until you click **Apply**. Apply refuses a
@@ -114,7 +115,9 @@ Studio replaces the link with a warning about the inconsistent summary.
 **Try one change on several seeds** answers "is this value really better, or was it luck?".
 Choose a setting, a value and the number of seeds. Studio trains the current value and the new
 one on the same seeds, on copies of the project, then says *better*, *worse* or *no difference
-shown*. When it is better, **Use** puts the value in the page, and **Save** keeps it. Example and
+shown*. Each trial takes seeds that no trial of the project used. After a gain, **Confirm on N new
+seeds** repeats the same comparison and answers *Confirmed* or *Not confirmed*: a value picked because
+it won may only have been lucky. **Use** puts the value in the page, and **Save** keeps it. Example and
 advice: [My agent does not learn, step 5](why-not-learning.md#5-repeat-on-several-seeds). The seed
 and the data per update are not offered: at the same number of updates, more data is more
 experience, not a better setting. A verdict made before the project changed says so. Each

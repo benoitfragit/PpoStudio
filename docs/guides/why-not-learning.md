@@ -125,6 +125,21 @@ least 300 updates on `mypong`: a training that never passes says nothing about s
 When the new value is better, a **Use** button puts it in your settings. Your settings do not
 change otherwise.
 
+**Before you use it, click Confirm on 8 new seeds.** A value picked because it won may only have
+been lucky. The same comparison runs again on seeds that no trial used, and the answer starts with
+*Confirmed* or *Not confirmed*.
+
+This happens for real. We tried to help an aircraft agent that often stayed stuck at the start, by
+raising its minimum deviation (`minimum_log_std`) so that it keeps exploring:
+
+| | Trainings per value | Leaves the first stage | p |
+|---|---|---|---|
+| First trial | 18 | 31 % sooner | 0.034 |
+| New seeds | 20 | 8 % later | 0.73 |
+
+The first trial alone would have changed the setting for nothing. More exploration can still help
+your project: try it, then confirm it.
+
 **On the command line**, you can also compare several settings or reward weights at once. Describe
 the settings in a file, `rate.json`, beside the project:
 
@@ -155,7 +170,8 @@ Against base / base, training seed by training seed (a failed seed is worse than
 ```
 
 Step 4 made the faster rate look clearly worse. Over 8 training seeds it wins three times and
-loses four: nothing is proven, so keep the setting you have. How to read the other answers:
+loses four: nothing is proven, so keep the setting you have. To confirm a "better", run the same
+file again with other `seeds`, under another name. How to read the other answers:
 [Is the difference more than luck?](cli.md#is-the-difference-more-than-luck)
 
 ## 6. Let the computer look

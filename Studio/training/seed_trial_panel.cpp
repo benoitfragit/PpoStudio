@@ -90,7 +90,12 @@ std::optional<SeedTrialAction> SeedTrialPanel::Draw(TuneContext const& context, 
         ImGui::PopID();
         return action;
     }
-    if (DrawResult(context, values)) action = SeedTrialAction::UseValue;
+    action = DrawResult(context, values);
+    if (action == std::optional<SeedTrialAction>(SeedTrialAction::Start))
+    {
+        ImGui::PopID();
+        return action;
+    }
     if (result_.state == editor::SeedTrialResult::State::None) MutedWrapped(WhatItDoes);
     if (!open_)
     {
@@ -117,7 +122,11 @@ std::optional<SeedTrialAction> SeedTrialPanel::Draw(TuneContext const& context, 
     DrawFields(context, offered);
     auto const timed = context.speedSuites.find(trial_.suite);
     trial_.suiteInterval = timed == context.speedSuites.end() ? 0 : timed->second;
-    if (DrawStart(context)) action = SeedTrialAction::Start;
+    if (DrawStart(context))
+    {
+        trial_.firstSeed = result_.unusedSeed;
+        action = SeedTrialAction::Start;
+    }
     ImGui::PopID();
     return action;
 }
@@ -144,7 +153,8 @@ void SeedTrialPanel::DrawFields(TuneContext const& context, std::vector<core::Pp
     }
     SettingState(SettingMark::None);
 
-    std::string const now = "Compared with the current value, " + editor::SeedTrialValue(trial_.parameter, trial_.current) + ".";
+    std::string const now = "Compared with the current value, " + editor::SeedTrialValue(trial_.parameter, trial_.current) + "."
+        + (core::SpecOf(trial_.parameter).logarithmic ? " Ctrl+click the box to type a number." : "");
     SettingLabel("Value to try", now.c_str());
     (void)TrainSettingsView::DrawValue(trial_.parameter, trial_.tried);
     SettingState(SettingMark::None);
@@ -205,20 +215,57 @@ bool SeedTrialPanel::DrawStart(TuneContext const& context)
     return clicked;
 }
 
-bool SeedTrialPanel::DrawResult(TuneContext const& context, core::PpoParameterValues const& values)
+std::optional<SeedTrialAction> SeedTrialPanel::DrawResult(TuneContext const& context, core::PpoParameterValues const& values)
 {
     using State = editor::SeedTrialResult::State;
-    if (result_.state == State::None) return false;
+    if (result_.state == State::None) return std::nullopt;
     auto const text = editor::DescribeSeedTrial(result_, TrainSettingsView::Label(result_.trial.parameter));
-    bool const verdict = result_.state != State::Unfinished && result_.state != State::NotCompared;
-    StatusLine(verdict && !result_.outdated ? editor::Health::Good : editor::Health::Watch, text.headline.c_str(), text.detail.c_str());
-    if (result_.state != State::Better || result_.outdated || values[result_.trial.parameter] == result_.trial.tried) return false;
+    bool const verdict = result_.state == State::Better || result_.state == State::Worse || result_.state == State::NoDifference;
+    bool const lost = result_.earlier == State::Better && result_.state != State::Better;
+    StatusLine(verdict && !lost && !result_.outdated ? editor::Health::Good : editor::Health::Watch, text.headline.c_str(), text.detail.c_str());
+    if (DrawConfirm(context, values)) return SeedTrialAction::Start;
+    if (result_.state != State::Better || result_.outdated || values[result_.trial.parameter] == result_.trial.tried)
+        return std::nullopt;
+    // Beside Confirm, unless the reason that blocks it is written below.
+    if (hotspots_.confirm.x > 0.F && !context.unsaved && values[result_.trial.parameter] == result_.trial.current) ImGui::SameLine();
     ImGui::BeginDisabled(!context.idle);
     std::string const label = "Use " + editor::SeedTrialValue(result_.trial.parameter, result_.trial.tried);
     bool const clicked = ImGui::Button((label + "###use").c_str());
     ImGui::EndDisabled();
     hotspots_.use = LastItemCenter();
     ItemTooltip("Puts the value in the settings below. Save keeps it; Ctrl+Z takes it back.");
+    return clicked ? std::optional<SeedTrialAction>(SeedTrialAction::UseValue) : std::nullopt;
+}
+
+bool SeedTrialPanel::DrawConfirm(TuneContext const& context, core::PpoParameterValues const& values)
+{
+    std::optional<editor::SeedTrial> const next = editor::ConfirmationTrial(result_);
+    if (!next || !context.runner
+        || std::find(context.suites.begin(), context.suites.end(), next->suite) == context.suites.end())
+        return false;
+    if (next->speed && !TimesSuite(context, next->suite)) return false;
+    // The same question only: the current value is the one compared, and nothing else changes.
+    std::string blocked;
+    if (values[next->parameter] != next->current)
+        blocked = "To confirm, set " + std::string(TrainSettingsView::Label(next->parameter)) + " back to "
+            + editor::SeedTrialValue(next->parameter, next->current) + " and save: the trial compares both values again.";
+    else if (context.unsaved)
+        blocked = "Save or revert your changes first: a confirmation repeats the trial with the same settings.";
+    ImGui::BeginDisabled(!context.idle || !blocked.empty());
+    std::string const label = "Confirm on " + std::to_string(next->seeds) + " new seeds";
+    bool const clicked = AccentButton((label + "###confirm").c_str());
+    ImGui::EndDisabled();
+    hotspots_.confirm = LastItemCenter();
+    std::string const help = "The same comparison on seeds " + std::to_string(next->firstSeed) + " to "
+        + std::to_string(next->firstSeed + next->seeds - 1) + ", which no trial used: "
+        + std::to_string(2 * next->seeds) + " trainings of " + std::to_string(next->updates) + " updates.";
+    ItemTooltip(help.c_str());
+    if (!blocked.empty()) MutedWrapped(blocked.c_str());
+    if (clicked)
+    {
+        trial_ = *next;
+        chosen_ = true;
+    }
     return clicked;
 }
 
