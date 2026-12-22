@@ -56,7 +56,14 @@
 #include <string_view>
 #include <vector>
 
+namespace ppokit::schema {
+struct Project;
+}
+
 namespace ppokit::tools {
+
+/** @brief Candidate critic checkpoint for recording and audit. The probe verifies its generation. */
+std::filesystem::path TrainingArtifactFor(schema::Project const& project, std::filesystem::path const& policyFile);
 
 /**
  * @brief ValueNote() of a policy whose training artifact is of another generation (another
@@ -173,6 +180,8 @@ public:
      *        after Close, without rewards between Decide and Close.
      */
     float const* Rows() const noexcept;
+    /** @brief Terminal rows immediately after an episode-ending Close, including truncated values. */
+    float const* FinalRows() const noexcept;
     /** @brief The shadow's deterministic action of the last decision, agentCapacity rows. */
     float const* ShadowActions() const noexcept;
 

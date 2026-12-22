@@ -2070,7 +2070,10 @@ int XrayAuditCommand(int argc, char** argv)
     if (result.agentDecisions.empty())
         output["action_counts"] = result.actionCounts;
     else
+    {
         output["agent_decisions"] = result.agentDecisions;
+        output["critic_values_checked"] = result.criticValuesChecked;
+    }
     std::cout << output.dump() << '\n';
     return 0;
 }

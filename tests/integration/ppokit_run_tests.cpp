@@ -3320,7 +3320,7 @@ void DecisionXray(fs::path const& root)
         Json const report = Json::parse(audit.output, nullptr, false);
         Check(audit.code == 0 && report.is_object() && report.at("agent_decisions") == Json(counts)
                 && report.at("decisions") == total && report.at("episodes") == xray.episodes.size()
-                && !report.contains("action_counts"),
+                && report.at("critic_values_checked") == true && !report.contains("action_counts"),
             "team audit: count available decisions by slot across episodes: " + audit.output);
     }
 
