@@ -611,7 +611,8 @@ Keys: `updates` (required), `seeds` (required, 0 to 4294967295), `suite` (requir
 {"Channel": weight}}`), `rank_by` (a metric the suite reports, built-in or of the task such
 as `success.rate`; default: the suite's own goal, its first `"best"` criterion, else its
 first gate, else `mean_return`), `threads` (per run, default 1),
-`output` (relative to the spec; default `<spec name>.sweep`, outside the project). An
+`output` (relative to the spec; default `<spec name>.sweep`, outside the project),
+`reference` (compares the other configurations with one of them, below). An
 existing output that holds runs is refused unless `--resume`, which runs only the unfinished
 runs (a start that was refused leaves nothing but the lock file, so the next start is not
 refused for it). Results: `summary.json`, `summary.txt`, one folder per run with
@@ -650,6 +651,69 @@ never ranks above one that evaluated all its seeds, however good the seeds that 
 share of episodes that *terminated*: every Pong episode terminates, so rank Pong by
 `success.rate`. A `weights` variant trains its copies with `train --reward-weights`: the
 weights are compiled into the environment library, which the copies share.
+
+### Is the difference more than luck?
+
+The ranking alone does not say. Name a reference in the spec, and every other configuration is
+compared with it on the same training seeds:
+
+```json
+{
+  "schema": "ppokit.sweep/1",
+  "updates": 200,
+  "seeds": [1, 2, 3, 4, 5, 6, 7, 8],
+  "suite": "mypong_validation",
+  "rank_by": "mean_return",
+  "settings": [
+    { "name": "base" },
+    { "name": "kl", "ppo": { "learning_rate_schedule": "kl_adaptive", "target_kl": 0.01 } }
+  ],
+  "reference": { "settings": "base" }
+}
+```
+
+This one asks whether the adaptive learning rate is worth it on the Pong template. After the
+table comes the answer:
+
+```
+Against base / base, training seed by training seed (a failed seed is worse than any score):
+  kl / base: worse (better on 2, worse on 6, equal on 0; median difference -2.469; p 0.0391)
+  Two-sided exact signed-rank test, risk 5 %. "no difference shown" does not mean equal.
+```
+
+So keep the default here: `kl` did worse, and the seeds agree enough to say so. `p` is the
+chance of seeing seeds lean this much if the two settings were equally good: 0.0391 is about
+one time in 26.
+
+In `"reference"`, `"weights"` names the weight set in the same way. Either may be left out when
+the sweep has only one of that kind.
+
+| Verdict | Meaning |
+|---|---|
+| better, worse | the seeds lean one way more than chance explains (corrected p below 5 %) |
+| no difference shown | these seeds do not settle it. It does not mean the settings are equal |
+| not compared | a run did not end as planned (killed, stopped early, refused at its start, evaluation error). Read its `run.log`, remove the cause and its `result.json`, then use `--resume` |
+
+The test is the exact two-sided signed-rank test of Wilcoxon (1945) on the differences of
+`rank_by`, with the correction of Holm (1979) when several configurations are compared. A
+training that failed by itself (a divergence) is worse than any score, and two failures are
+equal. The median difference uses only the seeds that both evaluated. Seeds with the same
+score count for nothing.
+
+- **Plan at least 6 seeds**, 7 to compare two configurations with the reference: with fewer,
+  even a perfect agreement can be luck. The sweep says so before it starts. Small gains need
+  many more.
+- Choose the seeds, the budget and `rank_by` before looking at results. Adding seeds until
+  the verdict changes makes chance findings likely.
+- A verdict holds for this project, this budget and this suite. Confirm a winner on new
+  training seeds and on a confirmation suite before keeping it.
+- The seed of a run is the `seed` of its `training.json`. An environment that draws its own
+  seed adds noise to every pair.
+
+With `--resume`, a finished run made with other `updates`, another `suite` or other values is
+refused. Results written before this option do not record them: the sweep then says so.
+
+`summary.json` keeps the figures in `"reference"` (optional, absent without the key).
 
 ## tune
 

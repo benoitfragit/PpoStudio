@@ -30,7 +30,8 @@ The user documentation starts at [docs/mainpage.md](mainpage.md).
   hypotheses with a follow-up test, in the report and in Studio, or says Undetermined.
   [`compare`](guides/cli.md#compare) overlays two runs and checks paired evaluations.
 - **Tuning.** [`sweep`](guides/cli.md#sweep) compares training settings and reward
-  weights across seeds and can rank runs by a task metric. `tune` performs a short
+  weights across seeds, can rank runs by a task metric and says whether a difference with a
+  `reference` is more than luck. `tune` performs a short
   search around the current settings.
 - **Shipping.** `export` writes the trained actor as one self-contained C99 header; see
   [docs/guides/ship-your-agent.md](guides/ship-your-agent.md).
