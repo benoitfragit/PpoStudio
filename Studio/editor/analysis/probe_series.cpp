@@ -151,6 +151,12 @@ Series ProbeSeries(runtime::RunLog const& log, std::string const& network, std::
     return curve;
 }
 
+bool HasSaturatedOutputs(runtime::BlockProbe const& probe)
+{
+    return probe.samples && probe.hasGradient && probe.saturatedShare > SaturationThreshold
+        && probe.saturatedShare <= 1 && CanSaturate(probe.type);
+}
+
 std::vector<ProbeRemark> CheckProbes(runtime::RunLog const& log, std::string const& network)
 {
     std::vector<ProbeRemark> remarks;
@@ -182,7 +188,7 @@ std::vector<ProbeRemark> CheckProbes(runtime::RunLog const& log, std::string con
             remarks.push_back({probe.block, Percent(probe.deadShare) + " of the outputs of '" + probe.block
                 + "' are exactly zero."});
         }
-        if (probe.saturatedShare > SaturationThreshold && CanSaturate(probe.type))
+        if (HasSaturatedOutputs(probe))
         {
             remarks.push_back({probe.block, Percent(probe.saturatedShare) + " of the outputs of '" + probe.block
                 + "' reach |x| >= 0.99 (" + probe.type + "). Compare input ranges across updates."});

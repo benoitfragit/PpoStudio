@@ -156,6 +156,8 @@ void VerdictsFirst()
         view.SetCurvesShown(false);
 
         std::string const learning = TabText(view, Tab::Learning);
+        Check(Has(learning, "Correlation does not establish a cause.") && Has(learning, "Undetermined"),
+            "Learning assistant abstains on incomplete evidence");
         Check(Has(learning, "Is the policy changing at a safe pace?") && Has(learning, "approximate KL, clip fraction")
                 && Has(learning, "Within target.") && Has(learning, "0.009 \xC2\xB7 within target 0.02")
                 && Has(learning, "12 % \xC2\xB7 under 30 %"),

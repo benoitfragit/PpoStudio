@@ -48,6 +48,8 @@ struct ProbeRemark final
     std::string message;
 };
 
+bool HasSaturatedOutputs(runtime::BlockProbe const& probe);
+
 /** @brief Remarks on the latest probed update of `network`, in block order. Missing data can yield no remarks. */
 std::vector<ProbeRemark> CheckProbes(runtime::RunLog const& log, std::string const& network);
 

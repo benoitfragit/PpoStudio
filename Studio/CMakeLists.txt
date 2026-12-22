@@ -31,6 +31,7 @@ if (WIN32)
     # Native folder and file pickers (IFileOpenDialog).
     target_link_libraries(ppokit_studio_view PRIVATE ole32 shell32)
 endif()
+target_link_libraries(ppokit_studio_view PRIVATE PPOKit::XrayProbe)
 target_compile_features(ppokit_studio_view PUBLIC cxx_std_17)
 
 add_executable(ppokit-studio main.cpp)
