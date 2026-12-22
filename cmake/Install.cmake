@@ -79,7 +79,7 @@ install(FILES
 
 # --- Documentation (PPOSTUDIO_BUILD_DOCS) ---------------------------------------
 if (PPOSTUDIO_BUILD_DOCS)
-    install(DIRECTORY "${PPOSTUDIO_DOCS_OUTPUT}/html" DESTINATION "${PPOSTUDIO_DOC_DIR}")
+    install(DIRECTORY "${PPOSTUDIO_DOCS_OUTPUT}/html" "${PPOSTUDIO_DOCS_OUTPUT}/images" DESTINATION "${PPOSTUDIO_DOC_DIR}")
 endif()
 
 # --- Licenses -----------------------------------------------------------------

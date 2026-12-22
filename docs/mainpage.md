@@ -8,6 +8,8 @@ minutes.
 
 ## Tutorials
 
+- [Your first agent, in pictures](guides/first-agent.md): the editor from an empty folder to an
+  agent playing in a plain C program. Start here.
 - [PPO step by step on Pong](tutorial-ppo.md): observation, actions, reward channels,
   collect, GAE, clipped update, critic; reading the health verdicts; what to change when
   it does not learn.

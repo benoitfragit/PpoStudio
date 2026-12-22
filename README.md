@@ -6,6 +6,11 @@ It ships a command line (`ppokit-run`), a project generator (`ppokit-new`), a de
 application (`ppokit-studio`), a replay viewer (`ppokit-viewer`) and the PPOKit libraries.
 Training runs on the CPU, with no Python and no GPU, and is deterministic for a seed.
 
+![The same Pong game played by an untrained agent, which misses, and by the trained one, which returns every ball](docs/images/first-agent/before-after.gif)
+
+**New here? [Your first agent, in pictures](docs/guides/first-agent.md)**: create a game, train, watch it learn,
+then run the agent in a plain C program.
+
 [What’s new in 0.7.0](docs/releases/0.7.0.md) · [Pong example](examples/pong) · [Project tutorial](#see-an-agent-learn-in-10-minutes) · [Guides](#what-is-in-the-box) · [Build](#build-options) ·
 [CMake package](#use-ppostudio-from-your-cmake-project) · [Compatibility](#compatibility-promise) · [Licences](#licences)
 
@@ -186,6 +191,7 @@ Next: [PPO step by step on Pong](docs/tutorial-ppo.md) explains what you just ra
 
 | You want to | Use | Guide |
 |---|---|---|
+| Start from zero, in the editor, with pictures | `ppokit-studio` | [Your first agent, in pictures](docs/guides/first-agent.md) |
 | Understand PPO on a real example | the `pong` template | [PPO step by step](docs/tutorial-ppo.md) |
 | Train a team of agents | the `team` template | [MAPPO step by step](docs/tutorial-mappo.md) |
 | Start a project | `ppokit-new --template reach\|pong\|team\|memory` | [Templates](docs/guides/templates.md) |

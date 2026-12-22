@@ -88,6 +88,10 @@ step 3: paddle -0.24, move 0
 The ball is to the left and falling: the paddle goes left. With MSVC: `cl /O2 game.c`
 (no `-lm`). Keep one `policy_state` per agent; a team exports the actor one agent runs.
 
+A complete game driven by the exported agent, about 110 lines of C:
+[pong_game.c](../../examples/pong/c/pong_game.c), explained in
+[Your first agent, step 7](first-agent.md#7-put-the-agent-in-your-game-in-plain-c).
+
 ## Exactness
 
 The generated code repeats the float operations of the training library
