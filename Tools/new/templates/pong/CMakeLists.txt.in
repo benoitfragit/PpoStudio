@@ -19,10 +19,16 @@ ppokit_register_program(@NAME@_visualiser)
 # ppokit-studio look for them there.
 get_target_property(_@NAME@_installed_sdk PPOKit::Core IMPORTED)
 if (_@NAME@_installed_sdk)
+    # One command per library: a build that only relinks the environment (you changed the
+    # task) must copy it too.
+    add_custom_command(TARGET @NAME@_environment POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:@NAME@_environment>" "$<TARGET_FILE:ppokit_graph_network>" "${CMAKE_CURRENT_SOURCE_DIR}"
+        COMMENT "Copying the environment and network libraries of @NAME@ beside project.json"
+        VERBATIM)
     add_custom_command(TARGET @NAME@_visualiser POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "$<TARGET_FILE:@NAME@_environment>" "$<TARGET_FILE:@NAME@_visualiser>"
-            "$<TARGET_FILE:ppokit_graph_network>" "${CMAKE_CURRENT_SOURCE_DIR}"
-        COMMENT "Copying the libraries of @NAME@ beside project.json"
+            "$<TARGET_FILE:@NAME@_visualiser>" "${CMAKE_CURRENT_SOURCE_DIR}"
+        COMMENT "Copying the visualiser of @NAME@ beside project.json"
         VERBATIM)
 endif()

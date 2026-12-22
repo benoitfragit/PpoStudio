@@ -11,6 +11,8 @@
 
 #include <imgui.h>
 
+#include <algorithm>
+#include <cstddef>
 #include <exception>
 #include <utility>
 
@@ -208,6 +210,23 @@ std::vector<std::filesystem::path> ProgramsIn(std::filesystem::path const& folde
         if (entry.is_regular_file(error))
         {
             programs.push_back(entry.path());
+        }
+    }
+    return programs;
+}
+
+std::vector<std::filesystem::path> KnownPrograms(std::filesystem::path const& folder,
+    std::vector<std::filesystem::path> const& registered)
+{
+    std::vector<std::filesystem::path> programs = ProgramsIn(folder);
+    std::size_t const beside = programs.size();
+    for (std::filesystem::path const& program : registered)
+    {
+        auto const end = programs.begin() + static_cast<std::ptrdiff_t>(beside);
+        if (std::none_of(programs.begin(), end,
+                [&program](std::filesystem::path const& known) { return known.filename() == program.filename(); }))
+        {
+            programs.push_back(program);
         }
     }
     return programs;

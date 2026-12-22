@@ -35,6 +35,13 @@ component libraries say the same)
 The library was built against another PPOStudio version. Rebuild it against the installed
 headers.
 
+**You changed `task.hpp`, built again, and nothing changed.** Projects that `ppokit-new` 0.7.0
+or older made from the `pong`, `team` or `memory` template copy their libraries beside
+`project.json` only when the visualiser is rebuilt too: after a change of the game alone, the old
+library stays. Build with `cmake --build build --clean-first`, or once and for all replace the
+`add_custom_command` at the end of the project's `CMakeLists.txt` with the two that a new project
+has today.
+
 ## Checkpoints that do not match
 
 **`learner load: latest.ppokit: cannot be loaded: trained for another network: the same blocks with other widths, settings or wiring. Train a new model, or go back to the files it was trained with.`**

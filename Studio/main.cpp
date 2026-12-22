@@ -68,17 +68,6 @@ void CloseWindowAndContexts()
     CloseWindow();
 }
 
-/** @brief Programs the projects may launch: those the build registered, and those beside the studio. */
-std::vector<std::filesystem::path> KnownPrograms()
-{
-    std::vector<std::filesystem::path> programs = ppokit::schema::ReadProgramRegistry(PPOKIT_PROGRAM_REGISTRY);
-    for (std::filesystem::path& program : ppokit::studio::ProgramsIn(GetApplicationDirectory()))
-    {
-        programs.push_back(std::move(program));
-    }
-    return programs;
-}
-
 /** @brief Frames until the window closes; closing with unsaved changes asks first. */
 void FrameLoop(ppokit::studio::StudioApp& app)
 {
@@ -106,7 +95,8 @@ int RunStudio(std::filesystem::path const* project)
 {
     OpenWindow();
     {
-        std::vector<std::filesystem::path> programs = KnownPrograms();
+        std::vector<std::filesystem::path> programs = ppokit::studio::KnownPrograms(
+            GetApplicationDirectory(), ppokit::schema::ReadProgramRegistry(PPOKIT_PROGRAM_REGISTRY));
         // The Visualiseurs a network.json names are found among the libraries of the build.
         ppokit::component::SetKnownModules(programs);
         ppokit::studio::StudioApp app(ppokit::editor::DefaultRecentProjectsFile(), std::move(programs));
