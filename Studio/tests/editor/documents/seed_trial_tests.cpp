@@ -184,6 +184,69 @@ void Results(fs::path const& checkpoints)
     Check(editor::NextSeedTrialPath(checkpoints).filename() == "trial-11.json", "trials are numbered, 10 after 9");
 }
 
+/** @brief A gain is checked again on seeds no trial used, and the second verdict says what it did to the first. */
+void Confirmation(fs::path const& checkpoints)
+{
+    fs::path const folder = checkpoints / editor::SeedTrialFolderName;
+    auto const write = [&](int number, editor::SeedTrial const& trial, char const* verdict) {
+        std::string const name = "trial-" + std::to_string(number);
+        WriteText(folder / (name + ".json"), editor::SeedTrialSpec(trial));
+        WriteText(folder / (name + ".sweep") / "base" / "task.json", "one");
+        if (verdict != nullptr)
+            WriteText(folder / (name + ".sweep") / "summary.json", Summary(Json{{"better", 8}, {"worse", 0}, {"equal", 0},
+                {"median_difference", 0.2}, {"adjusted_p_value", 0.0078}, {"verdict", verdict}}));
+    };
+    WriteText(checkpoints.parent_path() / "task.json", "one");
+    std::vector<editor::SeedTrialInput> const inputs{{checkpoints.parent_path() / "task.json", "task.json"}};
+    auto const read = [&] { return editor::ReadLastSeedTrial(checkpoints, inputs); };
+    auto const headline = [&] { return editor::DescribeSeedTrial(read(), "Learning rate").headline; };
+
+    auto other = Trial();
+    other.parameter = PpoParameter::Clip;
+    other.current = 0.2;
+    other.tried = 0.1;
+    other.seeds = 12;
+    write(1, other, "no difference shown");
+    write(2, Trial(), "better");
+    auto const next = editor::ConfirmationTrial(read());
+    Check(next && next->firstSeed == 13 && next->seeds == 8 && next->tried == 0.0009,
+        "a gain is confirmed on seeds that no trial of any setting used");
+    Check(Has(editor::DescribeSeedTrial(read(), "Learning rate").detail, "confirm it on new seeds"), "a gain asks for its confirmation");
+    if (!next) return;
+    Check(Json::parse(editor::SeedTrialSpec(*next)).at("seeds") == Json::array({13, 14, 15, 16, 17, 18, 19, 20}),
+        "the sweep gets the new seeds");
+
+    write(3, *next, nullptr);
+    Check(headline() == "The confirmation did not finish." && editor::ConfirmationTrial(read())
+            && editor::ConfirmationTrial(read())->firstSeed == 21,
+        "a stopped confirmation can start again: " + headline());
+    write(3, *next, "better");
+    Check(headline() == "Confirmed on 8 new seeds. Learning rate 0.0009 is better than 0.0003."
+            && !editor::ConfirmationTrial(read()),
+        "a second gain confirms the first: " + headline());
+    write(3, *next, "no difference shown");
+    auto const text = editor::DescribeSeedTrial(read(), "Learning rate");
+    Check(Has(text.headline, "Not confirmed on 8 new seeds. No difference shown") && Has(text.detail, "may have been luck: keep 0.0003")
+            && !editor::ConfirmationTrial(read()),
+        "a gain that does not come back is not confirmed: " + text.headline + " " + text.detail);
+    write(3, *next, "worse");
+    Check(Has(headline(), "Not confirmed on 8 new seeds. Learning rate 0.0009 is worse"), "nor is one that turns into a loss");
+
+    // Asking the first seeds again is no new evidence, and does not hide the failed confirmation.
+    write(4, Trial(), "better");
+    Check(Has(editor::DescribeSeedTrial(read(), "Learning rate").detail, "an earlier trial on other seeds did not show it")
+            && !editor::ConfirmationTrial(read()),
+        "the first seeds again do not undo a failed confirmation");
+
+    write(3, *next, "better");
+    WriteText(folder / "trial-3.sweep" / "base" / "task.json", "two");
+    write(4, Trial(), "better");
+    Check(read().earlier == State::None && editor::ConfirmationTrial(read())
+            && editor::ConfirmationTrial(read())->firstSeed == 21,
+        "trials of another state of the project, of another setting or on the same seeds do not count");
+    fs::remove_all(folder);
+}
+
 void Progress()
 {
     auto const progress = editor::ParseSeedTrialProgress({"Sweep: 16 runs (2 settings x 1 weight sets x 8 seeds), 16 to run",
@@ -201,6 +264,7 @@ int main()
     Problems();
     Specs();
     Results(root / "checkpoints");
+    Confirmation(root / "confirmation" / "checkpoints");
     Progress();
     fs::remove_all(root, ignored);
     if (failures == 0) std::cout << "PPOKit seed trial tests passed\n";

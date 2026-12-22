@@ -82,6 +82,7 @@ SeedTrial ReadTrial(Json const& spec)
     trial.tried = ReadValue(trial.parameter, tried.at(name));
     trial.updates = spec.at("updates").get<std::uint64_t>();
     trial.seeds = spec.at("seeds").size();
+    trial.firstSeed = spec.at("seeds").at(0).get<std::uint64_t>();
     trial.suite = spec.at("suite").get<std::string>();
     trial.speed = spec.value("rank_by", std::string()) == FirstPassUpdate;
     return trial;
@@ -107,58 +108,15 @@ std::string Seeds(std::size_t count)
     return std::to_string(count) + (count == 1 ? " seed" : " seeds");
 }
 
-} // namespace
-
-bool CanTry(core::PpoParameter parameter) noexcept
-{
-    return parameter != core::PpoParameter::Seed && parameter != core::PpoParameter::RolloutSteps;
-}
-
-std::string SeedTrialProblem(SeedTrial const& trial)
-{
-    if (trial.suite.empty()) return "Add an evaluation suite first (Evaluation page): it gives the scores.";
-    if (!core::AcceptsValue(trial.parameter, trial.tried)) return "This value is outside the range of the setting.";
-    if (trial.current == trial.tried) return "Choose a value to try that differs from the current one.";
-    if (trial.updates == 0) return "Each training needs at least one update.";
-    if (trial.speed && trial.updates < trial.suiteInterval)
-        return "This suite runs every " + std::to_string(trial.suiteInterval)
-            + " updates during training: give each training at least as many.";
-    if (std::size_t const fewest = FewestSeedsToConclude(1); trial.seeds < fewest)
-        return "Fewer than " + Seeds(fewest) + " cannot tell a difference from luck.";
-    return {};
-}
-
-std::string SeedTrialSpec(SeedTrial const& trial)
-{
-    std::string const name = core::SpecOf(trial.parameter).name;
-    Json seeds = Json::array();
-    for (std::size_t seed = 1; seed <= trial.seeds; ++seed) seeds.push_back(seed);
-    Json const settings = Json::array({Json{{"name", CurrentName}, {"ppo", Json{{name, Written(trial.parameter, trial.current)}}}},
-        Json{{"name", TriedName}, {"ppo", Json{{name, Written(trial.parameter, trial.tried)}}}}});
-    Json spec{{"schema", "ppokit.sweep/1"}, {"updates", trial.updates}, {"seeds", seeds}, {"suite", trial.suite},
-        {"settings", settings}, {"reference", Json{{"settings", CurrentName}}}};
-    if (trial.speed) spec["rank_by"] = FirstPassUpdate;
-    return spec.dump(2) + "\n";
-}
-
-fs::path NextSeedTrialPath(fs::path const& checkpoints)
-{
-    return TrialPath(checkpoints, LastTrialNumber(checkpoints / SeedTrialFolderName) + 1);
-}
-
-SeedTrialResult ReadLastSeedTrial(fs::path const& checkpoints, std::vector<SeedTrialInput> const& inputs)
+/** @brief One trial by itself: its settings and what its summary says. */
+SeedTrialResult ReadResult(fs::path const& spec)
 {
     SeedTrialResult result;
-    std::size_t const number = LastTrialNumber(checkpoints / SeedTrialFolderName);
-    if (number == 0) return result;
-    fs::path const spec = TrialPath(checkpoints, number);
     result.state = SeedTrialResult::State::Unfinished;
     result.folder = spec.parent_path() / (spec.stem().u8string() + ".sweep");
     try
     {
         result.trial = ReadTrial(ReadJson(spec));
-        result.outdated = std::any_of(inputs.begin(), inputs.end(),
-            [&](SeedTrialInput const& input) { return Bytes(input.file) != Bytes(result.folder / "base" / input.inCopy); });
         fs::path const file = result.folder / "summary.json";
         if (!fs::is_regular_file(file)) return result;
         Json const summary = ReadJson(file);
@@ -191,23 +149,34 @@ SeedTrialResult ReadLastSeedTrial(fs::path const& checkpoints, std::vector<SeedT
     return result;
 }
 
-std::string SeedTrialValue(core::PpoParameter parameter, double value)
+bool SameQuestion(SeedTrial const& a, SeedTrial const& b)
 {
-    core::PpoParameterSpec const& spec = core::SpecOf(parameter);
-    if (spec.choices != nullptr && value >= 0.0 && value < static_cast<double>(spec.choiceCount))
-        return spec.choices[static_cast<std::size_t>(value)];
-    return spec.integral ? FixedText(value, 0) : GeneralText(value, ShownDigits);
+    return a.parameter == b.parameter && a.current == b.current && a.tried == b.tried && a.updates == b.updates
+        && a.suite == b.suite && a.speed == b.speed;
 }
 
-SeedTrialText DescribeSeedTrial(SeedTrialResult const& result, std::string const& name)
+bool ShareSeeds(SeedTrial const& a, SeedTrial const& b)
+{
+    return a.firstSeed < b.firstSeed + b.seeds && b.firstSeed < a.firstSeed + a.seeds;
+}
+
+bool Concludes(SeedTrialResult::State state)
 {
     using State = SeedTrialResult::State;
-    if (result.state == State::None) return {};
+    return state == State::Better || state == State::Worse || state == State::NoDifference;
+}
+
+/** @brief What this trial says, without whether it confirms another one. */
+SeedTrialText Verdict(SeedTrialResult const& result, std::string const& name)
+{
+    using State = SeedTrialResult::State;
+    bool const confirmation = result.earlier == State::Better;
     SeedTrial const& trial = result.trial;
     std::string const tried = SeedTrialValue(trial.parameter, trial.tried);
     std::string const current = SeedTrialValue(trial.parameter, trial.current);
     if (result.state == State::Unfinished)
-        return {"The last trial did not finish.", "It was stopped, or ppokit-run refused it: the Console says why."};
+        return {confirmation ? "The confirmation did not finish." : "The last trial did not finish.",
+            "It was stopped, or ppokit-run refused it: the Console says why."};
     if (result.state == State::NotCompared)
         return {"No verdict: " + std::to_string(result.notCarriedOut) + " trainings did not end as planned.",
             "Read the run.log files in " + result.folder.u8string() + ", remove the cause, then start again."};
@@ -244,11 +213,110 @@ SeedTrialText DescribeSeedTrial(SeedTrialResult const& result, std::string const
                      "will not help: try another setting, a longer training or a harder suite."};
     if (result.state == State::Better)
         return {name + " " + tried + (trial.speed ? " learns faster than " : " is better than ") + current + ".",
-            detail + "The seeds agree more than luck explains. Confirm it on a suite this trial did not use."};
+            detail + (confirmation ? "Seeds that had no part in choosing it agree. Last check: a suite no trial used."
+                    : result.earlier != State::None
+                    ? "But an earlier trial on other seeds did not show it. Try once more with more seeds than both."
+                    : "A value picked because it won may only have been lucky: confirm it on new seeds before you keep it.")};
     if (result.state == State::Worse)
         return {name + " " + tried + (trial.speed ? " learns more slowly than " : " is worse than ") + current + ".", detail + "Keep " + current + "."};
     return {"No difference shown between " + name + " " + tried + " and " + current + ".",
-        detail + "Luck could explain this. It does not mean that they are equal: more seeds can show a smaller difference."};
+        detail + (confirmation ? "The first gain may have been luck: keep " + current + ", or try again with more seeds than both trials."
+                               : "Luck could explain this. It does not mean that they are equal: more seeds can show a smaller difference.")};
+}
+
+} // namespace
+
+bool CanTry(core::PpoParameter parameter) noexcept
+{
+    return parameter != core::PpoParameter::Seed && parameter != core::PpoParameter::RolloutSteps;
+}
+
+std::string SeedTrialProblem(SeedTrial const& trial)
+{
+    if (trial.suite.empty()) return "Add an evaluation suite first (Evaluation page): it gives the scores.";
+    if (!core::AcceptsValue(trial.parameter, trial.tried)) return "This value is outside the range of the setting.";
+    if (trial.current == trial.tried) return "Choose a value to try that differs from the current one.";
+    if (trial.updates == 0) return "Each training needs at least one update.";
+    if (trial.speed && trial.updates < trial.suiteInterval)
+        return "This suite runs every " + std::to_string(trial.suiteInterval)
+            + " updates during training: give each training at least as many.";
+    if (std::size_t const fewest = FewestSeedsToConclude(1); trial.seeds < fewest)
+        return "Fewer than " + Seeds(fewest) + " cannot tell a difference from luck.";
+    return {};
+}
+
+std::string SeedTrialSpec(SeedTrial const& trial)
+{
+    std::string const name = core::SpecOf(trial.parameter).name;
+    Json seeds = Json::array();
+    for (std::size_t index = 0; index < trial.seeds; ++index) seeds.push_back(trial.firstSeed + index);
+    Json const settings = Json::array({Json{{"name", CurrentName}, {"ppo", Json{{name, Written(trial.parameter, trial.current)}}}},
+        Json{{"name", TriedName}, {"ppo", Json{{name, Written(trial.parameter, trial.tried)}}}}});
+    Json spec{{"schema", "ppokit.sweep/1"}, {"updates", trial.updates}, {"seeds", seeds}, {"suite", trial.suite},
+        {"settings", settings}, {"reference", Json{{"settings", CurrentName}}}};
+    if (trial.speed) spec["rank_by"] = FirstPassUpdate;
+    return spec.dump(2) + "\n";
+}
+
+fs::path NextSeedTrialPath(fs::path const& checkpoints)
+{
+    return TrialPath(checkpoints, LastTrialNumber(checkpoints / SeedTrialFolderName) + 1);
+}
+
+SeedTrialResult ReadLastSeedTrial(fs::path const& checkpoints, std::vector<SeedTrialInput> const& inputs)
+{
+    std::size_t const last = LastTrialNumber(checkpoints / SeedTrialFolderName);
+    if (last == 0) return {};
+    SeedTrialResult result = ReadResult(TrialPath(checkpoints, last));
+    result.outdated = std::any_of(inputs.begin(), inputs.end(),
+        [&](SeedTrialInput const& input) { return Bytes(input.file) != Bytes(result.folder / "base" / input.inCopy); });
+    result.unusedSeed = result.trial.firstSeed + result.trial.seeds;
+    for (std::size_t number = last - 1; number > 0; --number)
+    {
+        fs::path const spec = TrialPath(checkpoints, number);
+        std::error_code error;
+        if (!fs::is_regular_file(spec, error)) continue;
+        SeedTrialResult const other = ReadResult(spec);
+        result.unusedSeed = std::max(result.unusedSeed, other.trial.firstSeed + other.trial.seeds);
+        if (result.earlier != SeedTrialResult::State::None || !Concludes(other.state)
+            || !SameQuestion(other.trial, result.trial) || ShareSeeds(other.trial, result.trial))
+            continue;
+        bool const sameProject = std::all_of(inputs.begin(), inputs.end(), [&](SeedTrialInput const& input) {
+            return Bytes(other.folder / "base" / input.inCopy) == Bytes(result.folder / "base" / input.inCopy);
+        });
+        if (sameProject) result.earlier = other.state;
+    }
+    return result;
+}
+
+std::optional<SeedTrial> ConfirmationTrial(SeedTrialResult const& result)
+{
+    using State = SeedTrialResult::State;
+    bool const firstGain = result.state == State::Better && result.earlier == State::None;
+    bool const interrupted = (result.state == State::Unfinished || result.state == State::NotCompared)
+        && result.earlier == State::Better;
+    if (result.outdated || !(firstGain || interrupted)) return std::nullopt;
+    SeedTrial trial = result.trial;
+    trial.firstSeed = result.unusedSeed;
+    return trial;
+}
+
+std::string SeedTrialValue(core::PpoParameter parameter, double value)
+{
+    core::PpoParameterSpec const& spec = core::SpecOf(parameter);
+    if (spec.choices != nullptr && value >= 0.0 && value < static_cast<double>(spec.choiceCount))
+        return spec.choices[static_cast<std::size_t>(value)];
+    return spec.integral ? FixedText(value, 0) : GeneralText(value, ShownDigits);
+}
+
+SeedTrialText DescribeSeedTrial(SeedTrialResult const& result, std::string const& name)
+{
+    if (result.state == SeedTrialResult::State::None) return {};
+    SeedTrialText text = Verdict(result, name);
+    if (result.earlier == SeedTrialResult::State::Better && Concludes(result.state))
+        text.headline = (result.state == SeedTrialResult::State::Better ? "Confirmed on " : "Not confirmed on ")
+            + std::to_string(result.trial.seeds) + " new seeds. " + text.headline;
+    return text;
 }
 
 SeedTrialProgress ParseSeedTrialProgress(std::vector<std::string> const& lines)

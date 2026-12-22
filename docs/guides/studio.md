@@ -114,7 +114,9 @@ Studio replaces the link with a warning about the inconsistent summary.
 **Try one change on several seeds** answers "is this value really better, or was it luck?".
 Choose a setting, a value and the number of seeds. Studio trains the current value and the new
 one on the same seeds, on copies of the project, then says *better*, *worse* or *no difference
-shown*. When it is better, **Use** puts the value in the page, and **Save** keeps it. Example and
+shown*. When it is better, **Confirm on N new seeds** repeats the comparison on seeds that no trial of
+the project used, and answers *Confirmed* or *Not confirmed*: a value picked because it won may only
+have been lucky. **Use** puts the value in the page, and **Save** keeps it. Example and
 advice: [My agent does not learn, step 5](why-not-learning.md#5-repeat-on-several-seeds). The seed
 and the data per update are not offered: at the same number of updates, more data is more
 experience, not a better setting. A verdict made before the project changed says so. Each

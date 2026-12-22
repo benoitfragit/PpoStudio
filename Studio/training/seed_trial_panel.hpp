@@ -67,12 +67,15 @@ public:
         ImVec2 open;
         ImVec2 start;
         ImVec2 use;
+        ImVec2 confirm;
     };
     Hotspots const& LastHotspots() const noexcept { return hotspots_; }
 
 private:
     void DrawFields(TuneContext const& context, std::vector<core::PpoParameter> const& offered);
-    bool DrawResult(TuneContext const& context, core::PpoParameterValues const& values);
+    std::optional<SeedTrialAction> DrawResult(TuneContext const& context, core::PpoParameterValues const& values);
+    /** @brief "Confirm on N new seeds", when the last trial calls for it. @return True when clicked: trial_ is set up. */
+    bool DrawConfirm(TuneContext const& context, core::PpoParameterValues const& values);
     bool DrawStart(TuneContext const& context);
 
     std::filesystem::path checkpoints_;

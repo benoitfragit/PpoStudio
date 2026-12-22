@@ -572,6 +572,7 @@ void OneChange(fs::path const& folder)
 
     editor::SeedTrial done = asked;
     done.tried = 0.0009;
+    done.seeds = editor::DefaultSeedTrialSeeds;
     fs::path const spec = editor::NextSeedTrialPath(checkpoints);
     WriteText(spec, editor::SeedTrialSpec(done));
     WriteText(spec.parent_path() / "trial-1.sweep" / "summary.json",
@@ -581,6 +582,18 @@ void OneChange(fs::path const& folder)
     text = Frame(page);
     Check(Has(text, "Learning rate 0.0009 is better than 0.0003.") && Has(text, "Use 0.0009"),
         "the verdict comes with the value to use: " + text);
+    page.asked.reset();
+    page.view.Trial()->SetTrial(few);
+    Frame(page);
+    Click(page, page.view.Trial()->LastHotspots().confirm);
+    Check(Has(text, "Confirm on 8 new seeds") && page.asked == std::optional<TuneAction>(TuneAction::TryChange)
+            && page.view.Trial()->Trial().firstSeed == 9 && page.view.Trial()->Trial().tried == 0.0009
+            && page.view.Trial()->Trial().seeds == 8,
+        "a gain is confirmed with the same comparison on new seeds, whatever the fields say: " + text);
+    page.asked.reset();
+    Click(page, page.view.Trial()->LastHotspots().start);
+    Check(page.asked == std::optional<TuneAction>(TuneAction::TryChange) && page.view.Trial()->Trial().firstSeed == 1,
+        "a new trial starts at the first seed again");
     Click(page, page.view.Trial()->LastHotspots().use);
     Check(page.view.Document().Values()[PpoParameter::ActorLearningRate] == 0.0009 && page.view.Dirty(),
         "Use puts the value in the page, unsaved");
