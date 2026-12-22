@@ -46,7 +46,7 @@ The **Files**, **Namespaces** and **Classes** tabs list the installed headers un
 | `view/`, `live/`, `ipc/` | replays, Decision X-ray files, frames sent to the viewer, the control session of the Studio |
 | `backend/rltools/` | the rl_tools Gaussian MLP learner |
 
-The CMake package (`find_package(PPOStudio 0.5 CONFIG REQUIRED)`) provides `PPOKit::Core`
+The CMake package (`find_package(PPOStudio 0.6 CONFIG REQUIRED)`) provides `PPOKit::Core`
 (header-only), `PPOKit::ComponentSdk`, `PPOKit::Component`, `PPOKit::Artifacts`,
 `PPOKit::Schema` (alias `PPOKit::Evaluation`), `PPOKit::Training`, `PPOKit::Network`,
 `PPOKit::Live`, `PPOKit::View` and `PPOKit::BackendRltools`.

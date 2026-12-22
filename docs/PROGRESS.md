@@ -1,6 +1,6 @@
 # PPOStudio: current state
 
-Version 0.5.0. This file says, in a few lines, what works today and what is known not to.
+Version 0.6.0. This file says, in a few lines, what works today and what is known not to.
 The user documentation starts at [docs/mainpage.md](mainpage.md).
 
 ## What is in place
@@ -26,6 +26,9 @@ The user documentation starts at [docs/mainpage.md](mainpage.md).
   channel diagnosis), `report` (one HTML page), `bench`. Single-agent graph PPO can
   record block measurements with `--probe-every`. Use [xray-shift](guides/cli.md#xray-shift)
   to compare categorical decisions before and after a bounded input change.
+- **Diagnosis.** The [learning assistant](guides/cli.md#learning-assistant) lists supported
+  hypotheses with a follow-up test, in the report and in Studio, or says Undetermined.
+  [`compare`](guides/cli.md#compare) overlays two runs and checks paired evaluations.
 - **Tuning.** [`sweep`](guides/cli.md#sweep) compares training settings and reward
   weights across seeds and can rank runs by a task metric. `tune` performs a short
   search around the current settings.
