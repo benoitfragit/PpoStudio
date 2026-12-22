@@ -174,6 +174,26 @@ Press X for the Decision X-ray and Tab to switch agent: what that agent saw (its
 `target_lead` values), the action it took and, for the latest snapshot only, the critic's
 value.
 
+**Check the recording.** Before you draw conclusions from an X-ray, check that it matches the
+policy, for every agent and for the critic:
+
+```sh
+ppokit-run eval --project . --suite squad_validation --model LATEST --replay --xray
+ppokit-run xray-audit --project . --policy checkpoints/policy.ppokit \
+  --xray-file checkpoints/evaluation_squad_validation.xray --expected-episodes 32
+```
+
+```
+{"policy_sha256":"0c00236b...","xray_sha256":"1a9f773c...","task_contract":"","update":80,"records":384,"episodes":32,"decisions":1056,"agent_decisions":[352,352,352],"critic_values_checked":true}
+```
+
+Exit code 0 means that all 1056 decisions were reproduced, 352 for each of the three agents.
+`critic_values_checked` says that the critic's values were too. Details:
+[`xray-audit`](guides/cli.md#xray-audit).
+
+**It does not learn?** Follow [My agent does not learn](guides/why-not-learning.md). To record the
+Probes of a team, tick **Training settings → Probe the network blocks**.
+
 **Export.** `ppokit-run export` writes the actor one agent runs, sets and attention
 included, as one C99 header: keep one state per agent (see
 [Ship your agent](guides/ship-your-agent.md)).

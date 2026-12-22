@@ -97,8 +97,7 @@ constexpr char TrainingJson[] = R"({
     "max_gradient_norm": 0.5,
     "entropy_coefficient": 0.01,
     "seed": 1
-  },
-  "probes": { "every": 10 }
+  }
 }
 )";
 
@@ -464,7 +463,7 @@ ppokit-run play --project .  # plays a few episodes
 | `project.json` | name, and the program that trains, evaluates and plays the project |
 | `task.json` | observation, actions, reward channels, scenario parameters |
 | `network.json` | actor and critic (`network.layout.json`: where the blocks are drawn) |
-| `training.json` | PPO and GAE parameters, probes |
+| `training.json` | PPO and GAE parameters |
 | `curriculum.json` | common stages, promotion criteria and environment payloads; Train follows them when the curriculum is switched on (`"curriculumEnabled"` of `project.json`, or the studio's Curriculum section), and runs standard training otherwise |
 | `eval/smoke.json` | evaluation seeds and pass gates |
 | `components/` | component DLLs the network uses |
@@ -492,7 +491,7 @@ constexpr char ProjectJson[] = R"({
   "controlProtocol": "udp/1",
   "program": {
     "executable": "ppokit-run",
-    "train": ["train", "--project", "{project}"],
+    "train": ["train", "--project", "{project}", "--probe-every", "10"],
     "evaluate": ["eval", "--project", "{project}"],
     "inference": ["play", "--project", "{project}"]
   },

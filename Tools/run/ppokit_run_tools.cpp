@@ -72,6 +72,14 @@
 
 namespace ppokit::tools {
 
+std::string AvailableSuites(std::vector<eval::EvaluationSuite> const& suites)
+{
+    if (suites.empty()) return ". The project has none";
+    std::string names;
+    for (eval::EvaluationSuite const& suite : suites) names += (names.empty() ? "" : ", ") + suite.name;
+    return ". Available: " + names;
+}
+
 void WriteText(std::filesystem::path const& path, std::string const& text, char const* what)
 {
     // Binary: the bytes are the file. A `.bak` beside an exported header or a report is the user's.
@@ -203,6 +211,48 @@ void RunOnThreads(std::size_t threads, Work const& work)
     work();
 }
 
+/** @brief The suites of eval/, in file-name order, read with the episode metrics of the task. */
+std::vector<eval::EvaluationSuite> ProjectSuites(schema::Project const& project, schema::TaskSchema const& task)
+{
+    std::vector<fs::path> files;
+    if (fs::is_directory(project.Evaluations()))
+    {
+        for (fs::directory_entry const& entry : fs::directory_iterator(project.Evaluations()))
+        {
+            if (entry.path().extension() == ".json") files.push_back(entry.path());
+        }
+    }
+    std::sort(files.begin(), files.end());
+    std::vector<eval::EvaluationSuite> suites;
+    for (fs::path const& file : files)
+    {
+        suites.push_back(eval::LoadEvaluationSuite(file, task.metrics));
+    }
+    return suites;
+}
+
+/** @brief Refuse a project that was never trained, with what to do about it. */
+void RequireJournal(schema::Project const& project, std::string const& command)
+{
+    if (fs::is_regular_file(project.Journal())) return;
+    throw std::runtime_error(command + ": " + project.root.string() + " has no training journal ("
+        + project.Journal().string() + "): train it first");
+}
+
+/** @brief Refuse a suite that neither project declares nor has evaluated: a mistyped name. */
+void RequireSuite(schema::Project const& a, schema::Project const& b, std::string const& name)
+{
+    for (schema::Project const* const project : {&a, &b})
+    {
+        fs::path const report = eval::EvaluationReportPath(project->Checkpoints(), name);
+        if ((!report.empty() && fs::exists(report)) || !fs::is_regular_file(project->Task())) return;
+        auto const suites = ProjectSuites(*project, schema::LoadTaskSchema(project->Task()));
+        if (std::any_of(suites.begin(), suites.end(), [&](auto const& suite) { return suite.name == name; })) return;
+        if (project == &b)
+            throw std::runtime_error("compare: no evaluation suite named '" + name + "' in eval/" + AvailableSuites(suites));
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // ppokit-run rewards
 
@@ -225,7 +275,9 @@ int Rewards(int argc, char** argv)
     }
     if (journal.empty())
     {
-        journal = schema::LoadProject(project).Journal();
+        schema::Project const loaded = schema::LoadProject(project);
+        RequireJournal(loaded, "rewards");
+        journal = loaded.Journal();
     }
     runtime::RunLog const log = runtime::LoadRunLog(journal);
     std::cout << editor::FormatRewardAnalysis(editor::AnalyzeRewards(log, last));
@@ -255,8 +307,8 @@ int Compare(int argc, char** argv)
         throw ToolUsageError("compare requires --project A --project B");
     auto const a = schema::LoadProject(projects.front());
     auto const b = schema::LoadProject(projects.back());
-    if (!fs::is_regular_file(a.Journal()) || !fs::is_regular_file(b.Journal()))
-        throw std::runtime_error("compare requires two regular journal files");
+    for (schema::Project const* const project : {&a, &b}) RequireJournal(*project, "compare");
+    if (!suite.empty()) RequireSuite(a, b, suite);
     auto const reference = runtime::LoadRunLog(a.Journal());
     auto const log = runtime::LoadRunLog(b.Journal());
     auto const result = editor::CompareRuns(reference, log, a.Checkpoints(), b.Checkpoints(), suite);
@@ -304,7 +356,11 @@ int Report(int argc, char** argv)
     {
         loaded = schema::LoadProject(project);
         options.projectName = loaded->name;
-        if (journal.empty()) journal = loaded->Journal();
+        if (journal.empty())
+        {
+            RequireJournal(*loaded, "report");
+            journal = loaded->Journal();
+        }
     }
     if (output.empty())
     {
@@ -334,26 +390,6 @@ struct TuneRanking final
     /** @brief Episodes of one evaluation on the suite: one of them is the step of a rate. */
     std::size_t episodes = 0;
 };
-
-/** @brief The suites of eval/, in file-name order, read with the episode metrics of the task. */
-std::vector<eval::EvaluationSuite> ProjectSuites(schema::Project const& project, schema::TaskSchema const& task)
-{
-    std::vector<fs::path> files;
-    if (fs::is_directory(project.Evaluations()))
-    {
-        for (fs::directory_entry const& entry : fs::directory_iterator(project.Evaluations()))
-        {
-            if (entry.path().extension() == ".json") files.push_back(entry.path());
-        }
-    }
-    std::sort(files.begin(), files.end());
-    std::vector<eval::EvaluationSuite> suites;
-    for (fs::path const& file : files)
-    {
-        suites.push_back(eval::LoadEvaluationSuite(file, task.metrics));
-    }
-    return suites;
-}
 
 /** @brief Whether a suite runs during training ("during_training"): a validation suite, which --until-passed can name. */
 bool RunsDuringTraining(eval::EvaluationSuite const& suite) noexcept
@@ -387,7 +423,7 @@ eval::EvaluationSuite const& RankingSuite(std::vector<eval::EvaluationSuite> con
         {
             if (suite.name == wanted) return suite;
         }
-        throw std::runtime_error("no evaluation suite named '" + wanted + "' in eval/");
+        throw std::runtime_error("no evaluation suite named '" + wanted + "' in eval/" + AvailableSuites(suites));
     }
     for (auto const chosen : {&RanksBest, &RunsDuringTraining})
     {

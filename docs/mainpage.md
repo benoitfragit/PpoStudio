@@ -20,6 +20,7 @@ minutes.
 |---|---|
 | [Command line](guides/cli.md) | every `ppokit-run` command and flag, with real outputs |
 | [Studio](guides/studio.md) | each page of `ppokit-studio` and the question it answers |
+| [My agent does not learn](guides/why-not-learning.md) | what to check, in order: report, rewards, probes, compare, sweep |
 | [Templates](guides/templates.md) | `ppokit-new --template reach\|pong\|team\|memory`, measured training times |
 | [Project files](guides/project-files.md) | `project.json`, `task.json`, `training.json`, curricula, evaluation suites, checkpoints |
 | [Network blocks](guides/blocks.md) | every block of `network.json`, when to use it |

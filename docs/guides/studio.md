@@ -144,7 +144,8 @@ six tabs:
   from", one row per reward channel with its share and its weight. While the Studio
   supervises a training, a weight can be changed live; it applies at the next update.
 - **Learning** opens with the [learning assistant](cli.md#learning-assistant).
-  It lists hypotheses with measurements and follow-up tests, or **Undetermined**.
+  It lists possible reasons with measurements and a test for each, or says that it found no
+  known problem pattern.
   Compare a reference first to include its comparability result. Choose
   **Check evaluation X-ray** for a background audit. A new journal snapshot
   invalidates an earlier audit. No settings change.

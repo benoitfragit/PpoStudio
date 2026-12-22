@@ -899,7 +899,7 @@ void TrainingDashboardView::DrawLearning()
     if (error_.empty())
     {
         auto const* reference = comparison_ ? &*comparison_ : nullptr;
-        for (auto const& line : editor::AssistantText(findings_, reference, auditText_))
+        for (auto const& line : editor::AssistantText(*log_, findings_, reference, auditText_))
             ImGui::TextWrapped("%s", line.c_str());
         if (audit_.valid()) MutedWrapped("Checking X-ray...");
         else if (project_ && !log_->updates.empty() && ImGui::Button("Check evaluation X-ray"))
@@ -1090,11 +1090,13 @@ void TrainingDashboardView::DrawProbes()
 void TrainingDashboardView::DrawNoProbes() const
 {
     double const every = SettingOf(*log_, "probe_every").value_or(0.0);
-    MutedWrapped("No probe records in this journal. Check that the training backend exports block statistics.");
+    MutedWrapped("No block measurements in this run yet. They show which layers saturate or stop learning.");
+    MutedWrapped("To record them, train again after one change. One agent: Launch settings > Record PPO probes. "
+                 "A team: Training settings > Probe the network blocks.");
     if (every > 0.0)
     {
         char text[128];
-        std::snprintf(text, sizeof(text), "Configured interval: %g updates.", every);
+        std::snprintf(text, sizeof(text), "This run measures every %g updates.", every);
         MutedWrapped(text);
     }
 }

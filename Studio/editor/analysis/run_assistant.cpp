@@ -381,11 +381,37 @@ std::vector<std::string> LearningAssistant(runtime::RunLog const& log, std::vect
     return findings;
 }
 
-std::vector<std::string> AssistantText(std::vector<std::string> const& findings, RunComparison const* reference,
-    std::string const& xray)
+namespace {
+
+/** @brief Why an absence of findings says nothing about this run, or empty when its last updates were screened. */
+std::string WhyNotJudged(runtime::RunLog const& log)
 {
-    std::vector<std::string> lines{"Why isn't learning progressing?", "Correlation does not establish a cause."};
-    if (findings.empty()) lines.emplace_back("Undetermined. No supported hypothesis in this window.");
+    std::string const span = std::to_string(Span);
+    if (log.updates.size() < Span)
+        return "It needs " + span + " updates and this run has " + std::to_string(log.updates.size()) + ": train longer.";
+    if (!Complete(log))
+        return "It needs " + span + " updates in a row, each with finished episodes, and the same reward weights. "
+               "Train longer, or make the episodes shorter than an update.";
+    auto const first = log.updates.end() - Span;
+    if (std::any_of(first, log.updates.end(), [&](auto const& row) { return row.stage != first->stage; }))
+        return "The curriculum stage changed during the last " + span + " updates: train longer on this stage.";
+    return {};
+}
+
+} // namespace
+
+std::vector<std::string> AssistantText(runtime::RunLog const& log, std::vector<std::string> const& findings,
+    RunComparison const* reference, std::string const& xray)
+{
+    std::vector<std::string> lines{"Learning assistant"};
+    if (auto const reason = findings.empty() ? WhyNotJudged(log) : std::string{}; !reason.empty())
+        lines.push_back("Cannot judge this run yet. " + reason);
+    else if (findings.empty())
+        lines.push_back("No known problem pattern in the last " + std::to_string(Span) + " updates. This does not prove that "
+            "learning goes well: check the evaluation results.");
+    else
+        lines.emplace_back("Possible reasons why learning is not progressing. A pattern is not a proof: run the test "
+                           "given with each one before changing a setting.");
     for (std::size_t i = 0; i < findings.size(); ++i)
         lines.push_back(std::to_string(i + 1) + ". " + findings[i]);
     if (reference && !reference->messages.empty())

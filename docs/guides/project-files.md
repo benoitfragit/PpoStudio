@@ -31,7 +31,7 @@ On Windows the libraries end in `.dll`.
   "controlProtocol": "udp/1",
   "program": {
     "executable": "ppokit-run",
-    "train": ["train", "--project", "{project}"],
+    "train": ["train", "--project", "{project}", "--probe-every", "10"],
     "evaluate": ["eval", "--project", "{project}"],
     "inference": ["play", "--project", "{project}"]
   },
@@ -106,8 +106,7 @@ The actor, the critic, optional `team_critic`, `components`, `observers` and
 {
   "schema": "ppokit.train/1",
   "ppo": { "rollout_steps": 512, "minibatch": 64, "epochs": 4, "seed": 1 },
-  "optimizer": { "adam": "reference" },
-  "probes": { "every": 10 }
+  "optimizer": { "adam": "reference" }
 }
 ```
 
@@ -141,8 +140,9 @@ The actor, the critic, optional `team_critic`, `components`, `observers` and
 | `seed` | 1 | 0 to 4294967295 | seed of the run |
 
 `optimizer`: `adam` is `reference` (default) or `rltools`, with an optional `epsilon`
-(default 1e-8, or 1e-7 for `rltools`). `probes.every`: measure the network blocks every N
-updates (the Studio's Probes tab); off without the section. A curriculum is not declared
+(default 1e-8, or 1e-7 for `rltools`). `probes.every`: measure the network blocks of a **team**
+every N updates (the Studio's Probes tab); off without the section. A single agent ignores it: use
+`train --probe-every N`, or **Record PPO probes** in Studio. A curriculum is not declared
 here: it is `curriculum.json`.
 
 A mistyped key is reported with a suggestion, for example

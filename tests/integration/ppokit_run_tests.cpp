@@ -750,7 +750,8 @@ void Evaluations(fs::path const& root)
     Outcome const failed = Run("eval --suite impossible" + at);
     Check(failed.code == 3 && Contains(failed.output, "not passed"), "eval exits with 3 when a gate fails");
     Outcome const unknown = Run("eval --suite nothing" + at);
-    Check(unknown.code == 2 && Contains(unknown.output, "no evaluation suite 'nothing'"), "an unknown suite is a usage error");
+    Check(unknown.code == 2 && Contains(unknown.output, "no evaluation suite 'nothing'") && Contains(unknown.output, "Available: "),
+        "an unknown suite is a usage error that names the others: " + unknown.output);
 
     Outcome const best_played = Run("play --episodes 1 --best --suite campaign" + at);
     Check(best_played.code == 0 && Contains(best_played.output, "BEST of 'campaign'"),
@@ -4807,7 +4808,30 @@ int main()
         std::string const at = " --project \"" + project.string() + "\"";
 
         Outcome const usage = Run("trian" + at);
-        Check(usage.code == 2 && Contains(usage.output, "unknown command 'trian'"), "a usage error: " + usage.output);
+        Check(usage.code == 2 && Contains(usage.output, "unknown command 'trian'") && Contains(usage.output, "ppokit-run --help")
+                && !Contains(usage.output, "ppokit-run eval"),
+            "a usage error says what is wrong, not every option: " + usage.output);
+        for (char const* const help : {"--help", "-h", "help"})
+        {
+            Outcome const shown = Run(help);
+            Check(shown.code == 0 && Contains(shown.output, "start here when it does not learn")
+                    && Contains(shown.output, "ppokit-run sweep"),
+                std::string("the help, ") + help + ": " + shown.output);
+        }
+
+        for (char const* const command : {"train --help", "compare --help", "sweep -h"})
+        {
+            Outcome const shown = Run(command);
+            Check(shown.code == 0 && Contains(shown.output, "start here when it does not learn"),
+                std::string("the help after a command, ") + command + ": " + shown.output);
+        }
+        for (std::string const command : {"report", "rewards"})
+        {
+            Outcome const untrained = Run(command + at);
+            Check(untrained.code == 1 && Contains(untrained.output, "has no training journal")
+                    && Contains(untrained.output, "train it first"),
+                command + " of an untrained project says to train it: " + untrained.output);
+        }
 
         Outcome const absent = Run("train --resume --updates 1" + at);
         Check(absent.code == 1 && Contains(absent.output, "--resume requires")
@@ -4827,6 +4851,10 @@ int main()
         Outcome const resumed = Run("train --resume --updates 1" + at);
         Check(resumed.code == 0 && Contains(resumed.output, "Resuming from") && Contains(resumed.output, "update 4/4"),
             "a second session resumes: " + resumed.output);
+        Outcome const mistyped = Run("compare" + at + at + " --suite nope");
+        Check(mistyped.code == 1 && Contains(mistyped.output, "no evaluation suite named 'nope'")
+                && Contains(mistyped.output, "The project has none"),
+            "compare says which suites exist when the name is wrong: " + mistyped.output);
         auto const continuedLog = ppokit::runtime::LoadRunLog(project / "checkpoints/metrics.jsonl");
         auto const& currentRewards = continuedLog.updates.back().rewards;
         for (std::size_t i = 0; i < currentRewards.channels.size(); ++i)

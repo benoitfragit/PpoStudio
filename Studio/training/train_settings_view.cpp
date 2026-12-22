@@ -543,7 +543,8 @@ void TrainSettingsView::DrawProbes()
     ImGui::PushID("probes");
     SettingLabel("Probe the network blocks",
         "Measures every block of the actor and critic during a probed update: what it outputs and how much "
-        "gradient reaches it. Shown in the Probes tab of Run; a probed update is a little slower.");
+        "gradient reaches it. Shown in the Probes tab of Run; a probed update is a little slower.\n"
+        "Teams (MAPPO) only. For a single agent, use Launch settings > Record PPO probes.");
     if (ImGui::Checkbox("##enabled", &enabled))
     {
         document_.SetProbeEvery(enabled ? DefaultProbeEvery : 0);

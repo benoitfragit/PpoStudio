@@ -8,6 +8,5 @@
     "critic_learning_rate": 0.001,
     "target_kl": 0.02,
     "seed": 1
-  },
-  "probes": { "every": 10 }
+  }
 }

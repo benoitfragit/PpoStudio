@@ -27,7 +27,7 @@ The user documentation starts at [docs/mainpage.md](mainpage.md).
   record block measurements with `--probe-every`. Use [xray-shift](guides/cli.md#xray-shift)
   to compare categorical decisions before and after a bounded input change.
 - **Diagnosis.** The [learning assistant](guides/cli.md#learning-assistant) lists supported
-  hypotheses with a follow-up test, in the report and in Studio, or says Undetermined.
+  hypotheses with a follow-up test, in the report and in Studio, or says that it found no known problem pattern.
   [`compare`](guides/cli.md#compare) overlays two runs and checks paired evaluations.
 - **Tuning.** [`sweep`](guides/cli.md#sweep) compares training settings and reward
   weights across seeds, can rank runs by a task metric and says whether a difference with a

@@ -36,8 +36,8 @@ suite did not pass). A second Ctrl+C kills it without a save. On Windows, closin
 console window kills the run without a save: use Ctrl+C or Ctrl+Break. `bench` stops the same
 way and removes its temporary copy of the project.
 
-A wrong command line prints the usage. There is no `--help`: `ppokit-run --help` answers
-"unknown command '--help'" followed by the usage.
+`ppokit-run --help` says what each command is for and lists every option. A wrong command
+line prints what is wrong and exits 2.
 
 Every output below comes from the `mypong` project of the [quickstart](../../README.md)
 (Linux), trimmed where `...` shows.
@@ -217,14 +217,26 @@ share the same logical coordinates when you resize or move the window.
 
 ## xray-audit
 
-Replay the actor on every recorded decision before using a trace for
-analysis. Use a stable copy of the project and the exact policy that produced it.
-Both file paths resolve relative to the project unless absolute.
+Before you draw conclusions from an X-ray file, check that it really comes from this policy and
+that no decision is missing. The command replays the actor on every recorded decision. In Studio: **Run → Learning →
+Check evaluation X-ray**.
+
+Record the evaluation first, then audit it with the exact policy that produced it. Do not train
+the project in between. Both file paths resolve relative to the project unless absolute.
 
 ```sh
+ppokit-run eval --project . --suite mypong_validation --model LATEST --replay --xray
 ppokit-run xray-audit --project . --policy checkpoints/policy.ppokit \
   --xray-file checkpoints/evaluation_mypong_validation.xray
 ```
+
+```
+{"policy_sha256":"634694fc...","xray_sha256":"897a2a31...","task_contract":"","update":150,"records":11476,"episodes":32,"decisions":11444,"action_counts":[3510,1881,6053]}
+```
+
+A JSON line and exit code 0 mean that every decision was reproduced. `action_counts` also tells
+you what the agent does: an action near zero is one it hardly uses. On a mismatch, the command
+prints the reason and no JSON: record the evaluation again with the current policy.
 
 Add `--expected-episodes N` with the positive number of episodes you intended
 to record. For example, use `--expected-episodes 64` for 32 seeds recorded twice.
@@ -272,14 +284,26 @@ with the evaluation metadata. The command writes no project files.
 
 ## xray-shift
 
-How sensitive was one decision to a single input? Supply the exact actor file used
-for the recording. Both file paths resolve relative to the project unless absolute.
+How sensitive was one decision to a single input? Use it to check that the agent reacts to
+what matters: would it still move left if the paddle were a little further right? Record the
+evaluation with `--replay --xray` first, as for [`xray-audit`](#xray-audit), and supply the exact
+actor file used for the recording. Both file paths resolve relative to the project unless
+absolute.
 
 ```sh
 ppokit-run xray-shift --project . --policy checkpoints/policy.ppokit \
   --xray-file checkpoints/evaluation_mypong_validation.xray \
   --record 0 --coordinate 4 --delta 0.1 --lower -1 --upper 1
 ```
+
+```
+{"policy_sha256":"634694fc...","record":0,"episode":0,"step":0,"coordinate":4,"delta":0.1,"lower":-1.0,"upper":1.0,
+ "original":{"input":0.0,"action":0,"probabilities":[0.936,0.036,0.029]},
+ "shifted":{"input":0.1,"action":0,"probabilities":[0.951,0.030,0.019]}}
+```
+
+(Shortened.) The first action goes from 94 % to 95 %: at this instant, the paddle position
+hardly matters. Try another record or a larger step to find where the choice changes.
 
 This Pong example moves the observed paddle position by 0.1 while keeping the ball
 inputs fixed. Choose a continuous input and supply its valid range in observation
@@ -461,6 +485,21 @@ ppokit-run compare --project A --project B [--suite NAME]
 ppokit-run compare --project A --project B --suite NAME --html > comparison.html
 ```
 
+Did a change help this run? Train the project and a changed copy for the same number of
+updates, evaluate both on the same suite, then compare. The complete recipe:
+[Change one thing and compare](why-not-learning.md#4-change-one-thing-and-compare). Open
+`comparison.html` in a browser, or use **Run → Compare** in Studio. A is the first project:
+
+```
+Comparable observations. Learning advantage undetermined.
+Updates 146-150, observed return per episode: A 4.5 / B 3.
+Return seed by seed: B higher on 0 of 8 evaluation seeds, A higher on 8, equal on 0. Median difference B - A -3.875.
+success.rate A 1.0 / B 0.25
+```
+
+"Undetermined" is on purpose: one training of each setting cannot tell the setting from luck.
+Next step: a [`sweep` with a `reference`](#is-the-difference-more-than-luck).
+
 Reads two project journals without loading plugins. Standard output is JSON
 (`ppokit.compare/1`, aligned updates, null for gaps, messages and comparability)
 or B's self-contained HTML report with Compare runs. Use a fresh destination.
@@ -493,14 +532,26 @@ A higher observed score can be noise.
 
 ## Learning assistant
 
-The [report](#report), [comparison HTML](#compare) and Studio's Learning panel
-use the same screening rules. No settings are applied. **Undetermined** means
-there is no supported lead. A correlation cannot establish causation. Follow
-the test with each hypothesis using held-out evaluations and independent runs.
+Your agent stopped improving and you want a first lead? Read the Learning assistant in the
+[report](#report) or in Studio (**Run → Learning**). It never changes a setting. On a run
+stuck at 15 % of successful landings it says:
+
+```
+1. Narrow action distribution may limit exploration. Mean update return 386-390 = -4.19979, 396-400 = -4.06623.
+Suite validation failed stopped.rate >= 0.92 at 6 evaluations in a row, updates 350-400, with no clear change
+(mean of the first half 0.15, of the second 0.15). Entropy -2.4277 nats over updates 1-5, -4.05668 nats over
+updates 396-400. A run that succeeds narrows too. Test: restart from the same checkpoint with a higher entropy
+coefficient or minimum deviation, on paired seeds. No gain on held-out seeds weakens this lead.
+```
+
+Each lead gives what was seen, then the test that would confirm it. A pattern is not a proof:
+run the test ([how](why-not-learning.md#4-change-one-thing-and-compare)) before you keep a
+change. "Cannot judge this run yet" says what is missing, often a longer training. "No known problem pattern" means that none of the patterns below was found, not that
+the run is good. The rest of this section gives the exact rules.
 
 The last 15 updates must be consecutive, with unchanged weights and completed
 episodes throughout. Compare the first and last five. A fall must clear
-RunHealth's noise and episode gates and also lower the pooled episode mean.
+the noise and episode limits of the health verdicts and also lower the pooled episode mean.
 The order below is a triage order by evidence type, not a probability estimate.
 
 - A single named stage transition between windows isolates curriculum difficulty
@@ -529,7 +580,7 @@ half, better or worse, rules a plateau out.
 The latest evaluation must be current. The journal does not name the stage of an
 evaluation, so one played right after a promotion, at the very last update,
 counts for the old stage. Without such a suite (use `--evaluate-every`), or when
-rehearsals keep changing the stage, the answer stays **Undetermined**. Each lead
+rehearsals keep changing the stage, no plateau is reported. Each lead
 quotes the gate. The KL, clip and rate check above then applies too, with:
 
 - explained variance at most 0.01 at each of the 15 updates. Exactly zero is
