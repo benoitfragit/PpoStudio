@@ -28,6 +28,7 @@ endif()
 
 include(GNUInstallDirs)
 include(cmake/Dependencies.cmake)
+include(cmake/Utf8Paths.cmake)
 find_package(Threads REQUIRED)
 
 # Studio also builds the headless editor used by ppokit-run.

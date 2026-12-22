@@ -40,6 +40,8 @@ WindowFrame CurrentWindowFrame() noexcept
 
 void PlaceWindow(DesktopArea const& client) noexcept
 {
+    // On its monitor first: Windows resizes a window that arrives on a monitor of another scale.
+    SetWindowPosition(client.x, client.y);
     SetWindowSize(client.width, client.height);
     SetWindowPosition(client.x, client.y);
 }

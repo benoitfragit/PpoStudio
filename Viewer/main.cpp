@@ -7,7 +7,7 @@
  * the studio's job).
  *
  * @verbatim
- * ppokit-viewer --view LIBRARY [--view-name NAME] [--port 47000] [--config JSON]
+ * ppokit-viewer --view LIBRARY [--view-name NAME] [--port 47000] [--config JSON] [--place X,Y,WIDTH,HEIGHT]
  * ppokit-viewer --view LIBRARY --replay FILE [--replay-rate FRAMES_PER_SECOND]
  * ppokit-viewer --view LIBRARY --replay FILE --replay-label TEXT --replay FILE ... [--replay-start INDEX]
  * @endverbatim
@@ -18,6 +18,7 @@
  * at the same episode and step, and the status line names the one shown (its --replay-label).
  * The command line is read by viewer_options.hpp.
  */
+#include "desktop_window.hpp"
 #include "raylib_draw.hpp"
 #include "replay_switch.hpp"
 #include "viewer_options.hpp"
@@ -53,14 +54,25 @@ using ppokit::viewer::ViewerOptions;
 class ViewerWindow final
 {
 public:
-    ViewerWindow()
+    /** @param place Where the window goes (--place), above the others; a usual window without it. */
+    explicit ViewerWindow(std::optional<ppokit::viewer::WindowPlace> const& place)
     {
         unsigned int flags = FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT;
 #if defined(_WIN32)
         flags |= FLAG_WINDOW_HIGHDPI;
 #endif
+        if (place) flags |= FLAG_WINDOW_HIDDEN | FLAG_WINDOW_TOPMOST;
         SetConfigFlags(flags);
         InitWindow(1280, 720, "PPOStudio viewer");
+        SetTargetFPS(60);
+        if (place)
+        {
+            ppokit::viewer::PlaceWindow({place->x, place->y, place->width, place->height});
+            // The keyboard stays with the window it is placed over. Set before InitWindow, raylib would take it at the show.
+            SetWindowState(FLAG_WINDOW_UNFOCUSED);
+            ClearWindowState(FLAG_WINDOW_HIDDEN);
+            return;
+        }
 #if defined(_WIN32)
         int const monitor = GetCurrentMonitor();
         if (ppokit::viewer::NeedsMaximize(GetRenderWidth(), GetRenderHeight(),
@@ -69,7 +81,6 @@ public:
             MaximizeWindow();
         }
 #endif
-        SetTargetFPS(60);
     }
 
     ViewerMetrics const& Metrics() noexcept
@@ -236,7 +247,7 @@ int main(int argc, char** argv)
         if (!options.controlEndpoint.empty()) control = std::make_unique<ppokit::ipc::Worker>(options.controlEndpoint, false);
         auto const library = ppokit::view::ViewLibrary::Open(options.library);
         {
-            ViewerWindow window;
+            ViewerWindow window(options.place);
             // A playback listens on no fixed port.
             Playback playback = OpenPlayback(options);
             std::vector<unsigned char> replayBytes;

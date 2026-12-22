@@ -60,6 +60,21 @@ add_executable(PPOKitStudioStartTests start_view_tests.cpp)
 target_link_libraries(PPOKitStudioStartTests PRIVATE ppokit_studio_view)
 add_test(NAME PPOKitStudioStartTests COMMAND PPOKitStudioStartTests)
 
+# The one-click Pong demo, headless, with the real runner: it learns, then its best agent plays.
+if (TARGET pong_environment)
+    add_executable(PPOKitStudioDemoTests pong_demo_tests.cpp)
+    ppokit_use_utf8_paths(PPOKitStudioDemoTests)
+    target_link_libraries(PPOKitStudioDemoTests PRIVATE ppokit_studio_view)
+    target_compile_definitions(PPOKitStudioDemoTests PRIVATE
+        PPOKIT_RUN_PROGRAM="$<TARGET_FILE:ppokit-run>"
+        PPOKIT_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>"
+        PPOKIT_PONG_ENVIRONMENT="$<TARGET_FILE:pong_environment>"
+        PPOKIT_PONG_VISUALISER="$<TARGET_FILE:pong_visualiser>")
+    add_dependencies(PPOKitStudioDemoTests ppokit-run ppokit_graph_network pong_environment pong_visualiser)
+    add_test(NAME PPOKitStudioDemoTests COMMAND PPOKitStudioDemoTests)
+    set_tests_properties(PPOKitStudioDemoTests PROPERTIES TIMEOUT 240)
+endif()
+
 # The evaluation suites editor, headless, on a scratch eval/ folder.
 add_executable(PPOKitStudioEvaluationTests evaluation_view_tests.cpp)
 target_link_libraries(PPOKitStudioEvaluationTests PRIVATE ppokit_studio_view)

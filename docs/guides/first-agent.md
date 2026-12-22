@@ -29,6 +29,18 @@ Five words are enough to read this page:
 | **seed** | the number that sets the dice: the same seed gives the same training again |
 | **BEST** | the best agent of a training, kept in its own file |
 
+## First, just watch
+
+Start `ppokit-studio` and click **Watch an AI learn Pong**. There is nothing to fill in or build.
+The agent starts from zero and plays on the right while its curve climbs on the left. It learns in a
+few seconds; then its BEST plays.
+
+![The Pong demo: the curve climbs to 5 on the left, the best agent plays on the right](../images/first-agent/demo.png)
+
+Click the button again to see it learn again. The demo is an ordinary project, `PPOStudio/pong_demo`
+in your home folder: open its pages, change its settings, use its **Time machine**. The steps below make
+a Pong of your own, whose rules you can change.
+
 ## 1. Create the project
 
 Start `ppokit-studio` and click **New project**. Choose **Pong**, type the name `mypong`, choose a

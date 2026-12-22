@@ -35,6 +35,9 @@
 #ifndef PPOKIT_PROGRAM_REGISTRY
 #define PPOKIT_PROGRAM_REGISTRY ""
 #endif
+#ifndef PPOSTUDIO_INSTALLED_PONG
+#define PPOSTUDIO_INSTALLED_PONG "../share/PPOStudio/examples/pong"
+#endif
 
 namespace {
 
@@ -104,6 +107,9 @@ void FrameLoop(ppokit::studio::StudioApp& app)
         ImGui::SetNextWindowSize(ImVec2{static_cast<float>(GetScreenWidth()), static_cast<float>(GetScreenHeight())},
             ImGuiCond_Always);
         ImGui::Begin("##ppokit-studio", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+        Vector2 const position = GetWindowPosition();
+        // A minimised window is far off the desktop: its last place holds.
+        if (!IsWindowMinimized()) app.SetDesktopPosition(ImVec2{position.x, position.y});
         app.Draw();
         ImGui::End();
         rlImGuiEnd();
@@ -119,7 +125,9 @@ int RunStudio(std::filesystem::path const* project)
             GetApplicationDirectory(), ppokit::schema::ReadProgramRegistry(PPOKIT_PROGRAM_REGISTRY));
         // The Visualiseurs a network.json names are found among the libraries of the build.
         ppokit::component::SetKnownModules(programs);
-        ppokit::studio::StudioApp app(ppokit::editor::DefaultRecentProjectsFile(), std::move(programs));
+        std::filesystem::path const beside = GetApplicationDirectory();
+        ppokit::studio::StudioFolders const folders{ppokit::editor::DefaultProjectsFolder(), beside / PPOSTUDIO_INSTALLED_PONG};
+        ppokit::studio::StudioApp app(ppokit::editor::DefaultRecentProjectsFile(), std::move(programs), folders);
         if (project != nullptr)
         {
             app.OpenProject(*project);

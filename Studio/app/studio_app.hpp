@@ -5,15 +5,26 @@
  */
 #pragma once
 
+#include "pong_demo.hpp"
 #include "project_window.hpp"
 #include "start_view.hpp"
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace ppokit::studio {
+
+/** @brief Folders the studio writes in and reads from, besides the projects the user opens. */
+struct StudioFolders final
+{
+    /** @brief Where new projects go; empty: the current folder, and no demo. */
+    std::filesystem::path projects;
+    /** @brief The Pong example of the installation, with its built libraries; it may not exist. */
+    std::filesystem::path installedPong;
+};
 
 class StudioApp final
 {
@@ -21,10 +32,13 @@ public:
     /**
      * @param recentFile Where the recent projects are kept.
      * @param programs Programs the project windows may launch (schema::ReadProgramRegistry and others).
+     * @param folders Where new projects and the demo go.
      */
-    StudioApp(std::filesystem::path recentFile, std::vector<std::filesystem::path> programs);
+    StudioApp(std::filesystem::path recentFile, std::vector<std::filesystem::path> programs, StudioFolders folders = {});
 
     void Draw();
+    /** @brief Where the window is on the desktop: the player of the demo opens over a part of it. */
+    void SetDesktopPosition(ImVec2 position) noexcept { desktopPosition_ = position; }
 
     /** @brief Opens the project in `folder`; on failure the start screen shows why. */
     bool OpenProject(std::filesystem::path const& folder);
@@ -36,6 +50,15 @@ public:
      */
     bool CreateProject(std::string const& name, std::filesystem::path const& parent, bool enableCurriculum,
         std::string const& projectTemplate);
+
+    /**
+     * @brief The one-click demo: opens the Pong project of the projects folder, created when it is
+     *        missing, trains it from zero and then plays its best agent.
+     * @details A former training of the demo is archived by the runner, not lost. While another
+     *          window trains the demo, it is opened and nothing starts.
+     * @return False when it cannot start; the start screen, or the status of the project, says why.
+     */
+    bool StartDemo();
 
     /** @brief The window asks to close: true when it may (nothing unsaved), else a question is shown. */
     bool RequestQuit();
@@ -60,8 +83,12 @@ private:
 
     std::filesystem::path recentFile_;
     std::vector<std::filesystem::path> programs_;
+    StudioFolders folders_;
+    /** @brief The built Pong libraries; without them the start screen offers no demo. */
+    std::optional<PongLibraries> pong_;
     StartView start_;
     std::unique_ptr<ProjectWindow> project_;
+    std::optional<ImVec2> desktopPosition_;
     Pending pending_ = Pending::None;
     Pending stopping_ = Pending::None;
     bool quitConfirmed_ = false;

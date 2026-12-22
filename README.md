@@ -182,7 +182,8 @@ ppokit-run report --project .
 It prints `./checkpoints/report.html`: one self-contained page with the verdict, the
 health checks, every curve and what each one means. Open it in a browser.
 
-No compiler at hand? The installed example needs no build: copy
+No compiler at hand? Start `ppokit-studio` and click **Watch an AI learn Pong**: it learns in a few
+seconds. In a terminal, the installed example needs no build either: copy
 `$HOME/ppostudio/share/PPOStudio/examples/pong` somewhere and run
 `ppokit-run train --project <copy> --updates 1000 --until-passed pong_validation`.
 Next: [PPO step by step on Pong](docs/tutorial-ppo.md) explains what you just ran.

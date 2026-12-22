@@ -123,6 +123,16 @@ std::string ActionComponentsText(schema::ActionGroup const& group)
     return text;
 }
 
+/** @brief A game played for someone who looks: at its speed and until Stop, unless the command says how it plays. */
+void PlayToBeWatched(std::vector<std::string>& arguments)
+{
+    auto const has = [&](char const* option) {
+        return std::find(arguments.begin(), arguments.end(), option) != arguments.end();
+    };
+    if (has("--realtime") || has("--episodes")) return;
+    arguments.insert(arguments.end(), {"--realtime", "--episodes", "1000"});
+}
+
 /** @brief Makes an evaluation play `suite` alone, in place of the suite the project command names. */
 void SelectSuite(std::vector<std::string>& arguments, std::string const& suite)
 {
@@ -227,6 +237,11 @@ constexpr float NavigationPaddingInLines = 0.7F;
 constexpr float NavigationInsetInLines = 0.45F;
 /** @brief Padding around the view of a section, in text lines: left and right, then top and bottom. */
 constexpr ImVec2 SectionPaddingInLines{1.5F, 1.1F};
+/** @brief The player of a training: its share of the width, its top under the top bar and its own title bar, in font sizes. */
+constexpr float PlayerWidthShare = 0.38F;
+constexpr float PlayerTopInEms = 7.F;
+/** @brief Narrowest window the page shares with the player; on a smaller one the player covers a part of it. */
+constexpr float SharedWindowInEms = 72.F;
 /** @brief Diameter of the dot before the state of the run, in font sizes. */
 constexpr float RunStateDotInEms = 0.42F;
 /** @brief Label of the button of the launch settings (launch_settings.cpp), to reserve its width. */
@@ -273,12 +288,11 @@ char const* CommandHelp(schema::ProjectCommand command) noexcept
     switch (command)
     {
     case schema::ProjectCommand::Train:
-        return "Train the agent: resumes from checkpoints/latest.ppokit when it exists. Training > Progress shows the "
-               "curves live.";
+        return "Train the agent. Training > Progress shows the curves live.";
     case schema::ProjectCommand::Evaluate:
         return "Evaluate the trained policy on the seeds of the evaluation suites (eval/), which training never sees.";
     case schema::ProjectCommand::Inference:
-        return "Run the trained policy (for FlightControl3D: fly it in the 3D view).";
+        return "Watch the trained agent play.";
     }
     return "";
 }
@@ -679,6 +693,8 @@ bool ProjectWindow::Launch(schema::ProjectCommand command, std::string const& su
     {
         auto launchArguments = *arguments;
         if (program.stem() == "ppokit-run") launchArguments = launchSettings_.Arguments(command, std::move(launchArguments));
+        if (command == schema::ProjectCommand::Inference && program.stem() == "ppokit-run" && HasObservers())
+            PlayToBeWatched(launchArguments);
         if (program.stem() == "ppokit-run" && !suite.empty()) SelectSuite(launchArguments, suite);
         if (command == schema::ProjectCommand::Train && program.stem() == "ppokit-run") droppedGoal_ = DropGoalWithoutTest(launchArguments);
         if (program.stem() == "ppokit-run") VerifyLaunchCompatibility(command, launchArguments);
@@ -733,12 +749,37 @@ bool ProjectWindow::Launch(schema::ProjectCommand command, std::string const& su
         dashboard_->TrainingStarted();
     }
     // Open the world's view for training and inference when the project has a Visualiseur.
-    if ((command == schema::ProjectCommand::Train || command == schema::ProjectCommand::Inference)
-        && !viewer_.Running())
+    if (command == schema::ProjectCommand::Train || command == schema::ProjectCommand::Inference)
     {
-        OpenViewer(true);
+        // A replay left open gives its place to the game that starts, once it is closed (Poll).
+        livePending_ = viewer_.Running() && replayViewerWatched_;
+        if (livePending_)
+        {
+            replayViewerWatched_ = false;
+            viewer_.Kill();
+            viewerControl_.reset();
+        }
+        else if (!viewer_.Running())
+        {
+            OpenViewer(true);
+        }
     }
     return true;
+}
+
+bool ProjectWindow::TrainThenPlay(bool busy)
+{
+    if (busy)
+    {
+        section_ = Section::Run;
+        Report("Already training in another window.", false);
+        return false;
+    }
+    LaunchSettings::Start const chosen = std::exchange(launchSettings_.start, LaunchSettings::Start::Fresh);
+    playAfterTraining_ = Launch(schema::ProjectCommand::Train);
+    launchSettings_.start = chosen;
+    if (playAfterTraining_) Report("Learning from zero.", false);
+    return playAfterTraining_;
 }
 
 bool ProjectWindow::LaunchTimeline(std::string const& suite)
@@ -1061,6 +1102,11 @@ void ProjectWindow::Poll()
     if (dashboard_) dashboard_->PollReport();
     if (!viewer_.Running()) { viewerControl_.reset(); viewerStopAt_.reset(); }
     StartPendingReplayViewer();
+    if (livePending_ && !viewer_.Running())
+    {
+        livePending_ = false;
+        if (running_) OpenViewer(true);
+    }
     auto const timeout = running_ == schema::ProjectCommand::Train
         ? std::chrono::seconds(launchSettings_.stopTimeoutSeconds) : InteractiveStopTimeout;
     if (stopRequested_ && control_ && control_->LastState() == ipc::State::Saving && !savingAt_)
@@ -1098,8 +1144,11 @@ void ProjectWindow::Poll()
             : (trialRunning_ ? "The trial" : tuneRunning_ ? "The search of settings" : *running_ == schema::ProjectCommand::Inference ? "Play" : schema::CommandName(*running_));
         ReportEnd(what, code);
         if (escalated_) Report(what + " exceeded its stop timeout and was terminated.", true);
-        if (viewerForRun_) RequestViewerStop();
-        viewerForRun_ = false;
+        // The demo goes on with its best agent, in the player already open.
+        bool const play = std::exchange(playAfterTraining_, false) && *running_ == schema::ProjectCommand::Train
+            && code == 0 && !userStopped_ && HasBest();
+        if (viewerForRun_ && !play) RequestViewerStop();
+        viewerForRun_ = play && viewerForRun_ && viewer_.Running();
         dashboard_->SetSupervisor(nullptr);
         control_.reset();
         if (*running_ == schema::ProjectCommand::Train) dashboard_->TrainingEnded();
@@ -1118,6 +1167,13 @@ void ProjectWindow::Poll()
         savingAt_.reset();
         // The run that just ended may have written a checkpoint.
         trainStartReadAt_.reset();
+        if (play)
+        {
+            Section const shown = section_;
+            if (Launch(schema::ProjectCommand::Inference)) Report("It learned! The best agent plays.", false);
+            else if (viewerForRun_) RequestViewerStop();
+            section_ = shown;
+        }
     }
     ApplyEditingPolicy();
 }
@@ -1378,10 +1434,32 @@ void ProjectWindow::Draw()
     ImGui::SameLine(0.F, 0.F);
     ImGuiWindowFlags const flags = ImGuiWindowFlags_NoBackground;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(line * SectionPaddingInLines.x, line * SectionPaddingInLines.y));
-    ImGui::BeginChild("section", ImVec2(0.F, height), ImGuiChildFlags_AlwaysUseWindowPadding, flags);
+    // The page leaves its place to the player.
+    bool const shared = viewer_.Running() && PlayerFits();
+    float const player = shared ? ImGui::GetIO().DisplaySize.x - PlayerPlace().x : 0.F;
+    ImGui::BeginChild("section", ImVec2(-player, height), ImGuiChildFlags_AlwaysUseWindowPadding, flags);
     ImGui::PopStyleVar();
     DrawSection();
     ImGui::EndChild();
+}
+
+bool ProjectWindow::PlayerFits() const
+{
+    // Once this window moves or changes size, the player is not where the page left it the room.
+    ImVec2 const window = ImGui::GetIO().DisplaySize;
+    return playerWindow_ && desktopPosition_ && playerWindow_->x == desktopPosition_->x && playerWindow_->y == desktopPosition_->y
+        && playerWindow_->z == window.x && playerWindow_->w == window.y && window.x >= ImGui::GetFontSize() * SharedWindowInEms;
+}
+
+ImVec4 ProjectWindow::PlayerPlace() const
+{
+    ImVec2 const window = ImGui::GetIO().DisplaySize;
+    float const em = ImGui::GetFontSize();
+    float const top = em * PlayerTopInEms;
+    float const width = std::max(em, window.x * PlayerWidthShare);
+    // About square, as most games are, with a line of text above and below.
+    float const height = std::max(em, std::min(width + em * 4.F, window.y - top - em));
+    return {window.x - width - em, top, width, height};
 }
 
 void ProjectWindow::DrawTopBar()
@@ -1394,7 +1472,7 @@ void ProjectWindow::DrawTopBar()
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     TitleText(project_.name.c_str());
-    ItemTooltip(project_.root.string().c_str());
+    ItemTooltip(project_.root.u8string().c_str());
     float const nameEnd = ImGui::GetItemRectMax().x;
 
     std::string const state = RunStateText();
@@ -1710,12 +1788,30 @@ void ProjectWindow::OpenViewer(bool const quietWithoutVisualiseur)
                 return;
             }
             auto session = std::make_unique<ipc::Supervisor>();
-            viewer_.Start(viewer, {"--view", observer.component.library->Path().u8string(), "--port", std::to_string(*port),
-                "--control", session->Endpoint()}, project_.root);
+            std::vector<std::string> arguments{"--view", observer.component.library->Path().u8string(), "--port",
+                std::to_string(*port), "--control", session->Endpoint()};
+            // A training is watched beside its curves; Play and "Open viewer" have a window of their own.
+            bool const beside = quietWithoutVisualiseur && running_ == schema::ProjectCommand::Train && desktopPosition_
+                && ImGui::GetIO().DisplaySize.x > 0.F;
+            if (beside)
+            {
+                ImVec4 const place = PlayerPlace();
+                arguments.push_back("--place");
+                arguments.push_back(std::to_string(static_cast<int>(desktopPosition_->x + place.x)) + ","
+                    + std::to_string(static_cast<int>(desktopPosition_->y + place.y)) + ","
+                    + std::to_string(static_cast<int>(place.z)) + "," + std::to_string(static_cast<int>(place.w)));
+            }
+            viewer_.Start(viewer, arguments, project_.root);
             viewerControl_ = std::move(session);
             viewerStopAt_.reset();
             viewerForRun_ = quietWithoutVisualiseur;
-            Report("Viewer opened on '" + observer.name + "' (UDP port " + std::to_string(*port) + ").", false);
+            playerWindow_.reset();
+            if (beside)
+            {
+                ImVec2 const window = ImGui::GetIO().DisplaySize;
+                playerWindow_ = ImVec4(desktopPosition_->x, desktopPosition_->y, window.x, window.y);
+            }
+            if (!quietWithoutVisualiseur) Report("Viewer opened on '" + observer.name + "' (UDP port " + std::to_string(*port) + ").", false);
             return;
         }
         if (!quietWithoutVisualiseur)
@@ -2218,7 +2314,7 @@ void ProjectWindow::DrawTask()
             "Read only");
         if (action && !OpenWithDefaultProgram(project_.Task()))
         {
-            Report("No program opens " + project_.Task().string() + ".", true);
+            Report("No program opens " + project_.Task().u8string() + ".", true);
         }
         // Without a task the first line of the view says why (DrawSectionIssues).
         if (task_)
@@ -2387,10 +2483,10 @@ void ProjectWindow::DrawTaskRewards()
 void ProjectWindow::DrawTaskDetails()
 {
     SectionHeader("Contract", task_->name.c_str());
-    MutedWrapped(project_.Task().string().c_str());
+    MutedWrapped(project_.Task().u8string().c_str());
     if (ImGui::TextLink("Copy the path"))
     {
-        ImGui::SetClipboardText(project_.Task().string().c_str());
+        ImGui::SetClipboardText(project_.Task().u8string().c_str());
     }
     ImGui::TextWrapped("Validated schema  %s  |  %zu observations  |  %zu actions", task_->name.c_str(),
         task_->observation.size, task_->actionSize);
@@ -2821,6 +2917,7 @@ bool ProjectWindow::StartReplayViewer(ReplayRequest const& request)
         arguments.insert(arguments.end(), {"--control", session->Endpoint()});
         viewer_.Start(viewer, arguments, project_.root);
         replayViewerWatched_ = true;
+        playerWindow_.reset();
         viewerMessage_.clear();
         viewerControl_ = std::move(session);
         viewerStopAt_.reset();

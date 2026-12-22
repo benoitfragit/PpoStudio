@@ -3,7 +3,7 @@
  * @brief The command line of ppokit-viewer, read without a window (the tests check it).
  * @details
  * @verbatim
- * ppokit-viewer --view LIBRARY [--view-name NAME] [--port 47000] [--config JSON]
+ * ppokit-viewer --view LIBRARY [--view-name NAME] [--port 47000] [--config JSON] [--place X,Y,WIDTH,HEIGHT]
  * ppokit-viewer --view LIBRARY --replay FILE [--replay-rate FRAMES_PER_SECOND] [--xray FILE]
  *               [--shift-project DIR --shift-policy FILE --coordinate J --delta D --lower L --upper U]
  * ppokit-viewer --view LIBRARY --replay FILE --replay-label TEXT --replay FILE --replay-label TEXT ...
@@ -46,6 +46,15 @@ struct ShiftOptions final
     float upper = 0.F;
 };
 
+/** @brief A place on the desktop, in its pixels. */
+struct WindowPlace final
+{
+    int x = 0;
+    int y = 0;
+    int width = 0;
+    int height = 0;
+};
+
 /** @brief What the command line asks of the viewer. */
 struct ViewerOptions final
 {
@@ -62,6 +71,8 @@ struct ViewerOptions final
     double replayRate = DefaultReplayRate;
     /** @brief X-ray file shown beside the first replay shown (--xray); empty to look for the one beside it. */
     std::string xray;
+    /** @brief --place: where the picture goes on the desktop, above the other windows; absent for a usual window. */
+    std::optional<WindowPlace> place;
     /** @brief --help (or -h) was given: print ViewerUsage() and stop; nothing else is read. */
     bool help = false;
     /** @brief Absent unless all six shift options are supplied. */

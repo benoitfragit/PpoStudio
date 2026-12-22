@@ -77,6 +77,17 @@ std::filesystem::path DefaultRecentProjectsFile()
 #endif
 }
 
+std::filesystem::path DefaultProjectsFolder()
+{
+#if defined(_WIN32)
+    wchar_t const* const home = _wgetenv(L"USERPROFILE");
+#else
+    char const* const home = std::getenv("HOME");
+#endif
+    std::filesystem::path const folder = home != nullptr ? std::filesystem::path(home) : std::filesystem::path();
+    return folder.is_absolute() ? folder / "PPOStudio" : std::filesystem::path();
+}
+
 std::vector<std::filesystem::path> LoadRecentProjects(std::filesystem::path const& file)
 {
     std::vector<std::filesystem::path> existing;

@@ -15,7 +15,18 @@ ppokit-studio --check task.json network.json   # validate a network, no window (
 
 ## Start screen
 
-**Question: which project do I work on?** Open a folder that holds a `project.json`, reopen
+**Question: which project do I work on?**
+
+**Watch an AI learn Pong** opens a ready project and trains it at once, with the player beside
+the curves. Training stops when the agent wins all 64 validation games, about 2 to 4 seconds on
+a 4-core computer, and its BEST plays. The project is `pong_demo` in the `PPOStudio` folder of your home
+folder. Each click, and Train in that project, learns from zero: the former run goes to
+`checkpoints/archive`. The files you changed are kept (after an update of PPOStudio, a changed `task.json`
+becomes `task.json.before-update`); delete the folder to get the original back. If the demo already trains in
+another window, it is opened without starting. The button is absent from a PPOStudio built without its
+Pong example.
+
+Open a folder that holds a `project.json`, reopen
 one of the recent projects (the Studio never searches the disk), or **New project**: pick a
 card (Reach, Pong, Team, Memory, the [templates](templates.md)), a name and a folder, and
 optionally "Use a curriculum". Create writes the same files as `ppokit-new`
@@ -198,7 +209,7 @@ Six tabs give the detail:
   optionally a suite, and choose **Compare runs**. Refresh the snapshot after either run
   changes. See [comparison checks and limitations](cli.md#compare).
 
-"Open viewer" starts `ppokit-viewer` on the run's world. The verdicts are explained in
+Train opens the player beside the curves; close it to give them the full width. "Open viewer" starts `ppokit-viewer` on the run's world. The verdicts are explained in
 [PPO step by step](../tutorial-ppo.md#5-read-the-run-the-health-verdicts).
 
 ### Training: Time machine
