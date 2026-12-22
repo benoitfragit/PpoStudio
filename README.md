@@ -11,7 +11,7 @@ Training runs on the CPU, with no Python and no GPU, and is deterministic for a 
 **New here? [Your first agent, in pictures](docs/guides/first-agent.md)**: create a game, train, watch it learn,
 then run the agent in a plain C program.
 
-[What’s new in 0.7.0](docs/releases/0.7.0.md) · [Pong example](examples/pong) · [Project tutorial](#see-an-agent-learn-in-10-minutes) · [Guides](#what-is-in-the-box) · [Build](#build-options) ·
+[What’s new in 0.7.1](docs/releases/0.7.1.md) · [Pong example](examples/pong) · [Project tutorial](#see-an-agent-learn-in-10-minutes) · [Guides](#what-is-in-the-box) · [Build](#build-options) ·
 [CMake package](#use-ppostudio-from-your-cmake-project) · [Compatibility](#compatibility-promise) · [Licences](#licences)
 
 ## Run the included Pong example
