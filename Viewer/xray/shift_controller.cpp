@@ -38,11 +38,23 @@ std::string InputPair(float before, float after)
     return format(before, full) + " -> " + format(after, full);
 }
 
-XrayPanelSection Comparison(std::size_t coordinate, tools::XrayShiftResult const& result)
+/** @brief The changed input as the panel lists it: its index, then its name when the recording has one. */
+std::string InputLabel(view::XrayHeader const& header, std::size_t coordinate)
+{
+    std::string const index = "[" + std::to_string(coordinate) + "]";
+    for (view::XrayGroup const& group : header.observationGroups)
+    {
+        if (coordinate < group.offset || coordinate - group.offset >= group.Size() || group.featureNames.empty()) continue;
+        return index + " " + group.featureNames.at((coordinate - group.offset) % group.features);
+    }
+    return "input " + index;
+}
+
+XrayPanelSection Comparison(std::string const& input, tools::XrayShiftResult const& result)
 {
     XrayPanelSection section{"input shift   F7 -   F8 +   R reset", {}};
     char text[80];
-    section.rows.push_back({"input [" + std::to_string(coordinate) + "]", InputPair(result.before, result.after)});
+    section.rows.push_back({input, InputPair(result.before, result.after)});
     section.rows.push_back({"action", std::to_string(result.originalAction) + " -> " + std::to_string(result.shiftedAction)});
     for (std::size_t i = 0; i < result.originalProbabilities.size(); ++i)
     {
@@ -106,7 +118,7 @@ XrayPanelSection const* ShiftController::Update(view::Xray const& xray, std::siz
         {
             // A discarded exception must not consume a key meant for the current frame.
             if (discard_) pending_ = {};
-            else panel_ = Comparison(options_.coordinate, pending_.get());
+            else panel_ = Comparison(InputLabel(xray.header, options_.coordinate), pending_.get());
         }
         if (!active) return nullptr;
         auto const& record = xray.records.at(index);

@@ -902,13 +902,35 @@ void ProjectWindow::SendWatchedEnvironment()
     }
 }
 
+void ProjectWindow::PollViewerOutput()
+{
+    bool const ended = !viewer_.Running();
+    // Its own messages only: raylib writes a page of them at each start.
+    std::string const prefix = "ppokit-viewer: ";
+    for (std::string& line : viewer_.TakeLines())
+    {
+        if (line.rfind(prefix, 0) != 0) continue;
+        viewerMessage_ = line.substr(prefix.size());
+        console_.push_back(std::move(line));
+    }
+    if (!ended || !replayViewerWatched_) return;
+    replayViewerWatched_ = false;
+    if (viewer_.ExitCode().value_or(0) != 0)
+        Report("The viewer closed with an error" + (viewerMessage_.empty() ? std::string(".") : ": " + viewerMessage_), true);
+}
+
 void ProjectWindow::Poll()
 {
     SendWatchedEnvironment();
     if (control_) control_->Tick();
     if (viewerControl_) viewerControl_->Tick();
     if (viewerStopAt_ && std::chrono::steady_clock::now() - *viewerStopAt_ >= InteractiveStopTimeout)
+    {
+        replayViewerWatched_ = false;
         viewer_.Kill();
+    }
+    PollViewerOutput();
+    if (dashboard_) dashboard_->PollReport();
     if (!viewer_.Running()) { viewerControl_.reset(); viewerStopAt_.reset(); }
     StartPendingReplayViewer();
     auto const timeout = running_ == schema::ProjectCommand::Train
@@ -2341,10 +2363,16 @@ TimeMachineContext ProjectWindow::TimeMachineState() const
     {
         // Build timeline saves the suites first: the suites as edited are what a build plays.
         editor::EvaluationDocument const& suites = evaluation_->Document();
-        for (std::size_t index = 0; index < suites.Suites().size(); ++index)
+        // The suite that follows trainings first: the confirmation suite is for the final check.
+        for (bool const validation : {true, false})
         {
-            context.suites.push_back(suites.Suites()[index].name);
-            context.sources.suiteSha256[suites.Suites()[index].name] = suites.Sha256(index);
+            for (std::size_t index = 0; index < suites.Suites().size(); ++index)
+            {
+                editor::EditableSuite const& suite = suites.Suites()[index];
+                if (suite.duringTraining != validation) continue;
+                context.suites.push_back(suite.name);
+                context.sources.suiteSha256[suite.name] = suites.Sha256(index);
+            }
         }
     }
     if (task_)
@@ -2355,6 +2383,7 @@ TimeMachineContext ProjectWindow::TimeMachineState() const
     context.canBuild = !ConfigurationLocked();
     context.building = timelineRunning_;
     context.viewerProblem = replayViewerProblem_;
+    context.project = &project_;
     return context;
 }
 
@@ -2401,6 +2430,7 @@ bool ProjectWindow::OpenReplayViewer(ReplayRequest const& request)
     }
     // A viewer holds nothing to save: the one open, on a run or on other replays, is replaced.
     // Kill does not wait for the exit: the new viewer starts at a later poll, once it is over.
+    replayViewerWatched_ = false;
     viewer_.Kill();
     viewerControl_.reset();
     viewerStopAt_.reset();
@@ -2440,6 +2470,8 @@ bool ProjectWindow::StartReplayViewer(ReplayRequest const& request)
         std::unique_ptr<ipc::Supervisor> session = std::make_unique<ipc::Supervisor>();
         arguments.insert(arguments.end(), {"--control", session->Endpoint()});
         viewer_.Start(viewer, arguments, project_.root);
+        replayViewerWatched_ = true;
+        viewerMessage_.clear();
         viewerControl_ = std::move(session);
         viewerStopAt_.reset();
         viewerForRun_ = false;
@@ -2448,6 +2480,13 @@ bool ProjectWindow::StartReplayViewer(ReplayRequest const& request)
     {
         Report(error.what(), true);
         return false;
+    }
+    if (request.shift)
+    {
+        Report("Viewer opened on " + request.replays[request.first].label + ", paused: F8 raises and F7 lowers "
+                + request.shift->name + ", R puts it back. Space plays; pause again to try another moment.",
+            false);
+        return true;
     }
     Report("Viewer opened on " + request.replays[request.first].label + " ("
             + std::to_string(request.replays.size()) + (request.replays.size() == 1 ? " replay" : " replays")

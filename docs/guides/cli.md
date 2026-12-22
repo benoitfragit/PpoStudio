@@ -334,6 +334,8 @@ embeddings. A set element cannot be the changed input.
 
 ### Try a shift in the viewer
 
+The easy way is Studio: **Time machine → Try another input...** fills in the options below for you.
+
 Open one replay and its matching X-ray. From the installed Pong project directory,
 after evaluating `pong_confirmation` with `--replay --xray`, run
 

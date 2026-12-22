@@ -630,6 +630,36 @@ void RecordedPaddleShift(tools::XrayProbeSetup const& setup, std::filesystem::pa
     Check(control.originalAction == control.shiftedAction && control.originalProbabilities == control.shiftedProbabilities,
         "recorded shift: an unused ball coordinate does not affect the paddle policy");
 
+    // What a user is offered: the paddle moved from 0 to 0.75 between the two decisions, nothing else did.
+    auto const project = schema::LoadProject(folder);
+    auto const offered = tools::ReadShiftInputs(project, setup.policyFile, file);
+    Check(offered.problem.empty() && offered.inputs.size() == 1
+            && offered.inputs[0].coordinate == paddle && offered.inputs[0].lowest == 0.F
+            && offered.inputs[0].highest == 0.75F && !offered.inputs[0].whole,
+        "shift inputs: only the input that moved, with the values of the decisions: " + offered.problem);
+    Check(!tools::ReadShiftInputs(project, setup.policyFile, "missing.xray").problem.empty(),
+        "shift inputs: a missing file is a sentence, not a crash");
+    WriteText(folder / "cut.xray", "XRAY");
+    Check(!tools::ReadShiftInputs(project, setup.policyFile, "cut.xray").problem.empty(), "shift inputs: so is a damaged one");
+    Check(tools::ReadShiftInputs(project, file, file).problem.find("another policy") != std::string::npos,
+        "shift inputs: a policy that is not the one recorded");
+    {
+        // Two inputs swapped in the task: same size, other names. Offering them would name the wrong input.
+        std::ifstream input(folder / "task.json");
+        std::string const task((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        input.close();
+        auto swapped = task;
+        auto const x = swapped.find("\"ball_x\"");
+        auto const y = swapped.find("\"ball_y\"");
+        Check(x != std::string::npos && y != std::string::npos, "shift inputs: the Pong task names ball_x and ball_y");
+        swapped.replace(x, 8, "\"ball_y\"").replace(y, 8, "\"ball_x\"");
+        WriteText(folder / "task.json", swapped);
+        auto const changed = tools::ReadShiftInputs(project, setup.policyFile, file);
+        Check(changed.inputs.empty() && changed.problem.find("build the timeline again") != std::string::npos,
+            "shift inputs: a task changed since the recording is said: " + changed.problem);
+        WriteText(folder / "task.json", task);
+    }
+
     auto reject = [&](std::filesystem::path const& source, std::size_t record, std::size_t coordinate,
                       float delta, char const* reason, float low = -1.F, float high = 1.F) {
         try

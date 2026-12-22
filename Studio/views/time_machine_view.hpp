@@ -12,7 +12,8 @@
  *   update with one point per snapshot (click one, or drag the slider under it), the chosen
  *   snapshot in one sentence, "Play" (the viewer opens on that snapshot with every snapshot
  *   loaded: PageUp and PageDown go from one to the other at the same step) and "Compare
- *   with..." for a second snapshot and "Flip A/B" (the viewer with those two only).
+ *   with..." for a second snapshot and "Flip A/B" (the viewer with those two only), and
+ *   "Try another input" (input_shift_panel.hpp).
  *
  * The page reads the files `ppokit-run` wrote (ppokit/editor/timeline_document.hpp) and asks
  * its owner to start programs: it starts none itself. What it shows for a document is built
@@ -21,6 +22,7 @@
  */
 #pragma once
 
+#include "input_shift_panel.hpp"
 #include "launch_settings.hpp"
 
 #include "ppokit/editor/timeline_document.hpp"
@@ -117,6 +119,8 @@ struct ReplayRequest final
     std::vector<TimeMachineReplay> replays;
     /** @brief Position in `replays` of the one shown first. */
     std::size_t first = 0;
+    /** @brief The input F7 and F8 change in the viewer; only with a single replay. */
+    std::optional<InputShift> shift;
 };
 
 /**
@@ -154,7 +158,8 @@ std::vector<std::string> TimelineArguments(std::filesystem::path const& project,
 
 /**
  * @brief The arguments of ppokit-viewer for a replay request, after its "--view LIBRARY".
- * @return "--replay FILE --replay-label TEXT" for each replay, then "--replay-start INDEX".
+ * @return "--replay FILE --replay-label TEXT" for each replay, then "--replay-start INDEX", then
+ *         the six options of the input shift, if any.
  */
 std::vector<std::string> ViewerReplayArguments(ReplayRequest const& request);
 
@@ -179,6 +184,8 @@ struct TimeMachineContext final
     bool building = false;
     /** @brief Console lines of the build in progress, oldest first; null without one. */
     std::vector<std::string> const* buildConsole = nullptr;
+    /** @brief Project whose decisions "Try another input" plays again; null hides it. */
+    schema::Project const* project = nullptr;
     /** @brief Why the viewer cannot open a replay ("ppokit-viewer not found..."); empty when it can. */
     std::string viewerProblem;
 };
@@ -236,6 +243,9 @@ public:
         /** @brief The buttons "Play" and "Flip A/B"; (0, 0) when not drawn. */
         ImVec2 play;
         ImVec2 flip;
+        /** @brief The button "Try another input..." and, once it is open, the one that opens the viewer. */
+        ImVec2 tryInput;
+        ImVec2 openShift;
         /** @brief The point of each snapshot on the strip. */
         std::vector<ImVec2> points;
     };
@@ -265,6 +275,8 @@ private:
     void DrawSlider();
     /** @brief The chosen snapshot in a sentence, Play, "Compare with..." and Flip A/B. */
     std::optional<TimeMachineAction> DrawSnapshotActions(TimeMachineContext const& context);
+    /** @brief "Try another input": the chosen snapshot in the viewer, with one input to change. */
+    std::optional<TimeMachineAction> DrawInputShift(TimeMachineContext const& context, editor::Timeline const& timeline);
     /** @brief The selector of snapshot B. */
     void DrawCompareChoice();
     /** @brief "Learning history": what was kept, and the box that keeps it at the next training. */
@@ -285,6 +297,7 @@ private:
     std::optional<std::size_t> compared_;
     /** @brief True until the user chooses a snapshot: the page then starts on where it clicked. */
     bool followClick_ = true;
+    InputShiftPanel inputShift_;
     Hotspots hotspots_;
 };
 

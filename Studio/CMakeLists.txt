@@ -16,6 +16,7 @@ add_library(ppokit_studio_view STATIC
     views/scenario_view.cpp
     views/evaluation_view.cpp
     views/time_machine_view.cpp
+    views/input_shift_panel.cpp
     training/training_dashboard_view.cpp
     training/train_settings_view.cpp
     training/launch_settings.cpp
@@ -25,6 +26,7 @@ add_library(ppokit_studio_view STATIC
     ui/studio_theme.cpp
     ui/view_layout.cpp
     ui/help_tooltip.cpp
+    ui/open_file.cpp
     ui/settings_form.cpp)
 target_include_directories(ppokit_studio_view PUBLIC app views training ui)
 target_link_libraries(ppokit_studio_view PUBLIC PPOKit::Editor PPOKit::Live PPOKit::Artifacts PPOKit::Scaffold PPOKit::Network imgui imnodes implot)
@@ -32,7 +34,7 @@ if (WIN32)
     # Native folder and file pickers (IFileOpenDialog).
     target_link_libraries(ppokit_studio_view PRIVATE ole32 shell32)
 endif()
-target_link_libraries(ppokit_studio_view PRIVATE PPOKit::XrayProbe)
+target_link_libraries(ppokit_studio_view PUBLIC PPOKit::XrayProbe)
 target_compile_features(ppokit_studio_view PUBLIC cxx_std_17)
 
 add_executable(ppokit-studio main.cpp)

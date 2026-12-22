@@ -67,7 +67,8 @@ add_test(NAME PPOKitStudioEvaluationTests COMMAND PPOKitStudioEvaluationTests)
 
 # The Time machine page, headless, on a scratch checkpoints folder.
 add_executable(PPOKitStudioTimeMachineTests time_machine_view_tests.cpp)
-target_link_libraries(PPOKitStudioTimeMachineTests PRIVATE ppokit_studio_view)
+target_link_libraries(PPOKitStudioTimeMachineTests PRIVATE ppokit_studio_view nlohmann_json::nlohmann_json)
+target_compile_definitions(PPOKitStudioTimeMachineTests PRIVATE PPOKIT_PONG_DIR="${PROJECT_SOURCE_DIR}/examples/pong/project")
 add_test(NAME PPOKitStudioTimeMachineTests COMMAND PPOKitStudioTimeMachineTests)
 
 # The settings form (scenario, curriculum file), headless, on a sample file.

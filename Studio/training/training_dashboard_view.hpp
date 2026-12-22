@@ -38,12 +38,18 @@
 
 #include "ppokit/schema/project.hpp"
 
+#include "open_file.hpp"
+
+#include <imgui.h>
+
 #include <array>
-#include <future>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <future>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ppokit::studio {
@@ -100,6 +106,12 @@ public:
     void SetRewardView(editor::RewardView view);
     /** @brief Opens a tab at the next Draw. */
     void SelectTab(Tab tab) noexcept { pendingTab_ = tab; }
+    /** @brief Replaces what opens the report (OpenWithDefaultProgram): a test opens no browser. */
+    void SetReportOpener(std::function<bool(std::filesystem::path const&)> open) { openReport_ = std::move(open); }
+    /** @brief Opens the report once it is written, also while another page is shown. */
+    void PollReport();
+    /** @brief The middle of the "Open report" button; (0, 0) when the last frame did not draw it. */
+    ImVec2 ReportButtonCenter() const noexcept { return reportButton_; }
     /** @brief The weights being edited for the running training. */
     editor::LiveWeights& Weights() noexcept { return weights_; }
     /** @brief Takes the supervised training's answer to the weights sent, if it has arrived. */
@@ -118,6 +130,8 @@ private:
     void ShowLog(runtime::RunLog log);
     /** @brief Whether the run takes weight changes now. */
     bool WeightsEditable() const;
+    /** @brief "Open report": writes the page of `ppokit-run report` in the background, then opens it. */
+    void DrawReport();
     void DrawRewards();
     /** @brief The return per episode: its latest value, what its trend means, its curve. */
     void DrawReturn();
@@ -159,6 +173,11 @@ private:
     std::string auditText_;
     std::future<std::string> audit_;
     bool discardAudit_ = false;
+    /** @brief The report being written: its error, empty when it worked. */
+    std::future<std::string> report_;
+    std::string reportText_;
+    std::function<bool(std::filesystem::path const&)> openReport_ = OpenWithDefaultProgram;
+    ImVec2 reportButton_;
     std::array<char, 4096> referenceProject_{};
     std::array<char, 512> comparisonSuite_{};
     std::optional<editor::RunComparison> comparison_;

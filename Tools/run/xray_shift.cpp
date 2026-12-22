@@ -14,6 +14,8 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <limits>
+#include <map>
 #include <optional>
 #include <stdexcept>
 
@@ -333,6 +335,126 @@ XrayShiftResult MeasureProjectShift(schema::Project const& project, std::filesys
     return WithProjectActor(project, policy, [&](XrayProbeSetup const& setup) {
         return MeasureDecisionShift(setup, header, decision, coordinate, delta, lower, upper);
     });
+}
+
+namespace {
+
+/** @brief Why this task is outside what a shift supports, in plain words; empty when it is inside. */
+std::string UnsupportedTask(schema::TaskSchema const& task)
+{
+    if (task.maximumAgents != 1) return "This works for a task with one agent only, not for a team yet.";
+    if (task.actions.size() != 1 || task.actionSize != 1 || task.actions.front().head != schema::ActionHead::Categorical)
+        return "This works only when the agent chooses one action from a list (a single categorical action).";
+    if (task.actions.front().maskOffset || !task.activities.empty())
+        return "This does not work yet when some actions are forbidden or inactive at times.";
+    return {};
+}
+
+/** @brief The inputs of the plain groups, before any value was seen. */
+std::vector<ShiftInput> PlainInputs(schema::TaskSchema const& task)
+{
+    std::vector<ShiftInput> inputs;
+    std::vector<std::string> groups;
+    for (auto const& group : task.observation.groups)
+    {
+        if (group.isSet) continue;
+        for (std::size_t index = 0; index < group.Size(); ++index)
+        {
+            ShiftInput input;
+            input.name = index < group.featureNames.size() ? group.featureNames[index]
+                                                           : group.name + "[" + std::to_string(index) + "]";
+            input.coordinate = group.offset + index;
+            input.lowest = std::numeric_limits<float>::max();
+            input.highest = std::numeric_limits<float>::lowest();
+            inputs.push_back(std::move(input));
+            groups.push_back(group.name);
+        }
+    }
+    std::map<std::string, std::size_t> uses;
+    for (auto const& input : inputs) ++uses[input.name];
+    for (std::size_t index = 0; index < inputs.size(); ++index)
+        if (uses[inputs[index].name] > 1) inputs[index].name = groups[index] + " / " + inputs[index].name;
+    return inputs;
+}
+
+/** @brief Widens the range of each input with the decisions of the recording. */
+void SeeValues(view::XrayReader& reader, std::vector<ShiftInput>& inputs)
+{
+    view::XrayRecord record;
+    for (std::size_t index = 0; index < reader.Records(); ++index)
+    {
+        reader.Read(index, record);
+        if (record.terminal || record.rows[view::XrayLayout::Available] != 1.F) continue;
+        for (auto& input : inputs)
+        {
+            float const value = record.rows[view::XrayLayout::Observation + input.coordinate];
+            if (!std::isfinite(value)) throw std::runtime_error("non-finite X-ray record");
+            input.lowest = std::min(input.lowest, value);
+            input.highest = std::max(input.highest, value);
+            input.whole = input.whole && value == std::floor(value);
+        }
+    }
+}
+
+/** @brief Plays the first decision again: what the viewer does later must not fail on a project that changed. */
+void RequireSameProject(XrayProbeSetup const& setup, view::XrayReader& reader)
+{
+    XrayProbe probe(CheckedActorSetup(setup, reader.Header()));
+    CheckActorHeader(probe, reader.Header());
+    view::XrayRecord record;
+    for (std::size_t index = 0; index < reader.Records(); ++index)
+    {
+        reader.Read(index, record);
+        if (record.terminal || record.rows[view::XrayLayout::Available] != 1.F) continue;
+        probe.StartEpisode(record.episode);
+        ReplayDecision(probe, reader.Layout(), record.rows);
+        return;
+    }
+}
+
+} // namespace
+
+ShiftInputs ReadShiftInputs(schema::Project const& project, std::filesystem::path const& policy,
+    std::filesystem::path const& recording)
+{
+    ShiftInputs result;
+    try
+    {
+        result = WithProjectActor(project, policy, [&](XrayProbeSetup const& setup) {
+            ShiftInputs found;
+            found.problem = UnsupportedTask(*setup.task);
+            if (!found.problem.empty()) return found;
+            RequireSupportedActor(setup, false);
+            view::XrayReader reader(project.root / recording);
+            if (reader.Header().recurrent)
+            {
+                found.problem = "This does not work yet for a network with a memory (gru).";
+                return found;
+            }
+            RequireShiftHeader(reader.Header());
+            if (FileDigest(setup.policyFile) != reader.Header().policySha256)
+            {
+                found.problem = "The learning history holds another policy for this update since the timeline was built. "
+                                "Build timeline again.";
+                return found;
+            }
+            RequireSameProject(setup, reader);
+            found.inputs = PlainInputs(*setup.task);
+            SeeValues(reader, found.inputs);
+            found.inputs.erase(std::remove_if(found.inputs.begin(), found.inputs.end(),
+                                   [](ShiftInput const& input) { return !(input.lowest < input.highest); }),
+                found.inputs.end());
+            if (found.inputs.empty()) found.problem = "No input changes in this recording.";
+            return found;
+        });
+    }
+    catch (std::exception const& error)
+    {
+        result = ShiftInputs{};
+        result.problem = std::string("This replay does not match the project as it is now: ") + error.what()
+            + ". If the task or the network changed, build the timeline again.";
+    }
+    return result;
 }
 
 XrayAudit AuditProjectDecisions(schema::Project const& project, std::filesystem::path const& policy,

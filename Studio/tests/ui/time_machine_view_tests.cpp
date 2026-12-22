@@ -4,16 +4,24 @@
  *        learning history", what the page shows for a project without history, with a
  *        history, with a timeline (where it clicked, the points, an outdated timeline, a task
  *        without replay), and what its controls ask for (Build timeline, Play on every
- *        snapshot, Flip A/B on two).
+ *        snapshot, Flip A/B on two), and "Try another input" on a recording of Pong.
  */
 #include "time_machine_view.hpp"
 #include "view_layout.hpp"
 
 #include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/runtime/history.hpp"
+#include "ppokit/schema/project.hpp"
+#include "ppokit/view/xray.hpp"
+#include "ppokit/graph/graph_learner.hpp"
+#include "ppokit/schema/block_graph_schema.hpp"
+#include "ppokit/schema/task_schema.hpp"
+#include "ppokit/schema/train_schema.hpp"
+#include "xray_probe.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <nlohmann/json.hpp>
 
 #include <cstdlib>
 #include <exception>
@@ -504,6 +512,101 @@ void HistoryThenTimeline(fs::path const& root)
     Check(!page.view.Compared().has_value() || *page.view.Compared() < 4, "the comparison stays within the snapshots");
 }
 
+/** @brief A policy of Pong, and the X-ray of its decisions: paddle_x takes `paddle`, ball_vy is 1 or -1, the rest is 0. */
+void WritePongRecording(schema::Project const& project, fs::path const& policy, fs::path const& file,
+    std::vector<float> const& paddle)
+{
+    schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
+    nlohmann::json network;
+    std::ifstream(project.Network()) >> network;
+    network.erase("components");
+    network.erase("observers");
+    schema::BlockGraphSchema const graphs = schema::ParseBlockGraph(network.dump(), "network.json", task);
+    auto const ppo = schema::LoadTrainingPlan(project.Training()).ppo;
+    graph::GraphLearnerCore learner(schema::BuildGraph(graphs.actor), schema::BuildGraph(graphs.critic),
+        schema::MakePolicyLayout(graphs, task), ppo.Settings(), task.observation.size, task.actionSize);
+    fs::create_directories(policy.parent_path());
+    learner.SavePolicy(policy, schema::ArtifactIdentityOf(task, graphs));
+
+    tools::XrayProbeSetup setup;
+    setup.task = &task;
+    setup.graphs = &graphs;
+    setup.settings = ppo.Settings();
+    setup.sequenceLength = ppo.SequenceLength();
+    setup.policyFile = policy;
+    tools::XrayProbe probe(setup);
+    view::XrayWriter writer(file, probe.Header());
+    probe.RecordTo(&writer);
+    probe.StartEpisode(0);
+    std::vector<double> const channels(task.rewards.size(), 0.0);
+    double const reward = 0.0;
+    for (std::size_t step = 0; step < paddle.size(); ++step)
+    {
+        std::vector<float> observation(task.observation.size, 0.F);
+        observation[3] = step % 2 == 0 ? 1.F : -1.F;
+        observation[4] = paddle[step];
+        // The action the policy takes: that of a first look at the same observation.
+        tools::XrayProbe look(setup);
+        look.StartEpisode(0);
+        float action = 0.F;
+        look.Decide(observation.data(), nullptr, &action);
+        action = static_cast<float>(look.ShadowActions()[0]);
+        probe.Decide(observation.data(), nullptr, &action);
+        probe.Close(&reward, channels.data(),
+            step + 1 == paddle.size() ? runtime::StepEnd::Terminated : runtime::StepEnd::Running, observation.data());
+    }
+    Check(probe.Finish(), "the recording of Pong is verified");
+}
+
+void TryAnotherInput(fs::path const& root)
+{
+    fs::path const folder = root / "pong";
+    fs::copy(PPOKIT_PONG_DIR, folder, fs::copy_options::recursive);
+    schema::Project const project = schema::LoadProject(folder);
+    fs::path const checkpoints = folder / "checkpoints";
+    KeepHistory(checkpoints, {0, 5, 10, 15});
+    WriteValidationTimeline(checkpoints, true);
+    Page page(checkpoints);
+    page.view.Select(0);
+    Check(!Has(Frame(page), "Try another input"), "without a project, no input to try");
+    page.context.project = &project;
+    Frame(page);
+    Click(page, page.view.LastHotspots().tryInput);
+    page.view.Select(0);
+    std::string text = Frame(page);
+    Check(Has(text, "made without its X-ray") && Has(text, "Build timeline again") && page.view.LastHotspots().openShift.x == 0.F,
+        "a replay without X-ray says what to do: " + text);
+
+    WritePongRecording(project, runtime::HistorySnapshotFolder(checkpoints, 0) / runtime::HistoryPolicyFile,
+        runtime::TimelineFolder(checkpoints, "validation") / "00000000.xray", {-0.5F, 0.F, 0.5F});
+    text = Frame(page);
+    Check(Has(text, "ball_vy") && Has(text, "from -1 to 1") && page.view.LastHotspots().openShift.x > 0.F,
+        "the inputs that moved are offered, with the values seen: " + text);
+    page.asked.reset();
+    Click(page, page.view.LastHotspots().openShift);
+    bool const asked = page.asked && page.asked->replay.shift && page.asked->replay.replays.size() == 1;
+    Check(asked && page.asked->replay.shift->coordinate == 3 && page.asked->replay.shift->step == 1.F
+            && page.asked->replay.shift->lowest == -1.F && page.asked->replay.shift->highest == 1.F
+            && page.asked->replay.shift->policy.filename() == runtime::HistoryPolicyFile,
+        "Open in the viewer asks for this snapshot alone, with the input to change");
+    if (asked)
+    {
+        Arguments const arguments = studio::ViewerReplayArguments(page.asked->replay);
+        Check(Has(Joined(arguments), "--coordinate 3 --delta 1 --lower -1 --upper 1"),
+            "the viewer gets the six options: " + Joined(arguments));
+    }
+    // The history kept another policy for this update since: the recording is not its own any more.
+    WriteText(runtime::HistorySnapshotFolder(checkpoints, 0) / runtime::HistoryPolicyFile, "another policy");
+    text = Frame(page);
+    Check(Has(text, "holds another policy"), "a policy that is not the one recorded is refused: " + text);
+
+    Check(studio::SuggestedStep({"x", 0, -1.F, 0.946F, false}) == 0.1F && studio::SuggestedStep({"x", 0, 0.F, 1.F, true}) == 1.F
+            && studio::SuggestedStep({"x", 0, 0.F, 3000.5F, false}) == 200.F,
+        "the first step is a round number near a twentieth of the range");
+    Check(studio::ViewerShiftArguments({"x", "p", "q", 4, 0.1F, -1.F, 1.F})[7] == "0.100000001",
+        "the numbers read back as the same floats");
+}
+
 int Run()
 {
     ImGui::CreateContext();
@@ -524,6 +627,7 @@ int Run()
     Models(root);
     EmptyProject(root);
     HistoryThenTimeline(root);
+    TryAnotherInput(root);
     fs::remove_all(root);
     ImGui::DestroyContext();
     if (failures != 0)

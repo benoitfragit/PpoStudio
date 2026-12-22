@@ -7,7 +7,7 @@ inside it, `cd ..` first.
 
 | Step | Question | Tool | In Studio |
 |---|---|---|---|
-| 1 | What does the run look like? | `report` | Run page |
+| 1 | What does the run look like? | `report` | Run → Open report |
 | 2 | Does the reward say what I want? | `rewards` | Run → Rewards |
 | 3 | Is a layer of the network stuck? | `train --probe-every` | Run → Probes |
 | 4 | Did my change help this run? | `compare` | Run → Compare |
@@ -20,7 +20,7 @@ inside it, `cd ..` first.
 ppokit-run report --project mypong
 ```
 
-It writes one page, `mypong/checkpoints/report.html`: a verdict, the curves with what each one
+**In Studio**, click **Run → Open report**. Both write one page, `mypong/checkpoints/report.html`: a verdict, the curves with what each one
 means, and the **Learning assistant**. The assistant looks for known patterns in the last
 updates. On a run without problems, as `mypong` should be, it finds none. Here is what it said
 about a real run of another project, an aircraft that stayed at 15 % of successful landings:
@@ -166,6 +166,13 @@ luck of the seeds ([`tune`](cli.md#tune)). Its last line is the answer:
 ```
 Your current settings stay (success.rate 0.3906 after 90 updates): the best other candidate, lr_high (0.625), leads by 0.2344, not more than the noise of the seeds (1.504): nothing to change.
 ```
+
+## Does the agent look at the right thing?
+
+In Studio, open **Time machine → Try another input...**, choose an input that should matter and
+change it at any moment of a replay. If the action and its probabilities do not move, the agent
+ignores that input there: check that it is in a sensible unit and range in `task.json`
+([how it works](studio.md#time-machine)).
 
 ## Still stuck?
 

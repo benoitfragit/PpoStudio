@@ -145,6 +145,10 @@ The curves and the health of the last training, live while it runs, read from
 `checkpoints/metrics.jsonl`. A summary line says in plain words whether it goes well, then
 six tabs:
 
+**Open report** writes the page of [`ppokit-run report`](cli.md#report) as `checkpoints/report.html` and
+opens it in your browser: the verdict, the curves with what they mean, and the learning
+assistant, in one file that you can send as it is.
+
 - **Compare** overlays a reference project A with the displayed run B. Enter A's folder,
   optionally a suite, and choose **Compare runs**. Refresh the snapshot after either run
   changes. See [comparison checks and limitations](cli.md#compare).
@@ -198,6 +202,17 @@ runs `ppokit-run timeline`. Then the page shows "where it clicked" in one senten
 score against the update (click a point or drag the slider), **Play** (the viewer opens on
 that snapshot with all snapshots loaded: PageUp and PageDown switch at the same step), and
 **Compare with** (a second snapshot) and **Flip A/B**.
+
+**Try another input...** answers "would the agent have decided otherwise?". Choose an input (only
+those that moved in the replay are listed) and a step, then **Open in the viewer**. The replay opens
+paused. Go to the moment you want, press **F8** or **F7** to raise or lower the input, and read the
+action and its probabilities before and after. **R** puts the input back. The picture and
+the other blocks do not move: only the **input shift** block, at the top right, shows the change. The
+input stays within the values seen in the replay. Actions are numbered from 0, in
+the order the environment defines: in Pong, 0 is left, 1 is stay, 2 is right. With `ball_x` chosen, **F7**
+moves the ball left, so `P(0)` should rise. If nothing changes, the agent does not use that input there.
+It needs one agent that chooses one action from a list, without memory; otherwise the page says
+which condition is missing. The same measure on the command line: [`xray-shift`](cli.md#xray-shift).
 
 A timeline that no longer shows the project is said outdated, with the reason, and **Build
 timeline** is suggested. The page reads the learning history as `ppokit-run timeline` does:
