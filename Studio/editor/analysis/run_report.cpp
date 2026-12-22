@@ -361,7 +361,8 @@ std::string CriticInvestigation(runtime::RunLog const& log, std::vector<HealthCa
     }
     auto const probe = std::find_if(log.probes.rbegin(), log.probes.rend(),
         [](auto const& record) { return record.network == "critic"; });
-    if (probe == log.probes.rend() || probe->update != log.updates.back().update
+    auto const last = log.updates.back().update;
+    if (probe == log.probes.rend() || probe->update > last || last - probe->update >= HealthWindow
         || std::any_of(probe->blocks.begin(), probe->blocks.end(), InvalidMeasurement))
     {
         return {};

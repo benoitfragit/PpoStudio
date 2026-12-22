@@ -436,8 +436,15 @@ void CriticInvestigation()
         "falling return, poor fit and an escaped critic observation with its update and limits");
 
     auto changed = log;
-    changed.probes.back().update = last - 1;
-    absent(changed, "stale probe");
+    // A periodic probe can precede the stop. Keep the actual probe date in the heading.
+    changed.probes.back().update = last - 3;
+    Check(Contains(editor::RunReportHtml(changed), "Critic probe at update 12</h3>"),
+        "a periodic critic measurement survives three unprobed updates");
+    changed.probes.back().update = last - (editor::HealthWindow - 1);
+    Check(Contains(editor::RunReportHtml(changed), "Critic probe at update 11</h3>"),
+        "the first update of the recent window is included");
+    changed.probes.back().update = last - editor::HealthWindow;
+    absent(changed, "probe just outside the recent window");
     changed.probes.back().update = last + 1;
     absent(changed, "future probe");
     changed = log;
