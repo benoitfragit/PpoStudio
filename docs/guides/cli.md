@@ -458,6 +458,13 @@ ppokit-run report (--project DIR [--journal FILE] | --journal FILE) [--output FI
 
 Writes one self-contained HTML page (no network access needed): totals, the verdict, the
 health cards, the PPO questions, every curve with what it means, the reward channels.
+An optional “Investigating a return drop” section pairs a falling return with negative
+mean explained variance over the last five updates and Studio’s critic probe remarks
+at the final update. It needs 15 consecutive updates with completed episodes in one
+stage, unchanged reward weights and all five recent fit measurements. Missing or
+incomplete evidence can hide the section. A single probe cannot explain a drop or
+establish that training failed. Compare reward channels and neighbouring probes.
+
 Default output: `report.html` beside the journal. It prints the path:
 
 ```
