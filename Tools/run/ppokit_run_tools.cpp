@@ -501,9 +501,12 @@ struct SweepSpec final
     std::vector<Variant> settings;
     std::vector<Variant> weights;
     std::string suite;
-    /** @brief "rank_by": a metric the suite reports (built-in or of the task); empty for the suite's own goal (ChooseRanking). */
+    /** @brief "rank_by": a metric the suite reports (built-in or of the task) or editor::FirstPassUpdate; empty for the
+               suite's own goal (ChooseRanking). */
     std::string rankBy;
     bool higherIsBetter = true;
+    /** @brief True to rank by learning speed ("rank_by": editor::FirstPassUpdate): the runs evaluate during training. */
+    bool RanksSpeed() const { return rankBy == editor::FirstPassUpdate; }
     std::size_t threads = 1;
     /** @brief "reference": the configuration the others are compared with, seed by seed; empty for a ranking alone. */
     std::optional<SweepReference> reference;
@@ -1068,8 +1071,11 @@ struct SweepRun final
 /** @brief What a run was asked, kept in its result.json: a later --resume compares only like with like. */
 Json RunRequest(SweepSpec const& spec, SweepRun const& run)
 {
-    return Json{{"updates", spec.updates}, {"suite", spec.suite}, {"ppo", run.settings->values},
+    Json request{{"updates", spec.updates}, {"suite", spec.suite}, {"ppo", run.settings->values},
         {"rewards", run.weights->values}};
+    // Without its evaluations during training, a finished run cannot tell when it passed.
+    if (spec.RanksSpeed()) request["evaluates_during_training"] = true;
+    return request;
 }
 
 /**
@@ -1170,7 +1176,8 @@ void Execute(fs::path const& self, fs::path const& base, SweepSpec const& spec, 
     auto const started = std::chrono::steady_clock::now();
     std::string const copy = run.Project().string();
     std::vector<std::string> arguments{"train", "--project", copy, "--fresh", "--updates", std::to_string(spec.updates),
-        "--threads", std::to_string(spec.threads), "--evaluate-every", "1000000000"};
+        "--threads", std::to_string(spec.threads)};
+    if (!spec.RanksSpeed()) arguments.insert(arguments.end(), {"--evaluate-every", "1000000000"});
     AddRewardWeights(run, arguments);
     int const trained = RunLogged(self, arguments, run.folder, run.Log());
     double const seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
@@ -1189,6 +1196,14 @@ void Execute(fs::path const& self, fs::path const& base, SweepSpec const& spec, 
         std::uint64_t steps = 0;
         for (runtime::UpdateRecord const& update : log.updates) steps += update.rewards.steps;
         result["transitions"] = steps;
+        if (spec.RanksSpeed() && trained == 0)
+        {
+            // Never passed: one update after the budget, worse than any run that passed.
+            std::uint64_t first = spec.updates + 1;
+            for (runtime::EvaluationRecord const& evaluation : log.evaluations)
+                if (evaluation.suite == spec.suite && evaluation.passed) first = std::min(first, evaluation.update);
+            result[editor::FirstPassUpdate] = first;
+        }
         result["transitions_per_second"] = seconds > 0.0 ? static_cast<double>(steps) / seconds : 0.0;
     }
     bool const complete = trained == 0 && !StoppedBeforeTheBudget(result, spec.updates);
@@ -1221,6 +1236,8 @@ double Median(std::vector<double> values)
  */
 std::optional<double> RankedValue(Json const& result, std::string const& metric)
 {
+    if (metric == editor::FirstPassUpdate)
+        return result.contains(metric) ? std::optional<double>(result.at(metric).get<double>()) : std::nullopt;
     for (char const* const section : {"metrics", "aggregates"})
     {
         Json const values = result.value(section, Json::object());
@@ -1271,11 +1288,16 @@ std::size_t CheckFinishedRuns(SweepSpec const& spec, std::vector<SweepRun> const
     {
         if (!fs::exists(run.Result())) continue;
         Json const result = ReadJson(run.Result());
+        if (!result.contains("request") && spec.RanksSpeed())
+        {
+            throw std::runtime_error("sweep: " + run.name + " was made by an older version, which does not say when the "
+                "suite passed: choose another \"output\"");
+        }
         if (!result.contains("request")) ++unrecorded;
         else if (result.at("request") != RunRequest(spec, run))
         {
             throw std::runtime_error("sweep: " + run.name
-                + " was run with other \"updates\", \"suite\" or values: it cannot be compared with the others. Choose "
+                + " was run with other \"updates\", \"suite\", \"rank_by\" or values: it cannot be compared with the others. Choose "
                   "another \"output\", or remove its result.json to run it again");
         }
     }
@@ -1318,7 +1340,12 @@ Json CompareWithReference(SweepSpec const& spec, std::vector<ConfigurationScores
         std::vector<editor::SeedPair> pairs;
         for (std::size_t seed = 0; seed < spec.seeds.size(); ++seed)
         {
-            pairs.push_back({reference.figures.seeds.at(seed).score, configuration.figures.seeds.at(seed).score});
+            // A run that never passed has no known time, only a worse one: a distance of one update from the
+            // budget would make it the smallest loss.
+            auto const known = [&spec](std::optional<double> score) {
+                return spec.RanksSpeed() && score && *score > static_cast<double>(spec.updates) ? std::nullopt : score;
+            };
+            pairs.push_back({known(reference.figures.seeds.at(seed).score), known(configuration.figures.seeds.at(seed).score)});
         }
         comparedRows.push_back(rows.size() - 1);
         comparisons.push_back(editor::CompareSeeds(pairs, spec.higherIsBetter));
@@ -1363,6 +1390,7 @@ Json Summarize(SweepSpec const& spec, std::vector<SweepRun> const& runs)
             std::size_t stoppedEarly = 0;
             std::size_t completedEarly = 0;
             std::size_t untried = 0;
+            std::size_t neverPassed = 0;
             editor::TuneRungResult figures;
             Json seeds = Json::array();
             for (SweepRun const& run : runs)
@@ -1396,6 +1424,7 @@ Json Summarize(SweepSpec const& spec, std::vector<SweepRun> const& runs)
                 if (metrics.contains("mean_return") && metrics.at("mean_return").is_number())
                     seed.meanReturn = metrics.at("mean_return").get<double>();
                 scores.push_back(*score);
+                neverPassed += spec.RanksSpeed() && *score > static_cast<double>(spec.updates) ? 1 : 0;
                 passed += result.value("passed", false) ? 1 : 0;
             }
             editor::SummarizeTuneRung(figures);
@@ -1412,6 +1441,7 @@ Json Summarize(SweepSpec const& spec, std::vector<SweepRun> const& runs)
                 {"gates_passed", scores.empty() ? 0.0 : static_cast<double>(passed) / static_cast<double>(scores.size())},
                 {"transitions", transitions}, {"train_seconds", seconds},
                 {"transitions_per_second", seconds > 0.0 ? transitions / seconds : 0.0}});
+            if (spec.RanksSpeed()) configurations.back()["never_passed"] = neverPassed;
             scored.push_back({settings.name, weights.name, figures, untried});
             ranked.push_back(std::move(figures));
         }
@@ -1428,11 +1458,13 @@ Json Summarize(SweepSpec const& spec, std::vector<SweepRun> const& runs)
 }
 
 /** @brief The comparisons of CompareWithReference as text. */
-std::string FormatComparisons(Json const& reference)
+std::string FormatComparisons(Json const& reference, bool speed)
 {
     std::ostringstream text;
     text << "Against " << reference.at("settings").get<std::string>() << " / " << reference.at("weights").get<std::string>()
-         << ", training seed by training seed (a failed seed is worse than any score):\n";
+         << ", training seed by training seed ("
+         << (speed ? "a run that never passed or failed is worse than any that passed" : "a failed seed is worse than any score")
+         << "):\n";
     std::size_t const fewest = reference.at("fewest_seeds").get<std::size_t>();
     std::size_t compared = 0;
     for (Json const& row : reference.at("comparisons"))
@@ -1504,15 +1536,21 @@ std::string FormatSummary(Json const& summary)
             text << "  " << name << ": " << completed << (completed == 1 ? " run" : " runs")
                  << " completed the curriculum before update " << budget << ": evaluated where it ended\n";
         }
+        if (std::size_t const never = configuration.value("never_passed", std::size_t{0}); never != 0)
+        {
+            text << "  " << name << ": " << never << (never == 1 ? " run" : " runs") << " never passed within " << budget
+                 << " updates: counted as " << budget + 1 << '\n';
+        }
     }
-    if (summary.contains("reference")) text << FormatComparisons(summary.at("reference"));
+    if (summary.contains("reference")) text << FormatComparisons(summary.at("reference"), summary.at("rank_by") == editor::FirstPassUpdate);
     return text.str();
 }
 
 /**
  * @brief The ranking of a sweep: its suite must be in eval/, and "rank_by" a metric that suite
  *        reports; without "rank_by", the suite's own goal (its first "best" criterion, else
- *        its first gate, else mean_return), in the direction it prefers.
+ *        its first gate, else mean_return), in the direction it prefers. editor::FirstPassUpdate
+ *        ranks by learning speed: sooner is better.
  * @throws std::runtime_error for an unknown suite or metric, before anything runs.
  */
 void ResolveRanking(fs::path const& project, SweepSpec& spec)
@@ -1521,8 +1559,28 @@ void ResolveRanking(fs::path const& project, SweepSpec& spec)
     schema::TaskSchema const task = schema::LoadTaskSchema(source.Task());
     std::vector<eval::EvaluationSuite> const suites = ProjectSuites(source, task);
     if (suites.empty()) throw std::runtime_error("sweep: the project has no evaluation suite in eval/");
-    TuneRanking const ranking =
-        ChooseRanking(RankingSuite(suites, spec.suite), spec.rankBy, eval::MetricNames(task.metrics));
+    eval::EvaluationSuite const suite = RankingSuite(suites, spec.suite);
+    if (spec.RanksSpeed())
+    {
+        // Each stage plays the suite its own way: passing it on the first, easy one is no speed.
+        if (source.RunsCommonCurriculum())
+            throw std::runtime_error("sweep: \"rank_by\": \"" + spec.rankBy + "\" does not work with a curriculum yet: during "
+                "training the suite is played at the current stage, so an easy stage would count as success. Pause it "
+                "(\"curriculumEnabled\": false in project.json) or rank by a score");
+        if (suite.everyUpdates > spec.updates)
+            throw std::runtime_error("sweep: '" + suite.name + "' runs every " + std::to_string(suite.everyUpdates)
+                + " updates during training, more than the " + std::to_string(spec.updates)
+                + " \"updates\" of a run: \"" + spec.rankBy + "\" could not tell when it passes");
+        if (suite.everyUpdates == 0)
+            throw std::runtime_error("sweep: \"rank_by\": \"" + spec.rankBy + "\" needs a suite that runs during training. Add "
+                "\"during_training\": { \"every_updates\": 10 } to '" + suite.name + "' in eval/, or choose another suite");
+        if (suite.gates.empty())
+            throw std::runtime_error("sweep: \"rank_by\": \"" + spec.rankBy + "\" needs a suite with \"gates\": without a "
+                "condition, '" + suite.name + "' passes at its first evaluation");
+        spec.higherIsBetter = false;
+        return;
+    }
+    TuneRanking const ranking = ChooseRanking(suite, spec.rankBy, eval::MetricNames(task.metrics));
     spec.rankBy = ranking.metric;
     spec.higherIsBetter = ranking.higherIsBetter;
 }
@@ -1566,9 +1624,17 @@ int Sweep(int argc, char** argv)
     }
     project = fs::absolute(project);
     SweepSpec spec = ReadSweep(specPath, project);
-    ResolveRanking(project, spec);
     fs::path const self = SelfPath(argv[0]);
     fs::path const base = spec.output / BaseFolderName;
+    // The runs copy the snapshot, not the project: a resumed sweep that times its runs asks the snapshot.
+    bool const keepsSnapshot = resume && fs::is_directory(base);
+    try { ResolveRanking(keepsSnapshot && spec.RanksSpeed() ? base : project, spec); }
+    catch (std::exception const& error)
+    {
+        if (!keepsSnapshot || !spec.RanksSpeed()) throw;
+        throw std::runtime_error(std::string(error.what())
+            + ". (The project may be right now, but this sweep keeps the copy it started from: choose another \"output\")");
+    }
     if (!resume && HoldsRuns(spec.output, base))
     {
         throw std::runtime_error("sweep: " + spec.output.string()
@@ -1577,7 +1643,7 @@ int Sweep(int argc, char** argv)
     fs::create_directories(spec.output);
     runtime::WriterLock const held = HoldFolder(spec.output);
     // --resume keeps the snapshot the finished runs were copied from.
-    if (!resume || !fs::is_directory(base))
+    if (!keepsSnapshot)
     {
         StagedSnapshot snapshot(project, base);
         snapshot.Place();
@@ -1599,7 +1665,7 @@ int Sweep(int argc, char** argv)
             }
         }
     }
-    std::size_t const unrecorded = spec.reference ? CheckFinishedRuns(spec, runs) : 0;
+    std::size_t const unrecorded = spec.reference || spec.RanksSpeed() ? CheckFinishedRuns(spec, runs) : 0;
     std::vector<SweepRun const*> pending;
     for (SweepRun const& run : runs)
     {

@@ -83,6 +83,7 @@ SeedTrial ReadTrial(Json const& spec)
     trial.updates = spec.at("updates").get<std::uint64_t>();
     trial.seeds = spec.at("seeds").size();
     trial.suite = spec.at("suite").get<std::string>();
+    trial.speed = spec.value("rank_by", std::string()) == FirstPassUpdate;
     return trial;
 }
 
@@ -93,10 +94,11 @@ std::optional<std::string> Bytes(fs::path const& file)
     return std::string(std::istreambuf_iterator<char>(in), {});
 }
 
-std::size_t Failed(Json const& summary, char const* settings)
+/** @brief A count of the summary ("failed", "never_passed") for one of the two values; 0 when absent. */
+std::size_t CountOf(Json const& summary, char const* settings, char const* key)
 {
     for (Json const& configuration : summary.at("configurations"))
-        if (configuration.at("settings") == settings) return configuration.at("failed").get<std::size_t>();
+        if (configuration.at("settings") == settings) return configuration.value(key, std::size_t{0});
     return 0;
 }
 
@@ -118,6 +120,9 @@ std::string SeedTrialProblem(SeedTrial const& trial)
     if (!core::AcceptsValue(trial.parameter, trial.tried)) return "This value is outside the range of the setting.";
     if (trial.current == trial.tried) return "Choose a value to try that differs from the current one.";
     if (trial.updates == 0) return "Each training needs at least one update.";
+    if (trial.speed && trial.updates < trial.suiteInterval)
+        return "This suite runs every " + std::to_string(trial.suiteInterval)
+            + " updates during training: give each training at least as many.";
     if (std::size_t const fewest = FewestSeedsToConclude(1); trial.seeds < fewest)
         return "Fewer than " + Seeds(fewest) + " cannot tell a difference from luck.";
     return {};
@@ -130,9 +135,10 @@ std::string SeedTrialSpec(SeedTrial const& trial)
     for (std::size_t seed = 1; seed <= trial.seeds; ++seed) seeds.push_back(seed);
     Json const settings = Json::array({Json{{"name", CurrentName}, {"ppo", Json{{name, Written(trial.parameter, trial.current)}}}},
         Json{{"name", TriedName}, {"ppo", Json{{name, Written(trial.parameter, trial.tried)}}}}});
-    return Json{{"schema", "ppokit.sweep/1"}, {"updates", trial.updates}, {"seeds", seeds}, {"suite", trial.suite},
-               {"settings", settings}, {"reference", Json{{"settings", CurrentName}}}}
-               .dump(2) + "\n";
+    Json spec{{"schema", "ppokit.sweep/1"}, {"updates", trial.updates}, {"seeds", seeds}, {"suite", trial.suite},
+        {"settings", settings}, {"reference", Json{{"settings", CurrentName}}}};
+    if (trial.speed) spec["rank_by"] = FirstPassUpdate;
+    return spec.dump(2) + "\n";
 }
 
 fs::path NextSeedTrialPath(fs::path const& checkpoints)
@@ -164,8 +170,10 @@ SeedTrialResult ReadLastSeedTrial(fs::path const& checkpoints, std::vector<SeedT
             result.state = SeedTrialResult::State::NotCompared;
             return result;
         }
-        result.failedCurrent = Failed(summary, CurrentName);
-        result.failedTried = Failed(summary, TriedName);
+        result.failedCurrent = CountOf(summary, CurrentName, "failed");
+        result.failedTried = CountOf(summary, TriedName, "failed");
+        result.neverCurrent = CountOf(summary, CurrentName, "never_passed");
+        result.neverTried = CountOf(summary, TriedName, "never_passed");
         result.better = row.at("better").get<std::size_t>();
         result.worse = row.at("worse").get<std::size_t>();
         result.equal = row.at("equal").get<std::size_t>();
@@ -206,24 +214,39 @@ SeedTrialText DescribeSeedTrial(SeedTrialResult const& result, std::string const
     if (result.failedCurrent == trial.seeds && result.failedTried == trial.seeds)
         return {"No verdict: every training failed, with both values.",
             "Read a run.log file in " + result.folder.u8string() + ": the cause is not this setting."};
+    if (trial.speed && result.neverCurrent + result.failedCurrent == trial.seeds
+        && result.neverTried + result.failedTried == trial.seeds)
+        return {"No verdict: no training passed '" + trial.suite + "' within " + std::to_string(trial.updates) + " updates.",
+            "Nothing tells which value is faster. Train longer, or compare the score at the end."};
     std::string const outdated = result.outdated ? "Measured before the last changes to the project. " : "";
     std::string detail = outdated + "Better on " + std::to_string(result.better) + ", worse on " + std::to_string(result.worse)
-        + ", equal on " + std::to_string(result.equal) + " of " + Seeds(trial.seeds) + " (" + result.metric + " on '"
-        + trial.suite + "' after " + std::to_string(trial.updates) + " updates";
+        + ", equal on " + std::to_string(result.equal) + " of " + Seeds(trial.seeds) + " (";
+    detail += trial.speed ? "first update at which '" + trial.suite + "' passes, within " + std::to_string(trial.updates) + " updates"
+                          : result.metric + " on '" + trial.suite + "' after " + std::to_string(trial.updates) + " updates";
     if (result.medianDifference) detail += ", median difference " + GeneralText(*result.medianDifference, ShownDigits);
     detail += "; p " + GeneralText(result.pValue, 3) + "). ";
     if (result.failedCurrent + result.failedTried != 0)
         detail += "Trainings that failed: " + std::to_string(result.failedTried) + " with " + tried + ", "
-            + std::to_string(result.failedCurrent) + " with " + current + ". A failure is worse than any score. ";
+            + std::to_string(result.failedCurrent) + " with " + current
+            + (trial.speed ? ". A failure counts like a training that never passes. " : ". A failure is worse than any score. ");
+    if (trial.speed)
+        detail += "It passed in " + std::to_string(trial.seeds - result.failedTried - result.neverTried) + " of "
+            + std::to_string(trial.seeds) + " trainings with " + tried + ", in "
+            + std::to_string(trial.seeds - result.failedCurrent - result.neverCurrent) + " with " + current + ". ";
+    if (result.equal == trial.seeds && trial.speed)
+        return {"No difference in speed shown between " + name + " " + tried + " and " + current + ".",
+            detail + (result.neverCurrent + result.neverTried == 0
+                    ? "A suite that runs more often during training can show a smaller difference."
+                    : "A seed that passes with neither value says nothing: train longer.")};
     if (result.equal == trial.seeds)
         return {name + " " + tried + " and " + current + " gave the same scores.",
             detail + "Either this setting changes nothing in this project, or the suite cannot tell them apart. More seeds "
                      "will not help: try another setting, a longer training or a harder suite."};
     if (result.state == State::Better)
-        return {name + " " + tried + " is better than " + current + ".",
+        return {name + " " + tried + (trial.speed ? " learns faster than " : " is better than ") + current + ".",
             detail + "The seeds agree more than luck explains. Confirm it on a suite this trial did not use."};
     if (result.state == State::Worse)
-        return {name + " " + tried + " is worse than " + current + ".", detail + "Keep " + current + "."};
+        return {name + " " + tried + (trial.speed ? " learns more slowly than " : " is worse than ") + current + ".", detail + "Keep " + current + "."};
     return {"No difference shown between " + name + " " + tried + " and " + current + ".",
         detail + "Luck could explain this. It does not mean that they are equal: more seeds can show a smaller difference."};
 }

@@ -2324,7 +2324,11 @@ TuneContext ProjectWindow::TuneState() const
     {
         for (bool const validation : {true, false})
             for (editor::EditableSuite const& suite : evaluation_->Document().Suites())
-                if (suite.duringTraining == validation) context.suites.push_back(suite.name);
+            {
+                if (suite.duringTraining != validation) continue;
+                context.suites.push_back(suite.name);
+                if (suite.duringTraining && !suite.gates.empty() && !project_.RunsCommonCurriculum()) context.speedSuites.emplace(suite.name, suite.everyUpdates);
+            }
     }
     return context;
 }

@@ -664,7 +664,7 @@ Keys: `updates` (required), `seeds` (required, 0 to 4294967295), `suite` (requir
 `settings` (list of `{"name", "ppo": {...}}`), `weights` (list of `{"name", "rewards":
 {"Channel": weight}}`), `rank_by` (a metric the suite reports, built-in or of the task such
 as `success.rate`; default: the suite's own goal, its first `"best"` criterion, else its
-first gate, else `mean_return`), `threads` (per run, default 1),
+first gate, else `mean_return`; or `first_pass_update`, [how fast it learns](#does-it-learn-faster)), `threads` (per run, default 1),
 `output` (relative to the spec; default `<spec name>.sweep`; outside
 the project, or in its checkpoints folder),
 `reference` (compares the other configurations with one of them, below). An
@@ -766,9 +766,39 @@ score count for nothing.
   seed adds noise to every pair.
 
 With `--resume`, a finished run made with other `updates`, another `suite` or other values is
-refused. Results written before this option do not record them: the sweep then says so.
+refused, and so is a change from a score to [`first_pass_update`](#does-it-learn-faster). Results written before this option do not record them: the sweep then says so.
 
 `summary.json` keeps the figures in `"reference"` (optional, absent without the key).
+
+### Does it learn faster?
+
+Two settings may end with the same score while one gets there much sooner. To compare the speed, write
+`"rank_by": "first_pass_update"`: the score of a run is the update at which the suite first
+passes its gates during training, and lower is better. A run that never passes counts as one update
+more than the budget in the table, and the summary says how many there were. In the comparison with a
+reference it is worse than any run that passed, like a failed training. The median difference uses
+only the seeds where both passed.
+
+On the Pong template, with 200 updates, 8 seeds and a learning rate three times smaller (`slow`):
+
+```
+  base / base: 3 runs never passed within 200 updates: counted as 201
+  slow / base: 8 runs never passed within 200 updates: counted as 201
+...
+  slow / base: no difference shown (better on 0, worse on 5, equal on 3; p 0.0625): it takes at least 6 seeds that differ
+```
+
+Here the budget is too short: when both runs of a seed never pass, that seed says nothing. Give more
+updates.
+
+The suite needs gates and `"during_training": { "every_updates": 10 }`, as the validation suite of the
+templates has. That interval is also the precision: with 10, a gain of 5 updates cannot be seen. Take
+a budget long enough for most runs of the reference to pass. In Studio: **Training → Try one change on
+several seeds**, then **Compare: how soon it passes**.
+
+It does not work with a curriculum yet: during training the suite is played at the current stage, and passing
+an easy stage is not success. The evaluations made during training count in `steps/s`, so do not
+compare that column with a sweep ranked by a score.
 
 ## tune
 

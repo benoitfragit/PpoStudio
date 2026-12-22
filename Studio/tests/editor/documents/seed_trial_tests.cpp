@@ -129,6 +129,33 @@ void Results(fs::path const& checkpoints)
     WriteText(summary, Summary(row, 0, 3));
     text = editor::DescribeSeedTrial(editor::ReadLastSeedTrial(checkpoints), "Learning rate");
     Check(Has(text.detail, "Trainings that failed: 3 with 0.0009, 0 with 0.0003."), "failed trainings are said: " + text.detail);
+    // The same files for a trial of speed: other words, and the choice survives the file.
+    auto speed = Trial();
+    speed.speed = true;
+    WriteText(first, editor::SeedTrialSpec(speed));
+    Check(Json::parse(editor::SeedTrialSpec(speed)).at("rank_by") == "first_pass_update"
+            && !Json::parse(editor::SeedTrialSpec(Trial())).contains("rank_by"),
+        "a trial of speed ranks by the first pass, another one by the goal of the suite");
+    WriteText(summary, Summary(Json{{"better", 7}, {"worse", 0}, {"equal", 1}, {"median_difference", -20.0},
+        {"adjusted_p_value", 0.0156}, {"verdict", "better"}}));
+    result = editor::ReadLastSeedTrial(checkpoints);
+    text = editor::DescribeSeedTrial(result, "Learning rate");
+    Check(result.trial.speed && text.headline == "Learning rate 0.0009 learns faster than 0.0003."
+            && Has(text.detail, "first update at which 'pong_validation' passes") && Has(text.detail, "median difference -20"),
+        "a faster training is said so: " + text.headline + " " + text.detail);
+    Json timed = Json::parse(Summary(Json{{"better", 0}, {"worse", 0}, {"equal", 8}, {"median_difference", 0.0},
+        {"adjusted_p_value", 1.0}, {"verdict", "no difference shown"}}));
+    for (Json& configuration : timed.at("configurations")) configuration["never_passed"] = 8;
+    WriteText(summary, timed.dump());
+    text = editor::DescribeSeedTrial(editor::ReadLastSeedTrial(checkpoints), "Learning rate");
+    Check(text.headline == "No verdict: no training passed 'pong_validation' within 150 updates.",
+        "trainings that never pass are not as fast as each other: " + text.headline);
+    timed.at("configurations").at(1)["never_passed"] = 3;
+    WriteText(summary, timed.dump());
+    text = editor::DescribeSeedTrial(editor::ReadLastSeedTrial(checkpoints), "Learning rate");
+    Check(Has(text.detail, "It passed in 5 of 8 trainings with 0.0009, in 0 with 0.0003."),
+        "the trainings that passed are counted: " + text.detail);
+    WriteText(first, editor::SeedTrialSpec(Trial()));
     row["worse"] = 0;
     row["equal"] = 8;
     WriteText(summary, Summary(row));

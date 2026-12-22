@@ -49,6 +49,11 @@ void WholeNumber(char const* id, int& value, int most)
     value = std::clamp(value, 1, most);
 }
 
+bool TimesSuite(TuneContext const& context, std::string const& suite)
+{
+    return context.speedSuites.count(suite) != 0;
+}
+
 } // namespace
 
 void SeedTrialPanel::SetTrial(editor::SeedTrial trial)
@@ -108,7 +113,10 @@ std::optional<SeedTrialAction> SeedTrialPanel::Draw(TuneContext const& context, 
     }
     if (std::find(context.suites.begin(), context.suites.end(), trial_.suite) == context.suites.end())
         trial_.suite = context.suites.empty() ? std::string{} : context.suites.front();
+    if (!TimesSuite(context, trial_.suite)) trial_.speed = false;
     DrawFields(context, offered);
+    auto const timed = context.speedSuites.find(trial_.suite);
+    trial_.suiteInterval = timed == context.speedSuites.end() ? 0 : timed->second;
     if (DrawStart(context)) action = SeedTrialAction::Start;
     ImGui::PopID();
     return action;
@@ -161,6 +169,19 @@ void SeedTrialPanel::DrawFields(TuneContext const& context, std::vector<core::Pp
         {
             for (std::string const& suite : context.suites)
                 if (ImGui::Selectable(suite.c_str(), suite == trial_.suite)) trial_.suite = suite;
+            ImGui::EndCombo();
+        }
+        SettingState(SettingMark::None);
+    }
+    if (TimesSuite(context, trial_.suite))
+    {
+        SettingLabel("Compare", "How good the agent is after these updates, or how soon it first passes the suite. Give enough updates "
+                               "for most trainings to pass.");
+        ImGui::SetNextItemWidth(width);
+        if (ImGui::BeginCombo("##compare", trial_.speed ? "how soon it passes" : "score at the end"))
+        {
+            if (ImGui::Selectable("score at the end", !trial_.speed)) trial_.speed = false;
+            if (ImGui::Selectable("how soon it passes", trial_.speed)) trial_.speed = true;
             ImGui::EndCombo();
         }
         SettingState(SettingMark::None);

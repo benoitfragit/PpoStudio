@@ -40,6 +40,10 @@ struct SeedTrial final
     std::size_t seeds = DefaultSeedTrialSeeds;
     /** @brief Evaluation suite that gives the scores. */
     std::string suite;
+    /** @brief Compares when the suite first passes during training (FirstPassUpdate) instead of the score at the end. */
+    bool speed = false;
+    /** @brief Updates between two runs of the suite during training; 0 when unknown. Not written in the spec. */
+    std::uint64_t suiteInterval = 0;
 };
 
 /**
@@ -86,6 +90,9 @@ struct SeedTrialResult final
     /** @brief Trainings that failed by themselves (a divergence), with each value. */
     std::size_t failedCurrent = 0;
     std::size_t failedTried = 0;
+    /** @brief Of a trial of speed: trainings in which the suite never passed, with each value. */
+    std::size_t neverCurrent = 0;
+    std::size_t neverTried = 0;
     /** @brief Whether the settings, the task or the network of the project changed since the trial. */
     bool outdated = false;
     /** @brief Folder of its runs. */

@@ -4053,6 +4053,110 @@ void SweepComparesWithAReference(fs::path const& root, fs::path const& project)
         "sweep: without a reference, the summary is the ranking alone: " + plain.output);
 }
 
+/** @brief "rank_by": "first_pass_update": the update of the first pass during training, the budget plus one without. */
+void SweepRanksByLearningSpeed(fs::path const& root, fs::path const& project)
+{
+    fs::path const spec = root / "speed.json";
+    Json document{{"schema", "ppokit.sweep/1"}, {"updates", 4}, {"seeds", {1, 2}}, {"suite", "easy"},
+        {"rank_by", "first_pass_update"}, {"output", "easy.sweep"}};
+    auto const sweep = [&](std::string const& options = {}) {
+        WriteJson(spec, document);
+        return Run("sweep " + options + "--project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
+    };
+    WriteSuite(project, "easy", ">= 0", 2, {}, false);
+    WriteSuite(project, "impossible", "<= -1", 2, {}, false);
+    Outcome const easy = sweep();
+    Check(easy.code == 0 && Contains(easy.output, "Ranked by first_pass_update (lower is better")
+            && !Contains(easy.output, "never passed"),
+        "sweep: ranks by learning speed: " + easy.output);
+    if (easy.code != 0) return;
+    Json const result = ReadJson(root / "easy.sweep" / "base__base__seed1" / "result.json");
+    Check(result.at("first_pass_update") == 2, "sweep: passed at the first evaluation, update 2: " + result.dump());
+
+    document["suite"] = "impossible";
+    document["output"] = "impossible.sweep";
+    Outcome const never = sweep();
+    Json const row = ReadJson(root / "impossible.sweep" / "summary.json").at("configurations").at(0);
+    Check(never.code == 0 && Contains(never.output, "2 runs never passed within 4 updates: counted as 5")
+            && row.at("never_passed") == 2 && row.at("mean") == 5.0 && row.at("failed") == 0,
+        "sweep: a run that never passes has a score, the worst: " + never.output);
+    // Runs made for their final score did not evaluate during training: they cannot tell the speed.
+    document["rank_by"] = "mean_return";
+    document["output"] = "final.sweep";
+    Outcome const final = sweep();
+    Check(final.code == 0, "sweep: the same suite ranks final scores: " + final.output);
+    document["rank_by"] = "first_pass_update";
+    Outcome const other = sweep("--resume ");
+    Check(other.code == 1 && Contains(other.output, "was run with other"), "sweep: runs of another question are refused: " + other.output);
+
+    // Faster on 7 seeds, never there on the 8th: a loss of unknown size, not of one update.
+    document["output"] = "censored.sweep";
+    document["suite"] = "easy";
+    document["rank_by"] = "first_pass_update";
+    document["seeds"] = {1, 2, 3, 4, 5, 6, 7, 8};
+    document["updates"] = 200;
+    document["settings"] = Json::array({{{"name", "base"}}, {{"name", "fast"}, {"ppo", {{"actor_learning_rate", 0.001}}}}});
+    document["reference"] = {{"settings", "base"}};
+    auto const write = [&](int seed, bool fast, int passed) {
+        fs::path const folder = root / "censored.sweep" / ((fast ? "fast" : "base") + ("__base__seed" + std::to_string(seed)));
+        fs::create_directories(folder);
+        WriteJson(folder / "result.json", Json{{"request", {{"updates", 200}, {"suite", "easy"},
+            {"ppo", fast ? Json{{"actor_learning_rate", 0.001}} : Json::object()}, {"rewards", Json::object()},
+            {"evaluates_during_training", true}}}, {"train_exit", 0}, {"eval_exit", 0}, {"updates", 200}, {"transitions", 1},
+            {"metrics", {{"mean_return", 0.0}}}, {"first_pass_update", passed}});
+    };
+    for (int seed = 1; seed <= 8; ++seed)
+    {
+        write(seed, false, 200);
+        write(seed, true, seed == 8 ? 201 : 200 - 10 * seed);
+    }
+    Outcome const censored = sweep("--resume ");
+    Check(censored.code == 0 && Contains(censored.output, "fast / base: no difference shown (better on 7, worse on 1")
+            && Contains(censored.output, "p 0.195") && Contains(censored.output, "a run that never passed"),
+        "sweep: a run that never passed is the largest loss: " + censored.output);
+    for (char const* const key : {"settings", "reference"}) document.erase(key);
+    document["seeds"] = {1, 2};
+    document["updates"] = 4;
+
+    // Results of an older version do not say when the suite passed, and must not count as failures.
+    fs::path const old = root / "easy.sweep" / "base__base__seed1" / "result.json";
+    Json stripped = ReadJson(old);
+    stripped.erase("request");
+    WriteJson(old, stripped);
+    document["suite"] = "easy";
+    document["output"] = "easy.sweep";
+    Outcome const older = sweep("--resume ");
+    Check(older.code == 1 && Contains(older.output, "older version"), "sweep: older results cannot be timed: " + older.output);
+    document["updates"] = 1;
+    document["output"] = "short.sweep";
+    Outcome const brief = sweep();
+    Check(brief.code == 1 && Contains(brief.output, "runs every 2 updates"), "sweep: a budget below the rhythm: " + brief.output);
+    document["updates"] = 4;
+
+    // The snapshot of a sweep keeps the suite it started with: repairing the project is not enough.
+    Json manual = ReadJson(project / "eval" / "easy.json");
+    manual.erase("during_training");
+    WriteJson(project / "eval" / "easy.json", manual);
+    document["suite"] = "easy";
+    document["rank_by"] = "first_pass_update";
+    document["output"] = "manual.sweep";
+    Outcome const refused = sweep();
+    Check(refused.code == 1 && Contains(refused.output, "during_training") && !fs::exists(root / "manual.sweep"),
+        "sweep: a suite that never runs during training is refused with the line to add: " + refused.output);
+    document["rank_by"] = "mean_return";
+    document["output"] = "kept.sweep";
+    Outcome const scored = sweep();
+    WriteSuite(project, "easy", ">= 0", 2, {}, false);
+    for (int seed = 1; seed <= 2; ++seed)
+        fs::remove(root / "kept.sweep" / ("base__base__seed" + std::to_string(seed)) / "result.json");
+    document["rank_by"] = "first_pass_update";
+    Outcome const kept = sweep("--resume ");
+    Check(scored.code == 0 && kept.code == 1 && Contains(kept.output, "keeps the copy it started from"),
+        "sweep: the suite of the snapshot decides: " + kept.output);
+    fs::remove(project / "eval" / "easy.json");
+    fs::remove(project / "eval" / "impossible.json");
+}
+
 void SweepAndRewards(fs::path const& root)
 {
     fs::path const project = MakeProject(root / "sweep-source", 100.0);
@@ -4117,6 +4221,7 @@ void SweepAndRewards(fs::path const& root)
     SweepWeightsAndTaskMetrics(root, project);
     SweepRanksInTheSuiteDirection(root, project);
     SweepComparesWithAReference(root, project);
+    SweepRanksByLearningSpeed(root, project);
 }
 
 /** @brief The files of a project that a search must leave alone: everything outside checkpoints/tune. */

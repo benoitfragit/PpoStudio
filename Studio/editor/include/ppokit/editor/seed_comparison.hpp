@@ -17,6 +17,12 @@
 
 namespace ppokit::editor {
 
+/**
+ * @brief "rank_by" of a sweep that compares learning speed: the first update at which the suite
+ *        passes during training, one more than the budget when it never does. Lower is better.
+ */
+inline constexpr char FirstPassUpdate[] = "first_pass_update";
+
 /** @brief Probability of naming at least one difference by chance over the comparisons of a sweep. */
 inline constexpr double SeedComparisonRisk = 0.05;
 
