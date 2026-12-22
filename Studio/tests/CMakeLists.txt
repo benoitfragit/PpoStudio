@@ -80,3 +80,7 @@ add_test(NAME PPOKitPairedEvaluationTests COMMAND PPOKitPairedEvaluationTests)
 add_executable(PPOKitRunAssistantTests editor/analysis/run_assistant_tests.cpp)
 target_link_libraries(PPOKitRunAssistantTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitRunAssistantTests COMMAND PPOKitRunAssistantTests)
+
+add_executable(PPOKitSeedComparisonTests editor/analysis/seed_comparison_tests.cpp)
+target_link_libraries(PPOKitSeedComparisonTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitSeedComparisonTests COMMAND PPOKitSeedComparisonTests)

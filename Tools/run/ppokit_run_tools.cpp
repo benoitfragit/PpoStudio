@@ -18,10 +18,12 @@
 
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/component/native_module.hpp"
+#include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/process.hpp"
 #include "ppokit/editor/reward_analyzer.hpp"
 #include "ppokit/editor/run_report.hpp"
 #include "ppokit/editor/run_compare.hpp"
+#include "ppokit/editor/seed_comparison.hpp"
 #include "ppokit/editor/settings_layout.hpp"
 #include "ppokit/editor/tune_document.hpp"
 #include "ppokit/eval/evaluation.hpp"
@@ -50,6 +52,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -442,6 +445,13 @@ struct Variant final
     Json values = Json::object();
 };
 
+/** @brief One configuration of a sweep, by the names of its settings and of its weights. */
+struct SweepReference final
+{
+    std::string settings;
+    std::string weights;
+};
+
 struct SweepSpec final
 {
     fs::path output;
@@ -454,6 +464,8 @@ struct SweepSpec final
     std::string rankBy;
     bool higherIsBetter = true;
     std::size_t threads = 1;
+    /** @brief "reference": the configuration the others are compared with, seed by seed; empty for a ranking alone. */
+    std::optional<SweepReference> reference;
 };
 
 bool IsName(std::string const& name)
@@ -885,6 +897,56 @@ std::string CompletedEarly(std::uint64_t reached, std::uint64_t budget)
         + ", evaluated there";
 }
 
+/**
+ * @brief The name `reference` gives to its settings or its weights: optional when the sweep
+ *        has only one variant of them.
+ */
+std::string ReferenceName(Json const& reference, char const* key, std::vector<Variant> const& variants, fs::path const& source)
+{
+    if (!reference.contains(key))
+    {
+        if (variants.size() == 1) return variants.front().name;
+        throw std::runtime_error(source.string() + ": \"reference\" names one of the \"" + key + "\" of the sweep");
+    }
+    std::string const name = reference.at(key).is_string() ? reference.at(key).get<std::string>() : std::string();
+    if (std::none_of(variants.begin(), variants.end(), [&](Variant const& variant) { return variant.name == name; }))
+    {
+        throw std::runtime_error(source.string() + ": \"reference\".\"" + key + "\" is not one of the \"" + key
+            + "\" of the sweep");
+    }
+    return name;
+}
+
+/**
+ * @brief Reads "reference" once the variants and the seeds of `spec` are known.
+ * @throws std::runtime_error when it names no configuration of the sweep, when there is
+ *         nothing to compare with it, or when a seed is listed twice (it would count twice).
+ */
+SweepReference ReadReference(Json const& reference, SweepSpec const& spec, fs::path const& source)
+{
+    if (!reference.is_object())
+    {
+        throw std::runtime_error(source.string() + ": \"reference\" is an object: {\"settings\": NAME, \"weights\": NAME}");
+    }
+    for (auto const& item : reference.items())
+    {
+        if (item.key() != "settings" && item.key() != "weights")
+        {
+            throw std::runtime_error(source.string() + ": unknown key '" + item.key() + "' in \"reference\"");
+        }
+    }
+    if (spec.settings.size() * spec.weights.size() < 2)
+    {
+        throw std::runtime_error(source.string() + ": \"reference\" needs another configuration to compare");
+    }
+    if (std::set<std::uint64_t>(spec.seeds.begin(), spec.seeds.end()).size() != spec.seeds.size())
+    {
+        throw std::runtime_error(source.string() + ": \"reference\" needs distinct \"seeds\"");
+    }
+    return {ReferenceName(reference, "settings", spec.settings, source),
+        ReferenceName(reference, "weights", spec.weights, source)};
+}
+
 SweepSpec ReadSweep(fs::path const& path, fs::path const& project)
 {
     Json const root = ReadJson(path);
@@ -895,7 +957,7 @@ SweepSpec ReadSweep(fs::path const& path, fs::path const& project)
     for (auto const& item : root.items())
     {
         static char const* const known[] = {"schema", "output", "updates", "seeds", "settings", "weights", "suite",
-            "rank_by", "threads"};
+            "rank_by", "threads", "reference"};
         if (std::find_if(std::begin(known), std::end(known), [&](char const* key) { return item.key() == key; })
             == std::end(known))
         {
@@ -940,6 +1002,7 @@ SweepSpec ReadSweep(fs::path const& path, fs::path const& project)
     {
         spec.threads = Count(root.at("threads").dump(), "threads", false);
     }
+    if (root.contains("reference")) spec.reference = ReadReference(root.at("reference"), spec, path);
     return spec;
 }
 
@@ -956,6 +1019,13 @@ struct SweepRun final
     fs::path Result() const { return folder / "result.json"; }
     fs::path Log() const { return folder / "run.log"; }
 };
+
+/** @brief What a run was asked, kept in its result.json: a later --resume compares only like with like. */
+Json RunRequest(SweepSpec const& spec, SweepRun const& run)
+{
+    return Json{{"updates", spec.updates}, {"suite", spec.suite}, {"ppo", run.settings->values},
+        {"rewards", run.weights->values}};
+}
 
 /**
  * @brief Makes the throw-away copy of the project a run of a sweep or a search trains:
@@ -1060,7 +1130,7 @@ void Execute(fs::path const& self, fs::path const& base, SweepSpec const& spec, 
     int const trained = RunLogged(self, arguments, run.folder, run.Log());
     double const seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     Json result{{"run", run.name}, {"settings", run.settings->name}, {"weights", run.weights->name},
-        {"seed", run.seed}, {"train_exit", trained}, {"train_seconds", seconds}};
+        {"seed", run.seed}, {"request", RunRequest(spec, run)}, {"train_exit", trained}, {"train_seconds", seconds}};
     schema::Project const copied = schema::LoadProject(run.Project());
     if (trained == 0)
     {
@@ -1115,6 +1185,115 @@ std::optional<double> RankedValue(Json const& result, std::string const& metric)
 }
 
 /**
+ * @brief Largest exit code of a program that ended by itself. Above it, or below 0, the system
+ *        ended it: a signal on POSIX (editor::Process gives 128 + its number, 137 for a
+ *        process killed for lack of memory), a crash on Windows (an NTSTATUS code such as
+ *        0xC0000005, negative as an int). ppokit-run itself ends with 0 to 3.
+ */
+constexpr int LargestOwnExitCode = 128;
+
+/** @brief True for the exit code of a program that ended by itself, with or without an error. */
+bool EndedByItself(int exitCode) { return exitCode >= 0 && exitCode <= LargestOwnExitCode; }
+
+/** @brief Exit code of an evaluation whose gates did not pass: it ran and gave its scores. */
+constexpr int GatesNotPassed = 3;
+
+/**
+ * @brief Whether a run says something of its settings: it trained and was evaluated as planned,
+ *        or its training failed by itself (a divergence, at the first update included).
+ * @details One stopped early (a time limit, a request to stop) had another budget. One refused
+ *          at its start opened no journal, so its result has no "transitions".
+ * @param result Its result.json; a run whose copy could not be made has none.
+ * @param updates Budget of the runs.
+ */
+bool TriedItsSettings(Json const& result, std::uint64_t updates)
+{
+    int const trained = result.value("train_exit", 0);
+    if (trained != 0) return EndedByItself(trained) && result.contains("transitions");
+    int const evaluated = result.value("eval_exit", 0);
+    return !StoppedBeforeTheBudget(result, updates) && (evaluated == 0 || evaluated == GatesNotPassed);
+}
+
+/**
+ * @brief Refuses to compare finished runs that another version of the spec asked for.
+ * @throws std::runtime_error naming the first run made with other updates, suite or values.
+ * @return How many finished runs do not record their request (written by an older version).
+ */
+std::size_t CheckFinishedRuns(SweepSpec const& spec, std::vector<SweepRun> const& runs)
+{
+    std::size_t unrecorded = 0;
+    for (SweepRun const& run : runs)
+    {
+        if (!fs::exists(run.Result())) continue;
+        Json const result = ReadJson(run.Result());
+        if (!result.contains("request")) ++unrecorded;
+        else if (result.at("request") != RunRequest(spec, run))
+        {
+            throw std::runtime_error("sweep: " + run.name
+                + " was run with other \"updates\", \"suite\" or values: it cannot be compared with the others. Choose "
+                  "another \"output\", or remove its result.json to run it again");
+        }
+    }
+    return unrecorded;
+}
+
+/** @brief The figures of one configuration over the seeds of the sweep, in the order of the spec. */
+struct ConfigurationScores final
+{
+    std::string settings;
+    std::string weights;
+    editor::TuneRungResult figures;
+    /** @brief Seeds whose run says nothing of the settings (TriedItsSettings). */
+    std::size_t untried = 0;
+};
+
+/**
+ * @brief Every other configuration against the reference of the spec, over the same training
+ *        seeds, in the order of the spec (editor::CompareSeeds, corrected for their number).
+ */
+Json CompareWithReference(SweepSpec const& spec, std::vector<ConfigurationScores> const& configurations)
+{
+    auto const isReference = [&](ConfigurationScores const& configuration) {
+        return configuration.settings == spec.reference->settings && configuration.weights == spec.reference->weights;
+    };
+    ConfigurationScores const& reference = *std::find_if(configurations.begin(), configurations.end(), isReference);
+    Json rows = Json::array();
+    std::vector<editor::SeedComparison> comparisons;
+    std::vector<std::size_t> comparedRows;
+    for (ConfigurationScores const& configuration : configurations)
+    {
+        if (isReference(configuration)) continue;
+        Json& row = rows.emplace_back(Json{{"settings", configuration.settings}, {"weights", configuration.weights}});
+        if (std::size_t const untried = reference.untried + configuration.untried; untried != 0)
+        {
+            row["not_carried_out"] = untried;
+            row["verdict"] = "not compared";
+            continue;
+        }
+        std::vector<editor::SeedPair> pairs;
+        for (std::size_t seed = 0; seed < spec.seeds.size(); ++seed)
+        {
+            pairs.push_back({reference.figures.seeds.at(seed).score, configuration.figures.seeds.at(seed).score});
+        }
+        comparedRows.push_back(rows.size() - 1);
+        comparisons.push_back(editor::CompareSeeds(pairs, spec.higherIsBetter));
+    }
+    editor::AdjustForComparisons(comparisons);
+    for (std::size_t index = 0; index < comparisons.size(); ++index)
+    {
+        editor::SeedComparison const& comparison = comparisons[index];
+        rows[comparedRows[index]].update(Json{{"better", comparison.better}, {"worse", comparison.worse},
+            {"equal", comparison.equal},
+            {"median_difference", comparison.medianDifference ? Json(*comparison.medianDifference) : Json()},
+            {"p_value", comparison.pValue}, {"adjusted_p_value", comparison.adjustedPValue},
+            {"verdict", editor::SeedVerdict(comparison)}});
+    }
+    return Json{{"settings", reference.settings}, {"weights", reference.weights}, {"risk", editor::SeedComparisonRisk},
+        {"seeds", spec.seeds.size()}, {"fewest_seeds", editor::FewestSeedsToConclude(comparisons.size())},
+        {"comparisons", rows}};
+}
+
+/**
  * @brief The figures of each configuration (settings x weights) over its seeds, ranked as a
  *        search ranks its candidates (editor::RankTune): fewer failed seeds first (a run
  *        without result, whose result has no score, or whose training stopped before the
@@ -1127,6 +1306,7 @@ Json Summarize(SweepSpec const& spec, std::vector<SweepRun> const& runs)
 {
     Json configurations = Json::array();
     std::vector<editor::TuneRungResult> ranked;
+    std::vector<ConfigurationScores> scored;
     for (Variant const& settings : spec.settings)
     {
         for (Variant const& weights : spec.weights)
@@ -1137,6 +1317,7 @@ Json Summarize(SweepSpec const& spec, std::vector<SweepRun> const& runs)
             std::size_t passed = 0;
             std::size_t stoppedEarly = 0;
             std::size_t completedEarly = 0;
+            std::size_t untried = 0;
             editor::TuneRungResult figures;
             Json seeds = Json::array();
             for (SweepRun const& run : runs)
@@ -1144,8 +1325,13 @@ Json Summarize(SweepSpec const& spec, std::vector<SweepRun> const& runs)
                 if (run.settings != &settings || run.weights != &weights) continue;
                 editor::TuneSeedScore& seed = figures.seeds.emplace_back();
                 seed.seed = run.seed;
-                if (!fs::exists(run.Result())) continue;
+                if (!fs::exists(run.Result()))
+                {
+                    ++untried;
+                    continue;
+                }
                 Json const result = ReadJson(run.Result());
+                untried += TriedItsSettings(result, spec.updates) ? 0 : 1;
                 seeds.push_back(run.seed);
                 seconds += result.value("train_seconds", 0.0);
                 transitions += result.value("transitions", 0.0);
@@ -1181,6 +1367,7 @@ Json Summarize(SweepSpec const& spec, std::vector<SweepRun> const& runs)
                 {"gates_passed", scores.empty() ? 0.0 : static_cast<double>(passed) / static_cast<double>(scores.size())},
                 {"transitions", transitions}, {"train_seconds", seconds},
                 {"transitions_per_second", seconds > 0.0 ? transitions / seconds : 0.0}});
+            scored.push_back({settings.name, weights.name, figures, untried});
             ranked.push_back(std::move(figures));
         }
     }
@@ -1189,8 +1376,47 @@ Json Summarize(SweepSpec const& spec, std::vector<SweepRun> const& runs)
     {
         sorted.push_back(configurations.at(position));
     }
-    return Json{{"schema", "ppokit.sweep-summary/1"}, {"suite", spec.suite}, {"rank_by", spec.rankBy},
+    Json summary{{"schema", "ppokit.sweep-summary/1"}, {"suite", spec.suite}, {"rank_by", spec.rankBy},
         {"prefer", spec.higherIsBetter ? "higher" : "lower"}, {"updates", spec.updates}, {"configurations", sorted}};
+    if (spec.reference) summary["reference"] = CompareWithReference(spec, scored);
+    return summary;
+}
+
+/** @brief The comparisons of CompareWithReference as text. */
+std::string FormatComparisons(Json const& reference)
+{
+    std::ostringstream text;
+    text << "Against " << reference.at("settings").get<std::string>() << " / " << reference.at("weights").get<std::string>()
+         << ", training seed by training seed (a failed seed is worse than any score):\n";
+    std::size_t const fewest = reference.at("fewest_seeds").get<std::size_t>();
+    std::size_t compared = 0;
+    for (Json const& row : reference.at("comparisons"))
+    {
+        text << "  " << row.at("settings").get<std::string>() << " / " << row.at("weights").get<std::string>() << ": "
+             << row.at("verdict").get<std::string>();
+        if (row.contains("not_carried_out"))
+        {
+            text << ", " << row.at("not_carried_out") << " of its runs or of the reference's did not end as planned. See "
+                 << "their run.log, remove the cause and their result.json, then use --resume\n";
+            continue;
+        }
+        ++compared;
+        text << " (better on " << row.at("better") << ", worse on " << row.at("worse") << ", equal on " << row.at("equal") << "; ";
+        if (row.at("median_difference").is_number())
+            text << "median difference " << editor::GeneralText(row.at("median_difference").get<double>(), 4) << "; ";
+        text << "p " << editor::GeneralText(row.at("adjusted_p_value").get<double>(), 3) << ")";
+        if (row.at("adjusted_p_value") >= reference.at("risk")
+            && row.at("better").get<std::size_t>() + row.at("worse").get<std::size_t>() < fewest)
+            text << ": it takes at least " << fewest << " seeds that differ";
+        text << '\n';
+    }
+    if (compared != 0)
+    {
+        text << "  Two-sided exact signed-rank test" << (compared > 1 ? ", p corrected for the comparisons (Holm)" : "")
+             << ", risk " << editor::GeneralText(100.0 * reference.at("risk").get<double>(), 3)
+             << " %. \"no difference shown\" does not mean equal.\n";
+    }
+    return text.str();
 }
 
 std::string FormatSummary(Json const& summary)
@@ -1234,6 +1460,7 @@ std::string FormatSummary(Json const& summary)
                  << " completed the curriculum before update " << budget << ": evaluated where it ended\n";
         }
     }
+    if (summary.contains("reference")) text << FormatComparisons(summary.at("reference"));
     return text.str();
 }
 
@@ -1327,6 +1554,7 @@ int Sweep(int argc, char** argv)
             }
         }
     }
+    std::size_t const unrecorded = spec.reference ? CheckFinishedRuns(spec, runs) : 0;
     std::vector<SweepRun const*> pending;
     for (SweepRun const& run : runs)
     {
@@ -1336,6 +1564,20 @@ int Sweep(int argc, char** argv)
     std::cout << "Sweep: " << runs.size() << " runs (" << spec.settings.size() << " settings x " << spec.weights.size()
               << " weight sets x " << spec.seeds.size() << " seeds), " << pending.size() << " to run, " << parallel
               << " at once, " << spec.updates << " updates each, into " << spec.output.string() << ".\n";
+    if (spec.reference)
+    {
+        std::size_t const fewest = editor::FewestSeedsToConclude(spec.settings.size() * spec.weights.size() - 1);
+        if (spec.seeds.size() < fewest)
+        {
+            std::cout << "  " << spec.seeds.size() << (spec.seeds.size() == 1 ? " seed" : " seeds")
+                      << " cannot show a difference: list at least " << fewest << ".\n";
+        }
+        if (unrecorded != 0)
+        {
+            std::cout << "  " << unrecorded << " finished runs do not record what they were asked: check that \"updates\", "
+                      << "\"suite\" and the values have not changed since.\n";
+        }
+    }
     std::size_t next = 0;
     std::vector<std::string> failures;
     std::mutex lock;
@@ -1453,14 +1695,6 @@ std::vector<std::uint64_t> TuneSeeds(Json const& training, std::size_t count)
 }
 
 /**
- * @brief Largest exit code of a program that ended by itself. Above it, or below 0, the system
- *        ended it: a signal on POSIX (editor::Process gives 128 + its number, 137 for a
- *        process killed for lack of memory), a crash on Windows (an NTSTATUS code such as
- *        0xC0000005, negative as an int). ppokit-run itself ends with 0 to 3.
- */
-constexpr int LargestOwnExitCode = 128;
-
-/**
  * @brief Refuses a program of a run that the system ended (LargestOwnExitCode): that says
  *        nothing of the settings the run tries.
  * @param what What the program did, for the message ("training", "evaluation").
@@ -1468,7 +1702,7 @@ constexpr int LargestOwnExitCode = 128;
  */
 void RequireEndedByItself(int exitCode, char const* what)
 {
-    if (exitCode >= 0 && exitCode <= LargestOwnExitCode) return;
+    if (EndedByItself(exitCode)) return;
     throw std::runtime_error(std::string("its ") + what + " was ended by the system (exit code " + std::to_string(exitCode)
         + ": a signal, such as a kill for lack of memory, or a crash)");
 }

@@ -231,6 +231,9 @@ configuration.
   variant trains its copies with `train --reward-weights` (see
   [the CLI guide](cli.md)).
 
+To know whether a difference is more than the luck of the seeds, add a
+[`reference`](cli.md#is-the-difference-more-than-luck) to the spec, with at least 6 seeds.
+
 For a ready-made search around your current settings, see `ppokit-run tune` in
 [the CLI guide](cli.md).
 

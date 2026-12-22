@@ -3967,6 +3967,91 @@ void SweepRanksInTheSuiteDirection(fs::path const& root, fs::path const& project
         "sweep: the summary records the direction of the gate");
 }
 
+/** @brief "reference": every other configuration is compared with it over the same training seeds. */
+void SweepComparesWithAReference(fs::path const& root, fs::path const& project)
+{
+    fs::path const spec = root / "reference.json";
+    Json const settings = Json::array({{{"name", "fast"}, {"ppo", {{"actor_learning_rate", 0.001}}}}, {{"name", "base"}}});
+    Json document{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1, 2}}, {"suite", "smoke"},
+        {"rank_by", "mean_return"}, {"settings", settings}, {"reference", {{"settings", "base"}}}};
+    auto const sweep = [&](Json const& content, std::string const& options = {}) {
+        WriteJson(spec, content);
+        return Run("sweep " + options + "--project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
+    };
+    fs::path const output = root / "reference.sweep";
+    std::vector<std::pair<char const*, Json>> const refused = {{"reference", "base"}, {"reference", {{"settings", "slow"}}},
+        {"reference", Json::object()}, {"reference", {{"settings", "base"}, {"seed", 1}}}, {"seeds", {1, 1}},
+        {"settings", Json::array({{{"name", "base"}}})}};
+    for (auto const& [key, value] : refused)
+    {
+        Json wrong = document;
+        wrong[key] = value;
+        Outcome const outcome = sweep(wrong);
+        Check(outcome.code == 1 && Contains(outcome.output, "\"reference\"") && !fs::exists(output),
+            "sweep: refused before anything runs, " + std::string(key) + " " + value.dump() + ": " + outcome.output);
+    }
+
+    Outcome const compared = sweep(document, "--parallel 2 ");
+    Check(compared.code == 0 && Contains(compared.output, "Against base / base")
+            && Contains(compared.output, "fast / base: no difference shown")
+            && Contains(compared.output, "2 seeds cannot show a difference: list at least 6."),
+        "sweep: the reference and what two seeds are worth: " + compared.output);
+    if (compared.code != 0) return;
+    Json const row = ReadJson(output / "summary.json").at("reference").at("comparisons").at(0);
+    double difference = 0.0;
+    for (char const* const seed : {"1", "2"})
+    {
+        difference += 0.5 * (ReadJson(output / ("fast__base__seed" + std::string(seed)) / "result.json").at("metrics").at("mean_return").get<double>()
+            - ReadJson(output / ("base__base__seed" + std::string(seed)) / "result.json").at("metrics").at("mean_return").get<double>());
+    }
+    Check(row.at("settings") == "fast" && std::abs(row.at("median_difference").get<double>() - difference) < 1e-9,
+        "sweep: the difference is fast - base over the same seeds: " + row.dump());
+
+    // Results written by hand: the verdict follows the seeds, a run without score counts as failed.
+    document["seeds"] = {1, 2, 3, 4, 5, 6};
+    for (int seed = 1; seed <= 6; ++seed)
+    {
+        for (std::string const name : {"fast", "base"})
+        {
+            fs::path const folder = output / (name + "__base__seed" + std::to_string(seed));
+            fs::create_directories(folder);
+            Json result{{"updates", 1}, {"metrics", {{"mean_return", seed + (name == "fast" ? 0.5 * seed : 0.0)}}}};
+            if (name == "base" && seed == 6) result.erase("metrics");
+            WriteJson(folder / "result.json", result);
+        }
+    }
+    Outcome const better = sweep(document, "--resume ");
+    Check(better.code == 0 && Contains(better.output, "fast / base: better (better on 6, worse on 0, equal on 0; median difference 1.5; p 0.0312)")
+            && !Contains(better.output, "cannot show") && Contains(better.output, "do not record what they were asked"),
+        "sweep: six agreeing seeds conclude: " + better.output);
+    // A run that did not try its settings as planned is no evidence: killed, refused at its start,
+    // stopped before the budget, or with an evaluation that failed.
+    fs::path const base6 = output / "base__base__seed6" / "result.json";
+    for (Json const& untried : {Json{{"train_exit", 137}, {"transitions", 64}}, Json{{"train_exit", 1}},
+             Json{{"train_exit", 0}, {"updates", 0}, {"transitions", 0}}, Json{{"updates", 1}, {"eval_exit", 1}}})
+    {
+        WriteJson(base6, untried);
+        Outcome const none = sweep(document, "--resume ");
+        Check(none.code == 0 && Contains(none.output, "fast / base: not compared, 1 of its runs"),
+            "sweep: no verdict on a run that was not carried out: " + none.output);
+    }
+    WriteJson(base6, Json{{"train_exit", 1}, {"transitions", 0}});
+    Check(Contains(sweep(document, "--resume ").output, "fast / base: better (better on 6"),
+        "sweep: a training that diverged, at its first update too, counts against its settings");
+    // The finished runs keep what they were asked: another budget is not comparable.
+    fs::remove(base6);
+    Outcome const recorded = sweep(document, "--resume ");
+    Json changed = document;
+    changed["updates"] = 2;
+    Outcome const budget = sweep(changed, "--resume ");
+    Check(recorded.code == 0 && budget.code == 1 && Contains(budget.output, "base__base__seed6 was run with other"),
+        "sweep: a finished run of another budget is refused: " + budget.output);
+    document.erase("reference");
+    Outcome const plain = sweep(document, "--resume ");
+    Check(plain.code == 0 && !Contains(plain.output, "Against") && !ReadJson(output / "summary.json").contains("reference"),
+        "sweep: without a reference, the summary is the ranking alone: " + plain.output);
+}
+
 void SweepAndRewards(fs::path const& root)
 {
     fs::path const project = MakeProject(root / "sweep-source", 100.0);
@@ -4020,6 +4105,7 @@ void SweepAndRewards(fs::path const& root)
     Check(!fs::exists(output / "base__base__seed5000000000"), "sweep: nothing is run for a refused spec");
     SweepWeightsAndTaskMetrics(root, project);
     SweepRanksInTheSuiteDirection(root, project);
+    SweepComparesWithAReference(root, project);
 }
 
 /** @brief The files of a project that a search must leave alone: everything outside checkpoints/tune. */
