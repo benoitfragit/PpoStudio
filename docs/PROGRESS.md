@@ -47,8 +47,9 @@ The user documentation starts at [docs/mainpage.md](mainpage.md).
   errors and mismatches between an X-ray and the selected policy.
 - `export` supports set inputs and convolutions. It refuses actor blocks that require
   a component library. See the [supported blocks](guides/ship-your-agent.md#limits).
-- Reward weights are compiled into the environment library: editing them in `task.json`
-  without a rebuild changes nothing.
+- Reward weights are compiled into the environment library. A run started in the Studio takes those of
+  `task.json`; on the command line, rebuild after a change or use `--reward-weights`. `sweep` and `tune`
+  keep the compiled ones.
 - Time budgets (`--max-seconds`, `max_seconds`) limit one invocation; they take no part in
   a curriculum's promotion decision and do not measure convergence. A model is qualified
   by an independent multi-seed evaluation.
