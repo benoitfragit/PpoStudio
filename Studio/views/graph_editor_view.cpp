@@ -2556,7 +2556,7 @@ bool GraphEditorView::Save()
         changes_.clear();
         undoneChanges_.clear();
         message_ = "Saved " + files_.graph.filename().string()
-            + (validation_.valid ? "" : " (not valid yet: training will refuse it)");
+            + (validation_.valid ? "" : " as a draft: it cannot train until its problem is fixed.");
         return true;
     }
     catch (std::exception const& error)

@@ -112,7 +112,9 @@ viewer). "+ Add block" opens the palette; drag a block onto the canvas or onto a
 Drag from pin to pin to wire. Double-click a block for its settings. Delete removes,
 Ctrl+Z / Ctrl+Y undo and redo, Ctrl+S saves. The mouse wheel zooms, the middle button moves the
 canvas. The status line runs the same validation as training after every change, and the faulty
-node, port or wire turns red with the message.
+node, port or wire turns red with the message. While the network has a problem, Train, Evaluate and
+Play start nothing and save nothing: `network.json` keeps the last network you saved, and your changes
+stay in the editor. Ctrl+S still saves the network as a draft, and says so.
 Components are the "Custom" family; "Add a DLL..." copies a library into `components/`.
 Block reference: [Network blocks](blocks.md).
 

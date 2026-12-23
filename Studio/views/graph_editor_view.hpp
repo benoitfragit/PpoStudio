@@ -121,6 +121,8 @@ public:
     void FitCanvas();
     editor::GraphDocument const& Document() const noexcept { return document_; }
     editor::Validation const& LastValidation() const noexcept { return validation_; }
+    /** @brief Validates the network again: a library it names may have been built since. */
+    void Revalidate() { validation_ = document_.Validate(task_); }
     /**
      * @brief What keeps the network from training, as a sentence ("Block gru_1, in: input port
      *        is not wired."); empty when it validates.

@@ -764,7 +764,7 @@ bool ProjectWindow::Launch(schema::ProjectCommand command, std::string const& su
             true);
         return false;
     }
-    if (RefuseWithoutLibraries())
+    if (RefuseWithoutLibraries() || RefuseBrokenNetwork("Nothing was started"))
     {
         return false;
     }
@@ -891,7 +891,7 @@ bool ProjectWindow::LaunchTimeline(std::string const& suite)
             true);
         return false;
     }
-    if (RefuseWithoutLibraries())
+    if (RefuseWithoutLibraries() || RefuseBrokenNetwork("Nothing was started"))
     {
         return false;
     }
@@ -996,7 +996,7 @@ bool ProjectWindow::LaunchSearch(std::function<std::vector<std::string>()> const
             true);
         return false;
     }
-    if (RefuseWithoutLibraries())
+    if (RefuseWithoutLibraries() || RefuseBrokenNetwork("Nothing was started"))
     {
         return false;
     }
@@ -1041,7 +1041,7 @@ bool ProjectWindow::ApplyTune()
         return false;
     }
     // Unsaved edits are written first: the winner is applied to the file, which is then read again.
-    if (!SaveAll())
+    if (RefuseBrokenNetwork("Nothing was applied") || !SaveAll())
     {
         return false;
     }
@@ -1355,6 +1355,25 @@ bool ProjectWindow::RefuseWithoutLibraries()
         return false;
     }
     Report(hint, true);
+    return true;
+}
+
+bool ProjectWindow::RefuseBrokenNetwork(char const* refused)
+{
+    // A network compiled into the program is only shown: the program does not read this file.
+    if (!network_ || !project_.networkEditable)
+    {
+        return false;
+    }
+    // The libraries the network names may have been built since it was last checked.
+    network_->Revalidate();
+    if (network_->LastValidation().valid)
+    {
+        return false;
+    }
+    // The page says which block, with a link to it; the draft and its history stay as they are.
+    Show(Section::Network);
+    Report(std::string(refused) + " and nothing was saved: the network has a problem. " + network_->ValidationText(), true);
     return true;
 }
 
@@ -2094,6 +2113,10 @@ ProjectWindow::LeaveQuestion ProjectWindow::UnsavedQuestion() const
             + project_.Network().filename().string() + (count == 1 ? " is not saved" : " are not saved");
         std::string const changes = network_->UnsavedChangesText();
         question.lines.push_back(line + (changes.empty() ? "." : ": " + changes + "."));
+        if (!network_->LastValidation().valid)
+        {
+            question.lines.push_back("This network has a problem: Save keeps it as a draft that cannot train yet.");
+        }
     }
     std::size_t const networkLines = question.lines.size();
     if (scenario_.Dirty())

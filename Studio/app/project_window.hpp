@@ -105,7 +105,11 @@ public:
     bool Unsaved() const noexcept;
     /** @brief The question to ask before leaving while Unsaved(): its title and what is not saved. */
     LeaveQuestion UnsavedQuestion() const;
-    /** @brief Saves changed project files; false with a status on failure. */
+    /**
+     * @brief Saves changed project files, as the user asked; false with a status on failure.
+     * @details A network that does not validate is saved as a draft. What saves on its own before
+     *          running a program refuses such a network first and writes nothing.
+     */
     bool SaveAll();
 
     /** @brief Whether the user asked to go back to the start screen. */
@@ -490,6 +494,11 @@ private:
     std::vector<std::string> MissingLibraries() const;
     /** @brief Says "Build the project first" (BuildHint) and returns true when libraries are missing. */
     bool RefuseWithoutLibraries();
+    /**
+     * @brief Refuses what would save or run a network that does not validate: shows the Network
+     *        page, says so ("<refused> and nothing was saved: ...") and returns true. Nothing is written.
+     */
+    bool RefuseBrokenNetwork(char const* refused);
     /** @brief Starts ppokit-viewer on replays; the previous viewer has exited. False with a status on failure. */
     bool StartReplayViewer(ReplayRequest const& request);
     /** @brief Copies the messages of the viewer to the console; says when a replay viewer ends with an error. */
