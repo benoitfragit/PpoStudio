@@ -153,9 +153,10 @@ void StudioApp::Draw()
             {
                 StartDemo();
             }
-            else
+            else if (CreateProject(choice->name, choice->folder, choice->enableCurriculum, choice->projectTemplate))
             {
-                CreateProject(choice->name, choice->folder, choice->enableCurriculum, choice->projectTemplate);
+                // A project that could not be written or opened leaves the form as it was, with the reason.
+                start_.CloseCreateForm();
             }
         }
         return;

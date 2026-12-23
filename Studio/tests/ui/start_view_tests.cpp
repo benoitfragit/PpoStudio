@@ -202,6 +202,66 @@ void CreateWritesTheTemplate(fs::path const& root, std::string const& templateNa
     Check(!app.Start().Creating(), templateName + ": the form is closed once the project is created");
 }
 
+/**
+ * @brief The name typed becomes the name of a folder: "My Game" is welcome and the form shows
+ *        my_game before Create. A folder that already holds that project keeps the form open,
+ *        with the reason beside the name, and nothing is written; another name then creates it.
+ */
+void NameIsShownAndChecked(fs::path const& root)
+{
+    fs::path const parent = root / "named";
+    fs::create_directories(parent / "my_game");
+    std::ofstream(parent / "my_game" / "kept.txt") << "a file of the user\n";
+    auto const kept = FilesOf(parent / "my_game");
+    studio::StudioApp app(root / "recent-named.txt", {});
+    Frame(app);
+    Click(app, app.Start().LastHotspots().newProject);
+    // The form opens with its Name field being edited: a card takes the keyboard from it, as before a paste.
+    Click(app, app.Start().LastHotspots().cards[0]);
+    std::string text;
+
+    app.Start().FillCreateForm("My Game", parent);
+    Frame(app, &text);
+    Check(Has(text, "my_game already exists in this folder"),
+        "a name that is taken is said beside the field while it is typed: [" + text + "]");
+    Click(app, app.Start().LastHotspots().create);
+    Check(!app.Start().RequestCreate(), "Create asks nothing for a folder that already exists");
+    Frame(app, &text);
+    Check(app.Start().Creating() && app.Project() == nullptr && Has(text, "my_game already exists in this folder")
+            && FilesOf(parent / "my_game") == kept,
+        "the form stays open with the reason, and the folder is left as it was: [" + text + "]");
+    // The dimmed button says what to change.
+    ImGui::GetIO().AddMousePosEvent(app.Start().LastHotspots().create.x, app.Start().LastHotspots().create.y);
+    bool told = false;
+    for (int frame = 0; frame < 60 && !told; ++frame)
+    {
+        Frame(app, &text);
+        told = Has(text, "Choose another name: this one already exists in the folder.");
+    }
+    ImGui::GetIO().AddMousePosEvent(-1.F, -1.F);
+    Check(told, "hovering Create says to choose another name: [" + text + "]");
+
+    // Nothing usable in what was typed: the rule, in a few words.
+    app.Start().FillCreateForm("123", parent);
+    Frame(app, &text);
+    Check(Has(text, "a-z, 0-9 and _ only, a letter first") && !app.Start().RequestCreate(),
+        "a name without a letter gets the rule: [" + text + "]");
+    // A name that is already one says nothing more.
+    app.Start().FillCreateForm("my_game_2", parent);
+    Frame(app, &text);
+    Check(!Has(text, "will be named") && !Has(text, "already exists"), "a name written as a folder needs no remark: [" + text + "]");
+
+    app.Start().FillCreateForm("My Game 2", parent);
+    Frame(app, &text);
+    Check(Has(text, "will be named my_game_2"), "the form shows the name the project will have: [" + text + "]");
+    Click(app, app.Start().LastHotspots().create);
+    Frame(app);
+    Check(fs::exists(parent / "my_game_2" / "project.json") && !fs::exists(parent / "My Game 2")
+            && NamesLibrariesOf(parent / "my_game_2", "my_game_2"),
+        "Create writes the project under the name that was shown");
+    Check(app.Project() != nullptr && !app.Start().Creating(), "and the form closes once the project is open");
+}
+
 /** @brief The curriculum box of the form reaches the generator. */
 void CurriculumIsPassedOn(fs::path const& root)
 {
@@ -244,6 +304,7 @@ int Run()
     {
         CreateWritesTheTemplate(root, known.name);
     }
+    NameIsShownAndChecked(root);
     CurriculumIsPassedOn(root);
     fs::remove_all(root, removed);
 
