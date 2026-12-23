@@ -457,8 +457,9 @@ void ProjectWindow::Open()
     {
         try
         {
-            network_ = std::make_unique<GraphEditorView>(*task_,
-                OpenGraphDocument(project_.Network(), project_.NetworkLayout()),
+            editor::GraphDocument document = OpenGraphDocument(project_.Network(), project_.NetworkLayout());
+            document.SetTeamCriticRequired(ReadsNetworkFile());
+            network_ = std::make_unique<GraphEditorView>(*task_, std::move(document),
                 GraphFiles{project_.Network(), project_.NetworkLayout()});
             network_->SetComponentFolder(project_.Components());
             if (!project_.networkEditable)
@@ -1835,7 +1836,8 @@ bool ProjectWindow::RefuseBrokenNetwork(char const* refused)
         }
         try
         {
-            schema::LoadBlockGraph(project_.Network(), *task);
+            schema::BlockGraphSchema const graphs = schema::LoadBlockGraph(project_.Network(), *task);
+            if (ReadsNetworkFile()) editor::RequireTeamCritic(graphs, *task);
             return false;
         }
         catch (std::exception const& error)
@@ -2010,6 +2012,8 @@ void ProjectWindow::Draw()
         readAgainAt_ = std::chrono::steady_clock::now();
         if (DropPagesOfChangedFiles() || !openIssues_.empty()) ReadAgain();
         if (network_) network_->WatchFile();
+        // A curriculum written, or repaired, after the project was opened: whatever the page shown.
+        if (scenario_.CurriculumProblem().Any()) scenario_.ReloadCurriculumIfChanged();
     }
     frameIssues_ = Issues();
     DrawTopBar();

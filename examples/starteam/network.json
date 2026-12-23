@@ -1,0 +1,47 @@
+{
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "me":       { "type": "input", "from": "observation.me" },
+      "mate":     { "type": "input", "from": "observation.mate" },
+      "room":     { "type": "input", "from": "observation.room" },
+      "features": { "type": "concat" },
+      "trunk":    { "type": "mlp", "layers": 2, "width": 32, "activation": "tanh" },
+      "move":     { "type": "categorical_head" }
+    },
+    "edges": [
+      ["me", "features.in1"], ["mate", "features.in2"], ["room", "features.in3"],
+      ["features", "trunk"], ["trunk", "move"]
+    ]
+  },
+  "critic": {
+    "nodes": {
+      "own":      { "type": "input", "from": "critic.own" },
+      "mean":     { "type": "input", "from": "critic.team_mean" },
+      "together": { "type": "concat" },
+      "trunk":    { "type": "mlp", "layers": 2, "width": 32, "activation": "tanh" },
+      "value":    { "type": "value" }
+    },
+    "edges": [
+      ["own", "together.in1"], ["mean", "together.in2"],
+      ["together", "trunk"], ["trunk", "value"]
+    ]
+  },
+  "team_critic": {
+    "features": "features",
+    "own": "critic.own",
+    "mean": "critic.team_mean",
+    "max": "critic.team_max",
+    "living_fraction": "critic.living",
+    "team_fraction": "critic.team"
+  },
+  "components": ["starteam_visualiser"],
+  "observers": {
+    "nodes": {
+      "robot": { "type": "input", "from": "world.robot" },
+      "scene": { "type": "input", "from": "world.scene" },
+      "watch": { "type": "component:starteam_watch@1", "config": { "port": 47000, "rate": 30 } }
+    },
+    "edges": [ ["robot", "watch.robot"], ["scene", "watch.scene"] ]
+  }
+}

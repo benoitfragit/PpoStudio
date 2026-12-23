@@ -2,7 +2,8 @@
 
 MAPPO is PPO for a team: several agents act together, one actor network is shared by all
 of them, and the critic sees the whole team. This page walks through the `team` template.
-Read [PPO step by step](tutorial-ppo.md) first: everything there still holds.
+Read [PPO step by step](tutorial-ppo.md) first: everything there still holds. To write a team yourself, from an empty
+folder, follow [From scratch, part 2](guides/from-scratch-team.md).
 
 ## 1. Create, build, train
 

@@ -7,7 +7,8 @@
  *        ppokit-studio <project folder>                  open that project
  *        ppokit-studio --check <task.json> <network.json> validate a network, no window
  *
- * --check exits with 0 when the network trains as written (used by the tests).
+ * --check exits with 0 when the network fits the task (used by the tests). ppokit-run also asks for
+ * the "team_critic" section of a team, which a program with its own trainer does not need.
  */
 #include "desktop_window.hpp"
 #include "graph_editor_view.hpp"

@@ -2589,6 +2589,59 @@ void BrokenCurriculumFile(std::filesystem::path const& into)
     WaitForProgram(window);
 }
 
+/** @brief A curriculum written after the project was opened is read, whatever the page shown. */
+void CurriculumWrittenLater(std::filesystem::path const& into)
+{
+    using Section = studio::ProjectWindow::Section;
+    std::filesystem::path const folder = CopyReach(into);
+    std::filesystem::path const file = folder / "curriculum.json";
+    std::string const good = ReadText(file);
+    std::filesystem::remove(file);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(Section::Overview);
+    Frame(window);
+    Check(!window.IssueText(Section::Curriculum).empty(), "a declared curriculum that is not written yet is a problem");
+    std::ofstream(file, std::ios::binary) << good;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    Frame(window);
+    Check(window.IssueText(Section::Curriculum).empty() && window.Shown() == Section::Overview,
+        "once written, its problem goes without opening its page: " + window.IssueText(Section::Curriculum));
+}
+
+/**
+ * @brief ppokit-run refuses a team whose network.json has no "team_critic": the Network page says it
+ *        and Train starts nothing. A project with its own trainer is not asked for it.
+ */
+void TeamWithoutItsCritic(std::filesystem::path const& into)
+{
+    using Section = studio::ProjectWindow::Section;
+    std::filesystem::path const folder = CopyReach(into);
+    std::filesystem::path const team = std::filesystem::path(PPOKIT_FIXTURES) / "team_graph";
+    std::filesystem::copy_file(team / "task.json", folder / "task.json", std::filesystem::copy_options::overwrite_existing);
+    nlohmann::ordered_json network = ReadOrderedJson(team / "network.json");
+    network.erase("team_critic");
+    WriteOrderedJson(folder / "network.json", network);
+    schema::Project project = schema::LoadProject(folder);
+    project.networkLibrary = "ppokit_graph_network";
+    schema::SaveProject(project);
+    {
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        window.Show(Section::Overview);
+        Frame(window);
+        Check(window.IssueText(Section::Network).find("team_critic: missing") != std::string::npos,
+            "a team without its critic is not ready to train: " + window.IssueText(Section::Network));
+        // The answer to Train comes from the file, not from the page.
+        Check(!window.Launch(schema::ProjectCommand::Train) && !window.Running(), "and Train starts nothing");
+    }
+    project.program.executable = "own_trainer";
+    schema::SaveProject(project);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(Section::Overview);
+    Frame(window);
+    Check(window.IssueText(Section::Network).empty(),
+        "a project with its own trainer needs no team_critic: " + window.IssueText(Section::Network));
+}
+
 /**
  * @brief ppokit-run runs the curriculum file project.json declares and no other: without one
  *        the page says so, and a training.json that holds stages is refused as ppokit-run
@@ -3879,6 +3932,8 @@ int Run()
     CurriculumSwitchedOffAndOn(root / "curriculum_off_and_on");
     CurriculumChosenByTheCommand(root / "curriculum_of_the_command");
     BrokenCurriculumFile(root / "broken_curriculum");
+    CurriculumWrittenLater(root / "curriculum_written_later");
+    TeamWithoutItsCritic(root / "team_without_its_critic");
     NoCurriculumUnderTheRunner(root / "no_curriculum");
     ActionKindEditing(root / "action_kind");
     TimeMachineFromTraining(root / "time_machine", programs);
