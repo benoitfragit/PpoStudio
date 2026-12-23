@@ -96,7 +96,11 @@ bool StudioApp::StartDemo()
         return false;
     }
     if (desktopPosition_) project_->SetDesktopPosition(*desktopPosition_);
-    return project_->TrainThenPlay(demo.busy);
+    // Said once: the name is taken by something that is not the demo, and was left alone.
+    std::string const where = demo.avoided.empty() ? std::string()
+        : "The demo is in " + demo.folder.filename().u8string() + ": " + demo.avoided.filename().u8string()
+            + " holds something else, left as it is.";
+    return project_->TrainThenPlay(demo.busy, where);
 }
 
 bool StudioApp::RequestQuit()

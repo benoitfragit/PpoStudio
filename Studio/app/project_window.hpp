@@ -128,9 +128,10 @@ public:
      * @brief The demo of the start screen: trains from zero (a former run is archived), with the
      *        player beside the curves, then plays the BEST in the same player.
      * @param busy Another program trains this project already: nothing starts, and Status() says so.
+     * @param where A sentence on where the demo is, said with the start; empty for nothing.
      * @return False, with the reason in Status(), when it cannot start.
      */
-    bool TrainThenPlay(bool busy);
+    bool TrainThenPlay(bool busy, std::string const& where = {});
     /** @brief Whether a command of the project may start now: it exists, nothing runs, no viewer is closing. */
     bool CanLaunch(schema::ProjectCommand command) const;
     /**

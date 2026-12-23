@@ -23,7 +23,8 @@ a 4-core computer, and its BEST plays. The project is `pong_demo` in the `PPOStu
 folder. Each click, and Train in that project, learns from zero: the former run goes to
 `checkpoints/archive`. The files you changed are kept (after an update of PPOStudio, a changed `task.json`
 becomes `task.json.before-update`); delete the folder to get the original back. If the demo already trains in
-another window, it is opened without starting. The button is absent from a PPOStudio built without its
+another window, it is opened without starting. A folder named `pong_demo` that is not the demo (a project of
+yours, for instance) is never touched: the demo goes to `pong_demo_2`. The button is absent from a PPOStudio built without its
 Pong example.
 
 Open a folder that holds a `project.json`, reopen

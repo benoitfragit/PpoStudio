@@ -855,18 +855,19 @@ bool ProjectWindow::Launch(schema::ProjectCommand command, std::string const& su
     return true;
 }
 
-bool ProjectWindow::TrainThenPlay(bool busy)
+bool ProjectWindow::TrainThenPlay(bool busy, std::string const& where)
 {
+    std::string const place = where.empty() ? std::string() : " " + where;
     if (busy)
     {
         section_ = Section::Run;
-        Report("Already training in another window.", false);
+        Report("Already training in another window." + place, false);
         return false;
     }
     LaunchSettings::Start const chosen = std::exchange(launchSettings_.start, LaunchSettings::Start::Fresh);
     playAfterTraining_ = Launch(schema::ProjectCommand::Train);
     launchSettings_.start = chosen;
-    if (playAfterTraining_) Report("Learning from zero.", false);
+    if (playAfterTraining_) Report("Learning from zero." + place, false);
     return playAfterTraining_;
 }
 
