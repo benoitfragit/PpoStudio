@@ -318,7 +318,8 @@ private:
 The robot needs 40 steps to cross the room, and it has 100.
 
 `observation[0]` to `[4]` are the five names of `observation` in `task.json`, **in the same order**. `world` is for
-the picture, and is empty (`nullptr`) when nobody watches.
+the picture: PPOStudio gives you the place to write its six numbers, even when no window is open. `nullptr` means "no
+place given": a game must never write there, so the line `if (world == nullptr) return;` stays.
 
 **Keep what the agent sees between about -2 and 2.** Large numbers make learning slow or impossible. Here the room is
 already the right size.
@@ -444,7 +445,8 @@ Click **Environment**. The page **Task** shows your game as the agent knows it:
 ![The Task page of Studio: what the agent sees, controls, and is rewarded for](../images/from-scratch/starbot-task.png)
 
 The amber dots in the menu say what is missing: the brain, the training and the evaluation. These are the next three
-steps.
+steps. **Do not click Train yet**, even if **Overview** invites you to: without a brain it stops with `network.json:
+cannot open the file`. Nothing is broken if you did: go on with step 6.
 
 Studio keeps this terminal busy. For the next commands, **open a second terminal**, go to the folder again (`cd
 "$HOME/starbot"`), and type the last line of step 0 again.
@@ -505,7 +507,8 @@ the file `graph.json`: they mean your `network.json`.
    `trunk`.
 6. **Decide.** Type `categ` in the search box, drag **Categorical head**, and name it `move`. Wire `trunk` to `move`.
 
-An amber message in a block says what it still needs. It goes away when you add the next wire.
+An amber message in a block says what it still needs. It goes away when you add the next wire. The block then becomes
+smaller and its dot moves a little: look where the dot is before you start the next wire.
 
 | Block | What it does |
 |---|---|
@@ -523,14 +526,14 @@ network with **one difference**: the last block is **Value** (type `value` in th
 
 ![The critic is built the same way, and ends with a Value block. The line at the bottom says Ready to train](../images/from-scratch/network-critic.gif)
 
-Click **Save**. The line at the bottom says **Ready to train**. The numbers beside the dots are the number of values
+Click **Save**. The line at the bottom says **Ready to train**: it speaks of the network only. The amber dots of
+**Training** and **Evaluation** stay until steps 7 and 8. The numbers beside the dots are the number of values
 in each wire: `vector[5]`, 5 numbers, goes into the neurons, and `vector[1]`, one number, comes out of the critic.
 
 ### What Studio wrote
 
-Open `network.json` again: your drawing is now text. `nodes` are the blocks, `edges` are the wires. If you prefer to
-type, or if your drawing does not work, replace the whole file with this one. It is the same network, with shorter
-lines:
+Open `network.json` again: your drawing is now text. `nodes` are the blocks, `edges` are the wires. This is the same
+network, with shorter lines:
 
 ```json
 {
@@ -565,6 +568,16 @@ lines:
   }
 }
 ```
+
+**You prefer to type, or your drawing does not work?** Use this file instead of your drawing, in this order:
+
+1. In Studio, click **Save** on the page **Network**, even if the drawing is not finished. As long as it has unsaved
+   changes, Studio keeps the drawing and not your file.
+2. Replace the whole content of `network.json` with the text above, and save it in your editor.
+3. Wait a second: Studio shows the new network, and **Ready to train**.
+
+Studio says `network.json changed on disk`? You did 2 before 1. **Do not click Save again**: it would put your drawing
+in the place of the file. Click **‹** at the top left, then **Discard**, and open the project again.
 
 ## 7. Set the training: training.json
 
@@ -642,7 +655,7 @@ on games it never trained on. This is an *evaluation*. Create `eval/validation.j
 | `seeds`, `episodes` | 8 seeds of 8 games: 64 games, the same ones each time |
 | `policy` | `deterministic`: always the move it believes is the best |
 | `during_training` | do it every 10 updates |
-| `gates` | it passes when it catches the star in at least 95 % of the games. `caught` is your metric; `.rate` is the share of "yes" |
+| `gates` | it passes when it catches the star in at least 95 % of the games: 61 of 64. `caught` is your metric; `.rate` is the share of "yes" |
 | `best` | among the agents that pass the gate, keep the best one in its own file, called **BEST**: the one that wins the most, then the fastest one |
 
 We used these 64 games to choose the BEST. Perhaps it was only lucky on them. So the last word belongs to games that
@@ -659,7 +672,11 @@ never chose anything. Create `eval/confirmation.json`:
 }
 ```
 
-It plays 256 games, with other seeds, only when you ask.
+It plays 256 games, with other seeds, only when you ask. It passes from 231 stars.
+
+**Judge with your own metric.** If you make a test in Studio with **+ Add suite**, it proposes `success_rate`. For this
+game, that is not the share of stars: it counts every game that **ended** before the time limit, crashes included. An
+agent that crashes nine times out of ten would pass. Choose `caught.rate` instead.
 
 Your folder is complete:
 
@@ -691,6 +708,14 @@ Click **Train**. That is all: 200 updates take a few seconds.
 - it **climbs** when the robot discovers the star, and that the star pays;
 - it stays **near 0.8**: +1 for the star, minus 0.005 for each step on the way.
 
+The number beside the title is the average of the last five updates; the table under the curve is the last update alone.
+They differ a little. **Has it already caught a star?** Click **Show the reward curves per channel**, then
+**Cumulative**: the line **Star caught** leaves 0 at the first star.
+
+*Going well* and *every check is green* speak of the learning itself: the numbers of PPO are healthy. They do not say
+that the agent plays well. Only the evaluation says that. Here it passes long before the end, and the training still
+does its 200 updates: that is what `project.json` asks.
+
 Then click **Evaluate**, and open **Console** in the menu to read the result:
 
 ```
@@ -699,7 +724,8 @@ evaluation 'starbot_validation' at update 200: 64 episodes, passed  [caught.rate
 ```
 
 `caught.rate 0.988281` means that it caught the star in 98.8 % of the 256 games of the confirmation. You wrote nothing
-about how to go there. (Your numbers may differ a little: another computer or compiler rounds differently.)
+about how to go there. (Your numbers may differ: another computer or compiler rounds differently, and a tiny difference
+grows during a training.)
 
 **Two agents are kept.** LATEST is the one at the end of the training: **Evaluate** judges it. BEST is the best one of
 the training (step 8): **Play** uses it, or LATEST when there is no BEST yet.
@@ -707,11 +733,14 @@ the training (step 8): **Play** uses it, or LATEST when there is no BEST yet.
 The same without Studio, in a terminal:
 
 ```sh
-ppokit-run train --project . --updates 200 --fresh
+ppokit-run train --project . --updates 200 --fresh --history-every 10
 ppokit-run eval --project .
 ```
 
-`--fresh` starts from zero. Without it, `train` continues with the agent you have. In the terminal, `mean return` is
+`--fresh` starts from zero. Without it, `train` continues with the agent you have. `--history-every 10` keeps a copy of
+the agent every 10 updates, as the button **Train** does: **Training → Time machine** needs them to show how it played
+at each moment. When an evaluation does not pass, `eval` ends with the exit code 3: it is a result, not a crash. In the
+terminal, `mean return` is
 the curve of Studio, and `explained variance` says how well the critic guesses: 1 is perfect, 0 is no better than
 always answering the average.
 
@@ -918,13 +947,16 @@ cmake --build build --config Release
 ```
 
 The previous agent learned in a room without a wall. Let a new one try: in Studio, open **Launch settings...**, set
-**Start** to **From scratch**, click **Done**, then click **Train**. In a terminal: `ppokit-run train --project .
---updates 200 --fresh`.
+**Start** to **From scratch**, click **Done**, then click **Train**. **From scratch** is for one training: choose it again
+each time you want a new agent. In a terminal: `ppokit-run train --project . --updates 200 --fresh --history-every 10`.
 
 ![Without a curriculum the reward goes up to -0.5 and stays there: the robot learned to avoid the wall, and never found the star](../images/from-scratch/stuck.png)
 
 The curve goes up to -0.5, then stays there. Under it, **Star caught** is 0. Click **Play**: the robot does not cross
 any more. Click **Evaluate**: `caught.rate 0`.
+
+**Click Evaluate before you read the page Evaluation.** Until then, its line *Last evaluation on demand: passed* is
+still the result of the previous agent, the one of step 9. Both are "update 200", so nothing else tells them apart.
 
 **Why?** Put yourself in its place. It moves at random. Going to the right almost always ends in the wall: -1. Moving
 back and forth on the left until the time is out costs only 100 × 0.005 = 0.5. So it learned, correctly, that
@@ -961,20 +993,36 @@ In `environment.cpp`, piece 1, add this line below `#include "ppokit/environment
 #include <nlohmann/json.hpp>
 ```
 
+Still in piece 1, add this line below `#include <random>`. It is for the error message:
+
+```cpp
+#include <stdexcept>
+```
+
 And at the end of piece 5, just above `private:`, add the function that PPOStudio calls when a stage begins:
 
 ```cpp
-    void ApplyCurriculumStage(std::string const& /*name*/, std::string const& payload)
+    void ApplyCurriculumStage(std::string const& name, std::string const& payload)
     {
         nlohmann::json const stage = nlohmann::json::parse(payload);
-        narrowest_ = stage.at("door_width").at(0).get<double>();
-        widest_ = stage.at("door_width").at(1).get<double>();
+        nlohmann::json const width = stage.value("door_width", nlohmann::json());
+        bool const pair = width.is_array() && width.size() == 2 && width[0].is_number() && width[1].is_number();
+        double const low = pair ? width[0].get<double>() : 0.0;
+        double const high = pair ? width[1].get<double>() : 0.0;
+        if (low < 0.2 || high < low || high > 2.0)
+        {
+            throw std::invalid_argument("stage " + name + ": door_width must be two numbers between 0.2 and 2.0, "
+                "the smaller one first, such as [0.3, 0.3]");
+        }
+        narrowest_ = low;
+        widest_ = high;
     }
 
 ```
 
 `payload` is the part of the stage that is yours: here, the two limits of the width. `Reset` already draws the door
-between them.
+between them. The `if` is there for you: with a wrong number in the file, the training stops at once and names the
+stage. Without it, a door too narrow for the robot would train for nothing, and nobody would say why.
 
 In `CMakeLists.txt`, the game now uses the JSON library, which comes with PPOStudio. Replace its
 `target_link_libraries` line with:
@@ -1034,8 +1082,15 @@ be only a little harder, so that the agent already succeeds in it now and then: 
 last one is the real game. 80 % is a good rule: much more, and it wastes time on easy games; much less, and it moves
 on before it has understood.
 
-During a curriculum, the validation plays the stage being learned. So its score falls when a new stage begins: this is
-normal.
+**Which door does an evaluation play?** During a curriculum, the validation of the training plays the stage being
+learned. So its score falls when a new stage begins: this is normal. When **you** ask, **Evaluate** and `ppokit-run
+eval` judge LATEST on the real game, the door of 0.3. In the middle of the curriculum the two scores can be far apart:
+at update 40, the same agent catches 40 stars of 64 at the stage *medium*, and 9 of 64 with the narrow door. To compare
+on the same door, name the stage:
+
+```sh
+ppokit-run eval --project . --suite starbot_validation --curriculum-stage medium
+```
 
 ### Plug it in
 
@@ -1054,7 +1109,7 @@ In Studio, **Environment → Curriculum** now shows your four stages:
 ![The Curriculum page: four stages, and the rule of the first one](../images/from-scratch/curriculum-page.png)
 
 In **Launch settings...**, set **Start** to **From scratch** again, click **Done**, then click **Train**. In a
-terminal: `ppokit-run train --project . --updates 1500 --fresh`.
+terminal: `ppokit-run train --project . --updates 1500 --fresh --history-every 10`.
 
 ![The same training with the curriculum: the agent passes the four stages one after the other, and the door closes](../images/from-scratch/curriculum.gif)
 
@@ -1066,6 +1121,15 @@ update 48. This training passed its stages at updates 30, 48 and 248, and the la
 evaluation 'starbot_confirmation' at update 730: 256 episodes, passed  [caught.rate 0.941406 ok]
 evaluation 'starbot_validation' at update 730: 64 episodes, passed  [caught.rate 0.96875 ok]
 ```
+
+**Your updates will not be these ones**, and they can be far from them: with the same files and the same seed, another
+computer finished at update 400. What must be the same is the end: the four stages are passed.
+
+**The curriculum is completed, but the confirmation does not pass?** It happens: 230 stars of 256, for example, one too
+few. The training stops at the first validation that reaches 61 of 64, and that one may have been a little lucky. This
+is exactly why you have a confirmation. The agent plays well, but not well enough: try another `"seed"` in
+`training.json`, or the settings of step 12. And once you have used the confirmation to choose, it has chosen something
+too: take new seeds for the last word (`"first": 8001`).
 
 Now click **Play**:
 
@@ -1085,11 +1149,14 @@ It works, so now you can improve it. **Change one thing at a time, and always co
 measure is the update at which the last stage is passed.
 
 In Studio, open **Training → Settings**: click **once** in a number, which selects it, type the new one, press Enter,
-check it, then click **Save**. Or edit `training.json`. First, bigger corrections of the actor (**Learning rate**):
+check it, then click **Save**. The buttons **/2** and **x2** halve it and double it. Or edit
+`training.json`. First, bigger corrections of the actor (**Learning rate**):
 
 ```json
     "actor_learning_rate": 0.001,
 ```
+
+![In Settings: click in Learning rate, type 0.001, press Enter, click Save; then choose From scratch in Launch settings, and click Train](../images/from-scratch/settings.gif)
 
 Then keep it, and ask for more games before the corrections (**Data per update**):
 
@@ -1097,9 +1164,9 @@ Then keep it, and ask for more games before the corrections (**Data per update**
     "rollout_steps": 2048,
 ```
 
-After each change, choose **From scratch** and click **Train**. You should finish near update 630 after the first
-change, and near update 270 with both. To know what each change is worth, we also tried the second one alone, and each
-line with 4 seeds (`"seed"` in `training.json`):
+After each change, choose **From scratch** and click **Train**. We finished at update 630 after the first change, and at
+update 270 with both. To know what each change is worth, we also tried the second one alone, and each line with 4 seeds
+(`"seed"` in `training.json`):
 
 | Settings | Curriculum completed at update, with seeds 1, 2, 3, 4 | Steps played |
 |---|---|---|
@@ -1112,9 +1179,25 @@ With both, the agent needs about three and a half times fewer updates. But an up
 In steps played, the honest price, it is 1.8 times cheaper on average. Look at the last column before you believe a
 table of updates: `rollout_steps` alone gives far fewer updates, and saves few steps.
 
-Look also at how much the results of one line differ: only the seed changed. **One training proves nothing.** Try at
-least 3 or 4 seeds before you say that a setting is better. **Training → Settings → Try a change...** trains several
-seeds for you. It compares the scores after the same number of updates, not the update at which the curriculum ends.
+Look also at how much the results of one line differ: only the seed changed. **One training proves nothing.** On another
+computer the same 16 trainings gave other numbers, from 180 to 880 updates, and two of them ended with a confirmation
+just under its 90 %. But the last line was still the cheapest: 1.7 times fewer steps than the first one, instead of
+1.8. Compare the averages of several seeds, never one training with one training.
+
+**To make this table yourself**, do this for each line, with `"seed"` at 1, then 2, 3 and 4 in `training.json`:
+
+```sh
+ppokit-run train --project . --updates 1500 --fresh --history-every 10
+ppokit-run eval --project . --suite starbot_confirmation
+```
+
+Write down the last update (a training that reaches 1500 has not finished: say so), multiply it by `rollout_steps` to
+get the steps, and note whether the confirmation passes. A setting that is fast and fails is not better.
+
+**Training → Settings → Try a change...** trains several seeds for you, at least 6: with fewer, it cannot tell a
+difference from luck. It answers another question: which value has the best **score** after the same number of updates,
+not which one ends the curriculum first. It does not try **Data per update**, because an update would no longer cost
+the same.
 
 | You see in Progress | Try |
 |---|---|
@@ -1149,6 +1232,11 @@ means, saw a training fail, understood why, and fixed it with a curriculum.
 | `invalid JSON`, `parse error at line 4`, or CMake that cannot read `task.json` | a comma is missing, or there is one too many. Look at the end of the line **before** the one it names |
 | `compiled task contract differs from task.json`, or `rebuild the libraries` | you changed `task.json`: build again |
 | on Windows, the build cannot write a `.dll` that is in use | click **Stop**, close the player and Studio, then build again |
+| `network.json: cannot open the file` | you clicked **Train** before step 6: draw the brain first |
+| `network.json changed on disk` | your drawing and your file differ: see the end of step 6 before you click **Save** again |
+| `door_width must be two numbers` | correct the stage it names in `curriculum.json` |
+| `has no snapshot`, or an empty **Time machine** | the training ran without `--history-every 10`: train again with it |
+| the curriculum is completed, and the confirmation is `not passed` | see the end of step 11 |
 | **Train** is dimmed | the two libraries are not in your folder: build again (step 4) |
 | a page of Studio has an amber dot | hover over it: it names the file and the line |
 | `training.json was not saved: the file changed on disk` | you changed it in Studio and in your editor: open **Training → Settings** and click **Revert** to keep the file |
