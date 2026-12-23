@@ -1,0 +1,31 @@
+{
+  "schema": "ppokit.curriculum/1",
+  "id": "starteam-button",
+  "stages": [
+    {
+      "name": "open",
+      "payload": { "door_width": [1.2, 2.0], "button_size": 3.0 },
+      "promotion": { "source": "episode", "metric": "caught", "window": 100, "threshold": 0.8 }
+    },
+    {
+      "name": "narrow",
+      "payload": { "door_width": [0.4, 1.2], "button_size": 3.0 },
+      "promotion": { "source": "episode", "metric": "caught", "window": 100, "threshold": 0.8 }
+    },
+    {
+      "name": "large-button",
+      "payload": { "door_width": [0.4, 0.8], "button_size": 0.8 },
+      "promotion": { "source": "episode", "metric": "caught", "window": 100, "threshold": 0.8 }
+    },
+    {
+      "name": "medium-button",
+      "payload": { "door_width": [0.4, 0.4], "button_size": 0.4 },
+      "promotion": { "source": "episode", "metric": "caught", "window": 100, "threshold": 0.8 }
+    },
+    {
+      "name": "small-button",
+      "payload": { "door_width": [0.4, 0.4], "button_size": 0.15 },
+      "promotion": { "source": "evaluation", "suite": "starteam_validation", "metric": "caught.rate", "threshold": 0.95 }
+    }
+  ]
+}

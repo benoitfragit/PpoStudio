@@ -1198,7 +1198,7 @@ means, saw a training fail, understood why, and fixed it with a curriculum.
 | **change this game**: try a second door, a moving star, a smaller stride | [Write your own game](write-your-own-game.md): what to change in each file |
 | put the agent in your own program: `ppokit-run export --project . --output robot.h` writes it as one C file | [Ship your agent](ship-your-agent.md) |
 | know what happens inside one update, with the formulas | [PPO step by step](../tutorial-ppo.md) |
-| train a team that plays together | [MAPPO step by step](../tutorial-mappo.md) |
+| train a team that plays together: two robots, a button and a locked door | [From scratch, part 2](from-scratch-team.md) |
 | know every block, or every field of every file | [Network blocks](blocks.md), [Project files](project-files.md) |
 
 ## Something goes wrong

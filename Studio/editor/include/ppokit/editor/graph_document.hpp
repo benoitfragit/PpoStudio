@@ -159,6 +159,12 @@ struct ComponentLibrary final
 /** @brief "component:<name>@<version>", the type of a component node. */
 std::string ComponentType(component::ComponentRef const& component);
 
+/**
+ * @brief Refuses the graph of a team without its "team_critic" section, as the common team learner does.
+ * @throws schema::SchemaError located at "team_critic".
+ */
+void RequireTeamCritic(schema::BlockGraphSchema const& graphs, schema::TaskSchema const& task);
+
 /** @brief Editable actor and critic, with an undo history. */
 class GraphDocument final
 {
@@ -259,6 +265,11 @@ public:
     std::vector<std::string> const& ComponentReferences() const noexcept { return components_; }
     /** @brief The "team_critic" section of a team (MAPPO) graph, as written; null when absent. */
     nlohmann::ordered_json const& TeamCritic() const noexcept { return teamCritic_; }
+    /**
+     * @brief Says that the common team learner trains this graph: Validate then asks for the
+     *        "team_critic" section of a team. A program with its own trainer has no need for it.
+     */
+    void SetTeamCriticRequired(bool required) noexcept { teamCriticRequired_ = required; }
     /** @brief Opens every library of the document (each DLL is loaded once per process). */
     std::vector<ComponentLibrary> ComponentLibraries() const;
     /** @brief Adds a library reference (undoable); a reference already listed is ignored. */
@@ -299,6 +310,7 @@ private:
     std::vector<std::string> components_;
     /** @brief The "team_critic" section, kept as written (null when absent); follows actor renames. */
     nlohmann::ordered_json teamCritic_;
+    bool teamCriticRequired_ = false;
     /** @brief graph.json "initialization", kept as written (absent: uniform). */
     nlohmann::ordered_json initialization_;
     std::filesystem::path directory_;

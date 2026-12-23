@@ -12,6 +12,8 @@ minutes.
   agent playing in a plain C program. Start here.
 - [From scratch](guides/from-scratch.md): an empty folder, then every file typed and explained: the game, the actor and
   the critic, the training settings, the evaluation, the picture and the curriculum.
+- [From scratch, part 2: a team](guides/from-scratch-team.md): the same game with two robots that must help each other,
+  written from an empty folder: one actor for both, a critic that sees the team, a shared reward (MAPPO).
 - [Write your own game](guides/write-your-own-game.md): each file of a small complete game, from its C++ rules
   to its evaluation.
 - [PPO step by step on Pong](tutorial-ppo.md): observation, actions, reward channels,

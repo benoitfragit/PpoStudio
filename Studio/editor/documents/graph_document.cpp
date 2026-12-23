@@ -847,6 +847,15 @@ void GraphDocument::Redo()
     redo_.pop_back();
 }
 
+void RequireTeamCritic(schema::BlockGraphSchema const& graphs, schema::TaskSchema const& task)
+{
+    if (task.maximumAgents > 1 && !graphs.teamCritic)
+    {
+        throw schema::SchemaError("network.json", "team_critic",
+            "missing: it says what the critic of a team sees. It is not drawn here: write it in the file");
+    }
+}
+
 Validation GraphDocument::Validate(schema::TaskSchema const& task) const
 {
     Validation validation;
@@ -854,6 +863,7 @@ Validation GraphDocument::Validate(schema::TaskSchema const& task) const
     {
         std::filesystem::path const directory = directory_.empty() ? std::filesystem::current_path() : directory_;
         schema::BlockGraphSchema const graphs = schema::ParseBlockGraph(GraphJson(), "network.json", task, directory);
+        if (teamCriticRequired_) RequireTeamCritic(graphs, task);
         validation.valid = true;
         validation.actorShapes = Shapes(graphs.actor);
         validation.criticShapes = Shapes(graphs.critic);

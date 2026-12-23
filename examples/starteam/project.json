@@ -1,0 +1,14 @@
+{
+  "schema": "ppokit.project/1",
+  "name": "starteam",
+  "controlProtocol": "udp/1",
+  "program": {
+    "executable": "ppokit-run",
+    "train": ["train", "--project", "{project}", "--updates", "1500", "--history-every", "10"],
+    "evaluate": ["eval", "--project", "{project}"],
+    "inference": ["play", "--project", "{project}"]
+  },
+  "libraries": { "environment": "starteam_environment", "network": "ppokit_graph_network" },
+  "externalCurriculum": "curriculum.json",
+  "externalCurriculumProgress": "checkpoints/curriculum-status.json"
+}

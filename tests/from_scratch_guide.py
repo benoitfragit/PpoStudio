@@ -212,17 +212,21 @@ class Reader:
         replace_once(training, '    "rollout_steps": 1024,\n', steps)
 
     def the_folder_is_the_example(self):
-        for expected in sorted(path for path in EXAMPLE.rglob("*") if path.is_file() and path.name != "README.md"):
-            name = expected.relative_to(EXAMPLE)
+        self.compare(EXAMPLE)
+
+    def compare(self, folder):
+        for expected in sorted(path for path in folder.rglob("*") if path.is_file() and path.name != "README.md"):
+            name = expected.relative_to(folder)
             written, example = (self.work / name).read_text(encoding="utf-8"), expected.read_text(encoding="utf-8")
             same = json.loads(written) == json.loads(example) if name.suffix == ".json" else written == example
             if not same:
-                raise SystemExit(f"{name} written from the guide is not the one of examples/starbot")
+                raise SystemExit(f"{name} written from the guide is not the one of examples/{folder.name}")
 
 
-def main():
+def follow(description, name, reader_of, steps):
+    """Runs these steps of a reader in an empty folder called `name`, with the options of the command line."""
     sys.stdout.reconfigure(errors="replace")
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--prefix", type=pathlib.Path, required=True, help="where PPOStudio is installed")
     parser.add_argument("--work", type=pathlib.Path, help="an empty folder to keep; by default one that is removed")
     parser.add_argument("--configuration", default="Release")
@@ -230,16 +234,21 @@ def main():
     if options.work and options.work.exists() and any(options.work.iterdir()):
         raise SystemExit(f"{options.work} is not empty")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
-        work = (options.work or pathlib.Path(temporary) / "starbot").resolve()
+        work = (options.work or pathlib.Path(temporary) / name).resolve()
         work.mkdir(parents=True, exist_ok=True)
-        reader = Reader(Guide(GUIDE.read_text(encoding="utf-8")), options.prefix.resolve(), work, options.configuration)
-        for step in (reader.steps_2_to_4_the_game, reader.steps_5_to_8_the_project, reader.step_9_train,
-                     reader.step_10_the_picture, reader.step_11_the_narrow_door, reader.step_11_the_curriculum,
-                     reader.step_11_the_stage_that_an_evaluation_plays, reader.step_11_what_a_wrong_door_says,
-                     reader.steps_11_and_12_the_commands, reader.step_12_the_settings, reader.the_folder_is_the_example):
-            print(f"== {step.__name__.replace('_', ' ')}", flush=True)
-            step()
+        reader = reader_of(options.prefix.resolve(), work, options.configuration)
+        for step in steps:
+            print(f"== {step.replace('_', ' ')}", flush=True)
+            getattr(reader, step)()
     print("The guide gives what it says.")
+
+
+def main():
+    return follow(__doc__, "starbot", lambda *place: Reader(Guide(GUIDE.read_text(encoding="utf-8")), *place),
+                  ("steps_2_to_4_the_game", "steps_5_to_8_the_project", "step_9_train",
+                   "step_10_the_picture", "step_11_the_narrow_door", "step_11_the_curriculum",
+                   "step_11_the_stage_that_an_evaluation_plays", "step_11_what_a_wrong_door_says",
+                   "steps_11_and_12_the_commands", "step_12_the_settings", "the_folder_is_the_example"))
 
 
 if __name__ == "__main__":

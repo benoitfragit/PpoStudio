@@ -637,6 +637,16 @@ void TeamCritic()
     auto const critic = schema::ParseBlockGraph(document.GraphJson(), "network.json", task);
     Check(critic.teamCritic && critic.teamCritic->features == "embed",
         "team critic: a critic node of the same name is another block");
+
+    // The common learner refuses a team without this section: the editor must not say that it is ready.
+    nlohmann::json graph = nlohmann::json::parse(ReadFile(PPOKIT_TEAM_GRAPH_PROJECT "/network.json"));
+    graph.erase("team_critic");
+    GraphDocument unfinished = GraphDocument::Open(graph.dump());
+    Check(unfinished.Validate(task).valid, "team critic: a program with its own trainer does not need the section");
+    unfinished.SetTeamCriticRequired(true);
+    auto const missing = unfinished.Validate(task);
+    Check(!missing.valid && missing.message.find("team_critic: missing") != std::string::npos,
+        "team critic: a team graph without the section is not ready to train");
 }
 
 /** @brief The three head kinds are offered, and each is described by the task actions it produces. */
