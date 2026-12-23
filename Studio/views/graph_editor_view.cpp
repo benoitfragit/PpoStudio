@@ -574,8 +574,7 @@ void GraphEditorView::DrawNetworkTabs()
     }
     ImGui::SameLine();
     if (ToggleChip("Observers", network_ == Network::Observers,
-            "Visualiseur blocks: watch observations, world state, actions and rewards after each step. "
-            "They never change the networks."))
+            "The visualiser that shows the game. It never changes the networks."))
     {
         ShowNetwork(Network::Observers);
     }
@@ -2423,19 +2422,14 @@ void GraphEditorView::DrawStatus()
     }
     if (ReadOnly())
     {
-        std::string const reason = "Read only. "
-            + (readOnlyReason_.empty() ? std::string("An active run owns this configuration: stop it before changing the network.")
-                                       : readOnlyReason_);
+        std::string const reason =
+            readOnlyReason_.empty() ? std::string("Read only while a program runs.") : "Read only. " + readOnlyReason_;
         MutedWrapped(reason.c_str());
     }
     if (!message_.empty())
     {
         ImGui::TextDisabled("%s", message_.c_str());
     }
-    ImGui::PushStyleColor(ImGuiCol_Text, FaintText);
-    ImGui::TextWrapped("Drag from a pin to another pin to connect \xC2\xB7 select a wire or a block and press Del to "
-                       "remove it \xC2\xB7 double-click a block for its settings \xC2\xB7 right-click it for more");
-    ImGui::PopStyleColor();
 }
 
 void GraphEditorView::HandleShortcuts()

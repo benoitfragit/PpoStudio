@@ -27,6 +27,7 @@
 #include "ppokit/editor/run_compare.hpp"
 #include "ppokit/editor/seed_comparison.hpp"
 #include "ppokit/editor/settings_layout.hpp"
+#include "ppokit/editor/training_lock.hpp"
 #include "ppokit/editor/tune_document.hpp"
 #include "ppokit/eval/evaluation.hpp"
 #include "ppokit/runtime/publication.hpp"
@@ -251,23 +252,7 @@ void RequireJournal(schema::Project const& project, std::string const& command)
  */
 bool NoLongerTrains(fs::path const& journal)
 {
-    fs::path const file = fs::absolute(journal);
-    std::error_code error;
-    if (!fs::exists(file.parent_path() / runtime::WriterLockFileName, error)) return true;
-    try
-    {
-        runtime::WriterLock const probe({file});
-        return true;
-    }
-    catch (runtime::WriterLockHeld const&)
-    {
-        return false;
-    }
-    catch (std::exception const&)
-    {
-        // A folder whose lock cannot be opened is not being written by a training of this user.
-        return true;
-    }
+    return editor::ReadTrainingLock(journal) != editor::TrainingLock::Held;
 }
 
 /** @brief Refuse a suite that neither project declares nor has evaluated: a mistyped name. */

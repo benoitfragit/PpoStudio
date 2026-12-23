@@ -197,7 +197,7 @@ ppokit-run eval --replay --xray --project . --suite mypong_validation
 ```
 
 ```
-Model LATEST  /tmp/docs-check/agents/mypong/checkpoints/policy.ppokit
+Model LATEST  /home/me/mypong/checkpoints/policy.ppokit
 SHA-256 a696227c2279aa9935a732723318b406c5cb8af90f2ca5ae33ffa7b734b53b8e  update 150
 Replay of 11476 frames: ./checkpoints/evaluation_mypong_validation.ppkr
 X-ray of 11476 records (verified): ./checkpoints/evaluation_mypong_validation.xray
@@ -477,7 +477,7 @@ ppokit-run transfer --project tr/mypong --from agents/mypong/checkpoints/latest.
 ```
 
 ```
-Transferred /tmp/docs-check/agents/mypong/checkpoints/latest.ppokit (training, update 150, environment '') to tr/mypong/checkpoints/latest.ppokit for the environment ''.
+Transferred /home/me/agents/mypong/checkpoints/latest.ppokit (training, update 150, environment '') to tr/mypong/checkpoints/latest.ppokit for the environment ''.
 ```
 
 A second time: `ppokit-run: nothing is overwritten: transfer destination is already in use: tr/mypong/checkpoints/latest.ppokit`.
@@ -680,7 +680,7 @@ change...** in Studio. The spec (`ppokit.sweep/1`):
 ```
 
 ```
-Sweep: 4 runs (2 settings x 1 weight sets x 2 seeds), 4 to run, 2 at once, 100 updates each, into /tmp/docs-check/agents/lr.sweep.sweep.
+Sweep: 4 runs (2 settings x 1 weight sets x 2 seeds), 4 to run, 2 at once, 100 updates each, into /home/me/lr.sweep.sweep.
   start base__base__seed1
 ...
 Ranked by success.rate (higher is better; fewer failed seeds first; ties: higher mean return) on suite 'mypong_validation' (mean over the evaluated seeds; no configuration is promoted):
@@ -1002,7 +1002,7 @@ Writes the actor as one C99 header. Default model: the BEST if there is one, els
 latest policy. `--name` changes the prefix of the generated names (default `policy`).
 
 ```
-Exported ./checkpoints/policy.ppokit (task 'mypong', 5 observations, 1 actions) to /tmp/docs-check/pong_policy.h.
+Exported ./checkpoints/policy.ppokit (task 'mypong', 5 observations, 1 actions) to pong_policy.h.
 Use it: #define POLICY_IMPLEMENTATION in one source file, include the header, then policy_reset(&state) and policy_act(&state, observation, action).
 ```
 
@@ -1030,7 +1030,7 @@ Benchmark of 'mypong' (.): 3 updates, 1 environment, nothing is written into the
   update       0.0068 s/update  75818 rows/s  (512 rows)
   inference    1 agent: median 0.90 us, p99 1.39 us  (20000 calls)
 Medians over 3 updates; collection on 1 thread, updates on up to 4, 4 processors.
-Measures written to /tmp/docs-check/bench.json.
+Measures written to /home/me/mypong/bench.json.
 ```
 
 What the figures mean and how to act on them: [Performance](performance.md).

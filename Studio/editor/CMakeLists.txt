@@ -8,6 +8,7 @@ add_library(ppokit_editor STATIC
     project/program_failure.cpp
     project/run_training_state.cpp
     project/trained_agents.cpp
+    project/training_lock.cpp
     project/task_actions.cpp
     project/task_rewards.cpp
     documents/graph_document.cpp

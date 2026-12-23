@@ -199,7 +199,9 @@ std::size_t EvaluationDocument::Add()
 {
     EditableSuite suite;
     suite.name = FreeName("evaluation");
-    suite.gates.push_back({"success_rate", true, 0.9});
+    // success_rate counts the episodes that ended, lost ones included: the task's own success is better.
+    bool const ownSuccess = std::find(metricNames_.begin(), metricNames_.end(), "success.rate") != metricNames_.end();
+    suite.gates.push_back({ownSuccess ? "success.rate" : "success_rate", true, 0.9});
     suites_.push_back(std::move(suite));
     return suites_.size() - 1;
 }

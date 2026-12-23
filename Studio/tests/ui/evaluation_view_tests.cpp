@@ -179,6 +179,14 @@ int Run()
 
         Click(view, nullptr, view.LastHotspots().addSuite);
         Check(view.Document().Suites().size() == 1, "\"+ Add suite\" adds a suite");
+        Check(view.Document().Suites().front().gates.front().metric == "success_rate",
+            "a task without a success of its own is checked on success_rate");
+        ppokit::schema::EpisodeMetric success = metrics.front();
+        success.name = "success";
+        ppokit::editor::EvaluationDocument winning(folder, {success});
+        std::string const proposed = winning.Suite(winning.Add()).gates.front().metric;
+        Check(proposed == "success.rate" && winning.Problem(0).empty(),
+            "a task with a success metric is checked on it: " + proposed + " " + winning.Problem(0));
         std::size_t const added = 0;
         auto const fresh = Frame(view, nullptr);
         Check(Has(fresh, "Unsaved changes") && !Has(fresh, "cannot run")
@@ -274,6 +282,19 @@ int Run()
         fs::remove(resultFile);
         Check(Frame(view, nullptr).find("Last evaluation on demand") == std::string::npos,
             "removing the report clears its old result");
+        // An evaluation of the latest agent goes once a later campaign says how that agent does now.
+        standalone["policy_role"] = "LATEST";
+        std::ofstream(resultFile) << standalone.dump();
+        ppokit::runtime::RunLog later;
+        later.evaluations.resize(1);
+        later.evaluations[0].suite = "validation";
+        later.evaluations[0].update = 600;
+        Check(Frame(view, &later).find("Last evaluation on demand") != std::string::npos, "the evaluation of update 610 is the newest result");
+        later.evaluations[0].update = 700;
+        Check(Frame(view, &later).find("Last evaluation on demand") == std::string::npos, "the campaign of update 700 replaces it");
+        fs::remove(resultFile);
+        Frame(view, nullptr);
+        standalone["policy_role"] = "HISTORICAL_BEST";
         standalone["suite"] = "another_suite";
         std::ofstream(resultFile) << standalone.dump();
         Check(Frame(view, nullptr).find("another_suite") != std::string::npos, "a report filed under the wrong suite is identified");

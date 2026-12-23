@@ -13,6 +13,7 @@
 
 #include "ppokit/ipc/control.hpp"
 #include "ppokit/runtime/run_log.hpp"
+#include "ppokit/runtime/writer_lock.hpp"
 #include "ppokit/runtime/weight_request.hpp"
 #include "ppokit/schema/project.hpp"
 
@@ -329,6 +330,47 @@ void RunState()
     std::filesystem::remove(path, ignored);
 }
 
+/** @brief A training of a terminal holds the writer lock of the project: its end shows as soon as it lets it go. */
+void TerminalRun()
+{
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_dashboard_terminal";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    std::filesystem::path const path = folder / "metrics.jsonl";
+    WriteRun(path, true);
+    studio::TrainingDashboardView view(path);
+    std::string text;
+    auto const after = [&view, &text](std::chrono::milliseconds wait)
+    {
+        std::this_thread::sleep_for(wait);
+        view.PollElsewhere();
+        text.clear();
+        Frame(view, &text);
+    };
+    after(std::chrono::milliseconds(0));
+    Check(!view.TrainsElsewhere() && view.Trains(), "without a lock the age of the journal says it: " + text);
+    {
+        runtime::WriterLock const training({path});
+        after(std::chrono::milliseconds(1100));
+        // An update may last longer than the age that means "stopped": the lock says it still trains.
+        std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
+        view.Refresh();
+        after(std::chrono::milliseconds(1100));
+        Check(view.TrainsElsewhere() && view.Trains() && Has(text, "training (last update"), "it trains in a terminal: " + text);
+    }
+    std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now());
+    view.Refresh();
+    after(std::chrono::milliseconds(1100));
+    Check(!view.TrainsElsewhere() && !view.Trains() && Has(text, "ended (last update"), "its end is said at once: " + text);
+    std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
+    studio::TrainingDashboardView opened(path);
+    opened.PollElsewhere();
+    text.clear();
+    Frame(opened, &text);
+    Check(Has(text, "ended (last update"), "a project opened long after says it too, not \"stopped or paused\": " + text);
+    std::filesystem::remove_all(folder);
+}
+
 /** @brief "Open report" writes the page beside the journal, then hands it to the browser once. */
 void Report()
 {
@@ -560,6 +602,7 @@ int Run()
     MissingXrayIsAskedFor();
 #endif
     RunState();
+    TerminalRun();
     Report();
 
     // A masked set can produce a record without a single observed output.

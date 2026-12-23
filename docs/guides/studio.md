@@ -65,7 +65,8 @@ changes keeps them, and its Save then writes nothing: "Not saved: the file chang
 Revert, then change it again." On the Network page, a second Ctrl+S replaces the file.
 
 **Launch settings...** opens a small panel with the choices of this window: **Start** (as the project
-says, continue, or from scratch: the former run is archived), **Length** (more updates, or up to an
+says, continue, or from scratch: the former run is archived, and the next Train continues the new
+one), **Length** (more updates, or up to an
 update; by default the length written in `project.json`, else 100 more updates) and **History**
 (**Keep learning history**, `--history-every`, needed by the Time machine; already ticked when
 the project asks for it, as Pong does). Behind **Show N advanced settings**: probes, threads, the
@@ -175,8 +176,9 @@ This tab edits the PPO settings in `training.json`. A status line says whether t
 together. The five settings that matter most come first (learning rate, horizon, data per update,
 exploration, parallel environments), each with its state ("default", or a Reset link when
 `training.json` sets it). The **?** beside a name says what the setting does. Rates and
-sizes have **/2** and **x2** beside the number. The rest is behind **Show N advanced settings**. In a narrow window each
-control moves below its name.
+sizes have **/2** and **x2** beside the number. The rest is behind **Show N advanced settings**.
+A setting the training would not use (the end of a schedule that is off) is not shown.
+In a narrow window each control moves below its name.
 
 Under the settings, two buttons help you to improve them.
 
@@ -322,14 +324,15 @@ The rules are a table:
 | **Keep as BEST** | the criteria that decide whether a passing agent replaces the BEST. A new project has two, on the suite that runs during training; a suite without any says **Never**, until you add one with **Change** |
 | **Name** | the name of the suite and of its file, with **Duplicate** and **Remove** |
 
-The results are below: the BEST, the last evaluation on demand, then the campaigns of the training,
-newest first, with "passed" or the first condition that failed. A suite that `ppokit-run` would refuse
+The results are below: the BEST, the last evaluation on demand (until a later campaign replaces
+it), then the campaigns of the training, newest first, with "passed" or the first condition that failed. A suite that `ppokit-run` would refuse
 is never saved.
 
 In BEST results, **termination rate** is the built-in `success_rate`, the fraction of
 episodes that ended by termination instead of truncation. A missed ball ends a
 Pong episode too. Use the task metric `success.rate` to gate or rank Pong by
-wins. Check the default `success_rate` gate when adding a suite.
+wins. A suite made with **+ Add suite** proposes `success.rate` when the task has a `success`
+metric, else `success_rate`.
 
 ### Console
 
@@ -339,5 +342,8 @@ What `ppokit-run` printed for the last Train, Evaluate, Play or timeline.
 
 The Studio supervises a run through a UDP session (`"controlProtocol": "udp/1"` in
 `project.json`): pause, resume, stop with a save, reward weights applied at the next update
-boundary. A training started from a terminal is not supervised; the Progress tab still follows
-its journal.
+boundary. A training started from a terminal is not supervised: the top bar says "Training
+elsewhere", Train is dimmed until it ends, and the Progress tab follows its journal. To pause it and
+change its weights from the Studio, choose **... > Connect a terminal run** on the Progress tab (a
+link on the page itself before the first curves), then start it with the argument that
+**Copy --control argument** gives.

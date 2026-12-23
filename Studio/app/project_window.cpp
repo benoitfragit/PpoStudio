@@ -281,6 +281,8 @@ constexpr float SharedWindowInEms = 72.F;
 constexpr float RunStateDotInEms = 0.42F;
 /** @brief Label of the button of the launch settings (launch_settings.cpp), to reserve its width. */
 constexpr char LaunchSettingsLabel[] = "Launch settings...";
+/** @brief Why the viewer cannot open: no observer of the network draws the game. */
+constexpr char NoVisualiserText[] = "This project has no visualiser to show the game.";
 /** @brief Width of the selector of an action's kind, in font sizes. */
 constexpr float ActionKindSelectorWidthInEms = 9.F;
 /** @brief Width, in font sizes, of the selector of the environment the viewer watches. */
@@ -1102,6 +1104,9 @@ bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& sui
         return false;
     }
     running_ = command;
+    std::error_code noCheckpoint;
+    auto const checkpointTime = std::filesystem::last_write_time(project_.LatestCheckpoint(), noCheckpoint);
+    checkpointBefore_ = noCheckpoint ? std::nullopt : std::optional(checkpointTime);
     timelineRunning_ = false;
     tuneRunning_ = false;
     trialRunning_ = false;
@@ -1157,6 +1162,17 @@ bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& sui
         }
     }
     return true;
+}
+
+void ProjectWindow::StartOverOnlyOnce()
+{
+    std::error_code error;
+    auto const written = std::filesystem::last_write_time(project_.LatestCheckpoint(), error);
+    bool const trained = !error && (!checkpointBefore_ || written != *checkpointBefore_);
+    if (trained && launchSettings_.start == LaunchSettings::Start::Fresh)
+    {
+        launchSettings_.start = LaunchSettings::Start::Project;
+    }
 }
 
 bool ProjectWindow::TrainThenPlay(bool busy, std::string const& where)
@@ -1490,7 +1506,11 @@ void ProjectWindow::Poll()
         viewer_.Kill();
     }
     PollViewerOutput();
-    if (dashboard_) dashboard_->PollReport();
+    if (dashboard_)
+    {
+        dashboard_->PollReport();
+        dashboard_->PollElsewhere();
+    }
     if (!viewer_.Running()) { viewerControl_.reset(); viewerStopAt_.reset(); }
     StartPendingReplayViewer();
     if (livePending_ && !viewer_.Running())
@@ -1524,6 +1544,7 @@ void ProjectWindow::Poll()
         int const code = process_.ExitCode().value_or(-1);
         for (std::string& line : process_.TakeLines()) ReadProgramLine(std::move(line));
         console_.push_back("< exit code " + std::to_string(code));
+        if (*running_ == schema::ProjectCommand::Train) StartOverOnlyOnce();
         std::string const what = timelineRunning_ ? "The timeline build"
             : (trialRunning_ ? "The trial" : tuneRunning_ ? "The search of settings" : *running_ == schema::ProjectCommand::Inference ? "Play" : schema::CommandName(*running_));
         ReportEnd(what, code);
@@ -1540,7 +1561,10 @@ void ProjectWindow::Poll()
         if (*running_ == schema::ProjectCommand::Train) dashboard_->TrainingEnded();
         if (std::exchange(recordingXray_, false)) dashboard_->XrayRecorded();
         if (evaluation_ && *running_ != schema::ProjectCommand::Inference && !timelineRunning_ && !tuneRunning_)
+        {
+            dashboard_->Refresh();
             evaluation_->RefreshResults();
+        }
         // A search just wrote its summary: the Training page reads it again.
         if (tuneRunning_ && training_ && training_->Tune() != nullptr) training_->Tune()->Refresh();
         if (trialRunning_ && training_ && training_->Trial() != nullptr) training_->Trial()->Refresh();
@@ -2045,10 +2069,11 @@ std::string ProjectWindow::RunStateText() const
     }
     if (control_)
     {
-        // A run started from a terminal and followed here (Run > Connect a command-line run).
-        return control_->Connected() ? std::string("Command-line run \xC2\xB7 ") + ipc::Name(control_->LastState())
-                                     : std::string("Waiting for the command-line run");
+        // A run started from a terminal and followed here (Progress > ... > Connect a terminal run).
+        return control_->Connected() ? std::string("Terminal run \xC2\xB7 ") + ipc::Name(control_->LastState())
+                                     : std::string("Waiting for the terminal run");
     }
+    if (dashboard_ && dashboard_->TrainsElsewhere()) return "Training elsewhere";
     return "Idle";
 }
 
@@ -2105,7 +2130,9 @@ float ProjectWindow::LaunchActionsWidth() const
 
 bool ProjectWindow::CanLaunch(schema::ProjectCommand command) const
 {
-    return schema::CommandArguments(project_, command).has_value() && !ConfigurationLocked() && !viewerStopAt_;
+    // Two trainings never write in one project.
+    bool const taken = command == schema::ProjectCommand::Train && dashboard_ && dashboard_->TrainsElsewhere();
+    return schema::CommandArguments(project_, command).has_value() && !ConfigurationLocked() && !viewerStopAt_ && !taken;
 }
 
 void ProjectWindow::DrawLaunchActions()
@@ -2118,7 +2145,7 @@ void ProjectWindow::DrawLaunchActions()
     }
     if (Pausable())
     {
-        // A command-line run followed here can be paused; its own terminal stops it.
+        // A terminal run followed here can be paused; its own terminal stops it.
         DrawPauseButton();
         ImGui::SameLine();
     }
@@ -2138,6 +2165,10 @@ void ProjectWindow::DrawLaunchActions()
         else if (!nothing.empty())
         {
             help = nothing;
+        }
+        else if (primary && dashboard_ && dashboard_->TrainsElsewhere())
+        {
+            help = "A training already runs in this project, in a terminal or another window.";
         }
         else if (primary && offered && !trainStart_.empty())
         {
@@ -2302,7 +2333,7 @@ void ProjectWindow::OpenViewer(bool const quietWithoutVisualiseur)
     {
         if (!quietWithoutVisualiseur)
         {
-            Report("The project's task.json must be valid to find its Visualiseur.", true);
+            Report("The visualiser cannot be found: task.json has an error.", true);
         }
         return;
     }
@@ -2347,12 +2378,12 @@ void ProjectWindow::OpenViewer(bool const quietWithoutVisualiseur)
                 ImVec2 const window = ImGui::GetIO().DisplaySize;
                 playerWindow_ = ImVec4(desktopPosition_->x, desktopPosition_->y, window.x, window.y);
             }
-            if (!quietWithoutVisualiseur) Report("Viewer opened on '" + observer.name + "' (UDP port " + std::to_string(*port) + ").", false);
+            if (!quietWithoutVisualiseur) Report("Viewer opened.", false);
             return;
         }
         if (!quietWithoutVisualiseur)
         {
-            Report("No Visualiseur in the Observers canvas sends frames (an observer with a \"port\" setting).", true);
+            Report(NoVisualiserText, true);
         }
     }
     catch (std::exception const& error)
@@ -2856,7 +2887,8 @@ void ProjectWindow::OpenCurriculum()
 
 void ProjectWindow::DrawNetwork()
 {
-    ViewHeader("Network", "The blocks that turn what the agent sees into actions.");
+    ViewHeader("Network", "The blocks that turn what the agent sees into actions.\n"
+                          "Drag from pin to pin to connect. Double-click a block for its settings. Del removes.");
     if (network_)
     {
         network_->Draw();
@@ -3476,6 +3508,7 @@ void ProjectWindow::DrawRun()
         }
         DrawWatchedEnvironment();
         if (control_) DrawCommandLineRun();
+        dashboard_->OfferConnection(!control_ && !running_ && TrainsWithRunner());
         RefreshCurriculum();
         dashboard_->SetCurriculumCompleted(project_.RunsCommonCurriculum()
             && scenario_.SavedCurriculum().kind == editor::CurriculumResume::Kind::Completed);
@@ -3486,8 +3519,9 @@ void ProjectWindow::DrawRun()
             OpenTrainingSetting(*setting);
         }
         DrawLastConsoleLine();
-        // Rarely needed: under everything else until it is used.
-        if (!control_) DrawCommandLineRun();
+        // Rarely needed: in the "..." menu, and under everything else before the first curves.
+        if (dashboard_->TakeConnectionRequest()) ConnectTerminalRun();
+        if (!control_ && dashboard_->Log() == nullptr) DrawCommandLineRun();
     }
     EndViewColumn();
 }
@@ -3564,7 +3598,7 @@ std::filesystem::path ProjectWindow::VisualiseurLibrary(std::string& problem) co
 {
     if (!task_)
     {
-        problem = "The project's task.json must be valid to find its Visualiseur.";
+        problem = "The visualiser cannot be found: task.json has an error.";
         return {};
     }
     try
@@ -3577,8 +3611,7 @@ std::filesystem::path ProjectWindow::VisualiseurLibrary(std::string& problem) co
                 return observer.component.library->Path();
             }
         }
-        problem = "Play needs a Visualiseur: an observer of the Observers canvas (Network) that draws the world "
-                  "of the task.";
+        problem = NoVisualiserText;
     }
     catch (std::exception const& error)
     {
@@ -3721,18 +3754,13 @@ bool ProjectWindow::StartReplayViewer(ReplayRequest const& request)
         Report(error.what(), true);
         return false;
     }
+    std::string const opened = "Replay of " + request.replays[request.first].label + " opened.";
     if (request.shift)
     {
-        Report("Viewer opened on " + request.replays[request.first].label + ", paused: F8 raises and F7 lowers "
-                + request.shift->name + ", R puts it back. Space plays; pause again to try another moment.",
-            false);
+        Report(opened + " F8 raises and F7 lowers " + request.shift->name + ", R puts it back.", false);
         return true;
     }
-    Report("Viewer opened on " + request.replays[request.first].label + " ("
-            + std::to_string(request.replays.size()) + (request.replays.size() == 1 ? " replay" : " replays")
-            + "): PageDown and PageUp change snapshot at the same step (the last wraps to the first); X shows the "
-              "X-ray when it was recorded.",
-        false);
+    Report(opened, false);
     return true;
 }
 
@@ -3757,6 +3785,19 @@ void ProjectWindow::DrawTimeMachine()
     }
 }
 
+void ProjectWindow::ConnectTerminalRun()
+{
+    try
+    {
+        control_ = std::make_unique<ipc::Supervisor>();
+        dashboard_->SetSupervisor(control_.get());
+    }
+    catch (std::exception const& error)
+    {
+        Report(error.what(), true);
+    }
+}
+
 void ProjectWindow::DrawCommandLineRun()
 {
     if (running_ || !TrainsWithRunner())
@@ -3765,13 +3806,8 @@ void ProjectWindow::DrawCommandLineRun()
     }
     if (!control_)
     {
-        if (ImGui::TextLink("Connect a command-line run"))
-        {
-            try { control_ = std::make_unique<ipc::Supervisor>(); dashboard_->SetSupervisor(control_.get()); }
-            catch (std::exception const& error) { Report(error.what(), true); }
-        }
-        ItemTooltip("Follow and steer a ppokit-run started from a terminal: it gives a private argument to add "
-                    "to its command line.");
+        if (ImGui::TextLink(ConnectRunLabel)) ConnectTerminalRun();
+        ItemTooltip(ConnectRunHelp);
         return;
     }
     if (ImGui::Button("Copy --control argument"))

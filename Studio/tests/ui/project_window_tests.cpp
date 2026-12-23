@@ -17,6 +17,7 @@
 #include "ppokit/editor/tune_document.hpp"
 #include "ppokit/runtime/curriculum.hpp"
 #include "ppokit/runtime/run_log.hpp"
+#include "ppokit/runtime/writer_lock.hpp"
 #include "ppokit/schema/project.hpp"
 
 #include <imgui.h>
@@ -226,14 +227,28 @@ struct LaunchSettingsHost
     ImVec2 buttonCenter{};
     /** @brief False for a project with its own program: only the stop timeout is offered. */
     bool runnerOptions = true;
+    /** @brief Where the button is drawn, from the left of the window. */
+    float left = 0.F;
 
     void Draw()
     {
+        if (left > 0.F) ImGui::SetCursorPosX(left);
         ImVec2 const topLeft = ImGui::GetCursorScreenPos();
         buttonCenter = ImVec2(topLeft.x + ImGui::CalcTextSize("Launch settings...").x * 0.5F
                 + ImGui::GetStyle().FramePadding.x,
             topLeft.y + ImGui::GetFrameHeight() * 0.5F);
         settings.Draw(project, {}, runnerOptions);
+    }
+
+    /** @brief The panel of the settings, or null when it is closed. */
+    static ImGuiWindow const* Popup()
+    {
+        ImGuiWindow const* popup = nullptr;
+        for (ImGuiWindow const* window : ImGui::GetCurrentContext()->Windows)
+        {
+            if (window->Active && !window->Hidden && (window->Flags & ImGuiWindowFlags_Popup) != 0) popup = window;
+        }
+        return popup;
     }
 };
 
@@ -250,12 +265,7 @@ void LaunchSettingsPanel(std::filesystem::path const& folder)
     Frame(host);
     Click(host, host.buttonCenter);
     Frame(host);
-    ImGuiWindow const* popup = nullptr;
-    for (ImGuiWindow const* window : ImGui::GetCurrentContext()->Windows)
-    {
-        if (window->Active && !window->Hidden && (window->Flags & ImGuiWindowFlags_Popup) != 0)
-            popup = window;
-    }
+    ImGuiWindow const* const popup = LaunchSettingsHost::Popup();
     Check(popup != nullptr, "launch settings open as a popup");
     if (popup)
     {
@@ -286,6 +296,28 @@ void LaunchSettingsPanel(std::filesystem::path const& folder)
     Check(ImGui::GetCurrentContext()->OpenPopupStack.empty(), "clicking outside closes the launch panel");
     Check(host.settings.start == studio::LaunchSettings::Start::Resume,
         "closing the launch panel retains its choices");
+
+    // From a button on the right, the panel grows once it is open: it stays inside the window.
+    host.left = 480.F;
+    host.settings.SetAdvancedShown(false);
+    Frame(host);
+    Click(host, host.buttonCenter);
+    Frame(host);
+    ImGuiWindow const* const right = LaunchSettingsHost::Popup();
+    Check(right != nullptr, "launch settings open from the right of the window");
+    if (right)
+    {
+        host.settings.recordProbes = true;
+        host.settings.evaluation.role = "CUSTOM";
+        host.settings.SetAdvancedShown(true);
+        for (int frame = 0; frame < 3; ++frame) Frame(host);
+        Check(right->Pos.x >= 0.F && right->Pos.x + right->Size.x <= io.DisplaySize.x + 1.F && right->Pos.y >= 0.F
+                && right->Pos.y + right->Size.y <= io.DisplaySize.y + 1.F,
+            "the launch panel stays inside the window when it grows: x " + std::to_string(right->Pos.x) + " width "
+                + std::to_string(right->Size.x));
+    }
+    Click(host, ImVec2(5.F, 470.F));
+    Frame(host);
     io.DisplaySize = previousSize;
 }
 
@@ -1794,7 +1826,7 @@ void ReplayViewerRelaunch(std::filesystem::path const& folder)
     Check(PollUntil(window, [&] { return !window.ReplayViewerPending(); }, std::chrono::seconds(5))
             && window.ViewerRunning(),
         "the new viewer starts once the previous one has exited: " + window.Status());
-    Check(window.Status().find("Viewer opened on update 10") != std::string::npos,
+    Check(window.Status().find("Replay of update 10 opened.") != std::string::npos,
         "the status names the replay shown first: " + window.Status());
     Check(PollUntil(window, [&] { return ViewerStarts(log).size() == 2; }, std::chrono::seconds(5))
             && ViewerStarts(log).back().find("--replay-start 1") != std::string::npos,
@@ -2427,6 +2459,22 @@ void CurriculumSwitchedOffAndOn(std::filesystem::path const& into)
         Check(window.Launch(schema::ProjectCommand::Train), "a training from scratch starts: " + window.Status());
         WaitForProgram(window);
         Check(ConsoleHas(window, "Curriculum stage 1/2 'near'") && trained() == 3, "at the first stage: " + ConsoleText(window));
+        Check(window.Launching().start == studio::LaunchSettings::Start::Project,
+            "the next Train continues that new training: from scratch is chosen for one Train");
+        // Trained from a terminal now: the bar says so, and says it no longer as soon as that training ends.
+        schema::Project const project = schema::LoadProject(folder);
+        std::string text;
+        {
+            runtime::WriterLock const terminal({project.Journal()});
+            std::filesystem::last_write_time(project.Journal(), std::filesystem::file_time_type::clock::now() + std::chrono::seconds(2));
+            std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+            Frame(window, &text);
+            Check(text.find("Training elsewhere") != std::string::npos, "a training of a terminal is not \"Idle\": " + ViewText(text));
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        text.clear();
+        Frame(window, &text);
+        Check(text.find("Training elsewhere") == std::string::npos && text.find("Idle") != std::string::npos, "its end is seen: " + ViewText(text));
     }
 }
 
@@ -3472,7 +3520,7 @@ void BlueTrainingOpensViewer(std::filesystem::path const& into)
     std::filesystem::copy_file(RunnerProgram(), fakeViewer, std::filesystem::copy_options::overwrite_existing);
     studio::ProjectWindow window(into, {RunnerProgram(), fakeViewer});
     Check(window.Launch(schema::ProjectCommand::Train), "Blue training starts");
-    Check(window.Status().find("Viewer opened on 'watch'") != std::string::npos,
+    Check(window.ViewerRunning(),
         "training automatically launches the configured Blue viewer: " + window.Status());
     window.Kill();
     WaitForProgram(window);

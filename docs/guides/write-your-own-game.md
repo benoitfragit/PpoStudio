@@ -288,7 +288,7 @@ double const push = std::clamp(static_cast<double>(action[0]), -1.0, 1.0);
 ```
 
 **After a change of what the agent sees or decides**, the former agent does not fit any more. In **Launch settings...**,
-set **Start** to **From scratch**, click **Train**, then set it back.
+set **Start** to **From scratch**, then click **Train**.
 
 **Each time you build:** stop the training and close the player first, then open the project again in Studio.
 Only the weights of the rewards change without a build, in **Environment → Task**.

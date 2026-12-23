@@ -176,7 +176,7 @@ int Run()
             Check(panel.find(main) != std::string::npos, std::string("a main setting is shown: ") + main);
         }
         Check(panel.find("How far ahead") == std::string::npos, "the page shows values, not sentences: " + panel);
-        Check(panel.find("Show 22 advanced settings") != std::string::npos && panel.find("learning_rate_schedule") == std::string::npos,
+        Check(panel.find("Show 18 advanced settings") != std::string::npos && panel.find("learning_rate_schedule") == std::string::npos,
             "the advanced settings are hidden and counted");
         Check(panel.find("Clip") == std::string::npos && panel.find("Probe the network blocks") == std::string::npos,
             "hidden, an advanced setting is not drawn");
@@ -231,6 +231,13 @@ int Run()
         Check(panel.find("Hide advanced settings") != std::string::npos && panel.find("Probe the network blocks") != std::string::npos
                 && panel.find("lambda 0.95") == std::string::npos,
             "shown, the advanced settings replace their summary");
+        // The end of a schedule is shown once the schedule is on.
+        Check(panel.find("Final entropy bonus") == std::string::npos, "a setting the training does not use is not drawn");
+        view.Document().Set(PpoParameter::EntropySchedule, static_cast<double>(ppokit::core::EntropySchedule::Linear));
+        Frame(view);
+        Frame(view, &panel);
+        Check(panel.find("Final entropy bonus") != std::string::npos, "with the schedule on, its end is drawn");
+        view.Document().Undo();
         view.SetAdvancedShown(false);
         view.Document().Set(PpoParameter::Environments, 4);
         // Behind the "?" of the line that says the values work together, right after its text.
@@ -274,7 +281,7 @@ int Run()
         Frame(view);
         std::string rendered;
         Frame(view, &rendered);
-        Check(rendered.find("Not applicable") != std::string::npos,
+        Check(rendered.find("Not applicable") == std::string::npos && rendered.find("Value loss weight") == std::string::npos,
             "a separate team actor and critic do not offer the unused value coefficient");
         Check(!view.Dirty(), "displaying the unavailable coefficient does not change the file");
     }

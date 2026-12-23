@@ -87,7 +87,7 @@ public:
     std::vector<std::string> const& MetricNames() const noexcept { return metricNames_; }
     std::vector<schema::EpisodeMetric> const& Metrics() const noexcept { return metrics_; }
 
-    /** @brief Adds a new suite (a free name, ten seeds, success_rate >= 0.9); returns its index. */
+    /** @brief Adds a new suite (a free name, ten seeds, the success of the task >= 0.9); returns its index. */
     std::size_t Add();
     /** @brief Adds a copy of suite `index` under a free name; returns its index. */
     std::size_t Duplicate(std::size_t index);

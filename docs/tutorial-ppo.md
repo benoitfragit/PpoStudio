@@ -109,16 +109,16 @@ Progress** in the Studio shows the same verdicts live. Each one compares the mea
 
 ```
 Verdict
-Worth a look: episode return.
-Episode return      Worth a look  4.2 (falling)
-Critic fit          Good          0.439 (falling)   It tracks some variation. Check for a consistent offset.
-Policy change       Good          0.00139           Updates move the policy by a healthy amount (below the target KL (0.02)).
-Clipped samples     Good          1 %               Few samples hit the clip range.
-Skipped actor steps Good          0
+Going well.
+Episode return      Good  4.2 (flat)         Varies from update to update, with no clear fall over the last 10 updates.
+Critic fit          Good  0.439 (falling)    It tracks some variation. Check for a consistent offset.
+Policy change       Good  0.00139 (falling)  Updates move the policy by a healthy amount (below the target KL (0.02)).
+Clipped samples     Good  1 % (flat)         Few samples hit the clip range.
+Skipped actor steps Good  0 (rising)         The KL guard skipped a few actor steps lately: normal at the end of an update.
 ```
 
-The verdicts say where to look, not whether the policy is good. Here "falling" is noise
-at the top: the return wobbles just under its maximum of 5 and the evaluation passed.
+The verdicts say where to look, not whether the policy is good. Here the return wobbles
+just under its maximum of 5, and the evaluation passed.
 
 | Verdict | Threshold | What to change |
 |---|---|---|

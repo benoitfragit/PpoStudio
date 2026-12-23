@@ -119,7 +119,7 @@ private:
     void DrawRanking(editor::EditableSuite& suite);
     void DrawVerdict();
     /** @brief Display the last on-demand report, reading its file only after a change. */
-    void DrawSavedEvaluation(std::filesystem::path const& file, std::string const& suite);
+    void DrawSavedEvaluation(std::filesystem::path const& file, std::string const& suite, std::uint64_t newest);
     /** @brief The BEST of a suite, with the metrics the suite judges on. */
     void DrawBest(editor::EditableSuite const& rules);
     /** @brief Rereads the BEST manifest of `suite` when it is another suite or the file changed. */
