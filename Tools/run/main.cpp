@@ -3638,12 +3638,14 @@ bool PrefersBest(Options const& options) noexcept
  * @brief The curriculum stage applied on top of the selected context: the one asked
  *        (--curriculum-stage), else the one the selected BEST's campaign applied, else none.
  */
-std::optional<CurriculumEvaluationContext> PlayedStage(std::optional<CurriculumEvaluationContext> const& requested,
-    SelectedPolicy const& selected)
+std::optional<CurriculumEvaluationContext> PlayedStage(RunSetup const& setup,
+    std::optional<CurriculumEvaluationContext> const& requested, SelectedPolicy const& selected)
 {
     if (requested) return requested;
     if (selected.stage)
         std::cout << "Curriculum stage '" << selected.stage->name << "' of the BEST campaign selected.\n";
+    else if (!setup.project.externalCurriculum.empty())
+        std::cout << "No curriculum stage: the game plays its own settings (--curriculum-stage NAME plays a stage).\n";
     return selected.stage;
 }
 
@@ -3775,7 +3777,7 @@ int Play(RunSetup const& setup, Options const& options, ipc::Worker* control)
     {
         environment.RestoreTrainingState(DecodeTrainingState(*selected.state).environment);
     }
-    if (auto const stage = PlayedStage(RequestedStage(setup, options), selected))
+    if (auto const stage = PlayedStage(setup, RequestedStage(setup, options), selected))
     {
         environment.ApplyCurriculumStage(stage->name, stage->payload);
     }
@@ -3964,7 +3966,7 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
             continue;
         }
         auto const selected = ChoosePolicy(setup, options, &suite);
-        std::optional<CurriculumEvaluationContext> const stage = PlayedStage(requested, selected);
+        std::optional<CurriculumEvaluationContext> const stage = PlayedStage(setup, requested, selected);
         auto const& policyFile = selected.file;
         std::unique_ptr<Actor> const actor = OpenActor(setup, policyFile, selected.digest);
         nlohmann::json context = nlohmann::json::object();

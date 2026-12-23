@@ -187,6 +187,20 @@ int Run()
         std::string const proposed = winning.Suite(winning.Add()).gates.front().metric;
         Check(proposed == "success.rate" && winning.Problem(0).empty(),
             "a task with a success metric is checked on it: " + proposed + " " + winning.Problem(0));
+        // A flag may be a failure: only a condition of the project says which one is to be reached.
+        {
+            ppokit::schema::EpisodeMetric crashed = metrics.front();
+            crashed.name = "crashed";
+            ppokit::editor::EvaluationDocument chosen(folder, {metrics.front(), crashed});
+            auto const next = [&chosen] { return chosen.Suite(chosen.Add()).gates.front().metric; };
+            Check(next() == "success_rate", "a flag alone does not say that it is a success");
+            chosen.Suite(0).gates = {{"crashed.rate", false, 0.05}, {"mean_length", true, 3.0}};
+            Check(next() == "success_rate", "a flag to avoid is not proposed as a success");
+            chosen.Suite(0).gates = {{"stopped.rate", true, 0.95}, {"crashed.rate", false, 0.05}};
+            Check(next() == "stopped.rate", "the flag another suite asks to reach is proposed");
+            chosen.Suite(1).gates = {{"crashed.rate", true, 0.5}};
+            Check(next() == "success_rate", "two flags to reach: nothing is guessed");
+        }
         std::size_t const added = 0;
         auto const fresh = Frame(view, nullptr);
         Check(Has(fresh, "Unsaved changes") && !Has(fresh, "cannot run")
@@ -194,8 +208,9 @@ int Run()
             "a new suite is selected, valid, and says what it checks before its results: " + fresh);
         Check(Has(fresh, "Play") && Has(fresh, "seeds from") && Has(fresh, "game(s) each: 10 in all.")
                 && Has(fresh, "Pass if") && Has(fresh, "+ condition") && Has(fresh, "Metrics")
-                && Has(fresh, "[ ] Run it every") && !Has(fresh, "Training is finished when"),
+                && Has(fresh, "[ ] Run it every") && !Has(fresh, "Goal reached when"),
             "the rules are a row each; a suite that does not run during training has no end condition: " + fresh);
+        Check(Has(fresh, "success_rate counts lost episodes too."), "a condition that a losing agent passes says so: " + fresh);
         Check(Has(fresh, "Not played yet."), "a suite never played says so");
         Check(view.Dirty() && view.Document().Problem(added).empty(), "a new suite is valid as it is");
         auto const& names = view.Document().MetricNames();
@@ -213,7 +228,7 @@ int Run()
         suite.ranking = {{"stopped.rate", true}, {"stop_m.mean", false}};
         auto const edited = Frame(view, nullptr);
         Check(view.Document().Problem(added).empty(), "the T-6 validation is a valid suite");
-        Check(Has(edited, "[x] Run it every") && Has(edited, "Training is finished when it passes")
+        Check(Has(edited, "[x] Run it every") && Has(edited, "Goal reached when it passes")
                 && Has(edited, "When it passes and is better on:")
                 && Has(edited, "stopped.rate \xE2\x86\x91 \xC2\xB7 stop_m.mean \xE2\x86\x93") && Has(edited, "Change")
                 && !Has(edited, "Add a criterion"),
@@ -292,6 +307,46 @@ int Run()
         Check(Frame(view, &later).find("Last evaluation on demand") != std::string::npos, "the evaluation of update 610 is the newest result");
         later.evaluations[0].update = 700;
         Check(Frame(view, &later).find("Last evaluation on demand") == std::string::npos, "the campaign of update 700 replaces it");
+        // The same update number does not make the same agent: another training may have reached it.
+        {
+            fs::path const policy = checkpoints / "policy.ppokit";
+            fs::path const checkpoint = checkpoints / "latest.ppokit";
+            auto changed = [step = 1](fs::path const& file, char const* text) mutable {
+                std::ofstream(file) << text;
+                fs::last_write_time(file, fs::file_time_type::clock::now() + std::chrono::seconds(3 * step++));
+            };
+            char const* const former = "Former agent, evaluate again: passed";
+            later.evaluations[0].update = 610;
+            view.SetProject({policy, checkpoint}, true);
+            auto const same = Frame(view, &later);
+            Check(Has(same, "Last evaluation on demand: passed") && !Has(same, former) && Has(same, "no curriculum stage"),
+                "the agent evaluated is the one of the project: " + same);
+            changed(policy, "another policy");
+            auto const replaced = Frame(view, &later);
+            Check(Has(replaced, former) && !Has(replaced, "Last evaluation on demand"),
+                "another agent at the same update: the result is the former one's: " + replaced);
+            Check(Has(Frame(view, nullptr), former), "without a campaign too");
+            changed(checkpoint, "policy");
+            Check(Has(Frame(view, &later), "Last evaluation on demand: passed"), "the checkpoint may be what was evaluated");
+            fs::remove(checkpoint);
+            fs::remove(policy);
+            Check(Has(Frame(view, &later), former), "a training started from scratch has archived that agent");
+            changed(policy, "policy");
+            Check(Has(Frame(view, &later), "Last evaluation on demand: passed"), "the same policy put back is recognised");
+            standalone["policy_sha256"] = "";
+            standalone["curriculum"] = {{"stage", 1}, {"name", "medium"}};
+            changed(resultFile, standalone.dump().c_str());
+            auto const old = Frame(view, &later);
+            Check(Has(old, "Last evaluation on demand: passed") && Has(old, "which agent is not recorded") && Has(old, "stage medium"),
+                "a report without digest does not claim to be of this agent: " + old);
+            standalone["policy_sha256"] = std::string(64, 'a');
+            standalone["policy_role"] = "CUSTOM";
+            changed(resultFile, standalone.dump().c_str());
+            Check(Has(Frame(view, &later), "Last evaluation on demand: passed"), "a policy picked by hand is compared with nothing");
+            standalone.erase("curriculum");
+            standalone["policy_sha256"] = report.policySha256;
+            view.SetProject({}, false);
+        }
         fs::remove(resultFile);
         Frame(view, nullptr);
         standalone["policy_role"] = "HISTORICAL_BEST";
@@ -323,6 +378,18 @@ int Run()
         auto const promoted = Frame(view, &journal);
         Check(promoted.find("update 10") != std::string::npos && promoted.find("Packaged BEST") == std::string::npos,
             "a newly promoted local BEST takes precedence for its suite");
+        for (bool const same : {true, false})
+        {
+            auto played = nlohmann::json::parse(report.ToJson());
+            played["policy_role"] = "BEST";
+            played["update"] = 10;
+            if (!same) played["policy_sha256"] = std::string(64, 'b');
+            std::ofstream(resultFile) << played.dump();
+            view.RefreshResults();
+            Check(Has(Frame(view, &journal), "Former agent, evaluate again: passed") != same, "the BEST evaluated is compared with the BEST kept");
+        }
+        fs::remove(resultFile);
+        view.RefreshResults();
         // The campaigns of the journal: latest first, the condition that failed in plain words, the BEST marked.
         {
             ppokit::runtime::RunLog const campaigns = LongJournal("validation");

@@ -562,6 +562,10 @@ void DrawAgent(OverviewModel const& model, OverviewClick& click)
             MutedWrapped("Put its libraries beside project.json.");
         }
     }
+    else if (!model.trained && model.networkUnfinished)
+    {
+        click.network = ImGui::TextLink("Draw the network first");
+    }
     else if (!model.trained)
     {
         MutedWrapped("Press Train to start.");

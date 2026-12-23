@@ -82,7 +82,7 @@ struct NetworkDocument final
 struct Validation final
 {
     bool valid = false;
-    /** @brief Full message, e.g. "graph.json: actor.nodes.attend.query: expects vector[8]...". */
+    /** @brief Full message, e.g. "network.json: actor.nodes.attend.query: expects vector[8]...". */
     std::string message;
     /** @brief Message without its location, for a tooltip on the faulty node. */
     std::string detail;

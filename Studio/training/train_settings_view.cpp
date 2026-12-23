@@ -144,7 +144,7 @@ char const* GestureHint(PpoParameter parameter) noexcept
     }
     if (spec.logarithmic)
     {
-        return "Drag the slider (logarithmic scale), or Ctrl+click to type a value.";
+        return "Click to type a value and press Enter, or halve / double it with the buttons.";
     }
     if (spec.integral)
     {

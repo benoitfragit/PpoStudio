@@ -87,6 +87,13 @@ public:
     /** @brief Whether another program changed or removed the network file since it was opened or saved here. */
     bool ChangedOnDisk() const { return editor::TextsOnDisk({files_.graph}) != onDisk_; }
     /**
+     * @brief Looks whether the file changed while the page has changes to save: the page then offers
+     *        to take the file. Called now and then, not at every frame: it reads the file.
+     */
+    void WatchFile() { theirs_ = dirty_ && !files_.graph.empty() && ChangedOnDisk(); }
+    /** @brief True once after the user chose the file over the drawing: the caller opens the file. */
+    bool TakeFileRequest() noexcept { return std::exchange(fileAsked_, false); }
+    /**
      * @brief What changed since the last save, oldest first, in plain words ("added GRU",
      *        "connected gru_1 to mlp_1"). Empty when nothing is to save.
      */
@@ -213,6 +220,7 @@ public:
         ImVec2 save{};
         ImVec2 back{};
         ImVec2 close{};
+        ImVec2 useFile{};
     };
     Hotspots const& LastHotspots() const noexcept { return hotspots_; }
 
@@ -438,6 +446,9 @@ private:
     schema::TaskSchema task_;
     editor::GraphDocument document_;
     GraphFiles files_;
+    /** @brief The file changed and the page has changes to save (WatchFile). */
+    bool theirs_ = false;
+    bool fileAsked_ = false;
     editor::Validation validation_;
     /** @brief Actor, critic and observers each have their own canvas. */
     static constexpr std::size_t NetworkCount = 3;

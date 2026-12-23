@@ -1053,12 +1053,12 @@ RunSummary SummariseRun(std::vector<HealthCard> const& cards)
     summary.headline = "Going well.";
     if (first.trend == Trend::Up)
     {
-        summary.sentence = "The return keeps rising and every check is green. Nothing to change.";
+        summary.sentence = "The return keeps rising and the learning is healthy. Nothing to change.";
     }
     else
     {
-        summary.sentence = first.stage.empty() ? "The return is stable and every check is green: a plateau."
-            : "The return is stable at stage '" + first.stage + "' of the curriculum and every check is green.";
+        summary.sentence = first.stage.empty() ? "The return is stable and the learning is healthy: a plateau."
+            : "The return is stable at stage '" + first.stage + "' of the curriculum and the learning is healthy.";
     }
     return summary;
 }

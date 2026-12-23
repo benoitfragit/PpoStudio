@@ -513,10 +513,10 @@ std::vector<std::string> InputChoices(schema::TaskSchema const& task, Network ne
 
 GraphDocument GraphDocument::Open(std::string_view graphText, std::string_view layoutText)
 {
-    Json const root = ReadJson(graphText, "graph.json");
+    Json const root = ReadJson(graphText, "network.json");
     if (!root.is_object() || !root.contains("schema") || root.at("schema") != GraphSchemaVersion)
     {
-        throw schema::SchemaError("graph.json", "schema",
+        throw schema::SchemaError("network.json", "schema",
             std::string("the editor opens \"") + GraphSchemaVersion + "\" files");
     }
     GraphDocument document;
@@ -853,7 +853,7 @@ Validation GraphDocument::Validate(schema::TaskSchema const& task) const
     try
     {
         std::filesystem::path const directory = directory_.empty() ? std::filesystem::current_path() : directory_;
-        schema::BlockGraphSchema const graphs = schema::ParseBlockGraph(GraphJson(), "graph.json", task, directory);
+        schema::BlockGraphSchema const graphs = schema::ParseBlockGraph(GraphJson(), "network.json", task, directory);
         validation.valid = true;
         validation.actorShapes = Shapes(graphs.actor);
         validation.criticShapes = Shapes(graphs.critic);

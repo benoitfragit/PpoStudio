@@ -116,7 +116,6 @@ class Reader:
 
     def steps_5_to_8_the_project(self):
         self.write("project.json", *self.guide.under("5. ", "json"))
-        self.write("network.json", *self.guide.under("6. ", "json"))
         self.write("network.json", *self.guide.under("What Studio wrote", "json"))
         self.write("training.json", *self.guide.under("7. ", "json"))
         validation, confirmation = self.guide.under("8. ", "json")

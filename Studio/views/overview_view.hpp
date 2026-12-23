@@ -104,6 +104,8 @@ struct OverviewModel final
     bool notBuilt = false;
     /** @brief Whether the project has a README.md to open; without one its libraries are made another way. */
     bool readme = false;
+    /** @brief True while the network cannot train: it comes before the first training. */
+    bool networkUnfinished = false;
     /** @brief When the last training wrote its journal ("today 06:10"). */
     std::string when;
     /** @brief How long the training ran ("2 h 04 min"). */
@@ -203,6 +205,8 @@ struct OverviewClick final
     bool run = false;
     /** @brief "How to build it": the README.md of the project. */
     bool readme = false;
+    /** @brief "Draw the network first". */
+    bool network = false;
     /** @brief The name of a part, by its position in OverviewModel::parts. */
     std::optional<std::size_t> part;
 };

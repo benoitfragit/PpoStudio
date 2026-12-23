@@ -150,7 +150,7 @@ void VerdictsFirst()
         studio::TrainingDashboardView view(path);
         Check(view.Subtitle() == "Update 30 \xC2\xB7 trained 30 min", "the subtitle sums the run up: " + view.Subtitle());
         std::string const rewards = TabText(view, Tab::Rewards);
-        Check(Has(rewards, "Going well.") && Has(rewards, "The return keeps rising and every check is green."),
+        Check(Has(rewards, "Going well.") && Has(rewards, "The return keeps rising and the learning is healthy."),
             "a healthy run says so in one line: " + rewards);
         Check(Has(rewards, "Return per episode") && Has(rewards, "Rising over the last 10 updates.")
                 && Has(rewards, "Where the return comes from") && Has(rewards, "Path") && Has(rewards, "+9")

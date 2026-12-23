@@ -2426,6 +2426,13 @@ void GraphEditorView::DrawStatus()
             readOnlyReason_.empty() ? std::string("Read only while a program runs.") : "Read only. " + readOnlyReason_;
         MutedWrapped(reason.c_str());
     }
+    if (theirs_ && dirty_ && !ReadOnly())
+    {
+        MutedWrapped((files_.graph.filename().string() + " changed on disk.").c_str());
+        ImGui::SameLine();
+        if (ImGui::TextLink("Open the file and lose this drawing")) fileAsked_ = true;
+        hotspots_.useFile = ItemCenter();
+    }
     if (!message_.empty())
     {
         ImGui::TextDisabled("%s", message_.c_str());

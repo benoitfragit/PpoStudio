@@ -324,15 +324,15 @@ The rules are a table:
 | **Keep as BEST** | the criteria that decide whether a passing agent replaces the BEST. A new project has two, on the suite that runs during training; a suite without any says **Never**, until you add one with **Change** |
 | **Name** | the name of the suite and of its file, with **Duplicate** and **Remove** |
 
-The results are below: the BEST, the last evaluation on demand (until a later campaign replaces
-it), then the campaigns of the training, newest first, with "passed" or the first condition that failed. A suite that `ppokit-run` would refuse
-is never saved.
+The results are below: the BEST, the last evaluation on demand (until a later campaign replaces it; it says
+*Former agent, evaluate again* once the project has another agent), then the campaigns of the training, newest first,
+with "passed" or the first condition that failed. A suite that `ppokit-run` would refuse is never saved.
 
 In BEST results, **termination rate** is the built-in `success_rate`, the fraction of
 episodes that ended by termination instead of truncation. A missed ball ends a
 Pong episode too. Use the task metric `success.rate` to gate or rank Pong by
 wins. A suite made with **+ Add suite** proposes `success.rate` when the task has a `success`
-metric, else `success_rate`.
+metric, else the only metric of this kind that another suite already asks to reach, else `success_rate`.
 
 ### Console
 

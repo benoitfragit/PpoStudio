@@ -506,6 +506,10 @@ private:
     void DrawCurriculum();
     /** @brief Whether Train starts ppokit-run, which runs the curriculum file of project.json and no other. */
     bool TrainsWithRunner() const;
+    /** @brief Whether the training reads network.json: the graph network of PPOStudio, not one compiled into a program. */
+    bool ReadsNetworkFile() const;
+    /** @brief Opens the network file in place of the drawing; a file that does not read leaves the drawing. */
+    void TakeNetworkFile();
     /**
      * @brief "Use a curriculum" of a project that declares one.
      * @return True when the curriculum is used: its stages are then drawn under the switch.

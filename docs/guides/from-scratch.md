@@ -445,8 +445,7 @@ Click **Environment**. The page **Task** shows your game as the agent knows it:
 ![The Task page of Studio: what the agent sees, controls, and is rewarded for](../images/from-scratch/starbot-task.png)
 
 The amber dots in the menu say what is missing: the brain, the training and the evaluation. These are the next three
-steps. **Do not click Train yet**, even if **Overview** invites you to: without a brain it stops with `network.json:
-cannot open the file`. Nothing is broken if you did: go on with step 6.
+steps.
 
 Studio keeps this terminal busy. For the next commands, **open a second terminal**, go to the folder again (`cd
 "$HOME/starbot"`), and type the last line of step 0 again.
@@ -477,18 +476,8 @@ chance.
 
 ![The actor and the critic: same inputs, one gives a move, the other a score](../images/from-scratch/actor-critic.png)
 
-You could type these networks, but it is easier to draw them. Create a `network.json` with two empty networks:
-
-```json
-{
-  "schema": "ppokit.graph/2",
-  "actor": { "nodes": {}, "edges": [] },
-  "critic": { "nodes": {}, "edges": [] }
-}
-```
-
-In Studio, click **Network**: the page is blank, and the line at the bottom says what is missing. Some messages name
-the file `graph.json`: they mean your `network.json`.
+You could type these networks, but it is easier to draw them. In Studio, click **Network**: the page is blank, and the
+line at the bottom says what is missing.
 
 ### Draw the actor
 
@@ -569,16 +558,9 @@ network, with shorter lines:
 }
 ```
 
-**You prefer to type, or your drawing does not work?** Use this file instead of your drawing, in this order:
-
-1. In Studio, click **Save** on the page **Network**, even if the drawing is not finished. As long as it has unsaved
-   changes, Studio keeps the drawing and not your file.
-2. Replace the whole content of `network.json` with the text above, and save it in your editor.
-3. Wait a second: Studio shows the new network, and **Ready to train**.
-
-Studio still shows the old drawing, or says `network.json changed on disk`? You did 2 before 1. **Do not click Save
-now**: it would put your drawing in the place of the file. Click **‹** at the top left, then **Discard**, and open the
-project again.
+**You prefer to type, or your drawing does not work?** Save this text as `network.json` with your editor: Studio shows it
+a second later. If your drawing has unsaved changes, Studio keeps it and says that the file changed: click **Open the
+file and lose this drawing**.
 
 ## 7. Set the training: training.json
 
@@ -586,8 +568,7 @@ One **update** is one turn of this loop:
 
 ![One update: play 1024 steps, compare with what the critic expected, correct the actor and the critic, start again](../images/from-scratch/update.png)
 
-`training.json` sets this loop. Create it. (It is already there if you clicked **Train** too early: replace its whole
-content.)
+`training.json` sets this loop. Create it:
 
 ```json
 {
@@ -676,10 +657,6 @@ never chose anything. Create `eval/confirmation.json`:
 
 It plays 256 games, with other seeds, only when you ask. It passes from 231 stars.
 
-**Judge with your own metric.** If you make a test in Studio with **+ Add suite**, it proposes `success_rate`. For this
-game, that is not the share of stars: it counts every game that **ended** before the time limit, crashes included. An
-agent that crashes nine times out of ten would pass. Choose `caught.rate` instead.
-
 Your folder is complete:
 
 ```
@@ -714,9 +691,8 @@ The number beside the title is the average of the last five updates; the table u
 alone. They differ a little. **Has it already caught a star?** Click **Show the reward curves per channel** (a channel
 is one line of `rewards`), then **Cumulative**, and scroll down: the line **Star caught** leaves 0 at the first star.
 
-*Going well* and *every check is green* speak of the learning itself: the numbers of PPO are healthy. They do not say
-that the agent plays well. Only the evaluation says that. Here it passes long before the end, and the training still
-does its 200 updates: that is what `project.json` asks.
+*Going well* speaks of the learning itself: the numbers of PPO are healthy. Only the evaluation says that the agent
+plays well.
 
 Then click **Evaluate**, and open **Console** in the menu to read the result:
 
@@ -958,9 +934,6 @@ again each time you want a new agent. In a terminal: `ppokit-run train --project
 The curve goes up to -0.5, then stays there. Under it, **Star caught** is 0. Click **Play**: the robot does not cross
 any more. Click **Evaluate**: `caught.rate 0`.
 
-**Click Evaluate before you read the page Evaluation.** Until then, its line *Last evaluation on demand: passed* is
-still the result of the previous agent, the one of step 9. Both are "update 200", so nothing else tells them apart.
-
 **Why?** Put yourself in its place. It moves at random. Going to the right almost always ends in the wall: -1. Moving
 back and forth on the left until the time is out costs only 100 × 0.005 = 0.5. So it learned, correctly, that
 **staying at home is better than trying**. It never reached the star, so it cannot know that the star pays.
@@ -1125,10 +1098,9 @@ is exactly why you have a confirmation. The agent plays well, but not well enoug
 too: take new seeds for the last word (`"first": 8001`).
 
 **Which door does an evaluation play?** During a curriculum, the validation of the training plays the stage being
-learned. So its score falls when a new stage begins: this is normal. When **you** ask, **Evaluate** and `ppokit-run
-eval` judge LATEST on the real game, the door of 0.3. In the middle of the curriculum the two scores can be far apart:
-at update 40, the same agent catches 40 stars of 64 at the stage *medium*, and 9 of 64 with the narrow door. **Play**
-shows BEST with the door of the stage where it became the best. To judge an agent on another door, name the stage:
+learned. So its score falls when a new stage begins: this is normal. **Evaluate** plays the real game, the door of 0.3,
+and **Play** shows BEST with the door of the stage where it became the best. So the scores can be far apart in the
+middle of the curriculum. To play another stage, name it:
 
 ```sh
 ppokit-run eval --project . --suite starbot_validation --curriculum-stage medium
@@ -1235,8 +1207,8 @@ means, saw a training fail, understood why, and fixed it with a curriculum.
 | `invalid JSON`, `parse error at line 4`, or CMake that cannot read `task.json` | a comma is missing, or there is one too many. Look at the end of the line **before** the one it names |
 | `compiled task contract differs from task.json`, or `rebuild the libraries` | you changed `task.json`: build again |
 | on Windows, the build cannot write a `.dll` that is in use | click **Stop**, close the player and Studio, then build again |
-| `network.json: cannot open the file` | you clicked **Train** before step 6: draw the brain first |
-| `network.json changed on disk` | your drawing and your file differ: see the end of step 6 before you click **Save** again |
+| `network.json changed on disk` | your drawing and your file differ. **Save** again keeps the drawing, **Open the file and lose this drawing** keeps the file |
+| *Former agent, evaluate again* | the result is the one of a previous training: click **Evaluate** |
 | `door_width must be two numbers` | correct the stage it names in `curriculum.json` |
 | `has no snapshot`, or an empty **Time machine** | the training ran without `--history-every 10`: train again with it |
 | the curriculum is completed, and the confirmation is `not passed` | see the end of step 11 |
