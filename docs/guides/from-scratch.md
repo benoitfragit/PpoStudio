@@ -611,9 +611,9 @@ The last two columns say what usually happens. A small game like this one forgiv
 These are good first values for a small game. Do not change them yet: a first training that works is the best place to
 start from.
 
-In Studio, once you have opened the project again in step 9, **Training → Settings** shows the same values. **Learning
-rate** is `actor_learning_rate`, **Data per update** is `rollout_steps`, and **Exploration** is `entropy_coefficient`.
-Point at a **?** to read what a setting does.
+In Studio, **Training → Settings** now shows the same values. **Learning rate** is `actor_learning_rate`, **Data per
+update** is `rollout_steps`, and **Exploration** is `entropy_coefficient`. Point at a **?** to read what a setting
+does.
 
 ## 8. Decide what "good" means: eval/
 
@@ -678,13 +678,8 @@ starbot/
 
 ## 9. Train
 
-You created files while Studio was open. Make it read them all: click the **arrow** at the top left, then click
-`starbot` in the list. **Do this each time this page says "open the project again".**
-
-This first time, Studio asks *Save the project before leaving? training.json has unsaved changes.* **Click Discard.**
-It speaks of the settings it had chosen before you wrote the file. Your own `training.json` is safe on the disk.
-
-The amber dots are gone.
+You created files while Studio was open. It reads them by itself, about a second after you save them: the amber dots
+are gone.
 
 Click **Train**. That is all: 200 updates take a few seconds.
 
@@ -886,8 +881,7 @@ At the end of `network.json`, the last lines are the end of the critic and the e
 block. `component:starbot_watch@1` is the name and the version you wrote in `Describe`. Studio shows it in **Network →
 Observers**.
 
-In Studio, open the project again (the arrow, then `starbot`), then click **Play**. A window opens, and your agent
-plays, game after game:
+In Studio, click **Play**. A window opens, and your agent plays, game after game:
 
 ![The player: the robot goes straight to the star, game after game, in a room without a wall](../images/from-scratch/play-open.gif)
 
@@ -1055,8 +1049,7 @@ last stage is passed. Then add a comma after the `}` that closes `libraries`, an
 
 The first line names your file. The second one is where the training writes the stage it has reached.
 
-In Studio, open the project again (the arrow, then `starbot`): it must read the new `project.json`. **Environment →
-Curriculum** now shows your four stages:
+In Studio, **Environment → Curriculum** now shows your four stages:
 
 ![The Curriculum page: four stages, and the rule of the first one](../images/from-scratch/curriculum-page.png)
 
@@ -1158,11 +1151,11 @@ means, saw a training fail, understood why, and fixed it with a curriculum.
 | on Windows, the build cannot write a `.dll` that is in use | click **Stop**, close the player and Studio, then build again |
 | **Train** is dimmed | the two libraries are not in your folder: build again (step 4) |
 | a page of Studio has an amber dot | hover over it: it names the file and the line |
-| `training.json was not saved: the file changed on disk` | open the project again (the arrow, then `starbot`). Studio asks to save `training.json` before leaving: click **Discard**, your own file is safe on the disk |
-| no **Curriculum** page | the two lines of `project.json` in step 11 are missing, or you did not open the project again |
+| `training.json was not saved: the file changed on disk` | you changed it in Studio and in your editor: open **Training → Settings** and click **Revert** to keep the file |
+| no **Curriculum** page | the two lines of `project.json` in step 11 are missing, or Studio has unsaved changes: click **Save** |
 | in step 11, the agent still catches some stars without a curriculum | you continued the previous agent: **Launch settings...**, **From scratch** |
 | the curriculum stops at the third stage | it needs more updates: `1500` in `project.json`, or `--updates 1500` |
-| it learned with the settings of step 7, and learns nothing after step 12 | read the numbers again in **Training → Settings**: a slip of the finger can write 0.0000001 |
+| it learned with the settings of step 7, and learns nothing after step 12 | read the numbers again in **Training → Settings**: one zero too many makes it ten times slower |
 | `task.json changed its shapes or names` | the previous agent does not fit this game: **Launch settings...**, **From scratch** |
 | **Play** shows nothing, or says that it waits for a frame | the lines of `network.json` in step 10 are missing, or another player is already open |
 | **Progress** says *Worth a look: skipped actor steps* | normal from time to time, above all with a large `actor_learning_rate`: `target_kl` does its job (step 7). Lower the learning rate only if the curve does not climb |

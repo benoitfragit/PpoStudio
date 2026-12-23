@@ -323,6 +323,12 @@ private:
      * @return Whether a page was forgotten.
      */
     bool DropPagesOfChangedFiles();
+    /**
+     * @brief Takes the project.json another program changed: every page is forgotten, for ReadAgain
+     *        to build. With unsaved changes the project stays as it is.
+     * @return Whether the file changed: it is then taken, or its error kept in projectError_.
+     */
+    bool ReadChangedProject();
     /** @brief True when task.json changed only in the weights of its rewards, which are then taken. */
     bool SameTaskOnDisk();
     /** @brief Forgets the task and every page built for it. */
@@ -625,6 +631,10 @@ private:
     void StartPendingReplayViewer();
 
     schema::Project project_;
+    /** @brief project.json as it was when project_ was read. */
+    editor::FileTexts projectOnDisk_;
+    /** @brief Why the project.json on disk is not project_: it does not read. Empty otherwise. */
+    std::string projectError_;
     ScenarioView scenario_;
     LaunchSettings launchSettings_;
     /** @brief The Time machine page: it reads the checkpoints folder, which a reload does not move. */

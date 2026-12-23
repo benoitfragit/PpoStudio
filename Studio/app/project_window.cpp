@@ -410,7 +410,7 @@ ViewProblem ProblemOf(std::string const& remark)
 } // namespace
 
 ProjectWindow::ProjectWindow(std::filesystem::path const& folder, std::vector<std::filesystem::path> programs)
-    : project_(schema::LoadProject(std::filesystem::absolute(folder))), scenario_(project_, programs),
+    : project_(schema::LoadProject(std::filesystem::absolute(folder))), projectOnDisk_(editor::TextsOnDisk({project_.Manifest()})), scenario_(project_, programs),
       timeMachine_(project_.Checkpoints()), programs_(std::move(programs))
 {
     Open();
@@ -424,6 +424,7 @@ ProjectWindow::~ProjectWindow() = default;
 void ProjectWindow::Open()
 {
     openIssues_.clear();
+    if (!projectError_.empty()) ReportUnreadable(Section::Task, "project.json", projectError_);
     for (schema::ProjectRemark const& remark : schema::CheckProjectParts(project_))
     {
         openIssues_.push_back({SectionOf(remark.part), ProblemOf(remark.message)});
@@ -523,6 +524,7 @@ bool ProjectWindow::DropPagesOfChangedFiles()
     {
         return false;
     }
+    if (ReadChangedProject()) return true;
     if (task_ && editor::TextsOnDisk({project_.Task()}) != taskOnDisk_ && !Unsaved() && !SameTaskOnDisk())
     {
         // Every page holds the task it was built for.
@@ -547,6 +549,33 @@ bool ProjectWindow::DropPagesOfChangedFiles()
         dropped = true;
     }
     return dropped;
+}
+
+bool ProjectWindow::ReadChangedProject()
+{
+    editor::FileTexts texts = editor::TextsOnDisk({project_.Manifest()});
+    if (texts == projectOnDisk_ || Unsaved()) return false;
+    projectOnDisk_ = std::move(texts);
+    schema::Project changed;
+    try
+    {
+        changed = schema::LoadProject(project_.manifestName.empty() ? project_.root : project_.Manifest());
+        projectError_.clear();
+    }
+    catch (std::exception const& error)
+    {
+        // The project goes on as it was last read, with the reason on screen until the file reads.
+        projectError_ = error.what();
+        return true;
+    }
+    project_ = std::move(changed);
+    ForgetPages();
+    dashboard_.reset();
+    timeMachine_ = TimeMachineView(project_.Checkpoints());
+    scenario_.ReadProject(programs_);
+    overviewReadAt_.reset();
+    curriculumReadAt_.reset();
+    return true;
 }
 
 bool ProjectWindow::SameTaskOnDisk()
@@ -638,7 +667,9 @@ bool ProjectWindow::SaveAll()
         Report("network.json was not saved: see the Network page.", true);
         return false;
     }
-    if (training_ && training_->Dirty() && !training_->Save())
+    // A training needs a training.json to be compared and repeated: one is made with the defaults shown.
+    std::error_code unknown;
+    if (training_ && (training_->Dirty() || !std::filesystem::exists(project_.Training(), unknown)) && !training_->Save())
     {
         Report("training.json was not saved: " + WithoutNotSaved(training_->Status()), true);
         return false;
@@ -1017,7 +1048,7 @@ bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& sui
         return false;
     }
     // A file repaired a moment ago counts for this launch.
-    if (!openIssues_.empty()) ReadAgain();
+    if (ReadChangedProject() || !openIssues_.empty()) ReadAgain();
     std::optional<std::vector<std::string>> const arguments = schema::CommandArguments(project_, command);
     if (!arguments)
     {
@@ -2951,7 +2982,9 @@ bool ProjectWindow::DrawCurriculumSwitch()
     {
         try
         {
+            bool const upToDate = editor::TextsOnDisk({project_.Manifest()}) == projectOnDisk_;
             schema::SetCurriculumEnabled(project_, enabled);
+            if (upToDate) projectOnDisk_ = editor::TextsOnDisk({project_.Manifest()});
             // Switched on, Train finds the progress kept meanwhile: where it continues is said at once.
             Report(enabled ? editor::CurriculumSwitchedOnText(TrainContinuesCurriculum() ? editor::ResumeOfCurriculum(project_)
                                                                                          : editor::CurriculumResume{})
@@ -3221,7 +3254,7 @@ void ProjectWindow::DrawTaskRewards()
                 double weight = rewardBeingEdited_ == channel.name ? rewardWeight_ : channel.weight;
                 ImGui::BeginDisabled(Running());
                 ImGui::SetNextItemWidth(ImGui::GetFontSize() * RewardWeightWidthInEms);
-                if (ImGui::InputDouble("##weight", &weight, 0.0, 0.0, "%g"))
+                if (NumberField("##weight", weight, "%g"))
                 {
                     rewardBeingEdited_ = channel.name;
                     rewardWeight_ = weight;

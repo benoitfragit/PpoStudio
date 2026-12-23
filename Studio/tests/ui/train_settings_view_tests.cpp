@@ -4,6 +4,7 @@
  *        warnings, a save that keeps the other sections, a revert, a new file and an invalid one.
  */
 #include "train_settings_view.hpp"
+#include "view_layout.hpp"
 
 #include "ppokit/schema/task_schema.hpp"
 
@@ -16,6 +17,7 @@
 #include <iterator>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -109,6 +111,42 @@ void WriteFile(std::filesystem::path const& path, std::string const& text)
     std::ofstream(path, std::ios::binary) << text;
 }
 
+/** @brief What a number field holds once `text` is typed in it, instead of `value`, and it is left with Enter. */
+double Typed(double value, char const* text)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    bool first = true;
+    auto const frame = [&] {
+        ImGui::NewFrame();
+        ImGui::Begin("number");
+        if (std::exchange(first, false)) ImGui::SetKeyboardFocusHere();
+        ppokit::studio::NumberField("##number", value, "%.6g");
+        ImGui::End();
+        ImGui::Render();
+    };
+    for (int count = 0; count < 3; ++count) frame();
+    for (char const* character = text; *character != '\0'; ++character)
+    {
+        io.AddInputCharacter(static_cast<unsigned int>(*character));
+        frame();
+    }
+    for (bool const down : {true, false})
+    {
+        io.AddKeyEvent(ImGuiKey_Enter, down);
+        frame();
+    }
+    frame();
+    return value;
+}
+
+void NumbersTyped()
+{
+    Check(Typed(0.0003, "0.001") == 0.001, "a number typed is taken");
+    Check(Typed(0.0003, "1e-4") == 1e-4, "and one with an exponent");
+    Check(Typed(0.0003, "0.0.001") == 0.0003, "a text that is not a number puts back the number before it");
+    Check(Typed(0.0003, "-") == 0.0003, "a sign alone too");
+}
+
 int Run()
 {
     ImGui::CreateContext();
@@ -131,6 +169,7 @@ int Run()
     WriteFile(path, R"({ "schema": "ppokit.train/1", "ppo": { "epochs": 8 },
   "optimizer": { "adam": "rltools" } })");
 
+    NumbersTyped();
     {
         ppokit::studio::TrainSettingsView view(path);
         Frame(view);

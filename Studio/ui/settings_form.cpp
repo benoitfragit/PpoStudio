@@ -5,6 +5,7 @@
 #include "settings_form.hpp"
 
 #include "studio_theme.hpp"
+#include "view_layout.hpp"
 
 #include <imgui.h>
 
@@ -221,7 +222,7 @@ bool FormDrawer::DrawWidget(SettingsJson const& value, Pointer const& pointer, f
     else
     {
         double edited = value.get<double>();
-        if (ImGui::InputDouble("##value", &edited, 0., 0., "%.10g"))
+        if (NumberField("##value", edited, "%.10g"))
         {
             access_->Set(path, edited);
         }
