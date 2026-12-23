@@ -1,9 +1,6 @@
 # The templates through the library: the list, the refusals, files that load.
 add_executable(PPOKitScaffoldTests new/scaffold_tests.cpp)
 target_link_libraries(PPOKitScaffoldTests PRIVATE PPOKit::Schema PPOKit::Scaffold)
-# A generated project asks for the PPOStudio that wrote it: find_package(PPOStudio <major>.<minor>).
-target_compile_definitions(PPOKitScaffoldTests PRIVATE
-    PPOSTUDIO_SDK_VERSION="${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
 add_test(NAME PPOKitScaffoldTests COMMAND PPOKitScaffoldTests)
 add_executable(PPOKitStopRequestTests run/stop_request_tests.cpp "${PROJECT_SOURCE_DIR}/Tools/run/stop_request.cpp")
 target_include_directories(PPOKitStopRequestTests PRIVATE ${PROJECT_SOURCE_DIR}/Tools/run)
