@@ -151,8 +151,8 @@ agent would first have to learn to subtract.
 
 ## 3. Write the game: environment.cpp
 
-The game is one C++ class. You type it in eight pieces. **Each piece goes at the end of the file**, below the former
-one.
+The game is one C++ class. You type it in eight pieces. **Each piece goes at the end of the file**, below the
+previous one.
 
 ![The file environment.cpp grows piece by piece, and the room appears beside it](../images/from-scratch/code-environment.gif)
 
@@ -284,7 +284,7 @@ It has four parts, always in this order:
     void Weights(double* weights) const { std::copy(weights_.begin(), weights_.end(), weights); }
 ```
 
-`EpisodeMetrics` is called when a game ends, and fills the `metrics` of `task.json`, in order. The two last lines let
+`EpisodeMetrics` is called when a game ends, and fills the `metrics` of `task.json`, in order. The last two lines let
 Studio read and change the weights of the rewards. They are the same in every game.
 
 ### Piece 6: what the agent sees
@@ -467,7 +467,7 @@ The brain of the agent is a *neural network*: numbers go in on the left, are mix
 
 The actor is the player. The critic is its coach: it does not play, it says what was to be expected. When a move ends
 better than the critic expected, the actor does it more often; when it ends worse, less often. PPO adds one rule:
-never change the player too much at once.
+never change the player too much at once. This limit is called `clip`, and it is already set to a good value, 0.2.
 
 **During the training, the actor draws its move at random, following its chances.** With "right 88 %, up 2 %", it goes
 up now and then. That is how it discovers better moves. When it is judged, it always takes the move with the largest
@@ -485,7 +485,8 @@ You could type these networks, but it is easier to draw them. Create a `network.
 }
 ```
 
-In Studio, click **Network**: the page is blank, and the line at the bottom says what is missing.
+In Studio, click **Network**: the page is blank, and the line at the bottom says what is missing. Some messages name
+the file `graph.json`: they mean your `network.json`.
 
 ### Draw the actor
 
@@ -499,7 +500,7 @@ In Studio, click **Network**: the page is blank, and the line at the bottom says
 3. Do the same twice: an input `star` with the group `observation.star`, and an input `door` with `observation.door`.
 4. **Put it together.** Drag **Concat** onto the page and name it `features`. Now the wires: press the mouse on the
    dot at the right of `robot`, and release it on the dot `in1` of `features`. Then `star` to `in2`, and `door` to
-   `in3`. A free dot appears each time.
+   `in3`. A free dot appears each time. If the block moves instead, you missed the dot: try again.
 5. **Think.** Drag **MLP**, name it `trunk`, and set **Width** to 32. Press Enter after the number. Wire `features` to
    `trunk`.
 6. **Decide.** Type `categ` in the search box, drag **Categorical head**, and name it `move`. Wire `trunk` to `move`.
@@ -524,8 +525,6 @@ network with **one difference**: the last block is **Value** (type `value` in th
 
 Click **Save**. The line at the bottom says **Ready to train**. The numbers beside the dots are the number of values
 in each wire: `vector[5]`, 5 numbers, goes into the neurons, and `vector[1]`, one number, comes out of the critic.
-
-Studio calls the name of the file `graph.json` in some messages: it means `network.json`.
 
 ### What Studio wrote
 
@@ -592,10 +591,10 @@ One **update** is one turn of this loop:
 }
 ```
 
-The three first numbers work together. The agent plays 1024 steps, cuts them into packs of 64, which makes 16 packs,
+The first three numbers work together. The agent plays 1024 steps, cuts them into packs of 64, which makes 16 packs,
 and corrects itself after each pack. Then it does it all again, 4 times: 16 × 4 = **64 small corrections per update**.
 
-The two last columns say what usually happens. A small game like this one forgives a lot; a harder one does not.
+The last two columns say what usually happens. A small game like this one forgives a lot; a harder one does not.
 
 | Setting | What it means | Too small | Too large |
 |---|---|---|---|
@@ -606,15 +605,15 @@ The two last columns say what usually happens. A small game like this one forgiv
 | `critic_learning_rate` | the same for the critic, which can go faster | the coach is late | the coach is unstable |
 | `gamma` | how much the future counts. A point that comes one step later is worth 0.99, two steps later 0.99 × 0.99... It looks about 1 / (1 - 0.99) = 100 steps ahead, the length of a game | only sees the next steps | learns slowly |
 | `entropy_coefficient` | a bonus for trying different moves | stops exploring too early | keeps playing at random |
-| `target_kl` | the limit of "too much at once". A correction is skipped when the actor has already moved too far from where the update began. 0 removes the limit | many corrections are skipped | the limit is never used |
+| `target_kl` | a second limit on "too much at once", beside `clip`. The KL measures how far the actor has moved since the update began. Too far, and its next corrections are skipped; the critic still learns. 0 removes this second limit | many corrections are skipped | the limit is never used |
 | `seed` | sets the dice of the training | | |
 
 These are good first values for a small game. Do not change them yet: a first training that works is the best place to
 start from.
 
-In Studio, after the next step, **Training → Settings** will show the same values. **Learning rate** is
-`actor_learning_rate`, **Data per update** is `rollout_steps`, and **Exploration** is `entropy_coefficient`. Point at
-a **?** to read what a setting does.
+In Studio, once you have opened the project again in step 9, **Training → Settings** shows the same values. **Learning
+rate** is `actor_learning_rate`, **Data per update** is `rollout_steps`, and **Exploration** is `entropy_coefficient`.
+Point at a **?** to read what a setting does.
 
 ## 8. Decide what "good" means: eval/
 
@@ -644,7 +643,7 @@ on games it never trained on. This is an *evaluation*. Create `eval/validation.j
 | `policy` | `deterministic`: always the move it believes is the best |
 | `during_training` | do it every 10 updates |
 | `gates` | it passes when it catches the star in at least 95 % of the games. `caught` is your metric; `.rate` is the share of "yes" |
-| `best` | keep the best agent in its own file, called **BEST**: the one that wins the most, then the fastest one |
+| `best` | among the agents that pass the gate, keep the best one in its own file, called **BEST**: the one that wins the most, then the fastest one |
 
 We used these 64 games to choose the BEST. Perhaps it was only lucky on them. So the last word belongs to games that
 never chose anything. Create `eval/confirmation.json`:
@@ -680,7 +679,12 @@ starbot/
 ## 9. Train
 
 You created files while Studio was open. Make it read them all: click the **arrow** at the top left, then click
-`starbot` in the list. **Do this each time this page says "open the project again".** The amber dots are gone.
+`starbot` in the list. **Do this each time this page says "open the project again".**
+
+This first time, Studio asks *Save the project before leaving? training.json has unsaved changes.* **Click Discard.**
+It speaks of the settings it had chosen before you wrote the file. Your own `training.json` is safe on the disk.
+
+The amber dots are gone.
 
 Click **Train**. That is all: 200 updates take a few seconds.
 
@@ -692,7 +696,7 @@ Click **Train**. That is all: 200 updates take a few seconds.
 - it **climbs** when the robot discovers the star, and that the star pays;
 - it stays **near 0.8**: +1 for the star, minus 0.005 for each step on the way.
 
-Then click **Evaluate**. The **Console** says:
+Then click **Evaluate**, and open **Console** in the menu to read the result:
 
 ```
 evaluation 'starbot_confirmation' at update 200: 256 episodes, passed  [caught.rate 0.988281 ok]
@@ -703,7 +707,7 @@ evaluation 'starbot_validation' at update 200: 64 episodes, passed  [caught.rate
 about how to go there. (Your numbers may differ a little: another computer or compiler rounds differently.)
 
 **Two agents are kept.** LATEST is the one at the end of the training: **Evaluate** judges it. BEST is the best one of
-the training (step 8): **Play** uses it.
+the training (step 8): **Play** uses it, or LATEST when there is no BEST yet.
 
 The same without Studio, in a terminal:
 
@@ -827,7 +831,7 @@ PPOKIT_VIEWS(StarbotView)
 ```
 
 `values[0]` to `[5]` are the six names of `world`, in the same order. The lines draw, one after the other: the room,
-the wall above the door, the wall below it, the star (yellow) and the robot (blue). The two last lines make the
+the wall above the door, the wall below it, the star (yellow) and the robot (blue). The last two lines make the
 library.
 
 ### Build it
@@ -900,6 +904,8 @@ ppokit-viewer --view starbot_visualiser
 ppokit-run play --project . --realtime
 ```
 
+It plays 5 games, then stops.
+
 ## 11. Make it hard: the curriculum
 
 ### Close the door
@@ -917,7 +923,7 @@ Stop everything that runs, and build:
 cmake --build build --config Release
 ```
 
-The former agent learned in a room without a wall. Let a new one try: in Studio, open **Launch settings...**, set
+The previous agent learned in a room without a wall. Let a new one try: in Studio, open **Launch settings...**, set
 **Start** to **From scratch**, click **Done**, then click **Train**. In a terminal: `ppokit-run train --project .
 --updates 200 --fresh`.
 
@@ -1092,21 +1098,22 @@ check it, then click **Save**. Or edit `training.json`. First, bigger correction
     "actor_learning_rate": 0.001,
 ```
 
-Then, more games before the corrections (**Data per update**):
+Then keep it, and ask for more games before the corrections (**Data per update**):
 
 ```json
     "rollout_steps": 2048,
 ```
 
-After each change, choose **From scratch** and click **Train**. We tried each change alone, then both together, with 4
-seeds each time (`"seed"` 1, 2, 3 and 4 in `training.json`):
+After each change, choose **From scratch** and click **Train**. You should finish near update 630 after the first
+change, and near update 270 with both. To know what each change is worth, we also tried the second one alone, and each
+line with 4 seeds (`"seed"` in `training.json`):
 
-| Settings | Curriculum completed at update | Steps played |
+| Settings | Curriculum completed at update, with seeds 1, 2, 3, 4 | Steps played |
 |---|---|---|
-| those of step 7 | 730, 740, 790, 1060 | 750 000 to 1 090 000 |
-| `actor_learning_rate` 0.001 | 370, 510, 510, 630 | 380 000 to 650 000 |
-| `rollout_steps` 2048 | 260, 400, 430, 440 | 530 000 to 900 000 |
-| both | **170, 230, 250, 270** | **350 000 to 550 000** |
+| those of step 7 | 730, 1060, 790, 740 | 750 000 to 1 090 000 |
+| `actor_learning_rate` 0.001 | 630, 510, 370, 510 | 380 000 to 650 000 |
+| `rollout_steps` 2048 | 430, 400, 440, 260 | 530 000 to 900 000 |
+| both | **270, 170, 230, 250** | **350 000 to 550 000** |
 
 With both, the agent needs about three and a half times fewer updates. But an update of 2048 steps is twice as long.
 In steps played, the honest price, it is 1.8 times cheaper on average. Look at the last column before you believe a
@@ -1114,8 +1121,7 @@ table of updates: `rollout_steps` alone gives far fewer updates, and saves few s
 
 Look also at how much the results of one line differ: only the seed changed. **One training proves nothing.** Try at
 least 3 or 4 seeds before you say that a setting is better. **Training → Settings → Try a change...** trains several
-seeds for you. It compares the score of the validation after a fixed number of updates, which is another measure than
-this table.
+seeds for you. It compares the scores after the same number of updates, not the update at which the curriculum ends.
 
 | You see in Progress | Try |
 |---|---|
@@ -1149,14 +1155,15 @@ means, saw a training fail, understood why, and fixed it with a curriculum.
 | the compiler gives errors and line numbers | look at the first error only, and compare this line and the one above it with this page. Is it the same? Then a `}` is missing higher up: compare each piece |
 | `invalid JSON`, `parse error at line 4`, or CMake that cannot read `task.json` | a comma is missing, or there is one too many. Look at the end of the line **before** the one it names |
 | `compiled task contract differs from task.json`, or `rebuild the libraries` | you changed `task.json`: build again |
+| on Windows, the build cannot write a `.dll` that is in use | click **Stop**, close the player and Studio, then build again |
 | **Train** is dimmed | the two libraries are not in your folder: build again (step 4) |
 | a page of Studio has an amber dot | hover over it: it names the file and the line |
-| `training.json was not saved: the file changed on disk` | open the project again (the arrow, then `starbot`) |
+| `training.json was not saved: the file changed on disk` | open the project again (the arrow, then `starbot`). Studio asks to save `training.json` before leaving: click **Discard**, your own file is safe on the disk |
 | no **Curriculum** page | the two lines of `project.json` in step 11 are missing, or you did not open the project again |
-| in step 11, the agent still catches some stars without a curriculum | you continued the former agent: **Launch settings...**, **From scratch** |
+| in step 11, the agent still catches some stars without a curriculum | you continued the previous agent: **Launch settings...**, **From scratch** |
 | the curriculum stops at the third stage | it needs more updates: `1500` in `project.json`, or `--updates 1500` |
 | it learned with the settings of step 7, and learns nothing after step 12 | read the numbers again in **Training → Settings**: a slip of the finger can write 0.0000001 |
-| `task.json changed its shapes or names` | the former agent does not fit this game: **Launch settings...**, **From scratch** |
+| `task.json changed its shapes or names` | the previous agent does not fit this game: **Launch settings...**, **From scratch** |
 | **Play** shows nothing, or says that it waits for a frame | the lines of `network.json` in step 10 are missing, or another player is already open |
 | **Progress** says *Worth a look: skipped actor steps* | normal from time to time, above all with a large `actor_learning_rate`: `target_kl` does its job (step 7). Lower the learning rate only if the curve does not climb |
 | another message | [Troubleshooting](troubleshooting.md) |
