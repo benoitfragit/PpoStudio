@@ -339,8 +339,7 @@ void EvaluationView::DrawSuiteTabs()
     }
     hotspots_.addSuite = ItemCenter();
     ImGui::EndDisabled();
-    ItemTooltip("Ten seeds, one episode each. The default gate (success_rate >= 0.9) counts "
-                "terminated episodes, including failures.");
+    ItemTooltip("Ten seeds, one episode each, passed at 90 % of successes.");
     ImGui::Spacing();
 }
 
@@ -353,8 +352,6 @@ void EvaluationView::DrawResults(editor::EditableSuite const& suite, runtime::Ru
         MutedWrapped("The results are filed under the name of the suite: give it a valid name first.");
         return;
     }
-    DrawBest(suite);
-    DrawSavedEvaluation(file, suite.name);
     std::vector<runtime::EvaluationRecord const*> campaigns;
     if (journal != nullptr)
     {
@@ -366,6 +363,8 @@ void EvaluationView::DrawResults(editor::EditableSuite const& suite, runtime::Ru
             }
         }
     }
+    DrawBest(suite);
+    DrawSavedEvaluation(file, suite.name, campaigns.empty() ? 0 : campaigns.front()->update);
     if (campaigns.empty())
     {
         if (!savedEvaluation_ && !best_ && !(historicalBest_ && historicalBest_->suite == suite.name)) MutedWrapped("Not played yet.");
@@ -754,7 +753,7 @@ bool EvaluationView::MetricCombo(char const* id, std::string& metric) const
     return changed;
 }
 
-void EvaluationView::DrawSavedEvaluation(std::filesystem::path const& file, std::string const& suite)
+void EvaluationView::DrawSavedEvaluation(std::filesystem::path const& file, std::string const& suite, std::uint64_t newest)
 {
     std::error_code error;
     auto const time = std::filesystem::last_write_time(file, error);
@@ -783,6 +782,8 @@ void EvaluationView::DrawSavedEvaluation(std::filesystem::path const& file, std:
     }
     if (!savedEvaluation_) return;
     auto const& result = *savedEvaluation_;
+    // The agent has trained and was tested again since: the campaigns under it say how it does now.
+    if (result.policyRole == "LATEST" && result.update && *result.update < newest) return;
     std::string detail = result.policyRole;
     if (result.update) detail += (detail.empty() ? "" : " \xC2\xB7 ") + ("update " + std::to_string(*result.update));
     detail += (detail.empty() ? "" : " \xC2\xB7 ") + std::to_string(result.episodeCount) + " episodes \xC2\xB7 mean return "

@@ -112,6 +112,10 @@ private:
     void DrawHeaderState();
     /** @brief One setting: its name and explanation, its value, then "default" or the default with Reset. */
     void DrawRow(core::PpoParameter parameter);
+    /** @brief Whether the training uses this setting as the others stand: only such a row is drawn. */
+    bool Applies(core::PpoParameter parameter) const;
+    /** @brief Number of advanced settings drawn: the parameters that are not main ones, and the probes. */
+    std::size_t AdvancedCount() const;
     /** @brief The settings that act on this project, main ones first: those a trial can change. `idle` ones do not act. */
     std::vector<core::PpoParameter> ActingSettings(std::vector<core::PpoParameter> const& idle) const;
     /** @brief The row of the probes: on or off, and their interval. */

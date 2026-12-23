@@ -56,6 +56,11 @@
 
 namespace ppokit::studio {
 
+/** @brief The studio follows and steers a ppokit-run started from a terminal. */
+inline constexpr char ConnectRunLabel[] = "Connect a terminal run";
+inline constexpr char ConnectRunHelp[] = "Follow and steer a ppokit-run started from a terminal: it gives a private argument to add "
+                                         "to its command line.";
+
 class TrainingDashboardView final
 {
 public:
@@ -129,6 +134,17 @@ public:
     void TrainingStarted();
     /** @brief The training the studio started has ended: what the journal holds now is no longer being written. */
     void TrainingEnded();
+    /**
+     * @brief Looks once a second whether a training started elsewhere (a terminal) writes the journal:
+     *        its end is then shown at once. To call at every frame, also while another page is shown.
+     */
+    void PollElsewhere();
+    /** @brief Whether a training this studio did not start runs in the project, as of the last PollElsewhere. */
+    bool TrainsElsewhere() const noexcept { return elsewhere_; }
+    /** @brief Offers "Connect a terminal run" in the "..." menu, or not: a run is already followed. */
+    void OfferConnection(bool offered) noexcept { connectionOffered_ = offered; }
+    /** @brief True once after a click on "Connect a terminal run". */
+    bool TakeConnectionRequest() noexcept { return std::exchange(connectionRequested_, false); }
     /** @brief Whether the training passed the last stage of its curriculum: a run that missed its goal is then not told to train longer. */
     void SetCurriculumCompleted(bool completed);
     /** @brief Whether the journal on screen belongs to a run that still trains, also one started elsewhere. */
@@ -150,7 +166,7 @@ private:
     int TabFlags(Tab tab) const noexcept;
     /** @brief Where the run is, whether it still trains, the report and the "..." menu, then the journal error if any. */
     void DrawRunLine(std::string const& where);
-    /** @brief The "..." menu: Follow and Reload, rarely needed. */
+    /** @brief The "..." menu, rarely needed: Follow, Reload and the connection to a run of a terminal. */
     void DrawMoreMenu();
     /** @brief "starting", "training", "ended" or "stopped or paused". */
     void DrawRunState();
@@ -224,8 +240,12 @@ private:
     std::filesystem::file_time_type fileTime_{};
     /** @brief While a training of the studio runs: when the journal was last written before it started. */
     std::optional<std::filesystem::file_time_type> writtenBefore_;
-    /** @brief When a training of the studio ended; a journal written later is news. */
+    /** @brief When the last training ended, as far as the studio saw it; a journal written later is news. */
     std::optional<std::filesystem::file_time_type> endedAt_;
+    bool elsewhere_ = false;
+    bool connectionOffered_ = false;
+    bool connectionRequested_ = false;
+    std::optional<std::chrono::steady_clock::time_point> elsewhereReadAt_;
     bool Starting() const { return writtenBefore_ && log_ && (log_->updates.empty() || fileTime_ == *writtenBefore_); }
     bool Ended() const { return endedAt_ && fileTime_ <= *endedAt_; }
     bool follow_ = true;

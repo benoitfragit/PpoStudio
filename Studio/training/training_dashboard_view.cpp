@@ -15,6 +15,7 @@
 #include "ppokit/editor/run_report.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/editor/run_assistant.hpp"
+#include "ppokit/editor/training_lock.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
 #include <imgui.h>
@@ -41,6 +42,8 @@ constexpr float RewardPlotHeight = 240.F;
 constexpr float MetricPlotHeight = 150.F;
 /** @brief A run with no new update for this long (and three update intervals) looks stopped. */
 constexpr double StoppedAfterSeconds = 120.0;
+/** @brief How often PollElsewhere looks. */
+constexpr auto ElsewherePeriod = std::chrono::seconds(1);
 /** @brief Width of the bar of a channel's share of the return, in font sizes. */
 constexpr float ShareBarInEms = 10.F;
 /** @brief Height of a stacked bar of Speed, in text lines. */
@@ -546,6 +549,11 @@ void TrainingDashboardView::DrawMoreMenu()
         Refresh();
     }
     ItemTooltip(path_.string().c_str());
+    if (connectionOffered_)
+    {
+        connectionRequested_ = ImGui::MenuItem(ConnectRunLabel) || connectionRequested_;
+        ItemTooltip(ConnectRunHelp);
+    }
     ImGui::EndPopup();
 }
 
@@ -589,6 +597,7 @@ void TrainingDashboardView::TrainingStarted()
     auto const written = std::filesystem::last_write_time(path_, error);
     writtenBefore_ = error ? std::filesystem::file_time_type::min() : written;
     endedAt_.reset();
+    elsewhere_ = false;
 }
 
 void TrainingDashboardView::TrainingEnded()
@@ -601,9 +610,30 @@ void TrainingDashboardView::TrainingEnded()
     if (follow_) Refresh();
 }
 
+void TrainingDashboardView::PollElsewhere()
+{
+    auto const now = std::chrono::steady_clock::now();
+    if (elsewhereReadAt_ && now - *elsewhereReadAt_ < ElsewherePeriod) return;
+    elsewhereReadAt_ = now;
+    std::error_code error;
+    auto const written = std::filesystem::last_write_time(path_, error);
+    // A run known to have ended is not asked again: a training that starts must find its lock free.
+    bool const known = error || (endedAt_ && written <= *endedAt_);
+    if (writtenBefore_ || (!elsewhere_ && known))
+    {
+        elsewhere_ = false;
+        return;
+    }
+    editor::TrainingLock const lock = editor::ReadTrainingLock(path_);
+    elsewhere_ = lock == editor::TrainingLock::Held;
+    if (lock == editor::TrainingLock::Free && !error) endedAt_ = written;
+}
+
 bool TrainingDashboardView::Trains() const
 {
-    if (!log_ || Ended()) return false;
+    if (!log_) return false;
+    if (elsewhere_) return true;
+    if (Ended()) return false;
     if (writtenBefore_) return true;
     // The journal is written at each update: its age says whether a run started elsewhere still trains.
     double const age = std::chrono::duration<double>(std::filesystem::file_time_type::clock::now() - fileTime_).count();

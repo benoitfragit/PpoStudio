@@ -92,6 +92,18 @@ void DrawPolicy(schema::Project const& project, schema::ProjectCommand command, 
     if (choice.role == "CUSTOM") ImGui::InputText("Policy file", choice.customFile.data(), choice.customFile.size());
     ImGui::PopID();
 }
+
+/** @brief Moves the current panel back inside the window: it grows after it opened (advanced settings). */
+void KeepInViewport()
+{
+    ImGuiViewport const& viewport = *ImGui::GetMainViewport();
+    ImVec2 const position = ImGui::GetWindowPos();
+    ImVec2 const size = ImGui::GetWindowSize();
+    ImVec2 const inside(
+        std::max(viewport.WorkPos.x, std::min(position.x, viewport.WorkPos.x + viewport.WorkSize.x - size.x)),
+        std::max(viewport.WorkPos.y, std::min(position.y, viewport.WorkPos.y + viewport.WorkSize.y - size.y)));
+    if (inside.x != position.x || inside.y != position.y) ImGui::SetWindowPos(inside);
+}
 } // namespace
 
 void LaunchSettings::ConfigureProbes(schema::Project const& project, std::size_t maximumAgents)
@@ -196,6 +208,7 @@ void LaunchSettings::Draw(schema::Project const& project, std::vector<schema::Po
     ImGui::SetNextWindowSizeConstraints(ImVec2(0.F, 0.F),
         ImVec2(std::max(1.F, available.x * 0.9F), std::max(1.F, available.y * 0.8F)));
     if (!ImGui::BeginPopup("Launch settings")) return;
+    KeepInViewport();
     TitleText("Launch settings");
     HelpMark("For the launches of this window. Nothing is written in the project.");
     if (runnerOptions) DrawRunnerOptions(project, references);

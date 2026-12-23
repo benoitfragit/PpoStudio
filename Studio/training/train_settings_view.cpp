@@ -49,9 +49,6 @@ constexpr std::array<MainSetting, 5> MainSettings{{
     {PpoParameter::Environments, "Parallel environments", "Episodes run at the same time while collecting.", nullptr},
 }};
 
-/** @brief Number of advanced settings: every parameter that is not a main one, and the probes. */
-constexpr std::size_t AdvancedCount = core::PpoParameterCount - MainSettings.size() + 1;
-
 /** @brief The main setting of a parameter, or null for an advanced one. */
 MainSetting const* FindMain(PpoParameter parameter) noexcept
 {
@@ -91,11 +88,8 @@ std::string Shown(double value)
     return text.str();
 }
 
-/**
- * @brief Why a parameter does nothing with the other values (the schedule it belongs to is
- *        off), or null when it is used.
- */
-char const* UnusedBecause(PpoParameter parameter, core::PpoParameterValues const& values) noexcept
+/** @brief Whether a parameter does something with the other values: false when its schedule is off. */
+bool UsedWith(PpoParameter parameter, core::PpoParameterValues const& values) noexcept
 {
     bool const adaptiveRate = values[PpoParameter::LearningRateSchedule]
         == static_cast<double>(core::LearningRateSchedule::KlAdaptive);
@@ -105,12 +99,12 @@ char const* UnusedBecause(PpoParameter parameter, core::PpoParameterValues const
     {
     case PpoParameter::MinimumActorLearningRate:
     case PpoParameter::MaximumActorLearningRate:
-        return adaptiveRate ? nullptr : "Bounds of the KL-adaptive learning rate: learning_rate_schedule is constant.";
+        return adaptiveRate;
     case PpoParameter::FinalEntropyCoefficient:
     case PpoParameter::EntropyScheduleUpdates:
-        return entropySchedule ? nullptr : "Used by an entropy schedule: entropy_schedule is constant.";
+        return entropySchedule;
     default:
-        return nullptr;
+        return true;
     }
 }
 
@@ -202,7 +196,7 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
             EndSettings();
         }
         ImGui::Spacing();
-        if (AdvancedSettingsLink(AdvancedCount, advancedShown_) && BeginSettings("advanced"))
+        if (AdvancedSettingsLink(AdvancedCount(), advancedShown_) && BeginSettings("advanced"))
         {
             for (std::size_t index = 0; index < core::PpoParameterCount; ++index)
             {
@@ -255,7 +249,7 @@ std::vector<PpoParameter> TrainSettingsView::ActingSettings(std::vector<PpoParam
     auto const add = [&](PpoParameter parameter) {
         bool const shared = parameter == PpoParameter::ValueCoefficient && separateTeamNetworks_;
         if (!shared && editor::CanTry(parameter) && std::find(idle.begin(), idle.end(), parameter) == idle.end()
-            && UnusedBecause(parameter, document_.Values()) == nullptr) acting.push_back(parameter);
+            && UsedWith(parameter, document_.Values())) acting.push_back(parameter);
     };
     for (MainSetting const& setting : MainSettings) add(setting.parameter);
     for (std::size_t index = 0; index < core::PpoParameterCount; ++index)
@@ -415,8 +409,34 @@ void TrainSettingsView::HandleShortcuts()
     }
 }
 
+bool TrainSettingsView::Applies(PpoParameter parameter) const
+{
+    // A team actor and critic have separate optimizers: the value coefficient is unused.
+    if (parameter == PpoParameter::ValueCoefficient && separateTeamNetworks_)
+    {
+        return false;
+    }
+    // A value the file sets stays visible and resettable, even when its schedule is off.
+    return UsedWith(parameter, document_.Values()) || document_.IsSet(parameter);
+}
+
+std::size_t TrainSettingsView::AdvancedCount() const
+{
+    std::size_t count = 1; // the probes
+    for (std::size_t index = 0; index < core::PpoParameterCount; ++index)
+    {
+        PpoParameter const parameter = static_cast<PpoParameter>(index);
+        count += FindMain(parameter) == nullptr && Applies(parameter) ? 1U : 0U;
+    }
+    return count;
+}
+
 void TrainSettingsView::DrawRow(PpoParameter parameter)
 {
+    if (!Applies(parameter))
+    {
+        return;
+    }
     core::PpoParameterSpec const& spec = core::SpecOf(parameter);
     editor::HelpEntry const* const help = editor::FindHelp(spec.name);
     MainSetting const* const main = FindMain(parameter);
@@ -445,24 +465,6 @@ void TrainSettingsView::DrawRow(PpoParameter parameter)
     }
     SettingExplanation(help == nullptr ? plain.c_str() : nullptr);
 
-    if (parameter == PpoParameter::ValueCoefficient && separateTeamNetworks_)
-    {
-        ImGui::TextDisabled("Not applicable");
-        ImGui::SetItemTooltip("The team actor and critic have separate optimizers; this coefficient is unused.");
-        SettingState(SettingMark::None);
-        ImGui::PopID();
-        return;
-    }
-    // A value the file sets stays visible and resettable, even when its schedule is off.
-    char const* const unused = UnusedBecause(parameter, document_.Values());
-    if (unused != nullptr && !document_.IsSet(parameter))
-    {
-        ImGui::TextDisabled("Not applicable");
-        ImGui::SetItemTooltip("%s", unused);
-        SettingState(SettingMark::None);
-        ImGui::PopID();
-        return;
-    }
     double value = document_.Values()[parameter];
     if (DrawValue(parameter, value))
     {

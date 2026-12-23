@@ -410,6 +410,8 @@ private:
     void RefreshCurriculum();
     /** @brief Connecting, steering and disconnecting a ppokit-run started from a terminal. */
     void DrawCommandLineRun();
+    /** @brief Opens the session a ppokit-run of a terminal can join (`--control`). */
+    void ConnectTerminalRun();
     /** @brief At the bottom of Run: the last line of the console, and the link that opens it. */
     void DrawLastConsoleLine();
     /**
@@ -593,6 +595,8 @@ private:
      *        resume rules the studio knows.
      */
     void RefreshTrainStart();
+    /** @brief Once a training that started from scratch has saved an agent, the next Train continues it. */
+    void StartOverOnlyOnce();
     /**
      * @brief Opens ppokit-viewer on the first observer of network.json that sends frames
      *        (a "port" setting): the window on the world of the run.
@@ -676,6 +680,8 @@ private:
     /** @brief The update the last Train was to reach (`--until-update`), if it had one, and whether the launch settings set it. */
     std::optional<std::uint64_t> trainLimit_;
     bool limitFromLaunchSettings_ = false;
+    /** @brief When the checkpoint was written before the program that runs; none when there was none. */
+    std::optional<std::filesystem::file_time_type> checkpointBefore_;
     /** @brief The checkpoint the last Train continued; none when it started from scratch. */
     std::optional<editor::TrainCheckpoint> trainedFrom_;
     /** @brief What the project has to evaluate or play, read again with trainStart_. */

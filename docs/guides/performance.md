@@ -17,7 +17,7 @@ Benchmark of 'mypong' (.): 3 updates, 1 environment, nothing is written into the
   update       0.0068 s/update  75818 rows/s  (512 rows)
   inference    1 agent: median 0.90 us, p99 1.39 us  (20000 calls)
 Medians over 3 updates; collection on 1 thread, updates on up to 4, 4 processors.
-Measures written to /tmp/docs-check/bench.json.
+Measures written to /home/me/mypong/bench.json.
 ```
 
 The `team` template (3 agents, attention over sets):
