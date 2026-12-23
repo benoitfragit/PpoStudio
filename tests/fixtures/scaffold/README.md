@@ -2,9 +2,10 @@
 
 The build runs `ppokit-new` once per project under `<build>/tests/scaffold/`.
 The environment and viewer tests compile those generated sources directly.
-The generated `CMakeLists.txt` is run by the `PPOKitScaffoldBuildsAlone` tests: they
-install the build under `<build>/tests/installed/`, then build a new project of each
-template from its own folder with the lines `ppokit-new` prints (not on Windows).
+The generated `CMakeLists.txt` is run by the `PPOKitScaffoldBuildsAlone` tests: their
+setup, `PPOKitInstalled`, builds what an incremental build left out and installs the build
+under `<build>/tests/installed/`; they then build a new project of each template from its
+own folder with the lines `ppokit-new` prints (not on Windows).
 The separate [Pong example](../../../examples/pong) has its own task contract and
 is built from its source directory.
 

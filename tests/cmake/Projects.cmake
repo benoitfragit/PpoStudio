@@ -69,13 +69,17 @@ add_test(NAME PPOKitNewNextSteps
 
 # What a newcomer does with each template: the installed ppokit-new writes it, and the lines it
 # prints build it from its own folder (BuildScaffoldAlone.cmake). The tests share one
-# installation of this build, made first. Not on Windows, where a second toolchain start per
-# template costs minutes: the CI workflow runs the printed lines there, on the Pong template.
+# installation of this build, made first (InstallBuild.cmake: an installation needs every
+# program and library, so what a build of a few targets left out or stale is built before).
+# Not on Windows, where a second toolchain start per template costs minutes: the CI workflow
+# runs the printed lines there, in PowerShell, on the reach and Pong templates.
 if (PROJECT_IS_TOP_LEVEL AND NOT WIN32)
     set(_installed "${CMAKE_CURRENT_BINARY_DIR}/installed")
     add_test(NAME PPOKitInstalled
-        COMMAND "${CMAKE_COMMAND}" --install "${PROJECT_BINARY_DIR}" --prefix "${_installed}" --config $<CONFIG>)
-    set_tests_properties(PPOKitInstalled PROPERTIES FIXTURES_SETUP ppokit_installed)
+        COMMAND "${CMAKE_COMMAND}" "-DBUILD=${PROJECT_BINARY_DIR}" "-DPREFIX=${_installed}" -DCONFIG=$<CONFIG>
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/InstallBuild.cmake")
+    # Alone, because it may link programs other tests run; long enough for the build of what was left out.
+    set_tests_properties(PPOKitInstalled PROPERTIES FIXTURES_SETUP ppokit_installed RUN_SERIAL TRUE TIMEOUT 3600)
     foreach(_template reach pong team memory)
         # reach learns in a second: its test also trains it until it keeps a BEST.
         set(_best)
