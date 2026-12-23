@@ -314,10 +314,10 @@ void CheckBuildsFromItsFolder(fs::path const& folder, std::string const& name, s
     std::size_t const minimum = LineAt(lists, "cmake_minimum_required(VERSION 3.21)");
     std::size_t const project = LineAt(lists, "project(" + tools::ProjectTypeName(name) + " LANGUAGES CXX)");
     std::size_t const alone = LineAt(lists, "if (PROJECT_IS_TOP_LEVEL)");
-    std::size_t const package = LineAt(lists, "    find_package(PPOStudio " PPOSTUDIO_SDK_VERSION " CONFIG REQUIRED)");
+    std::size_t const package = LineAt(lists, "    find_package(PPOStudio CONFIG REQUIRED)");
     std::size_t const library = LineAt(lists, "add_library(" + name + "_environment SHARED environment.cpp)");
     Check(minimum < project && project < alone && alone < package && package < library && library < lists.size(),
-        what + ": CMakeLists.txt declares its project, finds the PPOStudio that wrote it when built alone, "
+        what + ": CMakeLists.txt declares its project, finds the installed PPOStudio of any version when built alone, "
                "then builds the environment");
     Check(tools::BuildsAlone(folder / "CMakeLists.txt"), what + ": the studio sees a project that builds alone");
     std::size_t const closed = LineAt(lists, "endif()");
