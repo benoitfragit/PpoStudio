@@ -1811,7 +1811,7 @@ void GraphEditorView::DrawNodeEditing(editor::EditorNode const& node)
         }
         return;
     }
-    Explain("Identifier used in graph.json and in error messages. Press Enter to rename.");
+    Explain("Identifier used in network.json and in error messages. Press Enter to rename.");
     std::string const shape = ShapeText(validation_, network_, node.name);
     ImGui::Text("Output: %s", shape.empty() ? "(graph not valid yet)" : shape.c_str());
     std::string const layout = LayoutText(validation_, network_, node.name);
@@ -2037,7 +2037,7 @@ void GraphEditorView::DrawExtraParameters(editor::EditorNode const& node, schema
         }
         Explain("On: the output of an entity is the entity plus what it took from the others, so the block "
                 "learns a correction and a new one barely changes the set. Off: the output is only what was "
-                "taken from the entities. A block added from the palette starts with it on; a graph.json that "
+                "taken from the entities. A block added from the palette starts with it on; a network.json that "
                 "does not write residual means off.");
     }
     if (type == schema::BlockType::Lstm)
@@ -2219,12 +2219,12 @@ void GraphEditorView::DrawConvolution(editor::EditorNode const& node, bool grid)
     Explain(grid ? "What a filter reads beyond the four sides. none: nothing, the output loses kernel - 1 rows and "
                     "columns. zero: zeros, the size is kept at stride 1. circular_width: the first and last "
                     "columns are joined (a lidar covering 360 degrees) and zeros stand above and below; the size "
-                    "is kept at stride 1. A block added from the palette starts with zero; a graph.json that does "
+                    "is kept at stride 1. A block added from the palette starts with zero; a network.json that does "
                     "not write padding means none."
                   : "What a filter reads beyond the two ends. none: nothing, the output is kernel - 1 positions "
                     "shorter. zero: zeros, the length is kept at stride 1. circular: the other end, for a ring "
                     "such as a lidar covering 360 degrees; the length is kept at stride 1. A block added from the "
-                    "palette starts with zero; a graph.json that does not write padding means none.");
+                    "palette starts with zero; a network.json that does not write padding means none.");
 }
 
 void GraphEditorView::DrawMaskParameters(editor::EditorNode const& node, schema::BlockType type)
@@ -2674,7 +2674,7 @@ void GraphEditorView::DrawLibraries()
         {
             removed = library.reference;
         }
-        ImGui::SetItemTooltip("Remove this library from graph.json (its nodes stay, and are reported)");
+        ImGui::SetItemTooltip("Remove this library from network.json (its nodes stay, and are reported)");
         if (!library.error.empty())
         {
             ImGui::PushTextWrapPos(0.F);

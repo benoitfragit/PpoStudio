@@ -1,0 +1,19 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "cart",
+  "namespace": "cart",
+  "observation": {
+    "cart": { "fields": ["position", "speed"] }
+  },
+  "actions": {
+    "push": { "head": "gaussian", "names": ["push"], "bounds": [-1, 1], "map": "clip" }
+  },
+  "rewards": {
+    "Stopped": { "label": "Stopped on the mark", "weight": 1.0 },
+    "Distance": { "label": "Far from the mark", "weight": 1.0 }
+  },
+  "metrics": {
+    "stopped": { "kind": "flag", "label": "Stopped on the mark" },
+    "steps": { "kind": "number", "label": "Time taken", "unit": "steps" }
+  }
+}

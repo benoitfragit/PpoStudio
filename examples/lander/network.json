@@ -1,0 +1,27 @@
+{
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "ship":  { "type": "input", "from": "observation.ship" },
+      "trunk": { "type": "mlp", "layers": 2, "width": 32, "activation": "tanh" },
+      "motor": { "type": "categorical_head" }
+    },
+    "edges": [ ["ship", "trunk"], ["trunk", "motor"] ]
+  },
+  "critic": {
+    "nodes": {
+      "ship":  { "type": "input", "from": "observation.ship" },
+      "trunk": { "type": "mlp", "layers": 2, "width": 32, "activation": "tanh" },
+      "value": { "type": "value" }
+    },
+    "edges": [ ["ship", "trunk"], ["trunk", "value"] ]
+  },
+  "components": ["lander_visualiser"],
+  "observers": {
+    "nodes": {
+      "ship":  { "type": "input", "from": "world.ship" },
+      "watch": { "type": "component:lander_watch@1", "config": { "port": 47000, "rate": 30 } }
+    },
+    "edges": [ ["ship", "watch.ship"] ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "schema": "ppokit.project/1",
+  "name": "cart",
+  "controlProtocol": "udp/1",
+  "program": {
+    "executable": "ppokit-run",
+    "train": ["train", "--project", "{project}", "--updates", "100", "--history-every", "10", "--probe-every", "10"],
+    "evaluate": ["eval", "--project", "{project}"],
+    "inference": ["play", "--project", "{project}"]
+  },
+  "libraries": {
+    "environment": "cart_environment",
+    "network": "ppokit_graph_network"
+  }
+}

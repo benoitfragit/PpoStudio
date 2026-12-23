@@ -1,0 +1,11 @@
+{
+  "schema": "ppokit.eval/1",
+  "suite": "cart_confirmation",
+  "seeds": { "first": 7001, "count": 32 },
+  "episodes": 2,
+  "policy": "deterministic",
+  "gates": {
+    "stopped.rate": ">= 0.9",
+    "steps.mean": "<= 80"
+  }
+}

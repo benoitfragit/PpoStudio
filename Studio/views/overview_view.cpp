@@ -597,7 +597,7 @@ OverviewFigure NoBestFigure(std::vector<std::string> const& bestSuites,
 }
 
 std::string BuildFirstText(std::vector<std::string> const& missing, std::string const& project,
-    std::filesystem::path const& prefix, bool cmakeProject)
+    std::filesystem::path const& prefix, bool cmakeProject, bool buildsAlone)
 {
     if (missing.empty())
     {
@@ -614,9 +614,11 @@ std::string BuildFirstText(std::vector<std::string> const& missing, std::string 
         return "Build the project first: put its libraries beside project.json" + notBuilt;
     }
     std::string const where = prefix.empty() ? std::string("<where PPOStudio is installed>") : prefix.u8string();
-    return "Build the project first: from the folder that contains " + project + "/, with a CMakeLists.txt that has "
-        "add_subdirectory(" + project + ") (README.md, \"Build it once\"), run cmake -S . -B build "
-        "-DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=\"" + where + "\" then cmake --build build" + notBuilt;
+    std::string const folder = buildsAlone ? "in the folder " + project
+        : "from the folder that contains " + project + "/, with a CMakeLists.txt that has add_subdirectory(" + project
+            + ") (README.md, \"Build it once\")";
+    return "Build the project first: " + folder + ", run cmake -S . -B build "
+        "-DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=\"" + where + "\" then cmake --build build --config Release" + notBuilt;
 }
 
 OverviewFigure LatestFigure(std::optional<editor::TrainCheckpoint> const& checkpoint, editor::TrainStart start)
