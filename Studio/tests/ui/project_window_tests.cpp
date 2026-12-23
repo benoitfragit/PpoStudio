@@ -2936,9 +2936,15 @@ void FailuresInPlainWords(std::filesystem::path const& root, std::vector<std::fi
             Frame(elsewhere);
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
+        Frame(elsewhere);
+        Check(elsewhere.Running(), "the other window still trains: " + elsewhere.Status());
         Check(said(Command::Train, "Train while the project trains elsewhere")
                 == "This project is busy in another window or a terminal: wait for it to end, or stop it there.",
             "a second training on the project says who holds it: " + window.Status());
+        Frame(elsewhere);
+        std::string last;
+        for (std::string const& line : elsewhere.ConsoleLines()) last = line;
+        Check(elsewhere.Running(), "and the first one goes on: " + elsewhere.Status() + " [" + last + "]");
         elsewhere.RequestStop();
         WaitForProgram(elsewhere);
     }
