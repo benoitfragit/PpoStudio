@@ -62,8 +62,8 @@ button) ends Play, and so does opening a replay, which takes that window; a trai
 
 A file changed in another editor is read again by itself, within a second or two. A page with unsaved
 changes keeps them, and its Save then writes nothing: "Not saved: the file changed on disk. Press
-Revert, then change it again." On the Network page, a second Ctrl+S
-replaces the file, and **Open the file and lose this drawing** takes it instead.
+Revert, then change it again." On the Network page, a second Ctrl+S replaces the file, and **Open the
+file and lose this drawing** takes it instead. A drawing whose file was removed stays, to be saved again.
 
 **Launch settings...** opens a small panel with the choices of this window: **Start** (as the project
 says, continue, or from scratch: the former run is archived, and the next Train continues the new

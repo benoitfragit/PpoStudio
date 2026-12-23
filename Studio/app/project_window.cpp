@@ -505,7 +505,7 @@ void ProjectWindow::Open()
         {
             evaluation_ = std::make_unique<EvaluationView>(
                 project_.Evaluations(), project_.Checkpoints(), task_->metrics, references_);
-            DescribeProjectToEvaluation();
+            evaluation_->SetProject({project_.TrainingPolicy(), project_.LatestCheckpoint()});
             evaluation_->SelectSuite(suiteShown_);
         }
         catch (std::exception const& error)
@@ -534,10 +534,14 @@ bool ProjectWindow::DropPagesOfChangedFiles()
         return true;
     }
     bool dropped = false;
-    if (network_ && !network_->Dirty() && network_->ChangedOnDisk())
+    if (network_ && (!network_->Dirty() || network_->FileRemoved()) && network_->ChangedOnDisk())
     {
-        network_.reset();
-        dropped = true;
+        if (std::filesystem::exists(project_.Network()))
+        {
+            network_.reset();
+            dropped = true;
+        }
+        else network_->KeepWithoutFile(); // The drawing on the page may be the last copy.
     }
     if (training_ && !training_->Dirty() && training_->ChangedOnDisk())
     {
@@ -2966,33 +2970,23 @@ void ProjectWindow::DrawEvaluation()
     EndViewColumn();
 }
 
-void ProjectWindow::DescribeProjectToEvaluation()
-{
-    if (!evaluation_) return;
-    evaluation_->SetProject({project_.TrainingPolicy(), project_.LatestCheckpoint()},
-        !project_.externalCurriculum.empty() && project_.curriculumEnabled);
-}
-
 void ProjectWindow::TakeNetworkFile()
 {
-    if (!std::filesystem::exists(project_.Network()))
-    {
-        Report("network.json is no longer there: the drawing is kept.", true);
-        return;
-    }
+    auto const kept = [this](std::string const& reason) { network_->ShowMessage(reason + ": the drawing is kept."); };
+    if (!std::filesystem::exists(project_.Network())) return kept("network.json is no longer there");
     try
     {
         (void)OpenGraphDocument(project_.Network(), project_.NetworkLayout());
     }
     catch (std::exception const& error)
     {
-        Report("network.json cannot be read, the drawing is kept: " + editor::PlainReason(error.what()) + ".", true);
-        return;
+        return kept("network.json cannot be read (" + editor::PlainReason(error.what()) + ")");
     }
     auto drawing = std::move(network_);
     ReadAgain();
-    if (network_) Report("network.json opened.", false);
-    else network_ = std::move(drawing); // Written again since the check above.
+    // Written again, or removed, since the checks above.
+    if (!network_ || !std::filesystem::exists(project_.Network())) network_ = std::move(drawing);
+    else network_->ShowMessage("network.json opened.");
 }
 
 bool ProjectWindow::ReadsNetworkFile() const
@@ -3028,7 +3022,6 @@ bool ProjectWindow::DrawCurriculumSwitch()
         {
             bool const upToDate = editor::TextsOnDisk({project_.Manifest()}) == projectOnDisk_;
             schema::SetCurriculumEnabled(project_, enabled);
-            DescribeProjectToEvaluation();
             if (upToDate) projectOnDisk_ = editor::TextsOnDisk({project_.Manifest()});
             // Switched on, Train finds the progress kept meanwhile: where it continues is said at once.
             Report(enabled ? editor::CurriculumSwitchedOnText(TrainContinuesCurriculum() ? editor::ResumeOfCurriculum(project_)

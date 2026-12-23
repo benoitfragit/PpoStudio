@@ -496,8 +496,9 @@ line at the bottom says what is missing.
    `trunk`.
 6. **Decide.** Type `categ` in the search box, drag **Categorical head**, and name it `move`. Wire `trunk` to `move`.
 
-An amber message in a block says what it still needs. It goes away when you add the next wire. The block then becomes
-smaller and its dot moves a little: look where the dot is before you start the next wire.
+Leave some room between the blocks, as in the picture. An amber message says what one block still needs, and moves to
+the next block when you add the wire. A block is larger with its message, so its dot moves a little: look where the dot
+is before you start the next wire. If another block hides it, drag that block away by its title.
 
 | Block | What it does |
 |---|---|
@@ -609,12 +610,12 @@ start from.
 
 In Studio, **Training → Settings** now shows the same values. **Learning rate** is `actor_learning_rate`, **Data per
 update** is `rollout_steps`, and **Exploration** is `entropy_coefficient`. Point at a **?** to read what a setting
-does.
+does. **Reset**, beside a value, puts back the default of Studio: leave it alone, the values above suit this game.
 
 ## 8. Decide what "good" means: eval/
 
 During the training, the agent draws its moves at random. To know what it is worth, make it always play its best move,
-on games it never trained on. This is an *evaluation*. Create `eval/validation.json`:
+on games it never trained on. This is an *evaluation*. Create `eval/starbot_validation.json`:
 
 ```json
 {
@@ -642,7 +643,7 @@ on games it never trained on. This is an *evaluation*. Create `eval/validation.j
 | `best` | among the agents that pass the gate, keep the best one in its own file, called **BEST**: the one that wins the most, then the fastest one |
 
 We used these 64 games to choose the BEST. Perhaps it was only lucky on them. So the last word belongs to games that
-never chose anything. Create `eval/confirmation.json`:
+never chose anything. Create `eval/starbot_confirmation.json`:
 
 ```json
 {
@@ -661,14 +662,14 @@ Your folder is complete:
 
 ```
 starbot/
-  task.json               the names
-  environment.cpp         the rules
-  CMakeLists.txt          how to build
-  project.json            what the buttons do
-  network.json            the brain: actor and critic
-  training.json           how it learns
-  eval/validation.json    good enough?
-  eval/confirmation.json  the last word
+  task.json                        the names
+  environment.cpp                  the rules
+  CMakeLists.txt                   how to build
+  project.json                     what the buttons do
+  network.json                     the brain: actor and critic
+  training.json                    how it learns
+  eval/starbot_validation.json     good enough?
+  eval/starbot_confirmation.json   the last word
   build/ and two libraries, made by the build
 ```
 
@@ -1107,6 +1108,8 @@ middle of the curriculum. To play another stage, name it:
 ```sh
 ppokit-run eval --project . --suite starbot_validation --curriculum-stage medium
 ```
+
+The page **Evaluation** then shows this result with *stage medium*, until you click **Evaluate** again.
 
 Now click **Play**:
 

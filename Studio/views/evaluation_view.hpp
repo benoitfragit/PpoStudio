@@ -76,7 +76,7 @@ public:
      * @param latest The files of the LATEST agent: its policy, and the checkpoint that holds it too.
      * @param curriculum Whether the project has a curriculum: a result then says the stage it was played at.
      */
-    void SetProject(std::vector<std::filesystem::path> latest, bool curriculum);
+    void SetProject(std::vector<std::filesystem::path> latest);
     /** @brief Temporarily blocks suite mutations and persistence while a run is active. */
     void SetEditingAllowed(bool allowed) noexcept { editingAllowed_ = allowed; }
     /** @brief Writes the suites; on failure the message is shown and false returned. */
@@ -180,7 +180,6 @@ private:
     std::optional<eval::SavedEvaluation> savedEvaluation_;
     std::string evaluationError_;
     std::vector<std::filesystem::path> latestFiles_;
-    bool curriculum_ = false;
     /** @brief What the origin was read from, so that a policy is hashed again only once it changed. */
     std::vector<std::filesystem::file_time_type> originTimes_;
     EvaluatedAgent origin_ = EvaluatedAgent::Unknown;

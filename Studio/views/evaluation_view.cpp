@@ -760,10 +760,9 @@ bool EvaluationView::MetricCombo(char const* id, std::string& metric) const
     return changed;
 }
 
-void EvaluationView::SetProject(std::vector<std::filesystem::path> latest, bool curriculum)
+void EvaluationView::SetProject(std::vector<std::filesystem::path> latest)
 {
     latestFiles_ = std::move(latest);
-    curriculum_ = curriculum;
     originTimes_.clear();
 }
 
@@ -793,7 +792,8 @@ EvaluationView::EvaluatedAgent EvaluationView::OriginOf(eval::SavedEvaluation co
         }
         catch (std::exception const&) { unread = true; }
     }
-    return unread ? EvaluatedAgent::Unknown : EvaluatedAgent::Former;
+    // A suite renamed or removed on the page, but not saved, still owns its BEST on disk.
+    return unread || document_.Dirty() ? EvaluatedAgent::Unknown : EvaluatedAgent::Former;
 }
 
 void EvaluationView::RefreshOrigin()
@@ -802,12 +802,12 @@ void EvaluationView::RefreshOrigin()
     for (std::filesystem::path const& file : latestFiles_) times.push_back(FileTime(file));
     for (editor::EditableSuite const& suite : document_.Suites())
         times.push_back(FileTime(eval::BestManifest(checkpoints_, suite.name)));
-    // A file held by another program keeps its time: what is unknown is looked at again, a second later.
+    // A file held by another program keeps its time: what is unknown is looked at again a little later.
     bool const retry = origin_ == EvaluatedAgent::Unknown && ImGui::GetTime() >= originRetryAt_;
     if (times == originTimes_ && !retry) return;
     origin_ = OriginOf(*savedEvaluation_);
     originTimes_ = std::move(times);
-    originRetryAt_ = ImGui::GetTime() + 1.;
+    originRetryAt_ = ImGui::GetTime() + 5.;
 }
 
 void EvaluationView::DrawSavedEvaluation(std::filesystem::path const& file, std::string const& suite, std::uint64_t newest)
@@ -847,7 +847,6 @@ void EvaluationView::DrawSavedEvaluation(std::filesystem::path const& file, std:
     detail += (detail.empty() ? "" : " \xC2\xB7 ") + std::to_string(result.episodeCount) + " episodes \xC2\xB7 mean return "
         + ValueText(result.report.meanReturn);
     if (result.report.curriculum) detail += " \xC2\xB7 stage " + result.report.curriculum->name;
-    else if (curriculum_) detail += " \xC2\xB7 no curriculum stage";
     RefreshOrigin();
     if (origin_ == EvaluatedAgent::NotRecorded) detail += " \xC2\xB7 which agent is not recorded";
     bool const former = origin_ == EvaluatedAgent::Former;

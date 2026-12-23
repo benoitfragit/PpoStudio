@@ -2603,6 +2603,7 @@ bool GraphEditorView::Save()
         onDisk_ = editor::TextsOnDisk({files_.graph});
         dirty_ = false;
         theirs_ = false;
+        fileRemoved_ = false;
         changes_.clear();
         undoneChanges_.clear();
         message_ = "Saved " + files_.graph.filename().string()
@@ -2616,8 +2617,19 @@ bool GraphEditorView::Save()
     }
 }
 
+void GraphEditorView::KeepWithoutFile()
+{
+    onDisk_ = editor::TextsOnDisk({files_.graph});
+    savedGraph_.clear();
+    changes_ = {files_.graph.filename().string() + " was removed"};
+    RefreshDirty();
+    fileRemoved_ = true;
+    message_ = files_.graph.filename().string() + " was removed: the drawing is kept. Save writes it again.";
+}
+
 void GraphEditorView::Changed()
 {
+    fileRemoved_ = false;
     validation_ = document_.Validate(task_);
     positionsStale_ = {true, true, true};
     RefreshDirty();

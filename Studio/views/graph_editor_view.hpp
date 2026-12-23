@@ -91,6 +91,12 @@ public:
      *        to take the file, unless it was removed. Called now and then, not at every frame: it reads the file.
      */
     void WatchFile() { theirs_ = dirty_ && std::filesystem::exists(files_.graph) && ChangedOnDisk(); }
+    /** @brief The file was removed under a saved page: the drawing stays, to be saved again. */
+    void KeepWithoutFile();
+    /** @brief Whether the only thing to save is the file removed by another program. */
+    bool FileRemoved() const noexcept { return fileRemoved_; }
+    /** @brief What the page says under its status, until its next change or save. */
+    void ShowMessage(std::string message) { message_ = std::move(message); }
     /** @brief True once after the user chose the file over the drawing: the caller opens the file. */
     bool TakeFileRequest() noexcept { return std::exchange(fileAsked_, false); }
     /**
@@ -449,6 +455,7 @@ private:
     /** @brief The file changed and the page has changes to save (WatchFile). */
     bool theirs_ = false;
     bool fileAsked_ = false;
+    bool fileRemoved_ = false;
     editor::Validation validation_;
     /** @brief Actor, critic and observers each have their own canvas. */
     static constexpr std::size_t NetworkCount = 3;

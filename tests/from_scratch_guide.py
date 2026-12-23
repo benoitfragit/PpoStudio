@@ -119,8 +119,8 @@ class Reader:
         self.write("network.json", *self.guide.under("What Studio wrote", "json"))
         self.write("training.json", *self.guide.under("7. ", "json"))
         validation, confirmation = self.guide.under("8. ", "json")
-        self.write("eval/validation.json", validation)
-        self.write("eval/confirmation.json", confirmation)
+        self.write("eval/starbot_validation.json", validation)
+        self.write("eval/starbot_confirmation.json", confirmation)
 
     def step_9_train(self):
         for line in "".join(self.guide.under("9. ", "sh")).splitlines():

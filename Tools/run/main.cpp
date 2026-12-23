@@ -1721,6 +1721,8 @@ struct CurriculumEvaluationContext final
 {
     std::string name;
     std::string payload;
+    /** @brief Place of the stage in the curriculum, as reports record it. */
+    std::size_t index = 0;
 };
 
 /**
@@ -1753,12 +1755,13 @@ std::optional<CurriculumEvaluationContext> RequestedStage(RunSetup const& setup,
     if (setup.project.externalCurriculum.empty())
         throw UsageError("--curriculum-stage needs a curriculum declared by project.json (\"externalCurriculum\")");
     runtime::OrchestrationPlan const plan = LoadCurriculumPlan(setup.project.root / setup.project.externalCurriculum);
-    for (runtime::OrchestrationStage const& stage : plan.stages)
+    for (std::size_t index = 0; index < plan.stages.size(); ++index)
     {
+        runtime::OrchestrationStage const& stage = plan.stages[index];
         if (stage.name == options.curriculumStage)
         {
             std::cout << "Curriculum stage '" << stage.name << "' selected.\n";
-            return CurriculumEvaluationContext{stage.name, stage.payload};
+            return CurriculumEvaluationContext{stage.name, stage.payload, index};
         }
     }
     throw UsageError("unknown --curriculum-stage '" + options.curriculumStage + "'");
@@ -1782,6 +1785,7 @@ eval::EvaluationReport RunCampaign(RunSetup const& setup, eval::EvaluationSuite 
 {
     eval::EvaluationReport report;
     report.suite = suite.name;
+    if (curriculum) report.curriculum = eval::CurriculumStage{curriculum->index, curriculum->name};
     StepSignals signals(setup.environment->Info());
     std::vector<double> metrics(setup.task.metrics.size());
     auto const total = static_cast<std::uint32_t>(suite.Episodes());
@@ -1949,7 +1953,8 @@ CampaignOutcome RunDueCampaigns(RunSetup const& setup, Options const& options, s
     std::optional<CurriculumEvaluationContext> evaluationContext;
     if (curriculum)
     {
-        evaluationContext = CurriculumEvaluationContext{curriculum->StageName(), curriculum->Payload(curriculum->Stage())};
+        evaluationContext = CurriculumEvaluationContext{
+            curriculum->StageName(), curriculum->Payload(curriculum->Stage()), curriculum->Stage()};
     }
     for (eval::EvaluationSuite const& suite : setup.suites)
     {
@@ -1961,8 +1966,6 @@ CampaignOutcome RunDueCampaigns(RunSetup const& setup, Options const& options, s
         auto report = RunCampaign(setup, suite, *actor, observers, generation->state,
             generation->rewardWeights, control, nullptr, evaluationContext ? &*evaluationContext : nullptr);
         report.policySha256 = generation->policyDigest;
-        // The campaign was played at the stage being learned: the BEST ranks by stage first.
-        if (curriculum) report.curriculum = eval::CurriculumStage{curriculum->Stage(), curriculum->StageName()};
         // The BEST keeps the training checkpoint published with the policy: networks and optimizers.
         eval::BestCandidate const candidate{file, setup.project.LatestCheckpoint(), generation->trainingDigest};
         // The BEST keeps the training state (a training resumes from it) and, apart, the stage
@@ -3601,7 +3604,9 @@ bool SelectBestIfAny(SelectedPolicy& result, RunSetup const& setup, Options cons
         result.digest = best->sha256;
         result.state = best->environmentState;
         result.weights = best->rewardWeights;
-        if (best->campaignStage) result.stage = CurriculumEvaluationContext{best->campaignStage->name, best->campaignStage->payload};
+        if (best->campaignStage)
+            result.stage = CurriculumEvaluationContext{best->campaignStage->name, best->campaignStage->payload,
+                best->report.curriculum ? best->report.curriculum->index : 0};
         result.source = "best";
         result.role = "BEST";
         if (!result.state && options.evaluationState.empty())

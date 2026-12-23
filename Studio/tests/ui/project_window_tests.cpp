@@ -3204,14 +3204,16 @@ void NetworkStillToDraw(std::filesystem::path const& into)
     Check(PollUntil(window, [&] { Frame(window, &text); return text.find(useFile) != std::string::npos; }, soon), "the page offers the file");
     Click(window, window.Network()->LastHotspots().useFile);
     Frame(window);
-    Check(window.Network() != nullptr && window.Network()->Dirty() && window.Status().find("the drawing is kept") != std::string::npos,
-        "a file that does not read leaves the drawing: " + window.Status());
+    Frame(window, &text);
+    Check(window.Network() != nullptr && window.Network()->Dirty() && text.find("the drawing is kept") != std::string::npos,
+        "a file that does not read leaves the drawing: " + text);
     ImVec2 const link = window.Network()->LastHotspots().useFile;
     std::filesystem::remove(network);
     Click(window, link);
     Frame(window);
-    Check(window.Network() != nullptr && window.Network()->Dirty() && window.Status().find("the drawing is kept") != std::string::npos,
-        "a file removed meanwhile does not empty the page: " + window.Status());
+    Frame(window, &text);
+    Check(window.Network() != nullptr && window.Network()->Dirty() && text.find("no longer there: the drawing is kept") != std::string::npos,
+        "a file removed meanwhile does not empty the page: " + text);
     window.Network()->WatchFile();
     Frame(window, &text);
     Check(text.find(useFile) == std::string::npos, "and it is not offered any more");
@@ -3220,9 +3222,23 @@ void NetworkStillToDraw(std::filesystem::path const& into)
     Frame(window);
     Click(window, window.Network()->LastHotspots().useFile);
     Frame(window);
-    Check(window.Network() != nullptr && !window.Network()->Dirty() && window.Network()->ValidationText().empty()
-            && ReadText(network) == complete && window.Status() == "network.json opened.",
+    Frame(window, &text);
+    auto const shown = [&] {
+        return window.Network() != nullptr && !window.Network()->Dirty() && window.Network()->ValidationText().empty();
+    };
+    Check(shown() && ReadText(network) == complete && text.find("network.json opened.") != std::string::npos,
         "then the page shows the file, which is unchanged");
+
+    // Nothing to save, and the file goes: the page may be its last copy.
+    std::filesystem::remove(network);
+    Check(PollUntil(window, [&] { Frame(window); return window.Network()->Dirty(); }, soon) && window.Network()->ValidationText().empty(),
+        "the drawing of a removed file stays, to be saved");
+    Check(window.Network()->Save() && std::filesystem::exists(network) && shown(), "one Save writes it again");
+    std::filesystem::remove(network);
+    Check(PollUntil(window, [&] { Frame(window); return window.Network()->Dirty(); }, soon), "removed again");
+    write(complete);
+    Check(PollUntil(window, [&] { Frame(window); return shown(); }, soon) && ReadText(network) == complete,
+        "a file that comes back is read again by itself");
 }
 #endif
 

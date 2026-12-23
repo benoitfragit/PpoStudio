@@ -317,9 +317,9 @@ int Run()
             };
             char const* const former = "Former agent, evaluate again: passed";
             later.evaluations[0].update = 610;
-            view.SetProject({policy, checkpoint}, true);
+            view.SetProject({policy, checkpoint});
             auto const same = Frame(view, &later);
-            Check(Has(same, "Last evaluation on demand: passed") && !Has(same, former) && Has(same, "no curriculum stage"),
+            Check(Has(same, "Last evaluation on demand: passed") && !Has(same, former),
                 "the agent evaluated is the one of the project: " + same);
             changed(policy, "another policy");
             auto const replaced = Frame(view, &later);
@@ -345,7 +345,7 @@ int Run()
             Check(Has(Frame(view, &later), "Last evaluation on demand: passed"), "a policy picked by hand is compared with nothing");
             standalone.erase("curriculum");
             standalone["policy_sha256"] = report.policySha256;
-            view.SetProject({}, false);
+            view.SetProject({});
         }
         fs::remove(resultFile);
         Frame(view, nullptr);
@@ -378,7 +378,7 @@ int Run()
         auto const promoted = Frame(view, &journal);
         Check(promoted.find("update 10") != std::string::npos && promoted.find("Packaged BEST") == std::string::npos,
             "a newly promoted local BEST takes precedence for its suite");
-        view.SetProject({checkpoints / "policy.ppokit"}, false);
+        view.SetProject({checkpoints / "policy.ppokit"});
         for (bool const same : {true, false})
         {
             auto played = nlohmann::json::parse(report.ToJson());
@@ -394,7 +394,7 @@ int Run()
             fs::rename(checkpoints / "archived", checkpoints / "best");
             Check(Has(Frame(view, &journal), "Last evaluation on demand: passed"), "the BEST put back is recognised");
         }
-        view.SetProject({}, false);
+        view.SetProject({});
         fs::remove(resultFile);
         view.RefreshResults();
         // The campaigns of the journal: latest first, the condition that failed in plain words, the BEST marked.
