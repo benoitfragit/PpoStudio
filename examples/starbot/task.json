@@ -1,0 +1,28 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "starbot",
+  "namespace": "starbot",
+  "observation": {
+    "robot": { "fields": ["robot_x", "robot_y"] },
+    "star": { "fields": ["star_dx", "star_dy"] },
+    "door": { "fields": ["door_dy"] }
+  },
+  "actions": {
+    "move": { "head": "categorical", "names": ["direction"], "categories": 4 }
+  },
+  "rewards": {
+    "Star": { "label": "Star caught", "weight": 1.0 },
+    "Crash": { "label": "Wall or edge touched", "weight": 1.0 },
+    "Time": { "label": "Time passing", "weight": 1.0 }
+  },
+  "metrics": {
+    "caught": { "kind": "flag", "label": "Star caught" },
+    "steps": { "kind": "number", "label": "Steps played" }
+  },
+  "world": {
+    "scene": { "fields": ["robot_x", "robot_y", "star_x", "star_y", "door_y", "door_width"] }
+  },
+  "scenario": {
+    "door_width": { "type": "float", "range": [0.2, 2.0], "default": 0.3 }
+  }
+}

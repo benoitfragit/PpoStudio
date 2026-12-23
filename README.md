@@ -11,6 +11,9 @@ Training runs on the CPU, with no Python and no GPU, and is deterministic for a 
 **New here? [Your first agent, in pictures](docs/guides/first-agent.md)**: create a game, train, watch it learn,
 then run the agent in a plain C program.
 
+**Want to understand every line? [From scratch](docs/guides/from-scratch.md)**: start from an empty folder, write the game,
+draw its actor and its critic, set the training, and build a curriculum.
+
 [What’s new in 0.8.0](docs/releases/0.8.0.md) · [Pong example](examples/pong) · [Project tutorial](#see-an-agent-learn-in-10-minutes) · [Guides](#what-is-in-the-box) · [Build](#build-options) ·
 [CMake package](#use-ppostudio-from-your-cmake-project) · [Compatibility](#compatibility-promise) · [Licences](#licences)
 
@@ -46,6 +49,7 @@ With Visual Studio, add `--config Release` to the build command and use
 | [Tools](Tools) | Command line, code generation, artifact inspection, [project generator](Tools/new) and [tests](Tools/tests) |
 | [examples/pong](examples/pong) | [C++ sources](examples/pong/src) and [the project to open in Studio](examples/pong/project) |
 | [examples/lander](examples/lander), [examples/cart](examples/cart) | Two small complete games to copy, explained in [Write your own game](docs/guides/write-your-own-game.md) |
+| [examples/starbot](examples/starbot) | The game written from an empty folder in [From scratch](docs/guides/from-scratch.md) |
 | [tests](tests) | [Integration tests](tests/integration), [shared data](tests/fixtures), [helpers](tests/support) and [CTest setup](tests/cmake) |
 | [cmake](cmake) | Dependencies and installation |
 | [docs](docs) | Guides, tutorials and [project status](docs/PROGRESS.md) |
@@ -194,6 +198,7 @@ Next: [PPO step by step on Pong](docs/tutorial-ppo.md) explains what you just ra
 | You want to | Use | Guide |
 |---|---|---|
 | Start from zero, in the editor, with pictures | `ppokit-studio` | [Your first agent, in pictures](docs/guides/first-agent.md) |
+| Write everything from an empty folder: game, network, training, curriculum | [examples/starbot](examples/starbot) | [From scratch](docs/guides/from-scratch.md) |
 | Write your own game: its library, its evaluation | [examples/lander](examples/lander), [examples/cart](examples/cart) | [Write your own game](docs/guides/write-your-own-game.md) |
 | Understand PPO on a real example | the `pong` template | [PPO step by step](docs/tutorial-ppo.md) |
 | Train a team of agents | the `team` template | [MAPPO step by step](docs/tutorial-mappo.md) |

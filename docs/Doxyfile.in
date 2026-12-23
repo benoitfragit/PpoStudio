@@ -24,7 +24,9 @@ INPUT                   = "@PROJECT_SOURCE_DIR@/docs/mainpage.md" \
                           "@PROJECT_SOURCE_DIR@/docs/tutorial-mappo.md" \
                           "@PROJECT_SOURCE_DIR@/docs/guides" \
                           "@PROJECT_SOURCE_DIR@/PPOKit/include/ppokit"
-IMAGE_PATH              = "@PROJECT_SOURCE_DIR@/docs/images/first-agent"
+IMAGE_PATH              = "@PROJECT_SOURCE_DIR@/docs/images/first-agent" \
+                          "@PROJECT_SOURCE_DIR@/docs/images/your-own-game" \
+                          "@PROJECT_SOURCE_DIR@/docs/images/from-scratch"
 FILE_PATTERNS           = *.hpp *.h *.md
 RECURSIVE               = YES
 USE_MDFILE_AS_MAINPAGE  = "@PROJECT_SOURCE_DIR@/docs/mainpage.md"
