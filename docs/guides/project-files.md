@@ -31,7 +31,7 @@ On Windows the libraries end in `.dll`.
   "controlProtocol": "udp/1",
   "program": {
     "executable": "ppokit-run",
-    "train": ["train", "--project", "{project}", "--probe-every", "10"],
+    "train": ["train", "--project", "{project}", "--updates", "800", "--history-every", "10", "--probe-every", "10"],
     "evaluate": ["eval", "--project", "{project}"],
     "inference": ["play", "--project", "{project}"]
   },

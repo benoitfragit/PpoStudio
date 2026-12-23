@@ -10,7 +10,7 @@ With PPOStudio installed as in the [quickstart](../README.md):
 
 ```sh
 ppokit-new squad --template team
-cd squad
+cd "squad"
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/ppostudio"
 cmake --build build --config Release
 ppokit-run train --project . --updates 600 --until-passed squad_validation --history-every 10
@@ -35,7 +35,7 @@ ppokit-run eval --project . --suite squad_confirmation
 evaluation 'squad_confirmation' at update 80: 64 episodes, passed  [success.rate 0.984375 ok]
 ```
 
-The commands are the same on Windows.
+The commands are the same in PowerShell.
 
 ## 2. The task: three agents, three targets
 

@@ -84,37 +84,43 @@ The build takes most of the 10 minutes. On Windows, add `--config Release` to th
 A project is a folder. Its task is a small C++ library, built once, in that folder:
 
 ```sh
-mkdir "$HOME/agents" && cd "$HOME/agents"
+mkdir "$HOME/agents"
+cd "$HOME/agents"
 ppokit-new mypong --template pong
-cd mypong
+cd "mypong"
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/ppostudio"
 cmake --build build --config Release
 ```
 
-`ppokit-new` prints the last three lines with your own folders: copy them. The build copies
-`mypong_environment`, `mypong_visualiser` and `ppokit_graph_network` beside `project.json`.
-The commands are the same on Windows.
+`ppokit-new` prints the last three lines with your own folders, then the line of step 3: copy
+them. The build copies `mypong_environment`, `mypong_visualiser` and `ppokit_graph_network`
+beside `project.json`. The commands are the same in PowerShell.
 
 ### 3. Train
 
 ```sh
-ppokit-run train --project . --updates 1000 --until-passed mypong_validation --history-every 25
+ppokit-run train --project . --updates 800 --until-passed mypong_validation --history-every 10
 ```
 
 ```
-Training 'mypong' up to update 1000.
-update 1/1000  episodes 8  mean return -0.75  explained variance 0.0416107
+Training environment seed 2, checkpoint every 10.
+Training 'mypong' up to update 800.
+update 1/800  episodes 8  mean return -0.75  explained variance 0.0416107
 ...
 evaluation 'mypong_validation' at update 140: 32 episodes, not passed  [success.rate 0.3125 not met]
 ...
 evaluation 'mypong_validation' at update 150: 32 episodes, passed, new BEST  [success.rate 1 ok]
 Suite 'mypong_validation' passed at update 150, checkpoint saved.
+Next:
+  evaluate it:  ppokit-run eval --project . --suite mypong_confirmation
+  watch it:     ppokit-run eval --replay --xray --project . --suite mypong_validation
+                ppokit-viewer --view mypong_visualiser --replay checkpoints/evaluation_mypong_validation.ppkr
 ```
 
 That took 2 seconds on the machine that wrote this page. `--until-passed` stops as soon
 as the validation suite passes. `new BEST`: the project keeps its best agent in
-`checkpoints/best/`. `--history-every 25` keeps a snapshot of the policy every
-25 updates, for step 5.
+`checkpoints/best/`. `--history-every 10` keeps a snapshot of the policy every
+10 updates, for step 5. The lines after `Next:` are ready to copy: the first one is step 4.
 
 ### 4. Check it on seeds it never met
 
@@ -133,7 +139,7 @@ ppokit-run timeline --xray --project . --suite mypong_validation
 ```
 
 ```
-Timeline of 'mypong_validation': 7 snapshots, 32 episodes each.
+Timeline of 'mypong_validation': 16 snapshots, 32 episodes each.
 ...
 update 0: mean return -0.625, not passed
 ...
@@ -240,12 +246,21 @@ add_library(my_game_environment SHARED environment.cpp)
 target_link_libraries(my_game_environment PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)
 set_target_properties(my_game_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
 ppokit_bind_task_contract(TARGET my_game_environment TASK task.json HEADER my_game_layout.hpp)
+
+# ppokit-run and ppokit-studio look for the libraries beside project.json: every build copies them there.
+add_custom_target(my_game_libraries ALL
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "$<TARGET_FILE:my_game_environment>" "$<TARGET_FILE:ppokit_graph_network>" "${CMAKE_CURRENT_SOURCE_DIR}"
+    DEPENDS my_game_environment
+    VERBATIM)
 ```
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=<where PPOStudio is installed>
-cmake --build build
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="<where PPOStudio is installed>"
+cmake --build build --config Release
 ```
+
+`ppokit-new` writes this file, and prints the two commands with the path of your installation.
 
 With CMake 3.24 or newer, replace the `find_package` line above with the
 following block to build PPOStudio from source.

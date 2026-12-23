@@ -101,18 +101,27 @@ fails before training or archiving a run. Graph MAPPO uses `probes.every` in
 `network` names as single-agent runs, `actor` and `critic`.
 
 ```sh
-ppokit-run train --project . --updates 1000 --until-passed mypong_validation --history-every 25
+ppokit-run train --project . --updates 800 --until-passed mypong_validation --history-every 10
 ```
 
 ```
-Curriculum switched off in project.json: standard training (its stages are kept).
-Training environment seed 2, checkpoint every 10, budget additional.
-Training 'mypong' up to update 1000.
-update 1/1000  episodes 8  mean return -0.75  explained variance 0.0416107
+Training environment seed 2, checkpoint every 10.
+Training 'mypong' up to update 800.
+update 1/800  episodes 8  mean return -0.75  explained variance 0.0416107
 ...
 evaluation 'mypong_validation' at update 150: 32 episodes, passed, new BEST  [success.rate 1 ok]
 Suite 'mypong_validation' passed at update 150, checkpoint saved.
+Next:
+  evaluate it:  ppokit-run eval --project . --suite mypong_confirmation
+  watch it:     ppokit-run eval --replay --xray --project . --suite mypong_validation
+                ppokit-viewer --view mypong_visualiser --replay checkpoints/evaluation_mypong_validation.ppkr
 ```
+
+A training that passed its suite, or finished its updates, ends with `Next:` and the lines
+to copy: `eval` on the suite kept for the final check, then a replay to watch (`play` for a
+project without visualiser). A training started by the Studio prints none: it has buttons.
+A curriculum that is switched off says so only when this run chose it (`--no-curriculum`)
+or when it has progress to keep.
 
 Each update line gives the episodes that ended during the update, their mean return, and
 the explained variance of the critic. A score of 1 allows a constant prediction error.
@@ -184,15 +193,14 @@ ppokit-run eval --replay --xray --project . --suite mypong_validation
 
 ```
 Model LATEST  /tmp/docs-check/agents/mypong/checkpoints/policy.ppokit
-SHA-256 a696227c2279aa9935a732723318b406c5cb8af90f2ca5ae33ffa7b734b53b8e  update 150  contract
-Environment /tmp/docs-check/agents/mypong/mypong_environment.so
-Network /tmp/docs-check/agents/mypong/ppokit_graph_network.so
+SHA-256 a696227c2279aa9935a732723318b406c5cb8af90f2ca5ae33ffa7b734b53b8e  update 150
 Replay of 11476 frames: ./checkpoints/evaluation_mypong_validation.ppkr
 X-ray of 11476 records (verified): ./checkpoints/evaluation_mypong_validation.xray
 evaluation 'mypong_validation' at update 150: 32 episodes, passed  [success.rate 1 ok]
 ```
 
-
+The first two lines name the model: its file, then its digest and update (and the
+`"contract"` of `task.json` when it has one). The Studio reads them.
 
 Evaluate an old snapshot: `--policy checkpoints/history/00000050/policy.ppokit` prints
 `evaluation 'mypong_validation' at update 50: ... not passed` and exits with code 3.
@@ -425,7 +433,7 @@ ppokit-run timeline --xray --project . --suite mypong_validation
 ```
 
 ```
-Timeline of 'mypong_validation': 7 snapshots, 32 episodes each.
+Timeline of 'mypong_validation': 16 snapshots, 32 episodes each.
 X-ray of 109 records (verified): ./checkpoints/timeline/.stage-mypong_validation/00000000.xray
 update 0: mean return -0.625, not passed
 ...

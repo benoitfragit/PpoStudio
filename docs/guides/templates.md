@@ -32,22 +32,23 @@ once, in its own folder. `ppokit-new` prints these lines with your folders:
 
 ```sh
 ppokit-new squad --template team
-cd squad
+cd "squad"
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/ppostudio"
 cmake --build build --config Release
 ```
 
-`$HOME/ppostudio` is where PPOStudio is installed. The commands are the same on Linux and
-on Windows. The build copies the project's libraries (`<name>_environment`,
-`<name>_visualiser` for the templates that have one, and `ppokit_graph_network`) beside
-`project.json`. Run the last command again after each change of the C++ or of `task.json`.
+`$HOME/ppostudio` is where PPOStudio is installed: `ppokit-new` prints the real path, and
+writes it in the project's `README.md`. The commands are the same in PowerShell. The build
+copies the project's libraries (`<name>_environment`, `<name>_visualiser` for the templates
+that have one, and `ppokit_graph_network`) beside `project.json`. Run the last command again
+after each change of the C++ or of `task.json`, or when one of these copies is missing.
 
-A project made by an older `ppokit-new` has no `project(` line in its `CMakeLists.txt`: build
-it from the folder above, with a `CMakeLists.txt` that has `add_subdirectory(<name>)`. New
-projects accept that way too, for several projects in one build.
+Several projects can share one build: a `CMakeLists.txt` of the folder above with
+`add_subdirectory(<name>)` works too. (A project that only builds that way is an older one:
+see [Troubleshooting](troubleshooting.md).)
 
-For the generated team project, run the following commands. For the default
-template, use the [reach commands](#reach) below.
+`ppokit-new` then prints the line that trains the project. For the generated team project,
+run the following commands. For the default template, use the [reach commands](#reach) below.
 
 ```sh
 ppokit-run train --project . --updates 600 --until-passed squad_validation --history-every 10
@@ -81,22 +82,24 @@ your own task from. Create and build it:
 
 ```sh
 ppokit-new myreach
-cd myreach
+cd "myreach"
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/ppostudio"
 cmake --build build --config Release
 ```
 
 The build makes one library, `myreach_environment`, and copies it with `ppokit_graph_network`
 beside `project.json`. Its only suite, `myreach_smoke`, runs every 10 updates of a training.
-Train with `--updates N` (100 by default), then evaluate:
+Train (100 updates; `--updates N` for another number), then evaluate and play, with the
+lines the training prints when it ends:
 
 ```sh
-ppokit-run train --project . --updates 300
+ppokit-run train --project .
 ppokit-run eval --project .
+ppokit-run play --project .
 ```
 
 ```
-evaluation 'myreach_smoke' at update 300: 20 episodes, passed  [success_rate 1 ok]  [mean_length 3.95 ok]
+evaluation 'myreach_smoke' at update 100: 20 episodes, passed  [success_rate 1 ok]  [mean_length 3.8 ok]
 ```
 
 ## pong
@@ -132,7 +135,7 @@ Curriculum** in the Studio, `ppokit-new --curriculum`, or remove `"curriculumEna
 `project.json`) and train with `--until-curriculum`:
 
 ```sh
-ppokit-run train --project . --updates 2000 --until-curriculum
+ppokit-run train --project . --until-curriculum --history-every 10
 ```
 
 ```

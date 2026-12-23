@@ -71,8 +71,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/ppostu
 cmake --build build --config Release
 ```
 
-A CMake "Syntax Warning" about `RLtoolsConfig.cmake` is harmless. The build puts the libraries beside `project.json`,
-where PPOStudio looks for them. Later, after each change, only the second line is needed.
+The build puts the libraries beside `project.json`, where PPOStudio looks for them. Later, after each change, only the second line is needed.
 
 **Train it:**
 

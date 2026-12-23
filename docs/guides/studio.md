@@ -31,15 +31,21 @@ Pong example.
 Open a folder that holds a `project.json`, reopen
 one of the recent projects (the Studio never searches the disk), or **New project**: pick a
 card (Reach, Pong, Team, Memory, the [templates](templates.md)), a name and a folder, and
-optionally "Use a curriculum". Create writes the same files as `ppokit-new`
-and opens the project. A template project has C++ sources: build it once before Train, with
-two commands run in its own folder. Until then Train, Evaluate and Play are dimmed, and
-hovering over them gives the two commands with your folders:
+optionally "Use a curriculum". A name such as "My Game" is welcome: the form shows the name
+the folder gets (`my_game`), and says so when that folder already exists. Create writes the
+same files as `ppokit-new` and opens the project. A template project has C++ sources: build
+it once before Train. Until then the **Overview** says **Not built yet** and shows three
+lines with your folders; **Copy** puts them in the clipboard, to paste into a terminal
+(PowerShell on Windows):
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/ppostudio"
+cd "/home/you/mypong"
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="/home/you/ppostudio"
 cmake --build build --config Release
 ```
+
+Train, Evaluate and Play are dimmed meanwhile. The Studio sees the build by itself: nothing
+to reopen.
 
 ## The project window
 
@@ -88,7 +94,9 @@ hover over it.
 First the agent. **Last training** says when it ran and for how long, and draws the mean episode
 reward, with three figures (BEST, LATEST, the last evaluation) and, with a curriculum, the
 current stage. **Open progress** shows the full curves. A project that came with its model
-but not its journal says **Trained**, without a curve. A new one says **Not trained yet**.
+but not its journal says **Trained**, without a curve. A new one says **Not trained yet**. One
+whose libraries are not built says **Not built yet**, with the lines to copy into a terminal
+and a **Copy** button.
 
 Then the project, one line per part; a name opens its page. **Show how it learns** draws one PPO
 update as boxes (collect, advantages, policy, critic, repeat) with the project's own numbers; for

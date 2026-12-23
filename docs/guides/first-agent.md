@@ -50,20 +50,21 @@ folder, then click **Create**.
 
 ## 2. Build the game once
 
-The game is a small C++ library. In a terminal, go into the `mypong` folder, then:
+The game is a small C++ library. The Studio opens the new project on **Overview**, which says **Not
+built yet** and shows three lines, with your own folders:
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/ppostudio"
+cd "/home/you/mypong"
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="/home/you/ppostudio"
 cmake --build build --config Release
 ```
 
-`$HOME/ppostudio` is where you installed PPOStudio. The two commands are the same on Linux and on
-Windows; the Studio gives them, with your folders, when you hover over the dimmed **Train**. A CMake
-"Syntax Warning" about `RLtoolsConfig.cmake` is harmless.
+Click **Copy**, paste them into a terminal (PowerShell on Windows) and press Enter. When the build ends,
+the Studio sees it by itself: **Train** lights up.
 
 ## 3. Train
 
-Click **Train**. If it is dimmed, the game is not built yet: hover over it, it says what to do. The
+Click **Train**. If it is dimmed, the game is not built yet: do step 2. The
 Pong project trains for 800 updates and keeps a picture of the agent every 10 updates, for step 4.
 A second window, the player, shows the agent playing while it learns.
 
@@ -184,7 +185,7 @@ Your project already keeps the best one. In **Evaluation**, select `mypong_valid
 then when it scores more (`mean_return`). Click **Change** to see these criteria, add one or change their
 order, then **Save**.
 
-![The Evaluation page: Keep as BEST, with a criterion opened by Change](../images/first-agent/best.png)
+![The Evaluation page: Keep as BEST, with its two criteria opened by Change](../images/first-agent/best.png)
 
 **Play** and the export of step 7 use the best agent, as soon as one evaluation has passed during
 training. **Evaluate** looks at the last one. The first agent of this page reached a perfect evaluation at
@@ -219,9 +220,11 @@ In **Training → Progress**, open **Learning**. The assistant says what looks w
 ## 7. Put the agent in your game, in plain C
 
 One command writes the whole agent in **one C file**. No library, no PPOStudio, no memory
-allocation. In the folder that contains `mypong`:
+allocation. Your terminal is still in the `mypong` folder since step 2: go to the folder above, then
+export:
 
 ```sh
+cd ..
 ppokit-run export --project mypong --output pong_policy.h
 ```
 
