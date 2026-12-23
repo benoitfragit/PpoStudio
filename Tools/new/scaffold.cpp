@@ -125,10 +125,15 @@ constexpr char SmokeJson[] = R"({
   "seeds": [1001, 1002, 1003, 1004, 1005],
   "episodes": 4,
   "policy": "deterministic",
+  "during_training": { "every_updates": 10 },
   "gates": {
     "success_rate": ">= 0.9",
     "mean_length": "<= 30"
-  }
+  },
+  "best": [
+    { "metric": "success_rate", "prefer": "higher" },
+    { "metric": "mean_length", "prefer": "lower" }
+  ]
 }
 )";
 
@@ -457,7 +462,7 @@ The same from a terminal:
 ```
 ppokit-run train --project . # 100 updates; run it again to continue where it stopped
 ppokit-run eval --project .  # evaluates on the seeds of eval/smoke.json
-ppokit-run play --project .  # plays a few episodes
+ppokit-run play --project .  # plays a few episodes, with the BEST agent once there is one
 ```
 
 ## The project folder
@@ -469,9 +474,9 @@ ppokit-run play --project .  # plays a few episodes
 | `network.json` | actor and critic (`network.layout.json`: where the blocks are drawn) |
 | `training.json` | PPO and GAE parameters |
 | `curriculum.json` | common stages, promotion criteria and environment payloads; Train follows them when the curriculum is switched on (`"curriculumEnabled"` of `project.json`, or the studio's Curriculum section), and runs standard training otherwise |
-| `eval/smoke.json` | evaluation seeds and pass gates |
+| `eval/smoke.json` | evaluation seeds and pass gates; it runs every 10 updates of a training and keeps the best agent (`"best"`) |
 | `components/` | component DLLs the network uses |
-| `checkpoints/` | `latest.ppokit` (resume), `policy.ppokit` (evaluate), `metrics.jsonl` (journal) |
+| `checkpoints/` | `latest.ppokit` (resume), `policy.ppokit` (evaluate), `metrics.jsonl` (journal), `best/` (the BEST agent) |
 | `task.hpp` | the task in C++: physics, observation, rewards |
 | `environment.cpp` | thin simulation adapter used by the common runtime |
 

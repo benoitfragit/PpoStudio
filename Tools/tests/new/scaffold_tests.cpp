@@ -9,6 +9,7 @@
  * commands build each template from its own folder is checked against an installation by the
  * PPOKitScaffoldBuildsAlone tests.
  */
+#include "ppokit/eval/evaluation.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/schema/task_schema.hpp"
 #include "ppokit/schema/train_schema.hpp"
@@ -208,6 +209,40 @@ void CheckBuildsFromItsFolder(fs::path const& folder, std::string const& name, s
         what + ": the build folder, now inside the project, is ignored by git");
 }
 
+/**
+ * @brief A new project keeps a BEST: one suite declares "best", the validation suite when the
+ *        template has one. It runs during training, since only a campaign of a training promotes
+ *        a BEST. Its first criterion is the metric of its first gate, in the direction of that
+ *        gate, so that sweeps and tune rank as they did without it.
+ */
+void CheckKeepsABest(fs::path const& folder, schema::TaskSchema const& task, tools::ProjectTemplate const& known,
+    std::string const& name, std::string const& what)
+{
+    std::vector<eval::EvaluationSuite> keeping;
+    for (fs::directory_entry const& entry : fs::directory_iterator(folder / "eval"))
+    {
+        eval::EvaluationSuite suite = eval::LoadEvaluationSuite(entry.path(), task.metrics);
+        if (!suite.best.empty())
+        {
+            keeping.push_back(std::move(suite));
+        }
+    }
+    Check(keeping.size() == 1, what + ": one suite keeps the BEST, not " + std::to_string(keeping.size()));
+    if (keeping.size() != 1)
+    {
+        return;
+    }
+    eval::EvaluationSuite const& suite = keeping.front();
+    Check(suite.everyUpdates != 0, what + ": the suite that keeps the BEST runs while the project trains");
+    Check(!known.watchable || suite.name == known.ValidationSuite(name),
+        what + ": the validation suite keeps the BEST, not " + suite.name);
+    Check(!suite.gates.empty() && suite.best.front().metric == suite.gates.front().metric
+            && suite.best.front().higher == (suite.gates.front().comparison == eval::Comparison::GreaterOrEqual),
+        what + ": the BEST is ranked first on what the suite asks, " + suite.best.front().metric);
+    Check(suite.best.size() == 2 && suite.best.back().metric != suite.best.front().metric,
+        what + ": a second criterion separates two agents that are equal on the first");
+}
+
 /** @brief The files a watchable template writes besides those of every project. */
 void CheckWatchableFiles(fs::path const& folder, std::string const& what)
 {
@@ -241,6 +276,7 @@ void TemplateWritesAProject(fs::path const& root, tools::ProjectTemplate const& 
             what + ": " + path + " keeps no placeholder and no carriage return");
     }
     CheckBuildsFromItsFolder(folder, name, what);
+    CheckKeepsABest(folder, task, known, name, what);
     if (known.watchable)
     {
         CheckWatchableFiles(folder, what);

@@ -80,11 +80,11 @@ Time machine ("Play").
 | `network.json` | actor and critic, each with a `gru` block, and the observer that feeds the viewer (`network.layout.json`: where the blocks are drawn) |
 | `training.json` | PPO parameters; `sequence_length` is how many consecutive steps the memory is trained through, and must cover the corridor |
 | `curriculum.json` | two stages (short corridors, then long ones), used when `"curriculumEnabled"` of `project.json` is switched on; train it with `--until-curriculum` |
-| `eval/validation.json`, `eval/confirmation.json` | evaluation seeds and pass gates |
+| `eval/validation.json`, `eval/confirmation.json` | evaluation seeds and pass gates; the validation suite runs during training and keeps the best agent (`"best"`) |
 | `task.hpp`, `environment.cpp` | the task in C++; the thin adapter for `ppokit-run` |
 | `world.hpp`, `visualiser.cpp` | what the viewer receives, and how it is drawn |
 | `components/` | component DLLs the network uses |
-| `checkpoints/` | training output: `latest.ppokit`, `policy.ppokit`, `metrics.jsonl` |
+| `checkpoints/` | training output: `latest.ppokit`, `policy.ppokit`, `metrics.jsonl`, and `best/`, the BEST agent that `ppokit-run play` and `export` use |
 
 ## Make it yours
 

@@ -77,10 +77,15 @@ if (PROJECT_IS_TOP_LEVEL AND NOT WIN32)
         COMMAND "${CMAKE_COMMAND}" --install "${PROJECT_BINARY_DIR}" --prefix "${_installed}" --config $<CONFIG>)
     set_tests_properties(PPOKitInstalled PROPERTIES FIXTURES_SETUP ppokit_installed)
     foreach(_template reach pong team memory)
+        # reach learns in a second: its test also trains it until it keeps a BEST.
+        set(_best)
+        if (_template STREQUAL "reach")
+            set(_best -DBEST_WITHIN=100)
+        endif()
         add_test(NAME PPOKitScaffoldBuildsAlone_${_template}
             COMMAND "${CMAKE_COMMAND}" "-DPREFIX=${_installed}" -DTEMPLATE=${_template}
                 "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/scaffold_alone_${_template}" -DCONFIG=$<CONFIG>
-                "-DSUFFIX=${CMAKE_SHARED_LIBRARY_SUFFIX}" "-DCOMPILER=${CMAKE_CXX_COMPILER}"
+                "-DSUFFIX=${CMAKE_SHARED_LIBRARY_SUFFIX}" "-DCOMPILER=${CMAKE_CXX_COMPILER}" ${_best}
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/BuildScaffoldAlone.cmake")
         set_tests_properties(PPOKitScaffoldBuildsAlone_${_template} PROPERTIES FIXTURES_REQUIRED ppokit_installed)
     endforeach()
