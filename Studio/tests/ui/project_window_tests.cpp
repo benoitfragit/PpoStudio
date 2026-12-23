@@ -723,6 +723,7 @@ void BrokenNetworkIsNeverSavedByALaunch(std::filesystem::path const& into)
         // Ctrl+Z brings the block back: the same Train starts, and writes nothing since nothing changed.
         Undo(window);
         Check(window.Network()->LastValidation().valid && !window.Unsaved(), "Ctrl+Z gives the valid network back");
+        Check(window.Status().empty(), "and the refusal goes away with the problem: " + window.Status());
         Check(window.Launch(Command::Train), "once valid again the training starts: " + window.Status());
         WaitForProgram(window);
         Check(ReadText(graph) == graphBefore && std::filesystem::exists(layout) == withLayout,
@@ -757,9 +758,26 @@ void BrokenNetworkIsNeverSavedByALaunch(std::filesystem::path const& into)
     std::string const draft = ReadText(graph);
     window.Show(Section::Overview);
     Check(!window.Launch(Command::Train) && !window.Running() && window.Shown() == Section::Network
-            && window.Status().rfind("Nothing was started and nothing was saved: the network has a problem.", 0) == 0
+            && window.Status().rfind("Nothing was started: the network has a problem. Block ", 0) == 0
             && ReadText(graph) == draft,
-        "a saved draft is not run either: " + window.Status());
+        "a saved draft is not run either, and nothing is said about saving: " + window.Status());
+
+    // With nothing to save, what counts is the file the program reads. Repaired outside the
+    // studio, it trains although the editor still shows the draft.
+    std::ofstream(graph, std::ios::binary) << valid;
+    Check(window.Launch(Command::Train), "a network repaired outside the studio trains: " + window.Status());
+    WaitForProgram(window);
+    // Broken outside the studio, it does not, although the editor shows a valid network.
+    studio::ProjectWindow reopened(folder, {RunnerProgram()});
+    Frame(reopened);
+    Check(reopened.Network()->LastValidation().valid && !reopened.Unsaved(), "reopened, the project shows the valid network");
+    std::ofstream(graph, std::ios::binary) << draft;
+    Check(!reopened.Launch(Command::Train) && !reopened.Running()
+            && reopened.Status().rfind("Nothing was started: the network has a problem. ", 0) == 0,
+        "a network broken outside the studio is refused before the program starts: " + reopened.Status());
+    Frame(reopened);
+    Frame(reopened);
+    Check(!reopened.Status().empty(), "and that refusal stays while the file is broken");
 }
 
 /** @brief One frame of the whole application in a full-screen window; returns its text, popups included. */
@@ -1377,7 +1395,7 @@ void ActionKindEditing(std::filesystem::path const& folder)
     // The actor still has its Gaussian head: Train starts nothing and names the block to change.
     bool const started = window.Launch(schema::ProjectCommand::Train);
     Check(!started && !window.Running() && window.Shown() == studio::ProjectWindow::Section::Network
-            && window.Status().rfind("Nothing was started and nothing was saved: the network has a problem. Block ", 0) == 0
+            && window.Status().rfind("Nothing was started: the network has a problem. Block ", 0) == 0
             && window.Status().find("the task has no Gaussian action") != std::string::npos,
         "training with the head of the former kind is refused, and the block to change is named: " + window.Status());
     Check(!std::filesystem::exists(folder / "checkpoints" / "policy.ppokit"), "and no policy was written");

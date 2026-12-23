@@ -643,8 +643,9 @@ void GraphEditorView::DrawSaveButton()
     bool const pressed = ImGui::Button("##save", ImVec2(width, 0.F));
     ImGui::EndDisabled();
     hotspots_.save = ItemCenter();
-    ItemTooltip(dirty_ ? "Save the network and its layout (Ctrl+S). There are unsaved changes."
-                       : "Save the network and its layout (Ctrl+S). Nothing to save.");
+    ItemTooltip(!dirty_ ? "Save the network and its layout (Ctrl+S). Nothing to save."
+            : validation_.valid ? "Save the network and its layout (Ctrl+S). There are unsaved changes."
+                                : "Save as a draft (Ctrl+S): this network cannot train until its problem is fixed.");
     ImDrawList& drawList = *ImGui::GetWindowDrawList();
     float x = corner.x + style.FramePadding.x;
     float const textY = corner.y + style.FramePadding.y;
@@ -2400,7 +2401,7 @@ void GraphEditorView::DrawStatus()
     }
     if (validation_.valid && dirty_)
     {
-        StatusLine(editor::Health::Watch, unsaved.c_str(), "The network trains as drawn. Ready to train once saved.");
+        StatusLine(editor::Health::Watch, unsaved.c_str(), "The network trains as drawn. Train saves it first.");
     }
     else if (validation_.valid)
     {
@@ -2415,18 +2416,7 @@ void GraphEditorView::DrawStatus()
             ImGui::SameLine();
             if (ImGui::TextLink("Show"))
             {
-                // The block the problem is on: its network, then the block selected, in view, with its settings.
-                ShowNetwork(*validation_.network);
-                SelectNode(validation_.node);
-                OpenSettings(validation_.node);
-                ImNodes::EditorContextSet(contexts_[NetworkIndex(network_)]);
-                auto const& nodes = document_.At(network_).nodes;
-                auto const node = std::find_if(nodes.begin(), nodes.end(),
-                    [this](editor::EditorNode const& candidate) { return candidate.name == validation_.node; });
-                if (node != nodes.end())
-                {
-                    ImNodes::EditorContextMoveToNode(static_cast<int>(node - nodes.begin()) + 1);
-                }
+                ShowProblem();
             }
         }
     }
@@ -2473,6 +2463,31 @@ void GraphEditorView::HandleShortcuts()
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S) && !files_.graph.empty())
     {
         Save();
+    }
+}
+
+void GraphEditorView::ShowProblem()
+{
+    if (validation_.valid || !validation_.network || validation_.node.empty())
+    {
+        return;
+    }
+    // The block among the others: what it should be wired to is in view too.
+    ShowNetwork(*validation_.network);
+    SelectNode(validation_.node);
+    FitCanvas();
+    auto const& nodes = document_.At(network_).nodes;
+    auto const node = std::find_if(nodes.begin(), nodes.end(),
+        [this](editor::EditorNode const& candidate) { return candidate.name == validation_.node; });
+    if (node == nodes.end())
+    {
+        return;
+    }
+    // A pin to wire is on the canvas; anything else is changed in the settings of the block.
+    std::vector<std::string> const ports = InputPortsOf(*node);
+    if (std::find(ports.begin(), ports.end(), validation_.field) == ports.end())
+    {
+        OpenSettings(validation_.node);
     }
 }
 

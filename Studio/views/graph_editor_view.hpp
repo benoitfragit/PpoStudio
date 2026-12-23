@@ -128,6 +128,11 @@ public:
      *        is not wired."); empty when it validates.
      */
     std::string ValidationText() const;
+    /**
+     * @brief What "Show" beside that sentence does: the network of the faulty block, fitted to
+     *        the canvas, with the block selected; its settings open when the problem is one of them.
+     */
+    void ShowProblem();
     void SelectNetwork(editor::Network network) { ShowNetwork(network); }
     /** @brief Selects a block alone, as a click on it would. */
     void SelectNode(std::string name);

@@ -96,10 +96,10 @@ bool StudioApp::StartDemo()
         return false;
     }
     if (desktopPosition_) project_->SetDesktopPosition(*desktopPosition_);
-    // Said once: the name is taken by something that is not the demo, and was left alone.
+    // Said when the demo is created beside a folder of its name that is not the demo.
     std::string const where = demo.avoided.empty() ? std::string()
-        : "The demo is in " + demo.folder.filename().u8string() + ": " + demo.avoided.filename().u8string()
-            + " holds something else, left as it is.";
+        : "The demo is in " + demo.folder.filename().u8string() + ": your " + demo.avoided.filename().u8string()
+            + " is untouched.";
     return project_->TrainThenPlay(demo.busy, where);
 }
 
@@ -228,7 +228,7 @@ void StudioApp::DrawUnsavedQuestion()
         done = true;
         leave = project_->SaveAll();
     }
-    ItemTooltip("Validate and save the changed project files, then continue.");
+    ItemTooltip("Save the changed project files, then continue.");
     if (done)
     {
         ImGui::CloseCurrentPopup();

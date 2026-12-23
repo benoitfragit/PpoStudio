@@ -128,7 +128,8 @@ public:
      * @brief The demo of the start screen: trains from zero (a former run is archived), with the
      *        player beside the curves, then plays the BEST in the same player.
      * @param busy Another program trains this project already: nothing starts, and Status() says so.
-     * @param where A sentence on where the demo is, said with the start; empty for nothing.
+     * @param where A sentence on where the demo is, said with the start and again when its
+     *        best agent plays; empty for nothing.
      * @return False, with the reason in Status(), when it cannot start.
      */
     bool TrainThenPlay(bool busy, std::string const& where = {});
@@ -498,6 +499,8 @@ private:
     /**
      * @brief Refuses what would save or run a network that does not validate: shows the Network
      *        page, says so ("<refused> and nothing was saved: ...") and returns true. Nothing is written.
+     * @details With unsaved changes the draft of the editor is checked. Without, the files the
+     *          program reads are: they may have been repaired or broken outside the studio.
      */
     bool RefuseBrokenNetwork(char const* refused);
     /** @brief Starts ppokit-viewer on replays; the previous viewer has exited. False with a status on failure. */
@@ -584,6 +587,10 @@ private:
     editor::LoadedModelTracker loadedModel_;
     /** @brief The training that runs is followed by the BEST playing (TrainThenPlay). */
     bool playAfterTraining_ = false;
+    /** @brief The sentence of TrainThenPlay on where the demo is, with a leading space; empty once said. */
+    std::string demoPlace_;
+    /** @brief The status is the refusal of a network the editor finds invalid: it goes when the network validates. */
+    bool networkRefused_ = false;
     /** @brief Position and size of this window when the player was placed over its right; none for another viewer. */
     std::optional<ImVec4> playerWindow_;
     /** @brief The live viewer opens once the replay one it replaces is closed. */

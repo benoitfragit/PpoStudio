@@ -534,7 +534,7 @@ bool ProjectWindow::SaveAll()
     }
     if (network_ && network_->Dirty() && !network_->Save())
     {
-        Report("network.json was not saved: fix the network first (see the Network page).", true);
+        Report("network.json was not saved: see the Network page.", true);
         return false;
     }
     if (training_ && training_->Dirty() && !training_->Save())
@@ -647,6 +647,7 @@ void ProjectWindow::Report(std::string message, bool error)
 {
     status_ = std::move(message);
     statusIsError_ = error;
+    networkRefused_ = false;
 }
 
 void ProjectWindow::GiveRewardWeights(std::vector<std::string>& arguments)
@@ -857,17 +858,17 @@ bool ProjectWindow::Launch(schema::ProjectCommand command, std::string const& su
 
 bool ProjectWindow::TrainThenPlay(bool busy, std::string const& where)
 {
-    std::string const place = where.empty() ? std::string() : " " + where;
     if (busy)
     {
         section_ = Section::Run;
-        Report("Already training in another window." + place, false);
+        Report("Already training in another window.", false);
         return false;
     }
     LaunchSettings::Start const chosen = std::exchange(launchSettings_.start, LaunchSettings::Start::Fresh);
     playAfterTraining_ = Launch(schema::ProjectCommand::Train);
     launchSettings_.start = chosen;
-    if (playAfterTraining_) Report("Learning from zero." + place, false);
+    demoPlace_ = playAfterTraining_ && !where.empty() ? " " + where : std::string();
+    if (playAfterTraining_) Report("Learning from zero." + demoPlace_, false);
     return playAfterTraining_;
 }
 
@@ -1251,8 +1252,10 @@ void ProjectWindow::Poll()
         if (play)
         {
             Section const shown = section_;
-            if (Launch(schema::ProjectCommand::Inference)) Report("It learned! The best agent plays.", false);
+            // Where a new demo was put is still said while its best agent plays.
+            if (Launch(schema::ProjectCommand::Inference)) Report("It learned! The best agent plays." + demoPlace_, false);
             else if (viewerForRun_) RequestViewerStop();
+            demoPlace_.clear();
             section_ = shown;
         }
     }
@@ -1368,13 +1371,40 @@ bool ProjectWindow::RefuseBrokenNetwork(char const* refused)
     }
     // The libraries the network names may have been built since it was last checked.
     network_->Revalidate();
-    if (network_->LastValidation().valid)
+    std::string problem = network_->ValidationText();
+    if (!network_->Dirty())
+    {
+        // Nothing of the editor would be written: what counts is the files the program reads,
+        // which may have been changed outside the studio since the project was opened.
+        std::optional<schema::TaskSchema> task;
+        try
+        {
+            task = schema::LoadTaskSchema(project_.Task());
+        }
+        catch (std::exception const&)
+        {
+            return false; // Not a problem of the network: the program says it.
+        }
+        try
+        {
+            schema::LoadBlockGraph(project_.Network(), *task);
+            return false;
+        }
+        catch (std::exception const& error)
+        {
+            if (problem.empty()) problem = PlainReason(error.what()) + ".";
+        }
+    }
+    else if (problem.empty())
     {
         return false;
     }
     // The page says which block, with a link to it; the draft and its history stay as they are.
     Show(Section::Network);
-    Report(std::string(refused) + " and nothing was saved: the network has a problem. " + network_->ValidationText(), true);
+    Report(std::string(refused) + (Unsaved() ? " and nothing was saved" : "") + ": the network has a problem. " + problem,
+        true);
+    // The sentence goes away with the problem, when the editor is the one that saw it.
+    networkRefused_ = !network_->LastValidation().valid;
     return true;
 }
 
@@ -1515,6 +1545,11 @@ ImVec2 ProjectWindow::NavigationEntryCenter(Section section) const noexcept
 void ProjectWindow::Draw()
 {
     Poll();
+    if (networkRefused_ && network_ && network_->LastValidation().valid)
+    {
+        // The network was repaired: the refusal it caused no longer holds.
+        Report({}, false);
+    }
     frameIssues_ = Issues();
     DrawTopBar();
     float const line = ImGui::GetTextLineHeight();

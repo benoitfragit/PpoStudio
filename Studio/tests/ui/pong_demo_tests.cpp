@@ -206,6 +206,8 @@ void WriteOtherProject(fs::path const& folder, char const* environment = "pong_d
 void OtherFoldersAreLeftAlone(fs::path const& root)
 {
     studio::PongLibraries const libraries = *studio::FindPongLibraries(root / "nowhere", Programs());
+    // The task of a genuine demo, for a folder that holds only a part of one.
+    std::string const pongTask = ReadText(root / "projects" / studio::PongDemoName / "task.json");
     struct Case
     {
         char const* name;
@@ -240,9 +242,34 @@ void OtherFoldersAreLeftAlone(fs::path const& root)
         Check(Snapshot(taken) == before, name + ": its paths and bytes are unchanged");
         Check(fs::exists(beside / "project.json") && schema::LoadProject(beside).name == "pong_demo_2",
             name + ": the demo is a whole project, named after its folder");
+        Check(ReadText(beside / "about-this-demo.txt").find("Pong demo of PPOStudio") != std::string::npos,
+            name + ": and it has the note that says what the folder is");
         studio::PongDemo const again = studio::PreparePongDemo(projects, libraries);
-        Check(again.folder == beside && !fs::exists(projects / "pong_demo_3") && Snapshot(taken) == before,
-            name + ": the next click finds the same demo again");
+        Check(again.folder == beside && again.avoided.empty() && !fs::exists(projects / "pong_demo_3")
+                && Snapshot(taken) == before,
+            name + ": the next click finds the same demo again, with nothing more to say");
+    }
+    {
+        // The user moves their project away and gives its name back to the demo: still the demo.
+        fs::path const projects = root / "others" / "another project";
+        fs::rename(projects / studio::PongDemoName, projects / "my_project");
+        fs::rename(projects / "pong_demo_2", projects / studio::PongDemoName);
+        studio::PongDemo const renamed = studio::PreparePongDemo(projects, libraries);
+        Check(renamed.folder == projects / studio::PongDemoName && renamed.avoided.empty()
+                && !fs::exists(projects / "pong_demo_2"),
+            "a demo created as pong_demo_2 is still the demo once renamed pong_demo");
+    }
+    {
+        // A first click that failed half way (a full disk): the next one completes the same folder.
+        fs::path const projects = root / "others" / "half written";
+        fs::path const folder = projects / studio::PongDemoName;
+        fs::create_directories(folder / "checkpoints");
+        std::ofstream(folder / "about-this-demo.txt", std::ios::binary) << "The Pong demo of PPOStudio.";
+        std::ofstream(folder / "task.json", std::ios::binary) << pongTask;
+        studio::PongDemo const completed = studio::PreparePongDemo(projects, libraries);
+        Check(completed.folder == folder && completed.avoided.empty() && fs::exists(folder / "project.json")
+                && !fs::exists(projects / "pong_demo_2"),
+            "a demo left half written is completed where it is");
     }
     {
         // The other project trains in another window: its lock is neither taken nor waited for.
@@ -285,13 +312,20 @@ void OtherFoldersAreLeftAlone(fs::path const& root)
             "one click with the name taken trains the demo beside the project");
         if (app.Project() != nullptr)
         {
-            Check(app.Project()->Status() == "Learning from zero. The demo is in pong_demo_2: pong_demo holds something "
-                                             "else, left as it is.",
+            Check(app.Project()->Status() == "Learning from zero. The demo is in pong_demo_2: your pong_demo is untouched.",
                 "and says where the demo is: " + app.Project()->Status());
             app.Project()->RequestStop();
             Check(Until(app, [&] { return !app.Project()->Running(); }), "Stop ends that training");
+            // The next click finds the demo where it is: there is nothing new to say.
+            Check(app.StartDemo() && app.Project()->Project().root == projects / "pong_demo_2"
+                    && app.Project()->Status() == "Learning from zero.",
+                "the next click trains the same demo and says no more: " + app.Project()->Status());
+            Check(Until(app, [&] { return app.Project()->LoadedModel().has_value() || !app.Project()->Running(); }),
+                "it learns");
+            app.Project()->RequestStop();
+            Check(Until(app, [&] { return !app.Project()->Running(); }), "Stop ends it");
         }
-        Check(Snapshot(taken) == before, "the project of the user has the same paths and bytes after the training");
+        Check(Snapshot(taken) == before, "the project of the user has the same paths and bytes after the trainings");
     }
 }
 
@@ -319,6 +353,8 @@ int Run(fs::path const& root)
         {
             fs::copy_file(library, installed / fs::path(library).filename());
         }
+        // A demo written before the note existed is the demo all the same.
+        fs::remove(folder / "about-this-demo.txt");
         // What the user changed stays; what is missing, or older than the studio, comes back.
         std::string const changed = ReadText(folder / "training.json") + "\n";
         std::ofstream(folder / "training.json", std::ios::binary) << changed;
@@ -333,7 +369,8 @@ int Run(fs::path const& root)
         Check(ReadText(folder / "task.json.before-update") == "a task the user changed",
             "the task that goes with the library follows, and the user's is kept beside it");
         Check(fs::exists(folder / "checkpoints" / "archive"), "the former training is archived, not lost");
-        Check(!fs::exists(projects / "pong_demo_2"), "a demo the user changed is still the demo: no second folder");
+        Check(!fs::exists(projects / "pong_demo_2") && fs::exists(folder / "about-this-demo.txt"),
+            "a demo the user changed is still the demo: no second folder, and it gets its note");
         StopStaysStopped(app);
         PlaysToBeWatched(app, folder);
     }

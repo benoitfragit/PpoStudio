@@ -38,7 +38,7 @@ few seconds; then its BEST plays.
 ![The Pong demo: the curve climbs to 5 on the left, the best agent plays on the right](../images/first-agent/demo.png)
 
 Click the button again to see it learn again. The demo is an ordinary project, `PPOStudio/pong_demo`
-in your home folder: open its pages, change its settings, use its **Time machine**. The steps below make
+in your home folder (`pong_demo_2` if you already have a `pong_demo` of your own): open its pages, change its settings, use its **Time machine**. The steps below make
 a Pong of your own, whose rules you can change.
 
 ## 1. Create the project
