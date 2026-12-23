@@ -3,7 +3,8 @@
 
 The files are typed from the code blocks of the guide, step after step, in an empty folder. Every step that
 the guide builds is built, the short training of step 9 is run, and the folder must end as examples/starbot.
-Only an installed PPOStudio is used. The long trainings (steps 11 and 12) are not played here.
+The commands of steps 11 and 12 are run as written, with 2 updates: their long trainings, and the numbers and
+the Studio gestures that the text gives, are not checked here. Only an installed PPOStudio is used.
 
   python3 tests/from_scratch_guide.py --prefix INSTALLED [--work FOLDER] [--configuration Release]
 """
@@ -26,6 +27,7 @@ class Guide:
     """The code blocks of the guide, each under its nearest title."""
 
     def __init__(self, text):
+        self.text = text
         self.blocks = []
         title, language, lines = "", None, []
         for line in text.splitlines():
@@ -169,7 +171,7 @@ class Reader:
         add_before_last_brace(project, self.guide.under("Plug it in", "json")[1])
 
     def step_11_what_a_wrong_door_says(self):
-        """A width typed wrong in curriculum.json is named with its stage, before the training starts."""
+        """A width typed wrong in curriculum.json stops the training at its stage, which is named."""
         curriculum = self.work / "curriculum.json"
         right = curriculum.read_text(encoding="utf-8")
         for wrong in ("[0.1, 0.1]", "[1.6, 1.8, 1.9]", "1.6", "[2.0, 1.6]", '["wide", 2.0]', "[1.6, 2.1]"):
@@ -189,6 +191,20 @@ class Reader:
             raise SystemExit("eval without a stage does not play the narrow door")
         if plain >= self.score("starbot_validation", "--curriculum-stage", "open", code=None):
             raise SystemExit("the door of the stage changes nothing")
+
+    def steps_11_and_12_the_commands(self):
+        """Every ppokit-run line, in a code block or in a sentence; 3 is an evaluation that does not pass."""
+        start = self.guide.text.index("## 11. ")
+        text = self.guide.text[start:self.guide.text.index("## 13. ")]
+        lines = [line for title, kind, block in self.guide.blocks if kind == "sh" and block in text
+                 for line in block.splitlines()]
+        lines += [" ".join(line.split()) for line in re.findall(r"`(ppokit-run (?:train|eval) [^`]+)`", text)]
+        commands = sorted({re.sub(r"--updates \d+", "--updates 2", line) for line in lines
+                           if line.startswith("ppokit-run ")}, key=lambda line: "train" not in line)
+        if len(commands) < 3:
+            raise SystemExit("the commands of steps 11 and 12 were not found")
+        for command in commands:
+            self.run(*command.split(), code=3 if " eval " in command else 0)
 
     def step_12_the_settings(self):
         training = self.work / "training.json"
@@ -221,7 +237,7 @@ def main():
         for step in (reader.steps_2_to_4_the_game, reader.steps_5_to_8_the_project, reader.step_9_train,
                      reader.step_10_the_picture, reader.step_11_the_narrow_door, reader.step_11_the_curriculum,
                      reader.step_11_the_stage_that_an_evaluation_plays, reader.step_11_what_a_wrong_door_says,
-                     reader.step_12_the_settings, reader.the_folder_is_the_example):
+                     reader.steps_11_and_12_the_commands, reader.step_12_the_settings, reader.the_folder_is_the_example):
             print(f"== {step.__name__.replace('_', ' ')}", flush=True)
             step()
     print("The guide gives what it says.")
