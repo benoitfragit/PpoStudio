@@ -870,8 +870,8 @@ followed it in 73 % of the games only.
 It works, but what made it work? Take one idea away, train again, and look. This is how you learn what each part is
 for, in this game and in yours.
 
-First click **Stop** and close the player: it would go on showing the good team. After each test, **put everything
-back** as it was.
+First click **Stop** and close the player: it would go on showing the good team. If Windows says that a `.dll` is in use
+when you build, close Studio too, and open it again after. After each test, **put everything back** as it was.
 
 ### Each one for itself
 
@@ -901,8 +901,8 @@ It is not always that bad: luck plays a bigger part than before. With three othe
 only one of the four trainings passed its last lesson.
 
 The robot on the button never earns the star. All it gains is that the game ends sooner, and `Time` stops costing it: a
-very weak reason to stay there. Some trainings hold the button all the same, most do not. **What you reward is what you get**: if
-you want a team, reward the team.
+very weak reason to stay there. Some trainings hold the button all the same, most do not. **What you reward is what you
+get**: if you want a team, reward the team.
 
 ### No lessons
 
@@ -949,7 +949,7 @@ found by themselves who does what. Then you removed each idea, and saw what it w
 | You want to | Do this |
 |---|---|
 | **a harder game** | make the button smaller, or give each game two buttons that must be held together |
-| **three robots or more** | `Agents`, `agents` in `task.json`, and `mate`: a list of mates is a *set*. [MAPPO step by step](../tutorial-mappo.md) shows a team of 2 or 3 with sets and attention |
+| **three robots or more** | `Agents`, `agents` in `task.json`, `SomeoneOnButton`, which looks at two robots, `RobotCount` and the circles in `visualiser.cpp`, and `mate`: a list of mates is a *set*. [MAPPO step by step](../tutorial-mappo.md) shows a team of 2 or 3 with sets and attention |
 | see what each robot saw when it decided | the Decision X-ray, in [MAPPO step by step](../tutorial-mappo.md#6-what-to-watch): the key Tab goes from one robot to the other |
 | put the team in your own program | [Ship your agent](ship-your-agent.md): each robot runs the same exported actor |
 | know every block, or every field of every file | [Network blocks](blocks.md#the-team-critic-mappo), [Project files](project-files.md) |
