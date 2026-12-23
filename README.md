@@ -81,26 +81,19 @@ The build takes most of the 10 minutes. On Windows, add `--config Release` to th
 
 ### 2. Create your own Pong project and build its task
 
-A project is a folder. Its task is a small C++ library, built once:
+A project is a folder. Its task is a small C++ library, built once, in that folder:
 
 ```sh
 mkdir "$HOME/agents" && cd "$HOME/agents"
 ppokit-new mypong --template pong
-cat > CMakeLists.txt <<'EOF'
-cmake_minimum_required(VERSION 3.21)
-project(MyAgents LANGUAGES CXX)
-set(CMAKE_CXX_STANDARD 17)
-find_package(PPOStudio 0.7 CONFIG REQUIRED)
-add_subdirectory(mypong)
-EOF
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/ppostudio"
-cmake --build build
 cd mypong
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/ppostudio"
+cmake --build build --config Release
 ```
 
-The build copies `mypong_environment`, `mypong_visualiser` and `ppokit_graph_network`
-beside `project.json`. On Windows, write `CMakeLists.txt` in an editor and add
-`--config Release` to the build.
+`ppokit-new` prints the last three lines with your own folders: copy them. The build copies
+`mypong_environment`, `mypong_visualiser` and `ppokit_graph_network` beside `project.json`.
+The commands are the same on Windows.
 
 ### 3. Train
 
@@ -114,12 +107,13 @@ update 1/1000  episodes 8  mean return -0.75  explained variance 0.0416107
 ...
 evaluation 'mypong_validation' at update 140: 32 episodes, not passed  [success.rate 0.3125 not met]
 ...
-evaluation 'mypong_validation' at update 150: 32 episodes, passed  [success.rate 1 ok]
+evaluation 'mypong_validation' at update 150: 32 episodes, passed, new BEST  [success.rate 1 ok]
 Suite 'mypong_validation' passed at update 150, checkpoint saved.
 ```
 
 That took 2 seconds on the machine that wrote this page. `--until-passed` stops as soon
-as the validation suite passes. `--history-every 25` keeps a snapshot of the policy every
+as the validation suite passes. `new BEST`: the project keeps its best agent in
+`checkpoints/best/`. `--history-every 25` keeps a snapshot of the policy every
 25 updates, for step 5.
 
 ### 4. Check it on seeds it never met

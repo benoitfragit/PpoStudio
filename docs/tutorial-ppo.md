@@ -172,7 +172,7 @@ active", "saturated", "high variance", "contradictory" and "non-finite"
 In the Studio, change a weight in **Environment → Task**: the next **Train** takes it, without a rebuild.
 **Training → Progress → Rewards** changes the weights of a running training live. On the command line, the
 weights of `task.json` are compiled into the environment library: rebuild after changing one
-(`cmake --build build`), or give them to the run with [`--reward-weights`](guides/cli.md).
+(`cmake --build build --config Release` in the project's folder), or give them to the run with [`--reward-weights`](guides/cli.md).
 
 **2. Is the policy stepping too far or not at all?** Read the verdicts above.
 

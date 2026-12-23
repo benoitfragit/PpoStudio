@@ -110,7 +110,7 @@ Training environment seed 2, checkpoint every 10, budget additional.
 Training 'mypong' up to update 1000.
 update 1/1000  episodes 8  mean return -0.75  explained variance 0.0416107
 ...
-evaluation 'mypong_validation' at update 150: 32 episodes, passed  [success.rate 1 ok]
+evaluation 'mypong_validation' at update 150: 32 episodes, passed, new BEST  [success.rate 1 ok]
 Suite 'mypong_validation' passed at update 150, checkpoint saved.
 ```
 
@@ -155,8 +155,10 @@ ppokit-run eval --project DIR [--suite NAME] [--best | --model ROLE | --policy F
 ```
 
 Plays the deterministic policy on the suite's seeds (every suite of `eval/` without
-`--suite`), checks the gates and writes `checkpoints/evaluation_<suite>.json`. A passing
-campaign of the suite that declares `"best"` may become the BEST.
+`--suite`), checks the gates and writes `checkpoints/evaluation_<suite>.json`. It never
+changes the BEST: only the campaigns that a suite with `"best"` runs during a training do.
+`--best` evaluates the BEST on the suite that keeps it: in a project with several suites,
+name that one with `--suite`, or the first other suite stops with "no BEST policy yet".
 
 | Option | Meaning |
 |---|---|

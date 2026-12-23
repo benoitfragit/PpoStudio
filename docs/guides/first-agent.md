@@ -50,26 +50,16 @@ folder, then click **Create**.
 
 ## 2. Build the game once
 
-The game is a small C++ library. Beside the `mypong` folder, create a file named `CMakeLists.txt`:
-
-```cmake
-cmake_minimum_required(VERSION 3.21)
-project(MyAgents LANGUAGES CXX)
-set(CMAKE_CXX_STANDARD 17)
-find_package(PPOStudio 0.7 CONFIG REQUIRED)
-add_subdirectory(mypong)
-```
-
-In a terminal, in that same folder:
+The game is a small C++ library. In a terminal, go into the `mypong` folder, then:
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/ppostudio"
-cmake --build build
+cmake --build build --config Release
 ```
 
-`$HOME/ppostudio` is where you installed PPOStudio. With Visual Studio, add `--config Release` to
-the second command, here and each time you build. A CMake "Syntax Warning" about `RLtoolsConfig.cmake`
-is harmless.
+`$HOME/ppostudio` is where you installed PPOStudio. The two commands are the same on Linux and on
+Windows; the Studio gives them, with your folders, when you hover over the dimmed **Train**. A CMake
+"Syntax Warning" about `RLtoolsConfig.cmake` is harmless.
 
 ## 3. Train
 
@@ -134,7 +124,7 @@ SetChannel(Channel::Miss, missed ? MissPenalty : 0.0);
 
 ### Teach it to stay calm
 
-Our agent wins, but it fidgets: it moves on 87 % of the steps (the C program of step 7 counts them). Let us make each move cost a little.
+Our agent wins, but it fidgets: it moves on 83 % of the steps (the C program of step 7 counts them). Let us make each move cost a little.
 
 In `task.json`, add the `Effort` line (and the comma before it):
 
@@ -154,7 +144,7 @@ SetChannel(Channel::Effort, ToMove(action[0]) != Move::Stay ? -0.01 : 0.0);
 
 Then:
 
-1. build again, with no training running: `cmake --build build`;
+1. build again, in the `mypong` folder, with no training running: `cmake --build build --config Release`;
 2. in the Studio, go back with the arrow at the top left and reopen `mypong`;
 3. open **Launch settings...** and set **Start** to **From scratch**. The rewards changed,
    so the former agent cannot continue; its files are archived, not lost;
@@ -166,7 +156,7 @@ Then:
 
 | Reward for a move | Moves on | Games won (of 1000) |
 |---|---|---|
-| none | 87 % of the steps | 1000 |
+| none | 83 % of the steps | 1000 |
 | -0.01 | 14 % of the steps | 989 |
 | -0.02 | 0 % of the steps | 4 |
 
@@ -184,21 +174,22 @@ goes up and down at the end of its training. The next step deals with that.
 
 ## 6. Let the editor do the hard part
 
-### Keep the best agent, not the last one
+### The best agent, not the last one
 
 An agent can get worse for a moment, and training may stop just then. With another seed (3), our calm agent
-ended on such a dip and won only 452 games of 1000. The best one of the same training won 957.
-So ask for the best one:
+ended on such a dip: the last agent won only 452 games of 1000. The best one of the same training won 957.
 
-1. in **Evaluation**, select `mypong_validation` and find **Keep as BEST**. It says "Never.";
-2. click **Change**, then **Add a criterion**: `mean_return` is proposed, keep it;
-3. click **Save** at the top, then train again **From scratch**, as in step 5.
+Your project already keeps the best one. In **Evaluation**, select `mypong_validation` and find
+**Keep as BEST**: an agent that passes replaces the BEST when it wins more of its games (`success.rate`),
+then when it scores more (`mean_return`). Click **Change** to see these criteria, add one or change their
+order, then **Save**.
 
-![The Evaluation page: Keep as BEST, when it passes and is better on mean_return](../images/first-agent/best.png)
+![The Evaluation page: Keep as BEST, with a criterion opened by Change](../images/first-agent/best.png)
 
-**Play** and the export of step 7 then use the best agent, as soon as one evaluation has passed during
-training. **Evaluate** looks at the last one. When the last agent is also the best, as with the seed of
-the template, nothing changes: you are only protected from a bad ending.
+**Play** and the export of step 7 use the best agent, as soon as one evaluation has passed during
+training. **Evaluate** looks at the last one. The first agent of this page reached a perfect evaluation at
+update 150 and none was better later, so its BEST is that early agent. The calm agent only passed at its
+last update: its BEST is its last agent.
 
 ### Change the brain without code
 
@@ -275,7 +266,7 @@ returns 4 / 5
 (The picture is shortened.) The two agents of this page, over 1000 games:
 
 ```
-won 1000 of 1000, moved on 87 % of the steps     the first agent
+won 1000 of 1000, moved on 83 % of the steps     the first agent
 won 989 of 1000, moved on 14 % of the steps      the calm agent
 ```
 
