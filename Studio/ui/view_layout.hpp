@@ -236,6 +236,16 @@ void ThinBar(float fraction, float width);
 void RangeBar(float from, float to, float width);
 
 /**
+ * @brief A field where a number is typed. A text that is not one number when the field is left
+ *        ("0.0.001") puts back the number it held, instead of the part that could be read.
+ * @param id ImGui identifier ("##value"); the field is the last ImGui item afterwards.
+ * @param value Number edited in place.
+ * @param format printf format of the number ("%.6g").
+ * @return True when the number changed in this frame.
+ */
+bool NumberField(char const* id, double& value, char const* format);
+
+/**
  * @brief A sentence with blanks to fill in: words and small fields on one line, wrapped at
  *        the width of the column. Reads better than a form for a rule.
  * @details

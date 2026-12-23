@@ -517,7 +517,7 @@ namespace {
 bool DrawFactorField(double& value, float width, char const* format)
 {
     ImGui::SetNextItemWidth(width - ImGui::GetFontSize() * FactorButtonsInEms);
-    bool changed = ImGui::InputScalar("##value", ImGuiDataType_Double, &value, nullptr, nullptr, format);
+    bool changed = NumberField("##value", value, format);
     ImGui::SameLine();
     if (ImGui::SmallButton("/2"))
     {

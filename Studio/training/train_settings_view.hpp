@@ -76,7 +76,8 @@ public:
     void SetEditingAllowed(bool allowed) noexcept { editingAllowed_ = allowed; }
 
     editor::TrainSettingsDocument& Document() noexcept { return document_; }
-    bool Dirty() const noexcept { return document_.Dirty(); }
+    /** @brief Changes to save. The defaults shown for a file that is missing or empty are none: the user changed nothing. */
+    bool Dirty() const noexcept { return document_.Dirty() && (!StartedBlank() || document_.CanUndo()); }
     /** @brief Whether another program changed, made or removed the file since this page read or wrote it. */
     bool ChangedOnDisk() const { return editor::TextsOnDisk({path_}) != onDisk_; }
     /** @brief Writes the file, unless it ChangedOnDisk; on failure the message is shown and false returned. */
@@ -125,6 +126,8 @@ private:
 
     std::filesystem::path path_;
     /** @brief The file as this page read or wrote it last. */
+    /** @brief Whether the file was missing or empty when it was last read or written. */
+    bool StartedBlank() const noexcept { return onDisk_.empty() || onDisk_.begin()->second.empty(); }
     editor::FileTexts onDisk_;
     editor::TrainSettingsDocument document_;
     /** @brief The section "Find good settings", when the owner asked for it. */

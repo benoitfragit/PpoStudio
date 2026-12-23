@@ -3049,6 +3049,51 @@ void RepairedFileIsReadAgain(std::filesystem::path const& into)
  *        without unsaved changes shows them by itself; one with unsaved changes keeps them, and
  *        its Save overwrites nothing.
  */
+void FilesChangedInAnotherEditor(std::filesystem::path const& into);
+
+/**
+ * @brief training.json, then project.json, written while the window is open, as someone who
+ *        makes a project file by file does: nothing was changed in Studio, so nothing stands in the way.
+ */
+void FilesWrittenWhileOpen(std::filesystem::path const& into)
+{
+    std::filesystem::path const folder = CopyReach(into);
+    std::filesystem::path const training = folder / "training.json";
+    std::filesystem::path const manifest = folder / "project.json";
+    std::string const trainingText = ReadText(training);
+    auto const soon = std::chrono::seconds(5);
+    std::filesystem::remove(training);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    Frame(window);
+    Check(window.Training() != nullptr && !window.Unsaved(), "the defaults of a missing training.json are no unsaved change");
+    std::ofstream(training, std::ios::binary) << trainingText;
+    Check(window.SaveAll() && ReadText(training) == trainingText, "a file just written is not overwritten: " + window.Status());
+    nlohmann::ordered_json const ppo = ReadOrderedJson(training).at("ppo");
+    Check(PollUntil(window,
+              [&] { return window.Training() != nullptr && window.Issues().empty()
+                      && window.Training()->Document().Values()[core::PpoParameter::Epochs] == ppo.at("epochs"); }, soon),
+        "the new training.json is read by itself");
+
+    std::string const kept = ReadText(manifest);
+    nlohmann::ordered_json changed = ReadOrderedJson(manifest);
+    changed["name"] = "renamed";
+    WriteOrderedJson(manifest, changed);
+    Check(PollUntil(window, [&] { return window.Project().name == "renamed"; }, soon) && window.Issues().empty(),
+        "a project.json written in another editor is taken by itself");
+    std::ofstream(manifest) << "{ broken";
+    Check(PollUntil(window, [&] { return !window.Issues().empty(); }, soon) && window.Project().name == "renamed"
+            && window.Training() != nullptr, "broken, it is a problem and the project stays as it was");
+    std::ofstream(manifest, std::ios::binary) << kept;
+    Check(PollUntil(window, [&] { return window.Issues().empty() && window.Project().name != "renamed"; }, soon),
+        "and it is taken once repaired");
+    window.Training()->Document().Set(core::PpoParameter::Epochs, 3.0);
+    WriteOrderedJson(manifest, changed);
+    PollUntil(window, [] { return false; }, std::chrono::milliseconds(1500));
+    Check(window.Project().name != "renamed" && window.Unsaved(), "an unsaved change is not dropped for project.json");
+    Check(window.SaveAll() && PollUntil(window, [&] { return window.Project().name == "renamed"; }, soon),
+        "once saved, project.json is taken");
+}
+
 void FilesChangedInAnotherEditor(std::filesystem::path const& into)
 {
     std::filesystem::path const folder = CopyReach(into);
@@ -3713,6 +3758,7 @@ int Run()
     FailuresInPlainWords(root / "failures", programs);
     RepairedFileIsReadAgain(root / "read_again");
     FilesChangedInAnotherEditor(root / "other_editor");
+    FilesWrittenWhileOpen(root / "written_while_open");
     RewardWeightsOnTheTaskPage(root / "weights", programs);
     MissingProgram(folder);
     InstalledBesideItsBuild(root / "two_copies", folder);

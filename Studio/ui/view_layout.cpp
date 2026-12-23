@@ -9,7 +9,11 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -506,13 +510,63 @@ void FillInSentence::Text(char const* text)
     }
 }
 
+namespace {
+
+/** @brief The number a text says from its first to its last character; nothing for any other text. */
+std::optional<double> WholeNumber(char const* text)
+{
+    char* end = nullptr;
+    double const number = std::strtod(text, &end);
+    if (end == text) return std::nullopt;
+    while (*end == ' ') ++end;
+    if (*end != '\0' || !std::isfinite(number)) return std::nullopt;
+    return number;
+}
+
+/** @brief The number field being typed in: one at a time has the keyboard. */
+struct TypedNumber final
+{
+    ImGuiID field = 0;
+    /** @brief What the field held when it was entered. */
+    double before = 0.0;
+    /** @brief Whether the text typed so far is a number. */
+    bool readable = true;
+};
+
+} // namespace
+
+bool NumberField(char const* id, double& value, char const* format)
+{
+    static TypedNumber typed;
+    double const shown = value;
+    char text[64];
+    std::snprintf(text, sizeof text, format, value);
+    bool const edited = ImGui::InputText(id, text, sizeof text,
+        ImGuiInputTextFlags_CharsScientific | ImGuiInputTextFlags_AutoSelectAll);
+    ImGuiID const field = ImGui::GetItemID();
+    if (ImGui::IsItemActivated()) typed = {field, shown, true};
+    if (typed.field != field) return false;
+    if (edited)
+    {
+        std::optional<double> const number = WholeNumber(text);
+        typed.readable = number.has_value();
+        if (number) value = *number;
+    }
+    if (ImGui::IsItemDeactivated())
+    {
+        if (!typed.readable) value = typed.before;
+        typed = {};
+    }
+    return value != shown;
+}
+
 bool FillInSentence::Number(char const* id, double& value, char const* format, float widthInEms)
 {
     float const width = ImGui::GetFontSize() * widthInEms;
     Place(width);
     ImGui::SetNextItemWidth(width);
     PushMonoFont();
-    bool const changed = ImGui::InputDouble(id, &value, 0., 0., format);
+    bool const changed = NumberField(id, value, format);
     PopMonoFont();
     return changed;
 }

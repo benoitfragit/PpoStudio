@@ -205,6 +205,14 @@ private:
 ScenarioView::ScenarioView(schema::Project const& project, std::vector<std::filesystem::path> const& programs)
     : project_(project)
 {
+    ReadProject(programs);
+}
+
+void ScenarioView::ReadProject(std::vector<std::filesystem::path> const& programs)
+{
+    provider_.reset();
+    providerError_.clear();
+    selectedStage_.reset();
     if (!project_.environmentLibrary.empty() && project_.SettingsFile())
     {
         try
@@ -1021,7 +1029,7 @@ void ScenarioView::DrawPromotionRule(std::size_t stage, Json::json_pointer const
         if (field == "threshold")
         {
             double shown = values.value(field, read.threshold) * (sentence.percent ? PercentOfShare : 1.);
-            if (ImGui::InputDouble("##number", &shown, 0., 0., "%.10g"))
+            if (NumberField("##number", shown, "%.10g"))
             {
                 SetExternalScalar(path, editor::CurriculumRuleValue(externalCurriculum_, path, shown));
             }

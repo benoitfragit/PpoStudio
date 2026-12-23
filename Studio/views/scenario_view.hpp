@@ -100,6 +100,11 @@ public:
      * @return No problem when it reads, or when the project declares none.
      */
     ViewProblem CurriculumProblem() const;
+    /**
+     * @brief Opens the environment module and the files the project names, again after project.json changed.
+     * @param programs Where the libraries of the project are looked for.
+     */
+    void ReadProject(std::vector<std::filesystem::path> const& programs);
     /** @brief Reload the configured source files, retaining read errors for display. */
     void Reload();
     /** @brief Reads again the status the curriculum run by ppokit-run publishes; the files being edited are left alone. */
