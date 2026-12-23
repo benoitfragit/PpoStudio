@@ -68,7 +68,8 @@ target_compile_definitions(PPOKitNetworkLibraryTests PRIVATE PPOKIT_SHARED_GRAPH
 add_test(NAME PPOKitNetworkLibraryTests COMMAND PPOKitNetworkLibraryTests)
 
 add_executable(PPOKitRunTests integration/ppokit_run_tests.cpp)
-target_link_libraries(PPOKitRunTests PRIVATE PPOKit::Live nlohmann_json::nlohmann_json)
+# PPOKit::Editor: the refusals of ppokit-run are read as the Studio reads them (editor/program_failure.hpp).
+target_link_libraries(PPOKitRunTests PRIVATE PPOKit::Live PPOKit::Editor nlohmann_json::nlohmann_json)
 add_dependencies(PPOKitRunTests ppokit-run reach_test_environment reach_serial_environment ppokit_graph_network
     ppokit_test_components team_line_environment team_line_graph_environment team_line_network
     team_line_world_environment team_line_native_world_environment pong_world_test_environment

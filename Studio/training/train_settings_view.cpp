@@ -162,7 +162,7 @@ char const* GestureHint(PpoParameter parameter) noexcept
 } // namespace
 
 TrainSettingsView::TrainSettingsView(std::filesystem::path path, bool separateTeamNetworks)
-    : path_(std::move(path)), document_(editor::TrainSettingsDocument::Load(path_)),
+    : path_(std::move(path)), onDisk_(editor::TextsOnDisk({path_})), document_(editor::TrainSettingsDocument::Load(path_)),
       separateTeamNetworks_(separateTeamNetworks)
 {
 }
@@ -359,7 +359,9 @@ bool TrainSettingsView::Save()
     }
     try
     {
+        if (ChangedOnDisk()) throw std::runtime_error(editor::ChangedOnDiskText);
         document_.Save(path_);
+        onDisk_ = editor::TextsOnDisk({path_});
         if (trial_) trial_->Refresh();
         status_ = "Saved " + path_.filename().string() + ".";
         statusIsError_ = false;
@@ -378,7 +380,10 @@ void TrainSettingsView::Revert()
     if (!editingAllowed_) return;
     try
     {
+        // Read before the document: a change made in between is seen as one, never missed.
+        editor::FileTexts texts = editor::TextsOnDisk({path_});
         document_ = editor::TrainSettingsDocument::Load(path_);
+        onDisk_ = std::move(texts);
         status_ = "Reloaded " + path_.filename().string() + ".";
         statusIsError_ = false;
     }

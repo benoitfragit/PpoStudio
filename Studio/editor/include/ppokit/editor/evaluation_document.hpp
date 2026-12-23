@@ -11,6 +11,7 @@
  */
 #pragma once
 
+#include "ppokit/editor/file_texts.hpp"
 #include "ppokit/eval/evaluation.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
@@ -18,9 +19,16 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ppokit::editor {
+
+/**
+ * @brief Whether a metric is a share of the episodes, between 0 and 1: "success_rate",
+ *        "truncation_rate", the "m.rate" of a yes/no episode metric.
+ */
+bool IsRateMetric(std::string_view metric) noexcept;
 
 /** @brief A gate as the editor shows it: metric, comparison, threshold. */
 struct EditableGate final
@@ -93,13 +101,18 @@ public:
     std::string Sha256(std::size_t index) const;
     /** @brief Changes since the last load or save. */
     bool Dirty() const;
+    /** @brief Whether another program changed, added or removed a suite file since the last load or save. */
+    bool ChangedOnDisk() const { return JsonTextsOf(folder_) != onDisk_; }
     /**
      * @brief Writes every suite and removes the files of the suites that are gone.
-     * @return False, with the reason in `error`, when a suite is invalid or two share a name;
-     *         nothing is written then.
+     * @return False, with the reason in `error`, when a suite is invalid, two share a name or
+     *         the files ChangedOnDisk; nothing is written then.
      */
     bool Save(std::string& error);
-    /** @brief Back to the files. */
+    /**
+     * @brief Back to the files.
+     * @throws schema::SchemaError for a file that does not read as a suite; the suites are then kept.
+     */
     void Revert();
 
 private:
@@ -115,6 +128,8 @@ private:
     /** @brief File names of the suites as last loaded or saved. */
     std::vector<std::filesystem::path> files_;
     std::vector<std::string> saved_;
+    /** @brief The suite files as last loaded or saved. */
+    FileTexts onDisk_;
 };
 
 /** @brief An editable copy of a parsed suite. */

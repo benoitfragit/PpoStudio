@@ -36,6 +36,14 @@ struct RunReportOptions final
     std::size_t maxPoints = ReportMaxPoints;
     RunComparison const* comparison = nullptr;
     std::string xray;
+    /**
+     * @brief The run no longer trains: its verdict then says first a test it ended short of
+     *        (SummariseEndedRun), as Progress does in the Studio. False while it trains: a test
+     *        not passed yet is not a verdict.
+     */
+    bool ended = false;
+    /** @brief The run passed the last stage of its curriculum: a goal it missed does not advise to train longer. */
+    bool curriculumCompleted = false;
 };
 
 /** @brief The PPOStudio version this library was built as ("0.2.1"). */

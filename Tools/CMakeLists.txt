@@ -35,8 +35,9 @@ add_library(ppokit_xray_probe STATIC run/assistant_xray.cpp run/xray_probe.cpp r
 add_library(PPOKit::XrayProbe ALIAS ppokit_xray_probe)
 target_include_directories(ppokit_xray_probe PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/run")
 target_compile_features(ppokit_xray_probe PUBLIC cxx_std_17)
+# PPOKit::Editor: the command the assistant prints is quoted as the Console of Studio quotes its own.
 target_link_libraries(ppokit_xray_probe PUBLIC PPOKit::Schema PPOKit::Core PPOKit::Training PPOKit::Artifacts
-    nlohmann_json::nlohmann_json)
+    PPOKit::Editor nlohmann_json::nlohmann_json)
 
 # ppokit-run: trains, evaluates and plays a project from its environment and network DLLs.
 add_executable(ppokit-run run/main.cpp run/ppokit_run_tools.cpp run/stop_request.cpp)

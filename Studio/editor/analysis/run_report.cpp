@@ -323,9 +323,9 @@ std::string QuestionHtml(LearningQuestion const& question)
     return html + "</div>";
 }
 
-std::string VerdictSection(std::vector<HealthCard> const& cards, std::vector<LearningQuestion> const& questions)
+std::string VerdictSection(RunSummary const& summary, std::vector<HealthCard> const& cards,
+    std::vector<LearningQuestion> const& questions)
 {
-    RunSummary const summary = SummariseRun(cards);
     std::string html = "<section id=\"verdict\"><h2>Verdict</h2>";
     html += std::string("<div class=\"card ") + HealthClass(summary.health) + "\"><p class=\"headline\">"
         + EscapeHtml(summary.headline) + "</p><p>" + EscapeHtml(summary.sentence) + "</p></div>";
@@ -913,7 +913,12 @@ std::string RunReportHtml(runtime::RunLog const& log, RunReportOptions const& op
                        "<meta name=\"color-scheme\" content=\"light dark\"><title>Training report: "
         + EscapeHtml(title) + "</title><style>" + Style + "</style></head><body><main>\n";
     html += HeaderSection(log, options) + "\n";
-    html += VerdictSection(cards, questions) + "\n";
+    auto const findings = LearningAssistant(log, cards, questions);
+    // The summary of Progress in the Studio: a run that ended short of its test says so first.
+    html += VerdictSection(options.ended ? SummariseEndedRun(cards, log, !findings.empty(), options.curriculumCompleted)
+                                         : SummariseRun(cards),
+                cards, questions)
+        + "\n";
     if (options.comparison)
     {
         html += "<section><h2>Compare runs</h2><p>A solid (reference), B dashed orange (this report).</p>";
@@ -929,7 +934,6 @@ std::string RunReportHtml(runtime::RunLog const& log, RunReportOptions const& op
         }
         html += "</section>";
     }
-    auto const findings = LearningAssistant(log, cards, questions);
     html += "<section id=\"assistant\">";
     for (auto const& line : AssistantText(log, findings, options.comparison, options.xray))
         html += "<p>" + EscapeHtml(line) + "</p>";

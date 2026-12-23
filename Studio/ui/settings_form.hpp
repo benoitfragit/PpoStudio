@@ -49,9 +49,11 @@ public:
  * @param access Editing rights, or nullptr for a read-only form.
  * @param currentRecord Name of a record to mark as the current one in tables (a curriculum
  *        stage), empty for none.
+ * @param placeTooltips Whether a label says, on hover, where its value is in the file (its JSON
+ *        pointer): for who edits the file too. False on a page for who never opens it.
  */
 void DrawSettingsForm(editor::SettingsJson const& value, editor::SettingsJson::json_pointer const& pointer,
-    SettingsFormAccess* access, std::string const& currentRecord = {});
+    SettingsFormAccess* access, std::string const& currentRecord = {}, bool placeTooltips = true);
 
 /** @brief One value of a settings document that may be edited: a number, a switch, or a short list of them. */
 struct EditableSetting final
@@ -94,7 +96,9 @@ EditableLayout LayOutEditable(editor::SettingsJson const& document, SettingsForm
  * @param document The settings document.
  * @param pointer JSON pointer of the setting, as LayOutEditable gave it.
  * @param access Receives the new value.
+ * @param narrow True for one number inside a sentence ("from [2] to [3]"): the field has the width of a value of a list.
  */
-void DrawEditableSetting(editor::SettingsJson const& document, std::string const& pointer, SettingsFormAccess& access);
+void DrawEditableSetting(editor::SettingsJson const& document, std::string const& pointer, SettingsFormAccess& access,
+    bool narrow = false);
 
 } // namespace ppokit::studio

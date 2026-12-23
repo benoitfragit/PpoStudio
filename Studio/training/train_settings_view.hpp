@@ -21,6 +21,7 @@
 #include "seed_trial_panel.hpp"
 #include "tune_panel.hpp"
 
+#include "ppokit/editor/file_texts.hpp"
 #include "ppokit/editor/train_settings_document.hpp"
 
 #include <array>
@@ -76,7 +77,9 @@ public:
 
     editor::TrainSettingsDocument& Document() noexcept { return document_; }
     bool Dirty() const noexcept { return document_.Dirty(); }
-    /** @brief Writes the file; on failure the message is shown and false returned. */
+    /** @brief Whether another program changed, made or removed the file since this page read or wrote it. */
+    bool ChangedOnDisk() const { return editor::TextsOnDisk({path_}) != onDisk_; }
+    /** @brief Writes the file, unless it ChangedOnDisk; on failure the message is shown and false returned. */
     bool Save();
     /** @brief Reloads the file from disk, dropping unsaved changes. */
     void Revert();
@@ -117,6 +120,8 @@ private:
     void Analyse();
 
     std::filesystem::path path_;
+    /** @brief The file as this page read or wrote it last. */
+    editor::FileTexts onDisk_;
     editor::TrainSettingsDocument document_;
     /** @brief The section "Find good settings", when the owner asked for it. */
     std::optional<TunePanel> tune_;

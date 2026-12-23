@@ -88,6 +88,14 @@ bool NameTaken(std::vector<EditableSuite> const& suites, std::string const& name
 
 } // namespace
 
+bool IsRateMetric(std::string_view metric) noexcept
+{
+    // The built-in shares end in "_rate", the share of a flag in ".rate"; a mean ends in "mean" or ".mean".
+    constexpr std::string_view Suffix = "rate";
+    return metric.size() > Suffix.size() && metric.substr(metric.size() - Suffix.size()) == Suffix
+        && (metric[metric.size() - Suffix.size() - 1] == '_' || metric[metric.size() - Suffix.size() - 1] == '.');
+}
+
 std::vector<std::uint32_t> EditableSuite::Seeds() const
 {
     if (!seedList.empty())
@@ -139,8 +147,10 @@ EvaluationDocument::EvaluationDocument(std::filesystem::path folder, std::vector
 
 void EvaluationDocument::Load()
 {
-    suites_.clear();
-    files_.clear();
+    // Nothing is replaced until every file has read: a Revert on a broken file keeps the suites shown.
+    std::vector<EditableSuite> suites;
+    std::vector<std::filesystem::path> files;
+    FileTexts texts = JsonTextsOf(folder_);
     std::vector<std::filesystem::path> paths;
     std::error_code error;
     for (std::filesystem::directory_entry const& entry : std::filesystem::directory_iterator(folder_, error))
@@ -153,9 +163,12 @@ void EvaluationDocument::Load()
     std::sort(paths.begin(), paths.end());
     for (std::filesystem::path const& path : paths)
     {
-        suites_.push_back(ToEditable(eval::LoadEvaluationSuite(path, metrics_)));
-        files_.push_back(path.filename());
+        suites.push_back(ToEditable(eval::LoadEvaluationSuite(path, metrics_)));
+        files.push_back(path.filename());
     }
+    suites_ = std::move(suites);
+    files_ = std::move(files);
+    onDisk_ = std::move(texts);
     saved_ = Snapshot();
 }
 
@@ -217,6 +230,17 @@ std::string EvaluationDocument::Sha256(std::size_t index) const
 std::string EvaluationDocument::Problem(std::size_t index) const
 {
     EditableSuite const& suite = suites_.at(index);
+    for (std::vector<EditableGate> const* const conditions : {&suite.gates, &suite.goal})
+    {
+        for (EditableGate const& gate : *conditions)
+        {
+            // The parser takes any number: a share of 1.5 would be asked of every training, and never reached.
+            if (IsRateMetric(gate.metric) && (gate.threshold < 0.0 || gate.threshold > 1.0))
+            {
+                return gate.metric + " is between 0 and 1 (0.95 for 95 %).";
+            }
+        }
+    }
     try
     {
         eval::ParseEvaluationSuite(Text(index), suite.name + ".json", metrics_);
@@ -250,16 +274,35 @@ bool EvaluationDocument::Save(std::string& error)
             return false;
         }
     }
-    std::filesystem::create_directories(folder_);
-    std::vector<std::filesystem::path> written;
-    for (std::size_t index = 0; index < suites_.size(); ++index)
+    if (ChangedOnDisk())
     {
-        std::filesystem::path const file = suites_[index].name + ".json";
-        std::string const text = Text(index);
-        artifacts::WriteFileAtomically(
-            folder_ / file, [&text](std::ostream& out) { out << text; }, artifacts::AtomicWriteOptions{},
-            "evaluation suite");
-        written.push_back(file);
+        error = ChangedOnDiskText;
+        return false;
+    }
+    std::vector<std::filesystem::path> written;
+    try
+    {
+        std::filesystem::create_directories(folder_);
+        for (std::size_t index = 0; index < suites_.size(); ++index)
+        {
+            std::filesystem::path const file = suites_[index].name + ".json";
+            std::string const text = Text(index);
+            artifacts::WriteFileAtomically(
+                folder_ / file, [&text](std::ostream& out) { out << text; }, artifacts::AtomicWriteOptions{},
+                "evaluation suite");
+            written.push_back(file);
+        }
+    }
+    catch (std::exception const& failure)
+    {
+        // The suites already written are of this page: the next Save goes on, it does not blame another program.
+        for (std::filesystem::path const& file : written)
+        {
+            if (std::find(files_.begin(), files_.end(), file) == files_.end()) files_.push_back(file);
+            for (auto& [path, text] : TextsOnDisk({folder_ / file})) onDisk_[path] = std::move(text);
+        }
+        error = failure.what();
+        return false;
     }
     // The files of suites removed or renamed in the editor go with them.
     for (std::filesystem::path const& old : files_)
@@ -271,6 +314,7 @@ bool EvaluationDocument::Save(std::string& error)
         }
     }
     files_ = written;
+    onDisk_ = JsonTextsOf(folder_);
     saved_ = Snapshot();
     error.clear();
     return true;

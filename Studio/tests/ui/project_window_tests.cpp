@@ -13,7 +13,9 @@
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/editor/tune_document.hpp"
+#include "ppokit/runtime/curriculum.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/schema/project.hpp"
 
@@ -26,6 +28,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
@@ -79,6 +82,8 @@ void Frame(View& view, std::string* renderedText = nullptr)
     if (renderedText)
     {
         *renderedText = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        // ImGui ends its lines as the system does: the checks read them the same everywhere.
+        renderedText->erase(std::remove(renderedText->begin(), renderedText->end(), '\r'), renderedText->end());
         ImGui::LogFinish();
     }
     ImGui::End();
@@ -535,7 +540,7 @@ void SectionIssues(std::filesystem::path const& into)
         studio::ProjectWindow window(folder, {RunnerProgram()});
         std::string const message = window.IssueText(Section::Training);
         Check(message.find("training.json cannot be read.") != std::string::npos
-                && message.find("Fix the file, then open the project again.") != std::string::npos
+                && message.find("Fix the file and save it: it is read again at once.") != std::string::npos
                 && message.find("json.exception") == std::string::npos,
             "a training.json that does not read is a problem of Training, said in plain words: " + message);
         Check(ConsoleHas(window, "! training.json") && ConsoleHas(window, "json.exception"),
@@ -1219,6 +1224,9 @@ void OverviewFigures()
     Check(studio::LatestFigure(checkpoint, editor::TrainStart::Fresh).note.find("starts over") != std::string::npos,
         "a start from scratch chosen in the launch settings is said");
     Check(studio::LatestFigure(std::nullopt, editor::TrainStart::Default).value == "\xE2\x80\x94", "without checkpoint the figure is a dash");
+    Check(studio::LatestFigure(checkpoint, editor::TrainStart::Default, true).note == "Curriculum completed"
+            && studio::LatestFigure(checkpoint, editor::TrainStart::Fresh, true).note.find("starts over") != std::string::npos,
+        "a completed curriculum leaves nothing to resume: LATEST does not promise it");
 
     // Last evaluation.
     runtime::RunLog log;
@@ -1240,16 +1248,34 @@ void OverviewFigures()
     Json status = {{"schema", "ppokit.curriculum-status/1"}, {"stage", "downwind"}, {"index", 2U}, {"count", 6U},
         {"window", {{"episodes", 50U}, {"successes", 39U}}}, {"criterion", {{"threshold", 0.92}}}};
     std::optional<studio::OverviewCurriculum> const line = studio::CurriculumLine(status);
-    Check(line && line->stage == "stage 3 / 6 \xC2\xB7 downwind" && line->progress && std::fabs(*line->progress - 0.78F) < 1e-4F
+    Check(line && line->stage == "Stage 3 of 6: downwind" && line->progress && std::fabs(*line->progress - 0.78F) < 1e-4F
             && line->figures == "78 % / 92 %",
         "the curriculum line gives the stage, the progress and the threshold");
+    // The end of the line in a narrow column (the viewer docked beside): the figures are never cut.
+    {
+        float const font = 16.F;
+        studio::CurriculumRow const wide = studio::LayOutCurriculumRow(600.F, 90.F, 8.F, font);
+        Check(wide.bar > 0.F && wide.bar <= 600.F - 90.F - 8.F && !wide.figuresBelow, "a wide column has a bar, then the figures");
+        studio::CurriculumRow const tight = studio::LayOutCurriculumRow(140.F, 90.F, 8.F, font);
+        Check(tight.bar > 0.F && tight.bar + 8.F + 90.F <= 140.F && !tight.figuresBelow,
+            "a tight column shortens the bar by the whole width of the figures: " + std::to_string(tight.bar));
+        studio::CurriculumRow const narrow = studio::LayOutCurriculumRow(100.F, 90.F, 8.F, font);
+        Check(narrow.bar == 0.F && !narrow.figuresBelow, "without room for a bar the figures follow the stage");
+        studio::CurriculumRow const none = studio::LayOutCurriculumRow(60.F, 90.F, 8.F, font);
+        Check(none.bar == 0.F && none.figuresBelow, "without room for the figures they go on a line of their own, whole");
+    }
+    status["criterion"]["auto_advance"] = false;
+    std::optional<studio::OverviewCurriculum> const held = studio::CurriculumLine(status);
+    Check(held && held->stage == "Stage 3 of 6: downwind" && !held->progress && held->figures.empty(),
+        "a stage that never passes by itself has no share to reach");
+    status["criterion"].erase("auto_advance");
     status["window"]["episodes"] = 0U;
     std::optional<studio::OverviewCurriculum> const empty = studio::CurriculumLine(status);
     Check(empty && !empty->progress && empty->figures.empty(), "before any counted episode the line only names the stage");
     status["completed"] = true;
     std::optional<studio::OverviewCurriculum> const completed = studio::CurriculumLine(status);
-    Check(completed && completed->stage == "stage 3 / 6 \xC2\xB7 downwind \xC2\xB7 completed" && !completed->progress,
-        "a curriculum that passed its last stage says so");
+    Check(completed && completed->stage == "Completed: all 6 stages passed" && !completed->progress && completed->figures.empty(),
+        "a curriculum that passed its last stage says it is completed, and no longer names a stage to pass");
 
     // The block: everything with a curriculum, no curriculum line without one, nothing when never trained.
     OverviewHost host;
@@ -1266,7 +1292,7 @@ void OverviewFigures()
     std::string text;
     Frame(host, &text);
     for (char const* part : {"Last training", "today 06:10", "2 h 04 min", "Open progress", "Mean episode reward", "BEST", "0.875",
-             "LATEST", "4210", "Train resumes here", "Last evaluation", "failed", "Curriculum", "stage 3 / 6", "78 % / 92 %"})
+             "LATEST", "4210", "Train resumes here", "Last evaluation", "failed", "Curriculum", "Stage 3 of 6: downwind", "78 % / 92 %"})
     {
         Check(text.find(part) != std::string::npos, std::string("the Overview shows: ") + part);
     }
@@ -1276,7 +1302,7 @@ void OverviewFigures()
     Check(host.openRun, "a click on Open progress is reported");
     host.model.curriculum.reset();
     Frame(host, &text);
-    Check(text.find("Curriculum") == std::string::npos && text.find("stage") == std::string::npos && text.find("BEST") != std::string::npos,
+    Check(text.find("Curriculum") == std::string::npos && text.find("Stage ") == std::string::npos && text.find("BEST") != std::string::npos,
         "a project without curriculum has no curriculum line");
     host.model.journal = false;
     Frame(host, &text);
@@ -1370,7 +1396,7 @@ void OverviewAfterTraining(std::filesystem::path const& into)
         Check(model.latest.value == "3" && model.latest.note == "Train resumes here", "LATEST is the checkpoint of update 3");
         Check(model.guide.pipeline.size() == 5 && model.guide.teamAgents == 0 && !model.guide.source.empty(),
             "How it learns is ready, for a single agent, with the source of its numbers: " + model.guide.source);
-        Check(model.curriculum && model.curriculum->stage.find("stage 1 / 2") == 0,
+        Check(model.curriculum && model.curriculum->stage == "Stage 1 of 2: near",
             "the project's curriculum gives its stage: " + (model.curriculum ? model.curriculum->stage : std::string("none")));
         std::string const view = ViewText(text);
         Check(view.find("Last training") != std::string::npos && view.find("LATEST") != std::string::npos
@@ -1382,9 +1408,11 @@ void OverviewAfterTraining(std::filesystem::path const& into)
         Frame(window);
         Frame(window, &text);
         std::string const run = ViewText(text);
-        Check(run.find("Update 3 \xC2\xB7 trained") != std::string::npos
-                && run.find("curriculum stage 1 of 2 (near)") != std::string::npos && run.find("[ Open viewer ]") != std::string::npos,
+        Check(run.find("Update 3 \xC2\xB7 trained") != std::string::npos && run.find("[ Open viewer ]") != std::string::npos,
             "the header of Run sums the run up and offers the viewer: " + run);
+        Check(run.find("\nStage 1 of 2: near \xC2\xB7 ") != std::string::npos && run.find(", moves on at 80 %\n") != std::string::npos
+                && run.find("curriculum stage") == std::string::npos,
+            "the stage of the curriculum has a line of its own under the run, which no width cuts: " + run);
         Check(run.find("Rewards") != std::string::npos && run.find("Learning") != std::string::npos
                 && run.find("Probes") != std::string::npos && run.find("Settings") != std::string::npos
                 && run.find("Reward weights") == std::string::npos && run.find("PPO \\") == std::string::npos,
@@ -1701,7 +1729,6 @@ void TimeMachineFromTraining(std::filesystem::path const& folder, std::vector<st
         "the timeline is where ppokit-run writes it");
 }
 
-#if defined(PPOKIT_TEST_VIEW) && !defined(_WIN32)
 /** @brief Polls the window (as frames do) until `done` holds, at most `limit`. */
 template<typename Done>
 bool PollUntil(studio::ProjectWindow& window, Done done, std::chrono::milliseconds limit)
@@ -1715,6 +1742,7 @@ bool PollUntil(studio::ProjectWindow& window, Done done, std::chrono::millisecon
     return done();
 }
 
+#if defined(PPOKIT_TEST_VIEW) && !defined(_WIN32)
 /** @brief The lines a fake viewer wrote: one per start, its arguments. */
 std::vector<std::string> ViewerStarts(std::filesystem::path const& log)
 {
@@ -1783,7 +1811,10 @@ void ReplayViewerRelaunch(std::filesystem::path const& folder)
 }
 #endif
 
-/** @brief The curriculum ppokit-run executes is a table of stages, and its progress is in sentences. */
+/**
+ * @brief The curriculum ppokit-run executes is a row of stages; the page says where the
+ *        training stands in it, and nothing about the file but the link that opens it.
+ */
 void CommonCurriculumPage(std::filesystem::path const& folder)
 {
     CopyReach(folder);
@@ -1795,18 +1826,23 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
     Check(page.find("[ 1  near ] \xE2\x86\x92 [ 2  far ]") != std::string::npos && page.find("Stage 1 \xC2\xB7 near") != std::string::npos
             && page.find(" \xC2\xB7 now") == std::string::npos,
         "the stages ppokit-run goes through are a row of buttons; before a training none is marked: " + page);
-    Check(page.find("Moves on when 80 % of 50 episodes succeed.") != std::string::npos
-            && page.find("This stage sets") != std::string::npos && page.find("| Start distance | [0.2, 0.5] |") != std::string::npos
-            && page.find("[0.5, 1.5]") == std::string::npos && page.find("| Source |") == std::string::npos,
-        "the selected stage says its promotion rule as a sentence and shows only what it sets: " + page);
-    Check(page.find("For every stage") != std::string::npos && page.find("| Schema | ppokit.curriculum/1 |") != std::string::npos
-            && page.find("| Id | reach-distance |") != std::string::npos, "the values of the whole curriculum are rows of a form");
-    Check(page.find("Not started yet.") != std::string::npos
-            && page.find("Show the progress file") == std::string::npos,
-        "before a training, the page says nothing has progressed");
-    Check(page.find("[x] Use a curriculum") != std::string::npos && page.find("[ Save ]") == std::string::npos
-            && page.find("Open the file") != std::string::npos,
-        "the page has its header and its switch; a curriculum the Studio cannot edit offers no Save: " + page);
+    Check(page.find("Moves on when { 80 } % of { 50 } episodes succeed.") != std::string::npos
+            && page.find("This stage sets") != std::string::npos
+            && page.find("| Start distance | from { 0.2 } to { 0.5 } |") != std::string::npos
+            && page.find("{ 1.5 }") == std::string::npos && page.find("| Source |") == std::string::npos,
+        "the selected stage says its promotion rule as a sentence and shows only what it sets: the two ends of a "
+        "range the task declares read \"from\" and \"to\": " + page);
+    Check(page.find("For every stage") == std::string::npos && page.find("Schema") == std::string::npos
+            && page.find("ppokit.curriculum/1") == std::string::npos && page.find("| Id |") == std::string::npos
+            && page.find("reach-distance") == std::string::npos,
+        "what only the file format needs (its schema, its id) is not on the page: " + page);
+    Check(page.find("Not started yet.") != std::string::npos, "before a training, the page says nothing has progressed");
+    Check(page.find("[x] Use a curriculum") != std::string::npos && page.find("[ Revert ] [ Save ]") != std::string::npos,
+        "the page has its header, with Revert and Save, and its switch: " + page);
+    Check(page.find("Open the file") != std::string::npos && page.find("curriculum.json") == std::string::npos
+            && page.find("Copy the path") == std::string::npos && page.find("Read the file again") == std::string::npos
+            && page.find("\nFile") == std::string::npos,
+        "of the file the page keeps one link, at its end, and no section: " + page);
 
     // Curriculum switched off: the header, the switch and the explanation; the stages are kept but not shown.
     {
@@ -1831,15 +1867,16 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
             "auto_advance": true, "max_seconds": 0.0},
         "last_evaluation": "", "reason": "Maintained: 22/31 successes; validation requires 80% over 50 episodes."})"));
     page = CurriculumPage(folder);
-    Check(page.find("Stage 2 of 2: far") != std::string::npos
-            && page.find("Moves on when 80 % of 50 episodes succeed.") != std::string::npos
-            && page.find("Current window: 22 successes in 31 episodes.") != std::string::npos
-            && page.find("Last decision: Maintained: 22/31 successes") != std::string::npos,
-        "the progress is said in sentences: the stage, its rule, its window and the last decision: " + page);
-    Check(page.find("Show the progress file") != std::string::npos, "the progress file itself can still be opened");
+    Check(page.find("Stage 2 of 2: far 71 % success over 31 of 50 episodes\n") != std::string::npos
+            && page.find("Current window") == std::string::npos && page.find("Last decision") == std::string::npos
+            && page.find("Show the progress file") == std::string::npos,
+        "where the training stands is one line: the stage and the share of its episodes that succeed: " + page);
+    Check(page.find("The curriculum is completed when { 80 } % of { 50 } episodes succeed.") != std::string::npos
+            && page.find("Moves on") == std::string::npos,
+        "nothing follows the last stage: its rule says what completes the curriculum: " + page);
     Check(page.find("[ 1  near ] \xE2\x86\x92 [ 2  far \xC2\xB7 now ]") != std::string::npos
             && page.find("Stage 2 \xC2\xB7 far training is at this stage") != std::string::npos
-            && page.find("| Start distance | [0.5, 1.5] |") != std::string::npos && page.find("[0.2, 0.5]") == std::string::npos,
+            && page.find("| Start distance | from { 0.5 } to { 1.5 } |") != std::string::npos && page.find("{ 0.2 }") == std::string::npos,
         "the stage training is at is marked in the row and shown first: " + page);
     {
         studio::ProjectWindow window(folder, {RunnerProgram()});
@@ -1848,10 +1885,24 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
         window.Scenario().SelectCurriculumStage(0);
         std::string chosen;
         Frame(window, &chosen);
-        Check(chosen.find("Stage 1 \xC2\xB7 near") != std::string::npos && chosen.find("| Start distance | [0.2, 0.5] |") != std::string::npos
+        Check(chosen.find("Stage 1 \xC2\xB7 near") != std::string::npos
+                && chosen.find("| Start distance | from { 0.2 } to { 0.5 } |") != std::string::npos
+                && chosen.find("Moves on when { 80 } % of { 50 } episodes succeed.") != std::string::npos
                 && chosen.find("training is at this stage") == std::string::npos,
             "another stage can be looked at: " + chosen);
         Check(!window.Unsaved(), "looking at a stage changes nothing");
+    }
+
+    // Every stage passed: the page says so, and no stage is marked as the one being trained.
+    {
+        auto status = ReadOrderedJson(folder / "checkpoints" / "curriculum-status.json");
+        status["completed"] = true;
+        status["window"] = {{"episodes", 0}, {"successes", 0}};
+        WriteOrderedJson(folder / "checkpoints" / "curriculum-status.json", status);
+        page = CurriculumPage(folder);
+        Check(page.find("Completed: all 2 stages passed\n") != std::string::npos && page.find(" \xC2\xB7 now") == std::string::npos
+                && page.find("Stage 2 of 2") == std::string::npos && page.find("training is at this stage") == std::string::npos,
+            "a completed curriculum says it is completed, not that a stage is in progress: " + page);
     }
 
     WriteOrderedJson(folder / "checkpoints" / "curriculum-status.json",
@@ -1882,6 +1933,615 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
 }
 
 /**
+ * @brief The values a stage sets and the numbers of its rule are changed in the page. Save
+ *        checks the file as a training would find it, and writes nothing it would refuse.
+ */
+void CommonCurriculumEditing(std::filesystem::path const& folder)
+{
+    using Section = studio::ProjectWindow::Section;
+    CopyReach(folder);
+    std::filesystem::path const file = folder / "curriculum.json";
+    nlohmann::ordered_json const original = ReadOrderedJson(file);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(Section::Curriculum);
+    Frame(window);
+    studio::ScenarioView& view = window.Scenario();
+    Check(view.CurriculumEditable() && view.CanEditExternal("/stages/0/payload/start_distance/1")
+            && view.CanEditExternal("/stages/0/promotion/threshold") && view.CanEditExternal("/stages/1/promotion/window"),
+        "what a stage sets and the numbers of its rule can be changed in the page");
+    Check(!view.CanEditExternal("/stages/0/name") && !view.CanEditExternal("/id")
+            && !view.CanEditExternal("/stages/0/promotion/metric") && !view.SetExternalScalar("/stages/0/name", "close"),
+        "names and what the rule counts stay with the file");
+
+    // A value that cannot be one is refused as it is typed, in plain words.
+    Check(!view.SetExternalScalar("/stages/0/promotion/threshold", 1.5)
+            && view.Status() == "The share of episodes that must succeed is between 1 and 100 %.",
+        "a share of episodes above 100 % is refused: " + view.Status());
+    Check(!view.SetExternalScalar("/stages/0/promotion/threshold", 0.0)
+            && view.Status() == "The share of episodes that must succeed is between 1 and 100 %." && !window.Unsaved(),
+        "a share of 0 %, which every episode passes, is never taken: " + view.Status());
+    Check(!view.SetExternalScalar("/stages/0/promotion/window", std::uint64_t{0}) && view.Status() == "At least 1 episode is counted.",
+        "a window without episode is refused: " + view.Status());
+    Check(!view.SetExternalScalar("/stages/0/payload/start_distance/1", "far") && view.Status() == "A number is expected."
+            && !window.Unsaved(),
+        "a text is not taken for a number, and a refused value changes nothing: " + view.Status());
+
+    Check(view.SetExternalScalar("/stages/0/promotion/threshold", 0.9)
+            && view.SetExternalScalar("/stages/0/promotion/window", std::uint64_t{40})
+            && view.SetExternalScalar("/stages/0/payload/start_distance/1", 0.6) && window.Unsaved(),
+        "the threshold, the window and a value of the list a stage sets are changed: " + view.Status());
+    std::string page;
+    Frame(window, &page);
+    Check(page.find("Moves on when { 90 } % of { 40 } episodes succeed.") != std::string::npos
+            && page.find("| Start distance | from { 0.2 } to { 0.6 } |") != std::string::npos,
+        "the page shows the changed values, the threshold in percent: " + page);
+    Check(ReadOrderedJson(file) == original, "nothing is written before Save");
+    Click(window, studio::ViewActionCenter(1));
+    Check(!window.Unsaved() && view.Status() == "Curriculum saved.", "Save, in the header of the page, writes the curriculum: " + view.Status());
+    nlohmann::ordered_json expected = original;
+    expected["stages"][0]["promotion"]["threshold"] = 0.9;
+    expected["stages"][0]["promotion"]["window"] = 40U;
+    expected["stages"][0]["payload"]["start_distance"][1] = 0.6;
+    Check(ReadOrderedJson(file) == expected, "the file holds the changed values, and the rest as it was");
+    runtime::OrchestrationPlan const plan = runtime::LoadOrchestrationPlan(file);
+    Check(plan.stages.size() == 2 && plan.stages[0].promotion.window == 40 && std::fabs(plan.stages[0].promotion.threshold - 0.9) < 1e-12,
+        "ppokit-run reads the saved file with its new rule");
+
+    // A value the task does not let a stage set: Save says why and leaves the file alone.
+    Check(view.SetExternalScalar("/stages/1/payload/start_distance/1", 9.), "a number is taken as typed");
+    Check(!window.SaveAll() && window.Unsaved()
+            && view.Status() == "Not saved: Stage 'far' sets Start distance from 0.5 to 9: the task allows 0.2 to 1.5.",
+        "a value outside what task.json allows is not saved, and the reason is said in plain words: " + view.Status());
+    Check(window.Status() == view.Status() && window.StatusIsError(), "the status line of the window says the same: " + window.Status());
+    Check(ReadOrderedJson(file) == expected, "a refused curriculum is not written");
+    window.Scenario().SelectCurriculumStage(1);
+    Frame(window, &page);
+    Check(page.find("Not saved: Stage 'far' sets Start distance from 0.5 to 9") != std::string::npos
+            && page.find("| Start distance | from { 0.5 } to { 9 } |") != std::string::npos,
+        "the page says why, with the value still there to correct: " + page);
+    Check(!window.Launch(schema::ProjectCommand::Train) && !window.Running()
+            && window.Status().find("Not saved: Stage 'far' sets Start distance") == 0,
+        "Train does not start on a curriculum that was refused: " + window.Status());
+    Click(window, studio::ViewActionCenter(0));
+    Frame(window, &page);
+    Check(!window.Unsaved() && page.find("| Start distance | from { 0.5 } to { 1.5 } |") != std::string::npos
+            && ViewText(page).find("Not saved") == std::string::npos,
+        "Revert, in the header of the page, comes back to the saved file: " + page);
+    Check(window.Status().empty(), "and the status line no longer says \"Not saved\": " + window.Status());
+
+    // The same line goes when the page answers something else: a Save that passes.
+    Check(view.SetExternalScalar("/stages/1/payload/start_distance/1", 9.) && !window.SaveAll()
+            && window.Status().find("Not saved: ") == 0,
+        "refused again: " + window.Status());
+    Check(view.SetExternalScalar("/stages/1/payload/start_distance/1", 1.5), "the value is corrected");
+    Check(view.SetExternalScalar("/stages/1/promotion/window", std::uint64_t{45}), "and another one changed");
+    Click(window, studio::ViewActionCenter(1));
+    Frame(window, &page);
+    Check(!window.Unsaved() && view.Status() == "Curriculum saved." && window.Status().empty()
+            && page.find("Not saved") == std::string::npos,
+        "a Save that passes leaves no \"Not saved\" beside \"Curriculum saved.\": [" + window.Status() + "] " + page);
+    expected["stages"][1]["promotion"]["window"] = 45U;
+
+    // A value written by hand that the environment alone reads (a list, largest first) never
+    // blocks the save of another value: only what the page changed is compared with the task.
+    {
+        nlohmann::ordered_json byHand = expected;
+        byHand["stages"][0]["payload"]["start_distance"] = nlohmann::ordered_json::parse("[0.6, 0.2]");
+        WriteOrderedJson(file, byHand);
+        std::filesystem::last_write_time(file, std::filesystem::last_write_time(file) + std::chrono::seconds(4));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        Frame(window);
+        Frame(window);
+        Check(view.SetExternalScalar("/stages/1/promotion/window", std::uint64_t{50}) && window.SaveAll()
+                && view.Status() == "Curriculum saved.",
+            "the rule of a stage is saved beside a value written by hand: " + view.Status());
+        Check(view.SetExternalScalar("/stages/0/payload/start_distance/0", 0.7) && !window.SaveAll()
+                && view.Status() == "Not saved: Stage 'near' sets Start distance from 0.7 to 0.2: the first number cannot be above the second.",
+            "that value is checked once the page changes it: " + view.Status());
+        Click(window, studio::ViewActionCenter(0));
+        WriteOrderedJson(file, expected);
+        std::filesystem::last_write_time(file, std::filesystem::last_write_time(file) + std::chrono::seconds(6));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        Frame(window);
+        Frame(window);
+    }
+
+    // The file changed under unsaved changes: nothing is overwritten, and the line says what to press.
+    {
+        Check(view.SetExternalScalar("/stages/0/promotion/window", std::uint64_t{35}), "a change waits to be saved");
+        nlohmann::ordered_json other = expected;
+        other["stages"][0]["promotion"]["window"] = 60U;
+        WriteOrderedJson(file, other);
+        Check(!window.SaveAll() && view.Status() == "Not saved: the file changed on disk. Press Revert, then change it again."
+                && ReadOrderedJson(file) == other,
+            "a file changed by another program is not overwritten, and the way out is said: " + view.Status());
+        Click(window, studio::ViewActionCenter(0));
+        window.Scenario().SelectCurriculumStage(0);
+        Frame(window, &page);
+        Check(!window.Unsaved() && page.find("Moves on when { 90 } % of { 60 } episodes succeed.") != std::string::npos
+                && window.Status().empty(),
+            "Revert reads the file as it is now: " + page);
+        WriteOrderedJson(file, expected);
+        std::filesystem::last_write_time(file, std::filesystem::last_write_time(file) + std::chrono::seconds(8));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        Frame(window);
+        Frame(window);
+        window.Scenario().SelectCurriculumStage(1);
+    }
+
+    // Changed by another program while the page is shown: read again within a second.
+    expected["stages"][1]["promotion"]["window"] = 30U;
+    WriteOrderedJson(file, expected);
+    std::filesystem::last_write_time(file, std::filesystem::last_write_time(file) + std::chrono::seconds(2));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    Frame(window);
+    Frame(window, &page);
+    Check(page.find("The curriculum is completed when { 80 } % of { 30 } episodes succeed.") != std::string::npos,
+        "a file written by another program is read again without leaving the page: " + page);
+
+    // A run reads the file: the values are shown, not offered.
+    struct RunningHost final
+    {
+        studio::ScenarioView view;
+        void Draw()
+        {
+            view.DrawCurriculumHeader();
+            view.DrawCurriculum();
+        }
+    };
+    schema::Project const project = schema::LoadProject(folder);
+    RunningHost running{studio::ScenarioView(project)};
+    running.view.SetEditingAllowed(false);
+    running.view.SelectCurriculumStage(1);
+    Frame(running);
+    Frame(running, &page);
+    Check(!running.view.CanEditExternal("/stages/1/promotion/window")
+            && !running.view.SetExternalScalar("/stages/1/promotion/window", std::uint64_t{20})
+            && page.find("The curriculum is completed when 80 % of 30 episodes succeed.") != std::string::npos
+            && page.find("{ 30 }") == std::string::npos && page.find("| Start distance | from 0.5 to 1.5 |") != std::string::npos,
+        "while a program runs the rule is a plain sentence and nothing can be changed: " + page);
+    Check(page.find("Read-only while a program is running.") != std::string::npos && page.find("process") == std::string::npos,
+        "the page says why in plain words: " + page);
+    running.view.SetEditingAllowed(false, true);
+    Frame(running, &page);
+    Check(page.find("Read-only while training.") != std::string::npos, "and names the training when that is what runs: " + page);
+
+    // Hovering the name of a value says what the task allows, never where the value is in the file.
+    RunningHost hovered{studio::ScenarioView(project)};
+    hovered.view.SelectCurriculumStage(1);
+    Frame(hovered);
+    std::string tips;
+    for (float y = 0.F; y < 420.F; y += 6.F)
+    {
+        ImGui::GetIO().AddMousePosEvent(60.F, y);
+        // A tooltip waits a little.
+        for (int frame = 0; frame < 30; ++frame)
+        {
+            std::string shown;
+            Frame(hovered, &shown);
+            if (frame == 29) tips += shown;
+        }
+    }
+    ImGui::GetIO().AddMousePosEvent(-1.F, -1.F);
+    Frame(hovered);
+    Check(tips.find("The task allows 0.2 to 1.5.") != std::string::npos && tips.find("/stages/") == std::string::npos
+            && tips.find("/payload") == std::string::npos,
+        "the tooltip of a value a stage sets is what the task allows, not its place in the file: " + tips.substr(0, 4000));
+}
+
+/** @brief The command of the last program the window started, as its console shows it. */
+std::string LastCommand(studio::ProjectWindow const& window)
+{
+    std::string command;
+    for (std::string const& line : window.ConsoleLines())
+    {
+        if (line.rfind("> ", 0) == 0) command = line;
+    }
+    return command;
+}
+
+/**
+ * @brief True when the status says that the curriculum ended at `update` with its test still failing,
+ *        and how to train further: the test project learns too little to pass it.
+ */
+bool CompletedShortOfItsGoal(studio::ProjectWindow const& window, std::string const& update)
+{
+    return window.Status().rfind("Curriculum completed at update " + update + ", goal not reached: 'reach_smoke' at ", 0) == 0
+        && window.Status().find("To train further, change a stage or switch off \"Use a curriculum\".") != std::string::npos;
+}
+
+/**
+ * @brief The Progress page names the stage of the curriculum on a line of its own, without a
+ *        visit to the Overview, and follows what the run publishes: a completed curriculum
+ *        is said to be completed there too.
+ */
+void StageOnProgress(std::filesystem::path const& into)
+{
+    using Section = studio::ProjectWindow::Section;
+    std::filesystem::path const folder = CopyReach(into);
+    {
+        schema::Project project = schema::LoadProject(folder);
+        project.externalCurriculumProgress = "checkpoints/curriculum-status.json";
+        schema::SaveProject(project);
+    }
+    std::filesystem::path const status = folder / "checkpoints" / "curriculum-status.json";
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    Check(window.Launch(schema::ProjectCommand::Train), "Train starts the program: " + window.Status());
+    WaitForProgram(window);
+    Check(window.Shown() == Section::Run, "Train opens Progress");
+    std::string text;
+    Frame(window, &text);
+    std::string run = ViewText(text);
+    Check(run.find("\nStage 1 of 2: near \xC2\xB7 ") != std::string::npos && run.find(" % success, moves on at 80 %\n") != std::string::npos
+            && run.find(" episodes, moves on") == std::string::npos,
+        "Progress names the stage and its rule on one short line, without a visit to the Overview: " + run);
+
+    // The run publishes its last stage, then that every stage is passed: the page follows within a second.
+    nlohmann::ordered_json published = ReadOrderedJson(status);
+    published["stage"] = "far";
+    published["active_stage"] = "far";
+    published["index"] = 1;
+    published["window"] = {{"episodes", 25}, {"successes", 11}};
+    WriteOrderedJson(status, published);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    Frame(window);
+    Frame(window, &text);
+    run = ViewText(text);
+    Check(run.find("\nStage 2 of 2: far \xC2\xB7 44 % success, completes at 80 %\n") != std::string::npos
+            && run.find("moves on") == std::string::npos && run.find("next stage") == std::string::npos,
+        "the last stage moves on to nothing: Progress says what completes the curriculum: " + run);
+    published["completed"] = true;
+    WriteOrderedJson(status, published);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    Frame(window);
+    Frame(window, &text);
+    run = ViewText(text);
+    Check(run.find("\nCurriculum completed: all 2 stages passed\n") != std::string::npos
+            && run.find("Stage 2 of 2") == std::string::npos && run.find("completes at 80 %") == std::string::npos,
+        "a completed curriculum is said to be completed on Progress, with no stage left to pass: " + run);
+    window.Show(Section::Overview);
+    Frame(window);
+    Frame(window, &text);
+    Check(ViewText(text).find("Completed: all 2 stages passed") != std::string::npos
+            && ViewText(text).find("Stage 2 of 2") == std::string::npos,
+        "and on the Overview: " + ViewText(text));
+
+    // Switched off: the curriculum is no longer part of where the run stands.
+    {
+        schema::Project project = schema::LoadProject(folder);
+        schema::SetCurriculumEnabled(project, false);
+    }
+    studio::ProjectWindow without(folder, {RunnerProgram()});
+    without.Show(Section::Run);
+    Frame(without);
+    Frame(without, &text);
+    Check(ViewText(text).find("Update 3") != std::string::npos && ViewText(text).find("Curriculum completed") == std::string::npos
+            && ViewText(text).find("Stage ") == std::string::npos,
+        "with its curriculum switched off Progress has no stage line: " + ViewText(text));
+}
+
+/**
+ * @brief Train after the curriculum changed: ppokit-run refuses the progress saved for the
+ *        curriculum as it was. The Studio asks it to keep the agent and to start again the
+ *        stage the training had reached, and says so; a Train never ends on that refusal.
+ *        A curriculum whose stages are all passed is not started again for nothing.
+ */
+void TrainAfterCurriculumChange(std::filesystem::path const& into)
+{
+    using Section = studio::ProjectWindow::Section;
+    std::filesystem::path const folder = CopyReach(into);
+    {
+        schema::Project project = schema::LoadProject(folder);
+        project.externalCurriculumProgress = "checkpoints/curriculum-status.json";
+        schema::SaveProject(project);
+    }
+    // Two short stages: the second one is reached after one update, and passed after a second one.
+    nlohmann::ordered_json curriculum = ReadOrderedJson(folder / "curriculum.json");
+    curriculum["stages"][0]["promotion"] = {{"source", "updates"}, {"updates", 1}};
+    curriculum["stages"][1]["promotion"] = {{"source", "updates"}, {"updates", 50}};
+    WriteOrderedJson(folder / "curriculum.json", curriculum);
+    auto const trained = [&folder] { return artifacts::ReadArtifactHeader(folder / "checkpoints" / "latest.ppokit").updates; };
+
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    Check(window.Launch(schema::ProjectCommand::Train) && window.Status() == "Training.", "Train starts: " + window.Status());
+    WaitForProgram(window);
+    Check(ConsoleHas(window, "< exit code 0") && trained() == 3 && LastCommand(window).find("--restart-curriculum") == std::string::npos,
+        "a first training runs the curriculum as it is: " + ConsoleText(window));
+    std::string text;
+    Frame(window, &text);
+    Check(ViewText(text).find("\nStage 2 of 2: far \xC2\xB7 completes after 50 updates\n") != std::string::npos,
+        "Progress names the stage the training reached: " + ViewText(text));
+
+    // The rule of the stage is changed in the page: the save says what the next Train does.
+    window.Show(Section::Curriculum);
+    Frame(window);
+    // A training from scratch continues nothing: the save then promises nothing about a stage.
+    window.Launching().start = studio::LaunchSettings::Start::Fresh;
+    Check(window.Scenario().SetExternalScalar("/stages/1/promotion/updates", std::uint64_t{3}) && window.SaveAll()
+            && window.Scenario().Status() == "Curriculum saved.",
+        "with \"From scratch\" in the launch settings the save says nothing of a stage to start again: "
+            + window.Scenario().Status());
+    Frame(window, &text);
+    Check(ViewText(text).find("Train restarts") == std::string::npos, "nor does the page: " + ViewText(text));
+    window.Launching().start = studio::LaunchSettings::Start::Project;
+    Check(window.Scenario().SetExternalScalar("/stages/1/promotion/updates", std::uint64_t{2}) && window.SaveAll()
+            && window.Scenario().Status() == "Saved. Train restarts at stage 2 (far).",
+        "saving a curriculum a training has progress in says what Train will do: " + window.Scenario().Status());
+    // The answer stays true when the launch settings change what Train does, within a second.
+    window.Launching().start = studio::LaunchSettings::Start::Fresh;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    Frame(window);
+    Frame(window, &text);
+    Check(window.Scenario().Status() == "Curriculum saved." && ViewText(text).find("Train restarts") == std::string::npos,
+        "\"Train restarts at stage 2\" is not left on the page once Train starts from scratch: " + ViewText(text));
+    window.Launching().start = studio::LaunchSettings::Start::Project;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    Frame(window);
+    Frame(window, &text);
+    Check(window.Scenario().Status() == "Saved. Train restarts at stage 2 (far).", "and it comes back with the setting: "
+        + window.Scenario().Status());
+    Check(ViewText(text).find("Saved. Train restarts at stage 2 (far).") != std::string::npos
+            && ViewText(text).find("The curriculum changed.") == std::string::npos
+            && ViewText(text).find(" \xC2\xB7 now") == std::string::npos && ViewText(text).find("Stage 2 of 2: far") == std::string::npos
+            && ViewText(text).find("Stage 2 \xC2\xB7 far") != std::string::npos,
+        "the page says it once, shows that stage, and no longer the standing of the curriculum as it was: " + ViewText(text));
+    Check(window.Launch(schema::ProjectCommand::Train)
+            && window.Status() == "Training. The curriculum changed: stage 2 (far) starts again with the trained agent.",
+        "Train starts on the changed curriculum and says what becomes of the progress: " + window.Status());
+    Check(window.Scenario().Status().empty(), "what the save said about the next Train is not left on the page once it started");
+    WaitForProgram(window);
+    Check(LastCommand(window).find(" --restart-curriculum") != std::string::npos
+            && LastCommand(window).find("--curriculum-stage") == std::string::npos
+            && ConsoleHas(window, "Resuming from") && ConsoleHas(window, "starts again at stage 'far'")
+            && ConsoleHas(window, "< exit code 0") && !ConsoleHas(window, "< exit code 1") && trained() == 5,
+        "the agent is kept and ppokit-run starts the stage reached again by itself: the training goes on to the end "
+        "of the stage: " + ConsoleText(window));
+    Check(CompletedShortOfItsGoal(window, "5") && !window.StatusIsError(),
+        "a training that passed the last stage says so, with what to do next: " + window.Status());
+    Frame(window);
+    Check(window.Overview().latest.note == "Curriculum completed"
+            && window.TrainStart().find("Latest checkpoint: update 5. Its curriculum is completed: nothing is left to train.") == 0,
+        "and nothing promises that Train resumes: " + window.Overview().latest.note + " / " + window.TrainStart());
+    Frame(window, &text);
+    Check(ViewText(text).find("\nCurriculum completed: all 2 stages passed\n") != std::string::npos,
+        "once the stage is passed Progress says the curriculum is completed: " + ViewText(text));
+
+    // Every stage is passed: ppokit-run would load the agent and end at once.
+    std::size_t const lines = window.ConsoleLines().size();
+    Check(!window.Launch(schema::ProjectCommand::Train) && !window.Running() && window.ConsoleLines().size() == lines,
+        "Train on a completed curriculum starts nothing");
+    Check(window.Status() == "Curriculum completed: nothing left to train. Change a stage or switch off \"Use a curriculum\" "
+                             "to train further."
+            && window.StatusIsError(),
+        "and says how to train further, on the line of a refusal: " + window.Status());
+    Frame(window);
+    Check(window.Status().find("Curriculum completed: nothing left to train.") == 0, "the line stays while it is true");
+
+    // An unchanged curriculum that is not completed simply continues.
+    window.Show(Section::Curriculum);
+    Frame(window);
+    Check(window.Scenario().SetExternalScalar("/stages/1/promotion/updates", std::uint64_t{50}) && window.SaveAll()
+            && window.Scenario().Status() == "Saved. Train restarts at stage 2 (far).",
+        "the stage is given more updates, and the save says in one short line what Train does: " + window.Scenario().Status());
+    Frame(window);
+    // The status on disk still says "completed": the other pages say what is true now.
+    std::string const restarts = "hanged: Train restarts at stage 2 (far).";
+    std::optional<studio::OverviewCurriculum> const shown = window.Overview().curriculum;
+    Check(shown && shown->stage == "C" + restarts && !shown->progress,
+        "the Overview no longer calls it completed: " + (shown ? shown->stage : std::string("no line")));
+    window.Show(Section::Run);
+    Frame(window);
+    Frame(window, &text);
+    Check(ViewText(text).find("Curriculum c" + restarts) != std::string::npos && ViewText(text).find("Curriculum completed") == std::string::npos,
+        "nor does Progress: " + ViewText(text));
+    window.Show(Section::Curriculum);
+    Frame(window);
+    Check(window.Status().empty(), "the refusal of the Train before is no longer true, and no longer shown: " + window.Status());
+    Check(window.Launch(schema::ProjectCommand::Train), "Train starts again: " + window.Status());
+    WaitForProgram(window);
+    Check(window.Launch(schema::ProjectCommand::Train) && window.Status() == "Training."
+            && LastCommand(window).find("--restart-curriculum") == std::string::npos,
+        "a Train on the curriculum the progress belongs to asks for nothing more: " + LastCommand(window));
+    WaitForProgram(window);
+    Check(ConsoleHas(window, "< exit code 0") && trained() == 11, "and it continues: " + ConsoleText(window));
+}
+
+/**
+ * @brief The progress of a curriculum is kept while it is switched off. Switched on again,
+ *        Train finds it as it would have without the pause: a curriculum that changed
+ *        meanwhile starts again at the stage reached, and it is said; one whose stages are
+ *        all passed starts nothing, instead of a Train that ends at once on "finished".
+ */
+void CurriculumSwitchedOffAndOn(std::filesystem::path const& into)
+{
+    using Section = studio::ProjectWindow::Section;
+    std::filesystem::path const folder = CopyReach(into);
+    {
+        schema::Project project = schema::LoadProject(folder);
+        project.externalCurriculumProgress = "checkpoints/curriculum-status.json";
+        schema::SaveProject(project);
+    }
+    nlohmann::ordered_json curriculum = ReadOrderedJson(folder / "curriculum.json");
+    curriculum["stages"][0]["promotion"] = {{"source", "updates"}, {"updates", 1}};
+    curriculum["stages"][1]["promotion"] = {{"source", "updates"}, {"updates", 50}};
+    WriteOrderedJson(folder / "curriculum.json", curriculum);
+    auto const trained = [&folder] { return artifacts::ReadArtifactHeader(folder / "checkpoints" / "latest.ppokit").updates; };
+    auto const use = [&folder](bool curriculumOn) {
+        schema::Project project = schema::LoadProject(folder);
+        schema::SetCurriculumEnabled(project, curriculumOn);
+    };
+    auto const train = [&](char const* what) {
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        Check(window.Launch(schema::ProjectCommand::Train) && window.Status() == "Training.", std::string(what) + ": " + window.Status());
+        WaitForProgram(window);
+        Check(ConsoleHas(window, "< exit code 0"), std::string(what) + " ends well: " + ConsoleText(window));
+    };
+
+    train("a first training reaches the second stage");
+    use(false);
+    train("a training with the curriculum switched off");
+    Check(trained() == 6, "both trained");
+    use(true);
+    {
+        // (a) The rule of the stage reached is changed while the progress is the one kept since the pause.
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        window.Show(Section::Curriculum);
+        Frame(window);
+        Check(window.Scenario().SetExternalScalar("/stages/1/promotion/updates", std::uint64_t{2}) && window.SaveAll()
+                && window.Scenario().Status() == "Saved. Train restarts at stage 2 (far).",
+            "the save knows the stage the training had reached before the pause: " + window.Scenario().Status());
+        Check(window.Launch(schema::ProjectCommand::Train)
+                && window.Status() == "Training. The curriculum changed: stage 2 (far) starts again with the trained agent.",
+            "Train says that the curriculum starts again, and where: " + window.Status());
+        WaitForProgram(window);
+        Check(LastCommand(window).find(" --restart-curriculum") != std::string::npos
+                && ConsoleHas(window, "The curriculum changed while it was switched off")
+                && ConsoleHas(window, "starts again at stage 'far'") && !ConsoleHas(window, "Curriculum stage 1/2 'near'")
+                && ConsoleHas(window, "< exit code 0") && trained() == 8,
+            "ppokit-run starts the stage reached again, not the first one without a word: " + ConsoleText(window));
+        Check(CompletedShortOfItsGoal(window, "8"),
+            "the two updates the stage now asks for complete the curriculum: " + window.Status());
+    }
+    // (b) Completed, switched off, trained, switched on: Train has nothing left to train.
+    use(false);
+    train("a training without the completed curriculum");
+    Check(trained() == 11, "it trained three more updates");
+    use(true);
+    {
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        Frame(window);
+        Check(window.Overview().latest.note == "Curriculum completed"
+                && window.TrainStart().find("Its curriculum is completed: nothing is left to train.") != std::string::npos,
+            "before any click, nothing promises that Train resumes: " + window.Overview().latest.note + " / " + window.TrainStart());
+        std::size_t const lines = window.ConsoleLines().size();
+        Check(!window.Launch(schema::ProjectCommand::Train) && !window.Running() && window.ConsoleLines().size() == lines,
+            "Train starts nothing: no program that ends at once on \"Train finished.\"");
+        Check(window.Status() == "Curriculum completed: nothing left to train. Change a stage or switch off \"Use a curriculum\" "
+                                 "to train further."
+                && window.StatusIsError(),
+            "and says why, with the two ways out: " + window.Status());
+        // From scratch the curriculum starts again with the training: nothing is refused.
+        window.Launching().start = studio::LaunchSettings::Start::Fresh;
+        Frame(window);
+        Check(window.Status().empty(), "the refusal goes once the launch settings make it untrue: " + window.Status());
+        Check(window.Launch(schema::ProjectCommand::Train), "a training from scratch starts: " + window.Status());
+        WaitForProgram(window);
+        Check(ConsoleHas(window, "Curriculum stage 1/2 'near'") && trained() == 3, "at the first stage: " + ConsoleText(window));
+    }
+}
+
+/**
+ * @brief A train command that chooses its curriculum itself (here: its last stage) runs
+ *        another plan than the file. The Studio compares nothing with the file then: it
+ *        neither announces a restart nor refuses, and ppokit-run decides.
+ */
+void CurriculumChosenByTheCommand(std::filesystem::path const& into)
+{
+    using Section = studio::ProjectWindow::Section;
+    std::filesystem::path const folder = CopyReach(into);
+    {
+        schema::Project project = schema::LoadProject(folder);
+        project.externalCurriculumProgress = "checkpoints/curriculum-status.json";
+        project.program.train->arguments.insert(project.program.train->arguments.end(), {"--curriculum-last-stage", "near"});
+        schema::SaveProject(project);
+    }
+    nlohmann::ordered_json curriculum = ReadOrderedJson(folder / "curriculum.json");
+    curriculum["stages"][0]["promotion"] = {{"source", "updates"}, {"updates", 1}};
+    WriteOrderedJson(folder / "curriculum.json", curriculum);
+
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    Check(window.Launch(schema::ProjectCommand::Train) && window.Status() == "Training.", "Train starts: " + window.Status());
+    WaitForProgram(window);
+    Check(ConsoleHas(window, "The curriculum ended the training at update 1")
+            && CompletedShortOfItsGoal(window, "1"),
+        "the plan of the command, cut at its first stage, is completed: " + window.Status());
+    // Against the file, which has two stages, this progress would read as the one of a changed curriculum.
+    window.Show(Section::Curriculum);
+    Frame(window);
+    std::string text;
+    Frame(window, &text);
+    Check(ViewText(text).find("Train restarts") == std::string::npos, "the page announces no restart: " + ViewText(text));
+    Check(window.Scenario().SetExternalScalar("/stages/1/promotion/window", std::uint64_t{40}) && window.SaveAll()
+            && window.Scenario().Status() == "Curriculum saved.",
+        "nor does a save: " + window.Scenario().Status());
+    Check(window.Launch(schema::ProjectCommand::Train) && window.Status() == "Training."
+            && LastCommand(window).find(" --restart-curriculum") != std::string::npos,
+        "Train lets ppokit-run compare the plan of the command with the training, and announces nothing: "
+            + LastCommand(window) + " / " + window.Status());
+    WaitForProgram(window);
+    Check(ConsoleHas(window, "< exit code 0") && ConsoleHas(window, "nothing is left to train")
+            && window.Status() == "Curriculum completed: nothing left to train. Change a stage or switch off \"Use a curriculum\" "
+                                  "to train further.",
+        "ppokit-run finds its plan completed, and the end says so instead of \"finished\": " + window.Status());
+
+    // The stage the command plays really changed: the agent goes on, no option has to be typed.
+    Check(window.Scenario().SetExternalScalar("/stages/0/promotion/updates", std::uint64_t{2}) && window.SaveAll()
+            && window.Launch(schema::ProjectCommand::Train),
+        "Train starts after a change of the stage it plays: " + window.Status());
+    WaitForProgram(window);
+    Check(ConsoleHas(window, "The curriculum changed since the checkpoint") && ConsoleHas(window, "starts again at stage 'near'")
+            && !window.StatusIsError() && window.Status().rfind("Curriculum completed at update 3", 0) == 0,
+        "and trains that stage again instead of failing: " + window.Status());
+}
+
+/**
+ * @brief A curriculum file that does not read: Train starts nothing and the status says the
+ *        file, the line and the page; the page says the reason once, in plain words, and
+ *        both go by themselves once the file is repaired.
+ */
+void BrokenCurriculumFile(std::filesystem::path const& into)
+{
+    using Section = studio::ProjectWindow::Section;
+    std::filesystem::path const folder = CopyReach(into);
+    std::filesystem::path const file = folder / "curriculum.json";
+    std::string const good = ReadText(file);
+    // A comma is lost at the end of the third line.
+    std::string broken = good;
+    std::size_t const third = broken.find('\n', broken.find('\n', broken.find('\n') + 1) + 1);
+    std::size_t const comma = broken.rfind(',', third);
+    Check(comma != std::string::npos && third != std::string::npos, "the fixture has a comma to lose");
+    broken.erase(comma, 1);
+    std::ofstream(file, std::ios::binary) << broken;
+
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(Section::Overview);
+    Frame(window);
+    std::size_t const lines = window.ConsoleLines().size();
+    Check(!window.Launch(schema::ProjectCommand::Train) && !window.Running() && window.ConsoleLines().size() == lines,
+        "Train starts nothing on a curriculum file that does not read");
+    Check(window.Status().find("Nothing was started: curriculum.json cannot be read, line ") == 0
+            && window.Status().find(". Fix the file, then press Train (Environment > Curriculum).") != std::string::npos
+            && window.Status().find("json.exception") == std::string::npos && window.StatusIsError(),
+        "the status names the file, the line and the page: " + window.Status());
+    Check(window.Shown() == Section::Curriculum, "and the page that shows the whole reason is opened");
+    Frame(window);
+    std::string text;
+    Frame(window, &text);
+    std::string const page = ViewText(text);
+    auto const count = [&page](std::string const& part) {
+        std::size_t found = 0;
+        for (std::size_t at = page.find(part); at != std::string::npos; at = page.find(part, at + 1)) ++found;
+        return found;
+    };
+    Check(count("cannot be read") == 1 && count("parse error") == 1 && page.find("curriculum.json cannot be read.") != std::string::npos
+            && page.find("json.exception") == std::string::npos
+            && page.find("Fix the file and save it: it is read again at once.") != std::string::npos,
+        "the page says it once, without the code of the JSON reader, with what to do: " + page);
+
+    // Repaired in a text editor: the page and the status follow within a second.
+    std::ofstream(file, std::ios::binary) << good;
+    std::filesystem::last_write_time(file, std::filesystem::last_write_time(file) + std::chrono::seconds(2));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    Frame(window);
+    Frame(window, &text);
+    Check(ViewText(text).find("cannot be read") == std::string::npos && ViewText(text).find("[ 1  near ]") != std::string::npos
+            && window.Status().empty(),
+        "once the file reads again, neither the page nor the status says it does not: [" + window.Status() + "] " + ViewText(text));
+    Check(window.Launch(schema::ProjectCommand::Train), "and Train starts: " + window.Status());
+    WaitForProgram(window);
+}
+
+/**
  * @brief ppokit-run runs the curriculum file project.json declares and no other: without one
  *        the page says so, and a training.json that holds stages is refused as ppokit-run
  *        refuses it, with where they go.
@@ -1897,6 +2557,19 @@ void NoCurriculumUnderTheRunner(std::filesystem::path const& folder)
     std::string page = CurriculumPage(folder);
     Check(page.find("Curriculum") == std::string::npos && page.find("The agent sees") != std::string::npos,
         "a ppokit-run project without a declared curriculum has no Curriculum page: " + page);
+    {
+        // The details of the Task page list what a stage could set: the link to the Curriculum
+        // page is offered only where that page exists.
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        window.Show(studio::ProjectWindow::Section::Task);
+        window.ShowTaskDetails(true);
+        Frame(window);
+        Frame(window, &page);
+        Check(page.find("Hide details") != std::string::npos && page.find("Scenario parameters") == std::string::npos
+                && page.find("Open the curriculum") == std::string::npos && page.find("curriculum stage") == std::string::npos
+                && page.find("start_distance") == std::string::npos,
+            "without a curriculum the details of the Task page say nothing of what a stage could set: " + page);
+    }
 
     auto training = ReadOrderedJson(folder / "training.json");
     training["curriculum"] = nlohmann::ordered_json::parse(R"({"window": 4, "promote_at": 0.5,
@@ -1923,7 +2596,8 @@ void Launches(studio::ProjectWindow& window)
     Check(window.Shown() == studio::ProjectWindow::Section::Run, "training shows its curves");
     Check(!window.Launch(schema::ProjectCommand::Evaluate), "a second program waits for the first");
     WaitForProgram(window);
-    Check(ConsoleHas(window, "update 3/3") && window.Status() == "Train finished.",
+    Check(ConsoleHas(window, "update 3/3") && window.Status().rfind("Goal not reached: 'reach_smoke' at ", 0) == 0
+            && window.Status().find(" % of 90 % (success_rate). Press Train to continue.") != std::string::npos,
         "the console shows the training, and its end: " + window.Status());
     Check(std::filesystem::exists(window.Project().Journal()), "the journal is in the project's checkpoints");
     Frame(window);
@@ -2067,8 +2741,40 @@ void GoalOfTheTraining(std::filesystem::path const& folder, std::vector<std::fil
         studio::ProjectWindow window(folder, programs);
         Check(window.Launch(schema::ProjectCommand::Train), "a training with a goal out of reach starts: " + window.Status());
         WaitForProgram(window);
-        Check(window.Status() == "Train finished: the goal is not reached yet. Press Train to continue.",
-            "a goal not reached is a result, not an error: " + window.Status());
+        std::string const start = "Goal not reached: '" + name + "' at ";
+        std::string const end = " of 1000000000. Press Train to continue, or Play to watch BEST (update 1).";
+        Check(window.Status().rfind(start, 0) == 0 && window.Status().size() > start.size() + end.size()
+                && window.Status().compare(window.Status().size() - end.size(), end.size(), end) == 0 && !window.StatusIsError(),
+            "a goal not reached is a result, not an error, and says which test and how far it is: " + window.Status());
+        // The summary of the ended run no longer says that all is well.
+        window.Show(studio::ProjectWindow::Section::Run);
+        std::string progress;
+        Frame(window);
+        Frame(window, &progress);
+        Check(progress.find("Going well.") == std::string::npos, "an ended run that missed its goal is not 'Going well.': " + progress);
+    }
+    {
+        // Without a test that ends the training, the tests of its last update still say whether it got there.
+        project.program.train = schema::ProjectCommandLine{{}, {"train", "--project", "{project}", "--updates", "1"}};
+        schema::SaveProject(project);
+        studio::ProjectWindow window(folder, programs);
+        Check(window.Launch(schema::ProjectCommand::Train), "a training whose test fails at the end starts: " + window.Status());
+        WaitForProgram(window);
+        Check(window.Status().rfind("Goal not reached: '" + name + "' at ", 0) == 0
+                && window.Status().find("Press Train to continue") != std::string::npos,
+            "a training that ends with its test failed does not just say 'finished': " + window.Status());
+        project.program.train = schema::ProjectCommandLine{{},
+            {"train", "--project", "{project}", "--updates", "1", "--fresh", "--until-passed", name}};
+        schema::SaveProject(project);
+        studio::ProjectWindow fresh(folder, programs);
+        Check(fresh.Launch(schema::ProjectCommand::Train), "a training from zero with a goal out of reach starts: " + fresh.Status());
+        WaitForProgram(fresh);
+        Check(fresh.Status().rfind("Goal not reached: '" + name + "' at ", 0) == 0
+                && fresh.Status().find("Choose Continue in Launch settings to train further.") != std::string::npos,
+            "Train would start again from zero: it is not said to continue: " + fresh.Status());
+        project.program.train = schema::ProjectCommandLine{{},
+            {"train", "--project", "{project}", "--updates", "2", "--until-passed", name}};
+        schema::SaveProject(project);
     }
     auto const trainsWithoutGoal = [&](std::string const& change) {
         studio::ProjectWindow window(folder, programs);
@@ -2086,6 +2792,369 @@ void GoalOfTheTraining(std::filesystem::path const& folder, std::vector<std::fil
     trainsWithoutGoal("renamed");
 }
 
+/** @brief Moves the mouse along the top bar, from the right, until a tooltip says `text`; where it did, negative otherwise. */
+float HoverTopBarFor(studio::ProjectWindow& window, std::string const& text)
+{
+    for (float x = ImGui::GetIO().DisplaySize.x; x > 0.F; x -= 10.F)
+    {
+        ImGui::GetIO().AddMousePosEvent(x, 25.F);
+        // A tooltip waits a little.
+        for (int frame = 0; frame < 30; ++frame)
+        {
+            std::string shown;
+            Frame(window, &shown);
+            if (shown.find(text) != std::string::npos) return x;
+        }
+    }
+    ImGui::GetIO().AddMousePosEvent(-1.F, -1.F);
+    Frame(window);
+    return -1.F;
+}
+
+/**
+ * @brief A project never trained has nothing to evaluate nor to play: the two buttons are dimmed
+ *        and say "Train first.", nothing starts, and they come back once a training saved an agent.
+ */
+void NothingToPlayBeforeTraining(std::filesystem::path const& folder, std::vector<std::filesystem::path> const& programs)
+{
+    using Command = schema::ProjectCommand;
+    CopyReach(folder);
+    studio::ProjectWindow window(folder, programs);
+    std::string idle;
+    Frame(window, &idle);
+    Check(window.NothingToRun(Command::Evaluate) == "Train first." && window.NothingToRun(Command::Inference) == "Train first."
+            && window.NothingToRun(Command::Train).empty() && idle.find("Train first.") == std::string::npos,
+        "before any training Evaluate and Play have nothing to run, and Train has: " + window.NothingToRun(Command::Evaluate));
+    float const dimmed = HoverTopBarFor(window, "Train first.");
+    Check(dimmed > 0.F, "hovering the dimmed button says what to do");
+    if (dimmed > 0.F) Click(window, ImVec2(dimmed, 25.F));
+    Check(!window.Running() && window.Status().empty() && !ConsoleHas(window, "> "), "and a click on it starts nothing: " + window.Status());
+    for (Command const command : {Command::Evaluate, Command::Inference})
+    {
+        Check(!window.Launch(command) && !window.Running() && window.Status() == "No trained agent yet: press Train first."
+                && !ConsoleHas(window, "> "),
+            "asked anyway, nothing starts and the status says what to do: " + window.Status());
+    }
+    window.Launching().inference.role = "LATEST";
+    Check(window.NothingToRun(Command::Inference) == "Train first.", "LATEST is the agent of a training too");
+    window.Launching().inference.role.clear();
+
+    Check(window.Launch(Command::Train), "Train starts: " + window.Status());
+    WaitForProgram(window);
+    Frame(window);
+    Check(window.NothingToRun(Command::Evaluate).empty() && window.NothingToRun(Command::Inference).empty(),
+        "once a training saved an agent the two buttons are back by themselves: " + window.NothingToRun(Command::Evaluate));
+    Check(HoverTopBarFor(window, "Train first.") < 0.F, "and no button says to train first");
+
+    // BEST is asked while no test has passed: nothing to load, and the status says when there will be.
+    window.Launching().evaluation.role = "BEST";
+    std::string const noBest = "No BEST agent yet: it is kept when 'reach_smoke' passes during training. Train, or choose LATEST in Launch settings.";
+    Check(window.NothingToRun(Command::Evaluate) == noBest, "BEST of a test that never passed: " + window.NothingToRun(Command::Evaluate));
+    Check(!window.Launch(Command::Evaluate) && window.Status() == noBest && window.StatusIsError(),
+        "asked anyway, the status says the same: " + window.Status());
+    Check(window.NothingToRun(Command::Inference).empty(), "the choice of Evaluate is not the one of Play");
+    window.Launching().evaluation.role = "LATEST";
+    Check(window.NothingToRun(Command::Evaluate).empty(), "LATEST is there after a training");
+}
+
+/**
+ * @brief A program that fails says why in the status line, in plain words and with what to do:
+ *        the last sentence ppokit-run signed, without the folder of the project nor the name of an exception.
+ */
+void FailuresInPlainWords(std::filesystem::path const& root, std::vector<std::filesystem::path> const& programs)
+{
+    using Command = schema::ProjectCommand;
+    std::filesystem::path const folder = CopyReach(root / "project");
+    studio::ProjectWindow window(folder, programs);
+    Check(window.Launch(Command::Train), "the project of the failures trains: " + window.Status());
+    WaitForProgram(window);
+    auto const said = [&](Command command, std::string const& what) {
+        Check(window.Launch(command), what + " starts: " + window.Status());
+        WaitForProgram(window);
+        Check(window.StatusIsError() && window.Status().find("exit code") == std::string::npos
+                && window.Status().find(folder.string()) == std::string::npos,
+            what + ": the status is the cause, not an exit code nor a folder: " + window.Status());
+        return window.Status();
+    };
+
+    // The same project trains elsewhere (another window, a terminal).
+    {
+        studio::ProjectWindow elsewhere(folder, programs);
+        elsewhere.Launching().budget = studio::LaunchSettings::Budget::Absolute;
+        elsewhere.Launching().updates = 1000000;
+        Check(elsewhere.Launch(Command::Train), "a long training starts in another window: " + elsewhere.Status());
+        for (int frame = 0; frame < 6000 && !ConsoleHas(elsewhere, "update "); ++frame)
+        {
+            Frame(elsewhere);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        Check(said(Command::Train, "Train while the project trains elsewhere")
+                == "This project is busy in another window or a terminal: wait for it to end, or stop it there.",
+            "a second training on the project says who holds it: " + window.Status());
+        elsewhere.RequestStop();
+        WaitForProgram(elsewhere);
+    }
+
+    // A file the user chose that is not there.
+    window.Launching().inference.role = "CUSTOM";
+    std::snprintf(window.Launching().inference.customFile.data(), window.Launching().inference.customFile.size(), "elsewhere.ppokit");
+    Check(said(Command::Inference, "Play of a file that is not there") == "No agent file at elsewhere.ppokit. Choose another one in Launch settings.",
+        "a custom agent file that does not exist is named: " + window.Status());
+    window.Launching().inference.role.clear();
+
+    // A file broken after the window read it: the program refuses it, and the status says which and where.
+    std::string const kept = ReadText(folder / "eval" / "smoke.json");
+    std::ofstream(folder / "eval" / "smoke.json") << "{ \"schema\": ,,, }";
+    std::string const broken = said(Command::Evaluate, "Evaluate with a broken test file");
+    std::string const fix = " Fix the file, then press Evaluate.";
+    Check(broken.rfind("Nothing was started: smoke.json cannot be read, line 1.", 0) == 0
+            && broken.find("json.exception") == std::string::npos && broken.size() > fix.size()
+            && broken.compare(broken.size() - fix.size(), fix.size(), fix) == 0,
+        "a file that does not read is named with the place and what to do: " + broken);
+    Check(ConsoleHas(window, "json.exception"), "the Console keeps the error as the program gave it");
+    std::ofstream(folder / "eval" / "smoke.json") << kept;
+
+#ifndef _WIN32
+    // A program ended from outside, and one that crashes: a shell that sends itself the signal.
+    auto const endedBy = [&](char const* signal) {
+        std::filesystem::path const own = CopyReach(root / (std::string("ended_by_") + signal));
+        std::filesystem::path const program = own / "own_trainer";
+        std::ofstream(program) << "#!/bin/sh\nkill -" << signal << " $$\n";
+        std::filesystem::permissions(program, std::filesystem::perms::owner_all, std::filesystem::perm_options::add);
+        auto project = schema::LoadProject(own);
+        project.program.executable = "own_trainer";
+        project.program.train = schema::ProjectCommandLine{{}, {}};
+        schema::SaveProject(project);
+        studio::ProjectWindow owned(own, {program});
+        Check(owned.Launch(Command::Train), std::string("a program that ends by ") + signal + " starts: " + owned.Status());
+        WaitForProgram(owned);
+        Check(owned.StatusIsError(), "a program ended by a signal is a failure");
+        return owned.Status();
+    };
+    std::string const killed = endedBy("KILL");
+    Check(killed == "Train was killed from outside (often a lack of memory).", "a killed program says so: " + killed);
+    std::string const crashed = endedBy("SEGV");
+    Check(crashed == "Train crashed: see the Console.", "a crash is called a crash: " + crashed);
+#endif
+}
+
+/**
+ * @brief A configuration file repaired in another editor is read by itself: the page is back with
+ *        its form, without a click and without opening the project again.
+ */
+void RepairedFileIsReadAgain(std::filesystem::path const& into)
+{
+    using Section = studio::ProjectWindow::Section;
+    std::filesystem::path const folder = CopyReach(into);
+    auto const breakFile = [&](char const* file) {
+        std::string kept = ReadText(folder / file);
+        std::ofstream(folder / file) << "{ this is not JSON";
+        return kept;
+    };
+    {
+        std::string const kept = breakFile("training.json");
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        window.Show(Section::Training);
+        std::string page;
+        Frame(window);
+        Frame(window, &page);
+        Check(window.Training() == nullptr && !window.IssueText(Section::Training).empty() && page.find("cannot be read") != std::string::npos,
+            "a training.json that does not read leaves the page without its form: " + page);
+        std::ofstream(folder / "training.json") << kept;
+        PollUntil(window, [&] { return window.Issues().empty(); }, std::chrono::seconds(5));
+        Frame(window, &page);
+        Check(window.Training() != nullptr && window.Issues().empty() && page.find("cannot be read") == std::string::npos,
+            "the repaired file is read by itself: the form is back: " + window.IssueText(Section::Training));
+        Check(std::count_if(window.ConsoleLines().begin(), window.ConsoleLines().end(),
+                  [](std::string const& line) { return line.rfind("! training.json", 0) == 0; }) == 1,
+            "the Console said the error once, not at each reading");
+    }
+    for (char const* const file : {"training.json", "eval/smoke.json", "task.json"})
+    {
+        std::string const kept = breakFile(file);
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        Frame(window);
+        Check(!window.Issues().empty() && (window.Training() == nullptr || window.Evaluation() == nullptr),
+            std::string("a broken ") + file + " is a problem of the project");
+        // Train asked on the broken project: the status names the file, not an exit code.
+        if (window.Launch(schema::ProjectCommand::Train)) WaitForProgram(window);
+        Check(window.Status() == "Nothing was started: " + std::filesystem::path(file).filename().string()
+                    + " cannot be read, line 1. Fix the file, then press Train."
+                && window.StatusIsError(),
+            std::string("Train with a broken ") + file + " says which file does not read: " + window.Status());
+        std::ofstream(folder / file) << kept;
+        Check(PollUntil(window, [&] { return window.Issues().empty(); }, std::chrono::seconds(5))
+                && window.Network() != nullptr && window.Training() != nullptr && window.Evaluation() != nullptr,
+            std::string("a repaired ") + file + " is read by itself, and every page is back: " + window.IssueText(Section::Training)
+                + window.IssueText(Section::Evaluation) + window.IssueText(Section::Task));
+        Check(window.Status().empty(), "what the status said of the broken file goes with the problem: " + window.Status());
+        window.Show(Section::Evaluation);
+        std::string page;
+        Frame(window);
+        Frame(window, &page);
+        Check(page.find("reach_smoke") != std::string::npos, "the tests are on their page again: " + page);
+    }
+}
+
+/**
+ * @brief The files of the project written by another editor while the window is open: a page
+ *        without unsaved changes shows them by itself; one with unsaved changes keeps them, and
+ *        its Save overwrites nothing.
+ */
+void FilesChangedInAnotherEditor(std::filesystem::path const& into)
+{
+    std::filesystem::path const folder = CopyReach(into);
+    std::filesystem::path const training = folder / "training.json";
+    std::filesystem::path const suite = folder / "eval" / "smoke.json";
+    auto const writeEpochs = [&](int epochs) {
+        nlohmann::ordered_json json = ReadOrderedJson(training);
+        json["ppo"]["epochs"] = epochs;
+        WriteOrderedJson(training, json);
+    };
+    auto const epochs = [](studio::ProjectWindow& window) {
+        return window.Training() == nullptr ? -1. : window.Training()->Document().Values()[core::PpoParameter::Epochs];
+    };
+    auto const soon = std::chrono::seconds(5);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    Frame(window);
+    Check(window.Training() != nullptr && window.Evaluation() != nullptr, "the project opens with its pages");
+
+    writeEpochs(7);
+    Check(PollUntil(window, [&] { return epochs(window) == 7.; }, soon), "a value written in another editor is shown by itself");
+    std::string const kept = ReadText(training);
+    std::ofstream(training) << "{ broken";
+    Check(PollUntil(window, [&] { return window.Training() == nullptr; }, soon) && !window.Issues().empty(),
+        "a file broken in another editor is a problem of its page, not old values");
+    std::ofstream(training) << kept;
+    Check(PollUntil(window, [&] { return epochs(window) == 7. && window.Issues().empty(); }, soon), "and it is back once repaired");
+
+    // Changed on both sides: neither the page nor the file loses anything.
+    window.Training()->Document().Set(core::PpoParameter::Epochs, 3.0);
+    writeEpochs(9);
+    std::string const theirs = ReadText(training);
+    PollUntil(window, [] { return false; }, std::chrono::milliseconds(1500));
+    Check(epochs(window) == 3. && window.Unsaved(), "an unsaved change is not replaced by the file");
+    Check(!window.SaveAll() && ReadText(training) == theirs
+            && window.Status() == "training.json was not saved: the file changed on disk. Press Revert, then change it again.",
+        "Save overwrites nothing and says what to do: " + window.Status());
+    window.Training()->Revert();
+    Check(epochs(window) == 9. && !window.Unsaved(), "Revert shows the file as it is");
+    window.Training()->Document().Set(core::PpoParameter::Epochs, 3.0);
+    Check(window.SaveAll() && ReadOrderedJson(training).at("ppo").at("epochs") == 3, "then a change is saved: " + window.Status());
+
+    // A metric added to the task is a change its pages have to know: a test may use it at once.
+    nlohmann::ordered_json task = ReadOrderedJson(folder / "task.json");
+    task["metrics"]["laps"] = nlohmann::ordered_json::object({{"kind", "number"}});
+    WriteOrderedJson(folder / "task.json", task);
+    nlohmann::ordered_json changed = ReadOrderedJson(suite);
+    changed["gates"]["laps.mean"] = ">= 1";
+    WriteOrderedJson(suite, changed);
+    Check(PollUntil(window,
+              [&] { return window.Issues().empty() && window.Evaluation() != nullptr
+                      && window.Evaluation()->Document().Suites().front().gates.size() == 3; }, soon),
+        "a metric added in another editor is known to the tests: " + window.IssueText(studio::ProjectWindow::Section::Evaluation));
+    changed["episodes"] = 11;
+    WriteOrderedJson(suite, changed);
+    Check(PollUntil(window,
+              [&] { return window.Evaluation() != nullptr && window.Evaluation()->Document().Suites().front().episodesPerSeed == 11; }, soon),
+        "a test written in another editor is shown by itself");
+    window.Evaluation()->Document().Suite(0).episodesPerSeed = 5;
+    changed["episodes"] = 12;
+    WriteOrderedJson(suite, changed);
+    std::string const theirSuite = ReadText(suite);
+    Check(!window.SaveAll() && ReadText(suite) == theirSuite && window.Status().find("the file changed on disk") != std::string::npos,
+        "Save overwrites no test changed meanwhile: " + window.Status());
+}
+
+#if defined(PPOKIT_PONG_PROJECT) && !defined(_WIN32)
+/**
+ * @brief The game window closed during Play (Esc, its close button) ends Play, which says so;
+ *        a training goes on without its window.
+ * @details The Pong example has a world and a visualiser. A shell script stands for
+ *          ppokit-viewer: it lives a second, then exits as a closed window does.
+ */
+void ClosingTheGameEndsPlay(std::filesystem::path const& folder)
+{
+    using Command = schema::ProjectCommand;
+    std::filesystem::create_directories(folder);
+    std::filesystem::copy(PPOKIT_PONG_PROJECT, folder, std::filesystem::copy_options::recursive);
+    auto network = ReadOrderedJson(folder / "network.json");
+    network["components"] = {PPOKIT_PONG_VISUALISER};
+    WriteOrderedJson(folder / "network.json", network);
+    auto project = schema::LoadProject(folder);
+    project.environmentLibrary = PPOKIT_PONG_ENVIRONMENT;
+    project.networkLibrary = PPOKIT_GRAPH_NETWORK;
+    project.program.train = schema::ProjectCommandLine{{}, {"train", "--project", "{project}", "--updates", "1"}};
+    schema::SaveProject(project);
+    std::filesystem::path const fakeViewer = folder / "ppokit-viewer";
+    auto const viewerExits = [&](int code) {
+        std::ofstream(fakeViewer) << "#!/bin/sh\nsleep 1\nexit " << code << "\n";
+        std::filesystem::permissions(fakeViewer, std::filesystem::perms::owner_all, std::filesystem::perm_options::add);
+    };
+    viewerExits(0);
+    studio::ProjectWindow window(folder, {RunnerProgram(), fakeViewer});
+    Check(window.Launch(Command::Train), "the project with a game window trains: " + window.Status());
+    WaitForProgram(window);
+    Check(ConsoleHas(window, "< exit code 0"), "a short training ends by itself: " + window.Status());
+    PollUntil(window, [&] { return !window.ViewerRunning(); }, std::chrono::seconds(5));
+
+    Check(window.Launch(Command::Inference) && window.ViewerRunning(), "Play opens its game window: " + window.Status());
+    bool ended = PollUntil(window, [&] { return !window.Running(); }, std::chrono::seconds(30));
+    Frame(window);
+    Check(ended && window.Status() == "Play stopped: its game window was closed." && !window.StatusIsError(),
+        "the game window closed ends Play, and the status says so: " + window.Status());
+
+    // "Check evaluation X-ray" records what it needs itself: one click, no command to type.
+    window.Show(studio::ProjectWindow::Section::Run);
+    window.Dashboard().SelectTab(studio::TrainingDashboardView::Tab::Learning);
+    Frame(window);
+    window.Dashboard().CheckXray();
+    PollUntil(window, [&] { return !window.Dashboard().CheckingXray() && !window.Running(); }, std::chrono::seconds(30));
+    std::string learning;
+    Frame(window);
+    Frame(window, &learning);
+    learning = ViewText(learning);
+    Check(LastCommand(window).find(" --model LATEST --replay --xray") != std::string::npos
+            && window.Shown() == studio::ProjectWindow::Section::Run && learning.find("X-ray of 'pong_validation' checked: over ") != std::string::npos
+            && window.Status() == "X-ray recorded."
+            && learning.find("ppokit-run") == std::string::npos,
+        "the X-ray is recorded, then checked, on the same page: " + learning + " / " + window.Status());
+    // The interface remembers the tab: the next window opens on the first one.
+    window.Dashboard().SelectTab(studio::TrainingDashboardView::Tab::Rewards);
+    Frame(window);
+
+    viewerExits(3);
+    Check(window.Launch(Command::Inference), "Play starts again: " + window.Status());
+    ended = PollUntil(window, [&] { return !window.Running(); }, std::chrono::seconds(30));
+    Frame(window);
+    Check(ended && window.Status() == "Play stopped: its game window closed with an error." && window.StatusIsError(),
+        "a game window that fails ends Play too, as a problem: " + window.Status());
+
+    // A training is watched, not played: it goes on when its window is closed.
+    viewerExits(0);
+    window.Launching().budget = studio::LaunchSettings::Budget::Absolute;
+    window.Launching().updates = 1000000;
+    Check(window.Launch(Command::Train) && window.ViewerRunning(), "a long training opens its window: " + window.Status());
+    Check(PollUntil(window, [&] { return !window.ViewerRunning(); }, std::chrono::seconds(10)), "the window of the training is closed");
+    PollUntil(window, [&] { return !window.Running(); }, std::chrono::seconds(2));
+    Check(window.Running(), "the training goes on without its window: " + window.Status());
+    Click(window, window.StopButtonCenter());
+    WaitForProgram(window);
+    Check(window.Status() == "Train stopped, as you asked.", "and stops when asked: " + window.Status());
+
+    // A replay asked during Play takes the one game window: nothing is left to watch, Play ends too.
+    std::ofstream(fakeViewer) << "#!/bin/sh\nexec sleep 30\n";
+    Check(window.Launch(Command::Inference) && window.ViewerRunning(), "Play opens a window that stays: " + window.Status());
+    studio::ReplayRequest replay;
+    replay.replays = {{folder / "a.ppkr", "update 0"}};
+    Check(window.OpenReplayViewer(replay), "a replay is accepted during Play: " + window.Status());
+    ended = PollUntil(window, [&] { return !window.Running() && !window.ReplayViewerPending(); }, std::chrono::seconds(30));
+    Frame(window);
+    Check(ended && window.ViewerRunning() && window.Status() == "Play stopped: the replay takes its window." && !window.StatusIsError(),
+        "Play ends, says why, and the replay has the window: " + window.Status());
+}
+#endif
+
 void MissingProgram(std::filesystem::path const& folder)
 {
     studio::ProjectWindow window(folder, {});
@@ -2094,8 +3163,8 @@ void MissingProgram(std::filesystem::path const& folder)
     if (schema::FindProgram(project, schema::ProjectCommand::Train, {}).empty())
     {
         Check(!window.Launch(schema::ProjectCommand::Train)
-                && window.Status().find("not found: build it") != std::string::npos,
-            "a program that is not built is explained: " + window.Status());
+                && window.Status() == "ppokit-run is missing beside ppokit-studio: install PPOStudio again.",
+            "a missing program is explained, without a build command: " + window.Status());
     }
 }
 
@@ -2537,6 +3606,8 @@ void ExternalCurriculumEditing(std::filesystem::path const& into)
         "gate parameters are editable");
     view.Reload();
     Check(view.Dirty() && view.Save(), "refresh retains and save writes a curriculum draft");
+    Check(view.Status() == "Curriculum saved.",
+        "a save answers the same short line for every format, and promises nothing it cannot know: " + view.Status());
     auto expected = original;
     expected["gates"][0]["thresholdPercent"] = 80U;
     expected["gates"][0]["autoAdvance"] = false;
@@ -2545,6 +3616,8 @@ void ExternalCurriculumEditing(std::filesystem::path const& into)
     expected["gates"][0]["maxSeconds"] = 200U;
     WriteOrderedJson(into / "gates.json", expected);
     Check(!view.Save() && ReadOrderedJson(into / "gates.json") == expected, "external changes are not overwritten");
+    Check(view.Status() == "Not saved: the file changed on disk. Press Revert, then change it again.",
+        "and the line says what to press: " + view.Status());
     view.SetEditingAllowed(false);
     Check(!view.SetExternalScalar("/gates/0/maxSeconds", std::uint64_t{100}), "editing is disabled during a run");
 }
@@ -2588,6 +3661,10 @@ int Run()
     WatchedEnvironment(root / "watched_environment");
     StopTraining(folder, programs);
     GoalOfTheTraining(root / "goal", programs);
+    NothingToPlayBeforeTraining(root / "never_trained", programs);
+    FailuresInPlainWords(root / "failures", programs);
+    RepairedFileIsReadAgain(root / "read_again");
+    FilesChangedInAnotherEditor(root / "other_editor");
     RewardWeightsOnTheTaskPage(root / "weights", programs);
     MissingProgram(folder);
     InstalledBesideItsBuild(root / "two_copies", folder);
@@ -2600,11 +3677,20 @@ int Run()
     NativeSettingsSource(root / "native_settings");
     ExternalCurriculumEditing(root / "external_curriculum_editor");
     CommonCurriculumPage(root / "common_curriculum_page");
+    CommonCurriculumEditing(root / "common_curriculum_editing");
+    StageOnProgress(root / "stage_on_progress");
+    TrainAfterCurriculumChange(root / "train_after_curriculum_change");
+    CurriculumSwitchedOffAndOn(root / "curriculum_off_and_on");
+    CurriculumChosenByTheCommand(root / "curriculum_of_the_command");
+    BrokenCurriculumFile(root / "broken_curriculum");
     NoCurriculumUnderTheRunner(root / "no_curriculum");
     ActionKindEditing(root / "action_kind");
     TimeMachineFromTraining(root / "time_machine", programs);
 #if defined(PPOKIT_TEST_VIEW) && !defined(_WIN32)
     ReplayViewerRelaunch(root / "replay_viewer");
+#endif
+#if defined(PPOKIT_PONG_PROJECT) && !defined(_WIN32)
+    ClosingTheGameEndsPlay(root / "game_closed");
 #endif
     FindGoodSettings(root / "tune", programs);
     SectionIssues(root / "section_issues");

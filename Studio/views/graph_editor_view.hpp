@@ -22,6 +22,7 @@
  */
 #pragma once
 
+#include "ppokit/editor/file_texts.hpp"
 #include "ppokit/editor/graph_document.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
@@ -74,11 +75,17 @@ public:
     /** @brief Draws the whole editor in the current ImGui window and applies the user's edits. */
     void Draw();
 
-    /** @brief Writes graph.json and its layout atomically; returns false and reports on failure. */
+    /**
+     * @brief Writes graph.json and its layout atomically; returns false and reports on failure.
+     * @details A graph.json changed by another program is not overwritten: the message says so.
+     *          The Save of the page (its button, Ctrl+S) replaces it when it is pressed again.
+     */
     bool Save();
 
     /** @brief The network or its layout differs from what was last saved (or opened). */
     bool Dirty() const noexcept { return dirty_; }
+    /** @brief Whether another program changed or removed the network file since it was opened or saved here. */
+    bool ChangedOnDisk() const { return editor::TextsOnDisk({files_.graph}) != onDisk_; }
     /**
      * @brief What changed since the last save, oldest first, in plain words ("added GRU",
      *        "connected gru_1 to mlp_1"). Empty when nothing is to save.
@@ -492,6 +499,13 @@ private:
     /** @brief The network and its layout as last saved (or opened). */
     std::string savedGraph_;
     std::string savedLayout_;
+    /** @brief The Save of the page: a second one replaces the file another program changed, as its message says. */
+    void SaveFromPage();
+
+    /** @brief The network file as opened or saved last. */
+    editor::FileTexts onDisk_;
+    /** @brief The file of another program the Save of the page has just refused to overwrite. */
+    std::optional<editor::FileTexts> refused_;
     std::array<char, 64> renameBuffer_{};
     std::array<char, 256> indicesBuffer_{};
     /** @brief A number typed in the inspector and not applied yet: its field is still being edited. */

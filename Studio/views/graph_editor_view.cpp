@@ -510,6 +510,7 @@ GraphEditorView::GraphEditorView(schema::TaskSchema task, editor::GraphDocument 
     // The document as opened is the saved one: nothing is to save until it changes.
     savedGraph_ = document_.GraphJson();
     savedLayout_ = document_.LayoutJson();
+    onDisk_ = editor::TextsOnDisk({files_.graph});
 }
 
 GraphEditorView::~GraphEditorView()
@@ -660,7 +661,7 @@ void GraphEditorView::DrawSaveButton()
     drawList.AddText(ImVec2(x, textY), ImGui::GetColorU32(FaintText), Shortcut);
     if (pressed)
     {
-        Save();
+        SaveFromPage();
     }
 }
 
@@ -2462,7 +2463,7 @@ void GraphEditorView::HandleShortcuts()
     }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S) && !files_.graph.empty())
     {
-        Save();
+        SaveFromPage();
     }
 }
 
@@ -2546,11 +2547,38 @@ std::string GraphEditorView::UnsavedChangesText() const
     return text;
 }
 
+void GraphEditorView::SaveFromPage()
+{
+    if (ReadOnly() || !ChangedOnDisk())
+    {
+        // Another refusal, or none: a later Save has to say first that the file changed.
+        refused_.reset();
+        Save();
+        return;
+    }
+    editor::FileTexts theirs = editor::TextsOnDisk({files_.graph});
+    if (refused_ == theirs)
+    {
+        // Said, and asked again: the network of the page replaces the one of the file.
+        onDisk_ = std::move(theirs);
+        refused_.reset();
+        Save();
+        return;
+    }
+    Save();
+    refused_ = std::move(theirs);
+}
+
 bool GraphEditorView::Save()
 {
     if (ReadOnly())
     {
         message_ = "Save refused: stop the active run before changing network.json.";
+        return false;
+    }
+    if (ChangedOnDisk())
+    {
+        message_ = "Not saved: " + files_.graph.filename().string() + " changed on disk. Save again to replace it.";
         return false;
     }
     try
@@ -2567,6 +2595,7 @@ bool GraphEditorView::Save()
             "PPOKit studio graph");
         savedGraph_ = graph;
         savedLayout_ = layout;
+        onDisk_ = editor::TextsOnDisk({files_.graph});
         dirty_ = false;
         changes_.clear();
         undoneChanges_.clear();

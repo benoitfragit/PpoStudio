@@ -18,8 +18,10 @@
 
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/component/native_module.hpp"
+#include "ppokit/editor/curriculum_document.hpp"
 #include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/process.hpp"
+#include "ppokit/editor/program_failure.hpp"
 #include "ppokit/editor/reward_analyzer.hpp"
 #include "ppokit/editor/run_report.hpp"
 #include "ppokit/editor/run_compare.hpp"
@@ -240,6 +242,34 @@ void RequireJournal(schema::Project const& project, std::string const& command)
         + project.Journal().string() + "): train it first");
 }
 
+/**
+ * @brief Whether the run of a journal no longer trains: no program holds the writer lock of
+ *        its folder, which a training keeps while it runs. Its report may then say that it
+ *        ended short of its test.
+ * @details A folder that never had a lock was never trained in from here, and nothing is
+ *          created in it; the lock of one that had is taken and released at once.
+ */
+bool NoLongerTrains(fs::path const& journal)
+{
+    fs::path const file = fs::absolute(journal);
+    std::error_code error;
+    if (!fs::exists(file.parent_path() / runtime::WriterLockFileName, error)) return true;
+    try
+    {
+        runtime::WriterLock const probe({file});
+        return true;
+    }
+    catch (runtime::WriterLockHeld const&)
+    {
+        return false;
+    }
+    catch (std::exception const&)
+    {
+        // A folder whose lock cannot be opened is not being written by a training of this user.
+        return true;
+    }
+}
+
 /** @brief Refuse a suite that neither project declares nor has evaluated: a mistyped name. */
 void RequireSuite(schema::Project const& a, schema::Project const& b, std::string const& name)
 {
@@ -323,7 +353,10 @@ int Compare(int argc, char** argv)
         editor::RunReportOptions options;
         options.projectName = b.name;
         options.comparison = &result;
-        if (!log.updates.empty()) options.xray = AssistantXray(b, log.updates.back().update, suite);
+        options.ended = NoLongerTrains(b.Journal());
+        options.curriculumCompleted = editor::ResumeOfCurriculum(b).kind == editor::CurriculumResume::Kind::Completed;
+        if (!log.updates.empty())
+            options.xray = AssistantXray(b, log.updates.back().update, suite);
         std::cout << editor::RunReportHtml(log, options);
     }
     else
@@ -373,11 +406,16 @@ int Report(int argc, char** argv)
         output = journal.parent_path() / editor::RunReportFile;
     }
     auto const log = runtime::LoadRunLog(journal);
+    options.ended = NoLongerTrains(journal);
     if (loaded && !log.updates.empty())
     {
         std::error_code error;
         if (fs::equivalent(journal, loaded->Journal(), error))
+        {
             options.xray = AssistantXray(*loaded, log.updates.back().update, {});
+            options.curriculumCompleted =
+                editor::ResumeOfCurriculum(*loaded).kind == editor::CurriculumResume::Kind::Completed;
+        }
     }
     editor::WriteRunReport(output, log, options);
     std::cout << output.string() << '\n';
@@ -1247,16 +1285,8 @@ std::optional<double> RankedValue(Json const& result, std::string const& metric)
     return std::nullopt;
 }
 
-/**
- * @brief Largest exit code of a program that ended by itself. Above it, or below 0, the system
- *        ended it: a signal on POSIX (editor::Process gives 128 + its number, 137 for a
- *        process killed for lack of memory), a crash on Windows (an NTSTATUS code such as
- *        0xC0000005, negative as an int). ppokit-run itself ends with 0 to 3.
- */
-constexpr int LargestOwnExitCode = 128;
-
-/** @brief True for the exit code of a program that ended by itself, with or without an error. */
-bool EndedByItself(int exitCode) { return exitCode >= 0 && exitCode <= LargestOwnExitCode; }
+/** @brief Whether a program of a run ended by itself: the rule the Studio reads the end of a program with. */
+using editor::EndedByItself;
 
 /** @brief Exit code of an evaluation whose gates did not pass: it ran and gave its scores. */
 constexpr int GatesNotPassed = 3;
@@ -1808,7 +1838,7 @@ std::vector<std::uint64_t> TuneSeeds(Json const& training, std::size_t count)
 }
 
 /**
- * @brief Refuses a program of a run that the system ended (LargestOwnExitCode): that says
+ * @brief Refuses a program of a run that the system ended (editor::EndedByItself): that says
  *        nothing of the settings the run tries.
  * @param what What the program did, for the message ("training", "evaluation").
  * @throws std::runtime_error naming it and its exit code.

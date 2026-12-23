@@ -5,6 +5,7 @@
 #include "evaluation_view.hpp"
 
 #include "ppokit/artifacts/sha256.hpp"
+#include "ppokit/editor/program_failure.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
@@ -198,7 +199,16 @@ void EvaluationView::Revert()
         statusIsError_ = true;
         return;
     }
-    document_.Revert();
+    try
+    {
+        document_.Revert();
+    }
+    catch (std::exception const& error)
+    {
+        status_ = "Cannot reload: " + editor::PlainReason(error.what());
+        statusIsError_ = true;
+        return;
+    }
     RefreshResults();
     selected_ = std::min(selected_, document_.Suites().empty() ? 0 : document_.Suites().size() - 1);
     status_ = "Reloaded from the files.";
@@ -221,12 +231,23 @@ std::string EvaluationView::SelectedSuite() const
     return selected_ < document_.Suites().size() ? document_.Suites()[selected_].name : std::string();
 }
 
-bool EvaluationView::Draw(runtime::RunLog const* journal, bool canEvaluate)
+void EvaluationView::SelectSuite(std::string const& name) noexcept
+{
+    std::vector<editor::EditableSuite> const& suites = document_.Suites();
+    auto const suite = std::find_if(suites.begin(), suites.end(),
+        [&name](editor::EditableSuite const& candidate) { return candidate.name == name; });
+    if (suite != suites.end())
+    {
+        selected_ = static_cast<std::size_t>(suite - suites.begin());
+    }
+}
+
+bool EvaluationView::Draw(runtime::RunLog const* journal, bool canEvaluate, std::string const& whyNot)
 {
     bool evaluate = false;
     if (BeginViewColumn("evaluation"))
     {
-        evaluate = DrawHeader(canEvaluate);
+        evaluate = DrawHeader(canEvaluate, whyNot);
         DrawSuiteTabs();
         if (document_.Suites().empty())
         {
@@ -247,7 +268,7 @@ bool EvaluationView::Draw(runtime::RunLog const* journal, bool canEvaluate)
     return evaluate;
 }
 
-bool EvaluationView::DrawHeader(bool canEvaluate)
+bool EvaluationView::DrawHeader(bool canEvaluate, std::string const& whyNot)
 {
     std::string note;
     if (document_.Dirty())
@@ -261,7 +282,8 @@ bool EvaluationView::DrawHeader(bool canEvaluate)
     bool const changed = editingAllowed_ && document_.Dirty();
     std::optional<std::size_t> const action = ViewHeader("Evaluation",
         "Plays the trained agent on games it never trained on, and checks what it reaches.",
-        {{"Evaluate now", "Play this suite with the trained agent. Unsaved changes are saved first.",
+        {{"Evaluate now",
+             whyNot.empty() ? "Play this suite with the trained agent. Unsaved changes are saved first." : whyNot.c_str(),
              canEvaluate && !document_.Suites().empty()},
             {"Revert", "Drop the unsaved changes and read the files again.", changed},
             {"Save", "Write the suites; a suite ppokit-run would refuse is not saved.", changed, true}},
@@ -629,8 +651,7 @@ void EvaluationView::DrawTraining(editor::EditableSuite& suite)
     sentence.Text("updates.");
     FillInSentence goal;
     goal.Text("Training is finished when it passes");
-    std::string const command = "In a terminal, ppokit-run train --until-passed " + suite.name + " stops at the first such evaluation.";
-    ItemTooltip(command.c_str());
+    ItemTooltip("A project whose training stops at this test ends at its first evaluation that passes.");
     DrawConditions(goal, "goal", suite.goal, true);
 }
 

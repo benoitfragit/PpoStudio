@@ -51,7 +51,7 @@ struct OverviewFigure final
 /** @brief Where the curriculum of the project stands, on one line. */
 struct OverviewCurriculum final
 {
-    /** @brief "stage 3 / 6 · downwind", followed by "· completed" once the last stage is passed. */
+    /** @brief "Stage 3 of 6: downwind"; "Completed: all 6 stages passed" once the last stage is passed. */
     std::string stage;
     /** @brief Share of the last episodes that succeeded (0 to 1), when the curriculum counts them. */
     std::optional<float> progress;
@@ -160,12 +160,32 @@ OverviewFigure BestFigure(std::optional<eval::BestRecord> const& best, std::stri
 OverviewFigure NoBestFigure(std::vector<std::string> const& bestSuites,
     std::optional<runtime::EvaluationRecord> const& lastEvaluation);
 
+/** @brief Where the bar and the figures of the curriculum line go, after the name of the stage. */
+struct CurriculumRow final
+{
+    /** @brief Width of the progress bar, in pixels; 0 when the line has no room for one. */
+    float bar = 0.F;
+    /** @brief The figures do not fit after the stage: they go on a line of their own. */
+    bool figuresBelow = false;
+};
+
+/**
+ * @brief Lays out the end of the curriculum line: the figures ("7 % / 60 %") are never cut.
+ * @param room Width left after the name of the stage, in pixels.
+ * @param figuresWidth Width of the figures, in the font they are drawn with.
+ * @param spacing Space between two items of a line.
+ * @param fontSize Size of the font, in pixels: the bar is sized in ems.
+ */
+CurriculumRow LayOutCurriculumRow(float room, float figuresWidth, float spacing, float fontSize);
+
 /**
  * @brief The LATEST figure: the update of the training checkpoint, and what Train does with it.
  * @param checkpoint The checkpoint on disk, if there is one.
  * @param start What the launch settings ask of it.
+ * @param curriculumCompleted The next Train would continue a curriculum whose stages are all passed.
  */
-OverviewFigure LatestFigure(std::optional<editor::TrainCheckpoint> const& checkpoint, editor::TrainStart start);
+OverviewFigure LatestFigure(std::optional<editor::TrainCheckpoint> const& checkpoint, editor::TrainStart start,
+    bool curriculumCompleted = false);
 
 /** @brief The last evaluation of the run: "passed" or "failed", its suite and its update. */
 OverviewFigure EvaluationFigure(runtime::RunLog const& log);

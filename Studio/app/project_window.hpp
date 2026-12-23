@@ -25,10 +25,13 @@
 #include "train_settings_view.hpp"
 #include "training_dashboard_view.hpp"
 
+#include "ppokit/editor/file_texts.hpp"
 #include "ppokit/editor/loaded_model.hpp"
 #include "ppokit/editor/process.hpp"
+#include "ppokit/editor/program_failure.hpp"
 #include "ppokit/editor/task_actions.hpp"
 #include "ppokit/editor/train_start.hpp"
+#include "ppokit/editor/trained_agents.hpp"
 #include "ppokit/ipc/control.hpp"
 #include "ppokit/schema/project.hpp"
 
@@ -100,6 +103,8 @@ public:
     schema::Project const& Project() const noexcept { return project_; }
     Section Shown() const noexcept { return section_; }
     void Show(Section section) noexcept { section_ = section; }
+    /** @brief Shows or hides the details of the Task page, as a click on "Show details" does. */
+    void ShowTaskDetails(bool shown) noexcept { taskDetailsShown_ = shown; }
 
     /** @brief Unsaved network, training, scenario or evaluation settings. */
     bool Unsaved() const noexcept;
@@ -135,6 +140,15 @@ public:
     bool TrainThenPlay(bool busy, std::string const& where = {});
     /** @brief Whether a command of the project may start now: it exists, nothing runs, no viewer is closing. */
     bool CanLaunch(schema::ProjectCommand command) const;
+    /**
+     * @brief Why Evaluate or Play has nothing to run yet: "Train first." for a project never trained,
+     *        or why there is no BEST when BEST is asked (editor/trained_agents.hpp). The button is then
+     *        dimmed with this as its tooltip, and Launch refuses with it.
+     * @param suite Evaluate only: the suite "Evaluate now" plays; empty for the command of the top bar.
+     * @return Empty when the agent is there, for Train, and when the studio cannot know (a program
+     *         of its own, a role of models.json, a custom file).
+     */
+    std::string NothingToRun(schema::ProjectCommand command, std::string const& suite = {}) const;
     /**
      * @brief Starts `ppokit-run timeline` on the project (saving first): each snapshot of the
      *        learning history plays the suite, for the Time machine. Its console shows in
@@ -287,6 +301,7 @@ public:
     LaunchSettings& Launching() noexcept { return launchSettings_; }
 
 private:
+    /** @brief Reads the files of the project and builds the views that are not built yet; the problems go to openIssues_. */
     void Open();
     /**
      * @brief Records a file of `section` that does not open: the view says so in plain words
@@ -297,6 +312,21 @@ private:
     void ReportUnreadable(Section section, std::string const& file, std::string const& error);
     /** @brief Reads the project's files again and rebuilds its views, after a file every view depends on changed. */
     void Reload();
+    /**
+     * @brief Reads again the files that did not read, or were missing: the page of a file repaired
+     *        since is back, and its problem gone. The views already there keep their unsaved changes.
+     */
+    void ReadAgain();
+    /**
+     * @brief Forgets the pages of the files another program changed, so that ReadAgain builds
+     *        them from what the files hold now; a page with unsaved changes is kept as it is.
+     * @return Whether a page was forgotten.
+     */
+    bool DropPagesOfChangedFiles();
+    /** @brief True when task.json changed only in the weights of its rewards, which are then taken. */
+    bool SameTaskOnDisk();
+    /** @brief Forgets the task and every page built for it. */
+    void ForgetPages();
     /** @brief Back and the project on the left; what runs and the run actions on the right. */
     void DrawTopBar();
     /** @brief "Idle", "Training · 1 h 12 min", "Paused · 3 min"...: what runs, in two or three words. */
@@ -322,10 +352,39 @@ private:
     /** @brief "Stop" until a stop was asked, then "Kill". */
     char const* StopLabel() const noexcept;
     /**
-     * @brief Says how the program ended: finished, stopped by the user (not an error, whatever
-     *        its exit code), or failed with its exit code.
+     * @brief Says how the program ended: finished (a training with how far its goal is when it
+     *        missed it), stopped by the user (not an error, whatever its exit code), or failed
+     *        with the cause in plain words (Failure).
      */
     void ReportEnd(std::string const& what, int code);
+    /**
+     * @brief Why the program that just ended failed: what ppokit-run wrote last, said for a
+     *        beginner with what to do (editor/program_failure.hpp), else its exit code.
+     */
+    editor::ProgramFailure Failure(std::string const& what, int code) const;
+    /**
+     * @brief The end of a training that ran to its end: "Goal reached at update N...", or
+     *        "Goal not reached: 'suite' at 40 % of 95 %. Press Train to continue." when its last test
+     *        did not pass (editor::GoalNotReachedText), or "Nothing was trained: ..." when its length
+     *        was already reached, or "Train finished.".
+     * @param goalMissed ppokit-run said itself that the suite to pass did not (exit code 3).
+     */
+    std::string TrainingEndText(std::string const& what, bool goalMissed);
+    /** @brief The suite a train command stops at ("--until-passed SUITE"); empty without one. */
+    static std::string GoalOf(std::vector<std::string> const& arguments);
+    /** @brief The arguments the next launch of `command` gives, with the choices of the launch settings; empty without such a command. */
+    std::vector<std::string> NextArguments(schema::ProjectCommand command) const;
+    /** @brief "BEST (update 150)" when Play, as the launch settings are, shows a BEST agent; empty otherwise. */
+    std::string BestPlayWouldShow() const;
+    /** @brief The agents the project has on disk now (editor::ReadTrainedAgents). */
+    editor::TrainedAgents ReadAgents() const;
+    /** @brief Why no BEST can be loaded and what to do (editor::NoBestText), for `suite` or for any suite when empty. */
+    std::string NoBestHelp(std::string const& suite) const;
+    /**
+     * @brief Ends a Play whose game window was closed (Esc, its close button): nothing is left
+     *        to watch. A training goes on without its viewer.
+     */
+    void StopUnwatchedPlay();
     void StopOrKill();
     /** @brief The part of this window the player covers during a training: its right side, under the top bar. */
     ImVec4 PlayerPlace() const;
@@ -338,8 +397,17 @@ private:
      *        environment its observers (the viewer) watch.
      */
     void DrawWatchedEnvironment();
-    /** @brief The run in one sentence: its update, how long it trained, where its curriculum stands. */
-    std::string RunSubtitle() const;
+    /**
+     * @brief Where the curriculum the project runs stands, for the Progress page: its stage and the
+     *        figures of its rule, or that it is completed. Empty without a curriculum.
+     */
+    std::string StageLine() const;
+    /**
+     * @brief Reads again, once a second, what a run publishes about its curriculum, and on the
+     *        Curriculum page the file itself when another program wrote it. The pages that show a
+     *        stage call it: none of them waits for a visit to the Overview.
+     */
+    void RefreshCurriculum();
     /** @brief Connecting, steering and disconnecting a ppokit-run started from a terminal. */
     void DrawCommandLineRun();
     /** @brief At the bottom of Run: the last line of the console, and the link that opens it. */
@@ -358,6 +426,44 @@ private:
      * @return The suite removed, empty when the arguments are kept.
      */
     std::string DropGoalWithoutTest(std::vector<std::string>& arguments) const;
+    /**
+     * @brief What Train must be told to continue a training under the curriculum, and what resuming
+     *        with it means for the curriculum as it is now (editor::ResumeOfCurriculum).
+     * @details A curriculum that changed since the checkpoint is refused by ppokit-run: the
+     *          arguments then ask it to keep the agent (--restart-curriculum); it starts again
+     *          the stage the training had reached, by the rule the Studio announces
+     *          (editor::ResumeOfCurriculumState), so that Train never ends on that refusal.
+     *          Arguments that decide themselves what the curriculum does are left as they are
+     *          (editor::TrainChoosesCurriculum).
+     * @param arguments Arguments of the launch; completed for a changed curriculum.
+     * @return What to add to the status of the launch (empty when the curriculum simply goes
+     *         on), or nothing when every stage is passed: such a Train would end at once.
+     */
+    std::optional<std::string> ContinueCurriculum(std::vector<std::string>& arguments) const;
+    /**
+     * @brief Whether the next Train continues the saved training with the curriculum file as it
+     *        is: the launch settings do not start from scratch, and the train command names no
+     *        other curriculum nor a stage of its own.
+     */
+    bool TrainContinuesCurriculum() const;
+    /**
+     * @brief Refuses a Train on a curriculum file ppokit-run would not read: nothing starts,
+     *        the page of the curriculum opens and the status names the file and the line.
+     * @param arguments Arguments of the launch.
+     * @return True when the launch was refused.
+     */
+    bool RefuseBrokenCurriculum(std::vector<std::string> const& arguments);
+    /** @brief The update at which the training in the console completed its curriculum; empty when it did not. */
+    std::string CurriculumCompletedAt() const;
+    /** @brief Drops a status that spoke of the curriculum once what it said is no longer sure. */
+    void DropStaleCurriculumStatus();
+    /**
+     * @brief Launch, with the arguments `instead` of those of the project and of the launch settings; empty for those.
+     *        Such a launch leaves the page where it is.
+     */
+    bool Start(schema::ProjectCommand command, std::string const& suite, std::vector<std::string> const& instead);
+    /** @brief Plays `suite` with the latest agent to record what "Check evaluation X-ray" audits next. */
+    void RecordXray(std::string const& suite);
     /** @brief The update at which the training in the console passed the suite it was asked to pass; empty when it did not. */
     std::string GoalReached() const;
     void DrawNavigation();
@@ -541,6 +647,8 @@ private:
     /** @brief Whether "How it learns" is open on the Overview, and the step it explains. */
     OverviewState overviewState_;
     std::optional<std::chrono::steady_clock::time_point> overviewReadAt_;
+    /** @brief When RefreshCurriculum last read the files of the curriculum. */
+    std::optional<std::chrono::steady_clock::time_point> curriculumReadAt_;
     /** @brief What the launch settings ask of the training checkpoint, as of the last RefreshTrainStart. */
     editor::TrainStart trainStartMode_ = editor::TrainStart::Default;
     std::unique_ptr<ipc::Supervisor> control_;
@@ -563,6 +671,20 @@ private:
     bool userStopped_ = false;
     /** @brief The suite the training was to pass, when it was left out of the last Train (DropGoalWithoutTest). */
     std::string droppedGoal_;
+    /** @brief The suite the last Train stops at when it passes (GoalOf); empty without one. */
+    std::string goalSuite_;
+    /** @brief The update the last Train was to reach (`--until-update`), if it had one, and whether the launch settings set it. */
+    std::optional<std::uint64_t> trainLimit_;
+    bool limitFromLaunchSettings_ = false;
+    /** @brief The checkpoint the last Train continued; none when it started from scratch. */
+    std::optional<editor::TrainCheckpoint> trainedFrom_;
+    /** @brief What the project has to evaluate or play, read again with trainStart_. */
+    editor::TrainedAgents agents_;
+    /** @brief The Play in progress has shown its game window: once that window is gone, Play ends. */
+    bool playWatched_ = false;
+    /** @brief What the status says of a Play ended because its game window closed; empty otherwise. */
+    std::string gameClosed_;
+    bool gameClosedIsError_ = false;
     /** @brief A Train starts and has not said yet that its checkpoint holds the weights it was given. */
     bool weightsGiven_ = false;
     /** @brief When the task.json the weights come from was written. */
@@ -587,6 +709,8 @@ private:
     ConsoleFilter consoleFilter_ = ConsoleFilter::All;
     std::array<char, 96> consoleSearch_{};
     std::vector<std::string> console_;
+    /** @brief The line of console_ that started the last program; a long run pushes it out of the console. */
+    std::string consoleCommand_;
     /** @brief Model the running evaluation or inference reported loading (shown in the header). */
     editor::LoadedModelTracker loadedModel_;
     /** @brief The training that runs is followed by the BEST playing (TrainThenPlay). */
@@ -598,6 +722,28 @@ private:
      *        it; the status goes when the editor no longer says the same. Empty otherwise.
      */
     std::string networkRefusal_;
+    /** @brief The status is the refusal of a file that does not read, by a program: cleared when the file reads again. */
+    bool fileRefused_ = false;
+    /** @brief What the status says of the curriculum, if anything: it goes when that is no longer sure. */
+    enum class CurriculumSaid
+    {
+        Nothing,
+        /** @brief Its file does not read: until it reads again. */
+        Unreadable,
+        /** @brief Nothing is left to train: while the next Train would find every stage passed. */
+        Completed,
+        /** @brief What the page answered to a Save (ScenarioView::Status): until the page says something else. */
+        SaveAnswer,
+        /** @brief What Train does once the curriculum is switched on: until its file changes (CurriculumRevision). */
+        SwitchedOn,
+    };
+    CurriculumSaid curriculumSaid_ = CurriculumSaid::Nothing;
+    /** @brief ScenarioView::CurriculumRevision when the status was said. */
+    std::uint64_t curriculumSaidAt_ = 0;
+    /** @brief True when every stage of the curriculum is passed and the next Train would continue it: nothing is left to train. */
+    bool curriculumCompleted_ = false;
+    /** @brief The evaluation that runs records the X-ray "Check evaluation X-ray" asked for. */
+    bool recordingXray_ = false;
     /** @brief Position and size of this window when the player was placed over its right; none for another viewer. */
     std::optional<ImVec4> playerWindow_;
     /** @brief The live viewer opens once the replay one it replaces is closed. */
@@ -609,8 +755,16 @@ private:
     bool notBuilt_ = false;
     /** @brief When trainStart_ was last read from the disk; it is read again after TrainStartPeriod. */
     std::optional<std::chrono::steady_clock::time_point> trainStartReadAt_;
+    /** @brief task.json as it was when task_ was read. */
+    editor::FileTexts taskOnDisk_;
+    /** @brief The suite the Evaluation page showed when it was last forgotten: shown again when it is back. */
+    std::string suiteShown_;
     /** @brief Problems found while opening the project. */
     std::vector<SectionIssue> openIssues_;
+    /** @brief When the files of the project were last looked at; they are after ReadAgainPeriod. */
+    std::optional<std::chrono::steady_clock::time_point> readAgainAt_;
+    /** @brief The console lines already written for files that do not read: each error is said once. */
+    std::vector<std::string> unreadableSaid_;
     /** @brief Issues() as of the frame being drawn: read once, used by the menu and by the view. */
     std::vector<SectionIssue> frameIssues_;
     /** @brief The page last shown by each menu entry. */

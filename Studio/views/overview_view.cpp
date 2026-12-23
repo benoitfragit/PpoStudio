@@ -7,6 +7,8 @@
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/editor/settings_layout.hpp"
+
 #include <imgui.h>
 #include <implot.h>
 
@@ -36,6 +38,8 @@ constexpr float FigureScale = 1.3F;
 constexpr float CurveHeight = 190.F;
 /** @brief Widest progress bar of the curriculum line, in font sizes. */
 constexpr float CurriculumBarInEms = 16.F;
+/** @brief A bar shorter than this shows nothing: the line goes without it. */
+constexpr float CurriculumBarSmallestInEms = 2.F;
 /** @brief Width of the names of the parts of the project, in font sizes. */
 constexpr float PartNameInEms = 8.F;
 /** @brief Room above and under the line of a part, in font sizes. */
@@ -204,12 +208,22 @@ void DrawCurriculum(OverviewCurriculum const& curriculum)
     {
         return;
     }
+    // Measured in the font they are drawn with: a narrower one cut the last "%" in a narrow column.
+    PushMonoFont();
+    float const figuresWidth = ImGui::CalcTextSize(curriculum.figures.c_str()).x;
+    PopMonoFont();
     ImGui::SameLine();
-    float const figuresWidth = ImGui::CalcTextSize(curriculum.figures.c_str()).x + ImGui::GetStyle().ItemSpacing.x;
-    float const width = std::min(ImGui::GetContentRegionAvail().x - figuresWidth,
-        ImGui::GetFontSize() * CurriculumBarInEms);
-    ThinBar(*curriculum.progress, std::max(0.F, width));
-    ImGui::SameLine();
+    CurriculumRow const row = LayOutCurriculumRow(ImGui::GetContentRegionAvail().x, figuresWidth,
+        ImGui::GetStyle().ItemSpacing.x, ImGui::GetFontSize());
+    if (row.bar > 0.F)
+    {
+        ThinBar(*curriculum.progress, row.bar);
+        ImGui::SameLine();
+    }
+    else if (row.figuresBelow)
+    {
+        ImGui::NewLine();
+    }
     MonoText(curriculum.figures.c_str(), FaintText);
 }
 
@@ -611,14 +625,26 @@ OverviewFigure NoBestFigure(std::vector<std::string> const& bestSuites,
     return {NoFigure, "No BEST yet: a passing evaluation of " + names + " promotes one."};
 }
 
-OverviewFigure LatestFigure(std::optional<editor::TrainCheckpoint> const& checkpoint, editor::TrainStart start)
+CurriculumRow LayOutCurriculumRow(float room, float figuresWidth, float spacing, float fontSize)
+{
+    // The figures are the answer and are never cut; the bar takes what is left, and goes first.
+    float const bar = std::min(room - figuresWidth - spacing, fontSize * CurriculumBarInEms);
+    if (bar >= fontSize * CurriculumBarSmallestInEms)
+    {
+        return {bar, false};
+    }
+    return {0.F, room < figuresWidth};
+}
+
+OverviewFigure LatestFigure(std::optional<editor::TrainCheckpoint> const& checkpoint, editor::TrainStart start,
+    bool curriculumCompleted)
 {
     if (!checkpoint || !checkpoint->update)
     {
         return {NoFigure, "No checkpoint: Train starts a new training."};
     }
     char const* const note = start == editor::TrainStart::Fresh ? "Train starts over (launch settings)."
-                                                                : "Train resumes here";
+        : curriculumCompleted ? "Curriculum completed" : "Train resumes here";
     return {std::to_string(*checkpoint->update), note};
 }
 
@@ -644,22 +670,27 @@ std::optional<OverviewCurriculum> CurriculumLine(Json const& status)
     {
         return std::nullopt;
     }
-    OverviewCurriculum line;
-    line.stage = "stage " + std::to_string(*index + 1) + " / " + std::to_string(*count);
-    std::string const name = status.value("stage", std::string{});
-    if (!name.empty())
+    // The words of the Progress and Curriculum pages: one curriculum reads the same everywhere.
+    std::optional<editor::CurriculumProgress> const read = editor::ReadCurriculumProgress(status);
+    if (!read)
     {
-        line.stage += Dot + name;
+        return std::nullopt;
     }
-    if (status.value("completed", false))
+    OverviewCurriculum line;
+    line.stage = read->position;
+    if (read->completed)
     {
-        line.stage += std::string(Dot) + "completed";
         return line;
     }
     // A curriculum that promotes on the episodes of the training counts them in a window.
     auto const window = status.find("window");
     auto const criterion = status.find("criterion");
     if (window == status.end() || !window->is_object() || criterion == status.end() || !criterion->is_object())
+    {
+        return line;
+    }
+    // A stage that never passes by itself has no share to reach: the figures would read as a goal.
+    if (!criterion->value("auto_advance", true))
     {
         return line;
     }

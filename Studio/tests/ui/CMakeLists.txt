@@ -14,6 +14,8 @@ add_test(NAME PPOKitStudioViewTests COMMAND PPOKitStudioViewTests)
 # The dashboard runs headless too, on a journal written like a live run.
 add_executable(PPOKitStudioDashboardTests training_dashboard_view_tests.cpp)
 target_link_libraries(PPOKitStudioDashboardTests PRIVATE ppokit_studio_view)
+# A project whose task has a world to replay: only its files are read.
+target_compile_definitions(PPOKitStudioDashboardTests PRIVATE PPOKIT_PONG_PROJECT="${PROJECT_SOURCE_DIR}/examples/pong/project")
 add_test(NAME PPOKitStudioDashboardTests COMMAND PPOKitStudioDashboardTests)
 # The PPO settings editor runs headless as well.
 add_executable(PPOKitStudioSettingsTests train_settings_view_tests.cpp)
@@ -52,6 +54,15 @@ if (TARGET blue_environment)
         PPOKIT_BLUE_ENVIRONMENT="$<TARGET_FILE:blue_environment>"
         PPOKIT_BLUE_VISUALISER="$<TARGET_FILE:blue_visualiser>")
     add_dependencies(PPOKitStudioProjectTests blue_environment blue_visualiser)
+endif()
+if (TARGET pong_environment)
+    # A project with a game window (a world and its visualiser), for what Play does when it is closed.
+    target_compile_definitions(PPOKitStudioProjectTests PRIVATE
+        PPOKIT_PONG_PROJECT="${PROJECT_SOURCE_DIR}/examples/pong/project"
+        PPOKIT_PONG_ENVIRONMENT="$<TARGET_FILE:pong_environment>"
+        PPOKIT_PONG_VISUALISER="$<TARGET_FILE:pong_visualiser>"
+        PPOKIT_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>")
+    add_dependencies(PPOKitStudioProjectTests pong_environment pong_visualiser ppokit_graph_network)
 endif()
 add_test(NAME PPOKitStudioProjectTests COMMAND PPOKitStudioProjectTests)
 

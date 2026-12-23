@@ -9,6 +9,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -22,7 +23,7 @@ using ppokit::editor::SettingsKind;
 
 int failures = 0;
 
-void Check(bool condition, char const* description)
+void Check(bool condition, std::string const& description)
 {
     if (!condition)
     {
@@ -164,33 +165,64 @@ void ProgressIsSaidInSentences()
     Check(progress && progress->position == "Stage 1 of 2: near" && progress->stage == "near" && progress->index == 0
             && progress->count == 2 && !progress->completed, "the stage and its place");
     Check(progress && progress->rule == "Moves on when 80 % of 50 episodes succeed."
-            && progress->window == "Current window: 22 successes in 31 episodes."
+            && progress->window == "71 % success over 31 of 50 episodes" && progress->update == 12
             && progress->reason.find("Maintained: 22/31") == 0, "an episode rule, its window and the last decision");
-    Check(progress && progress->summary == "curriculum stage 1 of 2 (near) \xC2\xB7 71 % success, next stage at 80 %",
-        "the standing in a few words, with the success of the window and the threshold");
+    Check(progress && progress->summary == "Stage 1 of 2: near \xC2\xB7 71 % success, moves on at 80 %" && progress->countsEpisodes,
+        "the standing on one short line: the success and the threshold, the window stays on its page: "
+            + (progress ? progress->summary : ""));
+
+    // The last stage: nothing follows it, so nothing "moves on" and there is no "next stage".
+    status["stage"] = "far";
+    status["active_stage"] = "far";
+    status["index"] = 1;
+    progress = ReadCurriculumProgress(status);
+    Check(progress && progress->rule == "The curriculum is completed when 80 % of 50 episodes succeed."
+            && progress->summary == "Stage 2 of 2: far \xC2\xB7 71 % success, completes at 80 %"
+            && progress->summary.find("next stage") == std::string::npos && progress->rule.find("Moves on") == std::string::npos,
+        "the last stage is not passed yet: the line says what completes the curriculum: " + (progress ? progress->summary : ""));
+    status["window"] = SettingsJson::parse(R"({"episodes": 0, "successes": 0})");
+    progress = ReadCurriculumProgress(status);
+    Check(progress && progress->window.empty()
+            && progress->summary == "Stage 2 of 2: far \xC2\xB7 completes at 80 % success over 50 episodes",
+        "before the first episode of a window the line gives the rule alone: " + (progress ? progress->summary : ""));
 
     status["stage"] = "2v1";
     status["active_stage"] = "1v0";
     status["index"] = 3;
     status["count"] = 14;
     status["criterion"] = SettingsJson::parse(R"({"source": "evaluation", "threshold": 0.75, "window": 1, "updates": 0,
-        "suite": "validation", "metric": "mission_success.rate", "auto_advance": false, "max_seconds": 14400.0})");
+        "suite": "validation", "metric": "mission_success.rate", "auto_advance": true, "max_seconds": 14400.0})");
     progress = ReadCurriculumProgress(status);
     Check(progress && progress->position == "Stage 4 of 14: 2v1 (now rehearsing 1v0)", "a rehearsed stage is named");
-    Check(progress && progress->summary == "curriculum stage 4 of 14 (2v1)", "without an episode window the summary keeps the stage");
+    Check(progress && progress->summary == "Stage 4 of 14: 2v1 \xC2\xB7 moves on when mission_success.rate reaches 0.75 in "
+            "the 'validation' evaluation",
+        "without an episode window the line gives the stage and what passes it: " + (progress ? progress->summary : ""));
+    status["criterion"]["auto_advance"] = false;
+    progress = ReadCurriculumProgress(status);
     Check(progress && progress->rule == "Moves on when mission_success.rate reaches 0.75 in the 'validation' "
-            "evaluation. Automatic promotion is off: the stage is held. Time limit: 4 h." && progress->window.empty(),
-        "an evaluation rule, a held stage and a time limit; no episode window");
+            "evaluation. Automatic promotion is off: the training stays at this stage. Time limit: 4 h." && progress->window.empty()
+            && !progress->countsEpisodes
+            && progress->summary == "Stage 4 of 14: 2v1 \xC2\xB7 stays here: automatic promotion is off",
+        "an evaluation rule, a stage that is never passed and a time limit; no episode window: " + (progress ? progress->summary : ""));
 
     status["criterion"] = SettingsJson::parse(R"({"source": "updates", "updates": 200, "max_seconds": 90.0})");
     progress = ReadCurriculumProgress(status);
-    Check(progress && progress->rule == "Moves on after 200 updates. Time limit: 1.5 min.", "an update budget");
+    Check(progress && progress->rule == "Moves on after 200 updates. Time limit: 1.5 min."
+            && progress->summary == "Stage 4 of 14: 2v1 \xC2\xB7 moves on after 200 updates", "an update budget");
+    status["index"] = 13;
+    progress = ReadCurriculumProgress(status);
+    Check(progress && progress->summary == "Stage 14 of 14: 2v1 \xC2\xB7 completes after 200 updates",
+        "the update budget of the last stage: " + (progress ? progress->summary : ""));
+    status["index"] = 3;
 
     status["completed"] = true;
     progress = ReadCurriculumProgress(status);
-    Check(progress && progress->completed && progress->position == "Completed: all 14 stages validated"
-            && progress->rule.empty() && progress->summary == "curriculum completed (14 stages)",
-        "a completed curriculum has no rule left");
+    Check(progress && progress->completed && progress->position == "Completed: all 14 stages passed"
+            && progress->rule.empty() && progress->summary == "Curriculum completed: all 14 stages passed",
+        "a completed curriculum says so and has no rule left");
+    status["count"] = 1;
+    progress = ReadCurriculumProgress(status);
+    Check(progress && progress->summary == "Curriculum completed: its stage is passed", "a curriculum of one stage, completed");
 
     Check(!ReadCurriculumProgress(SettingsJson::parse(R"({"schema": "ppokit.curriculum-state/1"})"))
             && !ReadCurriculumProgress(SettingsJson::array()) && !ReadCurriculumProgress(nullptr),
@@ -206,6 +238,13 @@ void ProgressIsSaidInSentences()
     stage.promotion.threshold = 0.8;
     Check(ppokit::editor::PromotionRule(stage) == "Moves on when 80 % of 50 episodes succeed.",
         "the rule of a stage that counts episodes");
+    Check(ppokit::editor::PromotionRule(stage, true) == "The curriculum is completed when 80 % of 50 episodes succeed.",
+        "the rule of the last stage, which nothing follows");
+    ppokit::editor::PromotionSentence words = ppokit::editor::PromotionWords(stage, false);
+    Check(words.words == std::vector<std::string>{"Moves on when", "% of", "episodes succeed."}
+            && words.fields == std::vector<std::string>{"threshold", "window"}
+            && words.values == std::vector<std::string>{"80", "50"} && words.percent && words.notes.empty(),
+        "the rule is cut around the two numbers of the file it is made of");
     stage.promotion.source = ppokit::runtime::PromotionSource::Evaluation;
     stage.promotion.suite = "validation";
     stage.promotion.metric = "mission_success.rate";
@@ -213,13 +252,25 @@ void ProgressIsSaidInSentences()
     stage.autoAdvance = false;
     stage.maximumSeconds = 14400.0;
     Check(ppokit::editor::PromotionRule(stage) == "Moves on when mission_success.rate reaches 0.75 in the 'validation' "
-            "evaluation. Automatic promotion is off: the stage is held. Time limit: 4 h.",
-        "the rule of a stage validated by an evaluation, held, with a time limit");
-    stage.promotion.source = ppokit::runtime::PromotionSource::Updates;
-    stage.promotion.updates = 200;
+            "evaluation. Automatic promotion is off: the training stays at this stage. Time limit: 4 h.",
+        "the rule of a stage validated by an evaluation, never passed by itself, with a time limit");
+    words = ppokit::editor::PromotionWords(stage, false);
+    Check(words.fields == std::vector<std::string>{"threshold"} && words.values == std::vector<std::string>{"0.75"}
+            && !words.percent && words.notes == "Automatic promotion is off: the training stays at this stage. Time limit: 4 h.",
+        "the threshold of an evaluation is the number of the file, and what follows the sentence is apart");
+    stage.promotion.suite.clear();
+    Check(ppokit::editor::PromotionRule(stage, true) == "The curriculum is completed when mission_success.rate reaches 0.75. "
+            "Automatic promotion is off: the training stays at this stage. Time limit: 4 h.", "an evaluation rule that names no suite");
+    stage.promotion.metric.clear();
     stage.autoAdvance = true;
     stage.maximumSeconds = 0.0;
+    Check(ppokit::editor::PromotionRule(stage) == "Moves on when the evaluation passes."
+            && ppokit::editor::PromotionWords(stage, false).fields.empty(), "an evaluation without a metric has no number");
+    stage.promotion.source = ppokit::runtime::PromotionSource::Updates;
+    stage.promotion.updates = 200;
     Check(ppokit::editor::PromotionRule(stage) == "Moves on after 200 updates.", "the rule of a stage with an update budget");
+    Check(ppokit::editor::StagePosition(1, 3, "far") == "Stage 2 of 3: far" && ppokit::editor::StagePosition(0, 1, "") == "Stage 1 of 1",
+        "a stage by its place and its name");
 }
 
 } // namespace

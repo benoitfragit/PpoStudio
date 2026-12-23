@@ -7,7 +7,9 @@
 #include "ppokit/artifacts/artifact.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <exception>
+#include <system_error>
 
 namespace ppokit::editor {
 namespace {
@@ -56,7 +58,7 @@ std::optional<TrainCheckpoint> ReadTrainCheckpoint(std::filesystem::path const& 
     }
 }
 
-std::string DescribeTrainStart(std::optional<TrainCheckpoint> const& checkpoint, TrainStart start)
+std::string DescribeTrainStart(std::optional<TrainCheckpoint> const& checkpoint, TrainStart start, bool curriculumCompleted)
 {
     if (!checkpoint)
     {
@@ -64,6 +66,11 @@ std::string DescribeTrainStart(std::optional<TrainCheckpoint> const& checkpoint,
                                            : "No checkpoint yet: Train starts a new training.";
     }
     std::string const found = CheckpointSentence(*checkpoint);
+    if (curriculumCompleted && start != TrainStart::Fresh)
+    {
+        // Continuing would train nothing: no resume is promised.
+        return found + " Its curriculum is completed: nothing is left to train.";
+    }
     switch (start)
     {
     case TrainStart::Fresh:
@@ -74,6 +81,64 @@ std::string DescribeTrainStart(std::optional<TrainCheckpoint> const& checkpoint,
         break;
     }
     return found + " Train continues from it by default.";
+}
+
+std::optional<std::uint64_t> TrainLimitOf(std::vector<std::string> const& arguments)
+{
+    // The last one counts, as in ppokit-run.
+    std::optional<std::uint64_t> limit;
+    for (std::size_t argument = 0; argument + 1 < arguments.size(); ++argument)
+    {
+        if (arguments[argument] != "--until-update") continue;
+        std::string const& text = arguments[argument + 1];
+        std::uint64_t value = 0;
+        auto const [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+        limit = error == std::errc() && end == text.data() + text.size() ? std::optional<std::uint64_t>(value) : std::nullopt;
+    }
+    return limit;
+}
+
+std::string TrainFurtherStep(TrainStart start, std::optional<std::uint64_t> limit, std::optional<std::uint64_t> reached)
+{
+    if (start == TrainStart::Fresh)
+    {
+        // Train would start over: going on needs the other start, and room after the update reached.
+        return limit ? "Choose Continue and a longer length in Launch settings to train further"
+                     : "Choose Continue in Launch settings to train further";
+    }
+    if (limit && reached && *reached >= *limit)
+    {
+        return "Raise the length in Launch settings to train further";
+    }
+    return "Press Train to continue";
+}
+
+std::string GoalNotReachedText(std::string const& shortfall, std::string const& step, std::string const& best)
+{
+    return "Goal not reached" + (shortfall.empty() ? std::string() : ": " + shortfall) + ". " + step
+        + (best.empty() ? std::string() : ", or Play to watch " + best) + ".";
+}
+
+std::string NothingTrainedText(std::optional<std::uint64_t> limit, bool setInLaunchSettings)
+{
+    if (limit && setInLaunchSettings)
+    {
+        return "Nothing was trained: update " + std::to_string(*limit)
+            + ", the length set in Launch settings, is already reached. Raise it to train further.";
+    }
+    return "Nothing was trained: " + (limit ? "update " + std::to_string(*limit) + ", the length of this training, is"
+                                            : std::string("the length of this training is"))
+        + " already reached. Choose a longer one in Launch settings.";
+}
+
+std::string TrainAgainStep(TrainStart start, std::optional<TrainCheckpoint> const& checkpoint)
+{
+    if (start == TrainStart::Fresh || !checkpoint)
+    {
+        return "Press Train to start again.";
+    }
+    return checkpoint->update ? "Press Train to continue from update " + std::to_string(*checkpoint->update) + "."
+                              : std::string("Press Train to continue.");
 }
 
 } // namespace ppokit::editor

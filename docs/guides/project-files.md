@@ -192,6 +192,15 @@ counted. Changing the clock changes the plan, and a run resumes only under the p
 started with: to change it, start again from a `transfer`red checkpoint
 (`train --resume --curriculum-stage NAME`).
 
+The same holds for any change of the file (a threshold, a window, a payload): the progress
+saved with a checkpoint belongs to the curriculum as it was, and a resumed `train` refuses it
+(`saved state belongs to another curriculum plan`). `train --restart-curriculum` keeps the
+trained agent and starts the changed curriculum again at the stage the training had reached
+(by its name; at the stage after it when it was the last and passed; at the first stage when
+the name is gone), or at `--curriculum-stage NAME`. Studio does this at the next **Train**
+after you change the curriculum. The progress kept while the curriculum is switched off
+follows the same rule when it is switched on again.
+
 The schedule applies from the update a stage is promoted at: its first block may be a
 rehearsal, and a run stopped right after the promotion resumes on the same block (a state
 saved there by PPOStudio 0.4.0, which kept the new stage for that update, still resumes). A

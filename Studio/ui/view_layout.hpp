@@ -206,6 +206,13 @@ enum class SettingMark
 bool SettingState(SettingMark mark, char const* note = nullptr);
 
 /**
+ * @brief A link that copies `text` to the clipboard and reads "Copied" for a moment, so the click shows.
+ * @param label What the link offers, such as "Copy the path".
+ * @return True on the frame of the click.
+ */
+bool CopyLink(char const* label, std::string const& text);
+
+/**
  * @brief The link that shows or hides the settings rarely needed.
  * @param count Number of settings behind the link.
  * @param shown Whether they are shown; toggled by a click.

@@ -186,6 +186,69 @@ editor::LearningQuestion const* Question(std::vector<editor::LearningQuestion> c
     return nullptr;
 }
 
+/** @brief Whether a text of the health of a run speaks of a curriculum or of a stage. */
+bool NamesCurriculum(std::string const& text)
+{
+    return text.find("curriculum") != std::string::npos || text.find("stage") != std::string::npos;
+}
+
+/** @brief The sentence of the card `title` of a run; empty when the run has no such card. */
+std::string Message(runtime::RunLog const& log, std::string const& title)
+{
+    std::vector<editor::HealthCard> const cards = editor::RunHealth(log);
+    editor::HealthCard const* const card = Card(cards, title);
+    return card != nullptr ? card->message : std::string();
+}
+
+/**
+ * @brief A run without curriculum is never told about one; a run with one is told its stage.
+ * @param plateau A journal of 30 updates with a stable return and no curriculum.
+ */
+void CurriculumIsNamedOnlyWhenTheRunHasOne(runtime::RunLog const& plateau)
+{
+    // Without a curriculum: a stable return, a falling one and a value loss that explodes.
+    runtime::RunLog falling = plateau;
+    runtime::RunLog exploding = plateau;
+    for (std::size_t index = 0; index < falling.updates.size(); ++index)
+    {
+        falling.updates[index].rewards.episodes = 40;
+        falling.updates[index].rewards.episodeReturnMean = 30.0 - static_cast<double>(index);
+        exploding.updates[index].ppo.emplace_back("value_loss", index < 20 ? 0.5 : 5000.0);
+    }
+    for (runtime::RunLog const& log : {plateau, falling, exploding})
+    {
+        std::vector<editor::HealthCard> const cards = editor::RunHealth(log);
+        bool named = NamesCurriculum(editor::SummariseRun(cards).sentence);
+        for (editor::HealthCard const& card : cards) named = named || NamesCurriculum(card.message);
+        Check(!named && !cards.empty() && cards.front().stage.empty(), "a run without curriculum is never told about one");
+    }
+    std::string const fall = "Falling over the last 10 updates: a weight change, or updates that are too large (see the "
+                             "policy change).";
+    Check(Message(falling, "Episode return") == fall, "a fall without curriculum: " + Message(falling, "Episode return"));
+    Check(Message(exploding, "Numerical stability").find("the rewards changed scale (a weight change) or the critic is diverging")
+            != std::string::npos, "an exploding value loss without curriculum: " + Message(exploding, "Numerical stability"));
+
+    // The same journals of a run that trains the stage 'trio', reached at update 21.
+    auto const staged = [](runtime::RunLog log) {
+        for (std::size_t index = 0; index < log.updates.size(); ++index) log.updates[index].stage = index < 20 ? "pair" : "trio";
+        return log;
+    };
+    std::vector<editor::HealthCard> const cards = editor::RunHealth(staged(plateau));
+    Check(cards.front().stage == "trio"
+            && cards.front().message == "Stable over the last 10 updates, at stage 'trio' of the curriculum."
+            && editor::SummariseRun(cards).sentence == "The return is stable at stage 'trio' of the curriculum and every check is green.",
+        "a stable run with a curriculum names its stage: " + cards.front().message + " " + editor::SummariseRun(cards).sentence);
+    Check(Message(staged(falling), "Episode return").find("Falling over the last 10 updates: the curriculum changed stage (now "
+            "'trio'), a weight change, or") == 0, "a fall after a change of stage says so: " + Message(staged(falling), "Episode return"));
+    Check(Message(staged(exploding), "Numerical stability").find("(the curriculum changed stage, a weight change)") != std::string::npos,
+        "an exploding value loss after a change of stage says so: " + Message(staged(exploding), "Numerical stability"));
+    // The stage did not change within the updates compared: it explains no fall.
+    runtime::RunLog settled = falling;
+    for (runtime::UpdateRecord& update : settled.updates) update.stage = "trio";
+    Check(Message(settled, "Episode return") == fall,
+        "a fall within one stage is not put on the curriculum: " + Message(settled, "Episode return"));
+}
+
 /** @brief The summary line: green with nothing to do, the cards to look at, or too early. */
 void Summaries()
 {
@@ -203,8 +266,10 @@ void Summaries()
         record.ppo = {{"approx_kl", 0.01}};
     });
     editor::RunSummary const flat = editor::SummariseRun(editor::RunHealth(plateau));
-    Check(flat.health == editor::Health::Good && flat.sentence.find("The return is stable") == 0,
-        "a stable return goes well too, and the sentence says it is a plateau");
+    Check(flat.health == editor::Health::Good
+            && flat.sentence == "The return is stable and every check is green: a plateau.",
+        "a stable return goes well too, and the sentence says it is a plateau: " + flat.sentence);
+    CurriculumIsNamedOnlyWhenTheRunHasOne(plateau);
 
     auto const troubled = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
         record.rewards.episodeReturnMean = static_cast<double>(update);
@@ -548,8 +613,135 @@ void NoRawNonFiniteText()
 
 } // namespace
 
+/** @brief A campaign of `suite` on the policy of `update`, with one condition. */
+runtime::EvaluationRecord Campaign(std::string const& suite, std::uint64_t update, runtime::EvaluationGate const& condition)
+{
+    runtime::EvaluationRecord campaign;
+    campaign.suite = suite;
+    campaign.update = update;
+    campaign.gates = {condition};
+    campaign.passed = condition.passed;
+    return campaign;
+}
+
+/**
+ * @brief A training that ends short of its test says which test and how far; its summary no
+ *        longer says "Going well.", while a run that passed, or that never evaluated its last update, keeps its own.
+ */
+void GoalNotReached()
+{
+    auto const healthy = [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodeReturnMean = static_cast<double>(update);
+        record.ppo = {{"explained_variance", 0.8}, {"approx_kl", 0.01}, {"clip_fraction", 0.1}};
+    };
+    runtime::RunLog log = Journal(30, healthy);
+    Check(editor::GoalShortfall(log).empty(), "a run that evaluated nothing ended short of nothing");
+    log.evaluations.push_back(Campaign("pong_validation", 20, {"success.rate", ">=", 1.0, 0.2, false}));
+    Check(editor::GoalShortfall(log).empty(),
+        "a campaign older than the last update is not the end of the run: " + editor::GoalShortfall(log));
+    log.evaluations.push_back(Campaign("pong_validation", 30, {"success.rate", ">=", 1.0, 0.4, false}));
+    Check(editor::GoalShortfall(log) == "'pong_validation' at 40 % of 100 %",
+        "the test missed and how far, a rate as a percentage: " + editor::GoalShortfall(log));
+    Check(editor::GoalShortfall(log, "pong_validation") == "'pong_validation' at 40 % of 100 %"
+            && editor::GoalShortfall(log, "other").empty(),
+        "the suite the training had to pass is the one read");
+
+    auto const cards = editor::RunHealth(log);
+    Check(editor::SummariseRun(cards).headline == "Going well.", "while it trains, a run whose checks are green goes well");
+    editor::RunSummary const ended = editor::SummariseEndedRun(cards, log, false);
+    Check(ended.health == editor::Health::Watch && ended.headline == "Goal not reached."
+            && ended.sentence == "'pong_validation' at 40 % of 100 %. The return was still rising: train longer.",
+        "once ended short of its test it does not go well, and says what to do: " + ended.headline + " " + ended.sentence);
+    editor::RunSummary const completed = editor::SummariseEndedRun(cards, log, false, true);
+    Check(completed.sentence == "'pong_validation' at 40 % of 100 %. The return was still rising: add a stage to the curriculum, "
+                                "or switch it off, to train longer.",
+        "a completed curriculum trains nothing more: the advice says what does: " + completed.sentence);
+
+    runtime::RunLog flat = Journal(30, [](std::size_t, runtime::UpdateRecord& record) {
+        record.rewards.episodeReturnMean = 12.0;
+        record.ppo = {{"approx_kl", 0.01}};
+    });
+    flat.evaluations = log.evaluations;
+    editor::RunSummary const plateau = editor::SummariseEndedRun(editor::RunHealth(flat), flat, true);
+    Check(plateau.headline == "Goal not reached."
+            && plateau.sentence == "'pong_validation' at 40 % of 100 %, and the return no longer rises: the Learning assistant "
+                                   "gives possible reasons.",
+        "a plateau short of the test sends to the assistant when it has something to say: " + plateau.sentence);
+    // Without a lead the assistant itself sends back to the evaluations: no loop, the next thing to check is said here.
+    editor::RunSummary const alone = editor::SummariseEndedRun(editor::RunHealth(flat), flat, false);
+    Check(alone.headline == "Goal not reached."
+            && alone.sentence == "'pong_validation' at 40 % of 100 %, and the return no longer rises: check that the rewards "
+                                 "pay for the goal.",
+        "a plateau the assistant has nothing to say about does not send to it: " + alone.sentence);
+
+    runtime::RunLog passed = Journal(30, healthy);
+    passed.evaluations.push_back(Campaign("pong_validation", 30, {"success.rate", ">=", 0.95, 1.0, true}));
+    Check(editor::GoalShortfall(passed).empty()
+            && editor::SummariseEndedRun(editor::RunHealth(passed), passed, false).headline == "Going well.",
+        "a run that ended on a passed test still goes well");
+    // The further conditions of the goal count too, and name their metric among several.
+    passed.evaluations.back().goal = {{"mean_return", ">=", 5.0, 4.25, false}};
+    Check(editor::GoalShortfall(passed) == "'pong_validation' at 4.25 of 5 (mean_return)",
+        "a goal condition that does not hold is quoted with its metric: " + editor::GoalShortfall(passed));
+
+    runtime::RunLog limits = Journal(30, healthy);
+    limits.evaluations.push_back(Campaign("safety", 30, {"crash.rate", "<=", 0.1, 0.3, false}));
+    Check(editor::GoalShortfall(limits) == "'safety' at 30 %, over the limit of 10 %",
+        "a limit exceeded reads as one: " + editor::GoalShortfall(limits));
+    auto const shortOf = [&](runtime::EvaluationGate const& condition, std::string const& expected, std::string const& what) {
+        limits.evaluations.back().gates = {condition};
+        std::string const said = editor::GoalShortfall(limits);
+        Check(said == expected, what + ": " + said);
+    };
+    // A value short of its threshold never reads as reaching it, and a whole number has no ".0".
+    shortOf({"success.rate", ">=", 0.95, 0.946, false}, "'safety' at 94.6 % of 95 %",
+        "a near miss never reads as reached");
+    shortOf({"success.rate", ">=", 0.95, 0.9496, false}, "'safety' at 94.96 % of 95 %",
+        "nor when one decimal would round it to the threshold");
+    shortOf({"success.rate", ">=", 0.95, 0.949999, false}, "'safety' at 94.9 % of 95 %",
+        "a value a hair under is cut, not rounded up to its threshold");
+    shortOf({"crash.rate", "<=", 0.1, 0.100001, false}, "'safety' at 10.1 %, over the limit of 10 %",
+        "a value a hair over its limit is not shown at the limit");
+    shortOf({"success.rate", ">=", 0.995, 0.4, false}, "'safety' at 40 % of 99.5 %",
+        "a threshold keeps the decimals it has");
+    shortOf({"success.rate", ">=", 0.95, std::numeric_limits<double>::quiet_NaN(), false}, "'safety' at n/a of 95 %",
+        "a metric that never applied is not a number to show");
+    // Large values are written whole, never with an exponent.
+    shortOf({"mean_length", ">=", 1e9, 12.5, false}, "'safety' at 12.5 of 1000000000",
+        "a large threshold has no exponent");
+    shortOf({"score.mean", ">=", 25000.0, 12345.678, false}, "'safety' at 12346 of 25000",
+        "a large value has no exponent");
+    shortOf({"score.mean", ">=", 12000.0, 11999.6, false}, "'safety' at 11999.6 of 12000",
+        "nor is it rounded to its threshold");
+    shortOf({"score.mean", ">=", 0.002, 0.00123456, false}, "'safety' at 0.001235 of 0.002",
+        "a small value keeps its digits");
+    shortOf({"success.rate", ">=", 1.5, 0.4, false}, "'safety' at 0.4 of 1.5",
+        "a threshold no rate can reach is shown as it was written, not as a percentage");
+
+    // The goal is said first whenever it is missed: what the checks found follows it, and the cards keep the detail.
+    runtime::RunLog troubled = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodeReturnMean = static_cast<double>(update);
+        record.ppo = {{"approx_kl", 0.01}, {"clip_fraction", 0.45}};
+    });
+    troubled.evaluations = log.evaluations;
+    editor::RunSummary const diagnosed = editor::SummariseEndedRun(editor::RunHealth(troubled), troubled, true);
+    Check(editor::SummariseRun(editor::RunHealth(troubled)).headline == "Worth a look: clipped samples."
+            && diagnosed.health == editor::Health::Watch && diagnosed.headline == "Goal not reached."
+            && diagnosed.sentence == "'pong_validation' at 40 % of 100 %. Worth a look: clipped samples.",
+        "a card worth a look follows the goal, it does not replace it: " + diagnosed.headline + " " + diagnosed.sentence);
+    // A run too short to show a trend missed its goal all the same.
+    runtime::RunLog brief = Journal(4, healthy);
+    brief.evaluations.push_back(Campaign("pong_validation", 4, {"success.rate", ">=", 0.95, 0.0, false}));
+    editor::RunSummary const early = editor::SummariseEndedRun(editor::RunHealth(brief), brief, false);
+    Check(editor::SummariseRun(editor::RunHealth(brief)).headline == "Too early to say." && early.headline == "Goal not reached."
+            && early.health == editor::Health::Watch
+            && early.sentence == "'pong_validation' at 0 % of 95 %. Needs about 15 updates to show a trend.",
+        "a short run that missed its goal says so first: " + early.headline + " " + early.sentence);
+}
+
 int main()
 {
+    GoalNotReached();
     HealthyRun();
     ProblemRun();
     NoiseIsNotAWarning();

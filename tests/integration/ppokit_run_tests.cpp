@@ -37,6 +37,7 @@
 
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/sha256.hpp"
+#include "ppokit/editor/program_failure.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/runtime/writer_lock.hpp"
 #include "ppokit/ipc/control.hpp"
@@ -554,20 +555,57 @@ void CurriculumProgressSurvivesAPause(fs::path const& root)
     SwitchCurriculum(project, true);
     Outcome const edited = Run("train --updates 1" + at);
     Check(pausedAgain.code == 0 && edited.code == 0 && Contains(edited.output, "changed while it was switched off")
-            && Contains(edited.output, "Curriculum stage 1/2 'easier'")
-            && PublishedCurriculum(project).at("stage") == "easier"
+            && Contains(edited.output, "the trained agent is kept and the curriculum starts again at stage 'second'")
+            && Contains(edited.output, "Curriculum stage 2/2 'second'")
+            && PublishedCurriculum(project).at("stage") == "second"
             && PublishedCurriculum(project).at("stage_start_update") == 11
             && ppokit::artifacts::ReadArtifactHeader(project / "checkpoints" / "latest.ppokit").updates == 12,
-        "an edited plan starts again at its first stage, at the resumed update, without blocking: " + edited.output);
+        "an edited plan starts again at the stage the training had reached, at the resumed update, without blocking: "
+            + edited.output);
 
     // The same edit while the curriculum runs is still refused, as before.
     WriteCurriculum(project, Json::array({
         {{"name", "other"}, {"payload", Json::object()}, {"promotion", {{"source", "updates"}, {"updates", 50}}}}}));
     Outcome const refused = Run("train --updates 1" + at);
-    Check(refused.code != 0 && Contains(refused.output, "another curriculum plan")
+    Check(refused.code == 1 && Contains(refused.output, "another curriculum plan")
+            && Contains(refused.output, "Run again with --restart-curriculum to keep the trained agent.")
             && ppokit::artifacts::ReadArtifactHeader(project / "checkpoints" / "latest.ppokit").updates == 12,
-        "a plan changed while the curriculum runs is refused on resume: " + refused.output);
+        "a plan changed while the curriculum runs is refused on resume, with the way out: " + refused.output);
 
+    // --restart-curriculum: the learner is kept; the stage reached is gone, so the changed plan starts at its first stage.
+    Outcome const restarted = Run("train --updates 1 --restart-curriculum" + at);
+    Check(restarted.code == 0 && Contains(restarted.output, "Resuming from")
+            && Contains(restarted.output, "The curriculum changed since the checkpoint")
+            && Contains(restarted.output, "another curriculum plan")
+            && Contains(restarted.output, "Curriculum stage 1/1 'other'")
+            && PublishedCurriculum(project).at("stage") == "other"
+            && PublishedCurriculum(project).at("stage_start_update") == 12
+            && !PublishedState(project).contains("curriculum_paused_since")
+            && ppokit::artifacts::ReadArtifactHeader(project / "checkpoints" / "latest.ppokit").updates == 13,
+        "--restart-curriculum resumes the learner and starts the changed plan again: " + restarted.output);
+    Outcome const unchanged = Run("train --updates 1 --restart-curriculum" + at);
+    Check(unchanged.code == 0 && !Contains(unchanged.output, "changed since the checkpoint")
+            && PublishedCurriculum(project).at("stage_start_update") == 12
+            && ppokit::artifacts::ReadArtifactHeader(project / "checkpoints" / "latest.ppokit").updates == 14,
+        "with an unchanged plan the option changes nothing: the curriculum continues: " + unchanged.output);
+    // The stage to start again at can be named: the one the training had reached, as the Studio does.
+    WriteCurriculum(project, Json::array({
+        {{"name", "first"}, {"payload", Json::object()}, {"promotion", {{"source", "updates"}, {"updates", 50}}}},
+        {{"name", "other"}, {"payload", Json::object()}, {"promotion", {{"source", "updates"}, {"updates", 60}}}}}));
+    Outcome const named = Run("train --updates 1 --restart-curriculum --curriculum-stage other" + at);
+    Check(named.code == 0 && Contains(named.output, "changed since the checkpoint")
+            && Contains(named.output, "Curriculum stage 2/2 'other'")
+            && PublishedCurriculum(project).at("stage") == "other"
+            && PublishedCurriculum(project).at("stage_start_update") == 14
+            && ppokit::artifacts::ReadArtifactHeader(project / "checkpoints" / "latest.ppokit").updates == 15,
+        "--restart-curriculum starts again at the stage --curriculum-stage names: " + named.output);
+    Outcome const without = Run("train --updates 1 --restart-curriculum --no-curriculum" + at);
+    Check(without.code == 2 && Contains(without.output, "--no-curriculum cannot be combined")
+            && ppokit::artifacts::ReadArtifactHeader(project / "checkpoints" / "latest.ppokit").updates == 15,
+        "the option is refused with --no-curriculum, which runs no curriculum: " + without.output);
+    Outcome const evaluated = Run("eval --restart-curriculum" + at);
+    Check(evaluated.code == 2 && Contains(evaluated.output, "curriculum options apply only to train"),
+        "the option applies to train only: " + evaluated.output);
 }
 
 /**
@@ -627,9 +665,9 @@ void NoCurriculumOptionKeepsTheProgress(fs::path const& root)
         {{"name", "second"}, {"payload", Json::object()}, {"promotion", {{"source", "updates"}, {"updates", 100}}}}}));
     Outcome const edited = Run("train --updates 1" + at);
     Check(pausedAgain.code == 0 && edited.code == 0 && Contains(edited.output, "changed while it was switched off")
-            && PublishedCurriculum(project).at("stage") == "easier"
+            && PublishedCurriculum(project).at("stage") == "second"
             && PublishedCurriculum(project).at("stage_start_update") == 11 && updates() == 12,
-        "a plan edited during the pause starts again at its first stage: " + edited.output);
+        "a plan edited during the pause starts again at the stage the training had reached: " + edited.output);
 
     // A real reset is another matter: a run that does not resume carries nothing.
     Outcome const fresh = Run("train --updates 1 --fresh --no-curriculum" + at);
@@ -649,6 +687,202 @@ void NoCurriculumOptionKeepsTheProgress(fs::path const& root)
     Check(first.code == 0 && second.code == 0 && !envelope.contains("curriculum")
             && !envelope.contains("curriculum_paused_since") && !Contains(second.output, "Curriculum"),
         "a project without curriculum publishes no curriculum state: " + second.output);
+}
+
+/** @brief Text of a file and lines of an output (defined with the refusal tests below). */
+std::string ReadText(fs::path const& path);
+std::vector<std::string> Lines(std::string const& output);
+
+/** @brief A stage of a test curriculum that is passed after `updates` updates. */
+Json UpdateStage(std::string const& name, std::uint64_t updates)
+{
+    return {{"name", name}, {"payload", Json::object()}, {"promotion", {{"source", "updates"}, {"updates", updates}}}};
+}
+
+/**
+ * @brief A curriculum that changed starts again at the stage the training had reached, by its
+ *        name, whether it ran or was switched off meanwhile; the refusal names the option that
+ *        keeps the agent. The status the Studio reads follows the restart at once.
+ */
+void ChangedCurriculumRestartsAtTheStageReached(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "restart-at-stage", 100.0);
+    WriteCurriculum(project, Json::array({UpdateStage("first", 2), UpdateStage("second", 100)}));
+    std::string const at = " --project \"" + project.string() + "\"";
+    auto const updates = [&project] {
+        return ppokit::artifacts::ReadArtifactHeader(project / "checkpoints" / "latest.ppokit").updates;
+    };
+    fs::path const statusFile = project / "checkpoints" / "curriculum-status.json";
+
+    Outcome const staged = Run("train --updates 3 --fresh" + at);
+    Check(staged.code == 0 && PublishedCurriculum(project).at("stage") == "second", "the second stage is reached: " + staged.output);
+
+    // The rule of the stage reached changes: refused as before, and the refusal says how to go on.
+    WriteCurriculum(project, Json::array({UpdateStage("first", 2), UpdateStage("second", 50)}));
+    Outcome const refused = Run("train --updates 1" + at);
+    Check(refused.code == 1 && Contains(refused.output, "saved state belongs to another curriculum plan")
+            && Contains(refused.output, "Run again with --restart-curriculum to keep the trained agent.") && updates() == 3,
+        "a changed plan is refused with exit code 1 and the option that keeps the agent: " + refused.output);
+    // Killed before its first checkpoint, a restarted run would leave the old status: it is written when the run starts.
+    Outcome const restarted = Run("train --updates 1 --save-every 100 --restart-curriculum" + at);
+    Check(restarted.code == 0 && Contains(restarted.output, "The curriculum changed since the checkpoint")
+            && Contains(restarted.output, "the trained agent is kept and the curriculum starts again at stage 'second'")
+            && Contains(restarted.output, "Curriculum stage 2/2 'second'")
+            && PublishedCurriculum(project).at("stage") == "second"
+            && PublishedCurriculum(project).at("stage_start_update") == 3 && updates() == 4,
+        "--restart-curriculum alone starts again at the stage the training had reached: " + restarted.output);
+
+    // The same change while the curriculum is switched off: the stage reached is kept too.
+    SwitchCurriculum(project, false);
+    Outcome const standard = Run("train --updates 1" + at);
+    WriteCurriculum(project, Json::array({UpdateStage("first", 2), UpdateStage("second", 60)}));
+    SwitchCurriculum(project, true);
+    Outcome const switchedOn = Run("train --updates 1" + at);
+    Check(standard.code == 0 && switchedOn.code == 0 && Contains(switchedOn.output, "changed while it was switched off")
+            && Contains(switchedOn.output, "starts again at stage 'second'")
+            && Contains(switchedOn.output, "Curriculum stage 2/2 'second'")
+            && PublishedCurriculum(project).at("stage") == "second"
+            && PublishedCurriculum(project).at("stage_start_update") == 5 && updates() == 6,
+        "a plan changed while it was switched off starts again at the stage reached, not at the first: " + switchedOn.output);
+
+    // A stage named on the command line wins; a stage that no longer exists sends back to the first.
+    WriteCurriculum(project, Json::array({UpdateStage("first", 2), UpdateStage("second", 70)}));
+    Outcome const named = Run("train --updates 1 --restart-curriculum --curriculum-stage first" + at);
+    Check(named.code == 0 && Contains(named.output, "starts again at stage 'first'")
+            && PublishedCurriculum(project).at("stage") == "first",
+        "--curriculum-stage still names the stage to start again at: " + named.output);
+    WriteCurriculum(project, Json::array({UpdateStage("alpha", 50), UpdateStage("beta", 50)}));
+    Outcome const renamed = Run("train --updates 1 --restart-curriculum" + at);
+    Check(renamed.code == 0 && Contains(renamed.output, "starts again at stage 'alpha'")
+            && Contains(renamed.output, "Curriculum stage 1/2 'alpha'") && PublishedCurriculum(project).at("stage") == "alpha",
+        "without a stage of the name reached, the changed plan starts at its first stage: " + renamed.output);
+    Json const status = ReadJson(statusFile);
+    Check(status.at("stage") == "alpha" && status.at("index") == 0, "the status names the stage of the restart: " + status.dump());
+
+    // A file that is not JSON: the refusal names the file, as for the other files of a project.
+    std::string const kept = ReadText(project / "curriculum.json");
+    std::ofstream(project / "curriculum.json") << "{ \"schema\": \"ppokit.curriculum/1\",\n  \"stages\": [ ,,, ]\n}\n";
+    Outcome const broken = Run("train --updates 1" + at);
+    auto const failure = ppokit::editor::ExplainFailure("Train", broken.code, Lines(broken.output), project);
+    Check(broken.code == 1 && Contains(broken.output, "curriculum.json: invalid JSON: ")
+            && failure.cause == ppokit::editor::FailureCause::UnreadableFile && failure.detail == "curriculum.json"
+            && Contains(failure.text, "line 2") && !Contains(failure.text, "json.exception") && updates() == 8,
+        "a curriculum file that is not JSON is refused with its name and the line: " + broken.output + " / " + failure.text);
+    std::ofstream(project / "curriculum.json") << kept;
+}
+
+/**
+ * @brief A completed curriculum trains nothing more and says so, also after a pause; a stage
+ *        appended to it is the one that trains, not the stages already passed.
+ */
+void CompletedCurriculumSaysNothingIsLeft(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "completed-curriculum", 100.0);
+    WriteCurriculum(project, Json::array({UpdateStage("first", 1), UpdateStage("second", 1)}));
+    std::string const at = " --project \"" + project.string() + "\"";
+    auto const updates = [&project] {
+        return ppokit::artifacts::ReadArtifactHeader(project / "checkpoints" / "latest.ppokit").updates;
+    };
+    Outcome const completed = Run("train --updates 5 --fresh" + at);
+    Check(completed.code == 0 && Contains(completed.output, "curriculum ended the training at update 2") && updates() == 2
+            && Contains(completed.output, "Done. "),
+        "the curriculum completes at update 2: " + completed.output);
+
+    Outcome const again = Run("train --updates 5" + at);
+    Check(again.code == 0 && Contains(again.output, "The curriculum is completed: nothing is left to train.")
+            && Contains(again.output, "change a stage of curriculum.json or train with --no-curriculum")
+            && !Contains(again.output, "Training '") && !Contains(again.output, "Done.") && updates() == 2,
+        "a Train on a completed curriculum says that nothing is left to train, with exit code 0 as before: " + again.output);
+    Outcome const goal = Run("train --updates 5 --until-curriculum" + at);
+    Check(goal.code == 0 && Contains(goal.output, "nothing is left to train") && updates() == 2,
+        "--until-curriculum on a completed curriculum says the same: " + goal.output);
+
+    // Switched off, trained further, switched on again: the curriculum is still completed.
+    SwitchCurriculum(project, false);
+    Outcome const standard = Run("train --updates 1" + at);
+    SwitchCurriculum(project, true);
+    Outcome const switchedOn = Run("train --updates 5" + at);
+    Check(standard.code == 0 && switchedOn.code == 0 && Contains(switchedOn.output, "Curriculum switched on again")
+            && Contains(switchedOn.output, "The curriculum is completed: nothing is left to train.")
+            && !Contains(switchedOn.output, "Done.") && updates() == 3,
+        "after a pause a completed curriculum does not end without a word: " + switchedOn.output);
+
+    // A stage appended to a completed curriculum: the stages already passed are not trained again.
+    WriteCurriculum(project, Json::array({UpdateStage("first", 1), UpdateStage("second", 1), UpdateStage("third", 2)}));
+    Outcome const appended = Run("train --updates 10 --restart-curriculum" + at);
+    Check(appended.code == 0 && Contains(appended.output, "starts again at stage 'third'")
+            && Contains(appended.output, "Curriculum stage 3/3 'third'")
+            && Contains(appended.output, "curriculum ended the training at update 5") && updates() == 5
+            && Contains(appended.output, "Done. "),
+        "a stage appended to a completed curriculum is the one that trains: " + appended.output);
+    // The last stage itself changed: it is the one that trains again.
+    WriteCurriculum(project, Json::array({UpdateStage("first", 1), UpdateStage("second", 1), UpdateStage("third", 3)}));
+    Outcome const lastChanged = Run("train --updates 10 --restart-curriculum" + at);
+    Check(lastChanged.code == 0 && Contains(lastChanged.output, "starts again at stage 'third'")
+            && Contains(lastChanged.output, "curriculum ended the training at update 8") && updates() == 8,
+        "a completed curriculum whose last stage changed trains that stage again: " + lastChanged.output);
+}
+
+/**
+ * @brief `--best` (or `--model BEST`) for a suite that keeps no BEST of its own loads the one
+ *        BEST of the project and says whose it is; it is refused, with their names, when
+ *        several suites have one, and "no BEST policy yet" is said only when there is none.
+ */
+void BestOfTheProjectForASuiteWithoutOne(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "best-of-the-project", 100.0);
+    WriteSuite(project, "validation", ">= 0", 2);
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    std::string const at = " --project \"" + project.string() + "\"";
+
+    Outcome const none = Run("eval --best --suite smoke" + at);
+    Check(none.code == 1 && Contains(none.output, "no BEST policy yet in ") && Contains(none.output, " for suite 'smoke'"),
+        "before any BEST the refusal is the one the Studio knows: " + none.output);
+
+    Outcome const trained = Run("train --updates 2 --fresh" + at);
+    Check(trained.code == 0 && fs::exists(project / "checkpoints" / "best" / "validation.json"),
+        "the training keeps the BEST of 'validation': " + trained.output);
+    fs::path const report = project / "checkpoints" / "evaluation_smoke.json";
+    for (char const* const selection : {"--best", "--model BEST"})
+    {
+        fs::remove(report);
+        Outcome const evaluated = Run(std::string("eval ") + selection + " --suite smoke" + at);
+        Check(evaluated.code == 0 && Contains(evaluated.output, "Model BEST of 'validation'  ")
+                && Contains(evaluated.output, "BEST of 'validation': update 2.") && fs::exists(report)
+                && ReadJson(report).at("policy_role") == "BEST" && ReadJson(report).at("update") == 2,
+            std::string("eval ") + selection + " of a suite that keeps no BEST evaluates the BEST of the project and says whose: "
+                + evaluated.output);
+    }
+    Outcome const both = Run("eval --best" + at);
+    Check(both.code == 0 && Contains(both.output, "Model BEST  ") && Contains(both.output, "Model BEST of 'validation'  ")
+            && fs::exists(project / "checkpoints" / "evaluation_validation.json"),
+        "eval --best of every suite: its own BEST for the suite that keeps one, the same for the other: " + both.output);
+    Outcome const played = Run("play --episodes 1 --best --suite smoke" + at);
+    Check(played.code == 0 && Contains(played.output, "Model BEST of 'validation'  "),
+        "play --best of such a suite plays the BEST of the project: " + played.output);
+
+    // A second suite has a BEST (left by an earlier version of the project): nothing is guessed.
+    WriteSuite(project, "other", ">= 0", 1000, {}, false);
+    Json manifest = ReadJson(project / "checkpoints" / "best" / "validation.json");
+    manifest["suite"] = "other";
+    WriteJson(project / "checkpoints" / "best" / "other.json", manifest);
+    Outcome const several = Run("eval --best --suite smoke" + at);
+    Check(several.code == 1 && Contains(several.output, "suite 'smoke' keeps no BEST and several suites have one ('other', 'validation')")
+            && !Contains(several.output, "no BEST policy yet"),
+        "with several BESTs the refusal names the suites that have one: " + several.output);
+    fs::remove(project / "checkpoints" / "best" / "other.json");
+    fs::remove(project / "eval" / "other.json");
+
+    // The suite that keeps the BEST has none yet: for it, there is really none.
+    fs::path const unpromoted = MakeProject(root / "best-not-yet", 100.0);
+    WriteSuite(unpromoted, "validation", ">= 2", 1);
+    WriteSuite(unpromoted, "smoke", ">= 0", 1000, {}, false);
+    std::string const there = " --project \"" + unpromoted.string() + "\"";
+    Outcome const failedGate = Run("train --updates 1 --fresh" + there);
+    Outcome const noBest = Run("eval --best --suite smoke" + there);
+    Check(failedGate.code == 0 && noBest.code == 1 && Contains(noBest.output, "no BEST policy yet in ")
+            && Contains(noBest.output, " for suite 'smoke'"),
+        "no BEST policy yet is said when the project really has none: " + noBest.output);
 }
 
 /** @brief The archived runs of a project (defined with the run-state tests below). */
@@ -2154,6 +2388,123 @@ std::string ReadText(fs::path const& path)
     return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
 }
 
+/** @brief The lines of an output, in order. */
+std::vector<std::string> Lines(std::string const& output)
+{
+    std::vector<std::string> lines;
+    std::istringstream stream(output);
+    for (std::string line; std::getline(stream, line);) lines.push_back(line);
+    return lines;
+}
+
+/**
+ * @brief The refusals a beginner meets, as the Studio reads them from the last line ppokit-run
+ *        signs (editor::ExplainFailure): each one keeps the words the Studio knows it by, with exit code 1.
+ */
+void RefusalsTheStudioExplains(fs::path const& root)
+{
+    using ppokit::editor::FailureCause;
+    fs::path const project = MakeProject(root / "refusals", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 1);
+    WriteSuite(project, "extra", ">= 0", 1, {}, false);
+    std::string const at = " --project \"" + project.string() + "\"";
+    auto const explained = [&](std::string const& command) {
+        Outcome const outcome = Run(command + at);
+        auto failure = ppokit::editor::ExplainFailure("Run", outcome.code, Lines(outcome.output), project);
+        // Whatever the cause, the sentence never repeats the folder of the project.
+        Check(outcome.code == 1 && !Contains(failure.text, project.string()), command + " is refused with exit code 1: " + outcome.output);
+        return failure;
+    };
+    for (char const* const command : {"eval", "play", "play --model LATEST", "eval --model LATEST"})
+    {
+        auto const failure = explained(command);
+        Check(failure.cause == FailureCause::NoPolicy && fs::path(failure.detail) == fs::path("checkpoints") / "policy.ppokit",
+            std::string(command) + " before any training: no policy, named from the project: " + failure.text);
+    }
+    auto const anyBest = explained("play --best");
+    Check(anyBest.cause == FailureCause::NoBest && anyBest.detail.empty(), "play --best before any BEST: " + anyBest.text);
+    auto const suiteBest = explained("eval --model BEST --suite extra");
+    Check(suiteBest.cause == FailureCause::NoBest && suiteBest.detail == "extra",
+        "eval of a suite without BEST names the suite: " + suiteBest.text);
+
+    // A training promotes the BEST of 'smoke'; 'extra' keeps none of its own: the BEST of the project is evaluated for both.
+    Check(Run("train --updates 1" + at).code == 0, "the project of the refusals trains");
+    Outcome const mixed = Run("eval --best" + at);
+    Check(mixed.code == 0 && Contains(mixed.output, "Model BEST of 'smoke'  ") && !Contains(mixed.output, "no BEST policy yet"),
+        "a suite that keeps no BEST is evaluated with the one BEST of the project: " + mixed.output);
+
+    ppokit::ipc::Supervisor supervisor;
+    auto owner = std::async(std::launch::async, [&] {
+        return Run("train --updates 100000 --max-seconds 15 --control " + supervisor.Endpoint() + at); });
+    Check(PollUntil(supervisor, [&] { return supervisor.Connected(); }), "the training that holds the project started");
+    Check(explained("train --updates 1").cause == FailureCause::AlreadyTraining, "a second training on the project: already training");
+    Check(explained("timeline").cause == FailureCause::AlreadyTraining, "a timeline during a training: already training");
+    supervisor.Request(ppokit::ipc::Command::Stop);
+    Check(PollUntil(supervisor, [&] { return owner.wait_for(std::chrono::seconds(0)) == std::future_status::ready; })
+            && owner.get().code == 0,
+        "the training that held the project stops");
+
+    for (char const* const file : {"training.json", "task.json", "eval/smoke.json"})
+    {
+        std::string const kept = ReadText(project / file);
+        std::ofstream(project / file) << "{ \"schema\": ,,, }";
+        for (char const* const command : {"train --updates 1", "eval", "play"})
+        {
+            auto const failure = explained(command);
+            Check(failure.cause == FailureCause::UnreadableFile && failure.detail == fs::path(file).filename().string()
+                    && Contains(failure.text, "line 1") && !Contains(failure.text, "json.exception"),
+                std::string(command) + " with a broken " + file + ": the file and the place: " + failure.text);
+        }
+        std::ofstream(project / file) << kept;
+    }
+}
+
+/** @brief The sentence of the report on the evaluation X-ray, as report.html of `project` holds it. */
+std::string XraySentenceOfTheReport(fs::path const& project)
+{
+    Outcome const report = Run("report --project \"" + project.string() + "\"");
+    std::string const page = ReadText(project / "checkpoints" / "report.html");
+    std::size_t const start = page.find("X-ray");
+    Check(report.code == 0 && start != std::string::npos, "the report speaks of the X-ray: " + report.output);
+    return start == std::string::npos ? std::string() : page.substr(start, page.find('<', start) - start);
+}
+
+/**
+ * @brief The report says how to record a missing evaluation X-ray with a command for this very
+ *        project (one of its suites) that names no folder of this machine, since the page is shared:
+ *        run as written in the project folder, it records what the audit then looks at.
+ */
+void XrayCommandIsTheOneOfTheProject(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "xray command", 100.0);
+    WriteSuite(project, "extra", ">= 0", 0, {}, false);
+    WriteSuite(project, "smoke", ">= 0", 1);
+    // "extra" comes first in eval/ but runs on demand only: the suite of the training is the one to record.
+    Json extra = ReadJson(project / "eval" / "extra.json");
+    extra.erase("during_training");
+    WriteJson(project / "eval" / "extra.json", extra);
+    std::string const at = " --project \"" + project.string() + "\"";
+    Check(Run("train --updates 1" + at).code == 0, "the project of the X-ray command trains");
+    std::string const missing = XraySentenceOfTheReport(project);
+    std::string const command = "eval --project . --suite smoke --model LATEST --replay --xray";
+    Check(Contains(missing, "To record one, in the project folder: ppokit-run " + command) && !Contains(missing, "DIR")
+            && !Contains(missing, "NAME"),
+        "the command to record the X-ray is whole, with a suite of the project: " + missing);
+    Check(!Contains(ReadText(project / "checkpoints" / "report.html"), root.string()),
+        "the page, which is shared, names no folder of this machine");
+    fs::path const before = fs::current_path();
+    fs::current_path(project);
+    Outcome const recorded = Run(command);
+    fs::current_path(before);
+    Check(recorded.code == 0 && fs::exists(project / "checkpoints" / "evaluation_smoke.xray"),
+        "run as written in the project folder, the command records the X-ray: " + recorded.output);
+    // The action of this task is continuous, which the audit does not replay: recording again would
+    // change nothing, so the answer is the reason and no longer the command.
+    std::string const after = XraySentenceOfTheReport(project);
+    Check(Contains(after, "X-ray unavailable: this check requires one agent") && !Contains(after, "To record"),
+        "once recorded, the X-ray of a task the audit cannot replay says why: " + after);
+}
+
 #ifndef _WIN32
 /** @brief Longest wait for a child process, in polls of ChildPoll. */
 constexpr int ChildPolls = 12000;
@@ -2503,6 +2854,45 @@ void SignalStopsACampaignAndIsNoSuccess(fs::path const& root)
     Check(atBoundary.code == 3 && Contains(atBoundary.output, "checkpoint saved.")
             && Contains(atBoundary.output, "Suite 'late' did not pass by update "),
         "SIGTERM before --until-passed is reached exits 3, not 0: " + atBoundary.output);
+}
+
+/**
+ * @brief The status the Studio reads says where the curriculum stands from the start of the
+ *        run and at each stage it reaches, without waiting for a checkpoint.
+ */
+void CurriculumStatusFollowsTheRun(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "status-follows", 100.0);
+    WriteJson(project / "curriculum.json", Json{{"schema", "ppokit.curriculum/1"}, {"id", "status"},
+        {"stages", Json::array({{{"name", "first"}, {"payload", Json::object()}, {"promotion", {{"source", "updates"}, {"updates", 2}}}},
+            {{"name", "second"}, {"payload", Json::object()}, {"promotion", {{"source", "updates"}, {"updates", 1000000}}}}})}});
+    Json manifest = ReadJson(project / "project.json");
+    manifest["externalCurriculum"] = "curriculum.json";
+    manifest["externalCurriculumProgress"] = "checkpoints/curriculum-status.json";
+    WriteJson(project / "project.json", manifest);
+    fs::path const status = project / "checkpoints" / "curriculum-status.json";
+    fs::path const output = root / "status-follows.txt";
+    // No checkpoint before the stop: --save-every is far beyond what the run reaches.
+    pid_t const child = StartRunner({"train", "--updates", "1000000", "--save-every", "1000000", "--fresh", "--project",
+            project.string()}, output);
+    bool const started = child > 0 && WaitForUpdates(project, 1);
+    bool const atStart = fs::exists(status);
+    bool const reached = WaitForUpdates(project, 3) && WaitForFile(status);
+    // The status of the second stage is written right after the update that passes the first.
+    bool second = false;
+    for (int poll = 0; poll < ChildPolls && reached && !second; ++poll)
+    {
+        std::ifstream stream(status);
+        Json const read = Json::parse(stream, nullptr, false);
+        second = read.is_object() && read.value("stage", "") == "second" && read.value("index", 0) == 1;
+        if (!second) std::this_thread::sleep_for(ChildPoll);
+    }
+    bool const unsaved = !fs::exists(project / "checkpoints" / "generation.json");
+    kill(child, SIGTERM);
+    Outcome const stopped = FinishRunner(child, output);
+    Check(started && atStart, "the status of the curriculum exists from the first update, before any checkpoint");
+    Check(second && unsaved, "a stage reached between two checkpoints is in the status at once: " + stopped.output);
+    Check(stopped.code == 0, "the run stops as asked: " + stopped.output);
 }
 #endif
 
@@ -3465,6 +3855,12 @@ void DecisionXray(fs::path const& root)
                 && report.at("decisions") == total && report.at("episodes") == xray.episodes.size()
                 && report.at("critic_values_checked") == true && !report.contains("action_counts"),
             "team audit: count available decisions by slot across episodes: " + audit.output);
+        // The same audit is the X-ray line of the report, which finds the recording by itself.
+        Outcome const page = Run("report --project \"" + team.string() + "\"");
+        Check(page.code == 0
+                && Contains(ReadText(team / "checkpoints" / "report.html"),
+                    "the agent of update 3 makes the same " + std::to_string(total) + " decisions again. Critic values checked."),
+            "the report of the team reads its evaluation X-ray: " + page.output);
         std::string const strict = "xray-audit --require-critic-values --project \"" + team.string()
             + "\" --policy checkpoints/policy.ppokit --xray-file checkpoints/evaluation_smoke.xray";
         Outcome const verified = Run(strict);
@@ -3616,6 +4012,25 @@ void MemoryOnSeveralEnvironments(fs::path const& root)
     Outcome const alone = Run("train --updates 2 --fresh --project \"" + single.string() + "\"");
     Check(alone.code == 0 && Contains(alone.output, "update 2/2"),
         "networks with memory train on one environment: " + alone.output);
+}
+
+/**
+ * @brief The audit of the evaluation X-ray does not replay a network with memory: once recorded, the
+ *        report says so and gives no command, since recording again would end the same way.
+ */
+void XrayOfANetworkWithMemory(fs::path const& root)
+{
+    fs::path const project = MakeMemoryProject(root / "memory-xray", 1);
+    WriteSuite(project, "smoke", ">= 0", 1);
+    std::string const at = " --project \"" + project.string() + "\"";
+    Check(Run("train --updates 1 --fresh" + at).code == 0, "the project with memory of the X-ray trains");
+    Outcome const recorded = Run("eval" + at + " --suite smoke --model LATEST --replay --xray");
+    Check(recorded.code == 0 && fs::exists(project / "checkpoints" / "evaluation_smoke.xray"),
+        "the X-ray of a network with memory is recorded: " + recorded.output);
+    std::string const said = XraySentenceOfTheReport(project);
+    Check(said.rfind("X-ray unavailable: this check does not replay a network with memory (gru, lstm).", 0) == 0
+            && !Contains(said, "To record"),
+        "the X-ray of a network with memory says why it is not checked, without a command to run again: " + said);
 }
 
 /** @brief A learner call written down by tests/networks/recording_network.cpp: its name and numbers. */
@@ -5222,11 +5637,16 @@ int main()
         BestFollowsTheCurriculumStage(root);
         CurriculumProgressSurvivesAPause(root);
         NoCurriculumOptionKeepsTheProgress(root);
+        ChangedCurriculumRestartsAtTheStageReached(root);
+        CompletedCurriculumSaysNothingIsLeft(root);
+        BestOfTheProjectForASuiteWithoutOne(root);
         RefusedFreshRunKeepsTheFormerRun(root);
         CampaignEndsTraining(root);
         RunState(root);
         FreshAfterSuiteEdits(root);
         ConcurrentWriters(root);
+        RefusalsTheStudioExplains(root);
+        XrayCommandIsTheOneOfTheProject(root);
         Contracts(root);
         ActionKindChange(root);
         Team(root);
@@ -5246,6 +5666,7 @@ int main()
         SignalEndsAPause(root);
         SecondSignalEndsTheRun(root);
         SignalStopsACampaignAndIsNoSuccess(root);
+        CurriculumStatusFollowsTheRun(root);
         SignalEndsABenchWithoutLeftovers(root);
         SearchesCopyOneSnapshot(root);
 #endif
@@ -5259,6 +5680,7 @@ int main()
         DecisionXray(root);
         TeamOnSeveralEnvironments(root);
         MemoryOnSeveralEnvironments(root);
+        XrayOfANetworkWithMemory(root);
         TeamMemoryOnSeveralEnvironments(root);
         SeparateManifestRuns(root);
         Bench(root);
