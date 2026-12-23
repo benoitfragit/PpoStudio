@@ -55,15 +55,25 @@ struct Member final
 class FormDrawer final
 {
 public:
-    FormDrawer(SettingsFormAccess* access, std::string const& currentRecord) noexcept
-        : access_(access), currentRecord_(currentRecord)
+    /** @param placeTooltips Whether a label says, on hover, where its value is in the file. */
+    FormDrawer(SettingsFormAccess* access, std::string const& currentRecord, bool placeTooltips = true) noexcept
+        : access_(access), currentRecord_(currentRecord), placeTooltips_(placeTooltips)
     {
     }
 
     /** @brief Draws the whole form of `value`, found at `pointer` in its file. */
     void Draw(SettingsJson const& value, Pointer const& pointer);
-    /** @brief Draws the widget of one setting alone: a plain value or a short list. */
-    void DrawSetting(SettingsJson const& value, Pointer const& pointer) { DrawValue(value, pointer, false); }
+    /**
+     * @brief Draws the widget of one setting alone: a plain value or a short list.
+     * @param narrow True for a field inside a sentence: the width of a value of a list.
+     */
+    void DrawSetting(SettingsJson const& value, Pointer const& pointer, bool narrow)
+    {
+        if (!narrow || value.is_structured() || !DrawWidget(value, pointer, ImGui::GetFontSize() * ListValueWidthInEms))
+        {
+            DrawValue(value, pointer, false);
+        }
+    }
 
 private:
     /** @brief Draws a container: its plain members as rows, then its tables and groups. */
@@ -94,6 +104,7 @@ private:
 
     SettingsFormAccess* access_;
     std::string const& currentRecord_;
+    bool placeTooltips_ = true;
 };
 
 /** @brief "Stages (7)": the caption of a table or a group, with its number of entries. */
@@ -294,7 +305,7 @@ void FormDrawer::DrawFields(std::vector<Member> const& members)
         ImGui::AlignTextToFramePadding();
         ImGui::TextWrapped("%s", member.label.c_str());
         // The tooltip says where the value is in the file.
-        ItemTooltip(member.pointer.to_string().c_str());
+        if (placeTooltips_) ItemTooltip(member.pointer.to_string().c_str());
         ImGui::TableNextColumn();
         ImGui::AlignTextToFramePadding();
         DrawValue(*member.value, member.pointer, false);
@@ -432,7 +443,7 @@ void FormDrawer::DrawSection(Member const& member, int depth)
     // Top-level sections look like the groups of the Training page; nested ones are indented.
     bool const open = depth == 0 ? ImGui::CollapsingHeader(title.c_str(), ImGuiTreeNodeFlags_DefaultOpen)
                                  : ImGui::TreeNodeEx(title.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth);
-    ItemTooltip(path.c_str());
+    if (placeTooltips_) ItemTooltip(path.c_str());
     if (!open)
     {
         return;
@@ -501,9 +512,9 @@ void FormDrawer::DrawMembers(std::vector<Member> const& members, int depth)
 } // namespace
 
 void DrawSettingsForm(SettingsJson const& value, SettingsJson::json_pointer const& pointer,
-    SettingsFormAccess* access, std::string const& currentRecord)
+    SettingsFormAccess* access, std::string const& currentRecord, bool placeTooltips)
 {
-    FormDrawer drawer(access, currentRecord);
+    FormDrawer drawer(access, currentRecord, placeTooltips);
     ImGui::PushID(pointer.to_string().c_str());
     drawer.Draw(value, pointer);
     ImGui::PopID();
@@ -596,12 +607,12 @@ EditableLayout LayOutEditable(SettingsJson const& document, SettingsFormAccess c
     return layout;
 }
 
-void DrawEditableSetting(SettingsJson const& document, std::string const& pointer, SettingsFormAccess& access)
+void DrawEditableSetting(SettingsJson const& document, std::string const& pointer, SettingsFormAccess& access, bool narrow)
 {
     Pointer const where(pointer);
     std::string const noCurrentRecord;
     FormDrawer drawer(&access, noCurrentRecord);
-    drawer.DrawSetting(document.at(where), where);
+    drawer.DrawSetting(document.at(where), where, narrow);
 }
 
 } // namespace ppokit::studio

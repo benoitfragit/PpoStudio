@@ -1247,6 +1247,21 @@ void TracksUnsavedChanges(HeadlessImGui& imgui, schema::TaskSchema const& task)
     Check(view.Dirty() && view.UnsavedChangesText() == "undid a saved change", "undoing past the save is a change to save");
     imgui.Chord(view, ImGuiKey_Y);
     Check(!view.Dirty() && view.UnsavedChanges().empty(), "redoing it leaves nothing to save");
+
+    // The file is written by another program while the page has a change to save.
+    std::string const theirs = "{ \"written\": \"elsewhere\" }";
+    std::ofstream(graphPath) << theirs;
+    view.DropBlock("MLP", ImVec2(700.F, 400.F));
+    char const* const refusal = "Not saved: network.json changed on disk. Save again to replace it.";
+    Check(!view.Save() && !view.Save() && ReadFile(graphPath) == theirs, "a launch that saves never overwrites the file of another program");
+    imgui.Chord(view, ImGuiKey_S);
+    Check(ReadFile(graphPath) == theirs && view.Dirty() && imgui.FrameText(view).find(refusal) != std::string::npos,
+        "Ctrl+S says it first: " + imgui.FrameText(view));
+    std::ofstream(graphPath) << theirs << "\n";
+    imgui.Chord(view, ImGuiKey_S);
+    Check(ReadFile(graphPath) == theirs + "\n" && view.Dirty(), "a file changed once more is said again");
+    imgui.Chord(view, ImGuiKey_S);
+    Check(!view.Dirty() && ReadFile(graphPath).find("gru_1") != std::string::npos, "pressed again, it replaces the file");
     std::filesystem::remove_all(folder);
 }
 

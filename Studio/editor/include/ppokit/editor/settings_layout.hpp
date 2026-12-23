@@ -28,6 +28,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -133,18 +134,26 @@ struct CurriculumProgress final
     std::size_t index = 0;
     std::size_t count = 0;
     bool completed = false;
-    /** @brief "Stage 1 of 2: near", or "Completed: all 2 stages validated". */
+    /** @brief Update of the training the status was written at. */
+    std::uint64_t update = 0;
+    /** @brief "Stage 1 of 2: near", or "Completed: all 2 stages passed". */
     std::string position;
-    /** @brief "Moves on when 80 % of 50 episodes succeed." */
+    /**
+     * @brief "Moves on when 80 % of 50 episodes succeed."; for the last stage, which nothing
+     *        follows, "The curriculum is completed when 80 % of 50 episodes succeed.".
+     */
     std::string rule;
-    /** @brief "Current window: 22 successes in 31 episodes.", empty when it does not apply. */
+    /** @brief "71 % success over 31 of 50 episodes"; empty before the first episode, or when episodes are not counted. */
     std::string window;
+    /** @brief True when the stage is passed on the episodes of the training: `window` then says where it stands. */
+    bool countsEpisodes = false;
     /** @brief Last decision of the curriculum engine, as it worded it. */
     std::string reason;
     /**
-     * @brief The standing in a few words, for a subtitle:
-     *        "curriculum stage 3 of 6 (downwind) · 78 % success, next stage at 92 %",
-     *        "curriculum completed (6 stages)".
+     * @brief The standing on one short line, for the page of the run:
+     *        "Stage 3 of 6: downwind · 78 % success, moves on at 92 %",
+     *        "Stage 6 of 6: full · 44 % success, completes at 80 %" (the last stage is not passed yet),
+     *        "Curriculum completed: all 6 stages passed".
      */
     std::string summary;
 };
@@ -155,13 +164,45 @@ struct CurriculumProgress final
  */
 std::optional<CurriculumProgress> ReadCurriculumProgress(SettingsJson const& status);
 
+/** @brief "Stage 2 of 3: far": a stage by its place (`index` counts from 0) and its name. */
+std::string StagePosition(std::size_t index, std::size_t count, std::string const& name);
+
+/**
+ * @brief A promotion rule cut around the numbers of the curriculum file it is made of, so
+ *        that a page may put a field in place of each number.
+ * @details "Moves on when 80 % of 50 episodes succeed." is the words "Moves on when",
+ *          "% of", "episodes succeed." around the values of "threshold" and "window".
+ */
+struct PromotionSentence final
+{
+    /** @brief The words, in order; one more than `fields`. */
+    std::vector<std::string> words;
+    /** @brief Keys of the "promotion" of the stage whose values go between the words. */
+    std::vector<std::string> fields;
+    /** @brief Those values as the sentence shows them ("80" for a threshold of 0.8 counted in percent). */
+    std::vector<std::string> values;
+    /** @brief True when "threshold" is a share of episodes, shown in percent. */
+    bool percent = false;
+    /** @brief What follows the sentence: a held stage, a time limit. Empty for most stages. */
+    std::string notes;
+};
+
+/**
+ * @brief The promotion rule of a stage of a curriculum plan, cut around its numbers.
+ * @param stage A stage of the plan ppokit-run executes (runtime::LoadOrchestrationPlan).
+ * @param last True for the last stage of the plan: passing it completes the curriculum.
+ */
+PromotionSentence PromotionWords(runtime::OrchestrationStage const& stage, bool last);
+
 /**
  * @brief The promotion rule of a stage of a curriculum plan, in one or two sentences:
  *        "Moves on when 80 % of 50 episodes succeed.", with the same words as the rule of a
  *        status (CurriculumProgress::rule).
  * @param stage A stage of the plan ppokit-run executes (runtime::LoadOrchestrationPlan).
+ * @param last True for the last stage of the plan, which nothing follows: "The curriculum is
+ *        completed when 80 % of 50 episodes succeed.".
  * @return The sentence; it also says a held stage and a time limit.
  */
-std::string PromotionRule(runtime::OrchestrationStage const& stage);
+std::string PromotionRule(runtime::OrchestrationStage const& stage, bool last = false);
 
 } // namespace ppokit::editor

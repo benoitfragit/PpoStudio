@@ -27,6 +27,8 @@
  */
 #pragma once
 
+#include "assistant_xray.hpp"
+
 #include "ppokit/editor/learning_guide.hpp"
 #include "ppokit/editor/live_weights.hpp"
 #include "ppokit/editor/probe_series.hpp"
@@ -70,8 +72,13 @@ public:
     explicit TrainingDashboardView(std::filesystem::path journal, std::filesystem::path checkpoints = {},
         std::optional<schema::Project> project = {});
 
-    /** @brief Draws the state of the run, its summary line and the tabs in the current ImGui window. */
-    void Draw(std::string const& where = {});
+    /**
+     * @brief Draws the state of the run, its summary line and the tabs in the current ImGui window.
+     * @param where The run in a few words, for the first line; Subtitle() when empty.
+     * @param stage Where the curriculum of the project stands ("Stage 1 of 2: pair · ..."), on a
+     *        line of its own that wraps: it stays readable however narrow the page is. Empty without curriculum.
+     */
+    void Draw(std::string const& where = {}, std::string const& stage = {});
     /** @brief "Update 4210 · trained 3 h 05": the run in a few words, for the header of the page; empty without journal. */
     std::string Subtitle() const;
     /**
@@ -122,8 +129,21 @@ public:
     void TrainingStarted();
     /** @brief The training the studio started has ended: what the journal holds now is no longer being written. */
     void TrainingEnded();
+    /** @brief Whether the training passed the last stage of its curriculum: a run that missed its goal is then not told to train longer. */
+    void SetCurriculumCompleted(bool completed);
     /** @brief Whether the journal on screen belongs to a run that still trains, also one started elsewhere. */
     bool Trains() const;
+    /**
+     * @brief Audits the evaluation X-ray of the latest policy in the background, as "Check evaluation X-ray"
+     *        does. When none was recorded, TakeXrayRequest asks for one, once.
+     */
+    void CheckXray();
+    /** @brief The suite whose X-ray the page asks the studio to record; it then answers with XrayRecorded. */
+    std::optional<std::string> TakeXrayRequest() { return std::exchange(xrayRequest_, std::nullopt); }
+    /** @brief The recording asked for has ended, or could not start: the audit looks again and says what it finds. */
+    void XrayRecorded();
+    /** @brief Whether that audit, or the recording it waits for, still runs. */
+    bool CheckingXray() const noexcept { return audit_.valid() || recordingXray_; }
 
 private:
     /** @brief SetSelected for the tab requested by SelectTab. */
@@ -155,6 +175,9 @@ private:
     void DrawRewardCurves();
     void DrawCompare();
     void DrawLearning();
+    /** @brief Takes the answer of the audit, or the request to record that it calls for. */
+    void PollXray();
+    void StartXrayAudit();
     /** @brief One question: its technical name, its verdict with a link to the setting, its curves. */
     void DrawQuestion(editor::LearningQuestion const& question);
     /** @brief The curve of a PPO statistic of the journal, or null. */
@@ -179,8 +202,13 @@ private:
     std::optional<schema::Project> project_;
     std::vector<std::string> findings_;
     std::string auditText_;
-    std::future<std::string> audit_;
+    std::future<tools::XrayCheck> audit_;
     bool discardAudit_ = false;
+    std::optional<std::string> xrayRequest_;
+    /** @brief From the request of a recording to its end. */
+    bool recordingXray_ = false;
+    /** @brief The audit that runs follows a recording: it asks for no other. */
+    bool xrayRecorded_ = false;
     /** @brief The report being written: its error, empty when it worked. */
     std::future<std::string> report_;
     std::string reportText_;
@@ -210,6 +238,9 @@ private:
     std::vector<editor::Series> metricSeries_;
     std::vector<editor::HealthCard> health_;
     editor::RunSummary summary_;
+    /** @brief The summary once the run no longer trains (editor::SummariseEndedRun). */
+    editor::RunSummary endedSummary_;
+    bool curriculumCompleted_ = false;
     std::vector<editor::LearningQuestion> questions_;
     std::vector<editor::ChannelShare> breakdown_;
     /** @brief Time of the last update that has a timing, and of the whole run (Speed). */

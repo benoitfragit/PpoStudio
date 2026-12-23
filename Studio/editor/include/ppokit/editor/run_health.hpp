@@ -54,6 +54,11 @@ struct HealthCard final
     std::string metric;
     /** @brief The journal has not reached the minimum update count for this comparison. */
     bool tooEarly = false;
+    /**
+     * @brief On the episode return: the curriculum stage the last update trained in; empty for
+     *        a run without curriculum, which no sentence then mentions.
+     */
+    std::string stage;
 };
 
 /** @brief Updates averaged for the latest value, and distance of the trend comparison. */
@@ -95,6 +100,39 @@ struct RunSummary final
  *         and "too early" or "inconclusive" when the return has no trend.
  */
 RunSummary SummariseRun(std::vector<HealthCard> const& cards);
+
+/**
+ * @brief The test a training ended short of, and how far: "'pong_validation' at 40 % of 95 %".
+ * @details Reads the campaigns played on the last update of the journal: a training ends on
+ * one for each suite it runs, so an older campaign belongs to another run or to a suite since
+ * taken off the training. A campaign falls short when a condition does not hold, or the
+ * further conditions of its goal; the first such condition is quoted, with its metric when
+ * the suite has several ("... (stopped.rate)"). A rate reads as a percentage, a limit not to
+ * exceed as "at 30 %, over the limit of 10 %". Numbers are written whole when they are
+ * ("95 %"), never with an exponent, and a value short of its threshold never reads as
+ * reaching it ("94.96 % of 95 %", not "95 % of 95 %").
+ * @param log The journal of the run.
+ * @param suite The suite the training had to pass (train --until-passed): only its campaign
+ *        is read. Empty for every suite of that last evaluation, in their order.
+ * @return Empty when those campaigns passed, or when the last update was not evaluated.
+ */
+std::string GoalShortfall(runtime::RunLog const& log, std::string const& suite = {});
+
+/**
+ * @brief Sums up a run that no longer trains: SummariseRun, except that a run that ended short
+ *        of its tests says "Goal not reached." first, whatever its checks say.
+ * @details What the checks found follows the goal in the sentence ("... Worth a look: critic
+ * fit."); a run whose checks are green says what to do: train longer while the return was
+ * rising, else read the reasons the Learning assistant gives when it gives some, and check
+ * the rewards when it gives none (the assistant then only sends back to the evaluations).
+ * @param cards The cards of RunHealth.
+ * @param log The journal the cards were read from.
+ * @param assistantHasLeads Whether LearningAssistant found something for this journal.
+ * @param curriculumCompleted The run passed the last stage of its curriculum: training longer
+ *        trains nothing more, so the advice is to change the curriculum.
+ */
+RunSummary SummariseEndedRun(std::vector<HealthCard> const& cards, runtime::RunLog const& log, bool assistantHasLeads,
+    bool curriculumCompleted = false);
 
 /** @brief One statistic behind a learning question: its latest value and what it means. */
 struct LearningFigure final

@@ -47,7 +47,22 @@ The top bar names the project and what is running. It holds **Train**, **Evaluat
 **Play** (Pause and Stop while a program runs; Stop asks the run to save at the next update
 boundary, Kill ends it at once). Unsaved network or training changes are saved before a
 launch. A training that `project.json` stops at a goal (`--until-passed`) ends with "Goal reached at
-update N. Press Play to watch it."
+update N. Press Play to watch it." A training whose last test did not pass says which test and how
+far it is: "Goal not reached: 'pong_validation' at 40 % of 95 %. Press Train to continue, or Play to
+watch BEST (update 150)."
+
+**Evaluate** and **Play** are dimmed while the project has no trained agent ("Train first."), or when
+Launch settings ask for the BEST and no test keeps one; they come back once a training has saved an
+agent. A test that keeps no BEST of its own is evaluated with the BEST of the project when there is
+exactly one, and the status says whose it is ("Model: BEST of 'my_pong_validation', update 150").
+A program that fails says why in the same line, and what to press next: the project is busy in another
+window or a terminal, a file does not read (with the line), an agent file is missing, the program was
+killed. The Console keeps everything it printed. Closing the game window of Play (Esc, or its close
+button) ends Play, and so does opening a replay, which takes that window; a training goes on without it.
+
+A file changed in another editor is read again by itself, within a second or two. A page with unsaved
+changes keeps them, and its Save then writes nothing: "Not saved: the file changed on disk. Press
+Revert, then change it again." On the Network page, a second Ctrl+S replaces the file.
 
 **Launch settings...** opens a small panel with the choices of this window: **Start** (as the project
 says, continue, or from scratch: the former run is archived), **Length** (more updates, or up to an
@@ -66,7 +81,8 @@ If an older module refuses the option, uncheck it or update the runner and graph
 module together. This choice stays in the current window.
 
 The menu has six entries, in the order of the work. Two of them have tabs. An amber dot marks
-a page whose files have a problem: hover over it to read the message. A green dot marks a
+a page whose files have a problem: hover over it to read the message. Once the file is repaired
+and saved, in any editor, the page reads it again by itself. A green dot marks a
 training in progress, a grey ring unsaved changes. A **?** beside a name holds its explanation:
 hover over it.
 
@@ -105,14 +121,40 @@ The line under the table says what the next Train takes, or which other weight t
 live in **Progress**, for example).
 **Try a change...** and **Find good settings** train copies, with the weights of the library.
 For the rest, the environment library sets the task: click **Open task.json**, change it, then rebuild. **Change a kind** changes the type of an action here;
-it needs a rebuild and a new training too. **Show details** gives the files and the scenario parameters.
+it needs a rebuild and a new training too. **Show details** gives the files and, when the project
+has a curriculum, the scenario parameters a stage can set.
 
 **Settings** exists only when the project has a settings file. A value is editable only where the
 environment allows it.
 
 **Curriculum** exists only when `project.json` declares a curriculum, as the templates do. It holds
-the switch **Use a curriculum** (`"curriculumEnabled"` in `project.json`), then the stages of
-`curriculum.json` and the progress of the current run. Switching it off keeps both.
+the switch **Use a curriculum** (`"curriculumEnabled"` in `project.json`), then where the training
+stands ("Stage 1 of 2: pair", with the share of its last episodes that succeed, or "Completed: all 2
+stages passed") and the stages of `curriculum.json` as a row of buttons. Switching it off keeps both.
+
+A stage shows its rule as one sentence, "Moves on when 80 % of 50 episodes succeed." (for the last
+stage, "The curriculum is completed when ..."), and what it sets in the environment. The numbers of
+the sentence and the values the stage sets are fields: type a new one, then **Save** (**Revert**
+drops the changes). A share of episodes is between 1 and 100 %, and at least 1 episode is counted.
+Two numbers of a parameter `task.json` declares with a range read "Team size from [2] to [2]":
+the environment draws between them; the tooltip of the name says what the task allows. Before it
+writes the file, Save reads it with the reader of `ppokit-run` and compares the values you changed
+with what `task.json` lets a stage set (`"scenario"`): a file a training would refuse is not
+written, and the page says why ("Not saved: Stage 'pair' sets Team size from 2 to 5: the task
+allows 2 to 3."). Stage names, new stages and the metric a rule counts are changed in the file:
+**Open the file**, at the bottom of the page, which reads it again once it is written. A file that
+no longer reads is said at the top of the page with its line; Train then starts nothing until it
+is fixed.
+
+A training keeps its progress in the curriculum it was trained with. After a change, the next
+**Train** keeps the trained agent and starts the stage it had reached again; the save says so
+("Saved. Train restarts at stage 2 (trio)."), and so do the Overview and Progress until that Train. A
+stage added after the last one, once all are passed, simply goes on ("Train goes on at stage 3
+(quartet)."). To train a stage that is already passed again: **Launch settings > Start > From
+scratch**. Switching the curriculum off and on changes none of this. Once every stage is passed, the training ends on "Curriculum completed at update 53.
+Press Play to watch it.", and Train then starts nothing and says how to train further:
+"Curriculum completed: nothing left to train. Change a stage or switch off "Use a curriculum" to
+train further."
 
 ### Network
 
@@ -175,7 +217,12 @@ trial keeps its runs in `checkpoints/seed-trials/`: you can delete that folder t
 ### Training: Progress
 
 The curves and the health of the last training, live while it runs, read from
-`checkpoints/metrics.jsonl`. A summary line says in plain words whether it goes well.
+`checkpoints/metrics.jsonl`. A summary line says in plain words whether it goes well and, once the
+training has ended, whether its last test passed ("Goal not reached. 'pong_validation' at 40 % of
+95 %. The return was still rising: train longer."). With a
+curriculum, the line above it says where it stands: "Stage 1 of 2: pair · 62 % success, moves on
+at 80 %" (for the last stage, "completes at 80 %"), then "Curriculum completed: all 2 stages
+passed". Its figures are those of the last checkpoint; the stage is named from the first update.
 
 **Open report** writes the page of [`ppokit-run report`](cli.md#report) as `checkpoints/report.html` and
 opens it in your browser: the verdict, the curves with what they mean, and the learning
@@ -192,7 +239,8 @@ Six tabs give the detail:
   known problem pattern.
   Compare a reference first to include its comparability result. Choose
   **Check evaluation X-ray** for a background audit. A new journal snapshot
-  invalidates an earlier audit. No settings change.
+  invalidates an earlier audit. No settings change. When the project has no X-ray of its latest
+  policy, the button records one first: it plays the validation suite, then checks it.
   Below it are at most three questions (is the policy changing at a safe pace, is it still
   exploring, does the critic track changes in its targets), each with a verdict and curves.
   A suggested setting links to **Training → Settings**. Explained variance alone cannot tell you

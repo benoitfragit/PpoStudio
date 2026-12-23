@@ -41,6 +41,8 @@ constexpr float StateColumnInEms = 12.F;
 constexpr float SettingRowPaddingInEms = 0.55F;
 /** @brief Thickness of a thin bar, in font sizes. */
 constexpr float ThinBarInEms = 0.25F;
+/** @brief How long a link that copied something reads "Copied". */
+constexpr double CopiedSeconds = 2.0;
 
 /** @brief Middle of each action of the header drawn last (ViewActionCenter). */
 std::vector<ImVec2> lastActionCenters;
@@ -397,6 +399,23 @@ bool SettingState(SettingMark mark, char const* note)
     bool const reset = ImGui::TextLink("Reset");
     ImGui::PopID();
     return reset;
+}
+
+bool CopyLink(char const* label, std::string const& text)
+{
+    ImGui::PushID(label);
+    ImGuiStorage* const storage = ImGui::GetStateStorage();
+    ImGuiID const key = ImGui::GetID("copied-until");
+    bool const copied = ImGui::GetTime() < static_cast<double>(storage->GetFloat(key, 0.F));
+    // One identifier for both readings: the link stays the same item while its words change.
+    bool const clicked = ImGui::TextLink(copied ? "Copied###link" : (std::string(label) + "###link").c_str());
+    if (clicked)
+    {
+        ImGui::SetClipboardText(text.c_str());
+        storage->SetFloat(key, static_cast<float>(ImGui::GetTime() + CopiedSeconds));
+    }
+    ImGui::PopID();
+    return clicked;
 }
 
 bool AdvancedSettingsLink(std::size_t count, bool& shown)

@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,12 @@ struct Project;
 }
 
 namespace ppokit::tools {
+/** @brief The task or its networks are of a kind the analysis does not replay: recording again changes nothing. */
+struct XrayUnsupported final : std::invalid_argument
+{
+    using std::invalid_argument::invalid_argument;
+};
+
 struct XrayAudit final
 {
     std::string policySha256;

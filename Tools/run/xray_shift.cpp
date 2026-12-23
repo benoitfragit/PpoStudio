@@ -21,11 +21,20 @@
 
 namespace ppokit::tools {
 
+namespace {
+
+/** @brief Why a recording of a network with memory is refused: its decisions depend on the steps before. */
+constexpr char const* MemoryNotReplayed = "X-ray analysis does not replay a network with memory (gru, lstm)";
+
+} // namespace
+
 void RequireShiftHeader(view::XrayHeader const& header)
 {
-    if (!header.verified || header.recurrent || header.agentCapacity != 1 || !header.update)
+    // Not a fault of the recording: a new one of the same network would be refused too.
+    if (header.recurrent) throw XrayUnsupported(MemoryNotReplayed);
+    if (!header.verified || header.agentCapacity != 1 || !header.update)
     {
-        throw std::invalid_argument("X-ray analysis needs a verified, non-recurrent single-agent recording with an update");
+        throw std::invalid_argument("X-ray analysis needs a verified single-agent recording with an update");
     }
 }
 
@@ -35,14 +44,14 @@ void RequireSupportedActor(XrayProbeSetup const& setup, bool team)
 {
     if (!setup.task || !setup.graphs)
     {
-        throw std::invalid_argument("X-ray analysis requires a task and its networks");
+        throw XrayUnsupported("X-ray analysis requires a task and its networks");
     }
     auto const& task = *setup.task;
     if (!team && (task.maximumAgents != 1 || task.actions.size() != 1 || task.actionSize != 1
         || task.actions.front().head != schema::ActionHead::Categorical || task.actions.front().maskOffset
         || !task.activities.empty()))
     {
-        throw std::invalid_argument("X-ray analysis requires one agent and one unmasked, always active categorical action");
+        throw XrayUnsupported("X-ray analysis requires one agent and one unmasked, always active categorical action");
     }
     for (auto const* network : {&setup.graphs->actor, &setup.graphs->critic})
     {
@@ -50,11 +59,11 @@ void RequireSupportedActor(XrayProbeSetup const& setup, bool team)
         {
             if (block.type == schema::BlockType::Embedding)
             {
-                throw std::invalid_argument("X-ray analysis cannot distinguish discrete embedding inputs");
+                throw XrayUnsupported("X-ray analysis cannot distinguish discrete embedding inputs");
             }
             if (block.type == schema::BlockType::Component)
             {
-                throw std::invalid_argument("X-ray analysis does not support component DLL blocks");
+                throw XrayUnsupported("X-ray analysis does not support component DLL blocks");
             }
         }
     }
@@ -468,8 +477,10 @@ XrayAudit AuditProjectDecisions(schema::Project const& project, std::filesystem:
     bool const team = header.agentCapacity > 1;
     if (!team)
         RequireShiftHeader(header);
-    else if (!header.verified || header.recurrent || !header.update || !header.hasCriticInput)
-        throw std::invalid_argument("team audit needs verified feed-forward decisions with an update and critic inputs");
+    else if (header.recurrent)
+        throw XrayUnsupported(MemoryNotReplayed);
+    else if (!header.verified || !header.update || !header.hasCriticInput)
+        throw std::invalid_argument("team audit needs verified decisions with an update and critic inputs");
     audit.policySha256 = header.policySha256;
     audit.taskContract = header.taskContract;
     audit.update = *header.update;

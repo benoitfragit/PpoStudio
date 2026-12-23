@@ -28,7 +28,11 @@
  * once the new run has been accepted (learner, curriculum, options, environment, observers), so
  * a run that is refused leaves the former one in place. `--no-curriculum` and the
  * project switch ("curriculumEnabled": false) pause the curriculum the same way: a resumed run
- * carries its progress unchanged until it runs again.
+ * carries its progress unchanged until it runs again. A resumed run refuses the progress of a
+ * curriculum file that changed since the checkpoint; `--restart-curriculum` keeps the learner
+ * and starts the changed curriculum again instead: at `--curriculum-stage`, else at the stage
+ * the training had reached when the changed file still has a stage of that name, else at the
+ * first one (editor::ResumeOfCurriculumState, the rule the Studio announces).
  *
  * transfer: a checkpoint trained in another environment (task.json "contract", e.g. the T-6
  * for the PC-7) is refused by train, eval and play; `transfer` makes it this project's
@@ -91,6 +95,9 @@
 #include "ppokit_run_tools.hpp"
 #include "stop_request.hpp"
 #include "xray_probe.hpp"
+#include "ppokit/editor/curriculum_document.hpp"
+#include "ppokit/editor/run_training_state.hpp"
+#include "ppokit/editor/trained_agents.hpp"
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/component/native_module.hpp"
@@ -199,6 +206,11 @@ struct Options final
      *        carries the curriculum progress unchanged for when the curriculum runs again.
      */
     bool noCurriculum = false;
+    /**
+     * @brief On resume, a curriculum file that changed since the checkpoint starts again with
+     *        the learner as trained, instead of being refused.
+     */
+    bool restartCurriculum = false;
     /** @brief Start a historical stage when no common state is present. */
     std::string curriculumStage;
     /** @brief Stop when the selected stage changes, for bounded CI clients. */
@@ -317,6 +329,10 @@ Options ParseOptions(int argc, char** argv)
         else if (argument == "--no-curriculum")
         {
             options.noCurriculum = true;
+        }
+        else if (argument == "--restart-curriculum")
+        {
+            options.restartCurriculum = true;
         }
         else if (argument == "--curriculum-hostile-zones")
         {
@@ -503,14 +519,15 @@ Options ParseOptions(int argc, char** argv)
     // play and eval may name the stage they play (--curriculum-stage); the other curriculum
     // options drive a training.
     bool const trainingCurriculumOption = !options.curriculum.empty() || options.untilCurriculum
-        || options.noCurriculum || options.oneCurriculumStage || !options.curriculumLastStage.empty()
+        || options.noCurriculum || options.restartCurriculum || options.oneCurriculumStage
+        || !options.curriculumLastStage.empty()
         || options.curriculumThreshold || options.curriculumHostileZones
         || !options.curriculumObjectiveLayout.empty();
     if (trainingCurriculumOption && options.command != "train")
         throw UsageError("curriculum options apply only to train, except --curriculum-stage NAME for play and eval");
     if (!options.curriculumStage.empty() && options.command == "transfer")
         throw UsageError("--curriculum-stage applies to train, play and eval");
-    if (options.noCurriculum && (!options.curriculum.empty() || options.untilCurriculum
+    if (options.noCurriculum && (!options.curriculum.empty() || options.untilCurriculum || options.restartCurriculum
         || !options.curriculumStage.empty() || options.oneCurriculumStage || !options.curriculumLastStage.empty()))
         throw UsageError("--no-curriculum cannot be combined with curriculum selection");
     if (options.curriculumThreshold
@@ -540,7 +557,7 @@ void PrintUsage(std::ostream& stream)
     stream << "ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N] [--fresh | --resume] [--until-passed SUITE]\n"
               "                 [--evaluate-every N] [--max-seconds S] [--threads auto|N] [--probe-every N] [--reward-weights FILE]\n"
               "                 [--no-curriculum | --curriculum FILE] [--history-every N [--history-keep K]]\n"
-              "                 [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage]\n"
+              "                 [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage] [--restart-curriculum]\n"
               "ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--environment-state FILE]\n"
               "                 [--curriculum-stage NAME] [--replay [--xray]]\n"
               "ppokit-run play  --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE]\n"
@@ -1155,20 +1172,8 @@ std::vector<double> EffectiveWeights(environment::Environment& environment, std:
     return weights;
 }
 
-/** @brief Transactional training state stored in one publication generation. */
-struct TrainingStateEnvelope final
-{
-    /** @brief Training state of environment 0, the only one of a single-environment run. */
-    std::string environment;
-    /** @brief Training states of environments 1, 2... of a run that steps several together. */
-    std::vector<std::string> otherEnvironments;
-    std::optional<std::string> curriculum;
-    /**
-     * @brief Set when `curriculum` is the progress of a curriculum that is switched off: the
-     *        update of the last generation trained with it.
-     */
-    std::optional<std::uint64_t> curriculumPausedSince;
-};
+/** @brief Transactional training state stored in one publication generation: the Studio reads it with the same reader. */
+using TrainingStateEnvelope = editor::RunTrainingState;
 
 /**
  * @brief Progress of a curriculum that is switched off, carried unchanged from generation to
@@ -1184,33 +1189,7 @@ struct PausedCurriculum final
 
 TrainingStateEnvelope DecodeTrainingState(std::string const& text)
 {
-    auto const document = nlohmann::json::parse(text, nullptr, false);
-    if (!document.is_object() || document.value("schema", std::string{}) != "ppokit.run-training-state/1")
-        return {text, {}, std::nullopt, std::nullopt};
-    if (!document.contains("environment") || !document.at("environment").is_string())
-        throw std::runtime_error("published run state has no environment state");
-    TrainingStateEnvelope state{document.at("environment").get<std::string>(), {}, std::nullopt, std::nullopt};
-    if (document.contains("other_environments"))
-    {
-        nlohmann::json const& others = document.at("other_environments");
-        bool const texts = others.is_array() && std::all_of(others.begin(), others.end(),
-            [](nlohmann::json const& other) { return other.is_string(); });
-        if (!texts) throw std::runtime_error("published states of the other environments are not a list of texts");
-        state.otherEnvironments = others.get<std::vector<std::string>>();
-    }
-    if (document.contains("curriculum"))
-    {
-        if (!document.at("curriculum").is_string())
-            throw std::runtime_error("published curriculum state is not text");
-        state.curriculum = document.at("curriculum").get<std::string>();
-        if (document.contains("curriculum_paused_since"))
-        {
-            if (!document.at("curriculum_paused_since").is_number_unsigned())
-                throw std::runtime_error("published curriculum pause is not an update number");
-            state.curriculumPausedSince = document.at("curriculum_paused_since").get<std::uint64_t>();
-        }
-    }
-    return state;
+    return editor::DecodeRunTrainingState(text);
 }
 
 /**
@@ -1223,7 +1202,7 @@ TrainingStateEnvelope DecodeTrainingState(std::string const& text)
 std::string EncodeTrainingState(std::vector<std::string> environments, runtime::CurriculumEngine const* curriculum,
     PausedCurriculum const* paused)
 {
-    nlohmann::json state{{"schema", "ppokit.run-training-state/1"}, {"environment", std::move(environments.at(0))}};
+    nlohmann::json state{{"schema", editor::RunTrainingStateSchema}, {"environment", std::move(environments.at(0))}};
     if (environments.size() > 1)
     {
         state["other_environments"] = std::vector<std::string>(
@@ -1745,6 +1724,23 @@ struct CurriculumEvaluationContext final
 };
 
 /**
+ * @brief The plan of a curriculum file.
+ * @throws std::runtime_error naming the file when it is not valid JSON, as for the other files
+ *         of a project ("<file>: invalid JSON: <where>").
+ */
+runtime::OrchestrationPlan LoadCurriculumPlan(fs::path const& file)
+{
+    try
+    {
+        return runtime::LoadOrchestrationPlan(file);
+    }
+    catch (nlohmann::json::parse_error const& error)
+    {
+        throw std::runtime_error(file.string() + ": invalid JSON: " + error.what());
+    }
+}
+
+/**
  * @brief The stage play or eval was asked to play (--curriculum-stage NAME), read from the
  *        project's curriculum whether it is switched on or not; nothing without the option.
  * @details The policy keeps its saved context (the environment's training state); the stage
@@ -1756,8 +1752,7 @@ std::optional<CurriculumEvaluationContext> RequestedStage(RunSetup const& setup,
     if (options.curriculumStage.empty()) return std::nullopt;
     if (setup.project.externalCurriculum.empty())
         throw UsageError("--curriculum-stage needs a curriculum declared by project.json (\"externalCurriculum\")");
-    runtime::OrchestrationPlan const plan =
-        runtime::LoadOrchestrationPlan(setup.project.root / setup.project.externalCurriculum);
+    runtime::OrchestrationPlan const plan = LoadCurriculumPlan(setup.project.root / setup.project.externalCurriculum);
     for (runtime::OrchestrationStage const& stage : plan.stages)
     {
         if (stage.name == options.curriculumStage)
@@ -2609,18 +2604,35 @@ std::optional<PausedCurriculum> CurriculumToCarry(TrainingStateEnvelope const& s
  * @param curriculum Engine of the plan that runs now.
  * @param state State of the resumed generation.
  * @param startUpdate Update the training resumes from.
+ * @param restartChanged --restart-curriculum: a plan that changed since the checkpoint starts
+ *        again instead of being refused.
+ * @param changed Receives, when the plan changed and starts again, the start of the sentence
+ *        that says so ("The curriculum changed since the checkpoint (...)"); the caller ends
+ *        it with the stage it starts again at.
  * @return False when the generation holds no progress that applies to this plan: the caller
- *         then starts the plan as for a first run.
- * @throws std::invalid_argument when an in-flight state belongs to another plan (a changed
- *         plan is refused on resume).
+ *         then starts the plan (at the stage reached when `changed` is set, as for a first
+ *         run otherwise).
+ * @throws std::runtime_error when an in-flight state belongs to another plan (a changed plan
+ *         is refused on resume, unless `restartChanged`); it names the option that keeps the agent.
  */
 bool RestoreCurriculumProgress(runtime::CurriculumEngine& curriculum, TrainingStateEnvelope const& state,
-    std::uint64_t startUpdate)
+    std::uint64_t startUpdate, bool restartChanged, std::string& changed)
 {
     if (!state.curriculum) return false;
     if (!state.curriculumPausedSince)
     {
-        curriculum.RestoreJson(*state.curriculum);
+        try
+        {
+            curriculum.RestoreJson(*state.curriculum);
+        }
+        catch (std::invalid_argument const& error)
+        {
+            if (!restartChanged)
+                throw std::runtime_error(std::string(error.what())
+                    + ". Run again with --restart-curriculum to keep the trained agent.");
+            changed = std::string("The curriculum changed since the checkpoint (") + error.what() + ")";
+            return false;
+        }
         return true;
     }
     // The curriculum was switched off for a while. Its plan may have been edited meanwhile:
@@ -2631,16 +2643,17 @@ bool RestoreCurriculumProgress(runtime::CurriculumEngine& curriculum, TrainingSt
     }
     catch (std::invalid_argument const& error)
     {
-        std::cout << "The curriculum changed while it was switched off (" << error.what()
-                  << "): its saved progress no longer applies, it starts again.\n";
+        changed = std::string("The curriculum changed while it was switched off (") + error.what() + ")";
         return false;
     }
     if (startUpdate < *state.curriculumPausedSince)
         throw std::runtime_error("published curriculum pause is later than the resumed update");
     std::uint64_t const without = startUpdate - *state.curriculumPausedSince;
     curriculum.SkipUpdates(without);
-    std::cout << "Curriculum switched on again: it continues at stage '" << curriculum.StageName() << "' ("
-              << without << " updates were trained without it).\n";
+    std::cout << "Curriculum switched on again: "
+              << (curriculum.Completed() ? std::string("all its stages are passed")
+                      : "it continues at stage '" + curriculum.StageName() + "'")
+              << " (" << without << " updates were trained without it).\n";
     return true;
 }
 
@@ -3071,11 +3084,13 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     std::optional<runtime::CurriculumEngine> curriculum;
     if (!curriculumFile.empty())
     {
-        curriculum.emplace(SelectedCurriculumPlan(runtime::LoadOrchestrationPlan(curriculumFile), options));
+        runtime::OrchestrationPlan const plan = SelectedCurriculumPlan(LoadCurriculumPlan(curriculumFile), options);
+        curriculum.emplace(plan);
         if (generation)
         {
             TrainingStateEnvelope const state = DecodeTrainingState(generation->state);
-            if (RestoreCurriculumProgress(*curriculum, state, startUpdate))
+            std::string changed;
+            if (RestoreCurriculumProgress(*curriculum, state, startUpdate, options.restartCurriculum, changed))
             {
                 if (!options.curriculumStage.empty() && curriculum->StageName() != options.curriculumStage)
                     throw UsageError("--curriculum-stage '" + options.curriculumStage
@@ -3083,11 +3098,20 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             }
             else
             {
-                std::size_t const stage = options.curriculumStage.empty() ? 0
-                    : curriculum->StageIndex(options.curriculumStage).value_or(curriculum->Stages());
+                // The stage named; else, for a plan that changed, the stage the training had
+                // reached (the rule the Studio announces, editor::ResumeOfCurriculumState);
+                // else the first one.
+                std::size_t stage = 0;
+                if (!options.curriculumStage.empty())
+                    stage = curriculum->StageIndex(options.curriculumStage).value_or(curriculum->Stages());
+                else if (!changed.empty())
+                    stage = editor::ResumeOfCurriculumState(plan, *state.curriculum).index;
                 if (stage == curriculum->Stages())
                     throw UsageError("unknown --curriculum-stage '" + options.curriculumStage + "'");
                 curriculum->Restore(stage, 0, 0, startUpdate, startUpdate);
+                if (!changed.empty())
+                    std::cout << changed << ": the trained agent is kept and the curriculum starts again at stage '"
+                              << curriculum->StageName() << "'.\n";
             }
         }
         else if (resume)
@@ -3198,6 +3222,14 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     runtime::RunLogWriter journal = resume ? runtime::RunLogWriter::Resume(journalPath, header, updates, &ledger)
                                            : runtime::RunLogWriter(journalPath, header);
     formerRun.Keep();
+    // The Studio reads where the curriculum stands from its status: it is written when the run
+    // starts (a new run, a curriculum that starts again) and at each stage it reaches, not only
+    // with a checkpoint.
+    if (curriculum) WriteCurriculumStatus(project, curriculum->StatusJson());
+    std::size_t statusStage = curriculum ? curriculum->Stage() : 0;
+    bool statusCompleted = curriculum && curriculum->Completed();
+    // Every stage is already passed: the loop below trains nothing, and the run says so.
+    bool const nothingLeft = statusCompleted;
 
     // JSBSim resumes at a new episode. An environment's reset waits until a transition actually
     // needs it (TrainedEnvironment::needsReset), so a boundary checkpoint retains the stream
@@ -3224,7 +3256,10 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     if (curriculum)
         std::cout << "Curriculum stage " << curriculum->Stage() + 1 << "/" << curriculum->Stages()
                   << " '" << curriculum->StageName() << "'.\n";
-    if (options.untilCurriculum) std::cout << "Training '" << setup.task.name << "' until the curriculum completes.\n";
+    if (nothingLeft)
+        std::cout << "The curriculum is completed: nothing is left to train. To train further, change a stage of "
+                  << curriculumFile.filename().string() << " or train with --no-curriculum.\n";
+    else if (options.untilCurriculum) std::cout << "Training '" << setup.task.name << "' until the curriculum completes.\n";
     else std::cout << "Training '" << setup.task.name << "' up to update " << target << ".\n";
     // One stop decision for the Studio (control channel) and the terminal (Ctrl+C, SIGTERM).
     tools::StopSignals const stopSignals(tools::TrainingStopNotice);
@@ -3373,6 +3408,16 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             PublishBoundary(*trainee, project, boundary);
             published = updates;
         }
+        else if (curriculum && (curriculum->Stage() != statusStage || curriculum->Completed() != statusCompleted))
+        {
+            // A stage reached between two checkpoints is named at once.
+            WriteCurriculumStatus(project, *boundary.curriculumStatus);
+        }
+        if (curriculum)
+        {
+            statusStage = curriculum->Stage();
+            statusCompleted = curriculum->Completed();
+        }
         if (runtime::SnapshotDue(history.every, updates)) SnapshotHistory(*trainee, checkpoints, boundary, history);
         if (stop || stopGate.Stopping())
         {
@@ -3443,8 +3488,9 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             break;
         }
     }
-    std::cout << "Done. " << project.LatestCheckpoint().string() << " resumes training, " << project.TrainingPolicy().string()
-              << " is the policy.\n";
+    if (!nothingLeft)
+        std::cout << "Done. " << project.LatestCheckpoint().string() << " resumes training, "
+                  << project.TrainingPolicy().string() << " is the policy.\n";
     if (!options.untilPassed.empty())
     {
         std::cout << "Suite '" << options.untilPassed << "' did not pass by update " << updates << ".\n";
@@ -3483,6 +3529,11 @@ struct SelectedPolicy final
     std::vector<double> weights;
     /** @brief The curriculum stage applied on top of `state`: the one its BEST campaign played, if any. */
     std::optional<CurriculumEvaluationContext> stage;
+    /**
+     * @brief Set when the BEST loaded is not the one of the suite played, which keeps none: the
+     *        suite that keeps it. The model is then announced as "BEST of '<suite>'".
+     */
+    std::string bestOf;
 };
 
 /** @brief Recognize a published file even when the selected path is a symlink or a hard link. */
@@ -3596,14 +3647,41 @@ std::optional<CurriculumEvaluationContext> PlayedStage(std::optional<CurriculumE
     return selected.stage;
 }
 
+/**
+ * @brief The suite whose BEST `--best` loads for the suite played: the rule the Studio mirrors
+ *        to dim its buttons (editor::ChooseBest).
+ * @details A suite that keeps no BEST of its own (a quick check beside the suite that ranks
+ *          the BEST) loads the BEST of the project when exactly one suite has one.
+ * @return `suite` itself when it has or keeps a BEST, or when none is named.
+ * @throws std::runtime_error naming the suites when `suite` keeps none and several have one.
+ */
+eval::EvaluationSuite const* BestOwner(RunSetup const& setup, eval::EvaluationSuite const* suite)
+{
+    if (suite == nullptr) return nullptr;
+    std::vector<std::string> names;
+    for (eval::EvaluationSuite const& candidate : setup.suites) names.push_back(candidate.name);
+    std::vector<std::string> const withBest = editor::ReadTrainedAgents(setup.project, names, setup.references).best;
+    editor::BestChoice const choice = editor::ChooseBest(suite->name, !suite->best.empty(), withBest);
+    if (choice.kind == editor::BestChoice::Kind::Several)
+        throw std::runtime_error("suite '" + suite->name + "' keeps no BEST and several suites have one ("
+            + editor::QuotedNames(choice.candidates, ", ") + "): evaluate one of them (--suite NAME), or name the file (--policy FILE)");
+    if (choice.kind == editor::BestChoice::Kind::Found)
+        if (eval::EvaluationSuite const* const owner = FindSuite(setup.suites, choice.suite)) return owner;
+    return suite;
+}
+
 SelectedPolicy ChoosePolicy(RunSetup const& setup, Options const& options, eval::EvaluationSuite const* suite)
 {
     SelectedPolicy result;
     auto const checkpoints = setup.project.Checkpoints();
     if (options.best)
     {
-        if (!SelectBestIfAny(result, setup, options, suite))
-            throw std::runtime_error("no BEST policy yet in " + (checkpoints / "best").string());
+        // The suite is named when one is played: an evaluation of several stops at the first without a BEST.
+        eval::EvaluationSuite const* const owner = BestOwner(setup, suite);
+        if (!SelectBestIfAny(result, setup, options, owner))
+            throw std::runtime_error("no BEST policy yet in " + (checkpoints / "best").string()
+                + (suite ? " for suite '" + suite->name + "'" : std::string()));
+        if (owner != suite) result.bestOf = owner->name;
     }
     else if (PrefersBest(options) && SelectBestIfAny(result, setup, options, suite))
     {
@@ -3669,7 +3747,9 @@ SelectedPolicy ChoosePolicy(RunSetup const& setup, Options const& options, eval:
     if (artifacts::Sha256OfFile(result.file) != result.digest)
         throw std::runtime_error("resolved policy SHA-256 mismatch at " + result.file.string());
     // Two lines the Studio reads (editor::LoadedModelTracker): the model, then its digest and update.
-    std::cout << "Model " << result.role << "  " << fs::absolute(result.file).lexically_normal().string()
+    // "Model BEST of 'validation'": the BEST of another suite than the one played is said to be so.
+    std::cout << "Model " << result.role << (result.bestOf.empty() ? std::string() : " of '" + result.bestOf + "'") << "  "
+              << fs::absolute(result.file).lexically_normal().string()
               << "\nSHA-256 " << result.digest << "  update " << (result.update ? std::to_string(*result.update) : "unknown")
               << (setup.task.contract.empty() ? std::string() : "  contract " + setup.task.contract) << std::endl;
     return result;
@@ -4329,7 +4409,7 @@ int Bench(RunSetup const& setup, Options const& options, fs::path const& source)
     if (project.RunsCommonCurriculum())
     {
         runtime::CurriculumEngine curriculum(
-            SelectedCurriculumPlan(runtime::LoadOrchestrationPlan(project.root / project.externalCurriculum), options));
+            SelectedCurriculumPlan(LoadCurriculumPlan(project.root / project.externalCurriculum), options));
         environments.ApplyStage(curriculum.ActiveStageName(), curriculum.StagePayload());
     }
     std::size_t const agents = setup.environment->Info().agentCapacity;

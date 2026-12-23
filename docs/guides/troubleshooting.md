@@ -1,7 +1,8 @@
 # Troubleshooting
 
 Real messages, what causes them, and the fix. Messages of `ppokit-run` start with
-`ppokit-run:`; the same text appears in the Studio's Console. Paths are shortened.
+`ppokit-run:`; the same text appears in the Studio's Console, and the Studio's status line says
+the cause in plain words. Paths are shortened.
 
 ## Finding the project and its libraries
 
@@ -77,9 +78,23 @@ with `ppokit-run train --fresh` (the former run is archived), or restore the old
 A checkpoint trained with another environment `"contract"` is refused for the same reason;
 [`ppokit-run transfer`](cli.md#transfer) makes it the starting point on purpose.
 
+**`PPOKit curriculum: saved state belongs to another curriculum plan`**
+`curriculum.json` changed after the checkpoint was saved (a threshold, a window, a stage): the
+progress of the curriculum no longer applies. The message ends with the way out: `ppokit-run
+train --restart-curriculum` keeps the trained agent and starts the curriculum again at the stage
+the training had reached (`--curriculum-stage NAME` starts at another one). The Studio's Train
+does it after you change the curriculum, and says so.
+
+**`The curriculum is completed: nothing is left to train`**
+Every stage of `curriculum.json` is passed, so `train` has nothing to continue (exit code 0).
+Change a stage (a stricter rule, a new stage at the end), or train with `--no-curriculum`. The
+Studio starts nothing then and says "Curriculum completed: nothing left to train. Change a stage
+or switch off "Use a curriculum" to train further."
+
 **`cannot acquire training writer lock in .../checkpoints`**
 Another training runs on this project (from a terminal or the Studio). Wait for it or stop
-it. `timeline` says: `a training run holds this project (...): it thins the learning
+it. The Studio says "This project is busy in another window or a terminal: wait for it to end, or
+stop it there." `timeline` says: `a training run holds this project (...): it thins the learning
 history while it trains. Build the timeline once it has stopped`.
 
 ## Command line
@@ -115,9 +130,23 @@ gives (`latest.ppokit` here) once the scanner lets go, then resume.
 On Windows, a program (the viewer playing one of its replays) holds a file of the former
 timeline. Close it and build the timeline again: the former one is still in place.
 
-**`no BEST policy yet in ./checkpoints/best`**
+**`no BEST policy yet in ./checkpoints/best`** (ends with `for suite 'mypong_confirmation'` when
+the BEST of one suite is asked)
 `--best` (or `export --model BEST`) before any BEST exists. A BEST appears when a suite
-that declares `"best"` passes. Use the latest policy (the default) instead.
+that declares `"best"` passes. Use the latest policy (the default) instead. In the Studio,
+Evaluate and Play are dimmed then and say so: choose LATEST in Launch settings.
+A suite that keeps no BEST of its own is evaluated with the one BEST of the project
+(`Model BEST of 'mypong_validation'  ...`): this message means the project has none at all.
+
+**`suite 'smoke' keeps no BEST and several suites have one ('a', 'b')`**
+`--best` on a suite without a `"best"` section, in a project where several suites have a BEST:
+`ppokit-run` does not choose one for you. Evaluate one of them (`--suite a`), or name the file
+(`--policy checkpoints/best/policy.ppokit`). The Studio says "Several tests have a BEST agent
+('a', 'b'): choose LATEST in Launch settings."
+
+**`no policy at ./checkpoints/policy.ppokit`**
+`eval` or `play` before any training: there is no agent yet. Train first. In the Studio, Evaluate
+and Play are dimmed until a training has saved an agent.
 
 **`--history-keep requires at least 2: the first and the newest snapshots are always kept`**,
 **`choose one of --fresh and --resume`**, **`--updates and --until-update both say when to stop: give one`**,
@@ -143,6 +172,11 @@ withholds the shifted probabilities when it cannot reproduce the baseline.
 
 **`training.json: ppo.epocs: unknown PPO parameter (did you mean 'epochs'?)`**
 A typo. Every file refuses unknown keys and names the faulty one.
+
+**`training.json: invalid JSON: [json.exception.parse_error.101] parse error at line 3, column 12: ...`**
+The file is not valid JSON (a comma too many, a missing quote); the message gives the line. In the
+Studio the page of that file shows the message instead of its form: fix the file and save it, the
+page reads it again by itself.
 
 **`network.json: actor.nodes.trunk.type: unknown block type 'mlpp' (types: input, dense, mlp, ...)`**
 A wrong block type; the message lists the valid ones ([Network blocks](blocks.md)).

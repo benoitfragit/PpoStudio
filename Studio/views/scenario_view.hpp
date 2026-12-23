@@ -7,7 +7,9 @@
 #include "settings_form.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/editor/curriculum_document.hpp"
 #include "ppokit/schema/project.hpp"
+#include "ppokit/schema/task_schema.hpp"
 #include "ppokit/environment/environment_library.hpp"
 #include <nlohmann/json.hpp>
 
@@ -15,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -37,26 +40,56 @@ public:
     void SetFind(std::string const& text);
     /** @brief Shows or hides the whole file under the editable settings, as its link would. */
     void SetWholeFileShown(bool shown) noexcept { wholeFileShown_ = shown; }
-    void SetEditingAllowed(bool allowed) noexcept { editingAllowed_ = allowed; }
+    /**
+     * @brief Allows or locks the edits of the page.
+     * @param allowed False while a program runs.
+     * @param training True when that program is a training: the page then follows the status it publishes.
+     */
+    void SetEditingAllowed(bool allowed, bool training = false) noexcept
+    {
+        editingAllowed_ = allowed;
+        training_ = training;
+    }
+    /**
+     * @brief Tells the page whether the next Train continues the saved training with the
+     *        curriculum file as it is; unset, it does.
+     * @param continues Returns false when the launch decides otherwise (from scratch, another
+     *        curriculum): a Save then promises nothing about the stage Train starts at.
+     */
+    void SetTrainContinues(std::function<bool()> continues) { trainContinues_ = std::move(continues); }
     /** @brief Change an existing scalar in an editable section; no structural or contract changes. */
     bool SetScalar(std::string const& pointer, nlohmann::ordered_json value);
     /**
-     * @brief Change a supported adaptive-gate setting after checking its runtime limits.
-     * @param pointer JSON pointer to the existing gate setting.
-     * @param value New value of the same JSON type.
-     * @return True when the value was accepted into the draft.
+     * @brief Change a value of the curriculum file after checking its limits: in the common
+     *        format, a number or a switch a stage sets and the numbers of its promotion rule
+     *        (editor::CurriculumEditProblem); in a schedule of gates, a supported gate setting.
+     * @param pointer JSON pointer to the value ("/stages/0/promotion/threshold").
+     * @param value New value: a number for a number, a switch for a switch.
+     * @return True when the value was accepted into the draft; Status() says why it was not.
      */
     bool SetExternalScalar(std::string const& pointer, nlohmann::ordered_json value);
     /**
-     * @brief Check whether an adaptive-gate scalar can be changed in the current state.
-     * @param pointer JSON pointer to the existing gate setting.
-     * @return True for a supported scalar while editing is enabled.
+     * @brief Check whether a value of the curriculum file can be changed in the current state.
+     * @param pointer JSON pointer to the value.
+     * @return True for a supported value while editing is enabled.
      */
     bool CanEditExternal(std::string const& pointer) const noexcept;
-    /** @brief Validate a staged copy with the native provider before atomically saving. */
+    /**
+     * @brief Saves the scenario (validated by the environment) and the curriculum.
+     * @details A curriculum of the common format is first written apart and checked as a
+     *          training would find it (editor::CurriculumFileProblem): what ppokit-run or the
+     *          task would refuse is not written, and Status() says why.
+     */
     bool Save();
     void Revert();
     std::string const& Status() const noexcept { return status_; }
+    /** @brief Forgets what the last save said: a training that starts makes "at the next Train" untrue. */
+    void ClearStatus() noexcept { status_.clear(); }
+    /**
+     * @brief Counts the changes of the curriculum file the page holds: a Save, a file read again
+     *        with another content. What a status line said of the curriculum before is no longer sure.
+     */
+    std::uint64_t CurriculumRevision() const noexcept { return curriculumRevision_; }
     /**
      * @brief Why the scenario file or the environment module cannot be used, in plain words.
      * @return No problem when both can be used, or when the project has no scenario file.
@@ -71,6 +104,8 @@ public:
     void Reload();
     /** @brief Reads again the status the curriculum run by ppokit-run publishes; the files being edited are left alone. */
     void ReloadCurriculumStatus();
+    /** @brief Reads the curriculum file again when it was written since (a text editor), unless it has unsaved edits here. */
+    void ReloadCurriculumIfChanged();
     void DrawEnvironment();
     /**
      * @brief Header of the Curriculum page of a project that declares a curriculum: title,
@@ -78,8 +113,10 @@ public:
      *        the caller may put the switch of the curriculum under it.
      */
     void DrawCurriculumHeader();
-    /** @brief Under the header: where the declared curriculum stands, its stages as a form, its files. */
+    /** @brief Under the header: where the declared curriculum stands, its stages as a form, the link to its file. */
     void DrawCurriculum();
+    /** @brief Names of the stages of the curriculum ppokit-run executes, in order; none when its file does not read. */
+    std::vector<std::string> CurriculumStageNames() const;
     /** @brief Stages of the curriculum ppokit-run executes; 0 when its file does not read. */
     std::size_t CurriculumStageCount() const noexcept { return externalPlan_ ? externalPlan_->stages.size() : 0; }
     /** @brief Whether the Studio may change values of the curriculum the project declares. */
@@ -92,9 +129,17 @@ public:
      *        ("ppokit.curriculum-status/1"); null without such a curriculum or before its first run.
      */
     nlohmann::ordered_json const& CurriculumStatus() const noexcept { return externalProgress_; }
+    /**
+     * @brief "Train restarts at stage 2 (trio).", once the curriculum changed, for the pages that
+     *        show where it stands: its status is then the one of the curriculum as it was.
+     * @return Empty when the next Train continues, starts from scratch, or trains right now.
+     */
+    std::string CurriculumRestartLine() const;
+    /** @brief The progress the training holds of the curriculum, compared with the file. */
+    editor::CurriculumResume const& SavedCurriculum() const noexcept { return savedProgress_; }
 
 private:
-    /** @brief The curriculum ppokit-run executes: where it stands, its stages in a row, the selected stage, its file. */
+    /** @brief The curriculum ppokit-run executes: where it stands, its stages in a row, the selected stage, the link to its file. */
     void DrawCommonCurriculum();
     /** @brief Reads the plan of the common curriculum the way ppokit-run does, keeping its refusal for display. */
     void ReloadCurriculumPlan();
@@ -107,6 +152,13 @@ private:
      */
     void DrawCurriculumStage(std::size_t stage, bool current);
     /**
+     * @brief The promotion rule of a stage as one sentence; where the Studio may change its
+     *        numbers, each is a field inside the sentence ("Moves on when [80] % of [50] episodes succeed.").
+     * @param stage Position of the stage in the plan.
+     * @param pointer JSON pointer of the entry of the stage in the curriculum file; the root when it has none.
+     */
+    void DrawPromotionRule(std::size_t stage, nlohmann::ordered_json::json_pointer const& pointer);
+    /**
      * @brief What the entry of a stage holds in the file: its payload for the common format
      *        (name and promotion are said above it), the whole entry for a list of gates.
      * @param entry The entry of the stage.
@@ -117,8 +169,24 @@ private:
     void DrawCurriculumRest();
     /** @brief What the last Save of the curriculum answered. */
     void DrawCurriculumSaveStatus() const;
-    /** @brief Stage, promotion rule and last decision of the common curriculum, in sentences. */
+    /** @brief Where the training stands in the common curriculum: its stage and the episodes counted, or that it is completed. */
     void DrawCurriculumProgress() const;
+    /**
+     * @brief What the next Train finds of the curriculum: the progress saved with the training
+     *        compared with the file, or nothing when the launch does not continue it.
+     */
+    editor::CurriculumResume NextTrain() const;
+    /** @brief True when the next Train starts the curriculum again, at a stage the page then names. */
+    bool RestartsAtNextTrain() const noexcept;
+    /**
+     * @brief What a stage sets in the environment, a row per value: a range the task declares
+     *        reads "from 2 to 3", and a tooltip says what the task allows, never where the value is in the file.
+     * @param payload The "payload" of the stage.
+     * @param pointer JSON pointer of the payload in the curriculum file.
+     */
+    void DrawStagePayload(nlohmann::ordered_json const& payload, nlohmann::ordered_json::json_pointer const& pointer);
+    /** @brief Notes when the curriculum file was last written, for ReloadCurriculumIfChanged. */
+    void RememberCurriculumFile();
     /** @brief Under the header of Environment: the search, the editable settings by group, then the whole file. */
     void DrawEnvironmentSettings();
     /**
@@ -139,14 +207,18 @@ private:
     std::string providerError_;
     bool dirty_ = false;
     bool editingAllowed_ = true;
+    /** @brief True while a training runs: it publishes where the curriculum stands. */
+    bool training_ = false;
+    std::function<bool()> trainContinues_;
+    std::uint64_t curriculumRevision_ = 0;
+    /** @brief The task of the project, for what it lets a stage set; nothing when task.json does not read. */
+    std::optional<schema::TaskSchema> task_;
     std::string status_;
     /** @brief True when status_ is a refusal of the last Save. */
     bool statusIsError_ = false;
     /** @brief Text of "Find a setting", and whether the whole file is shown. */
     std::array<char, 64> find_{};
     bool wholeFileShown_ = false;
-    /** @brief Whether the status file of the common curriculum is shown as written. */
-    bool progressFileShown_ = false;
     nlohmann::ordered_json learnerSettings_;
     std::string scenarioError_;
     std::string learnerError_;
@@ -161,5 +233,14 @@ private:
     /** @brief Stage shown on the page; the stage training is at until one is chosen. */
     std::optional<std::size_t> selectedStage_;
     std::string externalProgressError_;
+    /** @brief When the curriculum file read was last written; nothing when it could not be told. */
+    std::optional<std::filesystem::file_time_type> externalWrittenAt_;
+    /** @brief What the training itself holds of the curriculum, compared with the file (editor::ResumeOfCurriculum). */
+    editor::CurriculumResume savedProgress_;
+    /** @brief The same as the next Train finds it (NextTrain), read with the status. */
+    editor::CurriculumResume nextTrain_;
+    /** @brief What the last save of the curriculum answered, and the stages it changed: said again when the launch settings change. */
+    std::string saveAnswer_;
+    std::vector<std::size_t> savedStages_;
 };
 } // namespace ppokit::studio

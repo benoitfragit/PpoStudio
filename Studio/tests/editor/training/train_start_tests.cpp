@@ -5,6 +5,7 @@
  */
 #include "ppokit/editor/train_start.hpp"
 
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -57,6 +58,69 @@ void SaysWhereTrainStarts()
     Check(DescribeTrainStart(TrainCheckpoint{}, TrainStart::Default)
             == "A checkpoint exists (its update cannot be read). Train continues from it by default.",
         "an unreadable checkpoint is said to exist, its update is not invented");
+    // Every stage of the curriculum is passed: continuing trains nothing, so no resume is promised.
+    Check(DescribeTrainStart(checkpoint, TrainStart::Default, true)
+                == "Latest checkpoint: update 870. Its curriculum is completed: nothing is left to train."
+            && DescribeTrainStart(checkpoint, TrainStart::Resume, true)
+                == "Latest checkpoint: update 870. Its curriculum is completed: nothing is left to train.",
+        "a completed curriculum: Train has nothing to continue, and no resume is promised");
+    Check(DescribeTrainStart(checkpoint, TrainStart::Fresh, true)
+            == "Latest checkpoint: update 870. Train starts from scratch and archives that run.",
+        "from scratch the curriculum starts again with the training");
+}
+
+/** @brief After a training that missed its goal, the line says what the next Train needs to go further. */
+void SaysHowToTrainFurther()
+{
+    using ppokit::editor::GoalNotReachedText;
+    using ppokit::editor::NothingTrainedText;
+    using ppokit::editor::TrainAgainStep;
+    using ppokit::editor::TrainFurtherStep;
+    using ppokit::editor::TrainLimitOf;
+    Check(!TrainLimitOf({"train", "--updates", "60"}) && !TrainLimitOf({"train"}) && !TrainLimitOf({"train", "--until-update"})
+            && !TrainLimitOf({"train", "--until-update", "sixty"}),
+        "a number of updates more, or nothing readable, is no update to train up to");
+    Check(TrainLimitOf({"train", "--until-update", "60"}) == std::uint64_t{60}
+            && TrainLimitOf({"train", "--until-update", "60", "--until-update", "80"}) == std::uint64_t{80},
+        "--until-update names the update, and the last one counts");
+
+    Check(TrainFurtherStep(TrainStart::Default, std::nullopt, 60) == "Press Train to continue"
+            && TrainFurtherStep(TrainStart::Resume, 800, 60) == "Press Train to continue"
+            && TrainFurtherStep(TrainStart::Default, 800, std::nullopt) == "Press Train to continue",
+        "a Train that continues and has updates left is the next step");
+    Check(TrainFurtherStep(TrainStart::Default, 60, 60) == "Raise the length in Launch settings to train further"
+            && TrainFurtherStep(TrainStart::Resume, 60, 75) == "Raise the length in Launch settings to train further",
+        "the length reached: Train would train nothing, so the length is what to change");
+    Check(TrainFurtherStep(TrainStart::Fresh, std::nullopt, 60) == "Choose Continue in Launch settings to train further"
+            && TrainFurtherStep(TrainStart::Fresh, 20, 20)
+                == "Choose Continue and a longer length in Launch settings to train further",
+        "from scratch, Train would start over: the start is what to change, and the length when it is reached");
+
+    Check(GoalNotReachedText("'pong_validation' at 75 % of 95 %", "Press Train to continue")
+            == "Goal not reached: 'pong_validation' at 75 % of 95 %. Press Train to continue.",
+        "the goal, how far, the next step: one line");
+    Check(GoalNotReachedText("'pong_validation' at 75 % of 95 %", "Press Train to continue", "BEST (update 150)")
+            == "Goal not reached: 'pong_validation' at 75 % of 95 %. Press Train to continue, or Play to watch BEST (update 150).",
+        "a BEST agent kept on the way is named with how to watch it, without saying it passed");
+    Check(GoalNotReachedText({}, "Raise the length in Launch settings to train further")
+            == "Goal not reached. Raise the length in Launch settings to train further.",
+        "without a figure the line still says the goal and the next step");
+
+    Check(NothingTrainedText(60, true)
+            == "Nothing was trained: update 60, the length set in Launch settings, is already reached. Raise it to train further.",
+        "a Train that ended at once says why and the way out");
+    Check(NothingTrainedText(60, false)
+            == "Nothing was trained: update 60, the length of this training, is already reached. Choose a longer one in Launch settings."
+            && NothingTrainedText(std::nullopt, false)
+                == "Nothing was trained: the length of this training is already reached. Choose a longer one in Launch settings.",
+        "a length the project gives is not called a launch setting");
+
+    Check(TrainAgainStep(TrainStart::Default, TrainCheckpoint{40}) == "Press Train to continue from update 40."
+            && TrainAgainStep(TrainStart::Resume, TrainCheckpoint{}) == "Press Train to continue.",
+        "after a kill, Train goes on from the last save");
+    Check(TrainAgainStep(TrainStart::Default, std::nullopt) == "Press Train to start again."
+            && TrainAgainStep(TrainStart::Fresh, TrainCheckpoint{40}) == "Press Train to start again.",
+        "without a save, or from scratch, Train starts again");
 }
 
 void ReadsTheCheckpointOnDisk()
@@ -80,6 +144,7 @@ int main()
 {
     ReadsTheCommand();
     SaysWhereTrainStarts();
+    SaysHowToTrainFurther();
     ReadsTheCheckpointOnDisk();
     if (failures != 0)
     {

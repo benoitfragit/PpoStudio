@@ -15,7 +15,6 @@
 #include "ppokit/editor/run_report.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/editor/run_assistant.hpp"
-#include "assistant_xray.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
 #include <imgui.h>
@@ -333,6 +332,13 @@ void TrainingDashboardView::PollSupervisor()
     }
 }
 
+void TrainingDashboardView::SetCurriculumCompleted(bool completed)
+{
+    if (completed == curriculumCompleted_) return;
+    curriculumCompleted_ = completed;
+    RebuildSeries();
+}
+
 void TrainingDashboardView::RebuildSeries()
 {
     if (!log_)
@@ -350,6 +356,7 @@ void TrainingDashboardView::RebuildSeries()
     summary_ = editor::SummariseRun(health_);
     questions_ = editor::LearningQuestions(*log_);
     findings_ = editor::LearningAssistant(*log_, health_, questions_);
+    endedSummary_ = editor::SummariseEndedRun(health_, *log_, !findings_.empty(), curriculumCompleted_);
     breakdown_ = editor::ReturnBreakdown(*log_);
     lastTime_.reset();
     for (auto update = log_->updates.rbegin(); update != log_->updates.rend() && !lastTime_; ++update)
@@ -383,7 +390,7 @@ std::optional<std::string> TrainingDashboardView::TakeSettingRequest()
     return request;
 }
 
-void TrainingDashboardView::Draw(std::string const& where)
+void TrainingDashboardView::Draw(std::string const& where, std::string const& stage)
 {
     PollSupervisor();
     if (follow_ && ++framesSinceRefresh_ >= FollowInterval)
@@ -403,7 +410,16 @@ void TrainingDashboardView::Draw(std::string const& where)
     {
         return;
     }
-    StatusLine(summary_.health, summary_.headline.c_str(), summary_.sentence.c_str());
+    if (!stage.empty())
+    {
+        // Under the line of the run, not at its end: the game shown beside the curves leaves little width.
+        ImGui::PushTextWrapPos(0.F);
+        ImGui::TextUnformatted(stage.c_str());
+        ImGui::PopTextWrapPos();
+    }
+    // A run that ended short of its tests is not "going well", however green its checks are.
+    editor::RunSummary const& summary = Trains() || Starting() ? summary_ : endedSummary_;
+    StatusLine(summary.health, summary.headline.c_str(), summary.sentence.c_str());
     ImGui::Spacing();
     if (ImGui::BeginTabBar("dashboard", ImGuiTabBarFlags_DrawSelectedOverline))
     {
@@ -487,13 +503,19 @@ void TrainingDashboardView::DrawReport()
         reportText_.clear();
         try
         {
-            report_ = std::async(std::launch::async, [log = *log_, project = project_, file]() -> std::string {
+            // The verdict of the page is the one this page shows: a run that ended short of its test says so.
+            bool const ended = !Trains() && !Starting();
+            report_ = std::async(std::launch::async,
+                [log = *log_, project = project_, file, ended, completed = curriculumCompleted_]() -> std::string {
                 try
                 {
                     editor::RunReportOptions options;
+                    options.ended = ended;
+                    options.curriculumCompleted = completed;
                     if (project)
                     {
                         options.projectName = project->name;
+                        // A page to send: its command names no folder of this computer.
                         options.xray = tools::AssistantXray(*project, log.updates.back().update, {});
                     }
                     editor::WriteRunReport(file, log, options);
@@ -991,27 +1013,18 @@ void TrainingDashboardView::DrawCompare()
 
 void TrainingDashboardView::DrawLearning()
 {
-    if (audit_.valid() && audit_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
-    {
-        auto const text = audit_.get();
-        if (!discardAudit_) auditText_ = text;
-    }
+    PollXray();
     if (error_.empty())
     {
         auto const* reference = comparison_ ? &*comparison_ : nullptr;
         for (auto const& line : editor::AssistantText(*log_, findings_, reference, auditText_))
             ImGui::TextWrapped("%s", line.c_str());
-        if (audit_.valid()) MutedWrapped("Checking X-ray...");
-        else if (project_ && !log_->updates.empty() && ImGui::Button("Check evaluation X-ray"))
+        if (recordingXray_) MutedWrapped("Recording an evaluation X-ray...");
+        else if (audit_.valid()) MutedWrapped("Checking X-ray...");
+        else if (project_ && !log_->updates.empty())
         {
-            discardAudit_ = false;
-            auditText_.clear();
-            try
-            {
-                std::string const suite = comparison_ ? comparisonSuite_.data() : "";
-                audit_ = std::async(std::launch::async, tools::AssistantXray, *project_, log_->updates.back().update, suite);
-            }
-            catch (std::exception const&) { auditText_ = "X-ray unavailable. Cannot start audit."; }
+            if (ImGui::Button("Check evaluation X-ray")) CheckXray();
+            ItemTooltip("Plays the test episodes again and checks that every decision of the agent is reproduced.");
         }
         ImGui::Separator();
     }
@@ -1056,6 +1069,47 @@ void TrainingDashboardView::DrawLearning()
     {
         DrawStatistics(others);
     }
+}
+
+void TrainingDashboardView::CheckXray()
+{
+    if (CheckingXray() || !project_ || !log_ || log_->updates.empty()) return;
+    xrayRecorded_ = false;
+    StartXrayAudit();
+}
+
+void TrainingDashboardView::XrayRecorded()
+{
+    recordingXray_ = false;
+    if (audit_.valid() || !project_ || !log_ || log_->updates.empty()) return;
+    xrayRecorded_ = true;
+    StartXrayAudit();
+}
+
+void TrainingDashboardView::StartXrayAudit()
+{
+    discardAudit_ = false;
+    auditText_.clear();
+    try
+    {
+        std::string const suite = comparison_ ? comparisonSuite_.data() : "";
+        audit_ = std::async(std::launch::async, tools::CheckLatestXray, *project_, log_->updates.back().update, suite);
+    }
+    catch (std::exception const&) { auditText_ = "X-ray unavailable. Cannot start audit."; }
+}
+
+void TrainingDashboardView::PollXray()
+{
+    if (!audit_.valid() || audit_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    tools::XrayCheck const check = audit_.get();
+    if (discardAudit_) return;
+    if (!check.suiteToRecord.empty() && !xrayRecorded_)
+    {
+        xrayRequest_ = check.suiteToRecord;
+        recordingXray_ = true;
+        return;
+    }
+    auditText_ = check.text;
 }
 
 void TrainingDashboardView::DrawQuestion(editor::LearningQuestion const& question)

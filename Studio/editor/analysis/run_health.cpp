@@ -4,13 +4,17 @@
  */
 #include "ppokit/editor/run_health.hpp"
 
+#include "ppokit/editor/evaluation_document.hpp"
+
 #include "ppokit/editor/number_text.hpp"
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 namespace ppokit::editor {
@@ -127,6 +131,24 @@ std::string TrendSpan()
     return std::to_string(TrendDistance) + " updates";
 }
 
+/** @brief The curriculum stage the last update trained in; empty for a run without curriculum. */
+std::string TrainedStage(runtime::RunLog const& log)
+{
+    return log.updates.empty() ? std::string() : log.updates.back().stage;
+}
+
+/**
+ * @brief Whether the curriculum changed stage within the updates a trend compares (its two
+ *        windows and what lies between them). Never true for a run without curriculum.
+ */
+bool StageChanged(runtime::RunLog const& log)
+{
+    std::size_t const span = std::min(log.updates.size(), HealthWindow + TrendDistance);
+    auto const first = log.updates.end() - static_cast<std::ptrdiff_t>(span);
+    return std::any_of(first, log.updates.end(),
+        [&first](runtime::UpdateRecord const& update) { return update.stage != first->stage; });
+}
+
 /** @brief A card for a quantity whose latest value is not finite: always a problem. */
 bool RejectNonFinite(HealthCard& card, double value)
 {
@@ -218,6 +240,7 @@ HealthCard ReturnCard(runtime::RunLog const& log)
 {
     HealthCard card;
     card.title = "Episode return";
+    card.stage = TrainedStage(log);
     std::vector<double> const returns = Returns(log);
     std::optional<double> const recent = WindowMean(returns, 0, HealthWindow);
     bool const recentEpisodes = std::any_of(
@@ -254,12 +277,15 @@ HealthCard ReturnCard(runtime::RunLog const& log)
         break;
     case Trend::Flat:
         card.health = Health::Good;
-        card.message = "Stable over the last " + TrendSpan() + ": a plateau, or a curriculum stage being learned.";
+        // A curriculum is named only for a run that has one, with the stage it trains.
+        card.message = "Stable over the last " + TrendSpan()
+            + (card.stage.empty() ? ": a plateau." : ", at stage '" + card.stage + "' of the curriculum.");
         break;
     case Trend::Down:
         card.health = Health::Watch;
-        card.message = "Falling over the last " + TrendSpan() + ": a harder curriculum stage, a weight change, or "
-                       "updates that are too large (see the policy change).";
+        card.message = "Falling over the last " + TrendSpan() + ": "
+            + (StageChanged(log) ? "the curriculum changed stage (now '" + card.stage + "'), " : "")
+            + "a weight change, or updates that are too large (see the policy change).";
         break;
     case Trend::Unknown:
         card.health = Health::Unknown;
@@ -565,9 +591,10 @@ std::optional<HealthCard> ExplodingValueLossCard(runtime::RunLog const& log)
     card.value = Format(*recent);
     card.trend = Trend::Up;
     card.health = Health::Watch;
-    card.message = "The value loss grew more than a thousandfold in " + TrendSpan() + ": the rewards changed scale (a "
-                   "curriculum stage, a weight change) or the critic is diverging. If the return falls too, lower the "
-                   "critic learning rate or turn value normalization on.";
+    card.message = "The value loss grew more than a thousandfold in " + TrendSpan() + ": the rewards changed scale ("
+        + (StageChanged(log) ? "the curriculum changed stage, " : "")
+        + "a weight change) or the critic is diverging. If the return falls too, lower the critic learning rate or "
+          "turn value normalization on.";
     return card;
 }
 
@@ -1024,9 +1051,195 @@ RunSummary SummariseRun(std::vector<HealthCard> const& cards)
     }
     summary.health = Health::Good;
     summary.headline = "Going well.";
-    summary.sentence = first.trend == Trend::Up
-        ? "The return keeps rising and every check is green. Nothing to change."
-        : "The return is stable and every check is green: a plateau, or a curriculum stage being learned.";
+    if (first.trend == Trend::Up)
+    {
+        summary.sentence = "The return keeps rising and every check is green. Nothing to change.";
+    }
+    else
+    {
+        summary.sentence = first.stage.empty() ? "The return is stable and every check is green: a plateau."
+            : "The return is stable at stage '" + first.stage + "' of the curriculum and every check is green.";
+    }
+    return summary;
+}
+
+namespace {
+
+/** @brief Most decimals a value of a condition is written with. */
+constexpr int MostDecimals = 9;
+/** @brief Significant digits of the value of a condition, and of its threshold (written as it was typed). */
+constexpr int ConditionDigits = 4;
+constexpr int ThresholdDigits = 6;
+/** @brief Decimals tried, beyond the usual ones, before a value that rounds to its threshold is cut instead. */
+constexpr int FurtherDecimals = 2;
+
+/** @brief Whether a condition compares a share: its values then read as percentages. */
+bool IsShare(runtime::EvaluationGate const& condition)
+{
+    auto const within = [](double value) { return !std::isfinite(value) || (value >= 0.0 && value <= 1.0); };
+    return IsRateMetric(condition.metric) && within(condition.value) && within(condition.threshold);
+}
+
+/** @brief A number with at most `decimals` decimals, whole when it is and never with an exponent: "95", "94.6", "12000". */
+std::string PlainNumber(double value, int decimals)
+{
+    std::string text = FixedText(value, decimals);
+    if (text.find('.') != std::string::npos)
+    {
+        text.erase(text.find_last_not_of('0') + 1);
+        if (text.back() == '.') text.pop_back();
+    }
+    return text == "-0" ? std::string("0") : text;
+}
+
+/** @brief The decimals that show `digits` significant digits of `value`: none for a large number. */
+int DecimalsFor(double value, int digits)
+{
+    if (value == 0.0 || !std::isfinite(value))
+    {
+        return 0;
+    }
+    int const magnitude = static_cast<int>(std::floor(std::log10(std::abs(value))));
+    return std::clamp(digits - 1 - magnitude, 0, MostDecimals);
+}
+
+/** @brief The number a text of PlainNumber reads as, whatever the locale. */
+double Shown(std::string const& text)
+{
+    double value = 0.0;
+    std::from_chars(text.data(), text.data() + text.size(), value);
+    return value;
+}
+
+/**
+ * @brief The value of a condition that does not hold, written so that it never reads as holding.
+ * @details Rounded as usual when that is still on the wrong side of the threshold as shown;
+ *          else with one or two more decimals; else cut instead of rounded (94.9999 % is
+ *          "94.9 %" of 95 %, never "95 %").
+ * @param value The value, in the unit shown (a percentage for a share).
+ * @param threshold The threshold, in the same unit.
+ * @param atLeast True for ">=": the value is under its threshold. False for "<=": it is over.
+ * @param decimals The decimals a value is usually written with.
+ */
+std::string ShortValue(double value, double threshold, bool atLeast, int decimals)
+{
+    // Compared as shown: what the reader sees is two texts.
+    double const shownThreshold = Shown(PlainNumber(threshold, DecimalsFor(threshold, ThresholdDigits)));
+    auto const stillShort = [&](std::string const& text) {
+        return atLeast ? Shown(text) < shownThreshold : Shown(text) > shownThreshold;
+    };
+    bool const really = atLeast ? value < threshold : value > threshold;
+    std::string const usual = PlainNumber(value, decimals);
+    if (!really || !std::isfinite(threshold) || stillShort(usual))
+    {
+        return usual;
+    }
+    for (int more = 1; more <= FurtherDecimals && decimals + more <= MostDecimals; ++more)
+    {
+        if (std::string text = PlainNumber(value, decimals + more); stillShort(text)) return text;
+    }
+    for (int kept = std::min(decimals + 1, MostDecimals); kept <= MostDecimals; ++kept)
+    {
+        double const scale = std::pow(10.0, kept);
+        double const cut = (atLeast ? std::floor(value * scale) : std::ceil(value * scale)) / scale;
+        if (std::string text = PlainNumber(cut, kept); stillShort(text)) return text;
+    }
+    return usual;
+}
+
+/** @brief "at 40 % of 95 %", "at 30 %, over the limit of 10 %": how far a condition that does not hold is. */
+std::string Distance(runtime::EvaluationGate const& condition)
+{
+    bool const share = IsShare(condition);
+    double const scale = share ? Percent : 1.0;
+    char const* const unit = share ? " %" : "";
+    bool const atLeast = condition.comparison == ">=";
+    double const threshold = condition.threshold * scale;
+    double const measured = condition.value * scale;
+    // A metric that never applied is not a number to show.
+    std::string const limit = std::isfinite(threshold) ? PlainNumber(threshold, DecimalsFor(threshold, ThresholdDigits)) + unit
+                                                      : std::string("n/a");
+    std::string const value = std::isfinite(measured)
+        ? ShortValue(measured, threshold, atLeast, share ? 0 : DecimalsFor(measured, ConditionDigits)) + unit : std::string("n/a");
+    return atLeast ? "at " + value + " of " + limit : "at " + value + ", over the limit of " + limit;
+}
+
+/** @brief How far `campaign` is from passing with its goal; empty when it does. */
+std::string ShortfallOf(runtime::EvaluationRecord const& campaign)
+{
+    if (campaign.passed && (campaign.goal.empty() || campaign.goalReached))
+    {
+        return {};
+    }
+    std::string const name = "'" + campaign.suite + "'";
+    std::size_t const conditions = campaign.gates.size() + campaign.goal.size();
+    for (std::vector<runtime::EvaluationGate> const* group : {&campaign.gates, &campaign.goal})
+    {
+        for (runtime::EvaluationGate const& condition : *group)
+        {
+            if (!condition.passed)
+            {
+                return name + " " + Distance(condition) + (conditions > 1 ? " (" + condition.metric + ")" : std::string());
+            }
+        }
+    }
+    return name + " did not pass";
+}
+
+} // namespace
+
+std::string GoalShortfall(runtime::RunLog const& log, std::string const& suite)
+{
+    if (log.evaluations.empty() || log.updates.empty())
+    {
+        return {};
+    }
+    // A training ends on a campaign of each suite it runs: an older one is of another run, or of a suite since taken off.
+    std::uint64_t const last = log.updates.back().update;
+    for (runtime::EvaluationRecord const& campaign : log.evaluations)
+    {
+        if (campaign.update != last || (!suite.empty() && campaign.suite != suite))
+        {
+            continue;
+        }
+        if (std::string shortfall = ShortfallOf(campaign); !shortfall.empty())
+        {
+            return shortfall;
+        }
+    }
+    return {};
+}
+
+RunSummary SummariseEndedRun(std::vector<HealthCard> const& cards, runtime::RunLog const& log, bool assistantHasLeads,
+    bool curriculumCompleted)
+{
+    RunSummary summary = SummariseRun(cards);
+    std::string const shortfall = GoalShortfall(log);
+    if (shortfall.empty())
+    {
+        return summary;
+    }
+    // The goal is what the run was for: missed, it is said first, and what the checks found follows.
+    bool const green = summary.health == Health::Good;
+    if (!green)
+    {
+        // A card to look at is named, and keeps its detail; a run too short for a trend says what it needs.
+        bool const diagnosed = OverallHealth(cards) != Health::Good;
+        summary.sentence = shortfall + ". " + (diagnosed ? summary.headline : summary.sentence);
+    }
+    else if (cards.front().trend == Trend::Up)
+    {
+        summary.sentence = shortfall + ". The return was still rising: "
+            + (curriculumCompleted ? "add a stage to the curriculum, or switch it off, to train longer." : "train longer.");
+    }
+    else
+    {
+        // Without a lead the assistant only sends back to the evaluations: the next thing to check is said here.
+        summary.sentence = shortfall + ", and the return no longer rises: "
+            + (assistantHasLeads ? "the Learning assistant gives possible reasons." : "check that the rewards pay for the goal.");
+    }
+    summary.health = summary.health == Health::Problem ? Health::Problem : Health::Watch;
+    summary.headline = "Goal not reached.";
     return summary;
 }
 

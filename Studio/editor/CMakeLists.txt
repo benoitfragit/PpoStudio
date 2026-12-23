@@ -3,7 +3,11 @@ add_library(ppokit_editor STATIC
     project/recent_projects.cpp
     project/process.cpp
     project/console_lines.cpp
+    project/file_texts.cpp
     project/loaded_model.cpp
+    project/program_failure.cpp
+    project/run_training_state.cpp
+    project/trained_agents.cpp
     project/task_actions.cpp
     project/task_rewards.cpp
     documents/graph_document.cpp
@@ -12,6 +16,7 @@ add_library(ppokit_editor STATIC
     documents/tune_document.cpp
     documents/seed_trial.cpp
     documents/train_settings_document.cpp
+    documents/curriculum_document.cpp
     training/settings_layout.cpp
     training/train_start.cpp
     training/live_weights.cpp

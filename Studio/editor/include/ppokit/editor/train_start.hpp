@@ -51,7 +51,50 @@ TrainStart TrainStartOf(std::vector<std::string> const& arguments);
  */
 std::optional<TrainCheckpoint> ReadTrainCheckpoint(std::filesystem::path const& file);
 
-/** @brief One sentence or two: the checkpoint, then what Train does with it. */
-std::string DescribeTrainStart(std::optional<TrainCheckpoint> const& checkpoint, TrainStart start);
+/**
+ * @brief One sentence or two: the checkpoint, then what Train does with it.
+ * @param curriculumCompleted The checkpoint passed every stage of the curriculum the next Train
+ *        would continue: nothing is left to train, so no resume is promised.
+ */
+std::string DescribeTrainStart(std::optional<TrainCheckpoint> const& checkpoint, TrainStart start,
+    bool curriculumCompleted = false);
+
+/**
+ * @brief The update a train command trains up to (`--until-update N`); nothing when it trains
+ *        a number of updates more (`--updates N`, or nothing said).
+ */
+std::optional<std::uint64_t> TrainLimitOf(std::vector<std::string> const& arguments);
+
+/**
+ * @brief What the next Train needs to train further, after a training that ended short of its goal:
+ *        "Press Train to continue", or the choice of the launch settings that stands in the way.
+ * @param start What the next Train asks of the checkpoint.
+ * @param limit The update the next Train trains up to (TrainLimitOf).
+ * @param reached The update of the checkpoint on disk, when it is known.
+ * @return A sentence without its period, for GoalNotReachedText.
+ */
+std::string TrainFurtherStep(TrainStart start, std::optional<std::uint64_t> limit, std::optional<std::uint64_t> reached);
+
+/**
+ * @brief The end of a training that missed its goal, in one line:
+ *        "Goal not reached: 'pong_validation' at 75 % of 95 %. Press Train to continue, or Play to watch BEST (update 150)."
+ * @param shortfall How far the last test was (GoalShortfall); empty when it is not known.
+ * @param step What to do to train further (TrainFurtherStep).
+ * @param best The BEST agent Play would show ("BEST (update 150)"); empty when Play shows another agent, or none is kept.
+ */
+std::string GoalNotReachedText(std::string const& shortfall, std::string const& step, std::string const& best = {});
+
+/**
+ * @brief What to say of a Train that ended at once because its length was already reached.
+ * @param limit The update it was to train up to (TrainLimitOf); nothing when the length comes from elsewhere.
+ * @param setInLaunchSettings The limit is the "Up to update" of the launch settings, not one of project.json.
+ */
+std::string NothingTrainedText(std::optional<std::uint64_t> limit, bool setInLaunchSettings);
+
+/**
+ * @brief What Train does after a training that was killed: "Press Train to continue from update 40.",
+ *        or "Press Train to start again." when nothing was saved or the next Train starts from scratch.
+ */
+std::string TrainAgainStep(TrainStart start, std::optional<TrainCheckpoint> const& checkpoint);
 
 } // namespace ppokit::editor

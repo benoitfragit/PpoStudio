@@ -5,6 +5,8 @@
  *        reduction of long curves.
  */
 #include "ppokit/editor/run_report.hpp"
+
+#include "ppokit/editor/run_assistant.hpp"
 #include "ppokit/editor/run_health.hpp"
 
 #include <cctype>
@@ -545,6 +547,33 @@ void OptionalSections()
     Check(Contains(started, "Too early to say."), "a journal without updates is too early to judge");
 }
 
+/**
+ * @brief The report of a run that ended short of its test says so, as Progress does in the
+ *        Studio; made while the run trains, it keeps the verdict of its checks.
+ */
+void EndedShortOfItsGoal()
+{
+    runtime::RunLog log = Journal(30, true);
+    log.evaluations.back().passed = false;
+    log.evaluations.back().gates = {{"reached.rate", ">=", 0.95, 0.16, false}};
+    editor::RunReportOptions options;
+    std::string const training = Slice(editor::RunReportHtml(log, options), "<section id=\"verdict\">", "<p class=\"muted\">");
+    Check(Contains(training, "Going well.") && !Contains(training, "Goal not reached"),
+        "while the run trains, a test not passed yet is no verdict: " + training);
+    options.ended = true;
+    std::string const ended = Slice(editor::RunReportHtml(log, options), "<section id=\"verdict\">", "<p class=\"muted\">");
+    auto const cards = editor::RunHealth(log);
+    editor::RunSummary const summary = editor::SummariseEndedRun(cards, log,
+        !editor::LearningAssistant(log, cards, editor::LearningQuestions(log)).empty());
+    Check(summary.headline == "Goal not reached." && Contains(ended, "class=\"card watch\"")
+            && Contains(ended, "Goal not reached.") && Contains(ended, editor::EscapeHtml(summary.sentence))
+            && Contains(ended, "at 16 % of 95 %") && !Contains(ended, "Going well."),
+        "once ended, the report gives the summary Progress gives: " + ended);
+    log.evaluations.back().passed = true;
+    log.evaluations.back().gates = {{"reached.rate", ">=", 0.5, 0.83, true}};
+    Check(Contains(editor::RunReportHtml(log, options), "Going well."), "an ended run that passed its test still goes well");
+}
+
 void LongCurvesAreReduced()
 {
     std::vector<double> values(10000);
@@ -588,6 +617,7 @@ int main()
     CriticInvestigation();
     TeamJournal();
     OptionalSections();
+    EndedShortOfItsGoal();
     LongCurvesAreReduced();
     if (failures != 0)
     {

@@ -4,14 +4,17 @@
  *        and reward view, a growing journal followed on disk, weights changed while the
  *        studio supervises the run, a malformed append; then the summary line, the breakdown
  *        of the return and the questions of Learning (verdict, figures, link to the setting)
- *        read as text.
+ *        read as text; a run ended short of its test, and the command that records a missing
+ *        evaluation X-ray.
  */
 #include "training_dashboard_view.hpp"
 
 #include "ppokit/editor/run_report.hpp"
 
 #include "ppokit/ipc/control.hpp"
+#include "ppokit/runtime/run_log.hpp"
 #include "ppokit/runtime/weight_request.hpp"
+#include "ppokit/schema/project.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -24,6 +27,8 @@
 #include <iostream>
 #include <limits>
 #include <string>
+#include <system_error>
+#include <vector>
 
 namespace {
 
@@ -199,6 +204,82 @@ void VerdictsFirst()
     std::error_code ignored;
     std::filesystem::remove(path, ignored);
 }
+
+/**
+ * @brief A run whose checks are green but whose last test failed: "Going well." while it
+ *        trains, and once ended which test it missed and how far, with what to do.
+ */
+void EndedShortOfItsTest()
+{
+    using Tab = studio::TrainingDashboardView::Tab;
+    std::filesystem::path const path = std::filesystem::temp_directory_path() / "ppokit_dashboard_ended.jsonl";
+    WriteRun(path, true);
+    {
+        // The test of the last update, as the training writes it after the update.
+        runtime::RunLogWriter writer = runtime::RunLogWriter::Resume(path, runtime::LoadRunLog(path).header, 30);
+        runtime::EvaluationRecord campaign;
+        campaign.suite = "validation";
+        campaign.update = 30;
+        campaign.gates = {{"success.rate", ">=", 0.95, 0.4, false}};
+        campaign.passed = false;
+        writer.WriteEvaluation(campaign);
+    }
+    studio::TrainingDashboardView view(path);
+    std::string const training = TabText(view, Tab::Rewards);
+    Check(view.Trains() && Has(training, "Going well.") && !Has(training, "Goal not reached."),
+        "while it trains, a test not passed yet is no verdict on the run: " + training);
+    view.TrainingEnded();
+    std::string const ended = TabText(view, Tab::Rewards);
+    Check(!Has(ended, "Going well.") && Has(ended, "Goal not reached.")
+            && Has(ended, "'validation' at 40 % of 95 %. The return was still rising: train longer."),
+        "ended short of its test, the summary says which test, how far, and what to do: " + ended);
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+}
+
+#if defined(PPOKIT_PONG_PROJECT)
+/**
+ * @brief "Check evaluation X-ray" on a project that recorded none asks the studio for the
+ *        recording of its suite, once; the page never shows a command.
+ */
+void MissingXrayIsAskedFor()
+{
+    using Tab = studio::TrainingDashboardView::Tab;
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_dashboard_xray";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    std::filesystem::copy(PPOKIT_PONG_PROJECT, folder, std::filesystem::copy_options::recursive);
+    schema::Project const project = schema::LoadProject(folder);
+    std::filesystem::create_directories(project.Checkpoints());
+    WriteRun(project.Journal(), true);
+    studio::TrainingDashboardView view(project.Journal(), project.Checkpoints(), project);
+    std::string text = TabText(view, Tab::Learning);
+    Check(Has(text, "Check evaluation X-ray") && !view.TakeXrayRequest(), "nothing is recorded before the check: " + text);
+    std::optional<std::string> asked;
+    auto const untilAnswered = [&] {
+        asked.reset();
+        for (int attempt = 0; attempt < 1000 && !asked && (attempt == 0 || view.CheckingXray()); ++attempt)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            Frame(view);
+            asked = view.TakeXrayRequest();
+        }
+        text.clear();
+        Frame(view, &text);
+    };
+    view.CheckXray();
+    untilAnswered();
+    Check(asked == std::optional<std::string>("pong_validation") && Has(text, "Recording an evaluation X-ray...")
+            && !Has(text, "Check evaluation X-ray"),
+        "the suite of the training is the one to record, and the page says that it is: " + text);
+    // The recording could not be made: the answer is said, and nothing is asked again by itself.
+    view.XrayRecorded();
+    untilAnswered();
+    Check(!asked && Has(text, "No evaluation X-ray to check.") && !Has(text, "ppokit-run") && Has(text, "Check evaluation X-ray"),
+        "without a recording the page says so, without a command: " + text);
+    std::filesystem::remove_all(folder);
+}
+#endif
 
 void WriteUpdate(runtime::RunLogWriter& writer, runtime::RewardLedger& ledger, std::uint64_t update)
 {
@@ -474,6 +555,10 @@ int Run()
         "a malformed journal keeps the last good one, got: " + view.Error());
 
     VerdictsFirst();
+    EndedShortOfItsTest();
+#if defined(PPOKIT_PONG_PROJECT)
+    MissingXrayIsAskedFor();
+#endif
     RunState();
     Report();
 

@@ -54,18 +54,23 @@ public:
      * @brief Draws the page.
      * @param journal The campaigns of the run (null without one).
      * @param canEvaluate Whether "Evaluate now" may start an evaluation.
+     * @param whyNot What the dimmed "Evaluate now" says instead of its help ("Train first."); empty for its help.
      * @return True when "Evaluate now" was clicked: the caller starts the evaluation.
      */
-    bool Draw(runtime::RunLog const* journal, bool canEvaluate);
+    bool Draw(runtime::RunLog const* journal, bool canEvaluate, std::string const& whyNot = {});
 
     /** @brief True once after "Metrics" was clicked: the caller shows the metrics of the task. */
     bool TakeMetricsRequest() noexcept;
     /** @brief Name of the suite shown, which "Evaluate now" plays; empty without a suite. */
     std::string SelectedSuite() const;
+    /** @brief Shows the suite of this name, if there is one. */
+    void SelectSuite(std::string const& name) noexcept;
 
     editor::EvaluationDocument& Document() noexcept { return document_; }
     editor::EvaluationDocument const& Document() const noexcept { return document_; }
     bool Dirty() const { return document_.Dirty(); }
+    /** @brief Whether another program changed the suite files since this page read or wrote them. */
+    bool ChangedOnDisk() const { return document_.ChangedOnDisk(); }
     /** @brief Temporarily blocks suite mutations and persistence while a run is active. */
     void SetEditingAllowed(bool allowed) noexcept { editingAllowed_ = allowed; }
     /** @brief Writes the suites; on failure the message is shown and false returned. */
@@ -89,7 +94,7 @@ public:
 
 private:
     /** @brief Title, purpose, Evaluate now, Revert and Save; true when "Evaluate now" was clicked. */
-    bool DrawHeader(bool canEvaluate);
+    bool DrawHeader(bool canEvaluate, std::string const& whyNot);
     /** @brief One tab per suite, then "+ Add suite". */
     void DrawSuiteTabs();
     /** @brief The BEST, the last evaluation on demand and the campaigns of the journal, latest first. */

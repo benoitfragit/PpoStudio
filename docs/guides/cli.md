@@ -65,7 +65,7 @@ latest policy.
 ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N] [--fresh | --resume]
                  [--until-passed SUITE] [--evaluate-every N] [--max-seconds S] [--threads auto|N] [--probe-every N]
                  [--no-curriculum | --curriculum FILE] [--history-every N [--history-keep K]]
-                 [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage]
+                 [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage] [--restart-curriculum]
 ```
 
 | Option | Meaning |
@@ -87,6 +87,11 @@ ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N]
 | `--until-curriculum` | train until the last stage of the curriculum is passed |
 | `--curriculum-stage NAME` | start at that stage when no curriculum state exists |
 | `--one-curriculum-stage` | stop when the stage changes |
+| `--restart-curriculum` | on resume, when the curriculum file changed since the checkpoint: keep the trained agent and start the curriculum again at the stage the training had reached (the stage of that name in the changed file; the stage after it when it was the last and passed; the first stage when the name is gone), or at `--curriculum-stage NAME`. Without it such a resume is refused (`saved state belongs to another curriculum plan. Run again with --restart-curriculum to keep the trained agent.`). The Studio adds it after you change the curriculum |
+
+Once every stage is passed, `train` loads the agent, trains nothing and says so (exit code 0):
+`The curriculum is completed: nothing is left to train. To train further, change a stage of
+curriculum.json or train with --no-curriculum.`
 
 To inspect block outputs and gradient norms in Studio under **Training → Progress → Probes**, use
 `ppokit-run train --project . --updates 50 --probe-every 10`. The interval is a
@@ -205,6 +210,13 @@ The first two lines name the model: its file, then its digest and update (and th
 Evaluate an old snapshot: `--policy checkpoints/history/00000050/policy.ppokit` prints
 `evaluation 'mypong_validation' at update 50: ... not passed` and exits with code 3.
 
+`--best` evaluates the BEST of the suite. A suite that keeps none of its own (it has no `"best"`
+section, like a quick check beside the suite that ranks) is played with the BEST of the project
+when exactly one suite has one, and the first line says whose it is:
+`Model BEST of 'mypong_validation'  ./checkpoints/best/policy.ppokit`. When several suites have a
+BEST, none is chosen for you: `suite 'smoke' keeps no BEST and several suites have one
+('mypong_validation', 'other'): evaluate one of them (--suite NAME), or name the file (--policy FILE)`.
+
 Watch the replay:
 
 ```sh
@@ -231,7 +243,7 @@ share the same logical coordinates when you resize or move the window.
 
 Before you draw conclusions from an X-ray file, check that it really comes from this policy and
 that no decision is missing. The command replays the actor on every recorded decision. In Studio: **Training → Progress →
-Learning → Check evaluation X-ray**.
+Learning → Check evaluation X-ray**, which records the evaluation first when there is none.
 
 Record the evaluation first, then audit it with the exact policy that produced it. Do not train
 the project in between. Both file paths resolve relative to the project unless absolute.
@@ -400,8 +412,10 @@ episode 3: return 5, 376 steps, terminated
 mean return over 3 episodes: 5
 ```
 
-`--best` without a BEST fails: `ppokit-run: no BEST policy yet in ./checkpoints/best`.
-A project has a BEST once a suite with a `"best"` section has passed.
+`--best` without a BEST fails: `ppokit-run: no BEST policy yet in ./checkpoints/best`
+(followed by `for suite 'NAME'` when it is the BEST of one suite).
+A project has a BEST once a suite with a `"best"` section has passed. With `--suite NAME`, a
+suite that keeps no BEST of its own plays the one BEST of the project, as [`eval`](#eval) does.
 
 ## timeline
 
@@ -612,6 +626,8 @@ On the project's own journal the HTML assistant also runs the
 [X-ray audit](#xray-audit) on available evaluation recordings. It shows the
 first passing file by name matching LATEST, update, reported policy digest
 and episode count. Comparison HTML restricts this to the selected suite.
+Without a recording to audit, it gives the command that records one, with the
+folder and a suite of the project.
 This can take time. A journal alone has no project audit. An audit describes
 recorded decisions, never the cause of a training outcome.
 

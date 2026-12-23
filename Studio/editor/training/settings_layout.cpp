@@ -146,11 +146,25 @@ std::optional<std::string> NamingField(SettingsJson const& collection)
     return std::nullopt;
 }
 
+/** @brief "80" for a share of 0.8: the number of a percentage, as the file gives it (92.5 for 0.925). */
+std::string PercentNumber(double share)
+{
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.10g", share * 100.0);
+    return text;
+}
+
 /** @brief "80 %" for a share of 0.8. */
 std::string Percent(double share)
 {
+    return PercentNumber(share) + " %";
+}
+
+/** @brief "71 %" for a measured share of 0.7097: rounded to a whole percentage. */
+std::string RoundedPercent(double share)
+{
     char text[32];
-    std::snprintf(text, sizeof(text), "%.10g %%", share * 100.0);
+    std::snprintf(text, sizeof(text), "%.0f %%", share * 100.0);
     return text;
 }
 
@@ -175,38 +189,153 @@ std::string Duration(double seconds)
     return text;
 }
 
-/** @brief The promotion rule of the stage being validated, in one or two sentences. */
-std::string RuleOf(SettingsJson const& criterion)
+/** @brief A promotion criterion, from a status or from a stage of a plan. */
+struct Criterion final
 {
-    std::string const source = criterion.value("source", std::string());
-    std::string rule;
-    if (source == "episode")
+    std::string source;
+    /** @brief The threshold as a number, and as the file writes it (an evaluation compares a metric with it). */
+    double threshold = 1.0;
+    std::string thresholdText = "1";
+    std::size_t window = 1;
+    std::uint64_t updates = 0;
+    std::string suite;
+    std::string metric;
+    bool autoAdvance = true;
+    double maximumSeconds = 0.0;
+};
+
+/** @brief The criterion a status writes ("criterion"). */
+Criterion CriterionOf(SettingsJson const& criterion)
+{
+    Criterion read;
+    read.source = criterion.value("source", std::string());
+    read.threshold = criterion.value("threshold", 1.0);
+    read.thresholdText = NumberText(criterion.value("threshold", SettingsJson(1.0)));
+    read.window = criterion.value("window", std::size_t{1});
+    read.updates = criterion.value("updates", std::uint64_t{});
+    read.suite = criterion.value("suite", std::string());
+    read.metric = criterion.value("metric", std::string());
+    read.autoAdvance = criterion.value("auto_advance", true);
+    read.maximumSeconds = criterion.value("max_seconds", 0.0);
+    return read;
+}
+
+/** @brief The criterion of a stage of a plan. */
+Criterion CriterionOf(runtime::OrchestrationStage const& stage)
+{
+    Criterion read;
+    read.source = "episode";
+    if (stage.promotion.source == runtime::PromotionSource::Evaluation)
     {
-        rule = "Moves on when " + Percent(criterion.value("threshold", 1.0)) + " of "
-            + std::to_string(criterion.value("window", std::size_t{1})) + " episodes succeed.";
+        read.source = "evaluation";
     }
-    else if (source == "evaluation")
+    else if (stage.promotion.source == runtime::PromotionSource::Updates)
     {
-        std::string const metric = criterion.value("metric", std::string());
-        std::string const suite = criterion.value("suite", std::string());
-        rule = "Moves on when " + (metric.empty() ? std::string("the evaluation") : metric);
-        rule += metric.empty() ? " passes" : " reaches " + NumberText(criterion.value("threshold", SettingsJson(1.0)));
-        rule += suite.empty() ? "." : " in the '" + suite + "' evaluation.";
+        read.source = "updates";
     }
-    else if (source == "updates")
+    read.threshold = stage.promotion.threshold;
+    read.thresholdText = NumberText(SettingsJson(stage.promotion.threshold));
+    read.window = stage.promotion.window;
+    read.updates = stage.promotion.updates;
+    read.suite = stage.promotion.suite;
+    read.metric = stage.promotion.metric;
+    read.autoAdvance = stage.autoAdvance;
+    read.maximumSeconds = stage.maximumSeconds;
+    return read;
+}
+
+/**
+ * @brief The rule of a criterion, cut around its numbers.
+ * @param last True for the last stage of its curriculum: nothing follows it, passing it completes the curriculum.
+ */
+PromotionSentence SentenceOf(Criterion const& criterion, bool last)
+{
+    PromotionSentence sentence;
+    std::string const start = last ? "The curriculum is completed" : "Moves on";
+    if (criterion.source == "episode")
     {
-        rule = "Moves on after " + std::to_string(criterion.value("updates", std::uint64_t{})) + " updates.";
+        sentence.words = {start + " when", "% of", "episodes succeed."};
+        sentence.fields = {"threshold", "window"};
+        sentence.values = {PercentNumber(criterion.threshold), std::to_string(criterion.window)};
+        sentence.percent = true;
     }
-    if (!criterion.value("auto_advance", true))
+    else if (criterion.source == "evaluation")
     {
-        rule += " Automatic promotion is off: the stage is held.";
+        std::string const where = criterion.suite.empty() ? "." : " in the '" + criterion.suite + "' evaluation.";
+        if (criterion.metric.empty())
+        {
+            sentence.words = {start + " when the evaluation passes" + where};
+        }
+        else
+        {
+            sentence.words = {start + " when " + criterion.metric + " reaches", where.substr(where.front() == ' ' ? 1 : 0)};
+            sentence.fields = {"threshold"};
+            sentence.values = {criterion.thresholdText};
+        }
     }
-    double const limit = criterion.value("max_seconds", 0.0);
-    if (limit > 0.0)
+    else if (criterion.source == "updates")
     {
-        rule += " Time limit: " + Duration(limit) + ".";
+        sentence.words = {start + " after", "updates."};
+        sentence.fields = {"updates"};
+        sentence.values = {std::to_string(criterion.updates)};
     }
-    return rule;
+    if (!criterion.autoAdvance)
+    {
+        sentence.notes = "Automatic promotion is off: the training stays at this stage.";
+    }
+    if (criterion.maximumSeconds > 0.0)
+    {
+        sentence.notes += (sentence.notes.empty() ? "" : " ") + ("Time limit: " + Duration(criterion.maximumSeconds) + ".");
+    }
+    return sentence;
+}
+
+/** @brief The words and the numbers of a sentence, in one text. */
+std::string TextOf(PromotionSentence const& sentence)
+{
+    std::string text;
+    for (std::size_t index = 0; index < sentence.words.size(); ++index)
+    {
+        // A lone full stop closes the sentence without a space before it.
+        bool const glued = text.empty() || sentence.words[index] == ".";
+        text += (glued ? "" : " ") + sentence.words[index];
+        if (index < sentence.values.size())
+        {
+            text += " " + sentence.values[index];
+        }
+    }
+    if (!sentence.notes.empty())
+    {
+        text += (text.empty() ? "" : " ") + sentence.notes;
+    }
+    return text;
+}
+
+/**
+ * @brief What passes a stage, to end a line that names it: "moves on at 80 %",
+ *        "completes after 200 updates" for the last stage, which is not passed yet; a stage
+ *        that is never passed "stays here: automatic promotion is off".
+ * @param counted True when the line already gives the share of episodes that succeed: the threshold alone is then enough.
+ */
+std::string GoalOf(Criterion const& criterion, bool last, bool counted)
+{
+    if (!criterion.autoAdvance)
+    {
+        return "stays here: automatic promotion is off";
+    }
+    std::string const start = last ? "completes" : "moves on";
+    if (criterion.source == "episode")
+    {
+        std::string const threshold = Percent(criterion.threshold);
+        return counted ? start + " at " + threshold
+                       : start + " at " + threshold + " success over " + std::to_string(criterion.window) + " episodes";
+    }
+    // "Moves on after 200 updates." without its first words and its full stop.
+    PromotionSentence sentence = SentenceOf(criterion, last);
+    sentence.notes.clear();
+    std::string const rule = TextOf(sentence);
+    std::size_t const from = last ? std::string("The curriculum is completed").size() : std::string("Moves on").size();
+    return rule.size() > from + 1 ? start + rule.substr(from, rule.size() - from - 1) : std::string();
 }
 
 } // namespace
@@ -434,42 +563,57 @@ std::optional<CurriculumProgress> ReadCurriculumProgress(SettingsJson const& sta
         progress.count = status.value("count", std::size_t{});
         progress.completed = status.value("completed", false);
         progress.reason = status.value("reason", std::string());
+        auto const updates = status.find("updates");
+        if (updates != status.end() && updates->is_object())
+        {
+            progress.update = updates->value("last", std::uint64_t{});
+        }
         if (progress.completed)
         {
-            progress.position = "Completed: all " + std::to_string(progress.count) + " stages validated";
-            progress.summary = "curriculum completed (" + std::to_string(progress.count) + " stages)";
+            progress.position = progress.count == 1 ? std::string("Completed: its stage is passed")
+                : "Completed: all " + std::to_string(progress.count) + " stages passed";
+            progress.summary = "Curriculum completed: " + (progress.count == 1 ? std::string("its stage is passed")
+                : "all " + std::to_string(progress.count) + " stages passed");
             return progress;
         }
-        progress.position = "Stage " + std::to_string(progress.index + 1) + " of " + std::to_string(progress.count)
-            + ": " + progress.stage;
-        progress.summary = "curriculum stage " + std::to_string(progress.index + 1) + " of "
-            + std::to_string(progress.count) + (progress.stage.empty() ? "" : " (" + progress.stage + ")");
+        progress.position = StagePosition(progress.index, progress.count, progress.stage);
+        progress.summary = progress.position;
         std::string const active = status.value("active_stage", progress.stage);
         if (active != progress.stage)
         {
             progress.position += " (now rehearsing " + active + ")";
         }
-        SettingsJson const criterion = status.value("criterion", SettingsJson::object());
-        if (criterion.is_object())
+        SettingsJson const read = status.value("criterion", SettingsJson::object());
+        if (!read.is_object())
         {
-            progress.rule = RuleOf(criterion);
-            auto const window = status.find("window");
-            if (criterion.value("source", std::string()) == "episode" && window != status.end() && window->is_object())
+            return progress;
+        }
+        Criterion const criterion = CriterionOf(read);
+        bool const last = progress.count != 0 && progress.index + 1 == progress.count;
+        progress.rule = TextOf(SentenceOf(criterion, last));
+        progress.countsEpisodes = criterion.source == "episode";
+        std::string success;
+        auto const window = status.find("window");
+        if (progress.countsEpisodes && window != status.end() && window->is_object())
+        {
+            std::size_t const successes = window->value("successes", std::size_t{});
+            std::size_t const episodes = window->value("episodes", std::size_t{});
+            if (episodes != 0)
             {
-                std::size_t const successes = window->value("successes", std::size_t{});
-                std::size_t const episodes = window->value("episodes", std::size_t{});
-                progress.window = "Current window: " + std::to_string(successes) + " successes in "
-                    + std::to_string(episodes) + " episodes.";
-                auto const threshold = criterion.find("threshold");
-                if (episodes != 0 && threshold != criterion.end() && threshold->is_number())
-                {
-                    char figures[64];
-                    std::snprintf(figures, sizeof figures, " \xC2\xB7 %.0f %% success, next stage at %.0f %%",
-                        100.0 * static_cast<double>(successes) / static_cast<double>(episodes),
-                        100.0 * threshold->get<double>());
-                    progress.summary += figures;
-                }
+                success = RoundedPercent(static_cast<double>(successes) / static_cast<double>(episodes)) + " success";
+                progress.window = success + " over " + std::to_string(episodes) + " of " + std::to_string(criterion.window)
+                    + " episodes";
             }
+        }
+        // One short line: the share that succeeds and the share to reach; the window is on the Curriculum page.
+        std::string const goal = GoalOf(criterion, last, !success.empty());
+        if (!success.empty())
+        {
+            progress.summary += " \xC2\xB7 " + success + (goal.empty() ? "" : ", " + goal);
+        }
+        else if (!goal.empty())
+        {
+            progress.summary += " \xC2\xB7 " + goal;
         }
         return progress;
     }
@@ -480,22 +624,19 @@ std::optional<CurriculumProgress> ReadCurriculumProgress(SettingsJson const& sta
     }
 }
 
-std::string PromotionRule(runtime::OrchestrationStage const& stage)
+std::string StagePosition(std::size_t index, std::size_t count, std::string const& name)
 {
-    // The criterion as a status writes it, so that a plan and a status are worded alike.
-    char const* source = "episode";
-    if (stage.promotion.source == runtime::PromotionSource::Evaluation)
-    {
-        source = "evaluation";
-    }
-    else if (stage.promotion.source == runtime::PromotionSource::Updates)
-    {
-        source = "updates";
-    }
-    SettingsJson const criterion{{"source", source}, {"threshold", stage.promotion.threshold},
-        {"window", stage.promotion.window}, {"updates", stage.promotion.updates}, {"suite", stage.promotion.suite},
-        {"metric", stage.promotion.metric}, {"auto_advance", stage.autoAdvance}, {"max_seconds", stage.maximumSeconds}};
-    return RuleOf(criterion);
+    return "Stage " + std::to_string(index + 1) + " of " + std::to_string(count) + (name.empty() ? "" : ": " + name);
+}
+
+PromotionSentence PromotionWords(runtime::OrchestrationStage const& stage, bool last)
+{
+    return SentenceOf(CriterionOf(stage), last);
+}
+
+std::string PromotionRule(runtime::OrchestrationStage const& stage, bool last)
+{
+    return TextOf(PromotionWords(stage, last));
 }
 
 } // namespace ppokit::editor
