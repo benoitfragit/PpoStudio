@@ -508,6 +508,8 @@ private:
     bool TrainsWithRunner() const;
     /** @brief Whether the training reads network.json: the graph network of PPOStudio, not one compiled into a program. */
     bool ReadsNetworkFile() const;
+    /** @brief Whether the network file can replace the drawing; the page says why not. */
+    bool NetworkFileReads();
     /** @brief Opens the network file in place of the drawing; a file that does not read leaves the drawing. */
     void TakeNetworkFile();
     /**

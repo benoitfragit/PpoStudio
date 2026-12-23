@@ -1174,6 +1174,7 @@ void GraphEditorView::TrackDrags()
         {
             changes_.emplace_back("moved blocks");
             undoneChanges_.clear();
+            fileRemoved_ = false;
             RefreshDirty();
         }
     }
@@ -2619,7 +2620,7 @@ bool GraphEditorView::Save()
 
 void GraphEditorView::KeepWithoutFile()
 {
-    onDisk_ = editor::TextsOnDisk({files_.graph});
+    onDisk_.clear();
     savedGraph_.clear();
     changes_ = {files_.graph.filename().string() + " was removed"};
     RefreshDirty();

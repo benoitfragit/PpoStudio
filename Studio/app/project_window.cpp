@@ -526,22 +526,26 @@ bool ProjectWindow::DropPagesOfChangedFiles()
     {
         return false;
     }
+    bool dropped = false;
+    // First: the pages below may all be forgotten, and the drawing with them.
+    if (network_ && (!network_->Dirty() || network_->FileRemoved()) && network_->ChangedOnDisk())
+    {
+        if (!std::filesystem::exists(project_.Network()) && project_.networkEditable)
+        {
+            network_->KeepWithoutFile(); // The drawing on the page may be the last copy.
+        }
+        else if (!network_->FileRemoved() || NetworkFileReads())
+        {
+            network_.reset();
+            dropped = true;
+        }
+    }
     if (ReadChangedProject()) return true;
     if (task_ && editor::TextsOnDisk({project_.Task()}) != taskOnDisk_ && !Unsaved() && !SameTaskOnDisk())
     {
         // Every page holds the task it was built for.
         ForgetPages();
         return true;
-    }
-    bool dropped = false;
-    if (network_ && (!network_->Dirty() || network_->FileRemoved()) && network_->ChangedOnDisk())
-    {
-        if (std::filesystem::exists(project_.Network()))
-        {
-            network_.reset();
-            dropped = true;
-        }
-        else network_->KeepWithoutFile(); // The drawing on the page may be the last copy.
     }
     if (training_ && !training_->Dirty() && training_->ChangedOnDisk())
     {
@@ -2970,21 +2974,31 @@ void ProjectWindow::DrawEvaluation()
     EndViewColumn();
 }
 
-void ProjectWindow::TakeNetworkFile()
+bool ProjectWindow::NetworkFileReads()
 {
-    auto const kept = [this](std::string const& reason) { network_->ShowMessage(reason + ": the drawing is kept."); };
-    if (!std::filesystem::exists(project_.Network())) return kept("network.json is no longer there");
+    std::string reason = "network.json is no longer there";
     try
     {
-        (void)OpenGraphDocument(project_.Network(), project_.NetworkLayout());
+        if (std::filesystem::exists(project_.Network()))
+        {
+            (void)OpenGraphDocument(project_.Network(), project_.NetworkLayout());
+            return true;
+        }
     }
     catch (std::exception const& error)
     {
-        return kept("network.json cannot be read (" + editor::PlainReason(error.what()) + ")");
+        reason = "network.json cannot be read (" + editor::PlainReason(error.what()) + ")";
     }
+    network_->ShowMessage(reason + ": the drawing is kept.");
+    return false;
+}
+
+void ProjectWindow::TakeNetworkFile()
+{
+    if (!NetworkFileReads()) return;
     auto drawing = std::move(network_);
     ReadAgain();
-    // Written again, or removed, since the checks above.
+    // Written again, or removed, since the check above.
     if (!network_ || !std::filesystem::exists(project_.Network())) network_ = std::move(drawing);
     else network_->ShowMessage("network.json opened.");
 }

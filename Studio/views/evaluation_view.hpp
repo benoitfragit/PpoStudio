@@ -74,7 +74,6 @@ public:
     /**
      * @brief What an evaluation on demand is compared with.
      * @param latest The files of the LATEST agent: its policy, and the checkpoint that holds it too.
-     * @param curriculum Whether the project has a curriculum: a result then says the stage it was played at.
      */
     void SetProject(std::vector<std::filesystem::path> latest);
     /** @brief Temporarily blocks suite mutations and persistence while a run is active. */

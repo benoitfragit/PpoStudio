@@ -3236,6 +3236,10 @@ void NetworkStillToDraw(std::filesystem::path const& into)
     Check(window.Network()->Save() && std::filesystem::exists(network) && shown(), "one Save writes it again");
     std::filesystem::remove(network);
     Check(PollUntil(window, [&] { Frame(window); return window.Network()->Dirty(); }, soon), "removed again");
+    write("{");
+    Check(PollUntil(window, [&] { Frame(window, &text); return text.find("cannot be read") != std::string::npos; }, soon)
+            && window.Network() != nullptr && window.Network()->ValidationText().empty(),
+        "a file that comes back broken does not take the drawing: " + text);
     write(complete);
     Check(PollUntil(window, [&] { Frame(window); return shown(); }, soon) && ReadText(network) == complete,
         "a file that comes back is read again by itself");
@@ -3438,6 +3442,12 @@ void ProgramSettingsProject(std::filesystem::path const& into)
     Check(window.Network() != nullptr && window.Network()->ReadOnly(), "a compiled network opens read-only");
     Check(window.Training() == nullptr, "a project with its own settings file has no PPOKit training view");
     Check(!window.Unsaved(), "reading the own-program project changes nothing");
+    std::string const shownOnly = ReadText(into / "network.json");
+    std::filesystem::remove(into / "network.json");
+    Check(PollUntil(window, [&] { Frame(window); return window.Network() == nullptr; }, std::chrono::seconds(5)) && !window.Unsaved(),
+        "a network that is only shown leaves nothing to save when its file goes");
+    std::ofstream(into / "network.json", std::ios::binary) << shownOnly;
+    Check(PollUntil(window, [&] { Frame(window); return window.Network() != nullptr; }, std::chrono::seconds(5)), "and is shown again");
     Check(!window.Launch(schema::ProjectCommand::Train)
             && window.Status().find("'flight_own_program' not found") != std::string::npos,
         "without its program, the launch names it: " + window.Status());
