@@ -1,4 +1,16 @@
-# The @NAME@ project: its DLL contains the simulation only; ppokit-run owns PPO.
+# The @NAME@ project, built from this folder against an installed PPOStudio:
+#   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="<where PPOStudio is installed>"
+#   cmake --build build --config Release
+cmake_minimum_required(VERSION 3.21)
+project(@TYPE@ LANGUAGES CXX)
+# Built alone, the project finds PPOStudio itself. A CMakeLists.txt of the folder above that
+# has add_subdirectory(@NAME@) provides PPOStudio and chooses the C++ standard instead.
+if (PROJECT_IS_TOP_LEVEL)
+    set(CMAKE_CXX_STANDARD 17)
+    find_package(PPOStudio 0.7 CONFIG REQUIRED)
+endif()
+
+# The game: a library that ppokit-run loads. It contains the simulation only; ppokit-run owns PPO.
 add_library(@NAME@_environment SHARED environment.cpp)
 target_link_libraries(@NAME@_environment PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)
 set_target_properties(@NAME@_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")

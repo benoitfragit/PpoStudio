@@ -1,5 +1,7 @@
 # Training output of this project.
 checkpoints/
+# Build folder of "cmake -S . -B build".
+build/
 # Libraries copied beside project.json by a build against an installed PPOStudio.
 *.so
 *.dll

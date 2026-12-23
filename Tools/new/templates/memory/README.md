@@ -29,24 +29,18 @@ To see that memory is what solves the task, replace the two `gru` blocks by
 ## Build it once
 
 The task is C++ (`task.hpp`), so its libraries are built once. With an installed PPOStudio,
-from the folder that contains `@NAME@/`:
-
-```cmake
-# CMakeLists.txt
-cmake_minimum_required(VERSION 3.21)
-project(MyProjects LANGUAGES CXX)
-set(CMAKE_CXX_STANDARD 17)
-find_package(PPOStudio CONFIG REQUIRED)
-add_subdirectory(@NAME@)
-```
+in this folder:
 
 ```
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=<where PPOStudio is installed>
-cmake --build build
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="<where PPOStudio is installed>"
+cmake --build build --config Release
 ```
 
-The build copies `@NAME@_environment`, `@NAME@_visualiser` and `ppokit_graph_network`
-beside `project.json`: the folder is then ready for `ppokit-run` and `ppokit-studio`.
+`<where PPOStudio is installed>` is the folder PPOStudio was installed in; `ppokit-new` prints
+the first line with it. The build copies `@NAME@_environment`, `@NAME@_visualiser`
+and `ppokit_graph_network` beside `project.json`: the folder is then ready for `ppokit-run`
+and `ppokit-studio`. Run the second command again after each change of the C++ or of
+`task.json`.
 
 ## Train it and watch it learn
 

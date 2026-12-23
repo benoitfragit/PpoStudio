@@ -10,6 +10,7 @@
  * default: a point that moves to a target); see ppokit/tools/scaffold.hpp.
  */
 
+#include "ppokit/tools/project_build.hpp"
 #include "ppokit/tools/scaffold.hpp"
 
 #include <exception>
@@ -46,7 +47,18 @@ void PrintTemplates(std::ostream& stream)
     }
 }
 
-/** @brief What to do with the new project: the lines printed after "Created". */
+/** @brief `folder` as a shell takes it: between quotes when it has a space. */
+std::string ShellPath(std::filesystem::path const& folder)
+{
+    std::string const text = folder.string();
+    return text.find(' ') == std::string::npos ? text : "\"" + text + "\"";
+}
+
+/**
+ * @brief What to do with the new project: the lines printed after "Created".
+ * @details The three lines of step 1 are copied as they are, on Linux and on Windows: the
+ * folder is the one just written, and the installation is the one this program runs from.
+ */
 void PrintNextSteps(std::ostream& stream, std::filesystem::path const& folder, std::string const& name,
     ppokit::tools::ProjectTemplate const& chosen)
 {
@@ -55,17 +67,19 @@ void PrintNextSteps(std::ostream& stream, std::filesystem::path const& folder, s
     {
         targets += " and " + name + "_visualiser";
     }
+    ppokit::tools::BuildCommands const commands = ppokit::tools::ProjectBuildCommands(ppokit::tools::InstalledPrefix());
     stream << "Next:\n"
-           << "  1. build it once: add_subdirectory(" << folder.generic_string()
-           << ") to a CMakeLists.txt, then cmake --build build\n"
-           << "     (it builds " << targets << "; README.md, \"Build it once\", has the commands)\n"
-           << "  2. open the folder in ppokit-studio: Train, Evaluate, Inference\n";
+           << "  1. build it once (it builds " << targets << "):\n"
+           << "       cd " << ShellPath(folder) << "\n"
+           << "       " << commands.configure << "\n"
+           << "       " << commands.build << "\n"
+           << "  2. open the folder in ppokit-studio: Train, Evaluate, Play\n"
+           << "     or stay in the terminal: ppokit-run train --project .";
     if (chosen.watchable)
     {
-        stream << "     or: ppokit-run train --project " << folder.generic_string() << " --until-passed "
-               << chosen.ValidationSuite(name) << " --updates 2000\n";
+        stream << " --until-passed " << chosen.ValidationSuite(name) << " --updates 2000";
     }
-    stream << "See " << (folder / "README.md").string() << " to make it your own task.\n";
+    stream << "\nSee " << (folder / "README.md").generic_string() << " to make it your own task.\n";
 }
 
 } // namespace
@@ -110,8 +124,9 @@ int main(int argc, char** argv)
     }
     try
     {
+        // "my_game", not "./my_game": the name to type after cd.
         std::filesystem::path const folder =
-            ppokit::tools::WriteNewProject(name, into, enableCurriculum, projectTemplate);
+            ppokit::tools::WriteNewProject(name, into, enableCurriculum, projectTemplate).lexically_normal();
         std::cout << "Created " << folder.string() << ".\n";
         PrintNextSteps(std::cout, folder, name, *ppokit::tools::FindProjectTemplate(projectTemplate));
     }

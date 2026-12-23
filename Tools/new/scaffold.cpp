@@ -393,7 +393,19 @@ private:
 PPOKIT_ENVIRONMENT(@TYPE@Environment, "@NAME@", ObservationSize, ActionSize, Layout::Reward::Count, 0)
 )";
 
-constexpr char CMakeListsTxt[] = R"(# The @NAME@ project: its DLL contains the simulation only; ppokit-run owns PPO.
+constexpr char CMakeListsTxt[] = R"(# The @NAME@ project, built from this folder against an installed PPOStudio:
+#   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="<where PPOStudio is installed>"
+#   cmake --build build --config Release
+cmake_minimum_required(VERSION 3.21)
+project(@TYPE@ LANGUAGES CXX)
+# Built alone, the project finds PPOStudio itself. A CMakeLists.txt of the folder above that
+# has add_subdirectory(@NAME@) provides PPOStudio and chooses the C++ standard instead.
+if (PROJECT_IS_TOP_LEVEL)
+    set(CMAKE_CXX_STANDARD 17)
+    find_package(PPOStudio 0.7 CONFIG REQUIRED)
+endif()
+
+# The game: a library that ppokit-run loads. It contains the simulation only; ppokit-run owns PPO.
 add_library(@NAME@_environment SHARED environment.cpp)
 target_link_libraries(@NAME@_environment PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)
 set_target_properties(@NAME@_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
@@ -422,31 +434,23 @@ already trains: a point in a plane moves to a target. Change it into your own ta
 ## Build it once
 
 The task is C++ (`task.hpp`), so its library is built once. With an installed PPOStudio,
-from the folder that contains `@NAME@/`:
-
-```cmake
-# CMakeLists.txt
-cmake_minimum_required(VERSION 3.21)
-project(MyProjects LANGUAGES CXX)
-set(CMAKE_CXX_STANDARD 17)
-find_package(PPOStudio CONFIG REQUIRED)
-add_subdirectory(@NAME@)
-```
+in this folder:
 
 ```
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=<where PPOStudio is installed>
-cmake --build build
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="<where PPOStudio is installed>"
+cmake --build build --config Release
 ```
 
-The build copies `@NAME@_environment` and `ppokit_graph_network` beside `project.json`: the
-folder is then ready for `ppokit-run` and `ppokit-studio`. Build again after each change
-of `task.hpp` or `task.json`.
+`<where PPOStudio is installed>` is the folder PPOStudio was installed in; `ppokit-new` prints
+the first line with it. The build copies `@NAME@_environment` and `ppokit_graph_network`
+beside `project.json`: the folder is then ready for `ppokit-run` and `ppokit-studio`. Run
+the second command again after each change of `task.hpp` or `task.json`.
 
 ## Use it
 
 Open this folder in `ppokit-studio`: the overview shows the observation, the actor and
-the critic, GAE and the PPO update; click a box to edit it. Train, Evaluate and Inference
-starts `ppokit-run` with `@NAME@_environment` and shows its console and curves live.
+the critic, GAE and the PPO update; click a box to edit it. Train, Evaluate and Play
+start `ppokit-run` with `@NAME@_environment` and show its console and curves live.
 
 The same from a terminal:
 
@@ -479,7 +483,7 @@ from `task.json` at build time, so a field added there is a named offset in C++.
 1. Describe your observation, actions and rewards in `task.json`.
 2. Rewrite `Reset` and `Step` in `task.hpp`. Keep the episode ends honest: `Terminated`
    when the task is over (success or failure), `Truncated` when time runs out.
-3. Build, then Train, Evaluate and Inference from the studio.
+3. Build, then Train, Evaluate and Play from the studio.
 
 A passing unit test does not mean the policy learned: only an evaluation, on seeds
 training never sees, says that.
@@ -516,6 +520,12 @@ write one.
 
 constexpr char GitIgnore[] = R"(# Training output of this project.
 checkpoints/
+# Build folder of "cmake -S . -B build".
+build/
+# Libraries copied beside project.json by a build against an installed PPOStudio.
+*.so
+*.dll
+*.dylib
 )";
 
 constexpr TemplateFile ReachFiles[] = {

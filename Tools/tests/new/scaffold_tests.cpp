@@ -5,11 +5,14 @@
  *        (project.json, task.json, network.json, training.json, the evaluation suites) and
  *        carry the project's name everywhere.
  * @details The files of each template are compared byte for byte with tests/scaffold/ by the
- * PPOKitScaffold tests; whether a template learns is measured by real trainings.
+ * PPOKitScaffold tests; whether a template learns is measured by real trainings. That the
+ * commands build each template from its own folder is checked against an installation by the
+ * PPOKitScaffoldBuildsAlone tests.
  */
 #include "ppokit/schema/project.hpp"
 #include "ppokit/schema/task_schema.hpp"
 #include "ppokit/schema/train_schema.hpp"
+#include "ppokit/tools/project_build.hpp"
 #include "ppokit/tools/scaffold.hpp"
 
 #include <algorithm>
@@ -19,6 +22,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -58,6 +62,24 @@ std::map<std::string, std::string> FilesOf(fs::path const& folder)
         }
     }
     return files;
+}
+
+/** @brief The lines of `text`. */
+std::vector<std::string> LinesOf(std::string const& text)
+{
+    std::vector<std::string> lines;
+    std::istringstream stream(text);
+    for (std::string line; std::getline(stream, line);)
+    {
+        lines.push_back(line);
+    }
+    return lines;
+}
+
+/** @brief The index of the first line of `lines` that is `line`; their count when there is none. */
+std::size_t LineAt(std::vector<std::string> const& lines, std::string const& line)
+{
+    return static_cast<std::size_t>(std::find(lines.begin(), lines.end(), line) - lines.begin());
 }
 
 /** @brief The message of the std::invalid_argument WriteNewProject throws; empty when it throws none. */
@@ -122,6 +144,70 @@ void Refusals(fs::path const& root)
     Check(!fs::exists(root / "refused"), "a refused project writes nothing");
 }
 
+/** @brief The two commands to copy, the installation they name, and which CMakeLists.txt they build. */
+void CommandsToCopy(fs::path const& root)
+{
+    tools::BuildCommands const unknown = tools::ProjectBuildCommands({});
+    Check(unknown.configure
+            == "cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=\"<where PPOStudio is installed>\""
+            && unknown.build == "cmake --build build --config Release",
+        "the two commands, with a placeholder for an unknown installation: " + unknown.configure + " / " + unknown.build);
+
+    // An installation: <prefix>/bin/<program> beside <prefix>/lib/cmake/PPOStudio/PPOStudioConfig.cmake.
+    fs::path const prefix = root / "my tools" / "ppostudio";
+    fs::create_directories(prefix / "bin");
+    fs::create_directories(prefix / "lib" / "cmake" / "PPOStudio");
+    Check(tools::InstalledPrefixOf(prefix / "bin" / "ppokit-new").empty(), "a program beside no CMake package is not installed");
+    std::ofstream(prefix / "lib" / "cmake" / "PPOStudio" / "PPOStudioConfig.cmake") << "# package\n";
+    Check(tools::InstalledPrefixOf(prefix / "bin" / "ppokit-new") == prefix, "an installed program knows its installation");
+    Check(tools::InstalledPrefixOf("ppokit-new").empty() && tools::InstalledPrefixOf({}).empty(),
+        "a bare program name names no installation");
+    Check(tools::InstalledPrefix().empty(), "this test does not run from an installation");
+    std::string const known = tools::ProjectBuildCommands(prefix).configure;
+    Check(Has(known, "-DCMAKE_PREFIX_PATH=\"" + prefix.generic_string() + "\"") && !Has(known, "\\"),
+        "a known installation is named, quoted, with forward slashes: " + known);
+
+    // What the studio reads to give these commands: a line that starts with project(.
+    fs::path const lists = root / "CMakeLists.txt";
+    std::ofstream(lists) << "# project(Commented)\nif (TOP)\n    project(Indented)\nendif()\nadd_library(x SHARED x.cpp)\n";
+    Check(!tools::BuildsAlone(lists) && !tools::BuildsAlone(root / "missing.txt"),
+        "a CMakeLists.txt without its own project (an older ppokit-new) does not build alone");
+    std::ofstream(lists) << "cmake_minimum_required(VERSION 3.21)\nproject(Mine LANGUAGES CXX)\n";
+    Check(tools::BuildsAlone(lists), "a CMakeLists.txt that declares its project builds alone");
+}
+
+/**
+ * @brief The project builds from its own folder with the two commands, and still through
+ *        add_subdirectory: CMakeLists.txt, README.md and .gitignore say the same.
+ */
+void CheckBuildsFromItsFolder(fs::path const& folder, std::string const& name, std::string const& what)
+{
+    std::map<std::string, std::string> const files = FilesOf(folder);
+    std::vector<std::string> const lists = LinesOf(files.at("CMakeLists.txt"));
+    std::size_t const minimum = LineAt(lists, "cmake_minimum_required(VERSION 3.21)");
+    std::size_t const project = LineAt(lists, "project(" + tools::ProjectTypeName(name) + " LANGUAGES CXX)");
+    std::size_t const alone = LineAt(lists, "if (PROJECT_IS_TOP_LEVEL)");
+    std::size_t const package = LineAt(lists, "    find_package(PPOStudio " PPOSTUDIO_SDK_VERSION " CONFIG REQUIRED)");
+    std::size_t const library = LineAt(lists, "add_library(" + name + "_environment SHARED environment.cpp)");
+    Check(minimum < project && project < alone && alone < package && package < library && library < lists.size(),
+        what + ": CMakeLists.txt declares its project, finds the PPOStudio that wrote it when built alone, "
+               "then builds the environment");
+    Check(tools::BuildsAlone(folder / "CMakeLists.txt"), what + ": the studio sees a project that builds alone");
+    std::size_t const closed = LineAt(lists, "endif()");
+    Check(package < closed && closed < library,
+        what + ": through add_subdirectory the folder above still provides PPOStudio");
+
+    tools::BuildCommands const commands = tools::ProjectBuildCommands({});
+    std::vector<std::string> const readme = LinesOf(files.at("README.md"));
+    std::size_t const configure = LineAt(readme, commands.configure);
+    Check(configure + 1 < readme.size() && readme[configure + 1] == commands.build,
+        what + ": the README gives the two commands, one after the other");
+    Check(!Has(files.at("README.md"), "add_subdirectory"),
+        what + ": the README asks for no CMakeLists.txt written by hand");
+    Check(LineAt(LinesOf(files.at(".gitignore")), "build/") < LinesOf(files.at(".gitignore")).size(),
+        what + ": the build folder, now inside the project, is ignored by git");
+}
+
 /** @brief The files a watchable template writes besides those of every project. */
 void CheckWatchableFiles(fs::path const& folder, std::string const& what)
 {
@@ -154,6 +240,7 @@ void TemplateWritesAProject(fs::path const& root, tools::ProjectTemplate const& 
         Check(!Has(text, "@NAME@") && !Has(text, "@TYPE@") && !Has(text, "@CURRICULUM") && !Has(text, "\r"),
             what + ": " + path + " keeps no placeholder and no carriage return");
     }
+    CheckBuildsFromItsFolder(folder, name, what);
     if (known.watchable)
     {
         CheckWatchableFiles(folder, what);
@@ -201,6 +288,7 @@ int main()
         TemplateList();
         DefaultTemplateIsUnchanged(root);
         Refusals(root);
+        CommandsToCopy(root / "build_commands");
         for (tools::ProjectTemplate const& known : tools::ProjectTemplates())
         {
             TemplateWritesAProject(root, known);
