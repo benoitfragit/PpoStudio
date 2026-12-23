@@ -276,7 +276,8 @@ void CheckOneTrainLine(fs::path const& folder, fs::path const& staged, tools::Pr
     std::string const& name, std::string const& what)
 {
     std::string const line = known.TrainCommand(name, false);
-    std::vector<std::string> const& studio = schema::LoadProject(folder).program.train->arguments;
+    schema::Project const project = schema::LoadProject(folder);
+    std::vector<std::string> const& studio = project.program.train->arguments;
     std::string const updates = OptionOf(studio, "--updates");
     std::string const history = OptionOf(studio, "--history-every");
     Check(updates == (known.updates == 0 ? std::string() : std::to_string(known.updates))
