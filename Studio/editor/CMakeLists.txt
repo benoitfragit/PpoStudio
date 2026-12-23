@@ -5,6 +5,7 @@ add_library(ppokit_editor STATIC
     project/console_lines.cpp
     project/loaded_model.cpp
     project/task_actions.cpp
+    project/task_rewards.cpp
     documents/graph_document.cpp
     documents/evaluation_document.cpp
     documents/timeline_document.cpp

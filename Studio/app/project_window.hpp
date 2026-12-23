@@ -200,6 +200,12 @@ public:
      * @return False, with the reason in Status(), when task.json was not changed.
      */
     bool ChangeActionKind(std::string const& group, editor::ActionKind const& kind);
+    /**
+     * @brief Changes the weight of a reward in task.json; the next Train takes it, resumed or not
+     *        (ppokit/editor/task_rewards.hpp).
+     * @return False, with the reason in Status(), when task.json was not changed.
+     */
+    bool ChangeRewardWeight(std::string const& channel, double weight);
 
     /**
      * @brief Chooses the environment the viewer watches, for a training that steps several
@@ -387,6 +393,14 @@ private:
     void DrawTaskObservation();
     /** @brief "It is rewarded for": the reward channels, and where their weights are changed. */
     void DrawTaskRewards();
+    /** @brief Reads the weights of task.json again when the file changed, here or in a text editor. */
+    void ReadRewardWeights();
+    /** @brief "At the next Train: Ball missed 2 (now 1).", or what the training keeps; empty when nothing differs. */
+    std::string PendingWeightsText() const;
+    /** @brief Adds "--reward-weights FILE" to a Train that has weights to take (task_rewards.hpp). */
+    void GiveRewardWeights(std::vector<std::string>& arguments);
+    /** @brief One line of the program that runs, on its way to the console. */
+    void ReadProgramLine(std::string line);
     /** @brief The episode metrics the environment measures: what an evaluation judges. */
     void DrawTaskMetrics();
     /** @brief Behind "Show details": the file, the modules, the scenario parameters. */
@@ -532,6 +546,15 @@ private:
     bool userStopped_ = false;
     /** @brief The suite the training was to pass, when it was left out of the last Train (DropGoalWithoutTest). */
     std::string droppedGoal_;
+    /** @brief A Train starts and has not said yet that its checkpoint holds the weights it was given. */
+    bool weightsGiven_ = false;
+    /** @brief When the task.json the weights come from was written. */
+    std::filesystem::file_time_type taskWrittenAt_{};
+    /** @brief PendingWeightsText(), read again with trainStart_. */
+    std::string waitingWeights_;
+    /** @brief The reward whose weight is being typed (none: empty), and what is typed. */
+    std::string rewardBeingEdited_;
+    double rewardWeight_ = 0.0;
     ImVec2 stopButtonCenter_{};
     editor::Process process_;
     /** @brief ppokit-viewer, opened from the View button; independent of the run. */

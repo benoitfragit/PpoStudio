@@ -14,6 +14,7 @@
 #include "ppokit/editor/learning_guide.hpp"
 #include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/task_actions.hpp"
+#include "ppokit/editor/task_rewards.hpp"
 #include "ppokit/editor/tune_document.hpp"
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
@@ -240,6 +241,8 @@ constexpr ImVec2 SectionPaddingInLines{1.5F, 1.1F};
 /** @brief The player of a training: its share of the width, its top under the top bar and its own title bar, in font sizes. */
 constexpr float PlayerWidthShare = 0.38F;
 constexpr float PlayerTopInEms = 7.F;
+/** @brief Width of the weight of a reward on the Task page, in font sizes. */
+constexpr float RewardWeightWidthInEms = 5.F;
 /** @brief Narrowest window the page shares with the player; on a smaller one the player covers a part of it. */
 constexpr float SharedWindowInEms = 72.F;
 /** @brief Diameter of the dot before the state of the run, in font sizes. */
@@ -603,6 +606,8 @@ void ProjectWindow::RefreshTrainStart()
 {
     trainStartReadAt_ = std::chrono::steady_clock::now();
     trainStart_.clear();
+    waitingWeights_.clear();
+    ReadRewardWeights();
     buildHint_ = BuildHint();
     trainStartMode_ = editor::TrainStart::Default;
     std::optional<std::vector<std::string>> const arguments =
@@ -622,13 +627,83 @@ void ProjectWindow::RefreshTrainStart()
         // Launch settings that cannot launch yet (an update budget of zero) say so themselves.
     }
     trainStartMode_ = start;
+    waitingWeights_ = PendingWeightsText();
     trainStart_ = editor::DescribeTrainStart(editor::ReadTrainCheckpoint(project_.LatestCheckpoint()), start);
+    if (!waitingWeights_.empty()) trainStart_ += (trainStart_.empty() ? "" : "\n") + waitingWeights_;
 }
 
 void ProjectWindow::Report(std::string message, bool error)
 {
     status_ = std::move(message);
     statusIsError_ = error;
+}
+
+void ProjectWindow::GiveRewardWeights(std::vector<std::string>& arguments)
+{
+    auto const has = [&](char const* option) {
+        return std::find(arguments.begin(), arguments.end(), option) != arguments.end();
+    };
+    ReadRewardWeights();
+    weightsGiven_ = true;
+    if (!task_ || has("--reward-weights")) return;
+    bool const fresh = has("--fresh") || !std::filesystem::exists(project_.LatestCheckpoint());
+    std::optional<std::filesystem::path> const file = editor::WriteRewardWeightsForTraining(project_, *task_, fresh);
+    if (!file) return;
+    arguments.insert(arguments.end(), {"--reward-weights", file->u8string()});
+}
+
+void ProjectWindow::ReadProgramLine(std::string line)
+{
+    loadedModel_.Read(line);
+    // ppokit-run announces the training once its checkpoint holds the weights it was given.
+    if (weightsGiven_ && line.rfind("Training '", 0) == 0)
+    {
+        weightsGiven_ = false;
+        editor::RewardWeightsTaken(project_);
+    }
+    console_.push_back(std::move(line));
+}
+
+void ProjectWindow::ReadRewardWeights()
+{
+    std::error_code error;
+    std::filesystem::file_time_type const written = std::filesystem::last_write_time(project_.Task(), error);
+    if (!task_ || error || written == taskWrittenAt_) return;
+    taskWrittenAt_ = written;
+    try
+    {
+        std::vector<schema::RewardChannel> rewards = schema::LoadTaskSchema(project_.Task()).rewards;
+        // Another list of rewards is another task: it takes the project to be opened again.
+        bool const same = std::equal(rewards.begin(), rewards.end(), task_->rewards.begin(), task_->rewards.end(),
+            [](schema::RewardChannel const& left, schema::RewardChannel const& right) { return left.name == right.name; });
+        if (same) task_->rewards = std::move(rewards);
+    }
+    catch (std::exception const&)
+    {
+        // Being edited: read again once it is written.
+    }
+}
+
+bool ProjectWindow::ChangeRewardWeight(std::string const& channel, double weight)
+{
+    Poll();
+    if (ConfigurationLocked())
+    {
+        Report("A program is running: change the weights in Training > Progress.", true);
+        return false;
+    }
+    try
+    {
+        editor::SaveRewardWeight(project_, channel, weight);
+        ReadRewardWeights();
+        trainStartReadAt_.reset();
+    }
+    catch (std::exception const& error)
+    {
+        Report(error.what(), true);
+        return false;
+    }
+    return true;
 }
 
 bool ProjectWindow::Running() noexcept
@@ -695,6 +770,8 @@ bool ProjectWindow::Launch(schema::ProjectCommand command, std::string const& su
         if (program.stem() == "ppokit-run") launchArguments = launchSettings_.Arguments(command, std::move(launchArguments));
         if (command == schema::ProjectCommand::Inference && program.stem() == "ppokit-run" && HasObservers())
             PlayToBeWatched(launchArguments);
+        weightsGiven_ = false;
+        if (command == schema::ProjectCommand::Train && program.stem() == "ppokit-run") GiveRewardWeights(launchArguments);
         if (program.stem() == "ppokit-run" && !suite.empty()) SelectSuite(launchArguments, suite);
         if (command == schema::ProjectCommand::Train && program.stem() == "ppokit-run") droppedGoal_ = DropGoalWithoutTest(launchArguments);
         if (program.stem() == "ppokit-run") VerifyLaunchCompatibility(command, launchArguments);
@@ -1122,11 +1199,7 @@ void ProjectWindow::Poll()
         escalated_ = true;
         process_.Kill();
     }
-    for (std::string& line : process_.TakeLines())
-    {
-        loadedModel_.Read(line);
-        console_.push_back(std::move(line));
-    }
+    for (std::string& line : process_.TakeLines()) ReadProgramLine(std::move(line));
     if (console_.size() > MaximumConsoleLines)
     {
         console_.erase(console_.begin(), console_.begin() + static_cast<std::ptrdiff_t>(console_.size() - MaximumConsoleLines));
@@ -1134,11 +1207,7 @@ void ProjectWindow::Poll()
     if (running_ && !process_.Running())
     {
         int const code = process_.ExitCode().value_or(-1);
-        for (std::string& line : process_.TakeLines())
-        {
-            loadedModel_.Read(line);
-            console_.push_back(std::move(line));
-        }
+        for (std::string& line : process_.TakeLines()) ReadProgramLine(std::move(line));
         console_.push_back("< exit code " + std::to_string(code));
         std::string const what = timelineRunning_ ? "The timeline build"
             : (trialRunning_ ? "The trial" : tuneRunning_ ? "The search of settings" : *running_ == schema::ProjectCommand::Inference ? "Play" : schema::CommandName(*running_));
@@ -2310,8 +2379,7 @@ void ProjectWindow::DrawTask()
     {
         std::optional<std::size_t> const action = ViewHeader("Task",
             "What the agent sees, controls and is rewarded for, as the environment defines it.",
-            {{"Open task.json", "Open the file in your text editor. Rebuild the environment library after a change."}},
-            "Read only");
+            {{"Open task.json", "Open the file in your text editor. Rebuild the environment library after a change."}});
         if (action && !OpenWithDefaultProgram(project_.Task()))
         {
             Report("No program opens " + project_.Task().u8string() + ".", true);
@@ -2440,11 +2508,33 @@ void ProjectWindow::DrawTaskMetrics()
     }
 }
 
+std::string ProjectWindow::PendingWeightsText() const
+{
+    if (!task_) return {};
+    std::string taken;
+    std::string kept;
+    for (editor::RewardWeightChange const& change :
+        editor::RewardWeightChanges(project_, *task_, trainStartMode_ == editor::TrainStart::Fresh))
+    {
+        char weights[64];
+        if (change.taken && change.trained) std::snprintf(weights, sizeof weights, " %g (now %g)", change.wanted, *change.trained);
+        else std::snprintf(weights, sizeof weights, " %g", change.taken ? change.wanted : *change.trained);
+        std::string& text = change.taken ? taken : kept;
+        text += (text.empty() ? "" : ", ") + change.label + weights;
+    }
+    if (!taken.empty()) taken = "At the next Train: " + taken + ".";
+    if (!kept.empty()) kept = "The training keeps " + kept + ".";
+    return taken + (taken.empty() || kept.empty() ? "" : "\n") + kept;
+}
+
 void ProjectWindow::DrawTaskRewards()
 {
     std::size_t const channels = task_->rewards.size();
     std::string const count = std::to_string(channels) + (channels == 1 ? " channel" : " channels");
     SectionHeader("It is rewarded for", count.c_str());
+    // A program of its own reads its weights where it wants.
+    bool const editable = TrainsWithRunner();
+    std::string changed;
     if (ImGui::BeginTable("rewards", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit))
     {
         ImGui::TableSetupColumn("Reward", ImGuiTableColumnFlags_WidthStretch);
@@ -2458,16 +2548,55 @@ void ProjectWindow::DrawTaskRewards()
         {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
+            if (editable) ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(channel.label.empty() ? channel.name.c_str() : channel.label.c_str());
             ImGui::TableNextColumn();
+            if (editable) ImGui::AlignTextToFramePadding();
             MonoText(channel.name.c_str(), FaintText);
             ImGui::TableNextColumn();
-            char weight[32];
-            std::snprintf(weight, sizeof weight, "%g", channel.weight);
-            MonoText(weight, ImGui::GetStyleColorVec4(ImGuiCol_Text));
+            if (editable)
+            {
+                ImGui::PushID(channel.name.c_str());
+                double weight = rewardBeingEdited_ == channel.name ? rewardWeight_ : channel.weight;
+                ImGui::BeginDisabled(Running());
+                ImGui::SetNextItemWidth(ImGui::GetFontSize() * RewardWeightWidthInEms);
+                if (ImGui::InputDouble("##weight", &weight, 0.0, 0.0, "%g"))
+                {
+                    rewardBeingEdited_ = channel.name;
+                    rewardWeight_ = weight;
+                }
+                // Enter on the value already there asks for it too, when the training keeps another one.
+                bool const entered = ImGui::IsItemDeactivated()
+                    && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter));
+                if (ImGui::IsItemDeactivatedAfterEdit() || entered)
+                {
+                    changed = channel.name;
+                    rewardWeight_ = weight;
+                }
+                ImGui::EndDisabled();
+                ImGui::PopID();
+            }
+            else
+            {
+                char weight[32];
+                std::snprintf(weight, sizeof weight, "%g", channel.weight);
+                MonoText(weight, ImGui::GetStyleColorVec4(ImGuiCol_Text));
+            }
             ItemTooltip("The game gives the points of this reward, positive or negative; the weight multiplies them.");
         }
         ImGui::EndTable();
+    }
+    if (!changed.empty())
+    {
+        rewardBeingEdited_.clear();
+        // Reads the task again: nothing of it is used after this line in the frame.
+        ChangeRewardWeight(changed, rewardWeight_);
+        return;
+    }
+    if (editable && !Running())
+    {
+        if (!waitingWeights_.empty()) MutedWrapped(waitingWeights_.c_str());
+        return;
     }
     // Where the weights are changed: a sentence that ends on a link.
     ImGui::TextColored(MutedText, "Change them during a training in");

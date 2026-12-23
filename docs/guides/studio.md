@@ -90,8 +90,12 @@ a team it adds what MAPPO changes.
 ### Environment
 
 **Task** shows `task.json`: what the agent sees, what it controls, what it is rewarded for (a table:
-**Reward**, **Name**, **Weight**) and the metrics it is judged on. The environment library
-sets the task: click **Open task.json**, change it, then rebuild. **Change a kind** changes the type of an action here;
+**Reward**, **Name**, **Weight**) and the metrics it is judged on. Type a new weight: it is saved in
+`task.json`, and the next **Train** takes it, even when it continues a training. No rebuild is needed.
+The line under the table says what the next Train takes, or which other weight the training keeps (one changed
+live in **Progress**, for example).
+**Try a change...** and **Find good settings** train copies, with the weights of the library.
+For the rest, the environment library sets the task: click **Open task.json**, change it, then rebuild. **Change a kind** changes the type of an action here;
 it needs a rebuild and a new training too. **Show details** gives the files and the scenario parameters.
 
 **Settings** exists only when the project has a settings file. A value is editable only where the

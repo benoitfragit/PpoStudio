@@ -169,9 +169,10 @@ Here "dominant" is expected: a good paddle rarely misses. Other verdicts are "ne
 active", "saturated", "high variance", "contradictory" and "non-finite"
 ([details](guides/training-stability.md#the-reward-analyzer-ppokit-run-rewards)).
 
-The weights of `task.json` are compiled into the environment library: after changing one,
-rebuild (`cmake --build build`). The Studio can change the weights of a running
-training live, in **Training → Progress → Rewards**.
+In the Studio, change a weight in **Environment → Task**: the next **Train** takes it, without a rebuild.
+**Training → Progress → Rewards** changes the weights of a running training live. On the command line, the
+weights of `task.json` are compiled into the environment library: rebuild after changing one
+(`cmake --build build`), or give them to the run with [`--reward-weights`](guides/cli.md).
 
 **2. Is the policy stepping too far or not at all?** Read the verdicts above.
 

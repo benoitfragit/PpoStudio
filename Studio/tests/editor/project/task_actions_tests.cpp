@@ -5,6 +5,9 @@
  *        task ppokit-run accepts, and the task shapes change (former checkpoints no longer fit).
  */
 #include "ppokit/editor/task_actions.hpp"
+#include "ppokit/editor/task_rewards.hpp"
+
+#include "ppokit/runtime/publication.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -14,6 +17,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <string>
 
 namespace {
@@ -184,6 +188,67 @@ void SavesInTheProject(fs::path const& root)
         "each kind has its label");
 }
 
+/** @brief A weight changed in task.json waits for the next training, which takes it once. */
+void RewardWeightsWaitForATraining(fs::path const& folder)
+{
+    using namespace ppokit;
+    fs::create_directories(folder);
+    schema::Project project;
+    project.root = folder;
+    std::ofstream(project.Task(), std::ios::binary) << R"({"schema": "ppokit.task/1", "name": "game", "namespace": "game",
+        "observation": {"ball": {"fields": ["x"]}}, "actions": {"move": {"head": "bernoulli", "names": ["go"]}},
+        "rewards": {"Hit": {"label": "Ball returned", "weight": 1.0}, "Miss": {"weight": 0.5}, "Time": {"label": "Time"}}})";
+    auto const task = [&] { return schema::LoadTaskSchema(project.Task()); };
+    auto const given = [&](bool fresh) {
+        auto const file = editor::WriteRewardWeightsForTraining(project, task(), fresh);
+        if (!file) return Json();
+        std::ifstream stream(*file);
+        return Json::parse(stream);
+    };
+    // A checkpoint with these weights, as ppokit-run publishes it.
+    auto const train = [&](std::vector<double> const& weights) {
+        runtime::PublishGeneration(project, 1, "{}", weights, [](fs::path const& learner, fs::path const& policy) {
+            std::ofstream(learner) << "learner";
+            std::ofstream(policy) << "policy";
+        });
+        editor::RewardWeightsTaken(project);
+    };
+    auto const changes = [&](bool fresh = false) { return editor::RewardWeightChanges(project, task(), fresh); };
+    Check(changes().empty() && given(false).is_null() && given(true) == Json({{"Hit", 1.0}, {"Miss", 0.5}}),
+        "without a checkpoint nothing differs, and a training from zero takes the weights the file declares: " + given(true).dump());
+    train({1.0, 0.5, 1.0});
+    Check(changes().empty() && given(false).is_null(), "a resumed training with the weights of the file is given nothing");
+    editor::SaveRewardWeight(project, "Hit", 2.0);
+    Check(changes().size() == 1 && changes()[0].label == "Ball returned" && changes()[0].trained == 1.0
+            && changes()[0].wanted == 2.0 && changes()[0].taken,
+        "the changed weight waits, with its label and the one in force");
+    Check(given(false) == Json{{"Hit", 2.0}}, "a resumed training takes the changed weight only: " + given(false).dump());
+    editor::SaveRewardWeight(project, "Hit", 1.0);
+    Check(changes().empty(), "a change undone before Train leaves nothing to take");
+    editor::SaveRewardWeight(project, "Hit", 2.0);
+    train({2.0, 3.0, 1.0});
+    Check(changes().size() == 1 && changes()[0].channel == "Miss" && !changes()[0].taken && given(false).is_null(),
+        "a weight changed live is kept by the next training, and shown");
+    Check(changes(true).at(0).taken && given(true).at("Miss") == 0.5, "a training from zero takes the one of the file");
+    editor::SaveRewardWeight(project, "Miss", 0.5);
+    Check(given(false) == Json{{"Miss", 0.5}}, "typing the weight of the file again gives it to the training");
+    train({2.0, 0.5F, 1.0});
+    for (std::string const& wrong : {std::string("Nope"), std::string("Hit")})
+    {
+        std::string error;
+        try
+        {
+            editor::SaveRewardWeight(project, wrong, wrong == "Hit" ? std::numeric_limits<double>::infinity() : 1.0);
+        }
+        catch (std::exception const& refused)
+        {
+            error = refused.what();
+        }
+        Check(error.find("'" + wrong + "'") != std::string::npos && task().rewards[0].weight == 2.0,
+            "an unknown reward or an infinite weight is refused, and the file kept: " + error);
+    }
+}
+
 } // namespace
 
 int main()
@@ -195,6 +260,7 @@ int main()
         ChangesTheGroup();
         RefusesAndNoOps();
         SavesInTheProject(root);
+        RewardWeightsWaitForATraining(root / "rewards");
     }
     catch (std::exception const& error)
     {

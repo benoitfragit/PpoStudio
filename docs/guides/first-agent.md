@@ -174,6 +174,10 @@ The last line is the classic trap. A beginner agent pays for each move at once a
 ball, so it learns to stand still before it discovers that playing pays more. **Change a reward in
 small steps**, and look at what the agent does, not only at its score.
 
+To try another price, you do not need to build again: in **Environment → Task**, change the **Weight** of
+*Paddle moved*, then click **Train**. A weight of 0.5 halves the price of each move. The training goes on from
+where it was; choose **From scratch** to compare fairly.
+
 These are single trainings with the seed of the template, on Linux, counted with the C program of
 step 7. Another seed or another machine gives other numbers, and the score of the calm agent still
 goes up and down at the end of its training. The next step deals with that.

@@ -33,8 +33,9 @@ The user documentation starts at [docs/mainpage.md](mainpage.md).
   weights across seeds, can rank runs by a task metric and says whether a difference with a
   `reference` is more than luck. `tune` performs a short
   search around the current settings.
-- **Tools in the Studio.** Try one change on several seeds and confirm it on new ones, open the
-  report, try another input in a replay. See [My agent does not learn](guides/why-not-learning.md).
+- **Tools in the Studio.** Watch an AI learn Pong in one click, change the weight of a reward for the
+  next training, try one change on several seeds and confirm it on new ones, open the report, try another
+  input in a replay. See [Studio](guides/studio.md) and [My agent does not learn](guides/why-not-learning.md).
 - **Shipping.** `export` writes the trained actor as one self-contained C99 header; see
   [docs/guides/ship-your-agent.md](guides/ship-your-agent.md).
 - **Formats.** Checkpoints `ppokit.artifact/1`, BEST manifests `ppokit.best/2`, generations
@@ -46,8 +47,9 @@ The user documentation starts at [docs/mainpage.md](mainpage.md).
   errors and mismatches between an X-ray and the selected policy.
 - `export` supports set inputs and convolutions. It refuses actor blocks that require
   a component library. See the [supported blocks](guides/ship-your-agent.md#limits).
-- Reward weights are compiled into the environment library: editing them in `task.json`
-  without a rebuild changes nothing.
+- Reward weights are compiled into the environment library. A run started in the Studio takes those of
+  `task.json`; on the command line, rebuild after a change or use `--reward-weights`. `sweep` and `tune`
+  keep the compiled ones.
 - Time budgets (`--max-seconds`, `max_seconds`) limit one invocation; they take no part in
   a curriculum's promotion decision and do not measure convergence. A model is qualified
   by an independent multi-seed evaluation.

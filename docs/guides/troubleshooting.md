@@ -141,10 +141,10 @@ short: Read the verdicts of the report or of **Training → Progress** in the St
 reward analysis: [PPO step by step, section 6](../tutorial-ppo.md#6-when-it-does-not-learn).
 
 **I changed a reward weight in `task.json` and nothing changed.** The weights are compiled
-into the environment library: rebuild. A new run can also start with other weights without
-a rebuild: `train --fresh --reward-weights FILE` (`{"Channel": weight}`), which is what the
-`weights` variants of `sweep` use. The Studio (**Training → Progress → Rewards**) changes the weights of a supervised
-run live.
+into the environment library, and a resumed run keeps the ones it was trained with. In the Studio,
+change the weight in **Environment → Task**: the next Train takes it, without a rebuild. From a
+terminal, give it to the run: `train --reward-weights FILE` (`{"Channel": weight}`), which is what
+the `weights` variants of `sweep` use. During a training, **Training → Progress → Rewards** changes the weights live.
 
 **`sweep` ranks every configuration the same.** Without `rank_by`, a sweep ranks by the
 suite's own goal (its first `"best"` criterion, else its first gate); `success_rate` is the

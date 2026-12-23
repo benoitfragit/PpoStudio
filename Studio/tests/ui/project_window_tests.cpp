@@ -13,6 +13,7 @@
 #include "view_layout.hpp"
 
 #include "ppokit/editor/tune_document.hpp"
+#include "ppokit/runtime/run_log.hpp"
 #include "ppokit/schema/project.hpp"
 
 #include <imgui.h>
@@ -1707,6 +1708,64 @@ void StopTraining(std::filesystem::path const& folder, std::vector<std::filesyst
         "Stop ends training after an update, with a checkpoint: " + window.Status());
 }
 
+/** @brief A weight changed on the Task page: the next Train takes it, resumed, and the run after keeps it. */
+void RewardWeightsOnTheTaskPage(std::filesystem::path const& folder, std::vector<std::filesystem::path> const& programs)
+{
+    CopyReach(folder);
+    studio::ProjectWindow window(folder, programs);
+    auto const train = [&] {
+        Check(window.Launch(schema::ProjectCommand::Train), "Train starts: " + window.Status());
+        WaitForProgram(window);
+    };
+    auto const inForce = [&] {
+        auto const log = runtime::LoadRunLog(window.Project().Journal());
+        return log.weightChanges.empty() ? log.header.channels.at(1).weight : log.weightChanges.back().weights.at(1);
+    };
+    auto const page = [&] {
+        window.Show(studio::ProjectWindow::Section::Task);
+        std::string text;
+        Frame(window);
+        Frame(window, &text);
+        return text;
+    };
+    // Whether the last Train was given weights.
+    auto const given = [&] {
+        for (std::size_t line = window.ConsoleLines().size(); line-- > 0;)
+        {
+            std::string const& text = window.ConsoleLines()[line];
+            if (text.rfind("> ", 0) == 0) return text.find("--reward-weights") != std::string::npos;
+        }
+        return false;
+    };
+    train();
+    Check(inForce() == 1.0 && page().find("At the next Train") == std::string::npos, "the first training has the weights of the task");
+    train();
+    Check(!given() && inForce() == 1.0, "a resumed training keeps them by itself");
+    Check(window.ChangeRewardWeight("Time", 0.25), "a weight is changed: " + window.Status());
+    Check(page().find("At the next Train: Time spent 0.25 (now 1).") != std::string::npos, "the page says when it applies: " + page());
+    Check(window.TrainStart().find("Time spent 0.25") != std::string::npos, "and so does Train: " + window.TrainStart());
+    train();
+    Check(given() && inForce() == 0.25, "the resumed training takes it: " + window.Status());
+    Check(page().find("At the next Train") == std::string::npos, "then it no longer waits: " + page());
+    train();
+    Check(!given() && inForce() == 0.25, "the training after keeps it by itself");
+    // Edited outside, the file is read again; the training keeps its weight, and the page says which.
+    auto task = ReadOrderedJson(folder / "task.json");
+    task["rewards"]["Time"]["weight"] = 0.75;
+    WriteOrderedJson(folder / "task.json", task);
+    std::filesystem::last_write_time(folder / "task.json", std::filesystem::file_time_type::clock::now() + std::chrono::seconds(5));
+    studio::ProjectWindow opened(folder, programs);
+    opened.Show(studio::ProjectWindow::Section::Task);
+    std::string text;
+    Frame(opened);
+    Frame(opened, &text);
+    Check(text.find("The training keeps Time spent 0.25.") != std::string::npos, "a hand edit is not mistaken for a taken weight: " + text);
+    // The checkpoints deleted to start over: the first training has the weights the page shows.
+    std::filesystem::remove_all(folder / "checkpoints");
+    train();
+    Check(given() && inForce() == 0.75, "a training from zero takes the weights of the page, also after an edit in another editor");
+}
+
 /** @brief A training that stops when a suite passes: Studio says so, and trains without it once the suite is off. */
 void GoalOfTheTraining(std::filesystem::path const& folder, std::vector<std::filesystem::path> const& programs)
 {
@@ -2249,6 +2308,7 @@ int Run()
     WatchedEnvironment(root / "watched_environment");
     StopTraining(folder, programs);
     GoalOfTheTraining(root / "goal", programs);
+    RewardWeightsOnTheTaskPage(root / "weights", programs);
     MissingProgram(folder);
     InstalledBesideItsBuild(root / "two_copies", folder);
     UnbuiltProject(root / "unbuilt");
