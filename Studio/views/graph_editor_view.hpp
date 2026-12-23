@@ -130,7 +130,7 @@ public:
     std::string ValidationText() const;
     /**
      * @brief What "Show" beside that sentence does: the network of the faulty block, fitted to
-     *        the canvas, with the block selected; its settings open when the problem is one of them.
+     *        the canvas, with the block selected; its settings open when the problem names one of them.
      */
     void ShowProblem();
     void SelectNetwork(editor::Network network) { ShowNetwork(network); }

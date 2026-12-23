@@ -277,23 +277,6 @@ void DrawsConvolution(HeadlessImGui& imgui, schema::TaskSchema const& task)
             && brokenView.LastValidation().detail.find("is not a multiple of channels 2") != std::string::npos,
         "a Conv 1D whose channels do not divide its input is drawn with its error: "
             + brokenView.LastValidation().message);
-
-    // "Show": the problem is not a pin to wire, so the settings of the block open.
-    auto shown = editor::GraphDocument::Open(graph);
-    shown.SetParameter(Network::Actor, scan, "channels", 2);
-    studio::GraphEditorView shownView(task, std::move(shown), {});
-    for (int frame = 0; frame < 3; ++frame)
-    {
-        imgui.Frame(shownView);
-    }
-    Check(shownView.ShownPanel() == studio::GraphEditorView::Panel::None, "no panel is open before Show");
-    shownView.ShowProblem();
-    for (int frame = 0; frame < 4; ++frame)
-    {
-        imgui.Frame(shownView);
-    }
-    Check(shownView.ShownPanel() == studio::GraphEditorView::Panel::Settings && shownView.SettingsNode() == scan,
-        "Show opens the settings of a block whose setting is the problem");
 }
 
 /**
@@ -1015,12 +998,9 @@ void RemovesBlocksAndWires(HeadlessImGui& imgui, schema::TaskSchema const& task)
 }
 
 /**
- * @brief The Blocks panel: its families and its search; a block dropped on the canvas is
- *        added, dropped on a wire it is inserted between the two blocks; each is one undo step.
- */
-/**
  * @brief "Show" beside a problem: a pin left unwired is shown on the canvas, the whole network
- *        fitted and the block selected, without a panel over it.
+ *        fitted and the block selected, without a panel over it; a setting that is named
+ *        opens the settings of its block.
  */
 void ShowsTheProblem(HeadlessImGui& imgui, schema::TaskSchema const& task)
 {
@@ -1046,8 +1026,22 @@ void ShowsTheProblem(HeadlessImGui& imgui, schema::TaskSchema const& task)
     Check(NodeCount(view) == blocks - 1
             && std::none_of(nodes.begin(), nodes.end(), [&](auto const& node) { return node.name == problem.node; }),
         "and the block is the one selected");
+
+    // The input of this chain names no observation of the task: a setting, "from".
+    studio::GraphEditorView chain(task, Chain(), {});
+    Settle(imgui, chain);
+    Check(chain.LastValidation().node == "input_1" && chain.LastValidation().field == "from",
+        "a setting of a block is the problem: " + chain.ValidationText());
+    chain.ShowProblem();
+    Settle(imgui, chain);
+    Check(chain.ShownPanel() == studio::GraphEditorView::Panel::Settings && chain.SettingsNode() == "input_1",
+        "a setting that is named opens the settings of its block");
 }
 
+/**
+ * @brief The Blocks panel: its families and its search; a block dropped on the canvas is
+ *        added, dropped on a wire it is inserted between the two blocks; each is one undo step.
+ */
 void AddsBlocksFromThePanel(HeadlessImGui& imgui, schema::TaskSchema const& task)
 {
     studio::GraphEditorView view(task, Chain(), {});

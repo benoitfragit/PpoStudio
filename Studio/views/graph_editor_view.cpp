@@ -2479,11 +2479,11 @@ void GraphEditorView::ShowProblem()
     auto const& nodes = document_.At(network_).nodes;
     auto const node = std::find_if(nodes.begin(), nodes.end(),
         [this](editor::EditorNode const& candidate) { return candidate.name == validation_.node; });
-    if (node == nodes.end())
+    if (node == nodes.end() || validation_.field.empty())
     {
         return;
     }
-    // A pin to wire is on the canvas; anything else is changed in the settings of the block.
+    // A setting that is named opens the settings; a pin or a wire is on the canvas.
     std::vector<std::string> const ports = InputPortsOf(*node);
     if (std::find(ports.begin(), ports.end(), validation_.field) == ports.end())
     {

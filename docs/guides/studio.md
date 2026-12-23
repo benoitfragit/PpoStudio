@@ -22,7 +22,8 @@ the curves. Training stops when the agent wins all 64 validation games, about 2 
 a 4-core computer, and its BEST plays. The project is `pong_demo` in the `PPOStudio` folder of your home
 folder. Each click, and Train in that project, learns from zero: the former run goes to
 `checkpoints/archive`. The files you changed are kept (after an update of PPOStudio, a changed `task.json`
-becomes `task.json.before-update`); delete the folder to get the original back. If the demo already trains in
+becomes `task.json.before-update`); delete the folder to get the original back (its `about-this-demo.txt`
+says so). If the demo already trains in
 another window, it is opened without starting. A folder named `pong_demo` that is not the demo (a project of
 yours, for instance) is never touched: the demo goes to `pong_demo_2`. The button is absent from a PPOStudio built without its
 Pong example.

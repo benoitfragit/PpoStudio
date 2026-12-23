@@ -647,7 +647,7 @@ void ProjectWindow::Report(std::string message, bool error)
 {
     status_ = std::move(message);
     statusIsError_ = error;
-    networkRefused_ = false;
+    networkRefusal_.clear();
 }
 
 void ProjectWindow::GiveRewardWeights(std::vector<std::string>& arguments)
@@ -1403,8 +1403,8 @@ bool ProjectWindow::RefuseBrokenNetwork(char const* refused)
     Show(Section::Network);
     Report(std::string(refused) + (Unsaved() ? " and nothing was saved" : "") + ": the network has a problem. " + problem,
         true);
-    // The sentence goes away with the problem, when the editor is the one that saw it.
-    networkRefused_ = !network_->LastValidation().valid;
+    // The sentence goes away with the problem it names, when the editor is the one that saw it.
+    networkRefusal_ = network_->ValidationText();
     return true;
 }
 
@@ -1545,9 +1545,9 @@ ImVec2 ProjectWindow::NavigationEntryCenter(Section section) const noexcept
 void ProjectWindow::Draw()
 {
     Poll();
-    if (networkRefused_ && network_ && network_->LastValidation().valid)
+    if (!networkRefusal_.empty() && network_ && network_->ValidationText() != networkRefusal_)
     {
-        // The network was repaired: the refusal it caused no longer holds.
+        // The network was repaired, or has another problem now: the refusal no longer says what is true.
         Report({}, false);
     }
     frameIssues_ = Issues();

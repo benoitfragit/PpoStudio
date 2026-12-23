@@ -589,8 +589,11 @@ private:
     bool playAfterTraining_ = false;
     /** @brief The sentence of TrainThenPlay on where the demo is, with a leading space; empty once said. */
     std::string demoPlace_;
-    /** @brief The status is the refusal of a network the editor finds invalid: it goes when the network validates. */
-    bool networkRefused_ = false;
+    /**
+     * @brief The problem of the network the status refuses a launch for, as the editor words
+     *        it; the status goes when the editor no longer says the same. Empty otherwise.
+     */
+    std::string networkRefusal_;
     /** @brief Position and size of this window when the player was placed over its right; none for another viewer. */
     std::optional<ImVec4> playerWindow_;
     /** @brief The live viewer opens once the replay one it replaces is closed. */

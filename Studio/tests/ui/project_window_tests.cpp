@@ -778,6 +778,22 @@ void BrokenNetworkIsNeverSavedByALaunch(std::filesystem::path const& into)
     Frame(reopened);
     Frame(reopened);
     Check(!reopened.Status().empty(), "and that refusal stays while the file is broken");
+
+    // A refusal names a block: once the network has another problem, it no longer says what is true.
+    std::ofstream(graph, std::ios::binary) << valid;
+    studio::ProjectWindow other(folder, {RunnerProgram()});
+    other.Show(Section::Network);
+    Frame(other);
+    other.Network()->SelectNode("trunk");
+    other.Network()->RemoveSelection();
+    Frame(other);
+    Check(!other.Launch(Command::Train) && other.Status().find("Block ") != std::string::npos, "a first refusal");
+    std::string const first = other.Network()->ValidationText();
+    other.Network()->SelectNode(other.Network()->LastValidation().node);
+    other.Network()->RemoveSelection();
+    Frame(other);
+    Check(other.Network()->ValidationText() != first && other.Status().empty(),
+        "the refusal goes when the block it names is no longer the problem: " + other.Status());
 }
 
 /** @brief One frame of the whole application in a full-screen window; returns its text, popups included. */

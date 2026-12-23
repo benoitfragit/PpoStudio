@@ -292,10 +292,16 @@ void OtherFoldersAreLeftAlone(fs::path const& root)
         fs::create_directories(projects / studio::PongDemoName);
         studio::PongDemo const demo = studio::PreparePongDemo(projects, libraries);
         Check(demo.folder == projects / studio::PongDemoName && demo.avoided.empty(), "an empty folder of the name is used");
-        fs::rename(projects / studio::PongDemoName, projects / "pong_demo_4");
-        studio::PongDemo const moved = studio::PreparePongDemo(projects, libraries);
-        Check(moved.folder == projects / "pong_demo_4" && moved.avoided.empty() && !fs::exists(projects / studio::PongDemoName),
-            "a demo under a later name is found again, with nothing to say when the usual name is free");
+        // A copy of the demo under another name is the user's: with the demo deleted, as its
+        // note says to get the original back, the next click writes the original, not in the copy.
+        fs::copy(projects / studio::PongDemoName, projects / "pong_demo_2", fs::copy_options::recursive);
+        std::ofstream(projects / "pong_demo_2" / "network.json", std::ios::binary) << "the user's network";
+        fs::remove_all(projects / studio::PongDemoName);
+        auto const copy = Snapshot(projects / "pong_demo_2");
+        studio::PongDemo const original = studio::PreparePongDemo(projects, libraries);
+        Check(original.folder == projects / studio::PongDemoName && original.avoided.empty()
+                && fs::exists(original.folder / "project.json") && Snapshot(projects / "pong_demo_2") == copy,
+            "a copy of the demo under another name is left alone, and the original comes back");
     }
     {
         // One click with the name taken: the training runs beside the project, never in it.

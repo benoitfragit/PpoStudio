@@ -124,6 +124,8 @@ bool IsDemoName(std::string const& name)
  *        demo and the libraries of Pong, which no project created with a template has. A
  *        folder without project.json yet is one when it has the note a new demo starts with.
  * @details Reads only. Anything else, a project.json that does not read included, is not a demo.
+ *          Neither is a copy of the demo under another name (pong_demo copied to pong_demo_2):
+ *          it is the user's, and its project still has the name of the folder it was copied from.
  */
 bool IsDemo(fs::path const& folder)
 {
@@ -135,8 +137,10 @@ bool IsDemo(fs::path const& folder)
     try
     {
         schema::Project const project = schema::LoadProject(folder);
-        return IsDemoName(project.name) && project.environmentLibrary == DemoEnvironment
-            && project.networkLibrary == DemoNetwork && project.externalCurriculum.empty();
+        std::string const here = folder.filename().u8string();
+        return IsDemoName(project.name) && (project.name == here || here == PongDemoName)
+            && project.environmentLibrary == DemoEnvironment && project.networkLibrary == DemoNetwork
+            && project.externalCurriculum.empty();
     }
     catch (std::exception const&)
     {
