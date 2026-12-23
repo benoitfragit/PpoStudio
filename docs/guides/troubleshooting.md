@@ -8,14 +8,28 @@ Real messages, what causes them, and the fix. Messages of `ppokit-run` start wit
 **`<dir> is not a PPOKit project: it has no project.json`**
 `--project` points to the wrong folder. Give the folder that holds `project.json`.
 
+**`the project 'mypong' is not built yet: its library mypong_environment is not beside project.json.`**
+The project has C++ sources and was never built. The message ends with the two commands: run
+them in the project's folder. In the Studio, Train says "Build the project first" with the
+same commands.
+
+```sh
+cd mypong
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/ppostudio"
+cmake --build build --config Release
+```
+
+For a project made by an older `ppokit-new`, whose `CMakeLists.txt` has no `project(` line,
+the message says to build from the folder above, with a `CMakeLists.txt` that has
+`add_subdirectory(mypong)`. That way still works for every project.
+
 **`environment library 'mypong_environment' not found in the project folder nor among the libraries of the build`**
-The task library was not built, or not copied beside `project.json`. Build the project
-(`cmake --build build`): built against an installed PPOStudio, every template copies its
-libraries beside `project.json` after the build. In the Studio, Train says "Build the
-project first" with the commands.
+The same, for a project without `CMakeLists.txt`: build its task library your own way and
+put it beside `project.json`.
 
 **`network.json: components[0]: mypong_visualiser: component library not found; looked for: ...`**
-The visualiser of a template project was not built. Build the project. In the Studio, the
+The environment was built but not the visualiser of a template project (a build of one
+target, or a build that stopped). Build the whole project. In the Studio, the
 Network page shows `<name>_visualiser: component library not found` until then.
 
 **CMake prints `Syntax Warning in cmake code at column 29` from `RLtoolsConfig.cmake`**

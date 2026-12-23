@@ -203,6 +203,63 @@ fs::path MakeProject(fs::path const& folder, double observerLimit)
 }
 
 /**
+ * @brief A project made by ppokit-new and not built yet: every command says so in plain words,
+ *        with the two commands to run in its folder, before anything about network.json.
+ */
+void NotBuiltYet(fs::path const& root)
+{
+    fs::path const reach(PPOKIT_REACH_DIR);
+    fs::path const folder = root / "my_game";
+    fs::create_directories(folder);
+    for (char const* file : {"task.json", "training.json"})
+    {
+        fs::copy_file(reach / file, folder / file, fs::copy_options::overwrite_existing);
+    }
+    // As the pong, team and memory templates: network.json names a Visualiseur the build makes.
+    Json network = ReadJson(reach / "network.json");
+    network["components"] = Json::array({"my_game_visualiser"});
+    WriteJson(folder / "network.json", network);
+    Json project;
+    project["schema"] = "ppokit.project/1";
+    project["name"] = "my_game";
+    project["libraries"] = {{"environment", "my_game_environment"}, {"network", PPOKIT_REACH_NETWORK}};
+    project["program"] = {{"executable", "ppokit-run"}, {"train", {"train", "--project", "{project}"}},
+        {"evaluate", {"eval", "--project", "{project}"}}, {"inference", {"play", "--project", "{project}"}}};
+    WriteJson(folder / "project.json", project);
+    std::string const at = " --project \"" + folder.string() + "\"";
+    std::string const configure = "\n  cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=\"";
+    std::string const build = "\n  cmake --build build --config Release\n";
+
+    std::ofstream(folder / "CMakeLists.txt") << "cmake_minimum_required(VERSION 3.21)\nproject(MyGame LANGUAGES CXX)\n";
+    for (char const* const command : {"train", "eval", "play"})
+    {
+        Outcome const alone = Run(command + at);
+        Check(alone.code == 1 && Contains(alone.output, "ppokit-run: the project 'my_game' is not built yet")
+                && Contains(alone.output, "my_game_environment") && Contains(alone.output, folder.string())
+                && Contains(alone.output, configure) && Contains(alone.output, build)
+                && !Contains(alone.output, "components[0]") && !Contains(alone.output, "add_subdirectory"),
+            std::string(command) + " of a project that is not built gives the two commands of its folder: " + alone.output);
+    }
+
+    // A CMakeLists.txt of an older ppokit-new declares no project: it is built from the folder above.
+    std::ofstream(folder / "CMakeLists.txt") << "add_library(my_game_environment SHARED environment.cpp)\n";
+    Outcome const above = Run("train" + at);
+    Check(above.code == 1 && Contains(above.output, "the project 'my_game' is not built yet")
+            && Contains(above.output, "add_subdirectory(my_game)") && !Contains(above.output, "cmake -S . -B build")
+            && !Contains(above.output, "components[0]"),
+        "a project of an older ppokit-new is built from the folder above: " + above.output);
+
+    // Without a CMakeLists.txt nothing says how the library is made: the library that is missing, as before.
+    fs::remove(folder / "CMakeLists.txt");
+    Outcome const foreign = Run("train" + at);
+    Check(foreign.code == 1
+            && Contains(foreign.output, "environment library 'my_game_environment' not found in the project folder nor "
+                                        "among the libraries of the build")
+            && !Contains(foreign.output, "not built yet"),
+        "a project without CMakeLists.txt names the missing library: " + foreign.output);
+}
+
+/**
  * @brief An evaluation suite of the project, run during training every `every` updates.
  * @param goal Condition on reached.rate for the training to be finished; empty for none.
  * @param ranksBest Whether the suite declares "best": a project keeps one BEST, so one suite ranks it.
@@ -4935,6 +4992,7 @@ int main()
         CliNumbersAreStrict();
         SingleAgentProbes(root);
         FlagsWithoutValueEndTheCommandLine();
+        NotBuiltYet(root / "not_built");
         fs::path const project = MakeProject(root / "reach", 100.0);
         std::string const at = " --project \"" + project.string() + "\"";
 

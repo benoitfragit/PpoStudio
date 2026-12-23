@@ -118,6 +118,7 @@
 #include "ppokit/schema/policy_reference.hpp"
 #include "ppokit/schema/task_schema.hpp"
 #include "ppokit/schema/train_schema.hpp"
+#include "ppokit/tools/project_build.hpp"
 
 #include "ppokit/artifacts/sha256.hpp"
 
@@ -619,6 +620,34 @@ eval::EvaluationSuite const* FindSuite(std::vector<eval::EvaluationSuite> const&
     return nullptr;
 }
 
+/**
+ * @brief How to build a project made by ppokit-new, for a message: the two commands of its
+ *        folder, or the folder above for a CMakeLists.txt of an older ppokit-new. Empty for a
+ *        project without CMakeLists.txt, whose libraries are not ours to explain.
+ */
+std::string HowToBuild(schema::Project const& project)
+{
+    std::error_code error;
+    fs::path const lists = project.root / "CMakeLists.txt";
+    if (!fs::is_regular_file(lists, error))
+    {
+        return {};
+    }
+    fs::path folder = fs::absolute(project.root, error).lexically_normal();
+    if (!folder.has_filename())
+    {
+        folder = folder.parent_path();
+    }
+    if (!tools::BuildsAlone(lists))
+    {
+        std::string const name = folder.filename().string();
+        return "Build it once from the folder that contains " + name + "/, with a CMakeLists.txt that has add_subdirectory("
+            + name + ") (README.md, \"Build it once\").";
+    }
+    tools::BuildCommands const commands = tools::ProjectBuildCommands(tools::InstalledPrefix());
+    return "Build it once, in the folder " + folder.string() + ":\n  " + commands.configure + "\n  " + commands.build;
+}
+
 /** @brief The library `name` of the project, or a message saying where it was looked for. */
 fs::path RequireLibrary(schema::Project const& project, std::string const& name, char const* role)
 {
@@ -630,6 +659,13 @@ fs::path RequireLibrary(schema::Project const& project, std::string const& name,
     fs::path const found = schema::FindLibrary(project, name, schema::ReadProgramRegistry(PPOKIT_PROGRAM_REGISTRY));
     if (found.empty())
     {
+        // The environment is what the build of the project makes: without it, the project is not built.
+        std::string const build = std::string(role) == "environment" ? HowToBuild(project) : std::string();
+        if (!build.empty())
+        {
+            throw std::runtime_error("the project '" + project.name + "' is not built yet: its library " + name
+                + " is not beside project.json.\n" + build);
+        }
         throw std::runtime_error(std::string(role) + " library '" + name
             + "' not found in the project folder nor among the libraries of the build");
     }
@@ -663,6 +699,8 @@ RunSetup Prepare(Options& options)
     RunSetup setup;
     setup.project = schema::LoadProject(options.project);
     ApplyProjectPolicy(setup.project, options);
+    // First of all: a project that is not built yet says so, before network.json misses its Visualiseur.
+    fs::path const environment = RequireLibrary(setup.project, setup.project.environmentLibrary, "environment");
     // Component libraries of network.json (the Visualiseurs) may be named like the project's libraries.
     component::SetKnownModules(schema::ReadProgramRegistry(PPOKIT_PROGRAM_REGISTRY));
     setup.task = schema::LoadTaskSchema(setup.project.Task());
@@ -679,8 +717,7 @@ RunSetup Prepare(Options& options)
         setup.environments = ppo.Environments();
         setup.rolloutSteps = ppo.RolloutSteps();
     }
-    setup.environment = environment::EnvironmentLibrary::Open(
-        RequireLibrary(setup.project, setup.project.environmentLibrary, "environment").string(), {}, setup.project.environmentRunProfile);
+    setup.environment = environment::EnvironmentLibrary::Open(environment.string(), {}, setup.project.environmentRunProfile);
     setup.network = network::NetworkLibrary::Open(
         RequireLibrary(setup.project, setup.project.networkLibrary, "network").string(), {}, &setup.task);
     PpokitEnvironmentInfo const& world = setup.environment->Info();
