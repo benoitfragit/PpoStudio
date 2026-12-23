@@ -29,6 +29,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <sstream>
@@ -636,6 +637,165 @@ std::string ReadText(std::filesystem::path const& path)
     return text.str();
 }
 
+/** @brief Ctrl+Z on the page shown. */
+void Undo(studio::ProjectWindow& window)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    io.AddKeyEvent(ImGuiKey_Z, true);
+    Frame(window);
+    io.AddKeyEvent(ImGuiKey_Z, false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    Frame(window);
+}
+
+/**
+ * @brief What saves on its own before running a program never writes a network that does not
+ *        validate: the files stay byte for byte, the draft and its history stay in the editor.
+ */
+void BrokenNetworkIsNeverSavedByALaunch(std::filesystem::path const& into)
+{
+    using Section = studio::ProjectWindow::Section;
+    using Command = schema::ProjectCommand;
+    std::filesystem::path const folder = CopyReach(into);
+    std::filesystem::path const graph = folder / "network.json";
+    std::filesystem::path const layout = folder / "network.layout.json";
+    std::string const valid = ReadText(graph);
+    Check(!std::filesystem::exists(layout), "the project starts without a layout file");
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(Section::Network);
+    Frame(window);
+    Frame(window);
+    window.Network()->SelectNode("trunk");
+    window.Network()->RemoveSelection();
+    Frame(window);
+
+    editor::SeedTrial trial;
+    trial.current = window.Training()->Document().Values()[trial.parameter];
+    trial.tried = 2.0 * trial.current;
+    trial.updates = 1;
+    trial.seeds = 6;
+    trial.suite = window.Evaluation()->Document().Suites().front().name;
+    struct Attempt
+    {
+        char const* name;
+        std::function<bool()> run;
+        char const* refusal;
+    };
+    std::vector<Attempt> const attempts{
+        {"Train", [&] { return window.Launch(Command::Train); }, "Nothing was started"},
+        {"Evaluate", [&] { return window.Launch(Command::Evaluate); }, "Nothing was started"},
+        {"Play", [&] { return window.Launch(Command::Inference); }, "Nothing was started"},
+        {"Train then Play", [&] { return window.TrainThenPlay(false); }, "Nothing was started"},
+        {"Build timeline", [&] { return window.LaunchTimeline(""); }, "Nothing was started"},
+        {"Find good settings", [&] { return window.LaunchTune(3); }, "Nothing was started"},
+        {"Try a change", [&] { return window.LaunchTrial(trial); }, "Nothing was started"},
+        {"Apply the settings found", [&] { return window.ApplyTune(); }, "Nothing was applied"},
+    };
+    // The same checks whether the layout file exists or not: the second round has one.
+    for (bool const withLayout : {false, true})
+    {
+        std::string const graphBefore = ReadText(graph);
+        std::string const layoutBefore = withLayout ? ReadText(layout) : std::string();
+        for (Attempt const& attempt : attempts)
+        {
+            window.Show(Section::Overview);
+            bool const started = attempt.run();
+            std::string const expected = std::string(attempt.refusal)
+                + " and nothing was saved: the network has a problem. Block ";
+            Check(!started && !window.Running() && window.StatusIsError() && window.Status().rfind(expected, 0) == 0,
+                std::string(attempt.name) + " is refused in plain words: " + window.Status());
+            Check(ReadText(graph) == graphBefore && std::filesystem::exists(layout) == withLayout
+                    && (!withLayout || ReadText(layout) == layoutBefore),
+                std::string(attempt.name) + " leaves network.json and its layout byte for byte");
+            Check(window.Unsaved() && window.Network()->UnsavedChanges().size() == 1
+                    && !window.Network()->LastValidation().valid,
+                std::string(attempt.name) + " keeps the draft and what changed in it");
+            Check(window.Shown() == Section::Network, std::string(attempt.name) + " shows the Network page");
+        }
+        Check(!std::filesystem::exists(folder / "checkpoints" / editor::SeedTrialFolderName),
+            "a refused trial leaves no file behind");
+        std::string page;
+        Frame(window);
+        Frame(window, &page);
+        Check(page.find("Show") != std::string::npos, "the page still offers to show the block: " + page);
+
+        // Ctrl+Z brings the block back: the same Train starts, and writes nothing since nothing changed.
+        Undo(window);
+        Check(window.Network()->LastValidation().valid && !window.Unsaved(), "Ctrl+Z gives the valid network back");
+        Check(window.Status().empty(), "and the refusal goes away with the problem: " + window.Status());
+        Check(window.Launch(Command::Train), "once valid again the training starts: " + window.Status());
+        WaitForProgram(window);
+        Check(ReadText(graph) == graphBefore && std::filesystem::exists(layout) == withLayout,
+            "a launch with nothing to save writes nothing");
+        if (!withLayout)
+        {
+            // A save the user asks for writes the layout; then the block is removed again.
+            Check(window.Network()->Save() && std::filesystem::exists(layout), "Save writes the layout file");
+            window.Show(Section::Network);
+            Frame(window);
+            window.Network()->SelectNode("trunk");
+            window.Network()->RemoveSelection();
+            Frame(window);
+        }
+    }
+
+    // A draft is saved when the user asks for it, with a warning; it still does not run.
+    window.Show(Section::Network);
+    window.Network()->SelectNode("trunk");
+    window.Network()->RemoveSelection();
+    Frame(window);
+    studio::ProjectWindow::LeaveQuestion const question = window.UnsavedQuestion();
+    Check(question.lines.size() == 2
+            && question.lines.back() == "This network has a problem: Save keeps it as a draft that cannot train yet.",
+        "leaving warns that Save keeps a draft: " + (question.lines.empty() ? std::string() : question.lines.back()));
+    Check(window.Network()->Save() && !window.Unsaved() && ReadText(graph) != valid, "the user may save a draft");
+    std::string page;
+    Frame(window);
+    Frame(window, &page);
+    Check(page.find("Saved network.json as a draft: it cannot train until its problem is fixed.") != std::string::npos,
+        "and the page says it is a draft: " + page);
+    std::string const draft = ReadText(graph);
+    window.Show(Section::Overview);
+    Check(!window.Launch(Command::Train) && !window.Running() && window.Shown() == Section::Network
+            && window.Status().rfind("Nothing was started: the network has a problem. Block ", 0) == 0
+            && ReadText(graph) == draft,
+        "a saved draft is not run either, and nothing is said about saving: " + window.Status());
+
+    // With nothing to save, what counts is the file the program reads. Repaired outside the
+    // studio, it trains although the editor still shows the draft.
+    std::ofstream(graph, std::ios::binary) << valid;
+    Check(window.Launch(Command::Train), "a network repaired outside the studio trains: " + window.Status());
+    WaitForProgram(window);
+    // Broken outside the studio, it does not, although the editor shows a valid network.
+    studio::ProjectWindow reopened(folder, {RunnerProgram()});
+    Frame(reopened);
+    Check(reopened.Network()->LastValidation().valid && !reopened.Unsaved(), "reopened, the project shows the valid network");
+    std::ofstream(graph, std::ios::binary) << draft;
+    Check(!reopened.Launch(Command::Train) && !reopened.Running()
+            && reopened.Status().rfind("Nothing was started: the network has a problem. ", 0) == 0,
+        "a network broken outside the studio is refused before the program starts: " + reopened.Status());
+    Frame(reopened);
+    Frame(reopened);
+    Check(!reopened.Status().empty(), "and that refusal stays while the file is broken");
+
+    // A refusal names a block: once the network has another problem, it no longer says what is true.
+    std::ofstream(graph, std::ios::binary) << valid;
+    studio::ProjectWindow other(folder, {RunnerProgram()});
+    other.Show(Section::Network);
+    Frame(other);
+    other.Network()->SelectNode("trunk");
+    other.Network()->RemoveSelection();
+    Frame(other);
+    Check(!other.Launch(Command::Train) && other.Status().find("Block ") != std::string::npos, "a first refusal");
+    std::string const first = other.Network()->ValidationText();
+    other.Network()->SelectNode(other.Network()->LastValidation().node);
+    other.Network()->RemoveSelection();
+    Frame(other);
+    Check(other.Network()->ValidationText() != first && other.Status().empty(),
+        "the refusal goes when the block it names is no longer the problem: " + other.Status());
+}
+
 /** @brief One frame of the whole application in a full-screen window; returns its text, popups included. */
 std::string AppFrame(studio::StudioApp& app)
 {
@@ -715,8 +875,10 @@ void LeavingAsksAboutTheNetwork(std::filesystem::path const& into)
     edited.Project()->Network()->DropBlock("GRU (memory)", ImVec2(300.F, 300.F));
     edited.Project()->Network()->DropBlock("MLP", ImVec2(300.F, 420.F));
     studio::ProjectWindow::LeaveQuestion const question = edited.Project()->UnsavedQuestion();
-    Check(question.title == "Save the network before leaving?" && question.lines.size() == 1,
-        "only the network changed: the question is about the network");
+    // The two blocks are wired to nothing yet: the question also warns that Save keeps a draft.
+    Check(question.title == "Save the network before leaving?" && question.lines.size() == 2
+            && question.lines.back() == "This network has a problem: Save keeps it as a draft that cannot train yet.",
+        "only the network changed: the question is about the network, and warns about the draft");
     Check(question.lines.front() == "2 changes to network.json are not saved: added GRU (memory), added MLP.",
         "the changes are listed in plain words: " + question.lines.front());
 
@@ -1246,16 +1408,13 @@ void ActionKindEditing(std::filesystem::path const& folder)
     Check(models.size() == 1 && models.front().filename() == "latest.ppokit",
         "the confirmation can name the saved model the change invalidates");
 
-    // The actor still has its Gaussian head: the training program refuses to run and says why.
-    Check(window.Launch(schema::ProjectCommand::Train), "Train starts the program: " + window.Status());
-    WaitForProgram(window);
-    bool refused = false;
-    for (std::string const& line : window.ConsoleLines())
-    {
-        refused = refused || line.find("the task has no Gaussian action") != std::string::npos;
-    }
-    Check(refused && !std::filesystem::exists(folder / "checkpoints" / "policy.ppokit"),
-        "training with the head of the former kind is refused by ppokit-run, which names the node to change");
+    // The actor still has its Gaussian head: Train starts nothing and names the block to change.
+    bool const started = window.Launch(schema::ProjectCommand::Train);
+    Check(!started && !window.Running() && window.Shown() == studio::ProjectWindow::Section::Network
+            && window.Status().rfind("Nothing was started: the network has a problem. Block ", 0) == 0
+            && window.Status().find("the task has no Gaussian action") != std::string::npos,
+        "training with the head of the former kind is refused, and the block to change is named: " + window.Status());
+    Check(!std::filesystem::exists(folder / "checkpoints" / "policy.ppokit"), "and no policy was written");
 }
 
 /**
@@ -2336,6 +2495,7 @@ int Run()
     OverviewFigures();
     OverviewAfterTraining(root / "overview");
     NetworkIssueFollowsTheEdits(root / "network_issue");
+    BrokenNetworkIsNeverSavedByALaunch(root / "broken_network");
     LeavingAsksAboutTheNetwork(root / "leaving");
 #if defined(PPOKIT_FLIGHT_ENVIRONMENT)
     FlightScenarioEditing(root / "flight_editor");

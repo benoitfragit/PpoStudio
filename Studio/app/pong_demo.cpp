@@ -90,6 +90,122 @@ void CopyLibrary(fs::path const& library, fs::path const& folder)
     }
 }
 
+/** @brief The demo is looked for, then created, under these names: pong_demo, pong_demo_2 ... pong_demo_99. */
+constexpr int LastDemoNumber = 99;
+constexpr char ProjectFile[] = "project.json";
+/** @brief Written first in a new folder: a demo left half written is completed by the next click. */
+constexpr char AboutFile[] = "about-this-demo.txt";
+constexpr char AboutText[] = "The Pong demo of PPOStudio. The button \"Watch an AI learn Pong\" trains this project.\n"
+                             "Delete this folder to get the original demo back.\n";
+constexpr char DemoEnvironment[] = "pong_environment";
+constexpr char DemoNetwork[] = "ppokit_graph_network";
+
+std::string DemoName(int number)
+{
+    return number == 1 ? std::string(PongDemoName) : PongDemoName + ("_" + std::to_string(number));
+}
+
+/** @brief Whether `name` is one a demo is given: pong_demo, or pong_demo_ and a number. */
+bool IsDemoName(std::string const& name)
+{
+    std::string const usual = PongDemoName;
+    if (name == usual)
+    {
+        return true;
+    }
+    std::string const numbered = usual + "_";
+    return name.size() > numbered.size() && name.compare(0, numbered.size(), numbered) == 0
+        && std::all_of(name.begin() + static_cast<std::ptrdiff_t>(numbered.size()), name.end(),
+            [](char letter) { return letter >= '0' && letter <= '9'; });
+}
+
+/**
+ * @brief Whether `folder` is a demo PreparePongDemo wrote: its project.json has a name of the
+ *        demo and the libraries of Pong, which no project created with a template has. A
+ *        folder without project.json yet is one when it has the note a new demo starts with.
+ * @details Reads only. Anything else, a project.json that does not read included, is not a demo.
+ *          Neither is a copy of the demo under another name (pong_demo copied to pong_demo_2):
+ *          it is the user's, and its project still has the name of the folder it was copied from.
+ */
+bool IsDemo(fs::path const& folder)
+{
+    std::error_code error;
+    if (!fs::exists(folder / ProjectFile, error))
+    {
+        return fs::is_regular_file(folder / AboutFile, error);
+    }
+    try
+    {
+        schema::Project const project = schema::LoadProject(folder);
+        std::string const here = folder.filename().u8string();
+        return IsDemoName(project.name) && (project.name == here || here == PongDemoName)
+            && project.environmentLibrary == DemoEnvironment && project.networkLibrary == DemoNetwork
+            && project.externalCurriculum.empty();
+    }
+    catch (std::exception const&)
+    {
+        return false;
+    }
+}
+
+/** @brief Whether nothing is there to protect: no entry of that name, or an empty folder. Reads only. */
+bool IsFree(fs::path const& folder)
+{
+    std::error_code error;
+    fs::file_status const status = fs::symlink_status(folder, error);
+    if (status.type() == fs::file_type::not_found)
+    {
+        return true;
+    }
+    return fs::is_directory(status) && fs::is_empty(folder, error) && !error;
+}
+
+/**
+ * @brief Where the demo goes: the first folder that is a demo already, else the first free one.
+ * @details Nothing is written. A folder of the name that holds anything else is never chosen.
+ */
+PongDemo ChooseFolder(fs::path const& projects)
+{
+    fs::path const usual = projects / PongDemoName;
+    fs::path firstFree;
+    for (int number = 1; number <= LastDemoNumber; ++number)
+    {
+        fs::path const folder = projects / DemoName(number);
+        if (IsDemo(folder))
+        {
+            return PongDemo{folder};
+        }
+        if (firstFree.empty() && IsFree(folder))
+        {
+            firstFree = folder;
+        }
+    }
+    if (firstFree.empty())
+    {
+        throw std::runtime_error("The demo cannot be written in " + projects.u8string() + ": the folders "
+            + DemoName(1) + " to " + DemoName(LastDemoNumber) + " all hold something else.");
+    }
+    // A new demo beside a folder of its name: said once, when it is created.
+    PongDemo demo{firstFree};
+    if (firstFree != usual)
+    {
+        demo.avoided = usual;
+    }
+    return demo;
+}
+
+/** @brief project.json of the demo, named after its folder. */
+std::string ProjectText(fs::path const& folder)
+{
+    std::string text = pong_demo::ProjectJson;
+    std::string const name = std::string("\"") + PongDemoName + "\"";
+    if (std::size_t const at = text.find(name); at != std::string::npos)
+    {
+        text.replace(at, name.size(), "\"" + folder.filename().u8string() + "\"");
+    }
+    return text;
+}
+
 /** @brief Keeps a file about to be replaced under a free name: NAME.before-update, then -2, -3... */
 void KeepCopy(fs::path const& path)
 {
@@ -125,10 +241,12 @@ PongDemo PreparePongDemo(fs::path const& projects, PongLibraries const& librarie
     {
         throw std::runtime_error("The demo needs a home folder to be written in, and this account has none.");
     }
-    PongDemo demo{projects / PongDemoName};
+    // Before anything is written, the lock included: a project of the user is never touched.
+    PongDemo demo = ChooseFolder(projects);
     try
     {
         fs::path const checkpoints = demo.folder / "checkpoints";
+        if (!fs::exists(demo.folder / AboutFile)) WriteText(demo.folder / AboutFile, AboutText);
         fs::create_directories(checkpoints);
         // Held while the files change: a training that starts elsewhere waits for the next click.
         runtime::WriterLock const writer({checkpoints / "generation.json"});
@@ -142,7 +260,10 @@ PongDemo PreparePongDemo(fs::path const& projects, PongLibraries const& librarie
             bool const exists = fs::exists(path);
             bool const outdated = exists && updated && std::string_view(file.path) == TaskFile;
             if (outdated) KeepCopy(path);
-            if (!exists || outdated) WriteText(path, file.text);
+            if (!exists || outdated)
+            {
+                WriteText(path, std::string_view(file.path) == ProjectFile ? ProjectText(demo.folder) : std::string(file.text));
+            }
         }
         // Last: until it is there, the next click does all of this again.
         CopyLibrary(libraries.environment, demo.folder);

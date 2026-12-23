@@ -121,11 +121,18 @@ public:
     void FitCanvas();
     editor::GraphDocument const& Document() const noexcept { return document_; }
     editor::Validation const& LastValidation() const noexcept { return validation_; }
+    /** @brief Validates the network again: a library it names may have been built since. */
+    void Revalidate() { validation_ = document_.Validate(task_); }
     /**
      * @brief What keeps the network from training, as a sentence ("Block gru_1, in: input port
      *        is not wired."); empty when it validates.
      */
     std::string ValidationText() const;
+    /**
+     * @brief What "Show" beside that sentence does: the network of the faulty block, fitted to
+     *        the canvas, with the block selected; its settings open when the problem names one of them.
+     */
+    void ShowProblem();
     void SelectNetwork(editor::Network network) { ShowNetwork(network); }
     /** @brief Selects a block alone, as a click on it would. */
     void SelectNode(std::string name);

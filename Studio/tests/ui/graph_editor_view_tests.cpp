@@ -998,6 +998,47 @@ void RemovesBlocksAndWires(HeadlessImGui& imgui, schema::TaskSchema const& task)
 }
 
 /**
+ * @brief "Show" beside a problem: a pin left unwired is shown on the canvas, the whole network
+ *        fitted and the block selected, without a panel over it; a setting that is named
+ *        opens the settings of its block.
+ */
+void ShowsTheProblem(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    studio::GraphEditorView view(task, editor::GraphDocument::Open(ReadFile(PPOKIT_BLUE_GRAPH_BLOCKS)), {});
+    Settle(imgui, view);
+    Check(view.LastValidation().valid, "the Blue actor validates: " + view.ValidationText());
+    float const fitted = view.Zoom();
+    std::size_t const blocks = NodeCount(view);
+    view.SelectWire(0);
+    view.RemoveSelection();
+    Settle(imgui, view);
+    editor::Validation const problem = view.LastValidation();
+    Check(!problem.valid && !problem.node.empty() && problem.detail.find("not wired") != std::string::npos,
+        "a block whose input was unwired is the problem: " + view.ValidationText());
+    view.ZoomCanvas(100.F, ImVec2(0.F, 0.F));
+    imgui.Frame(view);
+    view.ShowProblem();
+    Settle(imgui, view);
+    Check(view.ShownPanel() == studio::GraphEditorView::Panel::None, "a pin to wire opens no panel");
+    Check(std::abs(view.Zoom() - fitted) < 0.02F * fitted, "the whole network is back in view");
+    view.RemoveSelection();
+    auto const& nodes = view.Document().At(Network::Actor).nodes;
+    Check(NodeCount(view) == blocks - 1
+            && std::none_of(nodes.begin(), nodes.end(), [&](auto const& node) { return node.name == problem.node; }),
+        "and the block is the one selected");
+
+    // The input of this chain names no observation of the task: a setting, "from".
+    studio::GraphEditorView chain(task, Chain(), {});
+    Settle(imgui, chain);
+    Check(chain.LastValidation().node == "input_1" && chain.LastValidation().field == "from",
+        "a setting of a block is the problem: " + chain.ValidationText());
+    chain.ShowProblem();
+    Settle(imgui, chain);
+    Check(chain.ShownPanel() == studio::GraphEditorView::Panel::Settings && chain.SettingsNode() == "input_1",
+        "a setting that is named opens the settings of its block");
+}
+
+/**
  * @brief The Blocks panel: its families and its search; a block dropped on the canvas is
  *        added, dropped on a wire it is inserted between the two blocks; each is one undo step.
  */
@@ -1279,6 +1320,7 @@ int main()
         DrawsAndTypesMemory(imgui, blue);
         KeyboardUndoRedo(imgui, blue);
         RemovesBlocksAndWires(imgui, blue);
+        ShowsTheProblem(imgui, blue);
         AddsBlocksFromThePanel(imgui, blue);
         NavigatesThePanel(imgui, blue);
         TracksUnsavedChanges(imgui, blue);

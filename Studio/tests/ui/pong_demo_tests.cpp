@@ -2,7 +2,8 @@
  * @file studio/tests/pong_demo_tests.cpp
  * @brief The one-click Pong demo of the start screen, headless, with the real ppokit-run: a
  *        click creates the project, trains it and plays its BEST; a second click learns again
- *        and keeps the changes of the user; a folder in use or not writable is explained.
+ *        and keeps the changes of the user; a folder in use or not writable is explained; a
+ *        folder of the same name that is not the demo is left byte for byte.
  */
 #include "pong_demo.hpp"
 #include "studio_app.hpp"
@@ -10,6 +11,7 @@
 
 #include "ppokit/eval/best_store.hpp"
 #include "ppokit/runtime/writer_lock.hpp"
+#include "ppokit/schema/project.hpp"
 
 #include <imgui.h>
 #include <imnodes.h>
@@ -22,6 +24,7 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -155,6 +158,183 @@ void PlaysToBeWatched(studio::StudioApp& app, fs::path const& folder)
     Check(Until(app, [&] { return !app.Project()->Running(); }), "and Stop ends it");
 }
 
+/** @brief Everything under `folder`: each path from it and, for a file, its bytes. */
+std::map<std::string, std::string> Snapshot(fs::path const& folder)
+{
+    std::map<std::string, std::string> entries;
+    if (fs::is_regular_file(folder))
+    {
+        entries["."] = "file " + ReadText(folder);
+        return entries;
+    }
+    for (fs::directory_entry const& entry : fs::recursive_directory_iterator(folder))
+    {
+        entries[entry.path().lexically_relative(folder).generic_u8string()] =
+            entry.is_regular_file() ? "file " + ReadText(entry.path()) : std::string("folder");
+    }
+    return entries;
+}
+
+/** @brief A project of the user that happens to be called pong_demo, as Create writes one. */
+void WriteOtherProject(fs::path const& folder, char const* environment = "pong_demo_environment", char const* more = "")
+{
+    fs::create_directories(folder / "eval");
+    std::ofstream(folder / "project.json", std::ios::binary) << R"({
+  "schema": "ppokit.project/1",
+  "name": "pong_demo",
+  "controlProtocol": "udp/1",
+  "program": {
+    "executable": "ppokit-run",
+    "train": ["train", "--project", "{project}", "--updates", "300"],
+    "evaluate": ["eval", "--project", "{project}"],
+    "inference": ["play", "--project", "{project}"]
+  },
+  "libraries": {
+    "environment": ")" << environment << R"(",
+    "network": "ppokit_graph_network"
+  })" << more << "\n}\n";
+    for (char const* file : {"task.json", "network.json", "training.json", "eval/smoke.json", "pong_demo_environment.cpp"})
+    {
+        std::ofstream(folder / file, std::ios::binary) << "the user's " << file << '\n';
+    }
+}
+
+/**
+ * @brief A folder named pong_demo that is not the demo is never written in, the lock of a
+ *        training included: the demo goes beside it, and comes back to the same place.
+ */
+void OtherFoldersAreLeftAlone(fs::path const& root)
+{
+    studio::PongLibraries const libraries = *studio::FindPongLibraries(root / "nowhere", Programs());
+    // The task of a genuine demo, for a folder that holds only a part of one.
+    std::string const pongTask = ReadText(root / "projects" / studio::PongDemoName / "task.json");
+    struct Case
+    {
+        char const* name;
+        std::function<void(fs::path const&)> write;
+    };
+    std::vector<Case> const cases{
+        {"another project", [](fs::path const& folder) { WriteOtherProject(folder); }},
+        {"the Pong example copied by hand", [](fs::path const& folder) {
+             WriteOtherProject(folder, "pong_environment", ",\n  \"externalCurriculum\": \"curriculum.json\"");
+         }},
+        {"a project.json that does not read", [](fs::path const& folder) {
+             WriteOtherProject(folder);
+             std::ofstream(folder / "project.json", std::ios::binary) << "not a project";
+         }},
+        {"a folder without project.json", [](fs::path const& folder) {
+             fs::create_directories(folder / "checkpoints");
+             std::ofstream(folder / "task.json", std::ios::binary) << "half written";
+         }},
+        {"a file", [](fs::path const& folder) { std::ofstream(folder, std::ios::binary) << "not a folder"; }},
+    };
+    for (Case const& other : cases)
+    {
+        std::string const name = other.name;
+        fs::path const projects = root / "others" / name;
+        fs::path const taken = projects / studio::PongDemoName;
+        fs::path const beside = projects / "pong_demo_2";
+        fs::create_directories(projects);
+        other.write(taken);
+        auto const before = Snapshot(taken);
+        studio::PongDemo const demo = studio::PreparePongDemo(projects, libraries);
+        Check(demo.folder == beside && demo.avoided == taken && !demo.busy, name + ": the demo goes beside it");
+        Check(Snapshot(taken) == before, name + ": its paths and bytes are unchanged");
+        Check(fs::exists(beside / "project.json") && schema::LoadProject(beside).name == "pong_demo_2",
+            name + ": the demo is a whole project, named after its folder");
+        Check(ReadText(beside / "about-this-demo.txt").find("Pong demo of PPOStudio") != std::string::npos,
+            name + ": and it has the note that says what the folder is");
+        studio::PongDemo const again = studio::PreparePongDemo(projects, libraries);
+        Check(again.folder == beside && again.avoided.empty() && !fs::exists(projects / "pong_demo_3")
+                && Snapshot(taken) == before,
+            name + ": the next click finds the same demo again, with nothing more to say");
+    }
+    {
+        // The user moves their project away and gives its name back to the demo: still the demo.
+        fs::path const projects = root / "others" / "another project";
+        fs::rename(projects / studio::PongDemoName, projects / "my_project");
+        fs::rename(projects / "pong_demo_2", projects / studio::PongDemoName);
+        studio::PongDemo const renamed = studio::PreparePongDemo(projects, libraries);
+        Check(renamed.folder == projects / studio::PongDemoName && renamed.avoided.empty()
+                && !fs::exists(projects / "pong_demo_2"),
+            "a demo created as pong_demo_2 is still the demo once renamed pong_demo");
+    }
+    {
+        // A first click that failed half way (a full disk): the next one completes the same folder.
+        fs::path const projects = root / "others" / "half written";
+        fs::path const folder = projects / studio::PongDemoName;
+        fs::create_directories(folder / "checkpoints");
+        std::ofstream(folder / "about-this-demo.txt", std::ios::binary) << "The Pong demo of PPOStudio.";
+        std::ofstream(folder / "task.json", std::ios::binary) << pongTask;
+        studio::PongDemo const completed = studio::PreparePongDemo(projects, libraries);
+        Check(completed.folder == folder && completed.avoided.empty() && fs::exists(folder / "project.json")
+                && !fs::exists(projects / "pong_demo_2"),
+            "a demo left half written is completed where it is");
+    }
+    {
+        // The other project trains in another window: its lock is neither taken nor waited for.
+        fs::path const projects = root / "others" / "training";
+        fs::path const taken = projects / studio::PongDemoName;
+        WriteOtherProject(taken);
+        fs::create_directories(taken / "checkpoints");
+        runtime::WriterLock const training({taken / "checkpoints" / "generation.json"});
+        auto const before = Snapshot(taken);
+        studio::PongDemo const demo = studio::PreparePongDemo(projects, libraries);
+        Check(demo.folder == projects / "pong_demo_2" && !demo.busy && Snapshot(taken) == before,
+            "another project that trains is left alone, and the demo is not said busy");
+        // Both names taken: the third.
+        std::ofstream(projects / "pong_demo_2" / "project.json", std::ios::binary) << "not the demo any more";
+        studio::PongDemo const third = studio::PreparePongDemo(projects, libraries);
+        Check(third.folder == projects / "pong_demo_3" && third.avoided == taken, "two names taken: the demo takes the third");
+    }
+    {
+        fs::path const projects = root / "others" / "free";
+        fs::create_directories(projects / studio::PongDemoName);
+        studio::PongDemo const demo = studio::PreparePongDemo(projects, libraries);
+        Check(demo.folder == projects / studio::PongDemoName && demo.avoided.empty(), "an empty folder of the name is used");
+        // A copy of the demo under another name is the user's: with the demo deleted, as its
+        // note says to get the original back, the next click writes the original, not in the copy.
+        fs::copy(projects / studio::PongDemoName, projects / "pong_demo_2", fs::copy_options::recursive);
+        std::ofstream(projects / "pong_demo_2" / "network.json", std::ios::binary) << "the user's network";
+        fs::remove_all(projects / studio::PongDemoName);
+        auto const copy = Snapshot(projects / "pong_demo_2");
+        studio::PongDemo const original = studio::PreparePongDemo(projects, libraries);
+        Check(original.folder == projects / studio::PongDemoName && original.avoided.empty()
+                && fs::exists(original.folder / "project.json") && Snapshot(projects / "pong_demo_2") == copy,
+            "a copy of the demo under another name is left alone, and the original comes back");
+    }
+    {
+        // One click with the name taken: the training runs beside the project, never in it.
+        fs::path const projects = root / "others" / "click";
+        fs::path const taken = projects / studio::PongDemoName;
+        WriteOtherProject(taken);
+        auto const before = Snapshot(taken);
+        studio::StudioApp app(root / "recent.txt", Programs(), {projects, root / "nowhere"});
+        Frame(app);
+        Frame(app);
+        Click(app, app.Start().LastHotspots().demo);
+        Frame(app);
+        Check(app.Project() != nullptr && app.Project()->Project().root == projects / "pong_demo_2" && app.Project()->Running(),
+            "one click with the name taken trains the demo beside the project");
+        if (app.Project() != nullptr)
+        {
+            Check(app.Project()->Status() == "Learning from zero. The demo is in pong_demo_2: your pong_demo is untouched.",
+                "and says where the demo is: " + app.Project()->Status());
+            app.Project()->RequestStop();
+            Check(Until(app, [&] { return !app.Project()->Running(); }), "Stop ends that training");
+            // The next click finds the demo where it is: there is nothing new to say.
+            Check(app.StartDemo() && app.Project()->Project().root == projects / "pong_demo_2"
+                    && app.Project()->Status() == "Learning from zero.",
+                "the next click trains the same demo and says no more: " + app.Project()->Status());
+            Check(Until(app, [&] { return app.Project()->LoadedModel().has_value() || !app.Project()->Running(); }),
+                "it learns");
+            app.Project()->RequestStop();
+            Check(Until(app, [&] { return !app.Project()->Running(); }), "Stop ends it");
+        }
+        Check(Snapshot(taken) == before, "the project of the user has the same paths and bytes after the trainings");
+    }
+}
+
 int Run(fs::path const& root)
 {
     fs::path const projects = root / "projects";
@@ -179,6 +359,8 @@ int Run(fs::path const& root)
         {
             fs::copy_file(library, installed / fs::path(library).filename());
         }
+        // A demo written before the note existed is the demo all the same.
+        fs::remove(folder / "about-this-demo.txt");
         // What the user changed stays; what is missing, or older than the studio, comes back.
         std::string const changed = ReadText(folder / "training.json") + "\n";
         std::ofstream(folder / "training.json", std::ios::binary) << changed;
@@ -193,6 +375,8 @@ int Run(fs::path const& root)
         Check(ReadText(folder / "task.json.before-update") == "a task the user changed",
             "the task that goes with the library follows, and the user's is kept beside it");
         Check(fs::exists(folder / "checkpoints" / "archive"), "the former training is archived, not lost");
+        Check(!fs::exists(projects / "pong_demo_2") && fs::exists(folder / "about-this-demo.txt"),
+            "a demo the user changed is still the demo: no second folder, and it gets its note");
         StopStaysStopped(app);
         PlaysToBeWatched(app, folder);
     }
@@ -203,7 +387,10 @@ int Run(fs::path const& root)
         Check(!app.StartDemo() && app.Project() != nullptr && !app.Project()->Running()
                 && app.Project()->Status() == "Already training in another window.",
             "a demo that trains in another window is opened, and nothing starts");
+        Check(app.Project() != nullptr && app.Project()->Project().root == folder && !fs::exists(projects / "pong_demo_2"),
+            "it is the same demo, not a second one");
     }
+    OtherFoldersAreLeftAlone(root);
     {
         // A file where the folder should be: refused on every system, by any user.
         std::ofstream(root / "blocked") << "not a folder";

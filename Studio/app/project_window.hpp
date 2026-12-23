@@ -105,7 +105,11 @@ public:
     bool Unsaved() const noexcept;
     /** @brief The question to ask before leaving while Unsaved(): its title and what is not saved. */
     LeaveQuestion UnsavedQuestion() const;
-    /** @brief Saves changed project files; false with a status on failure. */
+    /**
+     * @brief Saves changed project files, as the user asked; false with a status on failure.
+     * @details A network that does not validate is saved as a draft. What saves on its own before
+     *          running a program refuses such a network first and writes nothing.
+     */
     bool SaveAll();
 
     /** @brief Whether the user asked to go back to the start screen. */
@@ -124,9 +128,11 @@ public:
      * @brief The demo of the start screen: trains from zero (a former run is archived), with the
      *        player beside the curves, then plays the BEST in the same player.
      * @param busy Another program trains this project already: nothing starts, and Status() says so.
+     * @param where A sentence on where the demo is, said with the start and again when its
+     *        best agent plays; empty for nothing.
      * @return False, with the reason in Status(), when it cannot start.
      */
-    bool TrainThenPlay(bool busy);
+    bool TrainThenPlay(bool busy, std::string const& where = {});
     /** @brief Whether a command of the project may start now: it exists, nothing runs, no viewer is closing. */
     bool CanLaunch(schema::ProjectCommand command) const;
     /**
@@ -490,6 +496,13 @@ private:
     std::vector<std::string> MissingLibraries() const;
     /** @brief Says "Build the project first" (BuildHint) and returns true when libraries are missing. */
     bool RefuseWithoutLibraries();
+    /**
+     * @brief Refuses what would save or run a network that does not validate: shows the Network
+     *        page, says so ("<refused> and nothing was saved: ...") and returns true. Nothing is written.
+     * @details With unsaved changes the draft of the editor is checked. Without, the files the
+     *          program reads are: they may have been repaired or broken outside the studio.
+     */
+    bool RefuseBrokenNetwork(char const* refused);
     /** @brief Starts ppokit-viewer on replays; the previous viewer has exited. False with a status on failure. */
     bool StartReplayViewer(ReplayRequest const& request);
     /** @brief Copies the messages of the viewer to the console; says when a replay viewer ends with an error. */
@@ -574,6 +587,13 @@ private:
     editor::LoadedModelTracker loadedModel_;
     /** @brief The training that runs is followed by the BEST playing (TrainThenPlay). */
     bool playAfterTraining_ = false;
+    /** @brief The sentence of TrainThenPlay on where the demo is, with a leading space; empty once said. */
+    std::string demoPlace_;
+    /**
+     * @brief The problem of the network the status refuses a launch for, as the editor words
+     *        it; the status goes when the editor no longer says the same. Empty otherwise.
+     */
+    std::string networkRefusal_;
     /** @brief Position and size of this window when the player was placed over its right; none for another viewer. */
     std::optional<ImVec4> playerWindow_;
     /** @brief The live viewer opens once the replay one it replaces is closed. */
