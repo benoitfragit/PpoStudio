@@ -69,6 +69,10 @@ constexpr float PairGapScale = 1.5F;
 constexpr float BoxTextLines = 2.F;
 /** @brief Smallest side of a box: ImGui refuses an invisible button without a size. */
 constexpr float SmallestBoxSide = 1.F;
+/** @brief What the Overview says of a project whose libraries are not built. */
+constexpr char NotBuiltTitle[] = "Not built yet";
+/** @brief How long the Copy button of the build lines says "Copied". */
+constexpr double CopiedSeconds = 2.;
 
 /** @brief `time` as local calendar time. */
 std::tm LocalTime(std::time_t time)
@@ -507,13 +511,71 @@ bool DrawTrainingTitle(OverviewModel const& model)
     return ImGui::TextLink("Open progress");
 }
 
+/**
+ * @brief Lines to type in a terminal, in a frame: the monospace font, one command per line. A
+ *        line is never wrapped (a path cut in two cannot be read): one wider than the column scrolls.
+ */
+void DrawCommandLines(std::vector<std::string> const& lines)
+{
+    ImGuiStyle const& style = ImGui::GetStyle();
+    PushMonoFont();
+    float widest = 0.F;
+    for (std::string const& line : lines)
+    {
+        widest = std::max(widest, ImGui::CalcTextSize(line.c_str()).x);
+    }
+    float height = static_cast<float>(lines.size()) * ImGui::GetTextLineHeightWithSpacing() - style.ItemSpacing.y
+        + 2.F * style.WindowPadding.y;
+    PopMonoFont();
+    if (widest + 2.F * style.WindowPadding.x > ImGui::GetContentRegionAvail().x)
+    {
+        height += style.ScrollbarSize;
+    }
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, PanelSurface);
+    if (ImGui::BeginChild("##commands", ImVec2(0.F, height), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding,
+            ImGuiWindowFlags_HorizontalScrollbar))
+    {
+        for (std::string const& line : lines)
+        {
+            MonoText(line.c_str(), ImGui::GetStyleColorVec4(ImGuiCol_Text));
+        }
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+}
+
+/**
+ * @brief What to do about a project that is not built yet: the lines to copy into a terminal,
+ *        as ppokit-new prints them, and one button that copies them all; or the hint of a
+ *        project that has no such lines.
+ */
+void DrawBuild(tools::ProjectBuild const& build, OverviewState& state)
+{
+    if (build.lines.empty())
+    {
+        MutedWrapped(build.hint.c_str());
+        return;
+    }
+    ImGui::TextColored(FaintText, "In a terminal:");
+    DrawCommandLines(build.lines);
+    bool const copied = state.copiedAt >= 0. && ImGui::GetTime() - state.copiedAt < CopiedSeconds;
+    if (ImGui::Button(copied ? "Copied###copy-build" : "Copy###copy-build"))
+    {
+        // With its last end of line: pasted, the build starts.
+        ImGui::SetClipboardText(build.Text().c_str());
+        state.copiedAt = ImGui::GetTime();
+    }
+    ItemTooltip("Copy these lines, then paste them in a terminal.");
+}
+
 /** @brief Where the agent stands: its last training, a model without its journal, or nothing yet. True for "Open progress". */
-bool DrawAgent(OverviewModel const& model)
+bool DrawAgent(OverviewModel const& model, OverviewState& state)
 {
     bool openRun = false;
     if (!model.trained)
     {
-        TitleText("Not trained yet", TitleScale);
+        // What stands before a first training is said first.
+        TitleText(model.notBuilt ? NotBuiltTitle : "Not trained yet", TitleScale);
     }
     else if (model.journal)
     {
@@ -528,9 +590,13 @@ bool DrawAgent(OverviewModel const& model)
                     "(checkpoints/metrics.jsonl). The next Train writes one.");
     }
     ImGui::Spacing();
-    if (!model.buildHint.empty())
+    if (model.notBuilt)
     {
-        StatusLine(editor::Health::Watch, model.buildHint.c_str());
+        if (model.trained)
+        {
+            StatusLine(editor::Health::Watch, NotBuiltTitle);
+        }
+        DrawBuild(*model.notBuilt, state);
     }
     else if (!model.trained)
     {
@@ -594,31 +660,6 @@ OverviewFigure NoBestFigure(std::vector<std::string> const& bestSuites,
                 + " promotes one."};
     }
     return {NoFigure, "No BEST yet: a passing evaluation of " + names + " promotes one."};
-}
-
-std::string BuildFirstText(std::vector<std::string> const& missing, std::string const& project,
-    std::filesystem::path const& prefix, bool cmakeProject, bool buildsAlone)
-{
-    if (missing.empty())
-    {
-        return {};
-    }
-    std::string names;
-    for (std::string const& name : missing)
-    {
-        names += (names.empty() ? "" : ", ") + name;
-    }
-    std::string const notBuilt = " (not built yet: " + names + ").";
-    if (!cmakeProject)
-    {
-        return "Build the project first: put its libraries beside project.json" + notBuilt;
-    }
-    std::string const where = prefix.empty() ? std::string("<where PPOStudio is installed>") : prefix.u8string();
-    std::string const folder = buildsAlone ? "in the folder " + project
-        : "from the folder that contains " + project + "/, with a CMakeLists.txt that has add_subdirectory(" + project
-            + ") (README.md, \"Build it once\")";
-    return "Build the project first: " + folder + ", run cmake -S . -B build "
-        "-DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=\"" + where + "\" then cmake --build build --config Release" + notBuilt;
 }
 
 OverviewFigure LatestFigure(std::optional<editor::TrainCheckpoint> const& checkpoint, editor::TrainStart start)
@@ -706,7 +747,7 @@ OverviewClick DrawOverview(OverviewModel const& model, OverviewState& state)
     OverviewClick click;
     if (BeginViewColumn("overview"))
     {
-        click.run = DrawAgent(model);
+        click.run = DrawAgent(model, state);
         if (model.trained)
         {
             if (model.journal)

@@ -31,6 +31,7 @@
 #include "ppokit/editor/train_start.hpp"
 #include "ppokit/ipc/control.hpp"
 #include "ppokit/schema/project.hpp"
+#include "ppokit/tools/project_build.hpp"
 
 #include <array>
 #include <chrono>
@@ -183,11 +184,16 @@ public:
     /** @brief Whether a replay viewer waits for the previous viewer to exit before it starts. */
     bool ReplayViewerPending() const noexcept { return pendingReplay_.has_value(); }
     /**
-     * @brief "Build the project first: ..." with the commands, when a library of the project is
-     *        not built yet; empty otherwise. Train, Evaluate, Play, Build timeline and the search
-     *        of settings refuse to start with it in Status().
+     * @brief How to build the project, while one of its libraries is not built yet: the lines
+     *        ppokit-new prints (tools::HowToBuild), or a hint for a project that has none. Nothing
+     *        once it is built. Until then Train, Evaluate, Play, Build timeline and the search of
+     *        settings start nothing and say NotBuiltStatus in Status(); the Overview shows the lines.
      */
-    std::string BuildHint() const;
+    std::optional<tools::ProjectBuild> NotBuilt() const;
+    /** @brief What Status() says when a launch is refused because the project is not built yet. */
+    static constexpr char NotBuiltStatus[] = "Not built yet: see the Overview.";
+    /** @brief The tooltip of Train, Evaluate and Play while the project is not built yet. */
+    static constexpr char NotBuiltTooltip[] = "Not built yet.";
     /** @brief Whether ppokit-viewer runs (a run's viewer or a replay viewer). */
     bool ViewerRunning() noexcept { return viewer_.Running(); }
     /** @brief Asks the program to save and stop after its current update. */
@@ -494,7 +500,7 @@ private:
      *        and network of project.json, the components of network.json.
      */
     std::vector<std::string> MissingLibraries() const;
-    /** @brief Says "Build the project first" (BuildHint) and returns true when libraries are missing. */
+    /** @brief Says NotBuiltStatus and returns true when libraries are missing. */
     bool RefuseWithoutLibraries();
     /**
      * @brief Refuses what would save or run a network that does not validate: shows the Network
@@ -601,8 +607,8 @@ private:
     std::optional<ImVec2> desktopPosition_;
     /** @brief "Latest checkpoint: update 870. Train resumes from it.", empty when it does not apply. */
     std::string trainStart_;
-    /** @brief BuildHint(), read again with trainStart_: the tooltip of the launch buttons while it is not empty. */
-    std::string buildHint_;
+    /** @brief Whether NotBuilt() had something to say when trainStart_ was last read: the launch buttons are then dimmed. */
+    bool notBuilt_ = false;
     /** @brief When trainStart_ was last read from the disk; it is read again after TrainStartPeriod. */
     std::optional<std::chrono::steady_clock::time_point> trainStartReadAt_;
     /** @brief Problems found while opening the project. */

@@ -4,7 +4,9 @@
  * @details First the agent: "Last training", with the curve of the mean episode reward when this
  * computer has the journal of the training; "Trained" when the project came with its model but
  * without that journal; "Not trained yet" otherwise. A trained agent has three figures (BEST,
- * LATEST, the last evaluation) and, with a curriculum, the stage it stands at.
+ * LATEST, the last evaluation) and, with a curriculum, the stage it stands at. A project whose
+ * libraries are not built says "Not built yet" there, with the lines to copy into a terminal
+ * and one Copy button.
  *
  * Then the project: one line per part (environment, task, network, evaluation), with the fact
  * that sums it up; its name opens the page of the part.
@@ -25,6 +27,7 @@
 #include "ppokit/editor/train_start.hpp"
 #include "ppokit/eval/best_store.hpp"
 #include "ppokit/runtime/run_log.hpp"
+#include "ppokit/tools/project_build.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -94,8 +97,12 @@ struct OverviewModel final
     bool journal = false;
     /** @brief The parts of the project, in the order of the menu. */
     std::vector<OverviewPart> parts;
-    /** @brief "Build the project first: ..." when its libraries are not built yet (BuildFirstText); else empty. */
-    std::string buildHint;
+    /**
+     * @brief Set while a library of the project is not built yet: the lines to copy into a
+     *        terminal (tools::HowToBuild, those ppokit-new prints), or its hint for a project that
+     *        has none. The Overview then says "Not built yet" before anything about training.
+     */
+    std::optional<tools::ProjectBuild> notBuilt;
     /** @brief When the last training wrote its journal ("today 06:10"). */
     std::string when;
     /** @brief How long the training ran ("2 h 04 min"). */
@@ -118,6 +125,8 @@ struct OverviewState final
     bool guideShown = false;
     /** @brief The step whose explanation is shown under the boxes, in OverviewGuide::pipeline. */
     std::size_t step = 0;
+    /** @brief When Copy last put the build lines in the clipboard (ImGui::GetTime), for its "Copied"; negative: never. */
+    double copiedAt = -1.;
 };
 
 /**
@@ -151,18 +160,6 @@ OverviewFigure BestFigure(std::optional<eval::BestRecord> const& best, std::stri
  */
 OverviewFigure NoBestFigure(std::vector<std::string> const& bestSuites,
     std::optional<runtime::EvaluationRecord> const& lastEvaluation);
-
-/**
- * @brief What to do before Train when the libraries of a project are not built yet.
- * @param missing Libraries not found, by the names project.json and network.json give them.
- * @param project Name of the project folder.
- * @param prefix Where PPOStudio is installed (it holds lib/cmake/PPOStudio); empty when unknown.
- * @param cmakeProject Whether the folder has a CMakeLists.txt (C++ sources to build).
- * @param buildsAlone Whether that CMakeLists.txt is a whole CMake project, built from the folder itself.
- * @return "Build the project first: ..." with the commands; empty when nothing is missing.
- */
-std::string BuildFirstText(std::vector<std::string> const& missing, std::string const& project,
-    std::filesystem::path const& prefix, bool cmakeProject, bool buildsAlone = false);
 
 /**
  * @brief The LATEST figure: the update of the training checkpoint, and what Train does with it.
