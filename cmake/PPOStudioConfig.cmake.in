@@ -14,6 +14,11 @@
 # (ppokit-run adds .dll on Windows, .so on Linux).
 @PACKAGE_INIT@
 
+# The lines given to copy pass CMAKE_BUILD_TYPE, which Visual Studio and Xcode do not read (the
+# configuration is chosen by --config): read here, it is not reported as an unused variable.
+set(_ppostudio_build_type "${CMAKE_BUILD_TYPE}")
+unset(_ppostudio_build_type)
+
 include(CMakeFindDependencyMacro)
 find_dependency(Threads)
 if (NOT TARGET nlohmann_json::nlohmann_json)

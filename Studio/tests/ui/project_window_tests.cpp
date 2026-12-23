@@ -991,6 +991,10 @@ void UnbuiltProject(std::filesystem::path const& folder)
     std::filesystem::path const built = schema::FindLibrary(project, project.environmentLibrary, {RunnerProgram()});
     project.environmentLibrary = "never_built_environment";
     schema::SaveProject(project);
+    // The build also makes a library the network names, as the Visualiseur of a template.
+    auto network = ReadOrderedJson(folder / "network.json");
+    network["components"] = {"never_built_components"};
+    WriteOrderedJson(folder / "network.json", network);
     // CMake reads "project (" as it reads "project(": the folder builds alone.
     std::ofstream(folder / "CMakeLists.txt") << "cmake_minimum_required(VERSION 3.21)\nproject (NeverBuilt LANGUAGES CXX)\n";
     studio::ProjectWindow window(folder, {RunnerProgram()});
@@ -1089,12 +1093,17 @@ void UnbuiltProject(std::filesystem::path const& folder)
     {
         return;
     }
+    Check(!window.Network()->ValidationText().empty(), "until then the Network page misses the library the network names");
     std::filesystem::copy_file(built, places.back(), std::filesystem::copy_options::overwrite_existing);
+    std::filesystem::copy_file(PPOKIT_TEST_COMPONENTS,
+        folder / (std::string("never_built_components") + std::filesystem::path(PPOKIT_TEST_COMPONENTS).extension().string()));
     Check(!window.Overview().notBuilt, "once its library is beside project.json the project is built, without reopening it");
     readAgain();
     Check(InOrder(ViewText(text), {"Not trained yet", "Press Train to start."})
             && ViewText(text).find("Not built yet") == std::string::npos,
         "the Overview then says to press Train: [" + ViewText(text) + "]");
+    Check(window.Network()->ValidationText().empty(),
+        "and the Network page no longer misses it, before any Train: " + window.Network()->ValidationText());
     Check(window.Launch(schema::ProjectCommand::Train), "and Train starts: " + window.Status());
     WaitForProgram(window);
     Check(ConsoleHas(window, "update 3/3"), "the project trains with the library the build left: " + ConsoleText(window));

@@ -3345,7 +3345,9 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             journal.WriteProbes(probes);
         }
         (void)stopGate.Continue();
-        std::cout << "update " << updates << "/" << target << "  episodes " << rewards.episodes << "  mean return "
+        // A run that ends with its curriculum has no last update to count to.
+        std::cout << "update " << updates << (options.untilCurriculum ? std::string() : "/" + std::to_string(target))
+                  << "  episodes " << rewards.episodes << "  mean return "
                   << rewards.episodeReturnMean << "  explained variance " << statistics.explainedVariance
                   << std::endl;
         if (control)

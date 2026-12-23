@@ -43,9 +43,9 @@ ppokit-viewer --view @NAME@_visualiser --replay checkpoints/evaluation_@NAME@_va
 
 Training stops as soon as `@NAME@_validation` passes (every 10 updates: 8 seeds, 4
 episodes each, success rate at least 0.95): usually between 100 and 300 updates, a few
-seconds. With the curriculum switched on, the first line has `--until-curriculum` instead:
-training stops when the last stage is passed. `@NAME@_confirmation` then checks the policy
-on 32 seeds it never met.
+seconds. With the curriculum switched on, train with `--until-curriculum`: training stops
+when the last stage is passed. `@NAME@_confirmation` then checks the policy on 32 seeds it
+never met.
 
 What to look at while it learns:
 

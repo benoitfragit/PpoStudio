@@ -212,6 +212,8 @@ void LinesToBuild(fs::path const& root)
         "the lines as a text: one per line, indented, the last one ended too");
     Check(tools::QuotedPath("games(old)/R&D") == "\"games(old)/R&D\"" && tools::QuotedPath("plain") == "\"plain\"",
         "a path is always quoted: bash, PowerShell and cmd read double quotes the same way");
+    Check(tools::QuotedPath("a$HOME b") == "'a$HOME b'" && tools::QuotedPath("a`b") == "'a`b'",
+        "a path a shell would change between double quotes stands between single ones: " + tools::QuotedPath("a$HOME b"));
     Check(tools::HowToBuild(project / "", {}).lines == LinesToCopy(project.string()),
         "a folder given with its last separator is named without it, an unknown installation by a placeholder");
     fs::create_directories(root / "relative");

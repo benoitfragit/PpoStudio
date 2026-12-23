@@ -19,7 +19,8 @@ inline constexpr char InstalledPrefixPlaceholder[] = "<where PPOStudio is instal
 
 /**
  * @brief `path` as a command takes it: always between double quotes, which bash, PowerShell
- *        and cmd all read the same way, whatever the path holds (a space, a parenthesis, an &).
+ *        and cmd all read the same way (a space, a parenthesis, an &); between single quotes
+ *        when it holds a `$`, a backquote or a double quote, which a shell would replace.
  */
 std::string QuotedPath(std::filesystem::path const& path);
 

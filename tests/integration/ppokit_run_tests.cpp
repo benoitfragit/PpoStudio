@@ -262,6 +262,16 @@ void NotBuiltYet(fs::path const& root)
                 && !Contains(alone.output, "components[0]") && !Contains(alone.output, "add_subdirectory"),
             command + " of a project that is not built gives the three lines of its own folder: " + alone.output);
     }
+    // export loads no environment: it needs the libraries its network names, here a Visualiseur the build makes.
+    Json const graph = ReadJson(folder / "network.json");
+    Json watched = graph;
+    watched["components"] = Json::array({"my_game_visualiser"});
+    WriteJson(folder / "network.json", watched);
+    Outcome const exported = Run("export" + at + " --output \"" + (root / "not-built.h").string() + "\"");
+    Check(exported.code == 1 && Contains(exported.output, "the project 'my_game' is not built yet")
+            && Contains(exported.output, enter) && !Contains(exported.output, "components[0]"),
+        "export of a project that is not built gives the same lines: " + exported.output);
+    WriteJson(folder / "network.json", graph);
     Check(files() == before, "a command refused because the project is not built leaves no copy and no output behind");
 
     // A CMakeLists.txt of an older ppokit-new declares no project: it is built from the folder above.
@@ -1461,7 +1471,7 @@ void TeamCurriculumChangesTheTeam(fs::path const& root)
         "a promotion by evaluation is published with its status: " + oneStage.output);
     Outcome const byEvaluation = Run("train --until-curriculum --fresh" + at);
     Check(byEvaluation.code == 0 && Contains(byEvaluation.output, "Promoted by independent evaluation")
-            && Contains(byEvaluation.output, "update 4/")
+            && Contains(byEvaluation.output, "update 4  episodes")
             && Contains(byEvaluation.output, "curriculum ended the training at update 4")
             && ReadJson(promoted / "checkpoints" / "curriculum-status.json").at("completed") == true,
         "a team goes on training after a promotion by evaluation changed its size: " + byEvaluation.output);

@@ -606,7 +606,13 @@ void ProjectWindow::RefreshTrainStart()
     trainStart_.clear();
     waitingWeights_.clear();
     ReadRewardWeights();
+    bool const wasNotBuilt = notBuilt_;
     notBuilt_ = NotBuilt().has_value();
+    if (wasNotBuilt && !notBuilt_ && network_)
+    {
+        // Built in a terminal meanwhile: the libraries the network names are there now.
+        network_->Revalidate();
+    }
     trainStartMode_ = editor::TrainStart::Default;
     std::optional<std::vector<std::string>> const arguments =
         schema::CommandArguments(project_, schema::ProjectCommand::Train);

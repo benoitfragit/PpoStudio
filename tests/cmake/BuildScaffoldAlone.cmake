@@ -78,6 +78,16 @@ file(STRINGS "${project}/build/CMakeCache.txt" switched REGEX "^CMAKE_SUPPRESS_D
 if (switched)
     message(FATAL_ERROR "configuring ${name} changed its developer warnings: ${switched}")
 endif()
+# Visual Studio takes the configuration from the build line, not from CMAKE_BUILD_TYPE: the same
+# line must not warn there either. Ninja Multi-Config stands for it, where Ninja is installed.
+find_program(ninja NAMES ninja ninja-build)
+if (ninja)
+    string(REPLACE "-B build" "-B \"${WORK}/multi\" -G \"Ninja Multi-Config\"" several "${configure}")
+    run_copied("${several}" configured ${compiler})
+    if (configured MATCHES "CMake [A-Za-z ]*Warning")
+        message(FATAL_ERROR "CMake warns when ${name} is configured for a generator like Visual Studio:\n${configured}")
+    endif()
+endif()
 run_copied("${build}" built)
 
 set(libraries ${name}_environment ppokit_graph_network)

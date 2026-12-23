@@ -21,7 +21,30 @@ namespace ppokit::tools {
 
 std::string QuotedPath(std::filesystem::path const& path)
 {
-    return "\"" + path.string() + "\"";
+    std::string const text = path.string();
+    if (text.find_first_of("$`\"") == std::string::npos)
+    {
+        return "\"" + text + "\"";
+    }
+    // A shell replaces $NAME and `...` between double quotes, not between single ones.
+#if defined(_WIN32)
+    constexpr char Apostrophe[] = "''";
+#else
+    constexpr char Apostrophe[] = "'\\''";
+#endif
+    std::string quoted = "'";
+    for (char const character : text)
+    {
+        if (character == '\'')
+        {
+            quoted += Apostrophe;
+        }
+        else
+        {
+            quoted += character;
+        }
+    }
+    return quoted + "'";
 }
 
 std::string PrefixText(std::filesystem::path const& prefix)
@@ -62,7 +85,7 @@ ProjectBuild HowToBuild(std::filesystem::path const& folder, std::filesystem::pa
         return build;
     }
     build.lines = {"cd " + QuotedPath(named),
-        "cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=\"" + PrefixText(prefix) + "\"",
+        "cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=" + QuotedPath(PrefixText(prefix)),
         "cmake --build build --config Release"};
     return build;
 }

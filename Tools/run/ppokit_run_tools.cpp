@@ -2401,7 +2401,18 @@ int Export(int argc, char** argv)
     // Component libraries of network.json (the Visualiseurs) may be registered by the build.
     component::SetKnownModules(KnownPrograms());
     schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
-    schema::BlockGraphSchema const graphs = schema::LoadBlockGraph(project.Network(), task);
+    schema::BlockGraphSchema const graphs = [&project, &task] {
+        try
+        {
+            return schema::LoadBlockGraph(project.Network(), task);
+        }
+        catch (std::exception const&)
+        {
+            // A library the network names is missing because the project is not built: said as by the other commands.
+            RequireBuilt(project);
+            throw;
+        }
+    }();
     PolicyExportSetup setup;
     setup.task = &task;
     setup.graphs = &graphs;

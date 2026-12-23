@@ -46,9 +46,6 @@ The environment was built but not the visualiser of a template project (a build 
 target, or a build that stopped). Build the whole project. In the Studio, the
 Network page shows `<name>_visualiser: component library not found` until then.
 
-**CMake prints `Manually-specified variables were not used by the project: CMAKE_BUILD_TYPE`**
-Harmless: Visual Studio takes the configuration from the build line (`--config Release`).
-
 ## Libraries that do not match
 
 **`the environment (mypong), the networks (mypong) and task.json do not have the same sizes or agents: rebuild the libraries`**
