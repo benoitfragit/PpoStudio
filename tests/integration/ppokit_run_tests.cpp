@@ -202,6 +202,98 @@ fs::path MakeProject(fs::path const& folder, double observerLimit)
     return folder;
 }
 
+void WriteSuite(fs::path const& project, std::string const& name, std::string const& gate, std::size_t every,
+    std::string const& goal, bool ranksBest);
+
+/**
+ * @brief A project made by ppokit-new and not built yet: every command says so in plain words,
+ *        with the three lines to copy (those ppokit-new printed), before anything about
+ *        network.json; the commands that work on a copy name the project, not their copy.
+ */
+void NotBuiltYet(fs::path const& root)
+{
+    fs::path const reach(PPOKIT_REACH_DIR);
+    fs::path const folder = root / "my_game";
+    fs::create_directories(folder);
+    for (char const* file : {"task.json", "training.json"})
+    {
+        fs::copy_file(reach / file, folder / file, fs::copy_options::overwrite_existing);
+    }
+    // As the pong, team and memory templates: network.json names a Visualiseur the build makes.
+    Json network = ReadJson(reach / "network.json");
+    network["components"] = Json::array({"my_game_visualiser"});
+    WriteJson(folder / "network.json", network);
+    Json project;
+    project["schema"] = "ppokit.project/1";
+    project["name"] = "my_game";
+    project["libraries"] = {{"environment", "my_game_environment"}, {"network", PPOKIT_REACH_NETWORK}};
+    project["program"] = {{"executable", "ppokit-run"}, {"train", {"train", "--project", "{project}"}},
+        {"evaluate", {"eval", "--project", "{project}"}}, {"inference", {"play", "--project", "{project}"}}};
+    WriteJson(folder / "project.json", project);
+    std::string const at = " --project \"" + folder.string() + "\"";
+    // The three lines, as ppokit-new prints them: the folder between quotes, whatever its name holds.
+    std::string const enter = "\nBuild it:\n  cd \"" + folder.string() + "\"\n  cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "
+                              "-DCMAKE_PREFIX_PATH=\"";
+    std::string const build = "\"\n  cmake --build build --config Release\n";
+    fs::path const spec = root / "not-built-sweep.json";
+    WriteSuite(folder, "smoke", ">= 0", 1000, {}, false);
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1}}, {"suite", "smoke"},
+                        {"rank_by", "mean_return"}, {"settings", Json::array({{{"name", "base"}}})}});
+    auto const files = [&root] {
+        std::vector<std::string> names;
+        for (auto const& entry : fs::recursive_directory_iterator(root)) names.push_back(entry.path().string());
+        std::sort(names.begin(), names.end());
+        return names;
+    };
+
+    std::ofstream(folder / "CMakeLists.txt") << "cmake_minimum_required(VERSION 3.21)\nproject(MyGame LANGUAGES CXX)\n";
+    auto const before = files();
+    // bench, tune and sweep train copies of the project: the lines are those of the project itself.
+    for (std::string const command : {std::string("train"), std::string("eval"), std::string("play"),
+             std::string("bench --updates 1 --threads 1"), std::string("tune --budget-updates 1 --seeds 2 --parallel 1"),
+             "sweep --spec \"" + spec.string() + "\""})
+    {
+        Outcome const alone = Run(command + at);
+        std::size_t const entered = alone.output.find("  cd \"");
+        Check(alone.code == 1 && Contains(alone.output, "ppokit-run: the project 'my_game' is not built yet")
+                && Contains(alone.output, "my_game_environment") && Contains(alone.output, enter)
+                && Contains(alone.output, build) && entered != std::string::npos
+                && alone.output.find("  cd \"", entered + 1) == std::string::npos
+                && !Contains(alone.output, "components[0]") && !Contains(alone.output, "add_subdirectory"),
+            command + " of a project that is not built gives the three lines of its own folder: " + alone.output);
+    }
+    // export loads no environment: it needs the libraries its network names, here a Visualiseur the build makes.
+    Json const graph = ReadJson(folder / "network.json");
+    Json watched = graph;
+    watched["components"] = Json::array({"my_game_visualiser"});
+    WriteJson(folder / "network.json", watched);
+    Outcome const exported = Run("export" + at + " --output \"" + (root / "not-built.h").string() + "\"");
+    Check(exported.code == 1 && Contains(exported.output, "the project 'my_game' is not built yet")
+            && Contains(exported.output, enter) && !Contains(exported.output, "components[0]"),
+        "export of a project that is not built gives the same lines: " + exported.output);
+    WriteJson(folder / "network.json", graph);
+    Check(files() == before, "a command refused because the project is not built leaves no copy and no output behind");
+
+    // A CMakeLists.txt of an older ppokit-new declares no project: it is built from the folder above.
+    std::ofstream(folder / "CMakeLists.txt") << "add_library(my_game_environment SHARED environment.cpp)\n";
+    Outcome const above = Run("train" + at);
+    Check(above.code == 1 && Contains(above.output, "the project 'my_game' is not built yet")
+            && Contains(above.output, "\nBuild it from the folder above, with a CMakeLists.txt that has "
+                                      "add_subdirectory(my_game): see \"Build it once\" in its README.md.\n")
+            && !Contains(above.output, "cmake -S . -B build") && !Contains(above.output, "  cd \"")
+            && !Contains(above.output, "components[0]"),
+        "a project of an older ppokit-new is built from the folder above: " + above.output);
+
+    // Without a CMakeLists.txt nothing says how the library is made: the library that is missing, as before.
+    fs::remove(folder / "CMakeLists.txt");
+    Outcome const foreign = Run("train" + at);
+    Check(foreign.code == 1
+            && Contains(foreign.output, "environment library 'my_game_environment' not found in the project folder nor "
+                                        "among the libraries of the build")
+            && !Contains(foreign.output, "not built yet"),
+        "a project without CMakeLists.txt names the missing library: " + foreign.output);
+}
+
 /**
  * @brief An evaluation suite of the project, run during training every `every` updates.
  * @param goal Condition on reached.rate for the training to be finished; empty for none.
@@ -301,8 +393,9 @@ void CurriculumIsOptional(fs::path const& root)
 
     SwitchCurriculum(project, false);
     Outcome const standard = Run("train --updates 4 --fresh --project \"" + project.string() + "\"");
-    Check(standard.code == 0 && Contains(standard.output, "Curriculum switched off")
-            && !Contains(standard.output, "curriculum ended the training")
+    // As every new project: its stages never ran and nobody asked for them, so nothing is said of them.
+    Check(standard.code == 0 && !Contains(standard.output, "Curriculum switched off")
+            && !Contains(standard.output, "Curriculum ") && !Contains(standard.output, "curriculum ended the training")
             && Contains(standard.output, "evaluation 'campaign' at update 4")
             && ppokit::artifacts::ReadArtifactHeader(project / "checkpoints" / "latest.ppokit").updates == 4,
         "switched off, training is a standard run with its evaluations and checkpoints: " + standard.output);
@@ -703,6 +796,18 @@ void Evaluations(fs::path const& root)
     Check(trained.code == 0 && Contains(trained.output, "evaluation 'campaign' at update 2: 6 episodes, passed")
             && Contains(trained.output, "evaluation 'campaign' at update 4"),
         "campaigns run every 2 updates and after the last one: " + trained.output);
+    // What a newcomer reads: one line about the run, and after "Done." the lines to copy next.
+    // The project is named as it was given, between quotes when it is not a plain path.
+    std::string const given = project.string().find_first_of(" \\:~()&") == std::string::npos
+        ? project.string() : "\"" + project.string() + "\"";
+    std::string const next = "\nNext:\n  evaluate it:  ppokit-run eval --project " + given
+                             + "\n  play it:      ppokit-run play --project " + given + "\n";
+    Check(Contains(trained.output, "Training environment seed ") && Contains(trained.output, ", checkpoint every 10.\n")
+            && !Contains(trained.output, "budget "),
+        "the line about the run says nothing of how its updates are counted: " + trained.output);
+    Check(trained.output.size() > next.size()
+            && trained.output.compare(trained.output.size() - next.size(), next.size(), next) == 0,
+        "a finished training ends with the lines that evaluate and play it: " + trained.output);
     ppokit::runtime::RunLog const log = ppokit::runtime::LoadRunLog(project / "checkpoints" / "metrics.jsonl");
     Check(log.evaluations.size() == 2 && log.evaluations[0].update == 2 && log.evaluations[0].promoted
             && log.evaluations[0].episodes == 6,
@@ -727,12 +832,29 @@ void Evaluations(fs::path const& root)
     Outcome const goal = Run("train --updates 6 --until-passed campaign" + at);
     Check(goal.code == 0 && Contains(goal.output, "Suite 'campaign' passed at update 6"),
         "--until-passed ends the training at the first passing campaign: " + goal.output);
+    Check(Contains(goal.output, ", checkpoint saved." + next),
+        "a training that passed its suite says what to do next: " + goal.output);
 
     WriteSuite(project, "unreachable", ">= 0", 1, ">= 2", false);
     Outcome const unreached = Run("train --updates 1 --until-passed unreachable" + at);
-    Check(unreached.code == 3 && Contains(unreached.output, "goal not reached"),
+    Check(unreached.code == 3 && Contains(unreached.output, "goal not reached") && !Contains(unreached.output, "Next:"),
         "a campaign that passes its gates but not its goal does not end the training: " + unreached.output);
     fs::remove(project / "eval" / "unreachable.json");
+    {
+        // A suite kept for the final check (it does not run during training) is the one to evaluate on.
+        WriteSuite(project, "final", ">= 0", 1, {}, false);
+        Json final = ReadJson(project / "eval" / "final.json");
+        final.erase("during_training");
+        WriteJson(project / "eval" / "final.json", final);
+        Outcome const confirmed = Run("train --updates 1" + at);
+        Check(confirmed.code == 0
+                && Contains(confirmed.output, "\nNext:\n  evaluate it:  ppokit-run eval --project " + given + " --suite final\n"),
+            "the suite of the final check is the one the next line evaluates on: " + confirmed.output);
+        Outcome const checked = Run("eval --suite final" + at);
+        Check(checked.code == 0, "that line works as printed: " + checked.output);
+        fs::remove(project / "eval" / "final.json");
+        fs::remove(project / "checkpoints" / "evaluation_final.json");
+    }
 
     Outcome const budget = Run("train --updates 100000000 --max-seconds 1 --evaluate-every 1000000" + at);
     Check(budget.code == 0 && Contains(budget.output, "Time budget of 1 s spent")
@@ -747,6 +869,17 @@ void Evaluations(fs::path const& root)
     Outcome const evaluated = Run("eval --suite campaign" + at);
     Check(evaluated.code == 0 && fs::exists(project / "checkpoints" / "evaluation_campaign.json"),
         "eval runs a suite and writes its report: " + evaluated.output);
+    {
+        // The model, in the two lines the Studio reads; no path of a library, and no label without a value.
+        std::size_t const model = evaluated.output.find("Model LATEST  ");
+        std::size_t const digest = evaluated.output.find("\nSHA-256 ", model == std::string::npos ? 0 : model);
+        std::size_t const end = digest == std::string::npos ? digest : evaluated.output.find('\n', digest + 1);
+        std::string const line = end == std::string::npos ? std::string() : evaluated.output.substr(digest + 1, end - digest - 1);
+        Check(model != std::string::npos && !line.empty() && Contains(line, "  update ") && line.back() != ' '
+                && evaluated.output.find('\n', model) == digest
+                && !Contains(evaluated.output, "\nEnvironment ") && !Contains(evaluated.output, "\nNetwork "),
+            "eval names the model in two lines: " + evaluated.output);
+    }
     Outcome const failed = Run("eval --suite impossible" + at);
     Check(failed.code == 3 && Contains(failed.output, "not passed"), "eval exits with 3 when a gate fails");
     Outcome const unknown = Run("eval --suite nothing" + at);
@@ -1338,7 +1471,7 @@ void TeamCurriculumChangesTheTeam(fs::path const& root)
         "a promotion by evaluation is published with its status: " + oneStage.output);
     Outcome const byEvaluation = Run("train --until-curriculum --fresh" + at);
     Check(byEvaluation.code == 0 && Contains(byEvaluation.output, "Promoted by independent evaluation")
-            && Contains(byEvaluation.output, "update 4/")
+            && Contains(byEvaluation.output, "update 4  episodes")
             && Contains(byEvaluation.output, "curriculum ended the training at update 4")
             && ReadJson(promoted / "checkpoints" / "curriculum-status.json").at("completed") == true,
         "a team goes on training after a promotion by evaluation changed its size: " + byEvaluation.output);
@@ -1921,6 +2054,9 @@ void SeveralEnvironmentsObservers(fs::path const& root)
     Outcome const third = child.get();
     Check(third.code == 0 && Contains(third.output, "The observers now watch environment 2."),
         "the run follows the chosen environment: " + third.output);
+    // The Studio has its buttons: a run it supervises prints no line to copy; the same run from a terminal does.
+    Check(!Contains(third.output, "Next:") && Contains(second.output, "\nNext:\n  play it:      ppokit-run play --project "),
+        "only a run from a terminal ends with what to do next: " + third.output + second.output);
     if (third.code != 0) return;
     // The learner and the published state tell whether watching changed the training.
     bool sameLearner = true;
@@ -4935,6 +5071,7 @@ int main()
         CliNumbersAreStrict();
         SingleAgentProbes(root);
         FlagsWithoutValueEndTheCommandLine();
+        NotBuiltYet(root / "not_built");
         fs::path const project = MakeProject(root / "reach", 100.0);
         std::string const at = " --project \"" + project.string() + "\"";
 
@@ -4946,7 +5083,8 @@ int main()
         {
             Outcome const shown = Run(help);
             Check(shown.code == 0 && Contains(shown.output, "start here when it does not learn")
-                    && Contains(shown.output, "ppokit-run sweep"),
+                    && Contains(shown.output, "ppokit-run sweep")
+                    && Contains(shown.output, "  play        run a policy and print what each episode returned\n"),
                 std::string("the help, ") + help + ": " + shown.output);
         }
 

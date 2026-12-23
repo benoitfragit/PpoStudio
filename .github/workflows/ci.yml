@@ -8,8 +8,9 @@
 #   compilations go through a compiler cache (ccache on Linux, sccache on Windows).
 # Besides the tests, the installed ppokit-run trains the Pong example (examples/pong/project) to a
 # passing evaluation: a few seconds that check the learner still learns. The templates of the
-# installed ppokit-new are generated, built against the installation and trained the same way
-# (pong, team and memory on Linux; pong alone on Windows).
+# installed ppokit-new are generated, each is built from its own folder with the lines that
+# ppokit-new prints, and trained with the line it prints (reach, pong, team and memory on
+# Linux, in bash; reach and pong on Windows, where the lines are run in PowerShell).
 name: CI
 
 on:
@@ -115,6 +116,8 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure --parallel 2
 
+      # A project is also accepted as a subdirectory of a larger build: the way the projects of
+      # an older ppokit-new are built (they have no project() line), which must keep working.
       - name: Install and build a project against the installation
         shell: bash
         env:
@@ -134,12 +137,63 @@ jobs:
             -DCMAKE_BUILD_TYPE=$CONFIGURATION -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/ppostudio"
           cmake --build "$RUNNER_TEMP/consumer/build"
           # Built against the installation, reach copies its libraries beside project.json: it trains.
+          extension=so
+          if [ "$RUNNER_OS" = "Windows" ]; then extension=dll; fi
+          test -f "$RUNNER_TEMP/consumer/reach/reach_environment.$extension"
+          test -f "$RUNNER_TEMP/consumer/reach/ppokit_graph_network.$extension"
           "$RUNNER_TEMP/ppostudio/bin/ppokit-run" train --project "$RUNNER_TEMP/consumer/reach" --updates 3
 
-      # What a newcomer does: the installed ppokit-new writes each template, a CMakeLists.txt
-      # builds them against the installation (each copies its libraries beside its project.json),
-      # the installed ppokit-run trains each until its validation suite passes (2 to 30 s), and the
-      # policy must pass the confirmation suite on other seeds. Windows minutes count double: pong only.
+      # What a newcomer does on Windows: the lines ppokit-new prints are typed in PowerShell.
+      # They are run there as they are (only the configuration follows this job), for the
+      # default template and for Pong, with the default generator: Visual Studio, which holds
+      # several configurations, hence the --config of the last line. Each library must then be
+      # beside project.json. The next step trains these two projects.
+      - name: Build new projects in PowerShell with the lines ppokit-new prints (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP 'ppostudio\bin'
+          $work = Join-Path $env:RUNNER_TEMP 'templates'
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          foreach ($template in 'reach', 'pong') {
+            Set-Location -LiteralPath $work
+            $name = "my_$template"
+            # reach is the template of a plain `ppokit-new NAME`.
+            $arguments = @($name)
+            if ($template -ne 'reach') { $arguments += '--template', $template }
+            $printed = @(& (Join-Path $bin 'ppokit-new.exe') @arguments)
+            if ($LASTEXITCODE -ne 0) { throw "ppokit-new $arguments failed ($LASTEXITCODE)" }
+            $printed | Write-Host
+            # Kept for the next step, which trains the project with the line printed here.
+            $printed | Set-Content -LiteralPath (Join-Path $work "new_$template.txt")
+            $lines = @($printed | Where-Object { $_ -match '^ +(cd|cmake) ' } | ForEach-Object { $_.Trim() })
+            if ($lines.Count -ne 3) { throw 'ppokit-new must print three lines to copy: cd, configure, build' }
+            foreach ($line in $lines) {
+              $line = $line.Replace('Release', $env:CONFIGURATION)
+              Write-Host "PS> $line"
+              $global:LASTEXITCODE = 0
+              Invoke-Expression $line
+              if ($LASTEXITCODE -ne 0) { throw "'$line' failed ($LASTEXITCODE)" }
+            }
+            $libraries = @("${name}_environment.dll", 'ppokit_graph_network.dll')
+            if ($template -eq 'pong') { $libraries += "${name}_visualiser.dll" }
+            foreach ($library in $libraries) {
+              if (-not (Test-Path -LiteralPath (Join-Path $work "$name\$library") -PathType Leaf)) {
+                throw "the build of $name left no $library beside project.json"
+              }
+            }
+          }
+
+      # What a newcomer does: the installed ppokit-new writes each template, and the three lines
+      # it prints (cd, configure, build) are run as they are: each project builds from its own
+      # folder, with the default generator, and copies its libraries beside its project.json
+      # (each file is looked for: ppokit-run would find some of them elsewhere). Only the
+      # configuration follows this job, since an installation holds one. On Windows the step
+      # above did it in PowerShell. Then, without the registry of this build tree (a newcomer
+      # has none), the installed ppokit-run trains each project with the line ppokit-new printed
+      # (2 to 30 s), the lines the training prints next are run too (the confirmation suite on
+      # other seeds, a replay), and the project must have kept a BEST that play and eval select.
+      # Windows minutes count double: reach and pong only.
       - name: Generate, build and train the templates with the installed tools
         shell: bash
         env:
@@ -147,21 +201,81 @@ jobs:
         run: |
           bin="$RUNNER_TEMP/ppostudio/bin"
           work="$RUNNER_TEMP/templates"
-          templates="pong team memory"
-          if [ "$RUNNER_OS" = "Windows" ]; then templates="pong"; fi
+          templates="reach pong team memory"
+          extension=so
+          if [ "$RUNNER_OS" = "Windows" ]; then templates="reach pong"; extension=dll; fi
           mkdir -p "$work"
-          printf '%s\n' 'cmake_minimum_required(VERSION 3.21)' 'project(PPOStudioTemplates LANGUAGES CXX)' \
-            'set(CMAKE_CXX_STANDARD 17)' 'find_package(PPOStudio CONFIG REQUIRED)' > "$work/CMakeLists.txt"
           for template in $templates; do
-            "$bin/ppokit-new" "my_$template" --into "$work" --template "$template"
-            echo "add_subdirectory(my_$template)" >> "$work/CMakeLists.txt"
+            if [ "$RUNNER_OS" = "Windows" ]; then
+              # Written and built by the PowerShell step; its printed text is read again here.
+              tr -d '\r' < "$work/new_$template.txt" > "$work/printed_$template.txt"
+            else
+              (cd "$work" && "$bin/ppokit-new" "my_$template" --template "$template" | tee "printed_$template.txt")
+            fi
+            grep -E '^ +(cd|cmake) ' "$work/printed_$template.txt" \
+              | sed -e 's/^ *//' -e "s/Release/$CONFIGURATION/g" > "$work/build_$template.sh"
+            if [ "$(wc -l < "$work/build_$template.sh")" -ne 3 ]; then
+              echo "ppokit-new must print three lines to copy: cd, configure, build" >&2; exit 1
+            fi
+            if [ "$RUNNER_OS" != "Windows" ]; then (cd "$work" && bash -ex "build_$template.sh"); fi
+            libraries="my_${template}_environment ppokit_graph_network"
+            if [ -f "$work/my_$template/visualiser.cpp" ]; then libraries="$libraries my_${template}_visualiser"; fi
+            for library in $libraries; do
+              if [ ! -f "$work/my_$template/$library.$extension" ]; then
+                echo "the build of my_$template left no $library.$extension beside project.json" >&2; exit 1
+              fi
+            done
           done
-          cmake -S "$work" -B "$work/build" -G Ninja \
-            -DCMAKE_BUILD_TYPE=$CONFIGURATION -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/ppostudio"
-          cmake --build "$work/build"
+          # From here on the build tree lends nothing: the registry the installed ppokit-run was
+          # built with is put away, and comes back when the step ends.
+          registry="build/ppokit_programs_${CONFIGURATION}.txt"
+          if [ ! -f "$registry" ]; then
+            echo "Expected PPOStudio build registry before package isolation: $registry" >&2
+            exit 1
+          fi
+          backup=$(mktemp -d "$registry.XXXXXX")
+          saved_registry="$backup/registry.txt"
+          restore_registry() {
+            local status=$?
+            if [ -f "$saved_registry" ] && ! mv -- "$saved_registry" "$registry"; then
+              echo "Could not restore PPOStudio build registry from $saved_registry" >&2
+              [ "$status" -ne 0 ] || status=1
+            fi
+            rmdir -- "$backup" || { [ "$status" -ne 0 ] || status=1; }
+            exit "$status"
+          }
+          trap restore_registry EXIT
+          mv -- "$registry" "$saved_registry"
+          # Runs a printed "ppokit-run ..." line in the project folder, with the installed program.
+          run_printed() {
+            echo "+ $2"
+            (cd "$1" && "$bin/ppokit-run" ${2#ppokit-run } < /dev/null)
+          }
           for template in $templates; do
-            "$bin/ppokit-run" train --project "$work/my_$template" --updates 1000 --until-passed "my_${template}_validation"
-            "$bin/ppokit-run" eval --project "$work/my_$template" --suite "my_${template}_confirmation"
+            project="$work/my_$template"
+            train=$(sed -n 's/^ *\(ppokit-run train .*\)$/\1/p' "$work/printed_$template.txt")
+            if [ "$(printf '%s\n' "$train" | grep -c .)" -ne 1 ]; then
+              echo "ppokit-new must print one line that trains my_$template" >&2; exit 1
+            fi
+            run_printed "$project" "$train" | tr -d '\r' | tee "$work/train_$template.txt"
+            # The training ends with "Next:" and the lines to copy; the viewer needs a screen.
+            sed -n '/^Next:$/,$p' "$work/train_$template.txt" | sed -n 's/^.*\(ppokit-run .*\)$/\1/p' > "$work/next_$template.txt"
+            if [ "$(wc -l < "$work/next_$template.txt")" -ne 2 ]; then
+              echo "the training of my_$template must end with two ppokit-run lines to copy" >&2; exit 1
+            fi
+            while IFS= read -r line; do run_printed "$project" "$line"; done < "$work/next_$template.txt"
+            if [ "$template" = reach ]; then
+              # reach has one suite, which also runs during the training.
+              ranking="my_reach_smoke"
+            else
+              ranking="my_${template}_validation"
+              grep -F -- "--suite my_${template}_confirmation" "$work/next_$template.txt"
+            fi
+            # The training kept a BEST: eval selects it with --best, play by default.
+            test -f "$project/checkpoints/best/policy.ppokit"
+            "$bin/ppokit-run" eval --project "$project" --suite "$ranking" --best
+            "$bin/ppokit-run" play --project "$project" --episodes 1 > "$work/play_$template.txt"
+            grep -F "Model BEST" "$work/play_$template.txt"
           done
           # The C game of the first guide, played by the agent just trained.
           if [ "$RUNNER_OS" != "Windows" ]; then
@@ -183,14 +297,20 @@ jobs:
             "$bin/ppokit-run" train --project "$game" --updates 200 --until-passed "my_${example}_validation"
             "$bin/ppokit-run" eval --project "$game" --suite "my_${example}_confirmation"
           done
-          # Then they change a rule of the game and build again: the project must get the new library.
+          # Then they change a rule of the game and build again, with the last printed line: the
+          # project must get the new library.
+          cp "$work/my_pong/my_pong_environment.$extension" "$work/before.$extension"
           sed 's/PaddleHalfWidth = 0.1;/PaddleHalfWidth = 0.09;/' "$work/my_pong/task.hpp" > "$work/task.hpp"
           if cmp -s "$work/task.hpp" "$work/my_pong/task.hpp"; then echo "the edit changed nothing" >&2; exit 1; fi
           cp "$work/task.hpp" "$work/my_pong/task.hpp"
-          cmake --build "$work/build"
-          extension=so
-          if [ "$RUNNER_OS" = "Windows" ]; then extension=dll; fi
-          cmp "$work/build/my_pong/my_pong_environment.$extension" "$work/my_pong/my_pong_environment.$extension"
+          (cd "$work/my_pong" && bash -ex -c "$(tail -n 1 "$work/build_pong.sh")")
+          # A generator with several configurations builds in a folder named after the configuration.
+          built="$work/my_pong/build/my_pong_environment.$extension"
+          if [ ! -f "$built" ]; then built="$work/my_pong/build/$CONFIGURATION/my_pong_environment.$extension"; fi
+          cmp "$built" "$work/my_pong/my_pong_environment.$extension"
+          if cmp -s "$work/before.$extension" "$work/my_pong/my_pong_environment.$extension"; then
+            echo "the library beside project.json is still the one built before the edit" >&2; exit 1
+          fi
 
       # Validate the installed Pong project with the build registry unavailable.
       - name: Train the Pong example with the installed ppokit-run

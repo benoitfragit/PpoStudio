@@ -20,29 +20,22 @@ Each return changes the angle of the ball a little, so a paddle that stays still
 ## Build it once
 
 The task is C++ (`task.hpp`), so its libraries are built once. With an installed PPOStudio,
-from the folder that contains `@NAME@/`:
-
-```cmake
-# CMakeLists.txt
-cmake_minimum_required(VERSION 3.21)
-project(MyProjects LANGUAGES CXX)
-set(CMAKE_CXX_STANDARD 17)
-find_package(PPOStudio CONFIG REQUIRED)
-add_subdirectory(@NAME@)
-```
+in this folder:
 
 ```
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=<where PPOStudio is installed>
-cmake --build build
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="@PREFIX@"
+cmake --build build --config Release
 ```
 
-The build copies `@NAME@_environment`, `@NAME@_visualiser` and `ppokit_graph_network`
-beside `project.json`: the folder is then ready for `ppokit-run` and `ppokit-studio`.
+The path at the end of the first line is the folder PPOStudio is installed in. The build
+copies `@NAME@_environment`, `@NAME@_visualiser` and `ppokit_graph_network` beside
+`project.json`: the folder is then ready for `ppokit-run` and `ppokit-studio`. Run the
+second command again after each change of the C++ or of `task.json`.
 
 ## Train it and watch it learn
 
 ```
-ppokit-run train --project . --updates 1000 --until-passed @NAME@_validation --history-every 25
+@TRAIN@
 ppokit-run eval --project . --suite @NAME@_confirmation
 ppokit-run eval --replay --xray --project . --suite @NAME@_validation
 ppokit-viewer --view @NAME@_visualiser --replay checkpoints/evaluation_@NAME@_validation.ppkr
@@ -50,7 +43,9 @@ ppokit-viewer --view @NAME@_visualiser --replay checkpoints/evaluation_@NAME@_va
 
 Training stops as soon as `@NAME@_validation` passes (every 10 updates: 8 seeds, 4
 episodes each, success rate at least 0.95): usually between 100 and 300 updates, a few
-seconds. `@NAME@_confirmation` then checks the policy on 32 seeds it never met.
+seconds. With the curriculum switched on, train with `--until-curriculum`: training stops
+when the last stage is passed. `@NAME@_confirmation` then checks the policy on 32 seeds it
+never met.
 
 What to look at while it learns:
 
@@ -58,8 +53,8 @@ What to look at while it learns:
 - **Entropy** of the action falls: the three choices start equally likely, then the policy
   commits to one of them at each step.
 - In the viewer, an early snapshot shows a paddle that drifts while the ball falls beside
-  it; a late one follows the ball and waits under it. `--history-every 25` keeps a snapshot
-  every 25 updates; the studio's Time machine plays them side by side (PageDown, PageUp).
+  it; a late one follows the ball and waits under it. `--history-every 10` keeps a snapshot
+  every 10 updates; the studio's Time machine plays them side by side (PageDown, PageUp).
 - Press X in the viewer for the Decision X-ray: the probability of left, stay and right at
   each step, and the value the critic expects.
 
@@ -75,11 +70,11 @@ Time machine ("Play").
 | `network.json` | actor (a `categorical_head`), critic, and the observer that feeds the viewer (`network.layout.json`: where the blocks are drawn) |
 | `training.json` | PPO parameters |
 | `curriculum.json` | two stages of ball speed, used when `"curriculumEnabled"` of `project.json` is switched on; train it with `--until-curriculum` |
-| `eval/validation.json`, `eval/confirmation.json` | evaluation seeds and pass gates |
+| `eval/validation.json`, `eval/confirmation.json` | evaluation seeds and pass gates; the validation suite runs during training and keeps the best agent (`"best"`) |
 | `task.hpp`, `environment.cpp` | the task in C++: physics, observation, rewards; the thin adapter for `ppokit-run` |
 | `world.hpp`, `visualiser.cpp` | what the viewer receives, and how it is drawn |
 | `components/` | component DLLs the network uses |
-| `checkpoints/` | training output: `latest.ppokit`, `policy.ppokit`, `metrics.jsonl` |
+| `checkpoints/` | training output: `latest.ppokit`, `policy.ppokit`, `metrics.jsonl`, and `best/`, the BEST agent that `ppokit-run play` and `export` use |
 
 ## Make it yours
 

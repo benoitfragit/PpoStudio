@@ -61,3 +61,36 @@ ppokit_test_project(reach reach)
 ppokit_test_project(pong_template pong)
 ppokit_test_project(team team)
 ppokit_test_project(memory memory)
+
+# What ppokit-new prints after "Created": the lines to copy (CheckNextSteps.cmake).
+add_test(NAME PPOKitNewNextSteps
+    COMMAND "${CMAKE_COMMAND}" -DNEW=$<TARGET_FILE:ppokit-new> "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/next_steps"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckNextSteps.cmake")
+
+# What a newcomer does with each template: the installed ppokit-new writes it, and the lines it
+# prints build it from its own folder (BuildScaffoldAlone.cmake). The tests share one
+# installation of this build, made first (InstallBuild.cmake: an installation needs every
+# program and library, so what a build of a few targets left out or stale is built before).
+# Not on Windows, where a second toolchain start per template costs minutes: the CI workflow
+# runs the printed lines there, in PowerShell, on the reach and Pong templates.
+if (PROJECT_IS_TOP_LEVEL AND NOT WIN32)
+    set(_installed "${CMAKE_CURRENT_BINARY_DIR}/installed")
+    add_test(NAME PPOKitInstalled
+        COMMAND "${CMAKE_COMMAND}" "-DBUILD=${PROJECT_BINARY_DIR}" "-DPREFIX=${_installed}" -DCONFIG=$<CONFIG>
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/InstallBuild.cmake")
+    # Alone, because it may link programs other tests run; long enough for the build of what was left out.
+    set_tests_properties(PPOKitInstalled PROPERTIES FIXTURES_SETUP ppokit_installed RUN_SERIAL TRUE TIMEOUT 3600)
+    foreach(_template reach pong team memory)
+        # reach learns in a second: its test also trains it until it keeps a BEST.
+        set(_best)
+        if (_template STREQUAL "reach")
+            set(_best -DBEST_WITHIN=100)
+        endif()
+        add_test(NAME PPOKitScaffoldBuildsAlone_${_template}
+            COMMAND "${CMAKE_COMMAND}" "-DPREFIX=${_installed}" -DTEMPLATE=${_template}
+                "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/scaffold_alone_${_template}" -DCONFIG=$<CONFIG>
+                "-DSUFFIX=${CMAKE_SHARED_LIBRARY_SUFFIX}" "-DCOMPILER=${CMAKE_CXX_COMPILER}" ${_best}
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/BuildScaffoldAlone.cmake")
+        set_tests_properties(PPOKitScaffoldBuildsAlone_${_template} PROPERTIES FIXTURES_REQUIRED ppokit_installed)
+    endforeach()
+endif()

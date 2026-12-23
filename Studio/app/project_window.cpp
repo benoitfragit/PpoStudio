@@ -55,23 +55,10 @@ constexpr auto InteractiveStopTimeout = std::chrono::seconds(2);
 constexpr auto TrainStartPeriod = std::chrono::seconds(1);
 /** @brief How often the Time machine checks again that the project has a viewer and a Visualiseur. */
 constexpr auto ReplayViewerPeriod = std::chrono::seconds(2);
-/** @brief Folder of an installed PPOStudio, under its prefix, that find_package(PPOStudio) reads. */
-constexpr char InstalledConfigFolder[] = "lib/cmake/PPOStudio";
 /** @brief Exit code of ppokit-run eval when a suite is not passed (Tools/run/main.cpp). */
 constexpr int NotPassedExitCode = 3;
 /** @brief How often the Overview reads the journal and the checkpoints again. */
 constexpr auto OverviewPeriod = std::chrono::seconds(1);
-
-/** @brief Whether a CMakeLists.txt is a whole project (it calls project()), not a folder to add to one. */
-bool BuildsAlone(std::filesystem::path const& cmakeLists)
-{
-    std::ifstream file(cmakeLists);
-    for (std::string line; std::getline(file, line);)
-    {
-        if (line.rfind("project(", 0) == 0) return true;
-    }
-    return false;
-}
 
 /** @brief The component libraries network.json names ("components"); none when it does not read. */
 std::vector<std::string> NetworkComponents(std::filesystem::path const& network)
@@ -228,6 +215,8 @@ PageInfo const& InfoOf(Section section) noexcept
     return OverviewPages[0];
 }
 
+/** @brief What ppokit-new writes beside project.json for its reader: how to build the project, first. */
+constexpr char ReadmeFile[] = "README.md";
 /** @brief What the state of the run says while `ppokit-run timeline` runs. */
 constexpr char TimelineVerb[] = "Building timeline";
 /** @brief How the console echoes the command of a timeline: the start of the line and the command word. */
@@ -619,7 +608,13 @@ void ProjectWindow::RefreshTrainStart()
     trainStart_.clear();
     waitingWeights_.clear();
     ReadRewardWeights();
-    buildHint_ = BuildHint();
+    bool const wasNotBuilt = notBuilt_;
+    notBuilt_ = NotBuilt();
+    if (wasNotBuilt && !notBuilt_ && network_)
+    {
+        // Built in a terminal meanwhile: the libraries the network names are there now.
+        network_->Revalidate();
+    }
     trainStartMode_ = editor::TrainStart::Default;
     std::optional<std::vector<std::string>> const arguments =
         schema::CommandArguments(project_, schema::ProjectCommand::Train);
@@ -1338,27 +1333,13 @@ std::vector<std::string> ProjectWindow::MissingLibraries() const
     return missing;
 }
 
-std::string ProjectWindow::BuildHint() const
-{
-    std::filesystem::path const runner = schema::FindProgram(project_, schema::ProjectCommand::Train, programs_);
-    std::filesystem::path prefix = runner.parent_path().parent_path();
-    std::error_code error;
-    if (runner.empty() || !std::filesystem::is_directory(prefix / InstalledConfigFolder, error))
-    {
-        prefix.clear();
-    }
-    return BuildFirstText(MissingLibraries(), project_.root.filename().u8string(), prefix,
-        std::filesystem::exists(project_.root / "CMakeLists.txt", error), BuildsAlone(project_.root / "CMakeLists.txt"));
-}
-
 bool ProjectWindow::RefuseWithoutLibraries()
 {
-    std::string const hint = BuildHint();
-    if (hint.empty())
+    if (!NotBuilt())
     {
         return false;
     }
-    Report(hint, true);
+    Report(NotBuiltStatus, true);
     return true;
 }
 
@@ -1473,7 +1454,8 @@ OverviewModel ProjectWindow::Overview() const
     model.best = BestOfProject(lastEvaluation);
     // A project copied with its models has no journal: it is trained all the same.
     model.trained = model.journal || latest || HasBest();
-    model.buildHint = BuildHint();
+    model.notBuilt = NotBuilt();
+    model.readme = std::filesystem::exists(project_.root / ReadmeFile);
     model.parts = PartsOfProject();
     model.guide = GuideOfProject(model.journal ? *log : none);
     if (!model.trained)
@@ -1732,12 +1714,12 @@ void ProjectWindow::DrawLaunchActions()
     {
         bool const offered = schema::CommandArguments(project_, button.command).has_value();
         // A project not built yet starts nothing: the buttons are dimmed and say what to do.
-        bool const enabled = CanLaunch(button.command) && buildHint_.empty();
+        bool const enabled = CanLaunch(button.command) && !notBuilt_;
         bool const primary = button.command == schema::ProjectCommand::Train;
         std::string help = offered ? CommandHelp(button.command) : "project.json has no such command.";
-        if (offered && !buildHint_.empty())
+        if (offered && notBuilt_)
         {
-            help = buildHint_;
+            help = NotBuiltTooltip;
         }
         else if (primary && offered && !trainStart_.empty())
         {
@@ -2289,6 +2271,11 @@ void ProjectWindow::DrawOverview()
     if (click.run)
     {
         section_ = Section::Run;
+    }
+    else if (click.readme)
+    {
+        std::filesystem::path const readme = project_.root / ReadmeFile;
+        if (!OpenWithDefaultProgram(readme)) Report("No program opens " + readme.u8string() + ".", true);
     }
     else if (click.part)
     {

@@ -33,8 +33,8 @@ constexpr std::size_t CardColumns = 2;
 constexpr float SmallestCardInEms = 8.F;
 /** @brief Lines of the "New project" form besides the cards (EstimatedHeight). */
 constexpr float FormLines = 7.F;
-/** @brief Why Create waits, in its tooltip. */
-constexpr char NameRule[] = "Lowercase letters, digits and '_', starting with a letter.";
+/** @brief What a project is named with, in the help of the field. */
+constexpr char NameRule[] = "Lowercase letters, digits and '_', starting with a letter. \"My Game\" becomes my_game.";
 
 /** @brief `pixels` at the scale of the display, which the size of the font carries. */
 float Scaled(float pixels)
@@ -276,16 +276,34 @@ void StartView::FillCreateForm(std::string const& name, std::filesystem::path co
     CopyInto(locationBuffer_, parent.u8string());
 }
 
+void StartView::CloseCreateForm() noexcept
+{
+    creating_ = false;
+    // The next project needs another name: this one now exists.
+    nameBuffer_[0] = '\0';
+}
+
+std::string StartView::CreateName() const
+{
+    return tools::ProjectNameFrom(nameBuffer_.data());
+}
+
+bool StartView::CreateFolderTaken() const
+{
+    std::string const name = CreateName();
+    return !name.empty() && locationBuffer_[0] != '\0'
+        && tools::ProjectFolderTaken(name, std::filesystem::u8path(locationBuffer_.data()));
+}
+
 bool StartView::RequestCreate()
 {
-    std::string const name = nameBuffer_.data();
-    if (!tools::ValidProjectName(name) || locationBuffer_[0] == '\0')
+    std::string const name = CreateName();
+    if (name.empty() || locationBuffer_[0] == '\0' || CreateFolderTaken())
     {
         return false;
     }
     choice_ = StartChoice{StartChoice::Kind::Create, std::filesystem::u8path(locationBuffer_.data()), name,
         enableCurriculum_ && TemplateAt(template_).hasCurriculum, ChosenTemplate()};
-    creating_ = false;
     return true;
 }
 
@@ -381,11 +399,23 @@ void StartView::DrawCreateFields()
     }
     bool const entered = ImGui::InputTextWithHint("##name", "e.g. lander", nameBuffer_.data(), nameBuffer_.size(),
         ImGuiInputTextFlags_EnterReturnsTrue);
-    if (nameBuffer_[0] != '\0' && !tools::ValidProjectName(nameBuffer_.data()))
+    // Said while it is typed, not when Create stays dimmed or after it failed.
+    std::string const name = CreateName();
+    if (nameBuffer_[0] != '\0' && name.empty())
     {
-        // Said while it is typed, not when Create stays dimmed.
         ImGui::SameLine();
         ImGui::TextColored(HealthColor(editor::Health::Watch), "a-z, 0-9 and _ only, a letter first");
+    }
+    else if (CreateFolderTaken())
+    {
+        ImGui::SameLine();
+        ImGui::TextColored(HealthColor(editor::Health::Watch), "%s already exists in this folder", name.c_str());
+    }
+    else if (!name.empty() && name != nameBuffer_.data())
+    {
+        // "My Game" is welcome: the name of the folder and of the libraries is shown.
+        ImGui::SameLine();
+        ImGui::TextColored(MutedText, "will be named %s", name.c_str());
     }
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Folder");
@@ -417,10 +447,13 @@ void StartView::DrawCreateFields()
 /** @brief Create and Cancel; Escape cancels too. */
 void StartView::DrawCreateButtons(bool typing)
 {
-    bool const named = tools::ValidProjectName(nameBuffer_.data());
-    bool const valid = named && locationBuffer_[0] != '\0';
-    std::string const help = valid ? "Write the project and open it."
-        : (named ? std::string("Choose a folder first.") : std::string("Give it a name first. ") + NameRule);
+    bool const named = !CreateName().empty();
+    bool const taken = CreateFolderTaken();
+    bool const valid = named && locationBuffer_[0] != '\0' && !taken;
+    std::string help = "Write the project and open it.";
+    if (!named) help = "Give it a name first.";
+    else if (taken) help = "Choose another name: this one already exists in the folder.";
+    else if (!valid) help = "Choose a folder first.";
     bool const create = IconLabelButton("Create", StudioIcon::New, help.c_str(), valid, true);
     hotspots_.create = LastItemCenter();
     if (create)

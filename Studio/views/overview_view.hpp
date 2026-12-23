@@ -4,7 +4,9 @@
  * @details First the agent: "Last training", with the curve of the mean episode reward when this
  * computer has the journal of the training; "Trained" when the project came with its model but
  * without that journal; "Not trained yet" otherwise. A trained agent has three figures (BEST,
- * LATEST, the last evaluation) and, with a curriculum, the stage it stands at.
+ * LATEST, the last evaluation) and, with a curriculum, the stage it stands at. A project whose
+ * libraries are not built says "Not built yet" there, with the lines to copy into a terminal
+ * and one Copy button.
  *
  * Then the project: one line per part (environment, task, network, evaluation), with the fact
  * that sums it up; its name opens the page of the part.
@@ -94,8 +96,14 @@ struct OverviewModel final
     bool journal = false;
     /** @brief The parts of the project, in the order of the menu. */
     std::vector<OverviewPart> parts;
-    /** @brief "Build the project first: ..." when its libraries are not built yet (BuildFirstText); else empty. */
-    std::string buildHint;
+    /**
+     * @brief True while a library of the project is not built yet. The Overview then says "Not
+     *        built yet" before anything about training, and links to the README.md, which has the
+     *        commands: the Studio builds nothing and shows no command.
+     */
+    bool notBuilt = false;
+    /** @brief Whether the project has a README.md to open; without one its libraries are made another way. */
+    bool readme = false;
     /** @brief When the last training wrote its journal ("today 06:10"). */
     std::string when;
     /** @brief How long the training ran ("2 h 04 min"). */
@@ -153,18 +161,6 @@ OverviewFigure NoBestFigure(std::vector<std::string> const& bestSuites,
     std::optional<runtime::EvaluationRecord> const& lastEvaluation);
 
 /**
- * @brief What to do before Train when the libraries of a project are not built yet.
- * @param missing Libraries not found, by the names project.json and network.json give them.
- * @param project Name of the project folder.
- * @param prefix Where PPOStudio is installed (it holds lib/cmake/PPOStudio); empty when unknown.
- * @param cmakeProject Whether the folder has a CMakeLists.txt (C++ sources to build).
- * @param buildsAlone Whether that CMakeLists.txt is a whole CMake project, built from the folder itself.
- * @return "Build the project first: ..." with the commands; empty when nothing is missing.
- */
-std::string BuildFirstText(std::vector<std::string> const& missing, std::string const& project,
-    std::filesystem::path const& prefix, bool cmakeProject, bool buildsAlone = false);
-
-/**
  * @brief The LATEST figure: the update of the training checkpoint, and what Train does with it.
  * @param checkpoint The checkpoint on disk, if there is one.
  * @param start What the launch settings ask of it.
@@ -185,6 +181,8 @@ struct OverviewClick final
 {
     /** @brief "Open progress". */
     bool run = false;
+    /** @brief "How to build it": the README.md of the project. */
+    bool readme = false;
     /** @brief The name of a part, by its position in OverviewModel::parts. */
     std::optional<std::size_t> part;
 };

@@ -38,6 +38,18 @@ namespace ppokit::tools {
 schema::Project CopyProject(std::filesystem::path const& project, std::filesystem::path const& target);
 
 /**
+ * @brief Refuses a project that is not built yet: one with a CMakeLists.txt whose environment
+ *        library is neither beside project.json nor among the libraries of the PPOStudio build.
+ * @details Every command asks it of the project it was given, before `sweep`, `tune` and
+ * `bench` copy it: the message names that folder, never a throw-away copy. A project without
+ * CMakeLists.txt is not ours to explain: the library that is missing is named where it is opened.
+ * @throws std::runtime_error "the project '<name>' is not built yet", followed by the lines
+ *         that build it in its folder (tools::HowToBuild, those ppokit-new prints), or by
+ *         where a project of an older ppokit-new is built from.
+ */
+void RequireBuilt(schema::Project const& project);
+
+/**
  * @brief Writes `text` into `path` atomically (artifacts::WriteFileAtomically): a reader finds the
  *        former file or the new one, whole, flushed to disk; a file named like its backup is the
  *        user's and is left alone.

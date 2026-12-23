@@ -42,6 +42,14 @@ void ReadsTheReportedIdentity()
     tracker.Read("Environment /build/flight_environment.so");
     Check(tracker.Model().has_value() && tracker.Model()->role == "BEST", "later lines keep the model");
 
+    // A task without contract name: the line ends with the update.
+    LoadedModelTracker unnamed;
+    unnamed.Read("Model LATEST  /tmp/my_game/checkpoints/policy.ppokit");
+    unnamed.Read("SHA-256 0a1b2c  update 100");
+    Check(unnamed.Model() && unnamed.Model()->update == "100" && unnamed.Model()->sha256 == "0a1b2c"
+            && unnamed.Model()->role == "LATEST",
+        "a digest line that ends with the update gives the same identity");
+
     LoadedModelTracker unknownUpdate;
     unknownUpdate.Read("Model CUSTOM  /tmp/policy.ppokit");
     unknownUpdate.Read("SHA-256 abcdef  update unknown  contract x");

@@ -28,32 +28,29 @@ nine runs passed it (pong 1.0 / 1.0 / 1.0, team 0.984 / 0.891 / 0.906, memory 1.
 ## Build a template project
 
 A template project has C++ sources (the task, and a visualiser for the viewer): build it
-once. From the folder that contains the project:
+once, in its own folder. `ppokit-new` prints these lines with your folders:
 
 ```sh
 ppokit-new squad --template team
-cat > CMakeLists.txt <<'EOF'
-cmake_minimum_required(VERSION 3.21)
-project(MyAgents LANGUAGES CXX)
-set(CMAKE_CXX_STANDARD 17)
-find_package(PPOStudio 0.7 CONFIG REQUIRED)
-add_subdirectory(squad)
-EOF
+cd "squad"
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/ppostudio"
-cmake --build build
+cmake --build build --config Release
 ```
 
-With an installed PPOStudio, the build copies the project's libraries (`<name>_environment`,
-`<name>_visualiser` for the templates that have one, and `ppokit_graph_network`) beside
-`project.json`. Several projects can share one `CMakeLists.txt` (one `add_subdirectory`
-each). Build everything, or just `<name>_environment` and, when present,
-`<name>_visualiser`.
+`$HOME/ppostudio` is where PPOStudio is installed: `ppokit-new` prints the real path, and
+writes it in the project's `README.md`. The commands are the same in PowerShell. The build
+copies the project's libraries (`<name>_environment`, `<name>_visualiser` for the templates
+that have one, and `ppokit_graph_network`) beside `project.json`. Run the last command again
+after each change of the C++ or of `task.json`, or when one of these copies is missing.
 
-For the generated team project, run the following commands. For the default
-template, use the [reach commands](#reach) below.
+Several projects can share one build: a `CMakeLists.txt` of the folder above with
+`add_subdirectory(<name>)` works too. (A project that only builds that way is an older one:
+see [Troubleshooting](troubleshooting.md).)
+
+`ppokit-new` then prints the line that trains the project. For the generated team project,
+run the following commands. For the default template, use the [reach commands](#reach) below.
 
 ```sh
-cd squad
 ppokit-run train --project . --updates 600 --until-passed squad_validation --history-every 10
 ppokit-run eval --project . --suite squad_confirmation
 ppokit-run eval --replay --xray --project . --suite squad_validation
@@ -63,25 +60,47 @@ ppokit-viewer --view squad_visualiser --replay checkpoints/evaluation_squad_vali
 Each project has its own `README.md`: the task, what to watch while it learns, and how to
 make it yours.
 
+## The BEST agent
+
+Every template keeps its best agent in `checkpoints/best/`: the suite that runs during
+training (`<name>_validation`; `<name>_smoke` for `reach`) declares `"best"`. An agent that
+passes replaces the BEST when it succeeds more often, then on the second criterion
+(`mean_return`; `mean_length` for `reach`). `ppokit-run play` and `export` use the BEST once
+there is one; `eval` uses the last agent. To evaluate the BEST:
+
+```sh
+ppokit-run eval --project . --best --suite squad_validation
+```
+
+Change the criteria in **Evaluation → Keep as BEST** in the Studio, or in the suite's file
+([project files](project-files.md)).
+
 ## reach
 
 A point moves to a target in a plane: the smallest project that trains, the one to start
-your own task from. Its suite `<name>_smoke` does not run during training, so train with
-`--updates N` (100 by default) and evaluate afterwards:
+your own task from. Create and build it:
 
 ```sh
-ppokit-run train --project ./myreach --updates 300
-ppokit-run eval --project ./myreach
+ppokit-new myreach
+cd "myreach"
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/ppostudio"
+cmake --build build --config Release
+```
+
+The build makes one library, `myreach_environment`, and copies it with `ppokit_graph_network`
+beside `project.json`. Its only suite, `myreach_smoke`, runs every 10 updates of a training.
+Train (100 updates; `--updates N` for another number), then evaluate and play, with the
+lines the training prints when it ends:
+
+```sh
+ppokit-run train --project .
+ppokit-run eval --project .
+ppokit-run play --project .
 ```
 
 ```
-evaluation 'myreach_smoke' at update 300: 20 episodes, passed  [success_rate 1 ok]  [mean_length 3.95 ok]
+evaluation 'myreach_smoke' at update 100: 20 episodes, passed  [success_rate 1 ok]  [mean_length 3.8 ok]
 ```
-
-The current `reach` template builds only the environment. With an installed SDK,
-its post-build step copies `myreach_environment` and `ppokit_graph_network` beside
-`project.json`. If a library is missing, check that the environment target linked
-successfully and that the generated project uses the installed package.
 
 ## pong
 
@@ -116,7 +135,7 @@ Curriculum** in the Studio, `ppokit-new --curriculum`, or remove `"curriculumEna
 `project.json`) and train with `--until-curriculum`:
 
 ```sh
-ppokit-run train --project . --updates 2000 --until-curriculum
+ppokit-run train --project . --until-curriculum --history-every 10
 ```
 
 ```

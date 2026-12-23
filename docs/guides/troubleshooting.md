@@ -8,18 +8,43 @@ Real messages, what causes them, and the fix. Messages of `ppokit-run` start wit
 **`<dir> is not a PPOKit project: it has no project.json`**
 `--project` points to the wrong folder. Give the folder that holds `project.json`.
 
+**`the project 'mypong' is not built yet: its library mypong_environment is not beside project.json.`**
+The project has C++ sources and was never built, or the library was removed. The message ends
+with `Build it:` and three lines, with your own folders: copy them into a terminal
+(PowerShell on Windows).
+
+```sh
+cd "/home/you/agents/mypong"
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="/home/you/ppostudio"
+cmake --build build --config Release
+```
+
+In the Studio, the Overview says **Not built yet** and links to the `README.md` of the
+project, which has the same lines; Train, Evaluate and Play stay dimmed until the build is done.
+
+**The message says `Build it from the folder above` instead of the three lines**
+The project was made by an older `ppokit-new`: its `CMakeLists.txt` has no `project(` line and
+does not build alone. In the folder above, write this `CMakeLists.txt`, then run the two
+`cmake` lines there:
+
+```cmake
+cmake_minimum_required(VERSION 3.21)
+project(MyProjects LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+find_package(PPOStudio 0.7 CONFIG REQUIRED)
+add_subdirectory(mypong)
+```
+
+New projects accept that way too, for several projects in one build.
+
 **`environment library 'mypong_environment' not found in the project folder nor among the libraries of the build`**
-The task library was not built, or not copied beside `project.json`. Build the project
-(`cmake --build build`): built against an installed PPOStudio, every template copies its
-libraries beside `project.json` after the build. In the Studio, Train says "Build the
-project first" with the commands.
+The same, for a project without `CMakeLists.txt`: build its task library your own way and
+put it beside `project.json`.
 
 **`network.json: components[0]: mypong_visualiser: component library not found; looked for: ...`**
-The visualiser of a template project was not built. Build the project. In the Studio, the
+The environment was built but not the visualiser of a template project (a build of one
+target, or a build that stopped). Build the whole project. In the Studio, the
 Network page shows `<name>_visualiser: component library not found` until then.
-
-**CMake prints `Syntax Warning in cmake code at column 29` from `RLtoolsConfig.cmake`**
-A dev warning of the bundled rl_tools package. Harmless; `-Wno-dev` hides it.
 
 ## Libraries that do not match
 
@@ -39,8 +64,8 @@ headers.
 or older made from the `pong`, `team` or `memory` template copy their libraries beside
 `project.json` only when the visualiser is rebuilt too: after a change of the game alone, the old
 library stays. Build with `cmake --build build --clean-first`, or once and for all replace the
-`add_custom_command` at the end of the project's `CMakeLists.txt` with the two that a new project
-has today.
+`add_custom_command` at the end of the project's `CMakeLists.txt` with the `add_custom_target`
+that a new project has today.
 
 ## Checkpoints that do not match
 
@@ -213,5 +238,5 @@ a path.
 **The X-ray panel shows no value.** For timeline snapshots other than the latest, the
 critic is not kept: the history keeps the actor of each snapshot (its policy file); the
 critic lives in the training checkpoint, 6 (pong) to 15 (team) times larger, kept for the
-newest update only. `timeline --xray` says it once: `X-ray: 6 of 7 snapshots have no critic
+newest update only. `timeline --xray` says it once: `X-ray: 15 of 16 snapshots have no critic
 value V(s)`. Expected.

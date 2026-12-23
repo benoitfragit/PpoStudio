@@ -31,7 +31,7 @@ On Windows the libraries end in `.dll`.
   "controlProtocol": "udp/1",
   "program": {
     "executable": "ppokit-run",
-    "train": ["train", "--project", "{project}", "--probe-every", "10"],
+    "train": ["train", "--project", "{project}", "--updates", "800", "--history-every", "10", "--probe-every", "10"],
     "evaluate": ["eval", "--project", "{project}"],
     "inference": ["play", "--project", "{project}"]
   },
@@ -210,7 +210,11 @@ it promotes keeps that stage beside the training state, and `eval --best` replay
   "episodes": 4,
   "policy": "deterministic",
   "during_training": { "every_updates": 10 },
-  "gates": { "success.rate": ">= 0.95" }
+  "gates": { "success.rate": ">= 0.95" },
+  "best": [
+    { "metric": "success.rate", "prefer": "higher" },
+    { "metric": "mean_return", "prefer": "higher" }
+  ]
 }
 ```
 
@@ -223,7 +227,7 @@ it promotes keeps that stage beside the training state, and `eval --best` replay
 | `gates` | conditions to pass: `">= x"` or `"<= x"` on a metric |
 | `during_training` | `{"every_updates": N}`: a campaign runs every N updates and after the last one |
 | `goal` | further conditions, in the gates' form, for `--until-passed` to stop |
-| `best` | ordered criteria `[{"metric": ..., "prefer": "higher"|"lower"}]`: a passing campaign that ranks above the current BEST replaces it. One suite per project may declare it |
+| `best` | ordered criteria `[{"metric": ..., "prefer": "higher"|"lower"}]`: a passing campaign of a training that ranks above the current BEST replaces it, so the suite needs `during_training`. One suite per project may declare it; every template has one |
 | `environment_scope` | `campaign` or `seed` |
 
 Metrics: the built-in `mean_return`, `success_rate` (share of episodes that *terminated*),

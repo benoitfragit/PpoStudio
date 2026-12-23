@@ -7,5 +7,9 @@
   "during_training": { "every_updates": 10 },
   "gates": {
     "success.rate": ">= 0.9"
-  }
+  },
+  "best": [
+    { "metric": "success.rate", "prefer": "higher" },
+    { "metric": "mean_return", "prefer": "higher" }
+  ]
 }

@@ -2,6 +2,10 @@
 
 The build runs `ppokit-new` once per project under `<build>/tests/scaffold/`.
 The environment and viewer tests compile those generated sources directly.
+The generated `CMakeLists.txt` is run by the `PPOKitScaffoldBuildsAlone` tests: their
+setup, `PPOKitInstalled`, builds what an incremental build left out and installs the build
+under `<build>/tests/installed/`; they then build a new project of each template from its
+own folder with the lines `ppokit-new` prints (not on Windows).
 The separate [Pong example](../../../examples/pong) has its own task contract and
 is built from its source directory.
 
@@ -12,7 +16,7 @@ Each reference directory contains two files.
 - `files.sha256` records the reviewed output, including hidden files and relative
   paths. The comparison normalizes CRLF to LF and checks the task contract too.
 
-Run `ctest --test-dir build -R 'Scaffold|SdkLicense|Watchable' --output-on-failure`
+Run `ctest --test-dir build -R 'Scaffold|SdkLicense|Watchable|NextSteps' --output-on-failure`
 after building. For an intentional template change, review the generated files
 first. Update the corresponding task contract if it changed. To refresh a manifest
 from a clean LF build on Linux, run the following from the repository root,

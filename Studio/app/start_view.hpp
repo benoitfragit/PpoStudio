@@ -76,10 +76,15 @@ public:
     void FillCreateForm(std::string const& name, std::filesystem::path const& parent);
     /**
      * @brief Asks for the project of the form, as the Create button does: the choice is ready
-     *        for TakeChoice and the form closes.
-     * @return False, and nothing is asked, while the name is not valid or the parent folder is empty.
+     *        for TakeChoice, under the name the form shows (tools::ProjectNameFrom what was typed:
+     *        "My Game" gives my_game). The form stays until CloseCreateForm: a project that
+     *        cannot be written leaves it as it was, with the reason.
+     * @return False, and nothing is asked, while the name has no letter, the parent folder is
+     *         empty, or the folder of the project already exists and is not empty.
      */
     bool RequestCreate();
+    /** @brief Closes the "New project" form and forgets its name: the project is open. */
+    void CloseCreateForm() noexcept;
 
     /** @brief Where the last frame drew what a user clicks, in pixels; (-1, -1) for what it did not draw. */
     struct Hotspots final
@@ -106,6 +111,10 @@ private:
     void DrawCreate(float width);
     void DrawCreateFields();
     void DrawCreateButtons(bool typing);
+    /** @brief The name the project of the form will have (tools::ProjectNameFrom); empty while nothing usable is typed. */
+    std::string CreateName() const;
+    /** @brief Whether the folder of that project already exists and is not empty: nothing would be written. */
+    bool CreateFolderTaken() const;
     void DrawTemplateCards(float width);
     bool DrawTemplateCard(std::size_t index, ImVec2 size);
     void DrawRecent(float width);

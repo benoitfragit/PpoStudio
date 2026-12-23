@@ -113,7 +113,7 @@ void LearnsThenPlays(studio::StudioApp& app, fs::path const& folder, std::string
     Check(app.Project() != nullptr && app.Project()->Project().root == folder && app.Project()->Running(),
         when + ": one click opens the project and trains it");
     if (app.Project() == nullptr) return;
-    Check(app.Project()->Shown() == studio::ProjectWindow::Section::Run && app.Project()->BuildHint().empty(),
+    Check(app.Project()->Shown() == studio::ProjectWindow::Section::Run && !app.Project()->NotBuilt(),
         when + ": the curves are shown, and there is nothing to build");
     // The training may end just after a frame: the next one starts the game.
     auto const ended = [&] {

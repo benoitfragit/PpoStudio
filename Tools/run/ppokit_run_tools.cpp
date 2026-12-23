@@ -36,6 +36,7 @@
 #include "ppokit/schema/task_schema.hpp"
 #include "ppokit/schema/train_schema.hpp"
 #include "ppokit/tools/policy_export.hpp"
+#include "ppokit/tools/project_build.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -1628,6 +1629,7 @@ int Sweep(int argc, char** argv)
     fs::path const base = spec.output / BaseFolderName;
     // The runs copy the snapshot, not the project: a resumed sweep that times its runs asks the snapshot.
     bool const keepsSnapshot = resume && fs::is_directory(base);
+    if (!keepsSnapshot) RequireBuilt(schema::LoadProject(project));
     try { ResolveRanking(keepsSnapshot && spec.RanksSpeed() ? base : project, spec); }
     catch (std::exception const& error)
     {
@@ -2224,6 +2226,7 @@ int Tune(int argc, char** argv)
         return ApplyTune(project);
     }
     // Refused before anything is touched: a search that cannot start leaves the former one.
+    RequireBuilt(project);
     (void)ReadTuneSubject(project, options);
     fs::path const tuneFolder = editor::TuneFolder(project.Checkpoints());
     fs::create_directories(tuneFolder);
@@ -2398,7 +2401,18 @@ int Export(int argc, char** argv)
     // Component libraries of network.json (the Visualiseurs) may be registered by the build.
     component::SetKnownModules(KnownPrograms());
     schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
-    schema::BlockGraphSchema const graphs = schema::LoadBlockGraph(project.Network(), task);
+    schema::BlockGraphSchema const graphs = [&project, &task] {
+        try
+        {
+            return schema::LoadBlockGraph(project.Network(), task);
+        }
+        catch (std::exception const&)
+        {
+            // A library the network names is missing because the project is not built: said as by the other commands.
+            RequireBuilt(project);
+            throw;
+        }
+    }();
     PolicyExportSetup setup;
     setup.task = &task;
     setup.graphs = &graphs;
@@ -2541,6 +2555,23 @@ schema::Project CopyProject(fs::path const& project, fs::path const& target)
     schema::Project copy = schema::LoadProject(target);
     RequireWritesInside(copy);
     return copy;
+}
+
+void RequireBuilt(schema::Project const& project)
+{
+    std::string const& library = project.environmentLibrary;
+    if (library.empty() || !schema::FindLibrary(project, library, KnownPrograms()).empty()) return;
+    std::error_code error;
+    ProjectBuild const build = HowToBuild(fs::absolute(project.root, error), InstalledPrefix());
+    if (build.lines.empty() && build.hint.empty()) return;
+    std::string how = build.hint;
+    if (how.empty())
+    {
+        how = "Build it:\n" + build.Text("  ");
+        how.pop_back();
+    }
+    throw std::runtime_error("the project '" + project.name + "' is not built yet: its library " + library
+        + " is not beside project.json.\n" + how);
 }
 
 ToolUsageError::ToolUsageError(std::string const& message) : std::runtime_error(message) {}

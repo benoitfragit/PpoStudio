@@ -69,6 +69,10 @@ constexpr float PairGapScale = 1.5F;
 constexpr float BoxTextLines = 2.F;
 /** @brief Smallest side of a box: ImGui refuses an invisible button without a size. */
 constexpr float SmallestBoxSide = 1.F;
+/** @brief What the Overview says of a project whose libraries are not built. */
+constexpr char NotBuiltTitle[] = "Not built yet";
+/** @brief Opens the README.md of the project, whose first section builds it. */
+constexpr char HowToBuildLink[] = "How to build it";
 
 /** @brief `time` as local calendar time. */
 std::tm LocalTime(std::time_t time)
@@ -507,17 +511,17 @@ bool DrawTrainingTitle(OverviewModel const& model)
     return ImGui::TextLink("Open progress");
 }
 
-/** @brief Where the agent stands: its last training, a model without its journal, or nothing yet. True for "Open progress". */
-bool DrawAgent(OverviewModel const& model)
+/** @brief Where the agent stands: its last training, a model without its journal, or nothing yet. Its links are reported in `click`. */
+void DrawAgent(OverviewModel const& model, OverviewClick& click)
 {
-    bool openRun = false;
     if (!model.trained)
     {
-        TitleText("Not trained yet", TitleScale);
+        // What stands before a first training is said first.
+        TitleText(model.notBuilt ? NotBuiltTitle : "Not trained yet", TitleScale);
     }
     else if (model.journal)
     {
-        openRun = DrawTrainingTitle(model);
+        click.run = DrawTrainingTitle(model);
     }
     else
     {
@@ -528,15 +532,26 @@ bool DrawAgent(OverviewModel const& model)
                     "(checkpoints/metrics.jsonl). The next Train writes one.");
     }
     ImGui::Spacing();
-    if (!model.buildHint.empty())
+    if (model.notBuilt)
     {
-        StatusLine(editor::Health::Watch, model.buildHint.c_str());
+        if (model.trained)
+        {
+            StatusLine(editor::Health::Watch, NotBuiltTitle);
+        }
+        if (model.readme)
+        {
+            click.readme = ImGui::TextLink(HowToBuildLink);
+            ItemTooltip("Opens the README.md of the project.");
+        }
+        else
+        {
+            MutedWrapped("Put its libraries beside project.json.");
+        }
     }
     else if (!model.trained)
     {
         MutedWrapped("Press Train to start.");
     }
-    return openRun;
 }
 
 } // namespace
@@ -594,31 +609,6 @@ OverviewFigure NoBestFigure(std::vector<std::string> const& bestSuites,
                 + " promotes one."};
     }
     return {NoFigure, "No BEST yet: a passing evaluation of " + names + " promotes one."};
-}
-
-std::string BuildFirstText(std::vector<std::string> const& missing, std::string const& project,
-    std::filesystem::path const& prefix, bool cmakeProject, bool buildsAlone)
-{
-    if (missing.empty())
-    {
-        return {};
-    }
-    std::string names;
-    for (std::string const& name : missing)
-    {
-        names += (names.empty() ? "" : ", ") + name;
-    }
-    std::string const notBuilt = " (not built yet: " + names + ").";
-    if (!cmakeProject)
-    {
-        return "Build the project first: put its libraries beside project.json" + notBuilt;
-    }
-    std::string const where = prefix.empty() ? std::string("<where PPOStudio is installed>") : prefix.u8string();
-    std::string const folder = buildsAlone ? "in the folder " + project
-        : "from the folder that contains " + project + "/, with a CMakeLists.txt that has add_subdirectory(" + project
-            + ") (README.md, \"Build it once\")";
-    return "Build the project first: " + folder + ", run cmake -S . -B build "
-        "-DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=\"" + where + "\" then cmake --build build --config Release" + notBuilt;
 }
 
 OverviewFigure LatestFigure(std::optional<editor::TrainCheckpoint> const& checkpoint, editor::TrainStart start)
@@ -706,7 +696,7 @@ OverviewClick DrawOverview(OverviewModel const& model, OverviewState& state)
     OverviewClick click;
     if (BeginViewColumn("overview"))
     {
-        click.run = DrawAgent(model);
+        DrawAgent(model, click);
         if (model.trained)
         {
             if (model.journal)

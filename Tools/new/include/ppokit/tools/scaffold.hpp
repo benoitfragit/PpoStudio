@@ -30,8 +30,24 @@ struct ProjectTemplate final
     bool hasCurriculum = false;
     /** @brief Whether the project has a world and a Visualiseur: it can be watched in ppokit-viewer. */
     bool watchable = false;
+    /**
+     * @brief Updates the Train command of its project.json asks for (`--updates`), which the
+     *        line to type gives too; 0: none, ppokit-run trains its default number.
+     */
+    unsigned updates = 0;
+    /** @brief Updates between two snapshots of the learning history (`--history-every`), in both; 0: no history. */
+    unsigned historyEvery = 0;
     /** @brief Name of its validation suite for project `name`, e.g. "lander_validation"; empty when it has none. */
     std::string ValidationSuite(std::string const& project) const;
+    /**
+     * @brief The line that trains project `project` of this template from its folder: the one
+     *        ppokit-new prints and the project's README.md gives, with the updates and the
+     *        history the studio's Train uses (project.json).
+     * @param curriculum Whether the project was created with its curriculum switched on: the
+     *        training then ends with the last stage (`--until-curriculum`), not at the first
+     *        pass of the validation suite, which an easy stage already gives.
+     */
+    std::string TrainCommand(std::string const& project, bool curriculum) const;
 };
 
 /** @brief The templates, the default one first. */
@@ -42,6 +58,21 @@ ProjectTemplate const* FindProjectTemplate(std::string const& name) noexcept;
 
 /** @brief Lowercase letters, digits and '_', starting with a letter. */
 bool ValidProjectName(std::string const& name) noexcept;
+
+/**
+ * @brief The valid project name closest to what someone typed: "My Game" -> "my_game".
+ * @details Letters become lowercase; spaces, '-' and '.' become '_'; any other character is
+ * left out, as are digits and '_' before the first letter and '_' at the end. A valid name is
+ * returned as it is.
+ * @return The name, valid (ValidProjectName); empty when `typed` has no letter of a to z.
+ */
+std::string ProjectNameFrom(std::string const& typed);
+
+/**
+ * @brief Whether WriteNewProject would refuse `into`/`name` because that folder already
+ *        exists and is not empty.
+ */
+bool ProjectFolderTaken(std::string const& name, std::filesystem::path const& into);
 
 /** @brief "my_task" -> "MyTask", the C++ class name of the task. */
 std::string ProjectTypeName(std::string const& name);

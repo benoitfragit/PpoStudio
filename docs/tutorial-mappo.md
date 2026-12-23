@@ -6,14 +6,13 @@ Read [PPO step by step](tutorial-ppo.md) first: everything there still holds.
 
 ## 1. Create, build, train
 
-From the folder that holds your `CMakeLists.txt` of the [quickstart](../README.md):
+With PPOStudio installed as in the [quickstart](../README.md):
 
 ```sh
 ppokit-new squad --template team
-echo 'add_subdirectory(squad)' >> CMakeLists.txt
+cd "squad"
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/ppostudio"
-cmake --build build
-cd squad
+cmake --build build --config Release
 ppokit-run train --project . --updates 600 --until-passed squad_validation --history-every 10
 ```
 
@@ -22,7 +21,7 @@ Training 'squad' up to update 600.
 update 1/600  episodes 60  mean return -0.280264  explained variance 0.0120742
 ...
 evaluation 'squad_validation' at update 70: 32 episodes, not passed  [success.rate 0.875 not met]
-evaluation 'squad_validation' at update 80: 32 episodes, passed  [success.rate 1 ok]
+evaluation 'squad_validation' at update 80: 32 episodes, passed, new BEST  [success.rate 1 ok]
 Suite 'squad_validation' passed at update 80, checkpoint saved.
 ```
 
@@ -36,8 +35,7 @@ ppokit-run eval --project . --suite squad_confirmation
 evaluation 'squad_confirmation' at update 80: 64 episodes, passed  [success.rate 0.984375 ok]
 ```
 
-On Windows, add the `add_subdirectory(squad)` line with an editor and build with
-`--config Release`.
+The commands are the same in PowerShell.
 
 ## 2. The task: three agents, three targets
 

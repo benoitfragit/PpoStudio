@@ -31,10 +31,15 @@ Pong example.
 Open a folder that holds a `project.json`, reopen
 one of the recent projects (the Studio never searches the disk), or **New project**: pick a
 card (Reach, Pong, Team, Memory, the [templates](templates.md)), a name and a folder, and
-optionally "Use a curriculum". Create writes the same files as `ppokit-new`
-and opens the project. A template project has C++ sources: build it once (see the
-[quickstart](../../README.md)) before Train; until then Train, Evaluate and Play are dimmed,
-and hovering over them gives the commands.
+optionally "Use a curriculum". A name such as "My Game" is welcome: the form shows the name
+the folder gets (`my_game`), and says so when that folder already exists. Create writes the
+same files as `ppokit-new` and opens the project. A template project has C++ sources: build
+it once, in a terminal, before Train. The Studio builds nothing itself: until then the
+**Overview** says **Not built yet**, and **How to build it** opens the `README.md` of the
+project, which has the two lines to type with your own folders.
+
+Train, Evaluate and Play are dimmed meanwhile. The Studio sees the build by itself: nothing
+to reopen.
 
 ## The project window
 
@@ -83,7 +88,9 @@ hover over it.
 First the agent. **Last training** says when it ran and for how long, and draws the mean episode
 reward, with three figures (BEST, LATEST, the last evaluation) and, with a curriculum, the
 current stage. **Open progress** shows the full curves. A project that came with its model
-but not its journal says **Trained**, without a curve. A new one says **Not trained yet**.
+but not its journal says **Trained**, without a curve. A new one says **Not trained yet**. One
+whose libraries are not built says **Not built yet**, with a link to the `README.md` of the
+project, which says how.
 
 Then the project, one line per part; a name opens its page. **Show how it learns** draws one PPO
 update as boxes (collect, advantages, policy, critic, repeat) with the project's own numbers; for
@@ -264,7 +271,7 @@ The rules are a table:
 | **Play** | the seeds, and the number of games for each |
 | **Pass if** | the conditions. Without any, the suite always passes: it only measures. **Metrics** shows what a condition can use |
 | **During training** | whether the suite also runs every N updates, and what more it must reach for the training to be finished |
-| **Keep as BEST** | the criteria that decide whether a passing agent replaces the BEST. **Never** until you add one with **Change** |
+| **Keep as BEST** | the criteria that decide whether a passing agent replaces the BEST. A new project has two, on the suite that runs during training; a suite without any says **Never**, until you add one with **Change** |
 | **Name** | the name of the suite and of its file, with **Duplicate** and **Remove** |
 
 The results are below: the BEST, the last evaluation on demand, then the campaigns of the training,
