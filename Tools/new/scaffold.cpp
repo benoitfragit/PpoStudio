@@ -10,6 +10,8 @@
  */
 #include "ppokit/tools/scaffold.hpp"
 
+#include "ppokit/tools/project_build.hpp"
+
 // The files of the other templates (src/tools/templates/<template>/), embedded at build time.
 #include "scaffold_memory.hpp"
 #include "scaffold_pong.hpp"
@@ -399,7 +401,7 @@ PPOKIT_ENVIRONMENT(@TYPE@Environment, "@NAME@", ObservationSize, ActionSize, Lay
 )";
 
 constexpr char CMakeListsTxt[] = R"(# The @NAME@ project, built from this folder against an installed PPOStudio:
-#   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="<where PPOStudio is installed>"
+#   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="@PREFIX@"
 #   cmake --build build --config Release
 cmake_minimum_required(VERSION 3.21)
 project(@TYPE@ LANGUAGES CXX)
@@ -418,14 +420,15 @@ set_target_properties(@NAME@_environment PROPERTIES CXX_VISIBILITY_PRESET hidden
 ppokit_bind_task_contract(TARGET @NAME@_environment TASK task.json HEADER @NAME@_layout.hpp)
 ppokit_register_program(@NAME@_environment)
 
-# Built against an installed PPOStudio (find_package(PPOStudio)), the two libraries of the
-# project are copied beside project.json after each build: the installed ppokit-run and
-# ppokit-studio look for them there.
+# The installed ppokit-run and ppokit-studio look for the two libraries of the project beside
+# project.json. Built against an installed PPOStudio (find_package(PPOStudio)), every build
+# copies them there: also one that has nothing to compile, when a copy is missing.
 get_target_property(_@NAME@_installed_sdk PPOKit::Core IMPORTED)
 if (_@NAME@_installed_sdk)
-    add_custom_command(TARGET @NAME@_environment POST_BUILD
+    add_custom_target(@NAME@_libraries ALL
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "$<TARGET_FILE:@NAME@_environment>" "$<TARGET_FILE:ppokit_graph_network>" "${CMAKE_CURRENT_SOURCE_DIR}"
+        DEPENDS @NAME@_environment
         COMMENT "Copying the libraries of @NAME@ beside project.json"
         VERBATIM)
 endif()
@@ -442,14 +445,14 @@ The task is C++ (`task.hpp`), so its library is built once. With an installed PP
 in this folder:
 
 ```
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="<where PPOStudio is installed>"
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="@PREFIX@"
 cmake --build build --config Release
 ```
 
-`<where PPOStudio is installed>` is the folder PPOStudio was installed in; `ppokit-new` prints
-the first line with it. The build copies `@NAME@_environment` and `ppokit_graph_network`
-beside `project.json`: the folder is then ready for `ppokit-run` and `ppokit-studio`. Run
-the second command again after each change of `task.hpp` or `task.json`.
+The path at the end of the first line is the folder PPOStudio is installed in. The build
+copies `@NAME@_environment` and `ppokit_graph_network` beside `project.json`: the folder is
+then ready for `ppokit-run` and `ppokit-studio`. Run the second command again after each
+change of `task.hpp` or `task.json`.
 
 ## Use it
 
@@ -460,10 +463,15 @@ start `ppokit-run` with `@NAME@_environment` and show its console and curves liv
 The same from a terminal:
 
 ```
-ppokit-run train --project . # 100 updates; run it again to continue where it stopped
-ppokit-run eval --project .  # evaluates on the seeds of eval/smoke.json
-ppokit-run play --project .  # plays a few episodes, with the BEST agent once there is one
+@TRAIN@
+ppokit-run eval --project .
+ppokit-run play --project .
 ```
+
+Without `--until-curriculum`, `train` runs 100 updates; run it again to continue where it
+stopped. With it (the curriculum is switched on), `train` stops when the last stage is
+passed. `eval` measures the agent on the seeds of `eval/smoke.json`. `play` runs a few
+episodes with the BEST agent, once there is one, and prints what each returned.
 
 ## The project folder
 
@@ -644,6 +652,46 @@ bool ValidProjectName(std::string const& name) noexcept
     return true;
 }
 
+std::string ProjectNameFrom(std::string const& typed)
+{
+    if (ValidProjectName(typed))
+    {
+        return typed;
+    }
+    std::string name;
+    for (char const character : typed)
+    {
+        bool const upper = character >= 'A' && character <= 'Z';
+        bool const lower = character >= 'a' && character <= 'z';
+        bool const digit = character >= '0' && character <= '9';
+        bool const separator = character == ' ' || character == '-' || character == '.' || character == '_';
+        if (upper || lower)
+        {
+            name += upper ? static_cast<char>(character - 'A' + 'a') : character;
+        }
+        else if (!name.empty() && digit)
+        {
+            name += character;
+        }
+        else if (!name.empty() && separator && name.back() != '_')
+        {
+            name += '_';
+        }
+    }
+    while (!name.empty() && name.back() == '_')
+    {
+        name.pop_back();
+    }
+    return name;
+}
+
+bool ProjectFolderTaken(std::string const& name, std::filesystem::path const& into)
+{
+    std::error_code error;
+    std::filesystem::path const folder = into / name;
+    return std::filesystem::exists(folder, error) && !std::filesystem::is_empty(folder, error);
+}
+
 std::string ProjectTypeName(std::string const& name)
 {
     std::string type;
@@ -666,23 +714,50 @@ std::string ProjectTemplate::ValidationSuite(std::string const& project) const
     return watchable ? project + "_validation" : std::string();
 }
 
+std::string ProjectTemplate::TrainCommand(std::string const& project, bool curriculum) const
+{
+    std::string command = "ppokit-run train --project .";
+    if (curriculum)
+    {
+        // No --updates: ppokit-run ignores it with --until-curriculum.
+        command += " --until-curriculum";
+    }
+    else
+    {
+        if (updates != 0)
+        {
+            command += " --updates " + std::to_string(updates);
+        }
+        if (watchable)
+        {
+            command += " --until-passed " + ValidationSuite(project);
+        }
+    }
+    if (historyEvery != 0)
+    {
+        command += " --history-every " + std::to_string(historyEvery);
+    }
+    return command;
+}
+
 std::vector<ProjectTemplate> const& ProjectTemplates()
 {
     static std::vector<ProjectTemplate> const templates = {
         {"reach", "Reach", "A point finds its target",
             "A point moves to a target. The smallest project that trains: start here to write your own task.", true,
-            false},
+            false, 0, 0},
+        // The updates and the history of each are those of its project.json (templates/<name>/project).
         {"pong", "Pong", "A paddle returns a ball",
             "A paddle returns a bouncing ball by choosing left, stay or right. Watch it miss, then follow the ball.",
-            true, true},
+            true, true, 800, 10},
         {"team", "Team", "Three agents share the work",
             "Three agents must each cover a different target, with one reward for the team. Watch them stop "
             "crowding one target and spread out.",
-            true, true},
+            true, true, 600, 10},
         {"memory", "Memory", "An agent that remembers",
             "A lamp lit at the first step only tells which door to take at the end of a corridor. Watch the "
             "runner stop guessing and take the right door.",
-            true, true},
+            true, true, 1500, 10},
     };
     return templates;
 }
@@ -724,11 +799,15 @@ std::filesystem::path WriteNewProject(std::string const& name, std::filesystem::
     }
     std::filesystem::path const folder = into / name;
     std::error_code error;
-    if (std::filesystem::exists(folder, error) && !std::filesystem::is_empty(folder, error))
+    if (ProjectFolderTaken(name, into))
     {
         throw std::runtime_error(folder.string() + " already exists and is not empty: nothing written");
     }
     std::string const type = ProjectTypeName(name);
+    // The README gives the lines ppokit-new prints: the installation this program runs from, and
+    // the training of this project (with its curriculum when it is switched on).
+    std::string const prefix = PrefixText(InstalledPrefix());
+    std::string const train = chosen->TrainCommand(name, enableCurriculum);
     TemplateFiles const files = FilesOf(static_cast<std::size_t>(chosen - ProjectTemplates().data()));
     for (std::size_t index = 0; index < files.count; ++index)
     {
@@ -737,8 +816,10 @@ std::filesystem::path WriteNewProject(std::string const& name, std::filesystem::
         std::filesystem::create_directories(path.parent_path(), error);
         // Binary mode: the same bytes on every platform (the committed example is compared to them).
         std::ofstream stream(path, std::ios::binary);
-        stream << Replace(Replace(Replace(WithoutCarriageReturns(file.text), "@NAME@", name), "@TYPE@", type),
-            "@CURRICULUM_SWITCH@", enableCurriculum ? "" : CurriculumSwitchedOff);
+        std::string text = Replace(Replace(WithoutCarriageReturns(file.text), "@NAME@", name), "@TYPE@", type);
+        text = Replace(text, "@CURRICULUM_SWITCH@", enableCurriculum ? "" : CurriculumSwitchedOff);
+        text = Replace(Replace(text, "@PREFIX@", prefix), "@TRAIN@", train);
+        stream << text;
         if (!stream)
         {
             throw std::runtime_error("cannot write " + path.string());

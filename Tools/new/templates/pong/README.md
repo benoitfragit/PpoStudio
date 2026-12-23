@@ -23,20 +23,19 @@ The task is C++ (`task.hpp`), so its libraries are built once. With an installed
 in this folder:
 
 ```
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="<where PPOStudio is installed>"
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="@PREFIX@"
 cmake --build build --config Release
 ```
 
-`<where PPOStudio is installed>` is the folder PPOStudio was installed in; `ppokit-new` prints
-the first line with it. The build copies `@NAME@_environment`, `@NAME@_visualiser`
-and `ppokit_graph_network` beside `project.json`: the folder is then ready for `ppokit-run`
-and `ppokit-studio`. Run the second command again after each change of the C++ or of
-`task.json`.
+The path at the end of the first line is the folder PPOStudio is installed in. The build
+copies `@NAME@_environment`, `@NAME@_visualiser` and `ppokit_graph_network` beside
+`project.json`: the folder is then ready for `ppokit-run` and `ppokit-studio`. Run the
+second command again after each change of the C++ or of `task.json`.
 
 ## Train it and watch it learn
 
 ```
-ppokit-run train --project . --updates 1000 --until-passed @NAME@_validation --history-every 25
+@TRAIN@
 ppokit-run eval --project . --suite @NAME@_confirmation
 ppokit-run eval --replay --xray --project . --suite @NAME@_validation
 ppokit-viewer --view @NAME@_visualiser --replay checkpoints/evaluation_@NAME@_validation.ppkr
@@ -44,7 +43,9 @@ ppokit-viewer --view @NAME@_visualiser --replay checkpoints/evaluation_@NAME@_va
 
 Training stops as soon as `@NAME@_validation` passes (every 10 updates: 8 seeds, 4
 episodes each, success rate at least 0.95): usually between 100 and 300 updates, a few
-seconds. `@NAME@_confirmation` then checks the policy on 32 seeds it never met.
+seconds. With the curriculum switched on, the first line has `--until-curriculum` instead:
+training stops when the last stage is passed. `@NAME@_confirmation` then checks the policy
+on 32 seeds it never met.
 
 What to look at while it learns:
 
@@ -52,8 +53,8 @@ What to look at while it learns:
 - **Entropy** of the action falls: the three choices start equally likely, then the policy
   commits to one of them at each step.
 - In the viewer, an early snapshot shows a paddle that drifts while the ball falls beside
-  it; a late one follows the ball and waits under it. `--history-every 25` keeps a snapshot
-  every 25 updates; the studio's Time machine plays them side by side (PageDown, PageUp).
+  it; a late one follows the ball and waits under it. `--history-every 10` keeps a snapshot
+  every 10 updates; the studio's Time machine plays them side by side (PageDown, PageUp).
 - Press X in the viewer for the Decision X-ray: the probability of left, stay and right at
   each step, and the value the critic expects.
 

@@ -37,20 +37,19 @@ The task is C++ (`task.hpp`), so its libraries are built once. With an installed
 in this folder:
 
 ```
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="<where PPOStudio is installed>"
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="@PREFIX@"
 cmake --build build --config Release
 ```
 
-`<where PPOStudio is installed>` is the folder PPOStudio was installed in; `ppokit-new` prints
-the first line with it. The build copies `@NAME@_environment`, `@NAME@_visualiser`
-and `ppokit_graph_network` beside `project.json`: the folder is then ready for `ppokit-run`
-and `ppokit-studio`. Run the second command again after each change of the C++ or of
-`task.json`.
+The path at the end of the first line is the folder PPOStudio is installed in. The build
+copies `@NAME@_environment`, `@NAME@_visualiser` and `ppokit_graph_network` beside
+`project.json`: the folder is then ready for `ppokit-run` and `ppokit-studio`. Run the
+second command again after each change of the C++ or of `task.json`.
 
 ## Train it and watch it learn
 
 ```
-ppokit-run train --project . --updates 600 --until-passed @NAME@_validation --history-every 10
+@TRAIN@
 ppokit-run eval --project . --suite @NAME@_confirmation
 ppokit-run eval --replay --xray --project . --suite @NAME@_validation
 ppokit-viewer --view @NAME@_visualiser --replay checkpoints/evaluation_@NAME@_validation.ppkr
@@ -58,8 +57,10 @@ ppokit-viewer --view @NAME@_visualiser --replay checkpoints/evaluation_@NAME@_va
 
 Training stops as soon as `@NAME@_validation` passes (every 10 updates: 8 seeds, 4
 episodes each, success rate at least 0.9): on three seeds it took 50 to 120 updates, 10 to
-20 seconds on two cores. `@NAME@_confirmation` then checks the policy on 32 seeds it
-never met (success rate at least 0.8).
+20 seconds on two cores. With the curriculum switched on, the first line has
+`--until-curriculum` instead: training stops when the last stage is passed.
+`@NAME@_confirmation` then checks the policy on 32 seeds it never met (success rate at
+least 0.8).
 
 What to look at while it learns:
 

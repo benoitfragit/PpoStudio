@@ -525,7 +525,7 @@ void PrintUsage(std::ostream& stream)
     stream << "Run it from anywhere; --project is the folder that holds project.json.\n\n"
               "  train       learn, or continue from the last checkpoint\n"
               "  eval        measure a policy on a suite of eval/\n"
-              "  play        run a policy, for example to watch it in the viewer\n"
+              "  play        run a policy and print what each episode returned\n"
               "  timeline    replay what the agent could do at each saved step of its training\n"
               "  report      one HTML page that explains a run: start here when it does not learn\n"
               "  compare     two runs side by side\n"
@@ -620,34 +620,6 @@ eval::EvaluationSuite const* FindSuite(std::vector<eval::EvaluationSuite> const&
     return nullptr;
 }
 
-/**
- * @brief How to build a project made by ppokit-new, for a message: the two commands of its
- *        folder, or the folder above for a CMakeLists.txt of an older ppokit-new. Empty for a
- *        project without CMakeLists.txt, whose libraries are not ours to explain.
- */
-std::string HowToBuild(schema::Project const& project)
-{
-    std::error_code error;
-    fs::path const lists = project.root / "CMakeLists.txt";
-    if (!fs::is_regular_file(lists, error))
-    {
-        return {};
-    }
-    fs::path folder = fs::absolute(project.root, error).lexically_normal();
-    if (!folder.has_filename())
-    {
-        folder = folder.parent_path();
-    }
-    if (!tools::BuildsAlone(lists))
-    {
-        std::string const name = folder.filename().string();
-        return "Build it once from the folder that contains " + name + "/, with a CMakeLists.txt that has add_subdirectory("
-            + name + ") (README.md, \"Build it once\").";
-    }
-    tools::BuildCommands const commands = tools::ProjectBuildCommands(tools::InstalledPrefix());
-    return "Build it once, in the folder " + folder.string() + ":\n  " + commands.configure + "\n  " + commands.build;
-}
-
 /** @brief The library `name` of the project, or a message saying where it was looked for. */
 fs::path RequireLibrary(schema::Project const& project, std::string const& name, char const* role)
 {
@@ -660,12 +632,7 @@ fs::path RequireLibrary(schema::Project const& project, std::string const& name,
     if (found.empty())
     {
         // The environment is what the build of the project makes: without it, the project is not built.
-        std::string const build = std::string(role) == "environment" ? HowToBuild(project) : std::string();
-        if (!build.empty())
-        {
-            throw std::runtime_error("the project '" + project.name + "' is not built yet: its library " + name
-                + " is not beside project.json.\n" + build);
-        }
+        if (std::string(role) == "environment") tools::RequireBuilt(project);
         throw std::runtime_error(std::string(role) + " library '" + name
             + "' not found in the project folder nor among the libraries of the build");
     }
@@ -2964,6 +2931,70 @@ int StoppedExitCode(Options const& options, std::uint64_t updates)
     return NotPassedExitCode;
 }
 
+/**
+ * @brief `path` as an argument of a line to copy: as it is when it has only letters, digits
+ *        and `_ - . /` (the current folder, a file of it), between quotes otherwise.
+ */
+std::string PathArgument(fs::path const& path)
+{
+    std::string const text = path.string();
+    bool const plain = !text.empty() && text.front() != '-'
+        && std::all_of(text.begin(), text.end(), [](unsigned char const character) {
+               return std::isalnum(character) != 0 || character == '_' || character == '-' || character == '.'
+                   || character == '/';
+           });
+    return plain ? text : tools::QuotedPath(path);
+}
+
+/** @brief The library of the project's Visualiseur, the view ppokit-viewer draws with; empty without one. */
+fs::path VisualiserLibrary(RunSetup const& setup)
+{
+    for (schema::ObserverSpec const& observer : setup.graphs.observers)
+    {
+        auto const config = nlohmann::json::parse(observer.config, nullptr, false);
+        if (observer.component.library && config.is_object() && config.contains("port")) return observer.component.library->Path();
+    }
+    return {};
+}
+
+/**
+ * @brief What to do after a training, for someone at a terminal: the lines of the project's
+ *        README.md that evaluate the agent and show it, with the project as it was given.
+ * @details Evaluated on the suite kept for the final check when there is one (it does not run
+ * during training: the confirmation suite of the templates), else on the suites of eval/.
+ * Watched, for a project with a Visualiseur: a replay of the suite that followed the
+ * training, then the viewer on it. Without one, or without a suite to replay, play prints
+ * what each episode returned.
+ */
+void PrintNextSteps(RunSetup const& setup, Options const& options)
+{
+    auto const& suites = setup.suites;
+    auto const duringTraining = [](eval::EvaluationSuite const& suite) { return suite.everyUpdates != 0; };
+    auto const confirmation = std::find_if_not(suites.begin(), suites.end(), duringTraining);
+    auto const followed = std::find_if(suites.begin(), suites.end(), duringTraining);
+    std::string const project = PathArgument(options.project);
+    std::cout << "Next:\n";
+    // eval needs a suite; a project without one has play.
+    if (!suites.empty())
+        std::cout << "  evaluate it:  ppokit-run eval --project " << project
+                  << (confirmation == suites.end() ? std::string() : " --suite " + confirmation->name) << '\n';
+    fs::path view = VisualiserLibrary(setup);
+    if (view.empty() || suites.empty())
+    {
+        std::cout << "  play it:      ppokit-run play --project " << project << std::endl;
+        return;
+    }
+    // Beside project.json, the viewer finds it by its name, as project.json and network.json do.
+    std::error_code error;
+    if (fs::equivalent(view.parent_path(), setup.project.root, error)) view = setup.project.root / view.stem();
+    std::string const& suite = (followed == suites.end() ? suites.front() : *followed).name;
+    std::cout << "  watch it:     ppokit-run eval --replay --xray --project " << project << " --suite " << suite << '\n'
+              << "                ppokit-viewer --view " << PathArgument(view.lexically_normal()) << " --replay "
+              << PathArgument(eval::EvaluationReportPath(setup.project.Checkpoints(), suite).replace_extension(".ppkr")
+                      .lexically_normal())
+              << std::endl;
+}
+
 /** @brief The files a training run owns: whoever holds their writer lock holds the run of the project. */
 std::vector<fs::path> TrainingOutputs(schema::Project const& project)
 {
@@ -3022,10 +3053,15 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     if (curriculumFile.empty())
     {
         if (generation) pausedCurriculum = CurriculumToCarry(DecodeTrainingState(generation->state), generation->update);
+        // A curriculum that never ran and is switched off in project.json, as in every new
+        // project, has nothing to say: the line is for a choice of this run, or a progress to keep.
         if (!project.externalCurriculum.empty())
-            std::cout << "Curriculum switched off "
-                      << (options.noCurriculum ? "by --no-curriculum" : "in " + project.Manifest().filename().string())
-                      << ": standard training (its stages are kept).\n";
+        {
+            if (options.noCurriculum || pausedCurriculum)
+                std::cout << "Curriculum switched off "
+                          << (options.noCurriculum ? "by --no-curriculum" : "in " + project.Manifest().filename().string())
+                          << ": standard training (its stages are kept).\n";
+        }
         else if (pausedCurriculum)
             std::cout << "No curriculum runs: standard training.\n";
         if (pausedCurriculum)
@@ -3183,8 +3219,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     if (history.every != 0 && !resume) SnapshotHistory(*trainee, checkpoints, boundary, history);
     auto const start = std::chrono::steady_clock::now();
     auto curriculumStageStarted = start;
-    std::cout << "Training environment seed " << environmentSeed << ", checkpoint every " << saveEvery
-              << ", budget " << (absoluteLimit ? "absolute" : "additional") << ".\n";
+    std::cout << "Training environment seed " << environmentSeed << ", checkpoint every " << saveEvery << ".\n";
     AnnounceCollection(setup, environments);
     if (curriculum)
         std::cout << "Curriculum stage " << curriculum->Stage() + 1 << "/" << curriculum->Stages()
@@ -3383,6 +3418,8 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         {
             std::cout << "Suite '" << options.untilPassed << "' passed at update " << updates << ", checkpoint saved."
                       << std::endl;
+            // The Studio has its buttons for what comes next.
+            if (!control) PrintNextSteps(setup, options);
             return 0;
         }
         if (outOfTime)
@@ -3411,6 +3448,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         std::cout << "Suite '" << options.untilPassed << "' did not pass by update " << updates << ".\n";
         return NotPassedExitCode;
     }
+    if (!control) PrintNextSteps(setup, options);
     return 0;
 }
 
@@ -3628,10 +3666,10 @@ SelectedPolicy ChoosePolicy(RunSetup const& setup, Options const& options, eval:
     if (result.digest.empty()) result.digest = artifacts::Sha256OfFile(result.file);
     if (artifacts::Sha256OfFile(result.file) != result.digest)
         throw std::runtime_error("resolved policy SHA-256 mismatch at " + result.file.string());
+    // Two lines the Studio reads (editor::LoadedModelTracker): the model, then its digest and update.
     std::cout << "Model " << result.role << "  " << fs::absolute(result.file).lexically_normal().string()
-              << "\nSHA-256 " << result.digest << "  update "
-              << (result.update ? std::to_string(*result.update) : "unknown") << "  contract " << setup.task.contract
-              << "\nEnvironment " << setup.environment->Path().string() << "\nNetwork " << setup.network->Path().string() << std::endl;
+              << "\nSHA-256 " << result.digest << "  update " << (result.update ? std::to_string(*result.update) : "unknown")
+              << (setup.task.contract.empty() ? std::string() : "  contract " + setup.task.contract) << std::endl;
     return result;
 }
 
@@ -4466,6 +4504,8 @@ int main(int argc, char** argv)
             // Measured on a copy: the project keeps its checkpoints and journal untouched.
             fs::path const source = options.project;
             if (!options.json.empty()) options.json = fs::absolute(options.json);
+            // Asked of the project itself: its copy would name a folder that is gone when the message is read.
+            tools::RequireBuilt(schema::LoadProject(source));
             // Installed before the copy, destroyed after it: a signal never leaves the copy behind.
             tools::StopSignals const stopSignals(BenchStopNotice);
             ProjectCopy const copy(source);

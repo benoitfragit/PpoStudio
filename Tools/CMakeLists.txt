@@ -10,7 +10,7 @@ target_compile_features(ppokit_policy_export PUBLIC cxx_std_17)
 target_link_libraries(ppokit_policy_export PUBLIC PPOKit::Schema PPOKit::Core PPOKit::Training PPOKit::Artifacts)
 
 # ppokit-new <name> [--into DIR] [--template NAME] [--curriculum] and the studio's "New project": a project
-# that already trains, and the two commands that build it (new/project_build.cpp).
+# that already trains, and the lines that build it (new/project_build.cpp).
 add_library(ppokit_scaffold STATIC new/scaffold.cpp new/project_build.cpp)
 add_library(PPOKit::Scaffold ALIAS ppokit_scaffold)
 target_include_directories(ppokit_scaffold PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/new/include")

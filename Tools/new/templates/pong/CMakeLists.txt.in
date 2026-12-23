@@ -1,5 +1,5 @@
 # The @NAME@ project, built from this folder against an installed PPOStudio:
-#   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="<where PPOStudio is installed>"
+#   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="@PREFIX@"
 #   cmake --build build --config Release
 cmake_minimum_required(VERSION 3.21)
 project(@TYPE@ LANGUAGES CXX)
@@ -26,21 +26,15 @@ set_target_properties(@NAME@_visualiser PROPERTIES CXX_VISIBILITY_PRESET hidden 
 add_dependencies(@NAME@_visualiser @NAME@_environment)
 ppokit_register_program(@NAME@_visualiser)
 
-# Built against an installed PPOStudio (find_package(PPOStudio)), the three libraries of the
-# project are copied beside project.json after each build: the installed ppokit-run and
-# ppokit-studio look for them there.
+# The installed ppokit-run and ppokit-studio look for the three libraries of the project beside
+# project.json. Built against an installed PPOStudio (find_package(PPOStudio)), every build
+# copies them there: also one that has nothing to compile, when a copy is missing.
 get_target_property(_@NAME@_installed_sdk PPOKit::Core IMPORTED)
 if (_@NAME@_installed_sdk)
-    # One command per library: a build that only relinks the environment (you changed the
-    # task) must copy it too.
-    add_custom_command(TARGET @NAME@_environment POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "$<TARGET_FILE:@NAME@_environment>" "$<TARGET_FILE:ppokit_graph_network>" "${CMAKE_CURRENT_SOURCE_DIR}"
-        COMMENT "Copying the environment and network libraries of @NAME@ beside project.json"
-        VERBATIM)
-    add_custom_command(TARGET @NAME@_visualiser POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "$<TARGET_FILE:@NAME@_visualiser>" "${CMAKE_CURRENT_SOURCE_DIR}"
-        COMMENT "Copying the visualiser of @NAME@ beside project.json"
+    add_custom_target(@NAME@_libraries ALL
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:@NAME@_environment>"
+            "$<TARGET_FILE:@NAME@_visualiser>" "$<TARGET_FILE:ppokit_graph_network>" "${CMAKE_CURRENT_SOURCE_DIR}"
+        DEPENDS @NAME@_environment @NAME@_visualiser
+        COMMENT "Copying the libraries of @NAME@ beside project.json"
         VERBATIM)
 endif()

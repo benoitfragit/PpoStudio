@@ -1,10 +1,13 @@
 /**
  * @file new/project_build.cpp
- * @brief The commands that build a project made by ppokit-new (ppokit/tools/project_build.hpp).
+ * @brief The lines that build a project made by ppokit-new (ppokit/tools/project_build.hpp).
  */
 #include "ppokit/tools/project_build.hpp"
 
+#include <cctype>
+#include <cstddef>
 #include <fstream>
+#include <string_view>
 #include <system_error>
 
 #if defined(_WIN32)
@@ -16,20 +19,73 @@
 
 namespace ppokit::tools {
 
-BuildCommands ProjectBuildCommands(std::filesystem::path const& prefix)
+std::string QuotedPath(std::filesystem::path const& path)
 {
-    // Forward slashes: CMake reads them on every system, and no shell takes them for an escape.
-    std::string const where = prefix.empty() ? std::string(InstalledPrefixPlaceholder) : prefix.generic_string();
-    return {"cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=\"" + where + "\"",
+    return "\"" + path.string() + "\"";
+}
+
+std::string PrefixText(std::filesystem::path const& prefix)
+{
+    return prefix.empty() ? std::string(InstalledPrefixPlaceholder) : prefix.generic_string();
+}
+
+std::string ProjectBuild::Text(std::string const& indent) const
+{
+    std::string text;
+    for (std::string const& line : lines)
+    {
+        text += indent + line + "\n";
+    }
+    return text;
+}
+
+ProjectBuild HowToBuild(std::filesystem::path const& folder, std::filesystem::path const& prefix)
+{
+    ProjectBuild build;
+    // "my_game", not "my_game/": the folder has a name, and no quote follows a backslash.
+    std::filesystem::path named = folder.lexically_normal();
+    if (!named.has_filename() && named.has_parent_path())
+    {
+        named = named.parent_path();
+    }
+    std::filesystem::path const lists = named / "CMakeLists.txt";
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(lists, error))
+    {
+        return build;
+    }
+    if (!BuildsAlone(lists))
+    {
+        std::string const name = named.filename().string();
+        build.hint = "Build it from the folder above, with a CMakeLists.txt that has add_subdirectory(" + name
+            + "): see \"Build it once\" in its README.md.";
+        return build;
+    }
+    build.lines = {"cd " + QuotedPath(named),
+        "cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=\"" + PrefixText(prefix) + "\"",
         "cmake --build build --config Release"};
+    return build;
 }
 
 bool BuildsAlone(std::filesystem::path const& cmakeLists)
 {
+    constexpr std::string_view Command = "project";
     std::ifstream file(cmakeLists);
     for (std::string line; std::getline(file, line);)
     {
-        if (line.rfind("project(", 0) == 0)
+        std::size_t at = line.find_first_not_of(" \t");
+        if (at == std::string::npos || line.size() - at <= Command.size())
+        {
+            continue;
+        }
+        bool named = true;
+        for (std::size_t index = 0; index < Command.size(); ++index)
+        {
+            named = named && std::tolower(static_cast<unsigned char>(line[at + index])) == Command[index];
+        }
+        // CMake allows spaces between the name of a command and its parenthesis.
+        at = line.find_first_not_of(" \t", at + Command.size());
+        if (named && at != std::string::npos && line[at] == '(')
         {
             return true;
         }

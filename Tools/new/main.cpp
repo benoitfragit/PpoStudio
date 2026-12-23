@@ -47,39 +47,28 @@ void PrintTemplates(std::ostream& stream)
     }
 }
 
-/** @brief `folder` as a shell takes it: between quotes when it has a space. */
-std::string ShellPath(std::filesystem::path const& folder)
-{
-    std::string const text = folder.string();
-    return text.find(' ') == std::string::npos ? text : "\"" + text + "\"";
-}
-
 /**
  * @brief What to do with the new project: the lines printed after "Created".
- * @details The three lines of step 1 are copied as they are, on Linux and on Windows: the
- * folder is the one just written, and the installation is the one this program runs from.
+ * @details The three lines of step 1 are copied as they are, in bash, PowerShell or cmd: the
+ * folder is the one just written, and the installation is the one this program runs from
+ * (tools::HowToBuild). The line of step 2 trains the project as its README.md says.
  */
 void PrintNextSteps(std::ostream& stream, std::filesystem::path const& folder, std::string const& name,
-    ppokit::tools::ProjectTemplate const& chosen)
+    ppokit::tools::ProjectTemplate const& chosen, bool curriculum)
 {
     std::string targets = name + "_environment";
     if (chosen.watchable)
     {
         targets += " and " + name + "_visualiser";
     }
-    ppokit::tools::BuildCommands const commands = ppokit::tools::ProjectBuildCommands(ppokit::tools::InstalledPrefix());
+    ppokit::tools::ProjectBuild const build = ppokit::tools::HowToBuild(folder, ppokit::tools::InstalledPrefix());
     stream << "Next:\n"
            << "  1. build it once (it builds " << targets << "):\n"
-           << "       cd " << ShellPath(folder) << "\n"
-           << "       " << commands.configure << "\n"
-           << "       " << commands.build << "\n"
+           << build.Text("       ")
            << "  2. open the folder in ppokit-studio: Train, Evaluate, Play\n"
-           << "     or stay in the terminal: ppokit-run train --project .";
-    if (chosen.watchable)
-    {
-        stream << " --until-passed " << chosen.ValidationSuite(name) << " --updates 2000";
-    }
-    stream << "\nSee " << (folder / "README.md").generic_string() << " to make it your own task.\n";
+           << "     or stay in the terminal:\n"
+           << "       " << chosen.TrainCommand(name, curriculum) << "\n"
+           << "See " << (folder / "README.md").generic_string() << " to make it your own task.\n";
 }
 
 } // namespace
@@ -128,7 +117,7 @@ int main(int argc, char** argv)
         std::filesystem::path const folder =
             ppokit::tools::WriteNewProject(name, into, enableCurriculum, projectTemplate).lexically_normal();
         std::cout << "Created " << folder.string() << ".\n";
-        PrintNextSteps(std::cout, folder, name, *ppokit::tools::FindProjectTemplate(projectTemplate));
+        PrintNextSteps(std::cout, folder, name, *ppokit::tools::FindProjectTemplate(projectTemplate), enableCurriculum);
     }
     catch (std::invalid_argument const& error)
     {

@@ -19,28 +19,56 @@ set(configure "cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PAT
 expect_steps(my_game "" "Created my_game.
 Next:
   1. build it once (it builds my_game_environment):
-       cd my_game
+       cd \"my_game\"
        ${configure}
        cmake --build build --config Release
   2. open the folder in ppokit-studio: Train, Evaluate, Play
-     or stay in the terminal: ppokit-run train --project .
+     or stay in the terminal:
+       ppokit-run train --project .
 See my_game/README.md to make it your own task.
 ")
+# The line of step 2 is the one of the project's README.md: the updates and the history of the
+# studio's Train, so that the Time machine has snapshots whichever way the project was trained.
 expect_steps(my_pong "--template;pong" "Created my_pong.
 Next:
   1. build it once (it builds my_pong_environment and my_pong_visualiser):
-       cd my_pong
+       cd \"my_pong\"
        ${configure}
        cmake --build build --config Release
   2. open the folder in ppokit-studio: Train, Evaluate, Play
-     or stay in the terminal: ppokit-run train --project . --until-passed my_pong_validation --updates 2000
+     or stay in the terminal:
+       ppokit-run train --project . --updates 800 --until-passed my_pong_validation --history-every 10
 See my_pong/README.md to make it your own task.
 ")
-
-# A folder with a space is quoted where a shell would split it.
-execute_process(COMMAND "${NEW}" my_team --template team --into "my projects" WORKING_DIRECTORY "${WORK}"
-    RESULT_VARIABLE result OUTPUT_VARIABLE printed ERROR_VARIABLE printed)
-if (NOT result EQUAL 0 OR NOT printed MATCHES "\n       cd \"my projects[/\\\\]my_team\"\r?\n")
-    message(FATAL_ERROR "ppokit-new --into \"my projects\" (${result}) printed:\n${printed}")
+# With its curriculum switched on, a training ends with the last stage: --until-passed would stop in the first.
+expect_steps(my_squad "--template;team;--curriculum" "Created my_squad.
+Next:
+  1. build it once (it builds my_squad_environment and my_squad_visualiser):
+       cd \"my_squad\"
+       ${configure}
+       cmake --build build --config Release
+  2. open the folder in ppokit-studio: Train, Evaluate, Play
+     or stay in the terminal:
+       ppokit-run train --project . --until-curriculum --history-every 10
+See my_squad/README.md to make it your own task.
+")
+file(READ "${WORK}/my_squad/README.md" readme)
+if (NOT readme MATCHES "\nppokit-run train --project \\. --until-curriculum --history-every 10\n" OR readme MATCHES "until-passed")
+    message(FATAL_ERROR "the README of a project created with --curriculum must give the line ppokit-new printed:\n${readme}")
 endif()
+
+# A path is always between double quotes, which bash, PowerShell and cmd read the same way:
+# a space, a parenthesis or an & in it would otherwise split the line or end it.
+foreach(into "my projects" "games(old)" "R&D")
+    string(MAKE_C_IDENTIFIER "in_${into}" name)
+    string(TOLOWER "${name}" name)
+    execute_process(COMMAND "${NEW}" ${name} --into "${into}" WORKING_DIRECTORY "${WORK}"
+        RESULT_VARIABLE result OUTPUT_VARIABLE printed ERROR_VARIABLE printed)
+    string(REPLACE "\r\n" "\n" printed "${printed}")
+    string(REPLACE "\\" "/" printed "${printed}")
+    string(FIND "${printed}" "\n       cd \"${into}/${name}\"\n" quoted)
+    if (NOT result EQUAL 0 OR quoted EQUAL -1)
+        message(FATAL_ERROR "ppokit-new --into \"${into}\" (${result}) printed:\n${printed}")
+    endif()
+endforeach()
 message(STATUS "ppokit-new prints the commands to copy")
