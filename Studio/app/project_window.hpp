@@ -31,7 +31,6 @@
 #include "ppokit/editor/train_start.hpp"
 #include "ppokit/ipc/control.hpp"
 #include "ppokit/schema/project.hpp"
-#include "ppokit/tools/project_build.hpp"
 
 #include <array>
 #include <chrono>
@@ -184,12 +183,11 @@ public:
     /** @brief Whether a replay viewer waits for the previous viewer to exit before it starts. */
     bool ReplayViewerPending() const noexcept { return pendingReplay_.has_value(); }
     /**
-     * @brief How to build the project, while one of its libraries is not built yet: the lines
-     *        ppokit-new prints (tools::HowToBuild), or a hint for a project that has none. Nothing
-     *        once it is built. Until then Train, Evaluate, Play, Build timeline and the search of
-     *        settings start nothing and say NotBuiltStatus in Status(); the Overview shows the lines.
+     * @brief Whether one of the libraries of the project is not built yet. Until it is, Train,
+     *        Evaluate, Play, Build timeline and the search of settings start nothing and say
+     *        NotBuiltStatus in Status(); the Overview links to the README.md that says how.
      */
-    std::optional<tools::ProjectBuild> NotBuilt() const;
+    bool NotBuilt() const { return !MissingLibraries().empty(); }
     /** @brief What Status() says when a launch is refused because the project is not built yet. */
     static constexpr char NotBuiltStatus[] = "Not built yet: see the Overview.";
     /** @brief The tooltip of Train, Evaluate and Play while the project is not built yet. */

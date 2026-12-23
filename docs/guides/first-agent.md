@@ -51,7 +51,7 @@ folder, then click **Create**.
 ## 2. Build the game once
 
 The game is a small C++ library. The Studio opens the new project on **Overview**, which says **Not
-built yet** and shows three lines, with your own folders:
+built yet**. Open a terminal (PowerShell on Windows) and type these three lines, with your own folders:
 
 ```sh
 cd "/home/you/mypong"
@@ -59,8 +59,9 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="/home/you/pp
 cmake --build build --config Release
 ```
 
-Click **Copy**, paste them into a terminal (PowerShell on Windows) and press Enter. When the build ends,
-the Studio sees it by itself: **Train** lights up.
+The first folder is the one of the project, the second the one PPOStudio is installed in. **How to build
+it**, on the Overview, opens the `README.md` of the project, which has the lines with your folder of
+PPOStudio already in place. When the build ends, the Studio sees it by itself: **Train** lights up.
 
 ## 3. Train
 

@@ -215,6 +215,8 @@ PageInfo const& InfoOf(Section section) noexcept
     return OverviewPages[0];
 }
 
+/** @brief What ppokit-new writes beside project.json for its reader: how to build the project, first. */
+constexpr char ReadmeFile[] = "README.md";
 /** @brief What the state of the run says while `ppokit-run timeline` runs. */
 constexpr char TimelineVerb[] = "Building timeline";
 /** @brief How the console echoes the command of a timeline: the start of the line and the command word. */
@@ -607,7 +609,7 @@ void ProjectWindow::RefreshTrainStart()
     waitingWeights_.clear();
     ReadRewardWeights();
     bool const wasNotBuilt = notBuilt_;
-    notBuilt_ = NotBuilt().has_value();
+    notBuilt_ = NotBuilt();
     if (wasNotBuilt && !notBuilt_ && network_)
     {
         // Built in a terminal meanwhile: the libraries the network names are there now.
@@ -1331,25 +1333,6 @@ std::vector<std::string> ProjectWindow::MissingLibraries() const
     return missing;
 }
 
-std::optional<tools::ProjectBuild> ProjectWindow::NotBuilt() const
-{
-    if (MissingLibraries().empty())
-    {
-        return std::nullopt;
-    }
-    // The installation the project is built against is the one of the program that trains it.
-    std::filesystem::path const runner = schema::FindProgram(project_, schema::ProjectCommand::Train, programs_);
-    std::error_code error;
-    tools::ProjectBuild build =
-        tools::HowToBuild(std::filesystem::absolute(project_.root, error), tools::InstalledPrefixOf(runner));
-    if (build.lines.empty() && build.hint.empty())
-    {
-        // No CMakeLists.txt: the libraries are made another way.
-        build.hint = "Put its libraries beside project.json.";
-    }
-    return build;
-}
-
 bool ProjectWindow::RefuseWithoutLibraries()
 {
     if (!NotBuilt())
@@ -1472,6 +1455,7 @@ OverviewModel ProjectWindow::Overview() const
     // A project copied with its models has no journal: it is trained all the same.
     model.trained = model.journal || latest || HasBest();
     model.notBuilt = NotBuilt();
+    model.readme = std::filesystem::exists(project_.root / ReadmeFile);
     model.parts = PartsOfProject();
     model.guide = GuideOfProject(model.journal ? *log : none);
     if (!model.trained)
@@ -2287,6 +2271,11 @@ void ProjectWindow::DrawOverview()
     if (click.run)
     {
         section_ = Section::Run;
+    }
+    else if (click.readme)
+    {
+        std::filesystem::path const readme = project_.root / ReadmeFile;
+        if (!OpenWithDefaultProgram(readme)) Report("No program opens " + readme.u8string() + ".", true);
     }
     else if (click.part)
     {

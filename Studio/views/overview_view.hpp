@@ -27,7 +27,6 @@
 #include "ppokit/editor/train_start.hpp"
 #include "ppokit/eval/best_store.hpp"
 #include "ppokit/runtime/run_log.hpp"
-#include "ppokit/tools/project_build.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -98,11 +97,13 @@ struct OverviewModel final
     /** @brief The parts of the project, in the order of the menu. */
     std::vector<OverviewPart> parts;
     /**
-     * @brief Set while a library of the project is not built yet: the lines to copy into a
-     *        terminal (tools::HowToBuild, those ppokit-new prints), or its hint for a project that
-     *        has none. The Overview then says "Not built yet" before anything about training.
+     * @brief True while a library of the project is not built yet. The Overview then says "Not
+     *        built yet" before anything about training, and links to the README.md, which has the
+     *        commands: the Studio builds nothing and shows no command.
      */
-    std::optional<tools::ProjectBuild> notBuilt;
+    bool notBuilt = false;
+    /** @brief Whether the project has a README.md to open; without one its libraries are made another way. */
+    bool readme = false;
     /** @brief When the last training wrote its journal ("today 06:10"). */
     std::string when;
     /** @brief How long the training ran ("2 h 04 min"). */
@@ -125,8 +126,6 @@ struct OverviewState final
     bool guideShown = false;
     /** @brief The step whose explanation is shown under the boxes, in OverviewGuide::pipeline. */
     std::size_t step = 0;
-    /** @brief When Copy last put the build lines in the clipboard (ImGui::GetTime), for its "Copied"; negative: never. */
-    double copiedAt = -1.;
 };
 
 /**
@@ -182,6 +181,8 @@ struct OverviewClick final
 {
     /** @brief "Open progress". */
     bool run = false;
+    /** @brief "How to build it": the README.md of the project. */
+    bool readme = false;
     /** @brief The name of a part, by its position in OverviewModel::parts. */
     std::optional<std::size_t> part;
 };

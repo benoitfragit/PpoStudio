@@ -16,7 +16,6 @@
 #include "ppokit/editor/tune_document.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/schema/project.hpp"
-#include "ppokit/tools/project_build.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -930,11 +929,11 @@ std::string ViewText(std::string const& frame)
 }
 
 /**
- * @brief Middle of the Copy button of the build lines, found as the mouse finds it: the point
- *        under which that button is the hovered item. Negative when no point has it.
+ * @brief Middle of the link "How to build it", found as the mouse finds it: the point under
+ *        which that link is the hovered item. Negative when no point has it.
  */
 template<typename View>
-ImVec2 CopyBuildButton(View& view)
+ImVec2 BuildLink(View& view)
 {
     ImGuiContext const& context = *ImGui::GetCurrentContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -947,8 +946,8 @@ ImVec2 CopyBuildButton(View& view)
             Frame(view);
             for (ImGuiWindow const* window : context.Windows)
             {
-                // The button stands in the window that draws the Overview, under no other identifier.
-                if (context.HoveredId != 0 && context.HoveredId == ImHashStr("###copy-build", 0, window->ID))
+                // The link stands in the window that draws the Overview, under no other identifier.
+                if (context.HoveredId != 0 && context.HoveredId == ImHashStr("How to build it", 0, window->ID))
                 {
                     found = ImVec2(x, y);
                 }
@@ -978,10 +977,9 @@ bool InOrder(std::string const& text, std::vector<std::string> const& parts)
 
 /**
  * @brief A project whose library is not built: nothing starts, and the Overview says "Not
- *        built yet" with the three lines ppokit-new prints and one Copy button, which puts
- *        them in the clipboard; Train, Evaluate and Play say "Not built yet." when hovered. A
- *        project of an older ppokit-new, or without CMakeLists.txt, gets its sentence instead.
- *        Once the library is there, the same window trains it.
+ *        built yet" with a link to its README.md, which has the commands: the Studio builds
+ *        nothing and shows no command. Train, Evaluate and Play say "Not built yet." when
+ *        hovered. Once the library is there, the same window trains it.
  */
 void UnbuiltProject(std::filesystem::path const& folder)
 {
@@ -1003,40 +1001,18 @@ void UnbuiltProject(std::filesystem::path const& folder)
         "Train starts nothing on an unbuilt project and sends to the Overview: " + window.Status());
     Check(!window.LaunchTimeline("") && window.Status() == studio::ProjectWindow::NotBuiltStatus, "so does Build timeline");
 
-    // The lines are those ppokit-new prints and ppokit-run gives, for the full path of the folder.
-    std::filesystem::path const full = std::filesystem::absolute(folder);
-    tools::ProjectBuild const expected = tools::HowToBuild(full, tools::InstalledPrefixOf(RunnerProgram()));
-    std::optional<tools::ProjectBuild> const shown = window.Overview().notBuilt;
-    Check(shown && shown->hint.empty() && shown->lines == expected.lines && shown->lines.size() == 3
-            && shown->lines[0] == "cd \"" + full.string() + "\""
-            && shown->lines[1].rfind("cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=\"", 0) == 0
-            && shown->lines[2] == "cmake --build build --config Release",
-        "the Overview of an unbuilt project has the three lines to copy" + (shown ? ": " + shown->Text() : std::string()));
-    if (!shown || shown->lines.size() != 3)
-    {
-        return;
-    }
+    std::ofstream(folder / "README.md") << "# Never built\n\n## Build it once\n";
     window.Show(Section::Overview);
+    Check(window.Overview().notBuilt && window.Overview().readme, "the Overview knows that the project is not built, and its README.md");
     Frame(window);
     std::string text;
     Frame(window, &text);
     std::string const view = ViewText(text);
-    Check(InOrder(view, {"Not built yet", "In a terminal:", shown->lines[0], shown->lines[1], shown->lines[2], "Copy"}),
-        "the Overview says Not built yet, then the lines, each on its own, then Copy: [" + view + "]");
-    Check(view.find("Build the project first") == std::string::npos && view.find("(not built yet") == std::string::npos
+    Check(InOrder(view, {"Not built yet", "How to build it"}), "the Overview says Not built yet and links to the README.md: [" + view + "]");
+    Check(view.find("cmake") == std::string::npos && view.find("Build the project first") == std::string::npos
             && view.find("Not trained yet") == std::string::npos && view.find("Press Train to start.") == std::string::npos,
-        "and neither a sentence that holds the commands nor a step that cannot be done yet: [" + view + "]");
-
-    // One Copy button: the three lines go to the clipboard, each ended, ready to paste in a terminal.
-    ImGui::SetClipboardText("something copied before");
-    ImVec2 const copy = CopyBuildButton(window);
-    Check(copy.x >= 0.F, "the Overview of an unbuilt project has a Copy button");
-    Click(window, copy);
-    char const* const clipboard = ImGui::GetClipboardText();
-    Check(clipboard != nullptr && std::string(clipboard) == shown->lines[0] + "\n" + shown->lines[1] + "\n" + shown->lines[2] + "\n",
-        std::string("Copy puts the three lines in the clipboard: [") + (clipboard ? clipboard : "") + "]");
-    Frame(window, &text);
-    Check(ViewText(text).find("Copied") != std::string::npos, "the button says that it copied: [" + ViewText(text) + "]");
+        "and neither a command nor a step that cannot be done yet: [" + view + "]");
+    Check(BuildLink(window).x >= 0.F, "the link is there to click");
 
     // Hovering the launch buttons says it in three words before any click, and a click then starts nothing.
     studio::ProjectWindow idle(folder, {RunnerProgram()});
@@ -1061,30 +1037,17 @@ void UnbuiltProject(std::filesystem::path const& folder)
     }
     Check(explained && !idle.Running() && idle.Status().empty(), "hovering Train on an unbuilt project says Not built yet.");
 
-    // A CMakeLists.txt of an older ppokit-new declares no project: built from the folder above, in one sentence.
-    std::ofstream(folder / "CMakeLists.txt") << "add_library(never_built_environment SHARED environment.cpp)\n";
-    std::string const above = "Build it from the folder above, with a CMakeLists.txt that has add_subdirectory("
-        + folder.filename().string() + "): see \"Build it once\" in its README.md.";
-    std::optional<tools::ProjectBuild> const older = window.Overview().notBuilt;
-    Check(older && older->lines.empty() && older->hint == above,
-        "a project of an older ppokit-new keeps the folder above" + (older ? ": " + older->hint : std::string()));
     // The page reads the project again every second: nobody has to reopen it.
     auto const readAgain = [&window, &text] {
         std::this_thread::sleep_for(std::chrono::milliseconds(1100));
         Frame(window);
         Frame(window, &text);
     };
+    // A project without README.md: its libraries are made another way.
+    std::filesystem::remove(folder / "README.md");
     readAgain();
-    Check(InOrder(ViewText(text), {"Not built yet", "Build it from the folder above"})
-            && ViewText(text).find("cmake -S") == std::string::npos && ViewText(text).find("In a terminal:") == std::string::npos
-            && CopyBuildButton(window).x < 0.F,
-        "its Overview gives that sentence, without lines that would not build it: [" + ViewText(text) + "]");
-
-    // Without CMakeLists.txt the libraries are made another way.
-    std::filesystem::remove(folder / "CMakeLists.txt");
-    std::optional<tools::ProjectBuild> const foreign = window.Overview().notBuilt;
-    Check(foreign && foreign->lines.empty() && foreign->hint == "Put its libraries beside project.json.",
-        "a project without CMakeLists.txt is told where its libraries go");
+    Check(InOrder(ViewText(text), {"Not built yet", "Put its libraries beside project.json."}) && BuildLink(window).x < 0.F,
+        "a project without README.md is told where its libraries go: [" + ViewText(text) + "]");
 
     // The build puts the library beside project.json: the window that was open sees it, and trains.
     std::vector<std::filesystem::path> const places = schema::LocalLibraryFiles(project, project.environmentLibrary);
@@ -1137,6 +1100,7 @@ struct OverviewHost final
     studio::OverviewModel model;
     studio::OverviewState state;
     bool openRun = false;
+    bool openReadme = false;
     /** @brief Middle of the "Open progress" link: it ends the first line of the reading column. */
     ImVec2 link{};
     float columnHeight = 0.F;
@@ -1147,7 +1111,9 @@ struct OverviewHost final
         float const column = std::min(ImGui::GetContentRegionAvail().x,
             studio::ViewColumnWidth * ImGui::GetFontSize() / studio::StudioFontSize);
         link = ImVec2(start.x + column - ImGui::CalcTextSize("Open progress").x * 0.5F, start.y + ImGui::GetTextLineHeight() * 0.5F);
-        openRun = studio::DrawOverview(model, state).run || openRun;
+        studio::OverviewClick const click = studio::DrawOverview(model, state);
+        openRun = click.run || openRun;
+        openReadme = click.readme || openReadme;
         columnHeight = ImGui::GetItemRectSize().y;
     }
 };
@@ -1324,54 +1290,28 @@ void OverviewFigures()
     Check(text.find("Not trained yet") != std::string::npos && text.find("Press Train to start.") != std::string::npos
             && text.find("BEST") == std::string::npos && text.find("Open progress") == std::string::npos,
         "never trained: the next step, and no figure: [" + text + "]");
-    // Not built: said before anything about training, with the lines to copy, each on its own, and one Copy.
-    tools::ProjectBuild build;
-    build.lines = {"cd \"/home/me/my games(old)/team\"",
-        "cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=\"/opt/ppostudio\"",
-        "cmake --build build --config Release"};
-    host.model.notBuilt = build;
+    // Not built: said before anything about training, with one link to the README.md and no command.
+    host.model.notBuilt = true;
+    host.model.readme = true;
     Frame(host, &text);
-    Check(InOrder(text, {"Not built yet", "In a terminal:", build.lines[0] + "\n", build.lines[1] + "\n", build.lines[2] + "\n", "Copy"})
-            && text.find("Not trained yet") == std::string::npos && text.find("Press Train to start.") == std::string::npos
-            && text.find("Build the project first") == std::string::npos,
-        "never trained and not built: Not built yet and the lines to copy instead: [" + text + "]");
-    ImGui::SetClipboardText("");
-    ImVec2 const copy = CopyBuildButton(host);
-    Check(copy.x >= 0.F, "the lines have a Copy button");
-    Click(host, copy);
-    Check(std::string(ImGui::GetClipboardText()) == build.Text() && build.Text() == build.lines[0] + "\n" + build.lines[1] + "\n"
-            + build.lines[2] + "\n",
-        std::string("Copy puts the lines in the clipboard as a terminal takes them: [") + ImGui::GetClipboardText() + "]");
-    Frame(host, &text);
-    Check(text.find("Copied") != std::string::npos, "the button answers Copied: [" + text + "]");
-    // A window too narrow for a line keeps it whole: it scrolls, it is never cut in two.
-    {
-        ImGuiIO& io = ImGui::GetIO();
-        ImVec2 const wide = io.DisplaySize;
-        io.DisplaySize = ImVec2(360.F, 720.F);
-        Frame(host);
-        Frame(host, &text);
-        Check(text.find(build.lines[1] + "\n") != std::string::npos, "a narrow window does not wrap a command: [" + text + "]");
-        io.DisplaySize = wide;
-        Frame(host);
-    }
-    // Trained elsewhere and not built here: its figures stay, and Not built yet with the same lines.
+    Check(InOrder(text, {"Not built yet", "How to build it"}) && text.find("Not trained yet") == std::string::npos
+            && text.find("Press Train to start.") == std::string::npos && text.find("cmake") == std::string::npos,
+        "never trained and not built: Not built yet and where to read how: [" + text + "]");
+    ImVec2 const link = BuildLink(host);
+    Check(link.x >= 0.F && !host.openReadme, "the link is there");
+    Click(host, link);
+    Check(host.openReadme, "a click on How to build it is reported");
+    // Trained elsewhere and not built here: its figures stay, and Not built yet with the same link.
     host.model.trained = true;
     Frame(host, &text);
-    Check(InOrder(text, {"Trained", "Not built yet", "In a terminal:", build.lines[0]}) && text.find("BEST") != std::string::npos,
+    Check(InOrder(text, {"Trained", "Not built yet", "How to build it"}) && text.find("BEST") != std::string::npos,
         "a trained project that is not built says so under its title: [" + text + "]");
     host.model.trained = false;
-    // A project with no such lines: its sentence, and no button that would copy nothing.
-    build.lines.clear();
-    build.hint = "Build it from the folder above, with a CMakeLists.txt that has add_subdirectory(team): see \"Build it once\" "
-                 "in its README.md.";
-    host.model.notBuilt = build;
-    host.state = {};
+    host.model.readme = false;
     Frame(host, &text);
-    Check(InOrder(text, {"Not built yet", "Build it from the folder above"}) && text.find("In a terminal:") == std::string::npos
-            && CopyBuildButton(host).x < 0.F,
-        "a project built from the folder above gets its sentence and no Copy: [" + text + "]");
-    host.model.notBuilt.reset();
+    Check(InOrder(text, {"Not built yet", "Put its libraries beside project.json."}) && BuildLink(host).x < 0.F,
+        "without a README.md there is no link to it: [" + text + "]");
+    host.model.notBuilt = false;
 
     // No BEST: the figure says how one comes, and why a passing evaluation did not promote one.
     runtime::EvaluationRecord passed;

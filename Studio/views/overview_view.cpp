@@ -71,8 +71,8 @@ constexpr float BoxTextLines = 2.F;
 constexpr float SmallestBoxSide = 1.F;
 /** @brief What the Overview says of a project whose libraries are not built. */
 constexpr char NotBuiltTitle[] = "Not built yet";
-/** @brief How long the Copy button of the build lines says "Copied". */
-constexpr double CopiedSeconds = 2.;
+/** @brief Opens the README.md of the project, whose first section builds it. */
+constexpr char HowToBuildLink[] = "How to build it";
 
 /** @brief `time` as local calendar time. */
 std::tm LocalTime(std::time_t time)
@@ -511,67 +511,9 @@ bool DrawTrainingTitle(OverviewModel const& model)
     return ImGui::TextLink("Open progress");
 }
 
-/**
- * @brief Lines to type in a terminal, in a frame: the monospace font, one command per line. A
- *        line is never wrapped (a path cut in two cannot be read): one wider than the column scrolls.
- */
-void DrawCommandLines(std::vector<std::string> const& lines)
+/** @brief Where the agent stands: its last training, a model without its journal, or nothing yet. Its links are reported in `click`. */
+void DrawAgent(OverviewModel const& model, OverviewClick& click)
 {
-    ImGuiStyle const& style = ImGui::GetStyle();
-    PushMonoFont();
-    float widest = 0.F;
-    for (std::string const& line : lines)
-    {
-        widest = std::max(widest, ImGui::CalcTextSize(line.c_str()).x);
-    }
-    float height = static_cast<float>(lines.size()) * ImGui::GetTextLineHeightWithSpacing() - style.ItemSpacing.y
-        + 2.F * style.WindowPadding.y;
-    PopMonoFont();
-    if (widest + 2.F * style.WindowPadding.x > ImGui::GetContentRegionAvail().x)
-    {
-        height += style.ScrollbarSize;
-    }
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, PanelSurface);
-    if (ImGui::BeginChild("##commands", ImVec2(0.F, height), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding,
-            ImGuiWindowFlags_HorizontalScrollbar))
-    {
-        for (std::string const& line : lines)
-        {
-            MonoText(line.c_str(), ImGui::GetStyleColorVec4(ImGuiCol_Text));
-        }
-    }
-    ImGui::EndChild();
-    ImGui::PopStyleColor();
-}
-
-/**
- * @brief What to do about a project that is not built yet: the lines to copy into a terminal,
- *        as ppokit-new prints them, and one button that copies them all; or the hint of a
- *        project that has no such lines.
- */
-void DrawBuild(tools::ProjectBuild const& build, OverviewState& state)
-{
-    if (build.lines.empty())
-    {
-        MutedWrapped(build.hint.c_str());
-        return;
-    }
-    ImGui::TextColored(FaintText, "In a terminal:");
-    DrawCommandLines(build.lines);
-    bool const copied = state.copiedAt >= 0. && ImGui::GetTime() - state.copiedAt < CopiedSeconds;
-    if (ImGui::Button(copied ? "Copied###copy-build" : "Copy###copy-build"))
-    {
-        // With its last end of line: pasted, the build starts.
-        ImGui::SetClipboardText(build.Text().c_str());
-        state.copiedAt = ImGui::GetTime();
-    }
-    ItemTooltip("Copy these lines, then paste them in a terminal.");
-}
-
-/** @brief Where the agent stands: its last training, a model without its journal, or nothing yet. True for "Open progress". */
-bool DrawAgent(OverviewModel const& model, OverviewState& state)
-{
-    bool openRun = false;
     if (!model.trained)
     {
         // What stands before a first training is said first.
@@ -579,7 +521,7 @@ bool DrawAgent(OverviewModel const& model, OverviewState& state)
     }
     else if (model.journal)
     {
-        openRun = DrawTrainingTitle(model);
+        click.run = DrawTrainingTitle(model);
     }
     else
     {
@@ -596,13 +538,20 @@ bool DrawAgent(OverviewModel const& model, OverviewState& state)
         {
             StatusLine(editor::Health::Watch, NotBuiltTitle);
         }
-        DrawBuild(*model.notBuilt, state);
+        if (model.readme)
+        {
+            click.readme = ImGui::TextLink(HowToBuildLink);
+            ItemTooltip("Opens the README.md of the project.");
+        }
+        else
+        {
+            MutedWrapped("Put its libraries beside project.json.");
+        }
     }
     else if (!model.trained)
     {
         MutedWrapped("Press Train to start.");
     }
-    return openRun;
 }
 
 } // namespace
@@ -747,7 +696,7 @@ OverviewClick DrawOverview(OverviewModel const& model, OverviewState& state)
     OverviewClick click;
     if (BeginViewColumn("overview"))
     {
-        click.run = DrawAgent(model, state);
+        DrawAgent(model, click);
         if (model.trained)
         {
             if (model.journal)

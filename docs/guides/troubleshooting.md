@@ -19,8 +19,8 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="/home/you/pp
 cmake --build build --config Release
 ```
 
-In the Studio, the Overview says **Not built yet** with the same lines and a **Copy** button;
-Train, Evaluate and Play stay dimmed until the build is done.
+In the Studio, the Overview says **Not built yet** and links to the `README.md` of the
+project, which has the same lines; Train, Evaluate and Play stay dimmed until the build is done.
 
 **The message says `Build it from the folder above` instead of the three lines**
 The project was made by an older `ppokit-new`: its `CMakeLists.txt` has no `project(` line and
