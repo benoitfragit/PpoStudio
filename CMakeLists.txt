@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(PPOStudio VERSION 0.7.1 LANGUAGES C CXX)
+project(PPOStudio VERSION 0.8.0 LANGUAGES C CXX)
 
 option(PPOSTUDIO_BUILD_DESKTOP "Build the desktop programs (ppokit-studio, ppokit-viewer: ImGui, raylib)" ON)
 option(PPOSTUDIO_BUILD_TESTS "Build the unit and integration tests (CTest)" OFF)

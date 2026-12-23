@@ -32,11 +32,20 @@ does not build alone. In the folder above, write this `CMakeLists.txt`, then run
 cmake_minimum_required(VERSION 3.21)
 project(MyProjects LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
-find_package(PPOStudio 0.7 CONFIG REQUIRED)
+find_package(PPOStudio 0.8 CONFIG REQUIRED)
 add_subdirectory(mypong)
 ```
 
 New projects accept that way too, for several projects in one build.
+
+**`ppokit-studio` or `ppokit-viewer` stops at once after `GLFW: Failed to initialize`**
+The computer shows no screen to the program (a remote terminal, a container) or its graphics driver has no
+OpenGL 3.3 (some virtual machines). Install the driver of the graphics card, or stay in the terminal:
+[`ppokit-run`](cli.md) needs no window.
+
+**`Could not find a configuration file for package "PPOStudio" that is compatible with requested version "0.7"`**
+The project was made for another version of PPOStudio. In its `CMakeLists.txt`, write the version you
+installed in `find_package(PPOStudio 0.8 CONFIG REQUIRED)`, then build again.
 
 **`environment library 'mypong_environment' not found in the project folder nor among the libraries of the build`**
 The same, for a project without `CMakeLists.txt`: build its task library your own way and

@@ -11,7 +11,7 @@ Training runs on the CPU, with no Python and no GPU, and is deterministic for a 
 **New here? [Your first agent, in pictures](docs/guides/first-agent.md)**: create a game, train, watch it learn,
 then run the agent in a plain C program.
 
-[What’s new in 0.7.1](docs/releases/0.7.1.md) · [Pong example](examples/pong) · [Project tutorial](#see-an-agent-learn-in-10-minutes) · [Guides](#what-is-in-the-box) · [Build](#build-options) ·
+[What’s new in 0.8.0](docs/releases/0.8.0.md) · [Pong example](examples/pong) · [Project tutorial](#see-an-agent-learn-in-10-minutes) · [Guides](#what-is-in-the-box) · [Build](#build-options) ·
 [CMake package](#use-ppostudio-from-your-cmake-project) · [Compatibility](#compatibility-promise) · [Licences](#licences)
 
 ## Run the included Pong example
@@ -240,7 +240,7 @@ Checked by CI: Windows x64 with MSVC and Linux x64 with GCC.
 cmake_minimum_required(VERSION 3.21)
 project(MyGame LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
-find_package(PPOStudio 0.7 CONFIG REQUIRED)
+find_package(PPOStudio 0.8 CONFIG REQUIRED)
 
 add_library(my_game_environment SHARED environment.cpp)
 target_link_libraries(my_game_environment PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)
@@ -294,8 +294,8 @@ of `ppokit_task_semantic_hash()` in your build directory through
   `ppokit_generate_task_layout`, `ppokit_generate_networks`, `ppokit_embed_files`,
   `ppokit_register_program`, `ppokit_write_program_registry`.
 
-The package accepts a request for the same minor version: `find_package(PPOStudio 0.7)`
-finds 0.7.x and refuses 0.6 or 0.8.
+The package accepts a request for the same minor version: `find_package(PPOStudio 0.8)`
+finds 0.8.x and refuses 0.7 or 0.9.
 
 ## Compatibility promise
 

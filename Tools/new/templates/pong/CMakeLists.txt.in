@@ -7,7 +7,7 @@ project(@TYPE@ LANGUAGES CXX)
 # has add_subdirectory(@NAME@) provides PPOStudio and chooses the C++ standard instead.
 if (PROJECT_IS_TOP_LEVEL)
     set(CMAKE_CXX_STANDARD 17)
-    find_package(PPOStudio 0.7 CONFIG REQUIRED)
+    find_package(PPOStudio 0.8 CONFIG REQUIRED)
 endif()
 
 # The game: a library that ppokit-run loads. It contains the simulation only; ppokit-run owns PPO.

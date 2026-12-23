@@ -4,7 +4,7 @@
 cmake_minimum_required(VERSION 3.21)
 project(Lander LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
-find_package(PPOStudio 0.7 CONFIG REQUIRED)
+find_package(PPOStudio 0.8 CONFIG REQUIRED)
 
 # The game: a library that ppokit-run loads. It knows nothing about PPO.
 add_library(lander_environment SHARED environment.cpp)
