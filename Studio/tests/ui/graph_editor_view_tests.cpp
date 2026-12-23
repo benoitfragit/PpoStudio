@@ -1257,6 +1257,13 @@ void TracksUnsavedChanges(HeadlessImGui& imgui, schema::TaskSchema const& task)
     imgui.Chord(view, ImGuiKey_S);
     Check(ReadFile(graphPath) == theirs && view.Dirty() && imgui.FrameText(view).find(refusal) != std::string::npos,
         "Ctrl+S says it first: " + imgui.FrameText(view));
+    char const* const useFile = "Open the file and lose this drawing";
+    Check(imgui.FrameText(view).find(useFile) == std::string::npos, "the file is looked at when the window asks for it");
+    view.WatchFile();
+    Check(imgui.FrameText(view).find(useFile) != std::string::npos && !view.TakeFileRequest(), "the page then offers the file");
+    Click(imgui, view, view.LastHotspots().useFile);
+    Check(view.TakeFileRequest() && !view.TakeFileRequest() && view.Dirty() && ReadFile(graphPath) == theirs,
+        "a click asks for the file once, and changes nothing itself");
     std::ofstream(graphPath) << theirs << "\n";
     // Refused for another reason first: that says nothing of the file.
     view.SetReadOnly("Read only for a moment.");

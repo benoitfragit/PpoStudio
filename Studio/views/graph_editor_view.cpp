@@ -1174,6 +1174,7 @@ void GraphEditorView::TrackDrags()
         {
             changes_.emplace_back("moved blocks");
             undoneChanges_.clear();
+            fileRemoved_ = false;
             RefreshDirty();
         }
     }
@@ -2426,6 +2427,17 @@ void GraphEditorView::DrawStatus()
             readOnlyReason_.empty() ? std::string("Read only while a program runs.") : "Read only. " + readOnlyReason_;
         MutedWrapped(reason.c_str());
     }
+    if (theirs_ && dirty_ && !ReadOnly())
+    {
+        // A refused Save says the first half already, on the line below.
+        if (message_.find("changed on disk") == std::string::npos)
+        {
+            MutedWrapped((files_.graph.filename().string() + " changed on disk.").c_str());
+            ImGui::SameLine();
+        }
+        if (ImGui::TextLink("Open the file and lose this drawing")) fileAsked_ = true;
+        hotspots_.useFile = ItemCenter();
+    }
     if (!message_.empty())
     {
         ImGui::TextDisabled("%s", message_.c_str());
@@ -2591,6 +2603,8 @@ bool GraphEditorView::Save()
         savedLayout_ = layout;
         onDisk_ = editor::TextsOnDisk({files_.graph});
         dirty_ = false;
+        theirs_ = false;
+        fileRemoved_ = false;
         changes_.clear();
         undoneChanges_.clear();
         message_ = "Saved " + files_.graph.filename().string()
@@ -2604,8 +2618,19 @@ bool GraphEditorView::Save()
     }
 }
 
+void GraphEditorView::KeepWithoutFile()
+{
+    onDisk_.clear();
+    savedGraph_.clear();
+    changes_ = {files_.graph.filename().string() + " was removed"};
+    RefreshDirty();
+    fileRemoved_ = true;
+    message_ = files_.graph.filename().string() + " was removed: the drawing is kept. Save writes it again.";
+}
+
 void GraphEditorView::Changed()
 {
+    fileRemoved_ = false;
     validation_ = document_.Validate(task_);
     positionsStale_ = {true, true, true};
     RefreshDirty();

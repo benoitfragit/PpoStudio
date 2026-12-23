@@ -3,7 +3,7 @@
 # The repository is private, so every minute counts (Windows minutes count double):
 # - one Release job per system on pull requests; Debug runs on demand (workflow_dispatch);
 # - a superseded run of the same pull request is cancelled;
-# - documentation-only changes do not build;
+# - documentation-only changes do not build, except the guide that a test follows;
 # - the fetched dependencies are cached (keyed on cmake/Dependencies.cmake) and the
 #   compilations go through a compiler cache (ccache on Linux, sccache on Windows).
 # Besides the tests, the installed ppokit-run trains the Pong example (examples/pong/project) to a
@@ -15,9 +15,12 @@ name: CI
 
 on:
   pull_request:
-    paths-ignore:
-      - '**/*.md'
-      - 'LICENSE*'
+    # The last pattern that matches a file decides.
+    paths:
+      - '**'
+      - '!**/*.md'
+      - '!LICENSE*'
+      - 'docs/guides/from-scratch.md'
   workflow_dispatch:
     inputs:
       configuration:
@@ -297,6 +300,8 @@ jobs:
             "$bin/ppokit-run" train --project "$game" --updates 200 --until-passed "my_${example}_validation"
             "$bin/ppokit-run" eval --project "$game" --suite "my_${example}_confirmation"
           done
+          # docs/guides/from-scratch.md, followed step by step: its code blocks in an empty folder.
+          python3 tests/from_scratch_guide.py --prefix "$RUNNER_TEMP/ppostudio" --configuration $CONFIGURATION
           # The game of docs/guides/from-scratch.md: it builds alone, and 1500 updates are enough
           # to learn the narrow door, stage by stage.
           game="$work/starbot"

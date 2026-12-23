@@ -2936,9 +2936,15 @@ void FailuresInPlainWords(std::filesystem::path const& root, std::vector<std::fi
             Frame(elsewhere);
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
+        Frame(elsewhere);
+        Check(elsewhere.Running(), "the other window still trains: " + elsewhere.Status());
         Check(said(Command::Train, "Train while the project trains elsewhere")
                 == "This project is busy in another window or a terminal: wait for it to end, or stop it there.",
             "a second training on the project says who holds it: " + window.Status());
+        Frame(elsewhere);
+        std::string last;
+        for (std::string const& line : elsewhere.ConsoleLines()) last = line;
+        Check(elsewhere.Running(), "and the first one goes on: " + elsewhere.Status() + " [" + last + "]");
         elsewhere.RequestStop();
         WaitForProgram(elsewhere);
     }
@@ -3159,6 +3165,93 @@ void FilesChangedInAnotherEditor(std::filesystem::path const& into)
         "Save overwrites no test changed meanwhile: " + window.Status());
 }
 
+#if defined(PPOKIT_GRAPH_NETWORK)
+/** @brief A project without network.json: the network comes first, Train writes nothing, and the page draws it. */
+void NetworkStillToDraw(std::filesystem::path const& into)
+{
+    std::filesystem::path const folder = into / "network_to_draw";
+    CopyReach(folder);
+    std::filesystem::path const network = folder / "network.json";
+    std::filesystem::path const training = folder / "training.json";
+    std::string const complete = ReadText(network);
+    std::filesystem::remove(network);
+    std::filesystem::remove(training);
+    std::string text;
+    {
+        // The network of this project is compiled into its library: no file is needed.
+        studio::ProjectWindow compiled(folder, {RunnerProgram()});
+        compiled.Show(studio::ProjectWindow::Section::Overview);
+        Frame(compiled);
+        Frame(compiled, &text);
+        Check(compiled.Network() == nullptr && ViewText(text).find("Press Train to start.") != std::string::npos,
+            "a compiled network has nothing to draw: [" + ViewText(text) + "]");
+    }
+    auto project = schema::LoadProject(folder);
+    project.networkLibrary = PPOKIT_GRAPH_NETWORK;
+    schema::SaveProject(project);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(studio::ProjectWindow::Section::Overview);
+    Frame(window);
+    Frame(window, &text);
+    Check(ViewText(text).find("Draw the network first") != std::string::npos && ViewText(text).find("Press Train") == std::string::npos,
+        "the Overview names the next step: [" + ViewText(text) + "]");
+    Check(!window.Launch(schema::ProjectCommand::Train) && !window.Running() && window.Status().find("Nothing was started") == 0
+            && !std::filesystem::exists(training) && !std::filesystem::exists(network),
+        "Train starts nothing and writes no file: " + window.Status());
+    Check(window.Network() != nullptr && !window.Network()->Dirty(), "the page is an empty drawing, with nothing to save");
+
+    // The file is typed while a drawing waits: the drawing stays until the user takes the file.
+    auto const soon = std::chrono::seconds(5);
+    window.Network()->DropBlock("MLP", ImVec2(500.F, 400.F));
+    auto const write = [&network](std::string const& text) { std::ofstream(network, std::ios::binary) << text; };
+    write("{ broken");
+    window.Show(studio::ProjectWindow::Section::Network);
+    char const* const useFile = "Open the file and lose this drawing";
+    Check(PollUntil(window, [&] { Frame(window, &text); return text.find(useFile) != std::string::npos; }, soon), "the page offers the file");
+    Click(window, window.Network()->LastHotspots().useFile);
+    Frame(window);
+    Frame(window, &text);
+    Check(window.Network() != nullptr && window.Network()->Dirty() && text.find("the drawing is kept") != std::string::npos,
+        "a file that does not read leaves the drawing: " + text);
+    ImVec2 const link = window.Network()->LastHotspots().useFile;
+    std::filesystem::remove(network);
+    Click(window, link);
+    Frame(window);
+    Frame(window, &text);
+    Check(window.Network() != nullptr && window.Network()->Dirty() && text.find("no longer there: the drawing is kept") != std::string::npos,
+        "a file removed meanwhile does not empty the page: " + text);
+    window.Network()->WatchFile();
+    Frame(window, &text);
+    Check(text.find(useFile) == std::string::npos, "and it is not offered any more");
+    write(complete);
+    window.Network()->WatchFile();
+    Frame(window);
+    Click(window, window.Network()->LastHotspots().useFile);
+    Frame(window);
+    Frame(window, &text);
+    auto const shown = [&] {
+        return window.Network() != nullptr && !window.Network()->Dirty() && window.Network()->ValidationText().empty();
+    };
+    Check(shown() && ReadText(network) == complete && text.find("network.json opened.") != std::string::npos,
+        "then the page shows the file, which is unchanged");
+
+    // Nothing to save, and the file goes: the page may be its last copy.
+    std::filesystem::remove(network);
+    Check(PollUntil(window, [&] { Frame(window); return window.Network()->Dirty(); }, soon) && window.Network()->ValidationText().empty(),
+        "the drawing of a removed file stays, to be saved");
+    Check(window.Network()->Save() && std::filesystem::exists(network) && shown(), "one Save writes it again");
+    std::filesystem::remove(network);
+    Check(PollUntil(window, [&] { Frame(window); return window.Network()->Dirty(); }, soon), "removed again");
+    write("{");
+    Check(PollUntil(window, [&] { Frame(window, &text); return text.find("cannot be read") != std::string::npos; }, soon)
+            && window.Network() != nullptr && window.Network()->ValidationText().empty(),
+        "a file that comes back broken does not take the drawing: " + text);
+    write(complete);
+    Check(PollUntil(window, [&] { Frame(window); return shown(); }, soon) && ReadText(network) == complete,
+        "a file that comes back is read again by itself");
+}
+#endif
+
 #if defined(PPOKIT_PONG_PROJECT) && !defined(_WIN32)
 /**
  * @brief The game window closed during Play (Esc, its close button) ends Play, which says so;
@@ -3355,6 +3448,12 @@ void ProgramSettingsProject(std::filesystem::path const& into)
     Check(window.Network() != nullptr && window.Network()->ReadOnly(), "a compiled network opens read-only");
     Check(window.Training() == nullptr, "a project with its own settings file has no PPOKit training view");
     Check(!window.Unsaved(), "reading the own-program project changes nothing");
+    std::string const shownOnly = ReadText(into / "network.json");
+    std::filesystem::remove(into / "network.json");
+    Check(PollUntil(window, [&] { Frame(window); return window.Network() == nullptr; }, std::chrono::seconds(5)) && !window.Unsaved(),
+        "a network that is only shown leaves nothing to save when its file goes");
+    std::ofstream(into / "network.json", std::ios::binary) << shownOnly;
+    Check(PollUntil(window, [&] { Frame(window); return window.Network() != nullptr; }, std::chrono::seconds(5)), "and is shown again");
     Check(!window.Launch(schema::ProjectCommand::Train)
             && window.Status().find("'flight_own_program' not found") != std::string::npos,
         "without its program, the launch names it: " + window.Status());
@@ -3758,6 +3857,9 @@ int Run()
     FailuresInPlainWords(root / "failures", programs);
     RepairedFileIsReadAgain(root / "read_again");
     FilesChangedInAnotherEditor(root / "other_editor");
+#if defined(PPOKIT_GRAPH_NETWORK)
+    NetworkStillToDraw(root);
+#endif
     FilesWrittenWhileOpen(root / "written_while_open");
     RewardWeightsOnTheTaskPage(root / "weights", programs);
     MissingProgram(folder);

@@ -87,7 +87,10 @@ public:
     std::vector<std::string> const& MetricNames() const noexcept { return metricNames_; }
     std::vector<schema::EpisodeMetric> const& Metrics() const noexcept { return metrics_; }
 
-    /** @brief Adds a new suite (a free name, ten seeds, the success of the task >= 0.9); returns its index. */
+    /** @brief Whether the task measures a flag of its own, which may say better than success_rate what is to be reached. */
+    bool HasFlag() const;
+
+    /** @brief Adds a new suite (a free name, ten seeds, SuccessMetric >= 0.9); returns its index. */
     std::size_t Add();
     /** @brief Adds a copy of suite `index` under a free name; returns its index. */
     std::size_t Duplicate(std::size_t index);
@@ -120,6 +123,13 @@ private:
     /** @brief The suites as their file texts, by name, for Dirty. */
     std::vector<std::string> Snapshot() const;
     std::string FreeName(std::string const& stem) const;
+    /**
+     * @brief What a new suite asks for: "success.rate", else the one flag that the other suites
+     *        ask to reach, else the built-in success_rate, which counts the lost episodes too.
+     */
+    std::string SuccessMetric() const;
+    /** @brief Whether `metric` is the share of a flag of the task ("caught.rate"). */
+    bool IsFlagRate(std::string const& metric) const;
 
     std::filesystem::path folder_;
     std::vector<schema::EpisodeMetric> metrics_;

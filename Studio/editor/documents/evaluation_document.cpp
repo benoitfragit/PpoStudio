@@ -195,13 +195,35 @@ std::string EvaluationDocument::FreeName(std::string const& stem) const
     }
 }
 
+std::string EvaluationDocument::SuccessMetric() const
+{
+    if (std::find(metricNames_.begin(), metricNames_.end(), "success.rate") != metricNames_.end()) return "success.rate";
+    // A flag may as well be a failure: only another suite of the project tells which one is to be reached.
+    std::set<std::string> asked;
+    for (EditableSuite const& suite : suites_)
+        for (EditableGate const& gate : suite.gates)
+            if (gate.atLeast && IsFlagRate(gate.metric)) asked.insert(gate.metric);
+    return asked.size() == 1 ? *asked.begin() : "success_rate";
+}
+
+bool EvaluationDocument::IsFlagRate(std::string const& metric) const
+{
+    return std::any_of(metrics_.begin(), metrics_.end(), [&metric](schema::EpisodeMetric const& declared) {
+        return declared.kind == schema::MetricKind::Flag && declared.name + ".rate" == metric;
+    });
+}
+
+bool EvaluationDocument::HasFlag() const
+{
+    return std::any_of(metrics_.begin(), metrics_.end(),
+        [](schema::EpisodeMetric const& declared) { return declared.kind == schema::MetricKind::Flag; });
+}
+
 std::size_t EvaluationDocument::Add()
 {
     EditableSuite suite;
     suite.name = FreeName("evaluation");
-    // success_rate counts the episodes that ended, lost ones included: the task's own success is better.
-    bool const ownSuccess = std::find(metricNames_.begin(), metricNames_.end(), "success.rate") != metricNames_.end();
-    suite.gates.push_back({ownSuccess ? "success.rate" : "success_rate", true, 0.9});
+    suite.gates.push_back({SuccessMetric(), true, 0.9});
     suites_.push_back(std::move(suite));
     return suites_.size() - 1;
 }

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <random>
+#include <stdexcept>
 #include <string>
 
 using Layout = starbot::TaskLayout;
@@ -72,11 +73,20 @@ public:
     void SetWeights(double const* weights) { std::copy_n(weights, weights_.size(), weights_.begin()); }
     void Weights(double* weights) const { std::copy(weights_.begin(), weights_.end(), weights); }
 
-    void ApplyCurriculumStage(std::string const& /*name*/, std::string const& payload)
+    void ApplyCurriculumStage(std::string const& name, std::string const& payload)
     {
         nlohmann::json const stage = nlohmann::json::parse(payload);
-        narrowest_ = stage.at("door_width").at(0).get<double>();
-        widest_ = stage.at("door_width").at(1).get<double>();
+        nlohmann::json const width = stage.value("door_width", nlohmann::json());
+        bool const pair = width.is_array() && width.size() == 2 && width[0].is_number() && width[1].is_number();
+        double const low = pair ? width[0].get<double>() : 0.0;
+        double const high = pair ? width[1].get<double>() : 0.0;
+        if (low < 0.2 || high < low || high > 2.0)
+        {
+            throw std::invalid_argument("stage " + name + ": door_width must be two numbers between 0.2 and 2.0, "
+                "the smaller one first, such as [0.3, 0.3]");
+        }
+        narrowest_ = low;
+        widest_ = high;
     }
 
 private:

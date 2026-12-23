@@ -62,7 +62,8 @@ button) ends Play, and so does opening a replay, which takes that window; a trai
 
 A file changed in another editor is read again by itself, within a second or two. A page with unsaved
 changes keeps them, and its Save then writes nothing: "Not saved: the file changed on disk. Press
-Revert, then change it again." On the Network page, a second Ctrl+S replaces the file.
+Revert, then change it again." On the Network page, a second Ctrl+S replaces the file, and **Open the
+file and lose this drawing** takes it instead. A drawing whose file was removed stays, to be saved again.
 
 **Launch settings...** opens a small panel with the choices of this window: **Start** (as the project
 says, continue, or from scratch: the former run is archived, and the next Train continues the new
@@ -160,7 +161,7 @@ train further."
 ### Network
 
 The actor and critic graphs of `network.json`, and the Observers canvas (what feeds the
-viewer). "+ Add block" opens the palette; drag a block onto the canvas or onto a wire.
+viewer). Without that file the page is an empty drawing, and Train waits for it. "+ Add block" opens the palette; drag a block onto the canvas or onto a wire.
 Drag from pin to pin to wire. Double-click a block for its settings. Delete removes,
 Ctrl+Z / Ctrl+Y undo and redo, Ctrl+S saves. The mouse wheel zooms, the middle button moves the
 canvas. The status line runs the same validation as training after every change, and the faulty
@@ -320,19 +321,19 @@ The rules are a table:
 |---|---|
 | **Play** | the seeds, and the number of games for each |
 | **Pass if** | the conditions. Without any, the suite always passes: it only measures. **Metrics** shows what a condition can use |
-| **During training** | whether the suite also runs every N updates, and what more it must reach for the training to be finished |
+| **During training** | whether the suite also runs every N updates, and what more it must reach for the goal to be reached |
 | **Keep as BEST** | the criteria that decide whether a passing agent replaces the BEST. A new project has two, on the suite that runs during training; a suite without any says **Never**, until you add one with **Change** |
 | **Name** | the name of the suite and of its file, with **Duplicate** and **Remove** |
 
-The results are below: the BEST, the last evaluation on demand (until a later campaign replaces
-it), then the campaigns of the training, newest first, with "passed" or the first condition that failed. A suite that `ppokit-run` would refuse
-is never saved.
+The results are below: the BEST, the last evaluation on demand (until a later campaign replaces it; it says
+*Former agent, evaluate again* once the project has another agent), then the campaigns of the training, newest first,
+with "passed" or the first condition that failed. A suite that `ppokit-run` would refuse is never saved.
 
 In BEST results, **termination rate** is the built-in `success_rate`, the fraction of
 episodes that ended by termination instead of truncation. A missed ball ends a
 Pong episode too. Use the task metric `success.rate` to gate or rank Pong by
 wins. A suite made with **+ Add suite** proposes `success.rate` when the task has a `success`
-metric, else `success_rate`.
+metric, else the only metric of this kind that another suite already asks to reach, else `success_rate`.
 
 ### Console
 

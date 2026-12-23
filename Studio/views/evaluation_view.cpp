@@ -29,7 +29,7 @@ constexpr std::size_t ShownCampaigns = 5;
 void ExplainTerminationRate(std::string const& metric)
 {
     if (metric == "success_rate")
-        ItemTooltip("Fraction of episodes that terminated. A failed episode can also terminate.");
+        ItemTooltip("Share of the episodes that ended before the time limit, lost ones included.");
 }
 
 /** @brief File change marker used to avoid reading the policy or its manifest in every frame. */
@@ -339,7 +339,7 @@ void EvaluationView::DrawSuiteTabs()
     }
     hotspots_.addSuite = ItemCenter();
     ImGui::EndDisabled();
-    ItemTooltip("Ten seeds, one episode each, passed at 90 % of successes.");
+    ItemTooltip("Ten seeds, one episode each. Choose what an agent must reach to pass.");
     ImGui::Spacing();
 }
 
@@ -629,6 +629,12 @@ void EvaluationView::DrawGates(editor::EditableSuite& suite)
     }
     ItemTooltip("What the conditions can use. The environment library measures them at the end of each episode: "
                 "to judge something else, add a metric to task.json and compute it in the library.");
+    // A task with flags of its own can say what a success is: this one passes an agent that loses.
+    if (document_.HasFlag() && std::any_of(suite.gates.begin(), suite.gates.end(),
+            [](editor::EditableGate const& gate) { return gate.metric == "success_rate"; }))
+    {
+        MutedWrapped("success_rate also counts a lost game as a success.");
+    }
 }
 
 void EvaluationView::DrawTraining(editor::EditableSuite& suite)
@@ -649,8 +655,9 @@ void EvaluationView::DrawTraining(editor::EditableSuite& suite)
     }
     sentence.Text("updates.");
     FillInSentence goal;
-    goal.Text("Training is finished when it passes");
-    ItemTooltip("A project whose training stops at this test ends at its first evaluation that passes.");
+    goal.Text("Goal reached when it passes");
+    ItemTooltip("Only a training started with --until-passed, or a curriculum that waits for this test, stops there. "
+                "The others go on to their last update.");
     DrawConditions(goal, "goal", suite.goal, true);
 }
 
@@ -753,6 +760,56 @@ bool EvaluationView::MetricCombo(char const* id, std::string& metric) const
     return changed;
 }
 
+void EvaluationView::SetProject(std::vector<std::filesystem::path> latest)
+{
+    latestFiles_ = std::move(latest);
+    originTimes_.clear();
+}
+
+EvaluationView::EvaluatedAgent EvaluationView::OriginOf(eval::SavedEvaluation const& result) const
+{
+    bool const latest = result.policyRole == "LATEST";
+    if ((!latest && result.policyRole != "BEST") || latestFiles_.empty()) return EvaluatedAgent::Unknown;
+    if (result.report.policySha256.empty()) return EvaluatedAgent::NotRecorded;
+    std::vector<std::filesystem::path> files = latest ? latestFiles_ : std::vector<std::filesystem::path>{};
+    bool unread = false;
+    // A suite that keeps no BEST plays the one of another suite.
+    for (editor::EditableSuite const& suite : document_.Suites())
+    {
+        if (latest) break;
+        try
+        {
+            if (auto const best = eval::ReadBest(checkpoints_, suite.name)) files.push_back(best->policy);
+        }
+        catch (std::exception const&) { unread = true; }
+    }
+    for (std::filesystem::path const& file : files)
+    {
+        if (!std::filesystem::exists(file)) continue;
+        try
+        {
+            if (artifacts::Sha256OfFile(file) == result.report.policySha256) return EvaluatedAgent::Current;
+        }
+        catch (std::exception const&) { unread = true; }
+    }
+    // A suite renamed or removed on the page, but not saved, still owns its BEST on disk.
+    return unread || document_.Dirty() ? EvaluatedAgent::Unknown : EvaluatedAgent::Former;
+}
+
+void EvaluationView::RefreshOrigin()
+{
+    std::vector<std::filesystem::file_time_type> times{evaluationTime_, FileTime(bestFile_)};
+    for (std::filesystem::path const& file : latestFiles_) times.push_back(FileTime(file));
+    for (editor::EditableSuite const& suite : document_.Suites())
+        times.push_back(FileTime(eval::BestManifest(checkpoints_, suite.name)));
+    // A file held by another program keeps its time: what is unknown is looked at again a little later.
+    bool const retry = origin_ == EvaluatedAgent::Unknown && ImGui::GetTime() >= originRetryAt_;
+    if (times == originTimes_ && !retry) return;
+    origin_ = OriginOf(*savedEvaluation_);
+    originTimes_ = std::move(times);
+    originRetryAt_ = ImGui::GetTime() + 5.;
+}
+
 void EvaluationView::DrawSavedEvaluation(std::filesystem::path const& file, std::string const& suite, std::uint64_t newest)
 {
     std::error_code error;
@@ -762,6 +819,7 @@ void EvaluationView::DrawSavedEvaluation(std::filesystem::path const& file, std:
         evaluationFile_ = file;
         evaluationTime_ = time;
         savedEvaluation_.reset();
+        originTimes_.clear();
         evaluationError_.clear();
         if (!error)
         {
@@ -788,13 +846,18 @@ void EvaluationView::DrawSavedEvaluation(std::filesystem::path const& file, std:
     if (result.update) detail += (detail.empty() ? "" : " \xC2\xB7 ") + ("update " + std::to_string(*result.update));
     detail += (detail.empty() ? "" : " \xC2\xB7 ") + std::to_string(result.episodeCount) + " episodes \xC2\xB7 mean return "
         + ValueText(result.report.meanReturn);
-    StatusLine(result.report.Passed() ? editor::Health::Good : editor::Health::Watch,
-        ("Last evaluation on demand: " + ReportResult(result.report)).c_str(), detail.c_str());
+    if (result.report.curriculum) detail += " \xC2\xB7 stage " + result.report.curriculum->name;
+    RefreshOrigin();
+    if (origin_ == EvaluatedAgent::NotRecorded) detail += " \xC2\xB7 which agent is not recorded";
+    bool const former = origin_ == EvaluatedAgent::Former;
+    StatusLine(former ? editor::Health::Unknown : (result.report.Passed() ? editor::Health::Good : editor::Health::Watch),
+        ((former ? "Former agent, evaluate again: " : "Last evaluation on demand: ") + ReportResult(result.report)).c_str(),
+        detail.c_str());
     for (auto const& gate : result.report.gates)
     {
         std::string const line = gate.gate.metric + "  " + ValueText(gate.value) + "  ("
             + (gate.gate.comparison == eval::Comparison::GreaterOrEqual ? ">= " : "<= ") + ValueText(gate.gate.threshold) + ")";
-        MonoText(line.c_str(), gate.passed ? MutedText : HealthColor(editor::Health::Watch));
+        MonoText(line.c_str(), gate.passed || former ? MutedText : HealthColor(editor::Health::Watch));
     }
     ImGui::Spacing();
 }

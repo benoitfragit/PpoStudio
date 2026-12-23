@@ -236,7 +236,7 @@ void CurriculumIsNamedOnlyWhenTheRunHasOne(runtime::RunLog const& plateau)
     std::vector<editor::HealthCard> const cards = editor::RunHealth(staged(plateau));
     Check(cards.front().stage == "trio"
             && cards.front().message == "Stable over the last 10 updates, at stage 'trio' of the curriculum."
-            && editor::SummariseRun(cards).sentence == "The return is stable at stage 'trio' of the curriculum and every check is green.",
+            && editor::SummariseRun(cards).sentence == "The return is stable at stage 'trio' of the curriculum and the learning is healthy.",
         "a stable run with a curriculum names its stage: " + cards.front().message + " " + editor::SummariseRun(cards).sentence);
     Check(Message(staged(falling), "Episode return").find("Falling over the last 10 updates: the curriculum changed stage (now "
             "'trio'), a weight change, or") == 0, "a fall after a change of stage says so: " + Message(staged(falling), "Episode return"));
@@ -258,7 +258,7 @@ void Summaries()
     });
     editor::RunSummary const good = editor::SummariseRun(editor::RunHealth(healthy));
     Check(good.health == editor::Health::Good && good.headline == "Going well."
-            && good.sentence == "The return keeps rising and every check is green. Nothing to change.",
+            && good.sentence == "The return keeps rising and the learning is healthy. Nothing to change.",
         "a healthy run goes well, with nothing to change: " + good.headline + " " + good.sentence);
 
     auto const plateau = Journal(30, [](std::size_t, runtime::UpdateRecord& record) {
@@ -267,7 +267,7 @@ void Summaries()
     });
     editor::RunSummary const flat = editor::SummariseRun(editor::RunHealth(plateau));
     Check(flat.health == editor::Health::Good
-            && flat.sentence == "The return is stable and every check is green: a plateau.",
+            && flat.sentence == "The return is stable and the learning is healthy: a plateau.",
         "a stable return goes well too, and the sentence says it is a plateau: " + flat.sentence);
     CurriculumIsNamedOnlyWhenTheRunHasOne(plateau);
 

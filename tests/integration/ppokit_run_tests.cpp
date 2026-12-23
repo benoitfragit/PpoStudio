@@ -1781,6 +1781,13 @@ void PlayAndEvalAtAStage(fs::path const& root)
     Check((evaluated.code == 0 || evaluated.code == 3) && Contains(evaluated.output, "Curriculum stage 'trio' selected")
             && Contains(evaluated.output, "4 episodes"),
         "eval plays its campaign at the stage it is asked: " + evaluated.output);
+    auto const reported = [&project] { return ReadJson(project / "checkpoints" / "evaluation_line.json"); };
+    Json const stage = reported().value("curriculum", Json::object());
+    Check(stage.value("name", "") == "trio" && stage.value("stage", 0) == 1,
+        "the report says at which stage it was played");
+    Outcome const unstaged = Run("eval" + at);
+    Check(Contains(unstaged.output, "No curriculum stage applied") && !reported().contains("curriculum"),
+        "and records none when none is applied: " + unstaged.output);
     Check(PublishedCurriculum(project).at("stage") == "solo", "playing a stage leaves the training run where it stands");
     Outcome const refused = Run("play --episodes 1 --curriculum-stage crowd" + at);
     Check(refused.code != 0 && Contains(refused.output, "crowd"),

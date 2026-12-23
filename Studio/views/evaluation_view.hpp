@@ -71,6 +71,11 @@ public:
     bool Dirty() const { return document_.Dirty(); }
     /** @brief Whether another program changed the suite files since this page read or wrote them. */
     bool ChangedOnDisk() const { return document_.ChangedOnDisk(); }
+    /**
+     * @brief What an evaluation on demand is compared with.
+     * @param latest The files of the LATEST agent: its policy, and the checkpoint that holds it too.
+     */
+    void SetProject(std::vector<std::filesystem::path> latest);
     /** @brief Temporarily blocks suite mutations and persistence while a run is active. */
     void SetEditingAllowed(bool allowed) noexcept { editingAllowed_ = allowed; }
     /** @brief Writes the suites; on failure the message is shown and false returned. */
@@ -118,6 +123,21 @@ private:
     void DrawTraining(editor::EditableSuite& suite);
     void DrawRanking(editor::EditableSuite& suite);
     void DrawVerdict();
+    /** @brief Whether the agent of the evaluation on demand is still the one of the project. */
+    enum class EvaluatedAgent
+    {
+        Current,
+        /** @brief Another training, or more training, took its place. */
+        Former,
+        /** @brief A report without the digest of its policy. */
+        NotRecorded,
+        /** @brief An archived or hand-picked policy: nothing to compare it with. */
+        Unknown,
+    };
+    /** @brief Compares the evaluated policy with the ones of the project, only after a file changed. */
+    void RefreshOrigin();
+    /** @brief Hashes the policies of the project that `result` may have played: LATEST, or every BEST. */
+    EvaluatedAgent OriginOf(eval::SavedEvaluation const& result) const;
     /** @brief Display the last on-demand report, reading its file only after a change. */
     void DrawSavedEvaluation(std::filesystem::path const& file, std::string const& suite, std::uint64_t newest);
     /** @brief The BEST of a suite, with the metrics the suite judges on. */
@@ -158,6 +178,11 @@ private:
     std::filesystem::file_time_type evaluationTime_{};
     std::optional<eval::SavedEvaluation> savedEvaluation_;
     std::string evaluationError_;
+    std::vector<std::filesystem::path> latestFiles_;
+    /** @brief What the origin was read from, so that a policy is hashed again only once it changed. */
+    std::vector<std::filesystem::file_time_type> originTimes_;
+    EvaluatedAgent origin_ = EvaluatedAgent::Unknown;
+    double originRetryAt_ = 0.;
 };
 
 } // namespace ppokit::studio
