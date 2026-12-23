@@ -2549,8 +2549,10 @@ std::string GraphEditorView::UnsavedChangesText() const
 
 void GraphEditorView::SaveFromPage()
 {
-    if (!ChangedOnDisk())
+    if (ReadOnly() || !ChangedOnDisk())
     {
+        // Another refusal, or none: a later Save has to say first that the file changed.
+        refused_.reset();
         Save();
         return;
     }

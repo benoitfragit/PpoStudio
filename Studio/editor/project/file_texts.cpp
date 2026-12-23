@@ -33,7 +33,8 @@ FileTexts JsonTextsOf(std::filesystem::path const& folder)
     std::error_code error;
     for (std::filesystem::directory_iterator entry(folder, error), end; !error && entry != end; entry.increment(error))
     {
-        if (entry->path().extension() == ".json")
+        std::error_code ignored;
+        if (entry->path().extension() == ".json" && entry->is_regular_file(ignored))
         {
             files.push_back(entry->path());
         }

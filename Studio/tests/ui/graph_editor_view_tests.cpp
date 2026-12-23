@@ -1258,6 +1258,10 @@ void TracksUnsavedChanges(HeadlessImGui& imgui, schema::TaskSchema const& task)
     Check(ReadFile(graphPath) == theirs && view.Dirty() && imgui.FrameText(view).find(refusal) != std::string::npos,
         "Ctrl+S says it first: " + imgui.FrameText(view));
     std::ofstream(graphPath) << theirs << "\n";
+    // Refused for another reason first: that says nothing of the file.
+    view.SetReadOnly("Read only for a moment.");
+    imgui.Chord(view, ImGuiKey_S);
+    view.SetReadOnly({});
     imgui.Chord(view, ImGuiKey_S);
     Check(ReadFile(graphPath) == theirs + "\n" && view.Dirty(), "a file changed once more is said again");
     imgui.Chord(view, ImGuiKey_S);

@@ -279,16 +279,30 @@ bool EvaluationDocument::Save(std::string& error)
         error = ChangedOnDiskText;
         return false;
     }
-    std::filesystem::create_directories(folder_);
     std::vector<std::filesystem::path> written;
-    for (std::size_t index = 0; index < suites_.size(); ++index)
+    try
     {
-        std::filesystem::path const file = suites_[index].name + ".json";
-        std::string const text = Text(index);
-        artifacts::WriteFileAtomically(
-            folder_ / file, [&text](std::ostream& out) { out << text; }, artifacts::AtomicWriteOptions{},
-            "evaluation suite");
-        written.push_back(file);
+        std::filesystem::create_directories(folder_);
+        for (std::size_t index = 0; index < suites_.size(); ++index)
+        {
+            std::filesystem::path const file = suites_[index].name + ".json";
+            std::string const text = Text(index);
+            artifacts::WriteFileAtomically(
+                folder_ / file, [&text](std::ostream& out) { out << text; }, artifacts::AtomicWriteOptions{},
+                "evaluation suite");
+            written.push_back(file);
+        }
+    }
+    catch (std::exception const& failure)
+    {
+        // The suites already written are of this page: the next Save goes on, it does not blame another program.
+        for (std::filesystem::path const& file : written)
+        {
+            if (std::find(files_.begin(), files_.end(), file) == files_.end()) files_.push_back(file);
+            for (auto& [path, text] : TextsOnDisk({folder_ / file})) onDisk_[path] = std::move(text);
+        }
+        error = failure.what();
+        return false;
     }
     // The files of suites removed or renamed in the editor go with them.
     for (std::filesystem::path const& old : files_)

@@ -86,6 +86,24 @@ std::vector<ppokit::schema::EpisodeMetric> LandingMetrics()
     return ppokit::schema::ParseTaskSchema(task, "task.json").metrics;
 }
 
+/** @brief A save that stops half way says why, and the next one goes on: the files already written are of this page. */
+void ASaveStoppedHalfWay(fs::path const& folder)
+{
+    fs::remove_all(folder);
+    EvaluationView view(folder, folder / "checkpoints", LandingMetrics());
+    std::size_t const first = view.Document().Add();
+    view.Document().Suite(first).name = "a_first";
+    std::size_t const second = view.Document().Add();
+    view.Document().Suite(second).name = "b_second";
+    // A folder has the name of the second file: it cannot be written.
+    fs::create_directories(folder / "b_second.json");
+    std::ofstream(folder / "b_second.json" / "kept.txt") << "mine";
+    Check(!view.Save() && fs::exists(folder / "a_first.json") && view.Dirty() && view.Status().find("changed on disk") == std::string::npos,
+        "a file that cannot be written is the reason given: " + view.Status());
+    fs::remove_all(folder / "b_second.json");
+    Check(view.Save() && fs::exists(folder / "b_second.json") && !view.Dirty(), "the next save writes the rest: " + view.Status());
+}
+
 /** @brief A journal with one campaign of `suite`. */
 ppokit::runtime::RunLog Journal(std::string const& suite)
 {
@@ -348,6 +366,7 @@ int Run()
         }
         Check(refused, "a suite on an unknown metric is reported when the project opens");
     }
+    ASaveStoppedHalfWay(root / "half_way");
     fs::remove_all(root, ignored);
     ImGui::DestroyContext();
     if (failures != 0)

@@ -84,6 +84,20 @@ std::vector<std::string> NetworkComponents(std::filesystem::path const& network)
     return components;
 }
 
+/** @brief The text of a task.json as JSON, without the weights of its rewards; discarded when it does not read. */
+nlohmann::json WithoutRewardWeights(std::string const& task)
+{
+    nlohmann::json json = nlohmann::json::parse(task, nullptr, false);
+    if (json.is_object() && json.contains("rewards") && json.at("rewards").is_object())
+    {
+        for (nlohmann::json& reward : json.at("rewards"))
+        {
+            if (reward.is_object()) reward.erase("weight");
+        }
+    }
+    return json;
+}
+
 /** @brief Why nothing starts without the program `name`: one of PPOStudio, or the own program of a project. */
 std::string MissingProgramText(std::string const& name)
 {
@@ -432,7 +446,8 @@ void ProjectWindow::Open()
             ReportUnreadable(Section::Task, "task.json", error.what());
         }
     }
-    launchSettings_.ConfigureProbes(project_, task_ ? task_->maximumAgents : 0);
+    // A task.json being written does not read for a moment: the choice of the user stays.
+    if (task_) launchSettings_.ConfigureProbes(project_, task_->maximumAgents);
     launchSettings_.ConfigureHistory(project_);
     if (task_ && !network_ && std::filesystem::exists(project_.Network()))
     {
@@ -537,10 +552,10 @@ bool ProjectWindow::SameTaskOnDisk()
     editor::FileTexts texts = editor::TextsOnDisk({project_.Task()});
     try
     {
-        schema::TaskSchema const task = schema::LoadTaskSchema(project_.Task());
-        // The weights of the rewards are not part of the contract: ReadRewardWeights takes them alone.
-        if (schema::SemanticHash(task) != schema::SemanticHash(*task_)
-            || schema::NormalizationHash(task) != schema::NormalizationHash(*task_))
+        (void)schema::LoadTaskSchema(project_.Task());
+        // ReadRewardWeights takes the weights alone; anything else is another task for the pages.
+        if (texts.empty() || taskOnDisk_.empty()
+            || WithoutRewardWeights(texts.begin()->second) != WithoutRewardWeights(taskOnDisk_.begin()->second))
         {
             return false;
         }
@@ -974,9 +989,15 @@ bool ProjectWindow::Launch(schema::ProjectCommand command, std::string const& su
 void ProjectWindow::RecordXray(std::string const& suite)
 {
     // The page asked stays on screen: the recording is a step of its check, not an evaluation to read.
-    bool const runner = std::filesystem::path(schema::CommandExecutable(project_, schema::ProjectCommand::Evaluate)).stem() == "ppokit-run";
-    recordingXray_ = runner && !ConfigurationLocked()
-        && Start(schema::ProjectCommand::Evaluate, suite, tools::XrayRecordArguments(project_.root.u8string(), suite));
+    if (std::filesystem::path(schema::CommandExecutable(project_, schema::ProjectCommand::Evaluate)).stem() != "ppokit-run")
+        Report("X-rays are recorded by ppokit-run: this project evaluates with its own program.", true);
+    else if (ConfigurationLocked())
+        Report("Stop the running program, then check the X-ray again.", true);
+    else if (Unsaved())
+        // A check writes none of the user's files.
+        Report("Save your changes, then check the X-ray again.", true);
+    else
+        recordingXray_ = Start(schema::ProjectCommand::Evaluate, suite, tools::XrayRecordArguments(project_.root.u8string(), suite));
     if (!recordingXray_) dashboard_->XrayRecorded();
 }
 

@@ -82,6 +82,8 @@ void Frame(View& view, std::string* renderedText = nullptr)
     if (renderedText)
     {
         *renderedText = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        // ImGui ends its lines as the system does: the checks read them the same everywhere.
+        renderedText->erase(std::remove(renderedText->begin(), renderedText->end(), '\r'), renderedText->end());
         ImGui::LogFinish();
     }
     ImGui::End();
@@ -3040,7 +3042,17 @@ void FilesChangedInAnotherEditor(std::filesystem::path const& into)
     window.Training()->Document().Set(core::PpoParameter::Epochs, 3.0);
     Check(window.SaveAll() && ReadOrderedJson(training).at("ppo").at("epochs") == 3, "then a change is saved: " + window.Status());
 
+    // A metric added to the task is a change its pages have to know: a test may use it at once.
+    nlohmann::ordered_json task = ReadOrderedJson(folder / "task.json");
+    task["metrics"]["laps"] = nlohmann::ordered_json::object({{"kind", "number"}});
+    WriteOrderedJson(folder / "task.json", task);
     nlohmann::ordered_json changed = ReadOrderedJson(suite);
+    changed["gates"]["laps.mean"] = ">= 1";
+    WriteOrderedJson(suite, changed);
+    Check(PollUntil(window,
+              [&] { return window.Issues().empty() && window.Evaluation() != nullptr
+                      && window.Evaluation()->Document().Suites().front().gates.size() == 3; }, soon),
+        "a metric added in another editor is known to the tests: " + window.IssueText(studio::ProjectWindow::Section::Evaluation));
     changed["episodes"] = 11;
     WriteOrderedJson(suite, changed);
     Check(PollUntil(window,
