@@ -1,0 +1,39 @@
+{
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "robot":    { "type": "input", "from": "observation.robot" },
+      "star":     { "type": "input", "from": "observation.star" },
+      "door":     { "type": "input", "from": "observation.door" },
+      "features": { "type": "concat" },
+      "trunk":    { "type": "mlp", "layers": 2, "width": 32, "activation": "tanh" },
+      "move":     { "type": "categorical_head" }
+    },
+    "edges": [
+      ["robot", "features.in1"], ["star", "features.in2"], ["door", "features.in3"],
+      ["features", "trunk"], ["trunk", "move"]
+    ]
+  },
+  "critic": {
+    "nodes": {
+      "robot":    { "type": "input", "from": "observation.robot" },
+      "star":     { "type": "input", "from": "observation.star" },
+      "door":     { "type": "input", "from": "observation.door" },
+      "features": { "type": "concat" },
+      "trunk":    { "type": "mlp", "layers": 2, "width": 32, "activation": "tanh" },
+      "value":    { "type": "value" }
+    },
+    "edges": [
+      ["robot", "features.in1"], ["star", "features.in2"], ["door", "features.in3"],
+      ["features", "trunk"], ["trunk", "value"]
+    ]
+  },
+  "components": ["starbot_visualiser"],
+  "observers": {
+    "nodes": {
+      "scene": { "type": "input", "from": "world.scene" },
+      "watch": { "type": "component:starbot_watch@1", "config": { "port": 47000, "rate": 30 } }
+    },
+    "edges": [ ["scene", "watch.scene"] ]
+  }
+}

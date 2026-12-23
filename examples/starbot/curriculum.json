@@ -1,0 +1,26 @@
+{
+  "schema": "ppokit.curriculum/1",
+  "id": "starbot-door",
+  "stages": [
+    {
+      "name": "open",
+      "payload": { "door_width": [1.6, 2.0] },
+      "promotion": { "source": "episode", "metric": "caught", "window": 100, "threshold": 0.8 }
+    },
+    {
+      "name": "medium",
+      "payload": { "door_width": [0.8, 1.6] },
+      "promotion": { "source": "episode", "metric": "caught", "window": 100, "threshold": 0.8 }
+    },
+    {
+      "name": "small",
+      "payload": { "door_width": [0.3, 0.8] },
+      "promotion": { "source": "episode", "metric": "caught", "window": 100, "threshold": 0.8 }
+    },
+    {
+      "name": "narrow",
+      "payload": { "door_width": [0.3, 0.3] },
+      "promotion": { "source": "evaluation", "suite": "starbot_validation", "metric": "caught.rate", "threshold": 0.95 }
+    }
+  ]
+}
