@@ -124,7 +124,6 @@ private:
     void DrawTraining(editor::EditableSuite& suite);
     void DrawRanking(editor::EditableSuite& suite);
     void DrawVerdict();
-    /** @brief Display the last on-demand report, reading its file only after a change. */
     /** @brief Whether the agent of the evaluation on demand is still the one of the project. */
     enum class EvaluatedAgent
     {
@@ -136,8 +135,11 @@ private:
         /** @brief An archived or hand-picked policy: nothing to compare it with. */
         Unknown,
     };
+    /** @brief Compares the evaluated policy with the ones of the project, only after a file changed. */
     void RefreshOrigin();
+    /** @brief Hashes the policies of the project that `result` may have played: LATEST, or every BEST. */
     EvaluatedAgent OriginOf(eval::SavedEvaluation const& result) const;
+    /** @brief Display the last on-demand report, reading its file only after a change. */
     void DrawSavedEvaluation(std::filesystem::path const& file, std::string const& suite, std::uint64_t newest);
     /** @brief The BEST of a suite, with the metrics the suite judges on. */
     void DrawBest(editor::EditableSuite const& rules);
@@ -182,6 +184,7 @@ private:
     /** @brief What the origin was read from, so that a policy is hashed again only once it changed. */
     std::vector<std::filesystem::file_time_type> originTimes_;
     EvaluatedAgent origin_ = EvaluatedAgent::Unknown;
+    double originRetryAt_ = 0.;
 };
 
 } // namespace ppokit::studio

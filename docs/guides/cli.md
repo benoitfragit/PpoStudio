@@ -179,7 +179,7 @@ name that one with `--suite`, or the first other suite stops with "no BEST polic
 | `--replay` | also record every frame of the world in `checkpoints/evaluation_<suite>.ppkr`, for `ppokit-viewer` |
 | `--xray` | with `--replay`: record the Decision X-ray beside it (`.xray`): what the policy saw, its probabilities, the critic's value, the rewards |
 | `--environment-state FILE` | evaluate in an explicit environment context (a `context.json` of the history, for instance) |
-| `--curriculum-stage NAME` | evaluate at that stage of the curriculum. Without it, the BEST is evaluated at the stage its campaign played (`"campaign_stage"` of its manifest), on top of its saved environment state, and any other agent plays the game with its own settings, which a line says when the project has a curriculum |
+| `--curriculum-stage NAME` | evaluate at that stage of the curriculum. Without it, the BEST is evaluated at the stage its campaign played (`"campaign_stage"` of its manifest), on top of its saved environment state, and any other agent without a stage, which a line says when the curriculum is on |
 
 In the viewer, press **X** to inspect the recorded decisions. The **verified** line
 means the shadow policy chose the recorded action. It does not verify that the

@@ -3644,8 +3644,8 @@ std::optional<CurriculumEvaluationContext> PlayedStage(RunSetup const& setup,
     if (requested) return requested;
     if (selected.stage)
         std::cout << "Curriculum stage '" << selected.stage->name << "' of the BEST campaign selected.\n";
-    else if (!setup.project.externalCurriculum.empty())
-        std::cout << "No curriculum stage: the game plays its own settings (--curriculum-stage NAME plays a stage).\n";
+    else if (!setup.project.externalCurriculum.empty() && setup.project.curriculumEnabled)
+        std::cout << "No curriculum stage applied (--curriculum-stage NAME applies one).\n";
     return selected.stage;
 }
 

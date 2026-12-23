@@ -505,8 +505,7 @@ void ProjectWindow::Open()
         {
             evaluation_ = std::make_unique<EvaluationView>(
                 project_.Evaluations(), project_.Checkpoints(), task_->metrics, references_);
-            evaluation_->SetProject({project_.TrainingPolicy(), project_.LatestCheckpoint()},
-                !project_.externalCurriculum.empty() && project_.curriculumEnabled);
+            DescribeProjectToEvaluation();
             evaluation_->SelectSuite(suiteShown_);
         }
         catch (std::exception const& error)
@@ -2967,8 +2966,20 @@ void ProjectWindow::DrawEvaluation()
     EndViewColumn();
 }
 
+void ProjectWindow::DescribeProjectToEvaluation()
+{
+    if (!evaluation_) return;
+    evaluation_->SetProject({project_.TrainingPolicy(), project_.LatestCheckpoint()},
+        !project_.externalCurriculum.empty() && project_.curriculumEnabled);
+}
+
 void ProjectWindow::TakeNetworkFile()
 {
+    if (!std::filesystem::exists(project_.Network()))
+    {
+        Report("network.json is no longer there: the drawing is kept.", true);
+        return;
+    }
     try
     {
         (void)OpenGraphDocument(project_.Network(), project_.NetworkLayout());
@@ -2978,8 +2989,10 @@ void ProjectWindow::TakeNetworkFile()
         Report("network.json cannot be read, the drawing is kept: " + editor::PlainReason(error.what()) + ".", true);
         return;
     }
-    network_.reset();
+    auto drawing = std::move(network_);
     ReadAgain();
+    if (network_) Report("network.json opened.", false);
+    else network_ = std::move(drawing); // Written again since the check above.
 }
 
 bool ProjectWindow::ReadsNetworkFile() const
@@ -3015,6 +3028,7 @@ bool ProjectWindow::DrawCurriculumSwitch()
         {
             bool const upToDate = editor::TextsOnDisk({project_.Manifest()}) == projectOnDisk_;
             schema::SetCurriculumEnabled(project_, enabled);
+            DescribeProjectToEvaluation();
             if (upToDate) projectOnDisk_ = editor::TextsOnDisk({project_.Manifest()});
             // Switched on, Train finds the progress kept meanwhile: where it continues is said at once.
             Report(enabled ? editor::CurriculumSwitchedOnText(TrainContinuesCurriculum() ? editor::ResumeOfCurriculum(project_)

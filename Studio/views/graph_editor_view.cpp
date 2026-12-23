@@ -2428,8 +2428,12 @@ void GraphEditorView::DrawStatus()
     }
     if (theirs_ && dirty_ && !ReadOnly())
     {
-        MutedWrapped((files_.graph.filename().string() + " changed on disk.").c_str());
-        ImGui::SameLine();
+        // A refused Save says the first half already, on the line below.
+        if (message_.find("changed on disk") == std::string::npos)
+        {
+            MutedWrapped((files_.graph.filename().string() + " changed on disk.").c_str());
+            ImGui::SameLine();
+        }
         if (ImGui::TextLink("Open the file and lose this drawing")) fileAsked_ = true;
         hotspots_.useFile = ItemCenter();
     }
@@ -2598,6 +2602,7 @@ bool GraphEditorView::Save()
         savedLayout_ = layout;
         onDisk_ = editor::TextsOnDisk({files_.graph});
         dirty_ = false;
+        theirs_ = false;
         changes_.clear();
         undoneChanges_.clear();
         message_ = "Saved " + files_.graph.filename().string()

@@ -3197,7 +3197,8 @@ void NetworkStillToDraw(std::filesystem::path const& into)
     // The file is typed while a drawing waits: the drawing stays until the user takes the file.
     auto const soon = std::chrono::seconds(5);
     window.Network()->DropBlock("MLP", ImVec2(500.F, 400.F));
-    std::ofstream(network) << "{ broken";
+    auto const write = [&network](std::string const& text) { std::ofstream(network, std::ios::binary) << text; };
+    write("{ broken");
     window.Show(studio::ProjectWindow::Section::Network);
     char const* const useFile = "Open the file and lose this drawing";
     Check(PollUntil(window, [&] { Frame(window, &text); return text.find(useFile) != std::string::npos; }, soon), "the page offers the file");
@@ -3205,12 +3206,22 @@ void NetworkStillToDraw(std::filesystem::path const& into)
     Frame(window);
     Check(window.Network() != nullptr && window.Network()->Dirty() && window.Status().find("the drawing is kept") != std::string::npos,
         "a file that does not read leaves the drawing: " + window.Status());
-    std::ofstream(network) << complete;
+    ImVec2 const link = window.Network()->LastHotspots().useFile;
+    std::filesystem::remove(network);
+    Click(window, link);
+    Frame(window);
+    Check(window.Network() != nullptr && window.Network()->Dirty() && window.Status().find("the drawing is kept") != std::string::npos,
+        "a file removed meanwhile does not empty the page: " + window.Status());
+    window.Network()->WatchFile();
+    Frame(window, &text);
+    Check(text.find(useFile) == std::string::npos, "and it is not offered any more");
+    write(complete);
+    window.Network()->WatchFile();
     Frame(window);
     Click(window, window.Network()->LastHotspots().useFile);
     Frame(window);
     Check(window.Network() != nullptr && !window.Network()->Dirty() && window.Network()->ValidationText().empty()
-            && ReadText(network) == complete,
+            && ReadText(network) == complete && window.Status() == "network.json opened.",
         "then the page shows the file, which is unchanged");
 }
 #endif

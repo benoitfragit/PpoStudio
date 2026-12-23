@@ -633,7 +633,7 @@ void EvaluationView::DrawGates(editor::EditableSuite& suite)
     if (document_.HasFlag() && std::any_of(suite.gates.begin(), suite.gates.end(),
             [](editor::EditableGate const& gate) { return gate.metric == "success_rate"; }))
     {
-        MutedWrapped("success_rate counts lost episodes too.");
+        MutedWrapped("success_rate also counts a lost game as a success.");
     }
 }
 
@@ -770,33 +770,44 @@ void EvaluationView::SetProject(std::vector<std::filesystem::path> latest, bool 
 EvaluationView::EvaluatedAgent EvaluationView::OriginOf(eval::SavedEvaluation const& result) const
 {
     bool const latest = result.policyRole == "LATEST";
-    if (!latest && result.policyRole != "BEST") return EvaluatedAgent::Unknown;
+    if ((!latest && result.policyRole != "BEST") || latestFiles_.empty()) return EvaluatedAgent::Unknown;
     if (result.report.policySha256.empty()) return EvaluatedAgent::NotRecorded;
-    // The BEST of another suite may have been played here: only a suite with a BEST of its own compares.
-    if (!latest && !best_) return EvaluatedAgent::Unknown;
-    std::vector<std::filesystem::path> const files = latest ? latestFiles_ : std::vector<std::filesystem::path>{bestFile_};
-    if (files.empty()) return EvaluatedAgent::Unknown;
+    std::vector<std::filesystem::path> files = latest ? latestFiles_ : std::vector<std::filesystem::path>{};
+    bool unread = false;
+    // A suite that keeps no BEST plays the one of another suite.
+    for (editor::EditableSuite const& suite : document_.Suites())
+    {
+        if (latest) break;
+        try
+        {
+            if (auto const best = eval::ReadBest(checkpoints_, suite.name)) files.push_back(best->policy);
+        }
+        catch (std::exception const&) { unread = true; }
+    }
     for (std::filesystem::path const& file : files)
     {
+        if (!std::filesystem::exists(file)) continue;
         try
         {
             if (artifacts::Sha256OfFile(file) == result.report.policySha256) return EvaluatedAgent::Current;
         }
-        catch (std::exception const&)
-        {
-            // Absent, or being replaced by a training: its time changes then, and it is read again.
-        }
+        catch (std::exception const&) { unread = true; }
     }
-    return EvaluatedAgent::Former;
+    return unread ? EvaluatedAgent::Unknown : EvaluatedAgent::Former;
 }
 
 void EvaluationView::RefreshOrigin()
 {
     std::vector<std::filesystem::file_time_type> times{evaluationTime_, FileTime(bestFile_)};
     for (std::filesystem::path const& file : latestFiles_) times.push_back(FileTime(file));
-    if (times == originTimes_) return;
+    for (editor::EditableSuite const& suite : document_.Suites())
+        times.push_back(FileTime(eval::BestManifest(checkpoints_, suite.name)));
+    // A file held by another program keeps its time: what is unknown is looked at again, a second later.
+    bool const retry = origin_ == EvaluatedAgent::Unknown && ImGui::GetTime() >= originRetryAt_;
+    if (times == originTimes_ && !retry) return;
     origin_ = OriginOf(*savedEvaluation_);
     originTimes_ = std::move(times);
+    originRetryAt_ = ImGui::GetTime() + 1.;
 }
 
 void EvaluationView::DrawSavedEvaluation(std::filesystem::path const& file, std::string const& suite, std::uint64_t newest)

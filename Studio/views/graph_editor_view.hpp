@@ -88,9 +88,9 @@ public:
     bool ChangedOnDisk() const { return editor::TextsOnDisk({files_.graph}) != onDisk_; }
     /**
      * @brief Looks whether the file changed while the page has changes to save: the page then offers
-     *        to take the file. Called now and then, not at every frame: it reads the file.
+     *        to take the file, unless it was removed. Called now and then, not at every frame: it reads the file.
      */
-    void WatchFile() { theirs_ = dirty_ && !files_.graph.empty() && ChangedOnDisk(); }
+    void WatchFile() { theirs_ = dirty_ && std::filesystem::exists(files_.graph) && ChangedOnDisk(); }
     /** @brief True once after the user chose the file over the drawing: the caller opens the file. */
     bool TakeFileRequest() noexcept { return std::exchange(fileAsked_, false); }
     /**

@@ -210,7 +210,7 @@ int Run()
                 && Has(fresh, "Pass if") && Has(fresh, "+ condition") && Has(fresh, "Metrics")
                 && Has(fresh, "[ ] Run it every") && !Has(fresh, "Goal reached when"),
             "the rules are a row each; a suite that does not run during training has no end condition: " + fresh);
-        Check(Has(fresh, "success_rate counts lost episodes too."), "a condition that a losing agent passes says so: " + fresh);
+        Check(Has(fresh, "success_rate also counts a lost game as a success."), "a condition that a losing agent passes says so: " + fresh);
         Check(Has(fresh, "Not played yet."), "a suite never played says so");
         Check(view.Dirty() && view.Document().Problem(added).empty(), "a new suite is valid as it is");
         auto const& names = view.Document().MetricNames();
@@ -378,6 +378,7 @@ int Run()
         auto const promoted = Frame(view, &journal);
         Check(promoted.find("update 10") != std::string::npos && promoted.find("Packaged BEST") == std::string::npos,
             "a newly promoted local BEST takes precedence for its suite");
+        view.SetProject({checkpoints / "policy.ppokit"}, false);
         for (bool const same : {true, false})
         {
             auto played = nlohmann::json::parse(report.ToJson());
@@ -387,7 +388,13 @@ int Run()
             std::ofstream(resultFile) << played.dump();
             view.RefreshResults();
             Check(Has(Frame(view, &journal), "Former agent, evaluate again: passed") != same, "the BEST evaluated is compared with the BEST kept");
+            if (!same) continue;
+            fs::rename(checkpoints / "best", checkpoints / "archived");
+            Check(Has(Frame(view, &journal), "Former agent, evaluate again: passed"), "a training from scratch archived the BEST: nothing is current");
+            fs::rename(checkpoints / "archived", checkpoints / "best");
+            Check(Has(Frame(view, &journal), "Last evaluation on demand: passed"), "the BEST put back is recognised");
         }
+        view.SetProject({}, false);
         fs::remove(resultFile);
         view.RefreshResults();
         // The campaigns of the journal: latest first, the condition that failed in plain words, the BEST marked.

@@ -448,7 +448,7 @@ The amber dots in the menu say what is missing: the brain, the training and the 
 steps.
 
 Studio keeps this terminal busy. For the next commands, **open a second terminal**, go to the folder again (`cd
-"$HOME/starbot"`), and type the last line of step 0 again.
+"$HOME/starbot"`), and type the line of step 0 that sets `PATH` again.
 
 Studio and the trainings add a few files of their own in your folder: `checkpoints/` (the agents), `imgui.ini` and
 `network.layout.json` (the look of the windows). Leave them.
@@ -521,7 +521,7 @@ wire: `vector[5]`, 5 numbers, goes into the neurons, and `vector[1]`, one number
 
 ### What Studio wrote
 
-Open `network.json` again: your drawing is now text. `nodes` are the blocks, `edges` are the wires. This is the same
+Open `network.json` in your editor: your drawing is now text. `nodes` are the blocks, `edges` are the wires. This is the same
 network, with shorter lines:
 
 ```json
@@ -950,7 +950,7 @@ starts with a wide door, and the door closes little by little, only when it succ
 
 ### Let a stage change the door
 
-Three small changes. In `task.json`, say that a stage may change the width of the door. Add a comma after the `}` that
+Three files change. In `task.json`, say that a stage may change the width of the door. Add a comma after the `}` that
 closes `world`, then add, before the last `}`:
 
 ```json
@@ -1088,6 +1088,8 @@ evaluation 'starbot_confirmation' at update 730: 256 episodes, passed  [caught.r
 evaluation 'starbot_validation' at update 730: 64 episodes, passed  [caught.rate 0.96875 ok]
 ```
 
+`No curriculum stage applied` is normal here: **Evaluate** plays the real game, the door of 0.3.
+
 **Your updates may be other ones**, even far from these: with the same files and the same seed, another
 computer finished at update 400. What must be the same is the end: the four stages are passed.
 
@@ -1200,7 +1202,7 @@ means, saw a training fail, understood why, and fixed it with a curriculum.
 
 | You see | Do this |
 |---|---|
-| `ppokit-run: command not found`, or *not recognized* | type the last line of step 0 again in this terminal |
+| `ppokit-run: command not found`, or *not recognized* | type the line of step 0 that sets `PATH` again in this terminal |
 | `Could not find a package configuration file provided by "PPOStudio"` | the folder after `CMAKE_PREFIX_PATH` is not the one where you installed PPOStudio |
 | `starbot_layout.hpp: No such file` in your editor | normal before the first build |
 | the compiler gives errors and line numbers | look at the first error only, and compare this line and the one above it with this page. Is it the same? Then a `}` is missing higher up: compare each piece |
