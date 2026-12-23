@@ -3066,7 +3066,7 @@ void FilesWrittenWhileOpen(std::filesystem::path const& into)
     studio::ProjectWindow window(folder, {RunnerProgram()});
     Frame(window);
     Check(window.Training() != nullptr && !window.Unsaved(), "the defaults of a missing training.json are no unsaved change");
-    std::ofstream(training) << trainingText;
+    std::ofstream(training, std::ios::binary) << trainingText;
     Check(window.SaveAll() && ReadText(training) == trainingText, "a file just written is not overwritten: " + window.Status());
     nlohmann::ordered_json const ppo = ReadOrderedJson(training).at("ppo");
     Check(PollUntil(window,
@@ -3083,7 +3083,7 @@ void FilesWrittenWhileOpen(std::filesystem::path const& into)
     std::ofstream(manifest) << "{ broken";
     Check(PollUntil(window, [&] { return !window.Issues().empty(); }, soon) && window.Project().name == "renamed"
             && window.Training() != nullptr, "broken, it is a problem and the project stays as it was");
-    std::ofstream(manifest) << kept;
+    std::ofstream(manifest, std::ios::binary) << kept;
     Check(PollUntil(window, [&] { return window.Issues().empty() && window.Project().name != "renamed"; }, soon),
         "and it is taken once repaired");
     window.Training()->Document().Set(core::PpoParameter::Epochs, 3.0);
