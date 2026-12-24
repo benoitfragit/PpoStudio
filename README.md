@@ -11,6 +11,11 @@ Training runs on the CPU, with no GPU, and is deterministic for a seed. Python i
 **[Teach an AI to play Flappy Bird](docs/guides/python-games.md)**: take a game from the internet, in Python, plug it in with one
 function, and train it in about a minute. Then teach two birds to fly together (MAPPO). No C++, nothing to build.
 
+![A robot with two legs, three times: it limps, it walks on both legs, it runs](docs/images/walking-robot/robot-three-gaits.gif)
+
+**[Teach a robot to walk, then to run](docs/guides/walking-robot.md)**: a MuJoCo program that keeps its own loop, six motors, and
+about 4 minutes of training for each try, on a PC without a graphics card. It limps at first. You find out why, and it runs.
+
 ![The same Pong game played by an untrained agent, which misses, and by the trained one, which returns every ball](docs/images/first-agent/before-after.gif)
 
 **New here? [Your first agent, in pictures](docs/guides/first-agent.md)**: create a game, train, watch it learn,
@@ -61,6 +66,7 @@ With Visual Studio, add `--config Release` to the build command and use
 | [examples/starbot](examples/starbot) | The game written from an empty folder in [From scratch](docs/guides/from-scratch.md) |
 | [examples/starteam](examples/starteam) | Two robots who learn to help each other, written in [From scratch, part 2](docs/guides/from-scratch-team.md) |
 | [examples/catch](examples/catch) | A C++ game that keeps its own loop, explained in [Bring your own loop](docs/guides/your-own-loop.md) |
+| [examples/walker](examples/walker) | A MuJoCo robot that learns to walk and to run, explained in [Teach a robot to walk](docs/guides/walking-robot.md). It downloads MuJoCo for itself and is never built with PPOStudio |
 | [examples/flappy](examples/flappy), [examples/flappyteam](examples/flappyteam) | Flappy Bird, a game in Python, for one bird then for two, explained in [Teach an AI to play Flappy Bird](docs/guides/python-games.md) |
 | [tests](tests) | [Integration tests](tests/integration), [shared data](tests/fixtures), [helpers](tests/support) and [CTest setup](tests/cmake) |
 | [cmake](cmake) | Dependencies and installation |
@@ -215,6 +221,7 @@ Next: [PPO step by step on Pong](docs/tutorial-ppo.md) explains what you just ra
 | Train on a game written in Python (Gymnasium, PettingZoo) | [examples/flappy](examples/flappy), [examples/flappyteam](examples/flappyteam) | [Teach an AI to play Flappy Bird](docs/guides/python-games.md) |
 | Write your own game: its library, its evaluation | [examples/lander](examples/lander), [examples/cart](examples/cart) | [Write your own game](docs/guides/write-your-own-game.md) |
 | Put an agent inside a C++ program that keeps its own loop | [examples/catch](examples/catch), `PPOKit::Host` | [Bring your own loop](docs/guides/your-own-loop.md) |
+| Train a robot in a simulator (MuJoCo) | [examples/walker](examples/walker) | [Teach a robot to walk, then to run](docs/guides/walking-robot.md) |
 | Understand PPO on a real example | the `pong` template | [PPO step by step](docs/tutorial-ppo.md) |
 | Train a team of agents | the `team` template | [MAPPO step by step](docs/tutorial-mappo.md) |
 | Start a project | `ppokit-new --template reach\|pong\|team\|memory` | [Templates](docs/guides/templates.md) |

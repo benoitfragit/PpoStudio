@@ -20,6 +20,8 @@ minutes.
   to its evaluation.
 - [Bring your own loop](guides/your-own-loop.md): an agent inside a C++ program that keeps its own `main` and its own
   loop, followed and steered from the Studio.
+- [Teach a robot to walk, then to run](guides/walking-robot.md): a MuJoCo robot that limps, why it does, and how to correct
+  what it is asked.
 - [PPO step by step on Pong](tutorial-ppo.md): observation, actions, reward channels,
   collect, GAE, clipped update, critic; reading the health verdicts; what to change when
   it does not learn.

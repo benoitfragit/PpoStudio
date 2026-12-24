@@ -1,0 +1,10 @@
+{
+  "schema": "ppokit.project/1",
+  "name": "walker",
+  "controlProtocol": "udp/1",
+  "program": {
+    "executable": "walker",
+    "train": ["{project}", "--updates", "0"],
+    "inference": ["{project}", "--watch"]
+  }
+}

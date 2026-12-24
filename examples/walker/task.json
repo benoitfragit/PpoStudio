@@ -1,0 +1,64 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "walker",
+  "namespace": "walker",
+  "observation": {
+    "body": {
+      "fields": [
+        "height",
+        "lean",
+        "leg1_hip",
+        "leg1_knee",
+        "leg1_ankle",
+        "leg2_hip",
+        "leg2_knee",
+        "leg2_ankle",
+        "speed_z",
+        "speed_x",
+        "speed_lean",
+        "speed_leg1_hip",
+        "speed_leg1_knee",
+        "speed_leg1_ankle",
+        "speed_leg2_hip",
+        "speed_leg2_knee",
+        "speed_leg2_ankle",
+        "beat_sin",
+        "beat_cos"
+      ],
+      "normalize": "running"
+    }
+  },
+  "actions": {
+    "motors": {
+      "head": "gaussian",
+      "names": [
+        "leg1_hip",
+        "leg1_knee",
+        "leg1_ankle",
+        "leg2_hip",
+        "leg2_knee",
+        "leg2_ankle"
+      ],
+      "bounds": [-1, 1],
+      "map": "clip"
+    }
+  },
+  "rewards": {
+    "Forward": {
+      "label": "Moves forward",
+      "weight": 1.0
+    },
+    "Upright": {
+      "label": "Stays up",
+      "weight": 0.5
+    },
+    "Effort": {
+      "label": "Motor effort",
+      "weight": -0.05
+    },
+    "Rhythm": {
+      "label": "Swings its legs in turn",
+      "weight": 0.5
+    }
+  }
+}

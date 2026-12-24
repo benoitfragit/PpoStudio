@@ -44,11 +44,11 @@ endif()
 if (PPOSTUDIO_BUILD_GAMES)
     add_subdirectory(examples/pong)
     # The reader builds these (docs/guides/write-your-own-game.md, from-scratch.md, from-scratch-team.md,
-    # your-own-loop.md), or runs them as they are (python-games.md): sources only, never built with PPOStudio.
-    install(DIRECTORY examples/lander examples/cart examples/catch examples/starbot examples/starteam examples/flappy examples/flappyteam
+    # your-own-loop.md, walking-robot.md), or runs them as they are (python-games.md): sources only, never built with PPOStudio.
+    install(DIRECTORY examples/lander examples/cart examples/catch examples/walker examples/starbot examples/starteam examples/flappy examples/flappyteam
         DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/PPOStudio/examples" COMPONENT examples
         PATTERN "build" EXCLUDE PATTERN "checkpoints" EXCLUDE
-        REGEX "/catch/catch(\\.exe)?$" EXCLUDE
+        REGEX "/(catch/catch|walker/walker)(\\.exe)?$" EXCLUDE
         PATTERN ".venv" EXCLUDE PATTERN "__pycache__" EXCLUDE
         PATTERN "*.so" EXCLUDE PATTERN "*.dll" EXCLUDE)
 endif()

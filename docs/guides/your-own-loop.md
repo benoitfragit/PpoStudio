@@ -3,6 +3,8 @@
 You already have a program: a game with its `main`, a simulator, a robot. It runs its own loop and you do not want to turn it
 into a library. This page puts an agent inside it. **Your program stays in charge**, and PPOStudio learns from it.
 
+A larger example is a robot in a physics engine: [Teach a robot to walk, then to run](walking-robot.md).
+
 You need to read simple C++. You do not need to know machine learning.
 
 | Your program | Use |

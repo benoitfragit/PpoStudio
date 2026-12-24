@@ -319,6 +319,13 @@ jobs:
             "$game/catch" "$game" $mode | tee "$work/catch.txt"
             grep -Eq '^100 games: (9[0-9][0-9]|1000) balls' "$work/catch.txt"
           done
+          # The robot of docs/guides/walking-robot.md: it downloads MuJoCo, builds with its window and learns a little.
+          game="$work/my_walker"
+          cp -r "$RUNNER_TEMP/ppostudio/share/PPOStudio/examples/walker" "$game"
+          cmake -S "$game" -B "$game/build" -DCMAKE_BUILD_TYPE=$CONFIGURATION -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/ppostudio"
+          cmake --build "$game/build" --config $CONFIGURATION
+          "$game/walker" "$game" --gait walk --updates 20 | tee "$work/walker.txt"
+          grep -q '^10 tries of 25 seconds:' "$work/walker.txt"
           # docs/guides/from-scratch.md, followed step by step: its code blocks in an empty folder.
           python3 tests/from_scratch_guide.py --prefix "$RUNNER_TEMP/ppostudio" --configuration $CONFIGURATION
           # The game of docs/guides/from-scratch.md: it builds alone, and 1500 updates are enough
