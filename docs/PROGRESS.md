@@ -34,7 +34,7 @@ The user documentation starts at [docs/mainpage.md](mainpage.md).
   `reference` is more than luck. `tune` performs a short
   search around the current settings.
 - **Tools in the Studio.** Watch an AI learn Pong in one click, change the weight of a reward for the
-  next training, try one change on several seeds and confirm it on new ones, open the report, try another
+  next training, see what each reward is worth over an episode, try one change on several seeds and confirm it on new ones, open the report, try another
   input in a replay. See [Studio](guides/studio.md) and [My agent does not learn](guides/why-not-learning.md).
 - **Shipping.** `export` writes the trained actor as one self-contained C99 header; see
   [docs/guides/ship-your-agent.md](guides/ship-your-agent.md).

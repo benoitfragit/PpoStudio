@@ -13,6 +13,7 @@
  * docs/guides/training-stability.md. CopyProject, the copy of a project, is shared with `bench`.
  */
 #include "ppokit_run_tools.hpp"
+#include "reward_probe.hpp"
 #include "xray_shift.hpp"
 #include "assistant_xray.hpp"
 
@@ -285,10 +286,12 @@ int Rewards(int argc, char** argv)
     fs::path project;
     fs::path journal;
     std::size_t last = 0;
+    bool probe = false;
     for (int index = 2; index < argc; ++index)
     {
         std::string const argument = argv[index];
-        if (argument == "--project") project = Value(argc, argv, index, argument);
+        if (argument == "--probe") probe = true;
+        else if (argument == "--project") project = Value(argc, argv, index, argument);
         else if (argument == "--journal") journal = Value(argc, argv, index, argument);
         else if (argument == "--last") last = Count(Value(argc, argv, index, argument), argument, false);
         else throw ToolUsageError("unknown argument '" + argument + "'");
@@ -296,6 +299,14 @@ int Rewards(int argc, char** argv)
     if (project.empty() == journal.empty())
     {
         throw ToolUsageError("rewards reads --project DIR or --journal FILE");
+    }
+    if (probe)
+    {
+        if (project.empty() || last != 0) throw ToolUsageError("rewards --probe takes --project DIR alone");
+        std::string const probed = editor::RewardProbeJson(ProbeRewards(schema::LoadProject(project)));
+        // A line of its own, whatever the game printed: the Studio reads it.
+        std::cout << '\n' << probed << std::endl;
+        return 0;
     }
     if (journal.empty())
     {
@@ -2615,6 +2626,7 @@ int RunTool(int argc, char** argv)
 void PrintToolUsage(std::ostream& stream)
 {
     stream << "ppokit-run rewards --project DIR | --journal FILE [--last N]\n"
+              "ppokit-run rewards --project DIR --probe\n"
               "ppokit-run xray-audit --project DIR --policy FILE --xray-file FILE [--expected-episodes N]\n"
               "                       [--require-critic-values]\n"
               "ppokit-run xray-shift --project DIR --policy FILE --xray-file FILE --record I --coordinate J\n"

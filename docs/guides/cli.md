@@ -486,6 +486,7 @@ A second time: `ppokit-run: nothing is overwritten: transfer destination is alre
 
 ```
 ppokit-run rewards --project DIR | --journal FILE [--last N]
+ppokit-run rewards --project DIR --probe
 ```
 
 Reads the journal (`checkpoints/metrics.jsonl`) and describes each reward channel over the
@@ -505,6 +506,18 @@ Updates 131-150: 10240 steps, 34 episodes
 ```
 
 The verdicts and their thresholds: [Training stability](training-stability.md#the-reward-analyzer-ppokit-run-rewards).
+
+### Before any training
+
+```
+ppokit-run rewards --project DIR --probe
+```
+
+Plays the environment at random, for two seconds at most, and prints one line of JSON: for each
+reward, the points it gave without its weight, how many steps and episodes gave them and how many of those
+steps ended the episode of the agent, then the longest episode. The Task page of the Studio makes its
+[estimates](studio.md#what-each-reward-is-worth) from it. The environment is built; no network and no
+checkpoint is needed, and nothing is written in the project.
 
 ## compare
 

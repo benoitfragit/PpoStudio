@@ -256,6 +256,7 @@ which archives it).
 | `environment_state/<update>.json` | the environment and curriculum state saved with a checkpoint (`ppokit.environment_state/1`) | train |
 | `metrics.jsonl` | the run journal, one JSON line per event (`ppokit.run/1`) | train |
 | `reward_weights.json` | the rewards whose weight was changed on the Task page and that no training took yet | the Studio, until the next Train |
+| `reward_estimate.json` | the longest episode typed on the Task page, for the estimate of each reward; `train --fresh` leaves it | the Studio |
 | `curriculum-status.json` | the curriculum's progress (`ppokit.curriculum-status/1`) | train with a curriculum |
 | `best/` | the BEST: `policy.ppokit`, `training.ppokit`, and the manifest `<suite>.json` (`ppokit.best/2`); `best/stages/<stage>/` keeps the BEST of each curriculum stage left behind | a passing campaign that ranks above it |
 | `evaluation_<suite>.json` | the last evaluation report of a suite | eval |

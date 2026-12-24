@@ -43,6 +43,11 @@ target_link_libraries(reach_serial_environment PRIVATE PPOKit::Core)
 target_compile_definitions(reach_serial_environment PRIVATE PPOKIT_TEST_SERIAL_INSTANCES=1)
 ppokit_bind_task_contract(TARGET reach_serial_environment TASK "${_reach_task}" HEADER reach_layout.hpp)
 set_target_properties(reach_serial_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
+# A game that refuses to be played wrongly, for `ppokit-run rewards --probe`.
+add_library(strict_game_environment SHARED support/environments/strict_game_environment.cpp)
+target_link_libraries(strict_game_environment PRIVATE PPOKit::Core)
+ppokit_bind_task_contract(TARGET strict_game_environment TASK fixtures/tasks/strict_game_task.json)
+set_target_properties(strict_game_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
 # A team environment (three agent rows, two agents present) for ppokit-run's team loop.
 add_library(team_line_environment SHARED support/environments/team_line_environment.cpp)
 target_link_libraries(team_line_environment PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)

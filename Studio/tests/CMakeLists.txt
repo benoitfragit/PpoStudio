@@ -8,6 +8,11 @@ add_executable(PPOKitTuneDocumentTests editor/documents/tune_document_tests.cpp)
 target_link_libraries(PPOKitTuneDocumentTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitTuneDocumentTests COMMAND PPOKitTuneDocumentTests)
 
+# What each reward adds up to over one episode, on the Task page.
+add_executable(PPOKitRewardEstimateTests editor/analysis/reward_estimate_tests.cpp)
+target_link_libraries(PPOKitRewardEstimateTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitRewardEstimateTests COMMAND PPOKitRewardEstimateTests)
+
 # "Try one change on several seeds": the sweep it writes and what its summary says, without a training.
 add_executable(PPOKitSeedTrialTests editor/documents/seed_trial_tests.cpp)
 target_link_libraries(PPOKitSeedTrialTests PRIVATE PPOKit::Editor)

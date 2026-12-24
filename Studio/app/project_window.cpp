@@ -24,6 +24,7 @@
 #include "ppokit/eval/best_store.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/task_schema.hpp"
+#include "ppokit/schema/train_schema.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -31,6 +32,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <cstdio>
 #include <ctime>
 #include <exception>
@@ -84,13 +86,13 @@ std::vector<std::string> NetworkComponents(std::filesystem::path const& network)
     return components;
 }
 
-/** @brief The text of a task.json as JSON, without the weights of its rewards; discarded when it does not read. */
-nlohmann::json WithoutRewardWeights(std::string const& task)
+/** @brief The text of a task.json as JSON, without the weights of its rewards, its order kept (it is that of the values); discarded when it does not read. */
+nlohmann::ordered_json WithoutRewardWeights(std::string const& task)
 {
-    nlohmann::json json = nlohmann::json::parse(task, nullptr, false);
+    nlohmann::ordered_json json = nlohmann::ordered_json::parse(task, nullptr, false);
     if (json.is_object() && json.contains("rewards") && json.at("rewards").is_object())
     {
-        for (nlohmann::json& reward : json.at("rewards"))
+        for (nlohmann::ordered_json& reward : json.at("rewards"))
         {
             if (reward.is_object()) reward.erase("weight");
         }
@@ -275,6 +277,16 @@ constexpr float PlayerWidthShare = 0.38F;
 constexpr float PlayerTopInEms = 7.F;
 /** @brief Width of the weight of a reward on the Task page, in font sizes. */
 constexpr float RewardWeightWidthInEms = 5.F;
+/** @brief Width of the bar of a reward's estimate and of its number, in font sizes. */
+constexpr float RewardBarWidthInEms = 7.F;
+constexpr float RewardEstimateWidthInEms = 4.F;
+/** @brief A reward given once of which less than this is left at its start is shown in amber. */
+constexpr double FadedShare = 0.1;
+constexpr char RewardEstimateTitle[] = "Seen from the start";
+/** @brief The random play lasts two seconds; past this, the game does not answer. */
+constexpr auto RewardProbeTimeout = std::chrono::seconds(15);
+/** @brief Lines kept of a game that prints a lot: the measure is on one of the last. */
+constexpr std::ptrdiff_t RewardProbeLinesKept = 1000;
 /** @brief Narrowest window the page shares with the player; on a smaller one the player covers a part of it. */
 constexpr float SharedWindowInEms = 72.F;
 /** @brief Diameter of the dot before the state of the run, in font sizes. */
@@ -1548,6 +1560,7 @@ void ProjectWindow::Poll()
         viewer_.Kill();
     }
     PollViewerOutput();
+    PollRewardProbe();
     if (dashboard_)
     {
         dashboard_->PollReport();
@@ -3277,23 +3290,187 @@ std::string ProjectWindow::PendingWeightsText() const
     return taken + (taken.empty() || kept.empty() ? "" : "\n") + kept;
 }
 
+void ProjectWindow::KeepLongestEpisode()
+{
+    std::size_t const steps = static_cast<std::size_t>(longestEpisode_);
+    try
+    {
+        // The measured one is not kept: it follows the game when its time limit changes.
+        editor::SaveLongestEpisode(project_,
+            rewardProbe_ && steps == rewardProbe_->longestEpisode ? std::nullopt : std::optional<std::size_t>(steps));
+    }
+    catch (std::exception const& error)
+    {
+        Report(error.what(), true);
+    }
+}
+
+double ProjectWindow::TrainingGamma() const
+{
+    if (training_) return training_->Document().Values()[core::PpoParameter::Gamma];
+    try
+    {
+        return schema::LoadTrainingPlan(project_.Training()).ppo[core::PpoParameter::Gamma];
+    }
+    catch (std::exception const&)
+    {
+        return core::PpoParameterValues{}[core::PpoParameter::Gamma];
+    }
+}
+
+void ProjectWindow::PollRewardProbe()
+{
+    if (!rewardProbeRuns_) return;
+    bool const running = rewardProbeProcess_.Running();
+    for (std::string& line : rewardProbeProcess_.TakeLines()) rewardProbeLines_.push_back(std::move(line));
+    if (running)
+    {
+        // A game that prints at every step: only the last line is ours.
+        if (rewardProbeLines_.size() > editor::Process::MaximumLines)
+            rewardProbeLines_.erase(rewardProbeLines_.begin(), rewardProbeLines_.end() - RewardProbeLinesKept);
+        if (std::chrono::steady_clock::now() - rewardProbeStarted_ > RewardProbeTimeout) rewardProbeProcess_.Kill();
+        return;
+    }
+    rewardProbeRuns_ = false;
+    // A game that cannot be played leaves the weights alone on the page: Train says why.
+    rewardProbe_ = editor::FindRewardProbe(rewardProbeLines_);
+    rewardProbeLines_.clear();
+    if (rewardProbe_)
+    {
+        longestEpisode_ = static_cast<double>(editor::SavedLongestEpisode(project_).value_or(rewardProbe_->longestEpisode));
+    }
+}
+
+void ProjectWindow::ProbeRewards()
+{
+    auto const now = std::chrono::steady_clock::now();
+    if (rewardProbeRuns_ || (rewardProbeCheckedAt_ && now - *rewardProbeCheckedAt_ < ReadAgainPeriod)) return;
+    rewardProbeCheckedAt_ = now;
+    if (!TrainsWithRunner() || Running()) return;
+    if (notBuilt_)
+    {
+        rewardProbe_.reset();
+        rewardProbeOf_.clear();
+        return;
+    }
+    std::filesystem::path const program = schema::FindProgram(project_, schema::ProjectCommand::Train, programs_);
+    if (program.empty()) return;
+    // What random play depends on: these files, and task.json without the weights, which the page multiplies itself.
+    std::string game;
+    for (auto const& [file, text] : editor::TextsOnDisk({project_.Task()})) game += WithoutRewardWeights(text).dump();
+    for (std::filesystem::path const& file : {schema::FindLibrary(project_, project_.environmentLibrary, programs_),
+             project_.root / project_.externalCurriculum, project_.root / project_.settings, project_.Manifest()})
+    {
+        std::error_code unknown;
+        auto const written = std::filesystem::last_write_time(file, unknown);
+        if (unknown || !std::filesystem::is_regular_file(file, unknown)) continue;
+        game += "\n" + file.u8string() + " " + std::to_string(written.time_since_epoch().count());
+    }
+    if (game == rewardProbeOf_) return;
+    rewardProbeOf_ = std::move(game);
+    try
+    {
+        std::filesystem::path const project = project_.manifestName.empty() ? project_.root : project_.Manifest();
+        rewardProbeProcess_.Start(program, {"rewards", "--project", project.u8string(), "--probe"}, project_.root);
+        rewardProbeStarted_ = now;
+        rewardProbeRuns_ = true;
+    }
+    catch (std::exception const&)
+    {
+        // As above: an estimate that cannot be made is not shown.
+        rewardProbe_.reset();
+    }
+}
+
+namespace {
+
+/** @brief When a reward was given, for its tooltip. */
+char const* TimingText(editor::RewardTiming timing) noexcept
+{
+    switch (timing)
+    {
+    case editor::RewardTiming::EveryStep: return "at every step";
+    case editor::RewardTiming::Sometimes: return "now and then, as often as in random play";
+    case editor::RewardTiming::Once: return "once, here at the last step";
+    case editor::RewardTiming::AtTheEnd: return "when the episode ends, here at its last step";
+    case editor::RewardTiming::NeverSeen: break;
+    }
+    return "never";
+}
+
+/** @brief A bar from the middle, to the right for points won and to the left for points lost, then the number. */
+void DrawEstimate(double value, double largest, ImVec4 const& color)
+{
+    float const em = ImGui::GetFontSize();
+    float const height = ImGui::GetFrameHeight();
+    ImVec2 const origin = ImGui::GetCursorScreenPos();
+    float const width = em * RewardBarWidthInEms;
+    float const middle = origin.x + width / 2.F;
+    float const top = origin.y + height * 0.32F;
+    float const bottom = origin.y + height * 0.68F;
+    ImDrawList* const draw = ImGui::GetWindowDrawList();
+    float const share = largest > 0.0 ? static_cast<float>(value / largest) : 0.F;
+    // Never thinner than a line: a reward that nearly vanished is still one.
+    float const length = std::copysign(std::max(std::abs(share) * (width / 2.F), 1.5F), share);
+    if (value != 0.0)
+    {
+        draw->AddRectFilled({std::min(middle, middle + length), top}, {std::max(middle, middle + length), bottom},
+            ImGui::GetColorU32(color), 2.F);
+    }
+    draw->AddLine({middle, origin.y + height * 0.18F}, {middle, origin.y + height * 0.82F}, ImGui::GetColorU32(FrameOutline));
+    char text[32];
+    std::snprintf(text, sizeof text, "%+.*f", std::abs(value) < 0.095 ? 3 : 2, value);
+    if (std::abs(value) < 0.0005) std::snprintf(text, sizeof text, value == 0.0 ? "0" : "~0");
+    PushMonoFont();
+    float const textWidth = ImGui::CalcTextSize(text).x;
+    float const right = origin.x + width + em * RewardEstimateWidthInEms;
+    draw->AddText({right - textWidth, origin.y + ImGui::GetStyle().FramePadding.y}, ImGui::GetColorU32(color), text);
+    PopMonoFont();
+    ImGui::Dummy({width + em * RewardEstimateWidthInEms, height});
+}
+
+} // namespace
+
 void ProjectWindow::DrawTaskRewards()
 {
+    ProbeRewards();
+    double const gamma = TrainingGamma();
+    std::size_t const longest = static_cast<std::size_t>(std::max(1.0, longestEpisode_));
+    // Without a measure of every reward of this task, the page is the one it was.
+    bool const estimated = rewardProbe_
+        && std::equal(rewardProbe_->channels.begin(), rewardProbe_->channels.end(), task_->rewards.begin(), task_->rewards.end(),
+            [](editor::RewardSample const& sample, schema::RewardChannel const& channel) { return sample.name == channel.name; });
     std::size_t const channels = task_->rewards.size();
     std::string const count = std::to_string(channels) + (channels == 1 ? " channel" : " channels");
     SectionHeader("It is rewarded for", count.c_str());
     // A program of its own reads its weights where it wants.
     bool const editable = TrainsWithRunner();
     std::string changed;
-    if (ImGui::BeginTable("rewards", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit))
+    std::vector<editor::RewardEstimate> estimates;
+    double largest = 0.0;
+    for (std::size_t index = 0; estimated && index < task_->rewards.size(); ++index)
+    {
+        schema::RewardChannel const& channel = task_->rewards[index];
+        double const weight = rewardBeingEdited_ == channel.name ? rewardWeight_ : channel.weight;
+        estimates.push_back(editor::EstimateReward(rewardProbe_->channels[index], weight, gamma, longest));
+        if (!channel.potential) largest = std::max(largest, std::abs(estimates.back().fromStart));
+    }
+    if (ImGui::BeginTable("rewards", estimated ? 4 : 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit))
     {
         ImGui::TableSetupColumn("Reward", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableSetupColumn("Weight", ImGuiTableColumnFlags_WidthFixed);
+        if (estimated) ImGui::TableSetupColumn(RewardEstimateTitle, ImGuiTableColumnFlags_WidthFixed);
         // Named: "1" beside a penalty would read as a point won.
         ImGui::PushStyleColor(ImGuiCol_Text, MutedText);
-        ImGui::TableHeadersRow();
+        ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+        for (int column = 0; column < ImGui::TableGetColumnCount(); ++column)
+        {
+            ImGui::TableNextColumn();
+            ImGui::TableHeader(ImGui::TableGetColumnName(column));
+        }
         ImGui::PopStyleColor();
+        if (estimated) ItemTooltip("Estimate over the longest episode: points k steps ahead count gamma^k.");
         for (schema::RewardChannel const& channel : task_->rewards)
         {
             ImGui::TableNextRow();
@@ -3333,8 +3510,76 @@ void ProjectWindow::DrawTaskRewards()
                 MonoText(weight, ImGui::GetStyleColorVec4(ImGuiCol_Text));
             }
             ItemTooltip("The game gives the points of this reward, positive or negative; the weight multiplies them.");
+            if (!estimated) continue;
+            ImGui::TableNextColumn();
+            std::size_t const index = static_cast<std::size_t>(&channel - task_->rewards.data());
+            editor::RewardEstimate const& estimate = estimates[index];
+            editor::RewardSample const& sample = rewardProbe_->channels[index];
+            if (sample.notFinite != 0)
+            {
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(HealthColor(editor::Health::Watch), "not a number");
+                ItemTooltip("The game gave a value that is not a finite number (a division by zero?): fix it before training.");
+                continue;
+            }
+            if (channel.potential || estimate.timing == editor::RewardTiming::NeverSeen)
+            {
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(FaintText, "%s", channel.potential ? "guides only" : "not seen");
+                ItemTooltip(channel.potential
+                        ? "A potential: it guides the agent and adds almost nothing over an episode."
+                        : "Random play never got this reward: its points are not known yet.");
+                continue;
+            }
+            bool const once = estimate.timing == editor::RewardTiming::AtTheEnd || estimate.timing == editor::RewardTiming::Once;
+            bool const faded = once && estimate.sum != 0.0
+                && estimate.fromStart / estimate.sum < FadedShare;
+            DrawEstimate(estimate.fromStart, largest,
+                faded ? HealthColor(editor::Health::Watch) : estimate.fromStart < 0.0 ? FaintText : PrimaryAccent);
+            char range[96] = "";
+            // A mean hides what it is made of: gains and losses, or a small cost and a crash.
+            if (estimate.most - estimate.least > 0.01 * std::max(std::abs(estimate.least), std::abs(estimate.most)))
+                std::snprintf(range, sizeof range, " on average, from %+.3g to %+.3g", estimate.least, estimate.most);
+            char help[640];
+            std::snprintf(help, sizeof help,
+                "%s%+.3g%s %s.\nOver %zu steps: %+.3g in all, %+.3g seen from the first step (gamma %g).\n"
+                "Given in %.3g %% of %zu episodes played at random.",
+                faded ? "Hardly visible from the start of the episode.\n" : "", estimate.each, range, TimingText(estimate.timing),
+                longest, estimate.sum, estimate.fromStart, gamma, 100.0 * static_cast<double>(sample.episodes) / static_cast<double>(std::max<std::size_t>(1, rewardProbe_->episodes)),
+                rewardProbe_->episodes);
+            ItemTooltip(help);
         }
         ImGui::EndTable();
+    }
+    if (estimated)
+    {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(MutedText, "Longest episode");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * RewardWeightWidthInEms);
+        double steps = longestEpisode_;
+        if (NumberField("##longest-episode", steps, "%.0f")) longestEpisode_ = std::clamp(std::round(steps), 1.0, 1e7);
+        bool const typed = ImGui::IsItemDeactivatedAfterEdit();
+        std::size_t const played = rewardProbe_->longestEpisode;
+        bool const measured = longest == played;
+        ItemTooltip(!measured ? "The length you typed. It changes the estimates, not the game."
+                : rewardProbe_->reachedTimeLimit
+                ? "The time limit of the game, seen in random play. Another value changes the estimates, not the game."
+                : "The longest episode of random play, which never reached the time limit of the game: type that limit. "
+                  "It changes the estimates, not the game.");
+        ImGui::SameLine();
+        ImGui::TextColored(MutedText, "steps, gamma %g", gamma);
+        if (!measured && !typed)
+        {
+            ImGui::SameLine();
+            if (ImGui::TextLink("Reset###reset-longest-episode"))
+            {
+                longestEpisode_ = static_cast<double>(played);
+                KeepLongestEpisode();
+            }
+            ItemTooltip(("Back to " + std::to_string(played) + ", the longest episode of random play.").c_str());
+        }
+        if (typed) KeepLongestEpisode();
     }
     if (!changed.empty())
     {
