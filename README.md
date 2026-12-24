@@ -15,7 +15,7 @@ then run the agent in a plain C program.
 draw its actor and its critic, set the training, and build a curriculum. Then [part 2](docs/guides/from-scratch-team.md) makes a
 team of two robots that learn to help each other (MAPPO).
 
-[What’s new in 0.10.0](docs/releases/0.10.0.md) · [Pong example](examples/pong) · [Project tutorial](#see-an-agent-learn-in-10-minutes) · [Guides](#what-is-in-the-box) · [Build](#build-options) ·
+[What’s new in 1.0.0](docs/releases/1.0.0.md) · [Pong example](examples/pong) · [Project tutorial](#see-an-agent-learn-in-10-minutes) · [Guides](#what-is-in-the-box) · [Build](#build-options) ·
 [CMake package](#use-ppostudio-from-your-cmake-project) · [Compatibility](#compatibility-promise) · [Licences](#licences)
 
 ## Run the included Pong example
@@ -302,8 +302,8 @@ of `ppokit_task_semantic_hash()` in your build directory through
   `ppokit_generate_task_layout`, `ppokit_generate_networks`, `ppokit_embed_files`,
   `ppokit_register_program`, `ppokit_write_program_registry`.
 
-The package accepts a request for the same minor version: `find_package(PPOStudio 0.10)`
-finds 0.10.x and refuses 0.9 or 0.11. Without a number, it accepts any version.
+The package accepts a request for the same major version: `find_package(PPOStudio 1.0)`
+finds every 1.x and refuses 0.9 or 2.0. Without a number, it accepts any version.
 
 ## Compatibility promise
 

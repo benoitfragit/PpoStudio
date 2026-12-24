@@ -69,9 +69,9 @@ install(EXPORT PPOStudioPrograms DESTINATION "${PPOSTUDIO_CMAKE_DIR}" COMPONENT 
 configure_package_config_file(cmake/PPOStudioConfig.cmake.in
     "${CMAKE_BINARY_DIR}/install/PPOStudioConfig.cmake"
     INSTALL_DESTINATION "${PPOSTUDIO_CMAKE_DIR}")
-# 0.x: a minor version may break the SDK; from 1.0 on, the major version does.
+# Since 1.0, only a new major version may break the SDK.
 write_basic_package_version_file("${CMAKE_BINARY_DIR}/install/PPOStudioConfigVersion.cmake"
-    VERSION ${PROJECT_VERSION} COMPATIBILITY SameMinorVersion)
+    VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)
 install(FILES
     "${CMAKE_BINARY_DIR}/install/PPOStudioConfig.cmake"
     "${CMAKE_BINARY_DIR}/install/PPOStudioConfigVersion.cmake"
