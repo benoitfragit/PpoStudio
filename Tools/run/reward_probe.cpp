@@ -140,6 +140,10 @@ editor::RewardProbe ProbeRewards(schema::Project const& project)
     }
     // Steps of the episode that gave each reward to each agent.
     std::vector<std::size_t> times(agents * info.rewardChannels);
+    // Whether each agent took part in the episode, and the points of its last step: the episode ends there for
+    // an agent that is lost before its team; one that only leaves for a while plays on.
+    std::vector<std::uint8_t> played(agents);
+    std::vector<double> lastPoints(agents * info.rewardChannels);
     std::mt19937_64 random(Seed);
     auto const end = std::chrono::steady_clock::now() + PlayingTime;
     std::size_t unfinished = 0;
@@ -150,6 +154,7 @@ editor::RewardProbe ProbeRewards(schema::Project const& project)
         std::size_t const hold = static_cast<std::size_t>(std::uniform_int_distribution<int>(1, LongestHold)(random));
         std::size_t steps = 0;
         std::fill(times.begin(), times.end(), std::size_t{0});
+        std::fill(played.begin(), played.end(), std::uint8_t{0});
         runtime::StepEnd ended = runtime::StepEnd::Running;
         while (!runtime::EndsEpisode(ended))
         {
@@ -174,14 +179,14 @@ editor::RewardProbe ProbeRewards(schema::Project const& project)
             for (std::size_t agent = 0; agent < agents; ++agent)
             {
                 if (acting[agent] == 0) continue;
-                // An agent lost while its team plays on: the episode ends for it.
-                bool const last = runtime::EndsEpisode(ended) || available[agent] == 0;
+                played[agent] = 1;
                 for (std::size_t channel = 0; channel < info.rewardChannels; ++channel)
                 {
                     editor::RewardSample& sample = probe.channels[channel];
                     double const points = channels[agent * info.rewardChannels + channel];
                     ++sample.steps;
-                    if (last) ++sample.endSteps;
+                    double& latest = lastPoints[agent * info.rewardChannels + channel];
+                    latest = 0.0;
                     if (!std::isfinite(points)) ++sample.notFinite;
                     if (points == 0.0 || !std::isfinite(points)) continue;
                     std::size_t& given = times[agent * info.rewardChannels + channel];
@@ -190,9 +195,7 @@ editor::RewardProbe ProbeRewards(schema::Project const& project)
                     sample.most = sample.given == 0 ? points : std::max(sample.most, points);
                     ++sample.given;
                     sample.points += points;
-                    if (!last) continue;
-                    ++sample.givenAtTheEnd;
-                    sample.pointsAtTheEnd += points;
+                    latest = points;
                 }
             }
         }
@@ -200,9 +203,19 @@ editor::RewardProbe ProbeRewards(schema::Project const& project)
         ++probe.episodes;
         for (std::size_t channel = 0; channel < info.rewardChannels; ++channel)
         {
+            editor::RewardSample& sample = probe.channels[channel];
             bool given = false;
-            for (std::size_t agent = 0; agent < agents; ++agent) given = given || times[agent * info.rewardChannels + channel] != 0;
-            if (given) ++probe.channels[channel].episodes;
+            for (std::size_t agent = 0; agent < agents; ++agent)
+            {
+                if (played[agent] == 0) continue;
+                given = given || times[agent * info.rewardChannels + channel] != 0;
+                ++sample.endSteps;
+                double const points = lastPoints[agent * info.rewardChannels + channel];
+                if (points == 0.0) continue;
+                ++sample.givenAtTheEnd;
+                sample.pointsAtTheEnd += points;
+            }
+            if (given) ++sample.episodes;
         }
         if (steps >= probe.longestEpisode)
         {

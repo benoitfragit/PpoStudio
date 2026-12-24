@@ -62,7 +62,7 @@ int main()
     std::optional<editor::RewardProbe> const probe = editor::FindRewardProbe(lines);
     Check(probe.has_value(), "the game is played by its rules, and found behind the dots it prints: "
         + (lines.empty() ? std::string("no line") : lines.back().substr(0, 300)));
-    if (probe && probe->channels.size() == 5)
+    if (probe && probe->channels.size() == 6)
     {
         Check(probe->episodes > 100 && probe->longestEpisode == 40 && probe->reachedTimeLimit, "the time limit is seen");
         auto const estimate = [&](std::size_t channel) { return editor::EstimateReward(probe->channels[channel], 1.0, 1.0, 40); };
@@ -78,7 +78,10 @@ int main()
         Check(estimate(3).timing == editor::RewardTiming::NeverSeen, "a reward never given is not invented");
         Check(probe->channels[4].notFinite == probe->channels[4].steps && probe->channels[4].given == 0,
             "a value that is no number is counted apart");
+        Check(estimate(5).timing == editor::RewardTiming::Sometimes && probe->channels[5].mostTimes == 2
+                && probe->channels[5].givenAtTheEnd == 0, "an agent that comes back has not ended its episode");
     }
+    Check(probe && probe->channels.size() == 6, "every reward is measured");
     std::size_t entries = 0;
     for (auto const& entry : fs::directory_iterator(project)) { (void)entry; ++entries; }
     Check(entries == 4, "nothing is written in the project");

@@ -36,8 +36,8 @@ enum class RewardTiming
 struct RewardSample final
 {
     std::string name;
-    /** @brief Steps played, all agents together, and those of them that ended the episode of the agent
-     *         (it is over for the team, or the agent is lost). */
+    /** @brief Steps played, all agents together, and those of them that were the last
+     *         one of an agent in an episode (it is over for the team, or the agent is lost). */
     std::size_t steps = 0;
     std::size_t endSteps = 0;
     /** @brief Steps that gave points, and those of them that ended an episode. */

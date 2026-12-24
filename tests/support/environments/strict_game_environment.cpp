@@ -4,7 +4,7 @@
  * @details It throws at a masked choice, a brake used off the ground, a throttle out of its bounds, a step
  * without its BeginStep, an episode started before the stage of its curriculum or while learning. It prints a dot
  * at each step and never ends the line. Episodes last 30 steps (won) and 40 steps (cut), in turn;
- * the second agent is lost at step 10.
+ * the second agent is lost at step 10, the first one is away at steps 16 and 21 and comes back.
  */
 #include "ppokit/environment/sdk.hpp"
 
@@ -22,7 +22,7 @@ namespace {
 
 constexpr std::size_t ObservationSize = 4;
 constexpr std::size_t ActionSize = 3;
-constexpr std::size_t Channels = 5;
+constexpr std::size_t Channels = 6;
 
 class StrictGame final
 {
@@ -72,7 +72,8 @@ public:
         for (std::size_t agent = 0; agent < Agents; ++agent)
         {
             std::array<double, Channels> const points{!acted[agent] ? 1000.0 : agent == 1 && lost ? -5.0 : won ? -10.0 : -0.5,
-                agent == 1 && lost ? -1.0 : 0.0, won ? 2.0 : 0.0, 0.0, std::numeric_limits<double>::quiet_NaN()};
+                agent == 1 && lost ? -1.0 : 0.0, won ? 2.0 : 0.0, 0.0, std::numeric_limits<double>::quiet_NaN(),
+                agent == 0 && (step_ == 15 || step_ == 20) ? -1.0 : 0.0};
             for (std::size_t channel = 0; channel < Channels; ++channel)
                 channels[agent * Channels + channel] = weights_[channel] * points[channel];
             rewards[agent] = 0.0;
@@ -88,7 +89,7 @@ public:
 private:
     static constexpr std::size_t LostStep = 9;
 
-    bool Present(std::size_t agent) const noexcept { return agent == 0 || step_ <= LostStep; }
+    bool Present(std::size_t agent) const noexcept { return agent == 0 ? step_ != 15 && step_ != 20 : step_ <= LostStep; }
 
     void Write(float* observations, std::uint8_t* available) const
     {
@@ -101,7 +102,7 @@ private:
         }
     }
 
-    std::array<double, Channels> weights_{3.0, 3.0, 3.0, 3.0, 3.0};
+    std::array<double, Channels> weights_{3.0, 3.0, 3.0, 3.0, 3.0, 3.0};
     std::size_t episode_ = 0;
     std::size_t step_ = 0;
     bool begun_ = false;

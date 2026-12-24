@@ -17,6 +17,7 @@
     "Lost": { "weight": 3.0 },
     "Win": { "weight": 3.0 },
     "Never": { "weight": 3.0 },
-    "Broken": { "weight": 3.0 }
+    "Broken": { "weight": 3.0 },
+    "Leave": { "weight": 3.0 }
   }
 }
