@@ -12,11 +12,13 @@
  * with keys and with mask_fill, masked_pool); the team of tests/fixtures/team_graph and the
  * BluePatrol attention actor of tests/fixtures/blue_attention: the actor one agent runs) the test
  * trains a few updates, exports the header, compiles it with
- * `cc -std=c99 -pedantic -Wall -Wextra -Werror` together with a second file that includes the
+ * `cc -std=c99 -pedantic -Wall -Wextra -Werror` (and the conversion warnings) together with a second file that includes the
  * declarations alone, runs it on a few hundred observations of a seeded stream cut into
  * episodes, and compares its actions bit for bit with those of ppokit_policy_act
- * (ppokit_team_policy_act for the team) in deterministic play. Without a C compiler the
- * comparison is skipped with a message and the generation alone is checked.
+ * (ppokit_team_policy_act for the team) in deterministic play, clipped to the bounds of task.json as
+ * the environment clips them. The generated self test must pass, find a changed weight, and refuse
+ * wrong observations; the MISRA addon of cppcheck must find nothing but the deviations written in the
+ * report. Without a C compiler or without cppcheck, that part is skipped with a message.
  */
 #include "ppokit/tools/policy_export.hpp"
 
@@ -42,7 +44,11 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
+#include <map>
 #include <random>
+#include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -258,11 +264,15 @@ std::string DriverSource(std::string const& prefix)
         "    while (fread(observation, sizeof(float), " + upper + "_OBSERVATION_SIZE, in) == " + upper
         + "_OBSERVATION_SIZE) {\n"
         "        if (step % episode == 0) " + prefix + "_reset(&state);\n"
-        "        " + prefix + "_act(&state, observation, action);\n"
+        "        if (" + prefix + "_act(&state, observation, action) != " + upper + "_OK) return 6;\n"
         "        if (fwrite(action, sizeof(float), " + upper + "_ACTION_SIZE, out) != " + upper + "_ACTION_SIZE) return 4;\n"
         "        ++step;\n    }\n"
         "    fclose(in);\n    return fclose(out) == 0 ? 0 : 5;\n}\n";
 }
+
+/** @brief What a careful embedded project turns on; a warning fails the test. */
+constexpr char StrictFlags[] = "-std=c99 -pedantic -Wall -Wextra -Wconversion -Wsign-conversion -Wdouble-promotion "
+    "-Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wundef -Wcast-qual -Wswitch-default -Wvla -Werror -O2";
 
 /** @brief A second source file that includes the declarations alone, as the rest of a game does. */
 std::string DeclarationsSource(std::string const& prefix)
@@ -298,7 +308,7 @@ std::vector<float> PlayCompiled(std::string const& name, fs::path const& folder,
     WriteText(folder / "declarations.c", DeclarationsSource(prefix));
     WriteFloats(folder / "observations.bin", observations);
     fs::path const program = folder / "driver_program";
-    std::string const compile = std::string("\"") + PPOKIT_C_COMPILER + "\" -std=c99 -pedantic -Wall -Wextra -Werror -O2 -o \""
+    std::string const compile = std::string("\"") + PPOKIT_C_COMPILER + "\" " + StrictFlags + " -o \""
         + program.string() + "\" \"" + (folder / "driver.c").string() + "\" \"" + (folder / "declarations.c").string()
         + "\" -lm > \"" + (folder / "compile.log").string() + "\" 2>&1";
     bool const compiled = std::system(compile.c_str()) == 0;
@@ -313,6 +323,148 @@ std::vector<float> PlayCompiled(std::string const& name, fs::path const& folder,
     bool const ran = std::system(run.c_str()) == 0;
     Check(ran, name + ": the compiled header plays the observations");
     return ran ? ReadFloats(folder / "actions.bin") : std::vector<float>{};
+}
+
+/** @brief Actions of the library as the environment applies them: clipped where task.json says so. */
+void ClipAsTheEnvironment(schema::TaskSchema const& task, std::vector<float>& actions)
+{
+    for (schema::ActionGroup const& group : task.actions)
+    {
+        if (group.head != schema::ActionHead::Gaussian || group.mapping != schema::ActionMapping::Clip)
+        {
+            continue;
+        }
+        for (std::size_t row = 0; row < actions.size(); row += task.actionSize)
+        {
+            for (std::size_t axis = group.offset; axis < group.offset + group.Size(); ++axis)
+            {
+                actions[row + axis] = std::clamp(actions[row + axis], static_cast<float>(group.lowerBound),
+                    static_cast<float>(group.upperBound));
+            }
+        }
+    }
+}
+
+/** @brief Compiles and runs a C program of `folder`. @return Whether it compiled and ended with 0. */
+bool RunC(fs::path const& folder, std::string const& source, std::string const& flags = {})
+{
+    fs::path const program = folder / (source + "_program");
+    std::string const log = " > \"" + (folder / (source + ".log")).string() + "\" 2>&1";
+    std::string const compile = std::string("\"") + PPOKIT_C_COMPILER + "\" " + StrictFlags + " " + flags + " -o \""
+        + program.string() + "\" \"" + (folder / source).string() + "\" -lm" + log;
+    return std::system(compile.c_str()) == 0 && std::system(("\"" + program.string() + "\"" + log).c_str()) == 0;
+}
+
+/** @brief The rules the MISRA addon of cppcheck reports, each with its first place; "error" for a failed run. */
+std::map<std::string, std::string> MisraFindings(fs::path const& folder, std::string const& flags)
+{
+    fs::path const log = folder / "misra.txt";
+    std::string const command = std::string("\"") + PPOKIT_CPPCHECK + "\" --addon=misra --std=c99 --platform=unix32 "
+        "--enable=all --inconclusive --suppress=missingIncludeSystem --suppress=checkersReport --suppress=unusedFunction --quiet " + flags
+        + " --template=\"finding {id} {file}:{line} {message}\" \"" + (folder / "policy_test.c").string() + "\" > \""
+        + log.string() + "\" 2>&1";
+    std::map<std::string, std::string> findings;
+    if (std::system(command.c_str()) != 0)
+    {
+        findings["error"] = TextOf(log);
+    }
+    std::istringstream lines(TextOf(log));
+    for (std::string line; std::getline(lines, line);)
+    {
+        std::istringstream words(line);
+        std::string mark, id;
+        if (words >> mark >> id && mark == "finding")
+        {
+            std::string const prefix = "misra-c2012-";
+            findings.emplace(id.compare(0, prefix.size(), prefix) == 0 ? id.substr(prefix.size()) : id, line);
+        }
+        else if (!line.empty())
+        {
+            findings.emplace("error", line);
+        }
+    }
+    return findings;
+}
+
+/** @brief The rules of every accepted deviation some header needed: one nobody needs must leave the list. */
+std::set<std::string> usedDeviations;
+
+void FollowsMisra(std::string const& name, fs::path const& folder, std::string const& prefix)
+{
+    if (std::string(PPOKIT_CPPCHECK).empty())
+    {
+        return;
+    }
+    std::set<std::string> accepted;
+    for (tools::MisraDeviation const& deviation : tools::PolicyExportDeviations())
+    {
+        accepted.insert(deviation.rule);
+    }
+    // As a firmware sees it: the console part of the test is left out, the policy is in the same file.
+    std::string const upper = UpperCase(prefix);
+    for (auto const& [rule, place] : MisraFindings(folder, "-D" + upper + "_TEST_NO_MAIN -D" + upper + "_IMPLEMENTATION"))
+    {
+        usedDeviations.insert(rule);
+        Check(accepted.count(rule) != 0, name + ": a finding of cppcheck that is not an accepted deviation: " + place);
+    }
+}
+
+/** @brief The three files of an export, in `folder`: the self test passes, and fails for another policy. */
+void ProveCompanions(std::string const& name, fs::path const& folder, std::string const& prefix,
+    tools::PolicyExportFiles const& files, bool compiler)
+{
+    WriteText(folder / "policy.h", files.header);
+    WriteText(folder / "policy_test.c", files.test);
+    WriteText(folder / "policy_report.md", files.report);
+    Check(Contains(files.report, "not certified") && Contains(files.report, "| **Total** |")
+            && Contains(files.report, "policy_test.c") && Contains(files.report, "MISRA C:2012"),
+        name + ": the report gives the costs and says what it is not");
+    Check(Contains(files.test, "_test_actions[16]"), name + ": the self test replays decisions");
+    FollowsMisra(name, folder, prefix);
+    if (!compiler)
+    {
+        return;
+    }
+    Check(RunC(folder, "policy_test.c") && Contains(TextOf(folder / "policy_test.c.log"), "OK: 16 decisions")
+            && Contains(TextOf(folder / "policy_test.c.log"), "largest difference 0\n"),
+        name + ": the self test passes, bit for bit: " + TextOf(folder / "policy_test.c.log"));
+    // The same test beside a header whose last weights, the biases of a head, are others.
+    fs::path const other = Folder(name + "_changed");
+    std::string header = files.header;
+    std::size_t const table = header.rfind("static const float " + prefix + "_priv_w");
+    std::size_t const begin = header.find('{', table) + 1;
+    std::size_t const end = header.find('}', begin);
+    std::size_t const values = 1 + static_cast<std::size_t>(std::count(header.begin() + static_cast<std::ptrdiff_t>(begin),
+        header.begin() + static_cast<std::ptrdiff_t>(end), ','));
+    // One of the two pushes at least moves the actions, whatever the policy decides.
+    bool found = false;
+    std::string log;
+    for (bool const first : {true, false})
+    {
+        std::string changed = first ? "50.0f" : "-50.0f";
+        for (std::size_t value = 1; value < values; ++value)
+        {
+            changed += first ? ", -50.0f" : ", 50.0f";
+        }
+        WriteText(other / "policy.h", header.substr(0, begin) + changed + header.substr(end));
+        WriteText(other / "policy_test.c", files.test);
+        found = found || !RunC(other, "policy_test.c");
+        log = TextOf(other / "policy_test.c.log");
+        Check(Contains(log, ": 16 decisions"), name + ": the self test runs with changed weights: " + log);
+    }
+    Check(found, name + ": the self test finds changed weights: " + log);
+}
+
+/** @brief The check itself works: it finds a rule that is broken on purpose. */
+void MisraRulesAreChecked()
+{
+    if (std::string(PPOKIT_CPPCHECK).empty())
+    {
+        return;
+    }
+    fs::path const folder = Folder("misra_control");
+    WriteText(folder / "policy_test.c", "int broken(int x);\nint broken(int x)\n{\n    if (x > 0) return 1;\n    return 0;\n}\n");
+    Check(MisraFindings(folder, "").count("15.5") != 0, "cppcheck reports a rule broken on purpose");
 }
 
 /** @brief The stream of the comparison, one observation after the other. */
@@ -378,8 +530,9 @@ std::string ProveSingle(std::string const& name, fs::path const& projectFolder, 
     TestProject const project(projectFolder);
     fs::path const folder = Folder(name);
     fs::path const policyFile = TrainSingle(project, folder, shape);
-    std::string const header = tools::ExportPolicyHeader(project.Setup(policyFile, prefix));
-    WriteText(folder / "policy.h", header);
+    tools::PolicyExportFiles const files = tools::ExportPolicy(project.Setup(policyFile, prefix), "policy.h");
+    std::string const& header = files.header;
+    ProveCompanions(name, folder, prefix, files, compiler);
     Check(header == tools::ExportPolicyHeader(project.Setup(policyFile, prefix)),
         name + ": the same policy gives the same header, byte for byte");
     Check(Contains(header, "_OBSERVATION_SIZE " + std::to_string(project.task.observation.size) + "\n")
@@ -388,7 +541,8 @@ std::string ProveSingle(std::string const& name, fs::path const& projectFolder, 
             && Contains(header, artifacts::Sha256OfFile(policyFile)),
         name + ": the header gives the sizes and the identity of the model");
     std::vector<float> const observations = ComparedObservations(project.task.observation.size, shape, ComparedSteps);
-    std::vector<float> const expected = PlayLibrary(project, policyFile, observations);
+    std::vector<float> expected = PlayLibrary(project, policyFile, observations);
+    ClipAsTheEnvironment(project.task, expected);
     Check(Varies(expected, project.task.actionSize), name + ": the actions of the library depend on the observation");
     if (compiler)
     {
@@ -403,7 +557,7 @@ void GaussianPolicyOfReach(bool compiler)
 {
     std::string const header = ProveSingle("reach", PPOKIT_REACH_DIR, "reach", AsDrawn, compiler);
     Check(Contains(header, "[0] target.dx") && Contains(header, "[1] target.dy") && Contains(header, "[0] move.vx")
-            && Contains(header, "REACH_MEMORY_SIZE 0") && Contains(header, "void reach_act(reach_state* state")
+            && Contains(header, "REACH_MEMORY_SIZE 0") && Contains(header, "int reach_act(reach_state* state")
             && Contains(header, "#ifdef REACH_IMPLEMENTATION") && Contains(header, "Observation normalization: none"),
         "reach: the header names the observation features and the actions of task.json");
     Check(!Contains(header, "malloc") && !Contains(header, "#include <stdlib.h>"), "reach: the header allocates nothing");
@@ -466,7 +620,7 @@ constexpr char BlocksTask[] = R"({
     "allowed": { "fields": ["low", "middle", "high"] }
   },
   "actions": {
-    "move":  { "head": "gaussian", "names": ["throttle", "brake"], "bounds": [-1, 1], "map": "clip",
+    "move":  { "head": "gaussian", "names": ["throttle", "brake"], "bounds": [0.25, 0.75], "map": "clip",
                "active": { "brake": { "when": "fuel", "above": 0.25 } } },
     "press": { "head": "bernoulli", "names": ["press"] },
     "gear":  { "head": "categorical", "names": ["gear"], "categories": 3, "mask": "allowed" }
@@ -548,8 +702,160 @@ void EveryExportedBlock(bool compiler)
             && Contains(header, "blocks_priv_normalize(observation, input)")
             && Contains(header, "Observation normalization: baked in")
             && Contains(header, "allowed where observation[8 + category] > 0.5")
-            && Contains(header, "0 unless (double)observation[3] > 0.25"),
+            && Contains(header, "0.25f unless (double)observation[3U] > 0.25"),
         "blocks: the normalization, the mask, the activity rule and the memory of lstm and gru are in the header");
+}
+
+/**
+ * @brief A program that plays a first observation, then a wrong one: it returns 10 + the answer to the second.
+ * @details Before, it plays the first one with a single array for the observation and the action, as a game may.
+ */
+std::string RefusalSource(std::string const& prefix, std::string const& neutral)
+{
+    std::string const upper = UpperCase(prefix);
+    return "#define " + upper + "_IMPLEMENTATION\n#include \"policy.h\"\n#include <stdio.h>\n#include <string.h>\n\n"
+        "int main(void)\n{\n"
+        "    static const float neutral[" + upper + "_ACTION_SIZE] = {" + neutral + "};\n"
+        "    float shared[" + upper + "_OBSERVATION_SIZE + " + upper + "_ACTION_SIZE];\n"
+        "    float rows[2][" + upper + "_OBSERVATION_SIZE];\n    float action[" + upper + "_ACTION_SIZE];\n"
+        "    " + prefix + "_state state;\n    " + prefix + "_state before;\n    int answer;\n"
+        "    FILE* in = fopen(\"refused.bin\", \"rb\");\n"
+        "    if (in == NULL || fread(rows, sizeof(rows), 1, in) != 1) return 1;\n    fclose(in);\n"
+        "    " + prefix + "_reset(&state);\n"
+        "    if (" + prefix + "_act(&state, rows[0], action) != " + upper + "_OK) return 2;\n"
+        "    memcpy(shared, rows[0], sizeof(rows[0]));\n    " + prefix + "_reset(&before);\n"
+        "    if (" + prefix + "_act(&before, shared, shared) != " + upper + "_OK) return 5;\n"
+        "    if (memcmp(shared, action, sizeof(action)) != 0) return 6;\n"
+        "    before = state;\n    answer = " + prefix + "_act(&state, rows[1], action);\n"
+        "    if (memcmp(&before, &state, sizeof(state)) != 0) return 3;\n"
+        "    if (memcmp(neutral, action, sizeof(action)) != 0) return 4;\n    return 10 + answer;\n}\n";
+}
+
+/** @brief The training library refuses `wrong` after `valid`, and the header too, with the answer `answer`. */
+void BothRefuse(std::string const& name, std::string const& projectName, std::string const& neutral,
+    std::vector<float> const& valid, std::vector<float> const& wrong, int answer)
+{
+    fs::path const folder = fs::temp_directory_path() / "ppokit_policy_export_tests" / projectName;
+    TestProject const project(folder.parent_path() / (projectName + "_project"));
+    bool refused = false;
+    try
+    {
+        (void)PlayLibrary(project, folder / "policy.ppokit", wrong);
+    }
+    catch (std::exception const&)
+    {
+        refused = true;
+    }
+    Check(refused, name + ": the training library refuses it");
+    std::vector<float> rows = valid;
+    rows.insert(rows.end(), wrong.begin(), wrong.end());
+    WriteFloats(folder / "refused.bin", rows);
+    WriteText(folder / "refusal.c", RefusalSource(projectName, neutral));
+    std::string const command = "cd \"" + folder.string() + "\" && \"" + PPOKIT_C_COMPILER
+        + "\" -std=c99 -O2 refusal.c -o refusal -lm && { ./refusal; test $? -eq " + std::to_string(10 + answer) + "; }";
+    Check(std::system(command.c_str()) == 0,
+        name + ": the header refuses it, with a neutral action and its memory unchanged, and may share one array");
+}
+
+void WrongObservationsAreRefused(bool compiler)
+{
+    if (!compiler)
+    {
+        return;
+    }
+    constexpr int BadInput = 1;
+    constexpr int BadOutput = 2;
+    std::string const neutral = "0.25f, 0.25f, 0.0f, 0.0f";
+    std::vector<float> valid(BlocksAllowed + BlocksGears, 0.5F);
+    valid[BlocksKind] = 3.F;
+    valid[BlocksKind + 1] = 0.F;
+    valid[BlocksAllowed] = 1.F;
+    auto const refuse = [&](std::string const& name, std::size_t index, float value) {
+        std::vector<float> wrong = valid;
+        wrong[index] = value;
+        BothRefuse(name, "blocks", neutral, valid, wrong, BadInput);
+    };
+    refuse("a value that is not a number", 0, std::nanf(""));
+    refuse("an infinite value", BlocksAllowed + 1, -HUGE_VALF);
+    refuse("a category that does not exist", BlocksKind, static_cast<float>(BlocksCategories));
+    refuse("a negative category", BlocksKind + 1, -1.F);
+    refuse("a fraction of a category", BlocksKind, 1.5F);
+    refuse("a mask that allows nothing", BlocksAllowed, 0.F);
+    // Finite values so large that the network overflows.
+    std::vector<float> const calm(24 + 40, 0.5F);
+    std::vector<float> const huge(calm.size(), std::numeric_limits<float>::max());
+    BothRefuse("a network that overflows", "grids", "0.0f, 0.0f", calm, huge, BadOutput);
+}
+
+constexpr char FarTask[] = R"({"schema": "ppokit.task/1", "name": "t", "namespace": "a::b", "observation": {"s":
+{"fields": ["north", "east"], "normalize": {"mode": "fixed", "center": [5000000, 400000], "scale": [100, 100]}}},
+"actions": {"a": {"head": "gaussian", "names": ["a", "b"], "bounds": [-1, 1], "map": "clip"}}, "rewards": {"G":
+{"label": "g"}}})";
+
+
+constexpr char FarNetworks[] = R"({"schema": "ppokit.graph/2", "actor": {"nodes": {"s": {"type": "input", "from":
+"observation.s"}, "d": {"type": "dense", "width": 16, "activation": "tanh"}, "h": {"type": "gaussian_head"}}, "edges":
+[["s", "d"], ["d", "h"]]}, "critic": {"nodes": {"s": {"type": "input", "from": "observation.s"}, "v": {"type":
+"value"}}, "edges": [["s", "v"]]}})";
+
+
+constexpr char OverflowTask[] = R"({"schema": "ppokit.task/1", "name": "team_graph", "namespace":
+"ppokit::tests::team_graph", "agents": {"min": 1, "max": 3}, "observation": {"line": {"fields": ["offset",
+"elapsed"]}, "foes": {"set": {"capacity": 1, "features": 4, "mask": "last"}}}, "critic": {"own": {"size": 4},
+"team_mean": {"size": 4}, "team_max": {"size": 4}, "living_fraction": {"size": 1}, "team_fraction": {"size": 1}},
+"actions": {"move": {"head": "bernoulli", "names": ["velocity"]}}, "rewards": {"Progress": {"label": "Gain"}}})";
+
+
+constexpr char OverflowNetworks[] = R"({"schema": "ppokit.graph/2", "actor": {"nodes": {"line": {"type": "input",
+"from": "observation.line"}, "embed": {"type": "dense", "width": 4, "activation": "relu"}, "trunk": {"type": "mlp",
+"layers": 1, "width": 32, "activation": "relu"}, "policy": {"type": "bernoulli_head"}, "foes_in": {"type": "input",
+"from": "observation.foes"}, "near": {"type": "masked_pool", "mode": "max", "mask_fill": -3.4e+38}, "both": {"type":
+"concat"}}, "edges": [["embed", "trunk"], ["trunk", "policy"], ["foes_in", "near"], ["line", "both.in1"], ["near",
+"both.in2"], ["both", "embed"]]}, "critic": {"nodes": {"own": {"type": "input", "from": "critic.own"}, "team_mean":
+{"type": "input", "from": "critic.team_mean"}, "team_max": {"type": "input", "from": "critic.team_max"},
+"living_fraction": {"type": "input", "from": "critic.living_fraction"}, "team_fraction": {"type": "input", "from":
+"critic.team_fraction"}, "all": {"type": "concat"}, "trunk": {"type": "mlp", "layers": 1, "width": 16, "activation":
+"relu"}, "value": {"type": "value"}}, "edges": [["own", "all.in1"], ["team_mean", "all.in2"], ["team_max", "all.in3"],
+["living_fraction", "all.in4"], ["team_fraction", "all.in5"], ["all", "trunk"], ["trunk", "value"]]}, "team_critic":
+{"features": "embed", "own": "critic.own", "mean": "critic.team_mean", "max": "critic.team_max", "living_fraction":
+"critic.living_fraction", "team_fraction": "critic.team_fraction"}})";
+
+
+void PlaceFar(float* observation)
+{
+    observation[0] = 5000000.F + 100.F * observation[0];
+    observation[1] = 400000.F + 100.F * observation[1];
+}
+
+/** @brief A normalized feature far from 0 beside its scale: a position in meters on a map. */
+void ANormalizationFarFromZeroIsReplayed(bool compiler)
+{
+    (void)ProveSingle("far", WriteProject("far_project", FarTask, FarNetworks), "far", PlaceFar, compiler);
+}
+
+/**
+ * @brief A team whose network overflows when its set is empty, which its deterministic play accepts: the export
+ *        succeeds, and its self test, whose file name holds the marks of the template, passes.
+ */
+void AnOverflowDoesNotEnterTheSelfTest(bool compiler)
+{
+    TestProject const project(WriteProject("overflow_project", OverflowTask, OverflowNetworks));
+    fs::path const folder = Folder("overflow");
+    graph::TeamGraphLearner learner(project.task, project.graphs, project.settings, RolloutSteps);
+    for (graph::Parameter* const parameter : learner.Models().Actor().Parameters())
+    {
+        for (float& value : parameter->value)
+        {
+            value *= 2.F;
+        }
+    }
+    learner.SavePolicy(folder / "policy.ppokit", project.Identity());
+    tools::PolicyExportFiles const files =
+        tools::ExportPolicy(project.Setup(folder / "policy.ppokit", "overflow"), "agent@p@end.h");
+    WriteText(folder / "agent@p@end.h", files.header);
+    WriteText(folder / "agent_test.c", files.test);
+    Check(!compiler || RunC(folder, "agent_test.c"),
+        "overflow: the self test of a team passes: " + TextOf(folder / "agent_test.c.log"));
 }
 
 /** @brief Lines and grids: a lidar of 2 channels x 12 ranges, an image of 2 channels x 4 rows x 5 columns. */
@@ -700,13 +1006,15 @@ std::string ProveTeam(std::string const& name, TestProject const& project, std::
     graph::TeamGraphLearner learner(project.task, project.graphs, project.settings, RolloutSteps);
     fs::path const policyFile = folder / "policy.ppokit";
     learner.SavePolicy(policyFile, project.Identity());
-    std::string const header = tools::ExportPolicyHeader(project.Setup(policyFile, prefix));
-    WriteText(folder / "policy.h", header);
+    tools::PolicyExportFiles const files = tools::ExportPolicy(project.Setup(policyFile, prefix), "policy.h");
+    std::string const& header = files.header;
+    ProveCompanions(name, folder, prefix, files, compiler);
     std::size_t const capacity = project.task.maximumAgents;
     std::size_t const teamSteps = ComparedSteps / capacity;
     std::vector<float> const observations =
         ComparedObservations(project.task.observation.size, AsDrawn, teamSteps * capacity);
-    std::vector<float> const expected = PlayTeamLibrary(project, policyFile, observations);
+    std::vector<float> expected = PlayTeamLibrary(project, policyFile, observations);
+    ClipAsTheEnvironment(project.task, expected);
     Check(Varies(expected, project.task.actionSize), name + ": the actions of the library depend on the observation");
     if (compiler)
     {
@@ -806,6 +1114,11 @@ int main()
             std::cout << "SKIPPED: no C compiler ('" << PPOKIT_C_COMPILER
                       << "'): the headers are generated but not compiled nor compared.\n";
         }
+        if (std::string(PPOKIT_CPPCHECK).empty())
+        {
+            std::cout << "SKIPPED: no cppcheck: the MISRA C rules are not checked.\n";
+        }
+        MisraRulesAreChecked();
         GaussianPolicyOfReach(compiler);
         CategoricalPolicyOfPong(compiler);
         RecurrentPolicyWithAGru(compiler);
@@ -814,6 +1127,14 @@ int main()
         SetsAndAttention(compiler);
         ActorOfATeam(compiler);
         BluePatrolAttention(compiler);
+        WrongObservationsAreRefused(compiler);
+        ANormalizationFarFromZeroIsReplayed(compiler);
+        AnOverflowDoesNotEnterTheSelfTest(compiler);
+        for (tools::MisraDeviation const& deviation : tools::PolicyExportDeviations())
+        {
+            Check(std::string(PPOKIT_CPPCHECK).empty() || usedDeviations.count(deviation.rule) != 0,
+                std::string("the MISRA deviation ") + deviation.rule + " is still needed");
+        }
         UnsupportedBlocksAreRefusedByName();
     }
     catch (std::exception const& failure)

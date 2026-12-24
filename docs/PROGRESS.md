@@ -1,6 +1,6 @@
 # PPOStudio: current state
 
-Version 1.2.0. This file says, in a few lines, what works today and what is known not to.
+Version 1.3.0. This file says, in a few lines, what works today and what is known not to.
 The user documentation starts at [docs/mainpage.md](mainpage.md).
 
 ## What is in place
@@ -40,7 +40,8 @@ The user documentation starts at [docs/mainpage.md](mainpage.md).
 - **Tools in the Studio.** Watch an AI learn Pong in one click, change the weight of a reward for the
   next training, see what each reward is worth over an episode, try one change on several seeds and confirm it on new ones, open the report, try another
   input in a replay. See [Studio](guides/studio.md) and [My agent does not learn](guides/why-not-learning.md).
-- **Shipping.** `export` writes the trained actor as one self-contained C99 header; see
+- **Shipping.** `export` writes the trained actor as one self-contained C99 header, written to follow MISRA C, with
+  a test for the target board and a report of its memory and operations; see
   [docs/guides/ship-your-agent.md](guides/ship-your-agent.md).
 - **Formats.** Checkpoints `ppokit.artifact/1`, BEST manifests `ppokit.best/2`, generations
   `ppokit.generation/2`. Older formats are not read.

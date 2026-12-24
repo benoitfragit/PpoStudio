@@ -29,6 +29,13 @@ set(_ppokit_export_compiler "")
 if (CMAKE_C_COMPILER AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
     set(_ppokit_export_compiler "${CMAKE_C_COMPILER}")
 endif()
+# cppcheck, when installed, checks the MISRA C rules of the generated code (its addon needs Python).
+find_program(PPOKIT_CPPCHECK cppcheck)
+mark_as_advanced(PPOKIT_CPPCHECK)
+set(_ppokit_cppcheck "")
+if (PPOKIT_CPPCHECK AND NOT WIN32)
+    set(_ppokit_cppcheck "${PPOKIT_CPPCHECK}")
+endif()
 add_executable(PPOKitPolicyExportTests export/policy_export_tests.cpp)
 add_dependencies(PPOKitPolicyExportTests generate_reach)
 target_link_libraries(PPOKitPolicyExportTests PRIVATE PPOKit::PolicyExport PPOKit::Network nlohmann_json::nlohmann_json)
@@ -36,6 +43,7 @@ add_dependencies(PPOKitPolicyExportTests ppokit_graph_network pong_visualiser)
 target_compile_definitions(PPOKitPolicyExportTests PRIVATE
     PPOKIT_PONG_VISUALISER="$<TARGET_FILE:pong_visualiser>"
     PPOKIT_C_COMPILER="${_ppokit_export_compiler}"
+    PPOKIT_CPPCHECK="${_ppokit_cppcheck}"
     PPOKIT_SHARED_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>"
     PPOKIT_REACH_DIR="${_ppokit_reach}"
     PPOKIT_PONG_DIR="${_pong}"

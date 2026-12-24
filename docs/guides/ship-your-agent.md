@@ -1,9 +1,10 @@
 # Ship your agent: `ppokit-run export`
 
 Once a policy is good enough, put it in your game without PPOStudio: `export` writes the
-trained actor as **one C99 header**, in the style of the stb libraries. It needs
-`<math.h>` and `<string.h>` only, allocates nothing, and plays the deterministic action
-(the most likely one), as `ppokit-run play` does.
+trained actor as **one C99 header**, in the style of the stb libraries. It needs only the
+standard headers of C, allocates nothing, and plays the deterministic action
+(the most likely one), as `ppokit-run play` does. It is written for small processors too:
+see [On an embedded board](#on-an-embedded-board).
 
 ```sh
 ppokit-run export --project . --output pong_policy.h
@@ -12,14 +13,24 @@ ppokit-run export --project . --output pong_policy.h
 ```
 Exported ./checkpoints/policy.ppokit (task 'mypong', 5 observations, 1 actions) to pong_policy.h.
 Use it: #define POLICY_IMPLEMENTATION in one source file, include the header, then policy_reset(&state) and policy_act(&state, observation, action).
+Memory: 5392 bytes of constants, 4 per agent, 292 of arrays on the stack. Details: pong_policy_report.md.
+Check it on the machine that will run it: pong_policy_test.c.
 ```
+
+Three files are written. Your game needs the first one only:
+
+| File | What it is |
+|---|---|
+| `pong_policy.h` | the agent |
+| `pong_policy_test.c` | a small program that checks the agent on the machine that will run it |
+| `pong_policy_report.md` | the memory and the operations of one decision, and what was checked |
 
 | Option | Meaning |
 |---|---|
 | `--output FILE.h` | the header to write (required) |
 | `--model BEST\|LATEST` | which policy; default: the BEST if the project has one, else the latest |
 | `--policy FILE` | another policy file, for instance a snapshot of `checkpoints/history/` |
-| `--name PREFIX` | prefix of the generated names (default `policy`): `--name pong` gives `pong_act`, `PONG_IMPLEMENTATION` |
+| `--name PREFIX` | prefix of the generated names (default `policy`): `--name pong` gives `pong_act`, `PONG_IMPLEMENTATION`; keep it short, some embedded compilers read 31 letters of a name |
 
 ## What the header says
 
@@ -40,11 +51,12 @@ Its first comment lists every input and output, in order, with their names from
 
 It defines `POLICY_OBSERVATION_SIZE`, `POLICY_ACTION_SIZE`, `POLICY_MEMORY_SIZE` (the state
 of `gru` and `lstm` blocks, 0 without), `POLICY_POLICY_UPDATE` and `POLICY_POLICY_SHA256`
-(which policy it is), the type `policy_state` and two functions:
+(which policy it is), the type `policy_state`, the answers `POLICY_OK`, `POLICY_BAD_INPUT` and
+`POLICY_BAD_OUTPUT`, and two functions:
 
 ```c
 void policy_reset(policy_state* state);                                  /* start of every episode */
-void policy_act(policy_state* state, const float* observation, float* action);  /* once per step */
+int policy_act(policy_state* state, const float* observation, float* action);   /* once per step */
 ```
 
 ## In a game loop
@@ -92,6 +104,74 @@ A complete game driven by the exported agent, about 110 lines of C:
 [pong_game.c](../../examples/pong/c/pong_game.c), explained in
 [Your first agent, step 7](first-agent.md#7-put-the-agent-in-your-game-in-plain-c).
 
+## When the agent refuses
+
+`policy_act` returns `POLICY_OK` (0), or refuses the observations that the training refuses:
+
+| Answer | Why |
+|---|---|
+| `POLICY_BAD_INPUT` | a value is infinite or not a number, a category does not exist, or a mask allows nothing |
+| `POLICY_BAD_OUTPUT` | the values are so large that the network overflowed |
+
+The action is then neutral (0, or the nearest bound) and the memory of the agent unchanged. Neutral is
+not always safe: in Pong, 0 means "left". A game may ignore the answer; a machine should not:
+
+```c
+if (policy_act(&state, observation, action) != POLICY_OK) {
+    stop_the_motors();   /* your own safe reaction */
+}
+```
+
+A continuous action with `"map": "clip"` in `task.json` comes out within its `bounds`, as the environment
+applies it. If your program already clips it, nothing changes.
+
+## On an embedded board
+
+Nothing to turn on: every export is written this way.
+
+1. **Read the report.** It gives the bytes of constants (they can stay in flash), of state and of the arrays on
+   the stack, and the operations of one decision, block by block: you see whether the agent fits, and which block
+   costs the most. The compiler adds its own part to the stack: measure it before you size a task.
+2. **Run the test on the board.** It replays 16 decisions of the training library and checks that wrong
+   observations are refused. If the export warns that it replays none, its OK says nothing of the decisions. With a console, compile it alone:
+
+   ```sh
+   cc -std=c99 pong_policy_test.c -o pong_policy_test -lm && ./pong_policy_test
+   ```
+
+   ```
+   OK: 16 decisions and 2 refusals, 0 failed, largest difference 0
+   ```
+
+   Without a console, add the test to the firmware, whose `game.c` defines `POLICY_IMPLEMENTATION`:
+
+   ```sh
+   cc -std=c99 -O2 -c game.c
+   cc -std=c99 -O2 -DPOLICY_TEST_NO_MAIN -c pong_policy_test.c
+   ```
+
+   then call it once at the start. 0 means that every check passed:
+
+   ```c
+   float difference;
+   int failures = policy_self_test(&difference);   /* declared in pong_policy.h */
+   ```
+3. **Write your own safety rule** around the agent, by hand, and decide what to do when it refuses.
+
+The code follows MISRA C:2012, the coding rules of embedded C. The tests of PPOStudio check exports that use
+every block with cppcheck and its MISRA addon, and accept only these deviations:
+
+| Rule | Why |
+|---|---|
+| 2.5 | the header offers constants that your program may not use |
+| 8.9 | the weights are declared together at the top of the file |
+| 21.6 | the console part of the test prints; `POLICY_TEST_NO_MAIN` leaves it out |
+
+cppcheck does not cover every rule: a project that needs compliance runs its own tool on the file.
+
+**The code is not certified.** A certification (DO-178C, ISO 26262...) covers a whole product, and no tool
+can prove that a network decides well on every observation.
+
 ## Exactness
 
 The generated code repeats the float operations of the training library
@@ -107,17 +187,20 @@ Its actions equal those of the network library **bit for bit** when:
 
 - it is compiled for the same processor family with the same C library (the `expf`,
   `tanhf`, `expm1f` and `erff` of libm: another implementation may change the last bits);
-- without `-ffast-math` (nor `-Ofast`, `/fp:fast`);
+- without `-ffast-math` (nor `-Ofast`, `/fp:fast`), which can also remove the checks of the inputs;
 - without fusing a multiply and an add into an FMA. The header switches the fusion off
-  with pragmas for GCC, Clang and MSVC; with another compiler, or to be explicit, pass
+  with pragmas for GCC, Clang and MSVC; with another compiler, or if your build asks for
+  `-ffp-contract=fast`, which Clang prefers to the pragma, pass
   `-ffp-contract=off` (`/fp:precise` with MSVC):
 
   ```sh
   cc -std=c99 -O2 -ffp-contract=off -c game.c
   ```
+- with `-fno-builtin` for GCC. Without it, GCC computes a function of a value it knows in advance, `tanhf(0.3f)` for
+  instance, and rounds it better than the C library: the last bit of a very small network may change.
 
-`tests/policy_export_tests.cpp` proves it, compiling each header with
-`cc -std=c99 -pedantic -Wall -Wextra -Werror` and comparing the actions with the library on
+`Tools/tests/export/policy_export_tests.cpp` proves it, compiling each header with
+`cc -std=c99 -pedantic -Wall -Wextra -Werror` and comparing the actions, clipped as above, with the library on
 hundreds of seeded observations, for: a Gaussian, a categorical and a recurrent policy;
 every vector block; conv1d, conv2d and pool2d with every padding; every set block; and the
 actor of the BluePatrol attention network (nine agents, sets of red and blue tracks).
@@ -139,9 +222,6 @@ actor of the BluePatrol attention network (nine agents, sets of red and blue tra
   ```
 
 - The critic is never exported: the game only needs the actor.
-- The header cannot report errors. Where the runtime refuses an input, the header goes on:
-  a non-finite observation is computed as it is, an `embedding` category out of range is
-  clamped, a categorical action whose mask allows nothing is 0.
 - The action is always the deterministic one; there is no sampling.
 - The header holds the weights of one update. Export again after a new training.
 

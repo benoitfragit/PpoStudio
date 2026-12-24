@@ -5469,12 +5469,25 @@ void ExportHeader(fs::path const& root)
     std::string const text = fs::exists(header) ? Snapshot(header.parent_path()).at("reach_policy.h") : std::string();
     Check(exported.code == 0 && Contains(exported.output, "REACH_IMPLEMENTATION")
             && Contains(text, "#define REACH_OBSERVATION_SIZE 3") && Contains(text, "#define REACH_ACTION_SIZE 2")
-            && Contains(text, "void reach_act(reach_state* state, const float* observation, float* action);")
+            && Contains(text, "int reach_act(reach_state* state, const float* observation, float* action);")
             && Contains(text, "update 1") && Contains(text, "[0] target.dx"),
         "export: the header of the latest policy is written: " + exported.output);
     Check(Snapshot(project) == before, "export: the project is left as it was");
+    auto const written = Snapshot(header.parent_path());
+    Check(written.count("reach_policy_test.c") == 1 && written.count("reach_policy_report.md") == 1
+            && Contains(written.at("reach_policy_test.c"), "#include \"reach_policy.h\"")
+            && Contains(exported.output, "bytes of constants") && Contains(exported.output, "reach_policy_report.md"),
+        "export: the test and the report are written beside the header: " + exported.output);
+    fs::path const own = root / "export-own";
+    fs::create_directories(own);
+    std::ofstream(own / "mine_test.c", std::ios::binary) << "/* my file */\n";
+    Outcome const refused = Run("export" + at + " --output \"" + (own / "mine.h").string() + "\"");
+    Check(refused.code == 1 && Contains(refused.output, "mine_test.c") && !fs::exists(own / "mine.h")
+            && Snapshot(own).at("mine_test.c") == "/* my file */\n",
+        "export: a file of the user under the name of the test is kept, and nothing is written: " + refused.output);
+    Check(Run("export --name reach" + at + to).code == 0, "export: its own files are written again");
     Outcome const latest = Run("export --model LATEST" + at + " --output \"" + (root / "export-out" / "latest.h").string() + "\"");
-    Check(latest.code == 0 && Contains(Snapshot(header.parent_path()).at("latest.h"), "void policy_act(policy_state* state"),
+    Check(latest.code == 0 && Contains(Snapshot(header.parent_path()).at("latest.h"), "int policy_act(policy_state* state"),
         "export: --model LATEST exports the policy of the last save, named 'policy' by default: " + latest.output);
     Outcome const best = Run("export --model BEST" + at + to);
     Check(best.code == 1 && Contains(best.output, "no BEST policy yet"), "export: --model BEST needs a BEST: " + best.output);

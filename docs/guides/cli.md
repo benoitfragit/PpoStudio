@@ -1011,12 +1011,15 @@ them the same way. A copy is whole by itself, and everything it writes stays ins
 ppokit-run export --project DIR --output FILE.h [--model BEST|LATEST | --policy FILE] [--name PREFIX]
 ```
 
-Writes the actor as one C99 header. Default model: the BEST if there is one, else the
+Writes the actor as one C99 header, and beside it `FILE_test.c`, which checks it on the machine that will
+run it, and `FILE_report.md`, its memory and its operations. Default model: the BEST if there is one, else the
 latest policy. `--name` changes the prefix of the generated names (default `policy`).
 
 ```
 Exported ./checkpoints/policy.ppokit (task 'mypong', 5 observations, 1 actions) to pong_policy.h.
 Use it: #define POLICY_IMPLEMENTATION in one source file, include the header, then policy_reset(&state) and policy_act(&state, observation, action).
+Memory: 5392 bytes of constants, 4 per agent, 292 of arrays on the stack. Details: pong_policy_report.md.
+Check it on the machine that will run it: pong_policy_test.c.
 ```
 
 How to use it, and what it cannot export: [Ship your agent](ship-your-agent.md).

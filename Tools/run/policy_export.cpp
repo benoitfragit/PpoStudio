@@ -11,12 +11,15 @@
  */
 #include "ppokit/tools/policy_export.hpp"
 
+#include "policy_export_companions.hpp"
+
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/graph/graph_learner.hpp"
 #include "ppokit/graph/team_graph_learner.hpp"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -28,6 +31,11 @@
 namespace ppokit::tools {
 
 namespace {
+
+using detail::AsFloating;
+using detail::InComment;
+using detail::Replaced;
+using detail::UpperCase;
 
 using schema::BlockSpec;
 using schema::BlockType;
@@ -57,27 +65,42 @@ constexpr char ActivateHelper[] = R"(enum {
 
 static float @p_priv_activate(int activation, float x)
 {
+    float y;
     switch (activation) {
-    case @p_priv_relu: return x > 0.0f ? x : 0.0f;
-    case @p_priv_tanh: return tanhf(x);
-    case @p_priv_elu: return x > 0.0f ? x : expm1f(x);
-    case @p_priv_leaky_relu: return x > 0.0f ? x : @leaky * x;
-    case @p_priv_gelu: return 0.5f * x * (1.0f + erff(x * 0.70710678118654752440f));
-    case @p_priv_sigmoid: return 1.0f / (1.0f + expf(-x));
-    default: break;
+    case @p_priv_relu:
+        y = (x > 0.0f) ? x : 0.0f;
+        break;
+    case @p_priv_tanh:
+        y = tanhf(x);
+        break;
+    case @p_priv_elu:
+        y = (x > 0.0f) ? x : expm1f(x);
+        break;
+    case @p_priv_leaky_relu:
+        y = (x > 0.0f) ? x : (@leaky * x);
+        break;
+    case @p_priv_gelu:
+        y = 0.5f * x * (1.0f + erff(x * 0.70710678118654752440f));
+        break;
+    case @p_priv_sigmoid:
+        y = 1.0f / (1.0f + expf(-x));
+        break;
+    case @p_priv_identity:
+    default:
+        y = x;
+        break;
     }
-    return x;
+    return y;
 }
 
 /* y = activation(W x + b), W [outputs x inputs]: the bias first, then the terms in input order. */
-static void @p_priv_dense(const float* weights, const float* biases, int inputs, int outputs,
+static void @p_priv_dense(const float* weights, const float* biases, size_t inputs, size_t outputs,
     int activation, const float* input, float* output)
 {
-    int out, in;
-    for (out = 0; out < outputs; ++out) {
-        const float* row = weights + (size_t)out * (size_t)inputs;
+    for (size_t out = 0U; out < outputs; ++out) {
+        const float* row = &weights[out * inputs];
         float sum = biases[out];
-        for (in = 0; in < inputs; ++in) {
+        for (size_t in = 0U; in < inputs; ++in) {
             sum += row[in] * input[in];
         }
         output[out] = @p_priv_activate(activation, sum);
@@ -87,45 +110,52 @@ static void @p_priv_dense(const float* weights, const float* biases, int inputs,
 )";
 
 constexpr char LayerNormHelper[] = R"(/* y = gain * (x - mean) / sqrt(variance + epsilon) + bias over the values of one vector. */
-static void @p_priv_layer_norm(const float* gain, const float* bias, float epsilon, int width,
+static void @p_priv_layer_norm(const float* gain, const float* bias, float epsilon, size_t width,
     const float* input, float* output)
 {
     const float count = (float)width;
-    float sum = 0.0f, squares = 0.0f, mean, deviation;
-    int index;
-    for (index = 0; index < width; ++index) {
+    float sum = 0.0f;
+    float squares = 0.0f;
+    float mean;
+    float deviation;
+    for (size_t index = 0U; index < width; ++index) {
         sum += input[index];
     }
     mean = sum / count;
-    for (index = 0; index < width; ++index) {
+    for (size_t index = 0U; index < width; ++index) {
         const float centred = input[index] - mean;
         output[index] = centred;
         squares += centred * centred;
     }
-    deviation = sqrtf(squares / count + epsilon);
-    for (index = 0; index < width; ++index) {
+    deviation = sqrtf((squares / count) + epsilon);
+    for (size_t index = 0U; index < width; ++index) {
         const float normalized = output[index] / deviation;
-        output[index] = gain[index] * normalized + bias[index];
+        output[index] = (gain[index] * normalized) + bias[index];
     }
 }
 
 )";
 
-constexpr char EmbeddingHelper[] = R"(/* The learned vector of each category number; a number out of range is clamped into it. */
-static void @p_priv_embedding(const float* table, int features, int categories, int width,
+constexpr char EmbeddingHelper[] = R"(/* The learned vector of each category number. False when a value is not the number of a category. */
+static bool @p_priv_embedding(const float* table, size_t features, size_t categories, size_t width,
     const float* input, float* output)
 {
-    int feature;
-    for (feature = 0; feature < features; ++feature) {
+    bool valid = true;
+    for (size_t feature = 0U; feature < features; ++feature) {
         const float value = input[feature];
-        int category = 0;
-        if (value >= 0.0f) {
-            category = value < (float)categories ? (int)value : categories - 1;
+        size_t category = 0U;
+        if ((value >= 0.0f) && (value < (float)categories)) {
+            category = (size_t)value;
+            if ((float)category < value) {
+                valid = false; /* a fraction */
+            }
+        } else {
+            valid = false;
         }
-        memcpy(output + (size_t)feature * (size_t)width,
-            table + ((size_t)feature * (size_t)categories + (size_t)category) * (size_t)width,
-            (size_t)width * sizeof(float));
+        (void)memcpy(&output[feature * width], &table[((feature * categories) + category) * width],
+            width * sizeof(float));
     }
+    return valid;
 }
 
 )";
@@ -136,13 +166,12 @@ constexpr char RecurrentHelper[] = R"(static float @p_priv_gate(float x)
 }
 
 /* b + W x for one output of a tensor of `width` inputs: the bias first, then the terms in order. */
-static float @p_priv_affine(const float* weights, const float* biases, int out, const float* values,
-    int width)
+static float @p_priv_affine(const float* weights, const float* biases, size_t out, const float* values,
+    size_t width)
 {
-    const float* row = weights + (size_t)out * (size_t)width;
+    const float* row = &weights[out * width];
     float sum = biases[out];
-    int in;
-    for (in = 0; in < width; ++in) {
+    for (size_t in = 0U; in < width; ++in) {
         sum += row[in] * values[in];
     }
     return sum;
@@ -151,70 +180,71 @@ static float @p_priv_affine(const float* weights, const float* biases, int out, 
 )";
 
 constexpr char GruHelper[] = R"(/* GRU (PyTorch convention): `memory` holds h, replaced by the next state, which is the output. */
-static void @p_priv_gru(const float* wx, const float* wh, const float* bx, const float* bh, int inputs,
-    int width, const float* input, float* memory, float* output)
+static void @p_priv_gru(const float* wx, const float* wh, const float* bx, const float* bh, size_t inputs,
+    size_t width, const float* input, float* memory, float* output)
 {
-    int unit;
-    for (unit = 0; unit < width; ++unit) {
+    for (size_t unit = 0U; unit < width; ++unit) {
+        const size_t second = width + unit;
+        const size_t third = (2U * width) + unit;
         const float reset = @p_priv_gate(@p_priv_affine(wx, bx, unit, input, inputs)
             + @p_priv_affine(wh, bh, unit, memory, width));
-        const float update = @p_priv_gate(@p_priv_affine(wx, bx, width + unit, input, inputs)
-            + @p_priv_affine(wh, bh, width + unit, memory, width));
-        const float state_candidate = @p_priv_affine(wh, bh, 2 * width + unit, memory, width);
+        const float update = @p_priv_gate(@p_priv_affine(wx, bx, second, input, inputs)
+            + @p_priv_affine(wh, bh, second, memory, width));
+        const float state_candidate = @p_priv_affine(wh, bh, third, memory, width);
         const float candidate =
-            tanhf(@p_priv_affine(wx, bx, 2 * width + unit, input, inputs) + reset * state_candidate);
-        output[unit] = (1.0f - update) * candidate + update * memory[unit];
+            tanhf(@p_priv_affine(wx, bx, third, input, inputs) + (reset * state_candidate));
+        output[unit] = ((1.0f - update) * candidate) + (update * memory[unit]);
     }
-    memcpy(memory, output, (size_t)width * sizeof(float));
+    (void)memcpy(memory, output, width * sizeof(float));
 }
 
 )";
 
 constexpr char LstmHelper[] = R"(/* LSTM (PyTorch convention): `memory` holds h then the cell c, replaced by the next ones; the output is h. */
-static void @p_priv_lstm(const float* wx, const float* wh, const float* bx, const float* bh, int inputs,
-    int width, const float* input, float* memory, float* output)
+static void @p_priv_lstm(const float* wx, const float* wh, const float* bx, const float* bh, size_t inputs,
+    size_t width, const float* input, float* memory, float* output)
 {
-    float* cells = memory + width;
-    int unit;
-    for (unit = 0; unit < width; ++unit) {
+    float* cells = &memory[width];
+    for (size_t unit = 0U; unit < width; ++unit) {
+        const size_t second = width + unit;
+        const size_t third = (2U * width) + unit;
+        const size_t fourth = (3U * width) + unit;
         const float in = @p_priv_gate(@p_priv_affine(wx, bx, unit, input, inputs)
             + @p_priv_affine(wh, bh, unit, memory, width));
-        const float forget = @p_priv_gate(@p_priv_affine(wx, bx, width + unit, input, inputs)
-            + @p_priv_affine(wh, bh, width + unit, memory, width));
-        const float candidate = tanhf(@p_priv_affine(wx, bx, 2 * width + unit, input, inputs)
-            + @p_priv_affine(wh, bh, 2 * width + unit, memory, width));
-        const float out = @p_priv_gate(@p_priv_affine(wx, bx, 3 * width + unit, input, inputs)
-            + @p_priv_affine(wh, bh, 3 * width + unit, memory, width));
-        const float cell = forget * cells[unit] + in * candidate;
+        const float forget = @p_priv_gate(@p_priv_affine(wx, bx, second, input, inputs)
+            + @p_priv_affine(wh, bh, second, memory, width));
+        const float candidate = tanhf(@p_priv_affine(wx, bx, third, input, inputs)
+            + @p_priv_affine(wh, bh, third, memory, width));
+        const float out = @p_priv_gate(@p_priv_affine(wx, bx, fourth, input, inputs)
+            + @p_priv_affine(wh, bh, fourth, memory, width));
+        const float cell = (forget * cells[unit]) + (in * candidate);
         cells[unit] = cell;
         output[unit] = out * tanhf(cell);
     }
-    memcpy(memory, output, (size_t)width * sizeof(float));
+    (void)memcpy(memory, output, width * sizeof(float));
 }
 
 )";
 
 constexpr char PresenceHelper[] = R"(/* The presence of each entity of a set: its mask feature above the flag threshold. */
-static void @p_priv_presence(const float* set, int capacity, int width, int feature, unsigned char* mask)
+static void @p_priv_presence(const float* set, size_t capacity, size_t width, size_t feature, bool* mask)
 {
-    int entity;
-    for (entity = 0; entity < capacity; ++entity) {
-        mask[entity] = set[(size_t)entity * (size_t)width + (size_t)feature] > @flag ? 1 : 0;
+    for (size_t entity = 0U; entity < capacity; ++entity) {
+        mask[entity] = set[(entity * width) + feature] > @flag;
     }
 }
 
 )";
 
 constexpr char EntityEncoderHelper[] = R"(/* The dense layer of every present entity (every entity with `encode_absent`); the others are zeros. */
-static void @p_priv_entity_encoder(const float* weights, const float* biases, int capacity, int features,
-    int width, int activation, int encode_absent, const float* set, const unsigned char* mask, float* output)
+static void @p_priv_entity_encoder(const float* weights, const float* biases, size_t capacity, size_t features,
+    size_t width, int activation, bool encode_absent, const float* set, const bool* mask, float* output)
 {
-    int entity;
-    memset(output, 0, (size_t)capacity * (size_t)width * sizeof(float));
-    for (entity = 0; entity < capacity; ++entity) {
+    (void)memset(output, 0, capacity * width * sizeof(float));
+    for (size_t entity = 0U; entity < capacity; ++entity) {
         if (encode_absent || mask[entity]) {
-            @p_priv_dense(weights, biases, features, width, activation, set + (size_t)entity * (size_t)features,
-                output + (size_t)entity * (size_t)width);
+            @p_priv_dense(weights, biases, features, width, activation, &set[entity * features],
+                &output[entity * width]);
         }
     }
 }
@@ -222,29 +252,27 @@ static void @p_priv_entity_encoder(const float* weights, const float* biases, in
 )";
 
 constexpr char DotHelper[] = R"(/* The terms of a dot product added in order. */
-static float @p_priv_dot(const float* left, const float* right, int width)
+static float @p_priv_dot(const float* left, const float* right, size_t width)
 {
     float sum = 0.0f;
-    int index;
-    for (index = 0; index < width; ++index) {
+    for (size_t index = 0U; index < width; ++index) {
         sum += left[index] * right[index];
     }
     return sum;
 }
 
-/* The softmax of `scores` over the entities `mask` keeps (all without mask), shifted by the largest. */
-static void @p_priv_softmax(float* scores, const unsigned char* mask, int capacity, float largest)
+/* The softmax of `scores` over the entities `mask` keeps (all with `every`), shifted by the largest. */
+static void @p_priv_softmax(float* scores, const bool* mask, bool every, size_t capacity, float largest)
 {
     float denominator = 0.0f;
-    int entity;
-    for (entity = 0; entity < capacity; ++entity) {
-        if (mask == 0 || mask[entity]) {
+    for (size_t entity = 0U; entity < capacity; ++entity) {
+        if (every || mask[entity]) {
             scores[entity] = expf(scores[entity] - largest);
             denominator += scores[entity];
         }
     }
-    for (entity = 0; entity < capacity; ++entity) {
-        if (mask == 0 || mask[entity]) {
+    for (size_t entity = 0U; entity < capacity; ++entity) {
+        if (every || mask[entity]) {
             scores[entity] /= denominator;
         }
     }
@@ -254,39 +282,40 @@ static void @p_priv_softmax(float* scores, const unsigned char* mask, int capaci
 
 constexpr char MaskedAttentionHelper[] = R"(/* One query over a set: softmax(q . k / sqrt(width)) over the present entities, zeros for none;
    with `filled`, every entity, an absent one with `fill` added to its score. `weights`: capacity values. */
-static void @p_priv_masked_attention(int capacity, int width, int filled, float fill, const float* query,
-    const float* keys, const float* set, const unsigned char* mask, float* weights, float* output)
+static void @p_priv_masked_attention(size_t capacity, size_t width, bool filled, float fill, const float* query,
+    const float* keys, const float* set, const bool* mask, float* weights, float* output)
 {
     const float root = sqrtf((float)width);
     const float scale = 1.0f / root;
-    float largest = -INFINITY;
-    int entity, d, present = 0;
-    for (entity = 0; entity < capacity; ++entity) {
-        float score;
-        weights[entity] = 0.0f;
-        if (filled) {
-            score = @p_priv_dot(query, keys + (size_t)entity * (size_t)width, width) / root;
-            if (!mask[entity]) {
-                score += fill;
-            }
-        } else if (mask[entity]) {
-            score = @p_priv_dot(query, keys + (size_t)entity * (size_t)width, width) * scale;
-            ++present;
-        } else {
-            continue;
-        }
-        weights[entity] = score;
-        largest = largest < score ? score : largest;
-    }
-    memset(output, 0, (size_t)width * sizeof(float));
-    if (!filled && present == 0) {
-        return;
-    }
-    @p_priv_softmax(weights, filled ? 0 : mask, capacity, largest);
-    for (entity = 0; entity < capacity; ++entity) {
+    float largest = 0.0f;
+    bool any = false;
+    (void)memset(weights, 0, capacity * sizeof(float));
+    for (size_t entity = 0U; entity < capacity; ++entity) {
         if (filled || mask[entity]) {
-            for (d = 0; d < width; ++d) {
-                output[d] += weights[entity] * set[(size_t)entity * (size_t)width + (size_t)d];
+            float score = @p_priv_dot(query, &keys[entity * width], width);
+            if (filled) {
+                score /= root;
+                if (!mask[entity]) {
+                    score += fill;
+                }
+            } else {
+                score *= scale;
+            }
+            weights[entity] = score;
+            if ((!any) || (largest < score)) {
+                largest = score;
+            }
+            any = true;
+        }
+    }
+    (void)memset(output, 0, width * sizeof(float));
+    if (any) {
+        @p_priv_softmax(weights, mask, filled, capacity, largest);
+        for (size_t entity = 0U; entity < capacity; ++entity) {
+            if (filled || mask[entity]) {
+                for (size_t d = 0U; d < width; ++d) {
+                    output[d] += weights[entity] * set[(entity * width) + d];
+                }
             }
         }
     }
@@ -295,92 +324,101 @@ static void @p_priv_masked_attention(int capacity, int width, int filled, float 
 )";
 
 constexpr char MaskedPoolHelper[] = R"(/* Mean or maximum (`maximum`) of each feature over the present entities; `fill` (0 unless a maximum
-   has a fill value) for a set without any, and the start of a maximum with a fill value. */
-static void @p_priv_masked_pool(int capacity, int width, int maximum, int filled, float fill, const float* set,
-    const unsigned char* mask, float* output)
+   has a fill value) for a set without any, and the start of a maximum with a fill value (`filled`). */
+static void @p_priv_masked_pool(size_t capacity, size_t width, bool maximum, bool filled, float fill,
+    const float* set, const bool* mask, float* output)
 {
-    int entity, d, present = 0;
-    for (entity = 0; entity < capacity; ++entity) {
-        present += mask[entity] ? 1 : 0;
-    }
-    for (d = 0; d < width; ++d) {
-        output[d] = fill;
-    }
-    if (present == 0) {
-        return;
-    }
-    for (d = 0; d < width; ++d) {
-        float value = maximum ? (filled ? fill : -INFINITY) : 0.0f;
-        for (entity = 0; entity < capacity; ++entity) {
+    for (size_t d = 0U; d < width; ++d) {
+        float value = maximum ? fill : 0.0f;
+        size_t present = 0U;
+        for (size_t entity = 0U; entity < capacity; ++entity) {
             if (mask[entity]) {
-                const float x = set[(size_t)entity * (size_t)width + (size_t)d];
-                if (maximum) {
-                    value = value < x ? x : value;
-                } else {
+                const float x = set[(entity * width) + d];
+                if (!maximum) {
                     value += x;
+                } else if (((!filled) && (present == 0U)) || (value < x)) {
+                    value = x;
+                } else {
+                    /* `value` stays the maximum */
                 }
+                ++present;
             }
         }
-        output[d] = maximum ? value : value / (float)present;
+        if (present == 0U) {
+            value = fill;
+        } else if (!maximum) {
+            value /= (float)present;
+        } else {
+            /* `value` is the maximum */
+        }
+        output[d] = value;
     }
 }
 
 )";
 
 constexpr char SetAttentionHelper[] = R"(/* W x for one entity: each output adds its terms in input order. */
-static void @p_priv_project(const float* weights, const float* entity, int width, float* output)
+static void @p_priv_project(const float* weights, const float* entity, size_t width, float* output)
 {
-    int unit;
-    for (unit = 0; unit < width; ++unit) {
-        output[unit] = @p_priv_dot(weights + (size_t)unit * (size_t)width, entity, width);
+    for (size_t unit = 0U; unit < width; ++unit) {
+        output[unit] = @p_priv_dot(&weights[unit * width], entity, width);
+    }
+}
+
+/* What one present entity reads from the set: its weights over the present entities, then their values. */
+static void @p_priv_set_read(size_t capacity, size_t width, float scale, const float* query, const float* keys,
+    const float* values, const bool* mask, float* weights, float* output)
+{
+    float largest = 0.0f;
+    bool any = false;
+    for (size_t read = 0U; read < capacity; ++read) {
+        if (mask[read]) {
+            weights[read] = @p_priv_dot(query, &keys[read * width], width) * scale;
+            if ((!any) || (largest < weights[read])) {
+                largest = weights[read];
+            }
+            any = true;
+        }
+    }
+    @p_priv_softmax(weights, mask, false, capacity, largest);
+    for (size_t read = 0U; read < capacity; ++read) {
+        if (mask[read]) {
+            for (size_t d = 0U; d < width; ++d) {
+                output[d] += weights[read] * values[(read * width) + d];
+            }
+        }
     }
 }
 
 /* Self-attention between the present entities of a set (absent ones: zeros); `residual` adds each entity.
    `scratch`: queries, keys and values of the set, then one row of weights (3 x capacity x width + capacity). */
-static void @p_priv_set_attention(const float* wq, const float* wk, const float* wv, int capacity, int width,
-    int residual, const float* set, const unsigned char* mask, float* scratch, float* output)
+static void @p_priv_set_attention(const float* wq, const float* wk, const float* wv, size_t capacity, size_t width,
+    bool residual, const float* set, const bool* mask, float* scratch, float* output)
 {
-    const size_t size = (size_t)capacity * (size_t)width;
+    const size_t size = capacity * width;
     const float scale = 1.0f / sqrtf((float)width);
-    float* queries = scratch;
-    float* keys = scratch + size;
-    float* values = scratch + 2 * size;
-    float* weights = scratch + 3 * size;
-    int reader, read, d;
-    for (read = 0; read < capacity; ++read) {
+    float* queries = &scratch[0U];
+    float* keys = &scratch[size];
+    float* values = &scratch[2U * size];
+    float* weights = &scratch[3U * size];
+    (void)memset(scratch, 0, ((3U * size) + capacity) * sizeof(float));
+    for (size_t read = 0U; read < capacity; ++read) {
         if (mask[read]) {
-            const float* entity = set + (size_t)read * (size_t)width;
-            @p_priv_project(wq, entity, width, queries + (size_t)read * (size_t)width);
-            @p_priv_project(wk, entity, width, keys + (size_t)read * (size_t)width);
-            @p_priv_project(wv, entity, width, values + (size_t)read * (size_t)width);
+            const float* entity = &set[read * width];
+            @p_priv_project(wq, entity, width, &queries[read * width]);
+            @p_priv_project(wk, entity, width, &keys[read * width]);
+            @p_priv_project(wv, entity, width, &values[read * width]);
         }
     }
-    memset(output, 0, size * sizeof(float));
-    for (reader = 0; reader < capacity; ++reader) {
-        float* out = output + (size_t)reader * (size_t)width;
-        float largest = -INFINITY;
-        if (!mask[reader]) {
-            continue;
-        }
-        for (read = 0; read < capacity; ++read) {
-            if (mask[read]) {
-                weights[read] = @p_priv_dot(queries + (size_t)reader * (size_t)width,
-                    keys + (size_t)read * (size_t)width, width) * scale;
-                largest = largest < weights[read] ? weights[read] : largest;
-            }
-        }
-        @p_priv_softmax(weights, mask, capacity, largest);
-        for (read = 0; read < capacity; ++read) {
-            if (mask[read]) {
-                for (d = 0; d < width; ++d) {
-                    out[d] += weights[read] * values[(size_t)read * (size_t)width + (size_t)d];
+    (void)memset(output, 0, size * sizeof(float));
+    for (size_t reader = 0U; reader < capacity; ++reader) {
+        if (mask[reader]) {
+            float* out = &output[reader * width];
+            @p_priv_set_read(capacity, width, scale, &queries[reader * width], keys, values, mask, weights, out);
+            if (residual) {
+                for (size_t d = 0U; d < width; ++d) {
+                    out[d] = set[(reader * width) + d] + out[d];
                 }
-            }
-        }
-        if (residual) {
-            for (d = 0; d < width; ++d) {
-                out[d] = set[(size_t)reader * (size_t)width + (size_t)d] + out[d];
             }
         }
     }
@@ -390,20 +428,23 @@ static void @p_priv_set_attention(const float* wq, const float* wk, const float*
 
 constexpr char ConvolutionHelper[] = R"(/* The channels of a convolution between their padding: `top` rows of zeros above (and below, up to
    `padded_height`), each row between `left` and `right` values: zeros, or the other end of the row. */
-static void @p_priv_pad(const float* input, int channels, int height, int width, int top, int padded_height,
-    int left, int right, int circular, float* padded)
+static void @p_priv_pad(const float* input, size_t channels, size_t height, size_t width, size_t top,
+    size_t padded_height, size_t left, size_t right, bool circular, float* padded)
 {
-    const int padded_width = left + width + right;
-    int channel, line;
-    memset(padded, 0, (size_t)channels * (size_t)padded_height * (size_t)padded_width * sizeof(float));
-    for (channel = 0; channel < channels; ++channel) {
-        for (line = 0; line < height; ++line) {
-            const float* row = input + ((size_t)channel * (size_t)height + (size_t)line) * (size_t)width;
-            float* target = padded + ((size_t)channel * (size_t)padded_height + (size_t)(top + line)) * (size_t)padded_width;
-            memcpy(target + left, row, (size_t)width * sizeof(float));
+    const size_t padded_width = left + width + right;
+    (void)memset(padded, 0, channels * padded_height * padded_width * sizeof(float));
+    for (size_t channel = 0U; channel < channels; ++channel) {
+        for (size_t line = 0U; line < height; ++line) {
+            const float* row = &input[((channel * height) + line) * width];
+            float* target = &padded[((channel * padded_height) + top + line) * padded_width];
+            (void)memcpy(&target[left], row, width * sizeof(float));
             if (circular) {
-                memcpy(target, row + width - left, (size_t)left * sizeof(float));
-                memcpy(target + left + width, row, (size_t)right * sizeof(float));
+                for (size_t index = 0U; index < left; ++index) {
+                    target[index] = row[(width - left) + index];
+                }
+                for (size_t index = 0U; index < right; ++index) {
+                    target[left + width + index] = row[index];
+                }
             }
         }
     }
@@ -411,27 +452,26 @@ static void @p_priv_pad(const float* input, int channels, int height, int width,
 
 /* y[f][i][j] = activation(b[f] + the terms W[f][c][u][v] x[c][i * stride + u][j * stride + v]), added
    channel after channel, kernel row after kernel row, kernel column after kernel column (a conv1d: one row). */
-static void @p_priv_convolve(const float* weights, const float* biases, int channels, int padded_height,
-    int padded_width, int filters, int kernel_height, int kernel_width, int stride, int output_height,
-    int output_width, int activation, const float* padded, float* output)
+static void @p_priv_convolve(const float* weights, const float* biases, size_t channels, size_t padded_height,
+    size_t padded_width, size_t filters, size_t kernel_height, size_t kernel_width, size_t stride,
+    size_t output_height, size_t output_width, int activation, const float* padded, float* output)
 {
-    int filter, line, column, channel, u, v;
-    for (filter = 0; filter < filters; ++filter) {
-        for (line = 0; line < output_height; ++line) {
-            for (column = 0; column < output_width; ++column) {
+    for (size_t filter = 0U; filter < filters; ++filter) {
+        for (size_t line = 0U; line < output_height; ++line) {
+            for (size_t column = 0U; column < output_width; ++column) {
                 float sum = biases[filter];
-                for (channel = 0; channel < channels; ++channel) {
-                    const float* grid = padded + (size_t)channel * (size_t)padded_height * (size_t)padded_width;
-                    const float* kernel = weights
-                        + ((size_t)filter * (size_t)channels + (size_t)channel) * (size_t)kernel_height * (size_t)kernel_width;
-                    for (u = 0; u < kernel_height; ++u) {
-                        for (v = 0; v < kernel_width; ++v) {
-                            sum += kernel[u * kernel_width + v]
-                                * grid[(size_t)(line * stride + u) * (size_t)padded_width + (size_t)(column * stride + v)];
+                for (size_t channel = 0U; channel < channels; ++channel) {
+                    const float* grid = &padded[channel * padded_height * padded_width];
+                    const float* kernel =
+                        &weights[((filter * channels) + channel) * kernel_height * kernel_width];
+                    for (size_t u = 0U; u < kernel_height; ++u) {
+                        const float* row = &grid[(((line * stride) + u) * padded_width) + (column * stride)];
+                        for (size_t v = 0U; v < kernel_width; ++v) {
+                            sum += kernel[(u * kernel_width) + v] * row[v];
                         }
                     }
                 }
-                output[((size_t)filter * (size_t)output_height + (size_t)line) * (size_t)output_width + (size_t)column] =
+                output[(((filter * output_height) + line) * output_width) + column] =
                     @p_priv_activate(activation, sum);
             }
         }
@@ -441,29 +481,32 @@ static void @p_priv_convolve(const float* weights, const float* biases, int chan
 )";
 
 constexpr char Pool2dHelper[] = R"(/* The maximum (the first value that reaches it) or the mean of each `kernel` x `kernel` window of every grid. */
-static void @p_priv_pool2d(int channels, int height, int width, int kernel, int stride, int output_height,
-    int output_width, int maximum, const float* input, float* output)
+static void @p_priv_pool2d(size_t channels, size_t height, size_t width, size_t kernel, size_t stride,
+    size_t output_height, size_t output_width, bool maximum, const float* input, float* output)
 {
-    const float area = (float)(kernel * kernel);
-    int channel, line, column, u, v;
-    for (channel = 0; channel < channels; ++channel) {
-        const float* grid = input + (size_t)channel * (size_t)height * (size_t)width;
-        for (line = 0; line < output_height; ++line) {
-            for (column = 0; column < output_width; ++column) {
-                const size_t corner = (size_t)(line * stride) * (size_t)width + (size_t)(column * stride);
-                size_t best = corner;
+    const size_t count = kernel * kernel;
+    const float area = (float)count;
+    for (size_t channel = 0U; channel < channels; ++channel) {
+        const float* grid = &input[channel * height * width];
+        for (size_t line = 0U; line < output_height; ++line) {
+            for (size_t column = 0U; column < output_width; ++column) {
+                const float* window = &grid[(line * stride * width) + (column * stride)];
+                float best = window[0];
                 float sum = 0.0f;
-                for (u = 0; u < kernel; ++u) {
-                    for (v = 0; v < kernel; ++v) {
-                        const size_t candidate = corner + (size_t)u * (size_t)width + (size_t)v;
-                        if (maximum) {
-                            best = grid[candidate] > grid[best] ? candidate : best;
+                for (size_t u = 0U; u < kernel; ++u) {
+                    for (size_t v = 0U; v < kernel; ++v) {
+                        const float x = window[(u * width) + v];
+                        if (!maximum) {
+                            sum += x;
+                        } else if (x > best) {
+                            best = x;
                         } else {
-                            sum += grid[candidate];
+                            /* `best` stays the maximum */
                         }
                     }
                 }
-                *output++ = maximum ? grid[best] : sum / area;
+                output[(((channel * output_height) + line) * output_width) + column] =
+                    maximum ? best : (sum / area);
             }
         }
     }
@@ -471,16 +514,73 @@ static void @p_priv_pool2d(int channels, int height, int width, int kernel, int 
 
 )";
 
-constexpr char ModeHelper[] = R"(/* The allowed category of largest logit, the first one on a tie; 0 when the mask allows none. */
-static float @p_priv_mode(const float* logits, const float* mask, int categories)
+constexpr char ModeHelper[] = R"(/* The allowed category of largest logit, the first one on a tie; `categories` when the mask allows none. */
+static size_t @p_priv_mode(const float* logits, const float* mask, size_t categories)
 {
-    int best = categories, category;
-    for (category = 0; category < categories; ++category) {
-        if ((mask == 0 || mask[category] > @flag) && (best == categories || logits[category] > logits[best])) {
-            best = category;
+    size_t best = categories;
+    for (size_t category = 0U; category < categories; ++category) {
+        if ((mask == NULL) || (mask[category] > @flag)) {
+            if ((best == categories) || (logits[category] > logits[best])) {
+                best = category;
+            }
         }
     }
-    return best == categories ? 0.0f : (float)best;
+    return best;
+}
+
+)";
+
+constexpr char NormalizeHelper[] = R"(
+static void @p_priv_normalize(const float* raw, float* values)
+{
+    for (size_t index = 0U; index < (size_t)@size; ++index) {
+        const size_t flag = @p_priv_present_at[index];
+        const bool present = (flag >= (size_t)@size) || (raw[flag] > @flag);
+        values[index] = raw[index];
+        if (@p_priv_normalized[index] && present) {
+            const double limit = @p_priv_clip_at[index];
+            double scaled = ((double)raw[index] - @p_priv_center[index]) / @p_priv_scale[index];
+            if (scaled < -limit) {
+                scaled = -limit;
+            } else if (limit < scaled) {
+                scaled = limit;
+            } else {
+                /* within the bounds */
+            }
+            values[index] = (float)scaled;
+        }
+    }
+}
+
+)";
+
+constexpr char ClipHelper[] = R"(/* `value` between the bounds of task.json, as the environment clips it. */
+static float @p_priv_clip(float value, float low, float high)
+{
+    float clipped = value;
+    if (value < low) {
+        clipped = low;
+    } else if (high < value) {
+        clipped = high;
+    } else {
+        /* within the bounds */
+    }
+    return clipped;
+}
+
+)";
+
+/** @brief Written in every header: a refused observation and a refused network output are found with it. */
+constexpr char FiniteHelper[] = R"(/* Whether no value is infinite or not a number (NaN fails both comparisons). */
+static bool @p_priv_finite(const float* values, size_t count)
+{
+    bool finite = true;
+    for (size_t index = 0U; index < count; ++index) {
+        if (!((values[index] >= -FLT_MAX) && (values[index] <= FLT_MAX))) {
+            finite = false;
+        }
+    }
+    return finite;
 }
 
 )";
@@ -510,38 +610,6 @@ constexpr char ContractionRestore[] = R"(
 
 // --- Literals and names ----------------------------------------------------------------------
 
-/** @brief `text` with a decimal point when it reads as an integer, so that it is a floating literal. */
-std::string AsFloating(std::string text)
-{
-    if (text.find_first_of(".eE") == std::string::npos)
-    {
-        text += ".0";
-    }
-    return text;
-}
-
-/**
- * @brief A C literal that reads back as `value`, bit for bit.
- * @param what What the value is, for the message of a non-finite one.
- * @throws PolicyExportError for an infinite value or a NaN: C has no literal for them.
- */
-std::string FloatLiteral(float value, std::string const& what)
-{
-    if (!std::isfinite(value))
-    {
-        throw PolicyExportError("export: " + what + " holds a value that is not a finite number: the policy "
-                                "cannot be written as C constants (the training diverged?)");
-    }
-    char text[64];
-    std::snprintf(text, sizeof(text), "%.*g", FloatDigits, static_cast<double>(value));
-    float const read = std::strtof(text, nullptr);
-    if (std::memcmp(&read, &value, sizeof(float)) != 0)
-    {
-        throw PolicyExportError("export: " + what + ": the literal " + text + " does not read back as the same float");
-    }
-    return AsFloating(text) + "f";
-}
-
 /** @brief A C literal that reads back as the finite double `value`. */
 std::string DoubleLiteral(double value, std::string const& what)
 {
@@ -552,35 +620,6 @@ std::string DoubleLiteral(double value, std::string const& what)
     char text[64];
     std::snprintf(text, sizeof(text), "%.*g", DoubleDigits, value);
     return AsFloating(text);
-}
-
-std::string Replaced(std::string text, std::string const& mark, std::string const& by)
-{
-    for (std::size_t at = text.find(mark); at != std::string::npos; at = text.find(mark, at + by.size()))
-    {
-        text.replace(at, mark.size(), by);
-    }
-    return text;
-}
-
-char UpperOf(char letter) noexcept
-{
-    return letter >= 'a' && letter <= 'z' ? static_cast<char>(letter - 'a' + 'A') : letter;
-}
-
-std::string UpperCase(std::string text)
-{
-    std::transform(text.begin(), text.end(), text.begin(), UpperOf);
-    return text;
-}
-
-/** @brief `text` safe inside a C comment: a name of task.json cannot close it. */
-std::string InComment(std::string text)
-{
-    text = Replaced(std::move(text), "*/", "* /");
-    std::replace(text.begin(), text.end(), '\n', ' ');
-    std::replace(text.begin(), text.end(), '\r', ' ');
-    return text;
 }
 
 bool IsSetBlock(BlockSpec const& block) noexcept
@@ -664,6 +703,7 @@ public:
             EmitBlock(index);
         }
         EmitAction();
+        CountSurroundings();
         std::ostringstream header;
         WriteIntroduction(header);
         WriteDeclarations(header);
@@ -671,18 +711,38 @@ public:
         return header.str();
     }
 
+    /** @brief Memory and operations of the header, once written. */
+    PolicyExportCost const& Cost() const noexcept { return cost_; }
+
 private:
+    /** @brief The statements of a decision are inside `if (status == OK) { ... }`. */
+    static constexpr char Indent[] = "        ";
+    /** @brief Sizes on a 32-bit processor (IEEE 754 numbers, 32-bit size_t). */
+    static constexpr std::size_t FloatBytes = 4;
+    static constexpr std::size_t DoubleBytes = 8;
+    static constexpr std::size_t IndexBytes = 4;
+    static constexpr std::size_t FlagBytes = 1;
+
     /**
-     * @brief Where the output of an emitted block is read: a C expression of type `const float*`
-     *        and, for a set, the name of its presence mask (`unsigned char[capacity]`).
+     * @brief Where the output of an emitted block is read: an array and the index of its first
+     *        value and, for a set, the name of its presence mask (`bool[capacity]`).
      */
     struct Output final
     {
-        std::string expression;
+        std::string array;
+        std::size_t offset = 0;
         /** @brief Values of a vector; values of each entity of a set. */
         std::size_t width = 0;
         std::size_t capacity = 1;
         std::string mask;
+
+        /** @brief The C expression of value `index`. */
+        std::string Element(std::size_t index) const { return array + "[" + Count(offset + index) + "]"; }
+        /** @brief The C expression of a pointer to value `index`. */
+        std::string Pointer(std::size_t index = 0) const
+        {
+            return offset + index == 0 ? array : "&" + Element(index);
+        }
     };
 
     std::string Name(std::string const& suffix) const { return lower_ + "_priv_" + suffix; }
@@ -690,6 +750,21 @@ private:
     {
         text = Replaced(std::move(text), LowerMark, lower_);
         return Replaced(std::move(text), UpperMark, upper_);
+    }
+
+    static std::string Count(std::size_t value) { return std::to_string(value) + "U"; }
+    static char const* Flag(bool value) noexcept { return value ? "true" : "false"; }
+    static Output Place(std::string const& array, std::size_t width) { return {array, 0, width, 1, {}}; }
+
+    /** @brief A call of the helper `name` in the function that decides. */
+    void Call(char const* name, std::vector<std::string> const& arguments)
+    {
+        body_ << Indent << Name(name) << "(";
+        for (std::size_t index = 0; index < arguments.size(); ++index)
+        {
+            body_ << (index == 0 ? "" : ", ") << arguments[index];
+        }
+        body_ << ");\n";
     }
 
     Output const& Source(BlockSpec const& block, std::size_t port) const { return outputs_.at(block.sources.at(port)); }
@@ -716,35 +791,40 @@ private:
         for (std::size_t index = 0; index < parameter.value.size(); ++index)
         {
             tables_ << (index % LiteralsPerLine == 0 ? "\n    " : " ")
-                    << FloatLiteral(parameter.value[index], "block '" + blockName + "'")
+                    << detail::PolicyFloatLiteral(parameter.value[index], "block '" + blockName + "'")
                     << (index + 1 == parameter.value.size() ? "" : ",");
         }
         tables_ << "\n};\n";
+        cost_.constantBytes += parameter.value.size() * FloatBytes;
+        cost_.blocks.back().parameters += parameter.value.size();
         return name;
     }
 
     /** @brief Declares the local buffer of a block output; returns its name. */
     std::string Buffer(std::string const& name, std::size_t width)
     {
-        locals_ << "    float " << name << "[" << width << "];\n";
+        locals_ << Indent << "float " << name << "[" << width << "];\n";
+        cost_.stackBytes += width * FloatBytes;
         return name;
     }
 
     /** @brief Declares the presence mask of a set of `capacity` entities; returns its name. */
     std::string MaskBuffer(std::string const& name, std::size_t capacity)
     {
-        locals_ << "    unsigned char " << name << "[" << capacity << "];\n";
+        locals_ << Indent << "bool " << name << "[" << capacity << "];\n";
+        cost_.stackBytes += capacity * FlagBytes;
         return name;
     }
 
     void Comment(BlockSpec const& block)
     {
-        body_ << "    /* " << InComment(DescribeBlock(block)) << " */\n";
+        body_ << Indent << "/* " << InComment(DescribeBlock(block)) << " */\n";
     }
 
     void EmitBlock(std::size_t index)
     {
         BlockSpec const& block = model_.actor->blocks[index];
+        cost_.blocks.push_back({DescribeBlock(block), 0, {}});
         if (block.type == BlockType::Input)
         {
             outputs_[block.name] = InputOf(index, block);
@@ -795,7 +875,7 @@ private:
             EmitPool2d(block, Buffer(buffer, block.output.width));
             break;
         case BlockType::MaskedAttention:
-            EmitMaskedAttention(block, buffer, Buffer(buffer, block.output.width));
+            EmitMaskedAttention(block, buffer);
             break;
         case BlockType::MaskedPool:
             EmitMaskedPool(block, Buffer(buffer, block.output.width));
@@ -803,7 +883,7 @@ private:
         default:
             throw PolicyExportError("export: block " + DescribeBlock(block) + " is not supported");
         }
-        outputs_[block.name] = {buffer, block.output.width};
+        outputs_[block.name] = Place(buffer, block.output.width);
     }
 
     /**
@@ -819,7 +899,7 @@ private:
             throw PolicyExportError("export: input block '" + block.name + "' has no observation slice");
         }
         graph::InputSlice const& slice = model_.inputs[input];
-        Output output{"(input + " + std::to_string(slice.offset) + ")", block.output.width, 1, {}};
+        Output output{Normalized() ? "input" : "observation", slice.offset, block.output.width, 1, {}};
         if (!IsSetBlock(block))
         {
             return output;
@@ -832,25 +912,25 @@ private:
         Comment(block);
         output.capacity = block.output.capacity;
         output.mask = MaskBuffer("b" + std::to_string(index) + "_mask", output.capacity);
-        body_ << "    " << Name("presence") << "(" << output.expression << ", " << output.capacity << ", "
-              << output.width << ", " << *slice.maskFeature << ", " << output.mask << ");\n";
+        Call("presence", {output.Pointer(), Count(output.capacity), Count(output.width), Count(*slice.maskFeature),
+            output.mask});
         return output;
     }
 
     /** @brief A block whose output is a set: its values and its presence mask. */
     Output EmitSetBlock(std::size_t index, BlockSpec const& block, std::string const& buffer)
     {
-        Output output{Buffer(buffer, block.output.Size()), block.output.width, block.output.capacity, {}};
+        Output output{Buffer(buffer, block.output.Size()), 0, block.output.width, block.output.capacity, {}};
         switch (block.type)
         {
         case BlockType::ConcatSets:
-            output.mask = EmitConcatSets(block, buffer, output.expression);
+            output.mask = EmitConcatSets(block, buffer, output);
             break;
         case BlockType::EntityEncoder:
-            output.mask = EmitEntityEncoder(index, block, output.expression);
+            output.mask = EmitEntityEncoder(index, block, output.array);
             break;
         case BlockType::SetAttention:
-            output.mask = EmitSetAttention(index, block, buffer, output.expression);
+            output.mask = EmitSetAttention(index, block, buffer, output.array);
             break;
         default:
             throw PolicyExportError("export: block " + DescribeBlock(block) + " is not supported");
@@ -859,17 +939,16 @@ private:
     }
 
     /** @brief The sets one after the other, and their masks: graph::ConcatSetsNode. */
-    std::string EmitConcatSets(BlockSpec const& block, std::string const& buffer, std::string const& values)
+    std::string EmitConcatSets(BlockSpec const& block, std::string const& buffer, Output const& values)
     {
         std::string const mask = MaskBuffer(buffer + "_mask", block.output.capacity);
         std::size_t entities = 0;
         for (std::size_t port = 0; port < block.sources.size(); ++port)
         {
             Output const& source = Source(block, port);
-            Copy(values + " + " + std::to_string(entities * block.output.width), source.expression,
-                source.capacity * source.width);
-            body_ << "    memcpy(" << mask << " + " << entities << ", " << source.mask << ", " << source.capacity
-                  << ");\n";
+            Copy(values.Pointer(entities * block.output.width), source.Pointer(), source.capacity * source.width);
+            body_ << Indent << "(void)memcpy(" << Place(mask, 0).Pointer(entities) << ", " << source.mask << ", "
+                  << Count(source.capacity) << " * sizeof(bool));\n";
             entities += source.capacity;
         }
         return mask;
@@ -884,10 +963,9 @@ private:
         Output const& source = Source(block, 0);
         std::string const weights = Table(index, 0, *parameters.at(0), block.output.width * source.width);
         std::string const biases = Table(index, 1, *parameters.at(1), block.output.width);
-        body_ << "    " << Name("entity_encoder") << "(" << weights << ", " << biases << ", " << source.capacity << ", "
-              << source.width << ", " << block.output.width << ", " << Name(ActivationName(block.activation)) << ", "
-              << (block.encodeAbsent ? 1 : 0) << ", " << source.expression << ", " << source.mask << ", " << values
-              << ");\n";
+        Call("entity_encoder", {weights, biases, Count(source.capacity), Count(source.width), Count(block.output.width),
+            Name(ActivationName(block.activation)), Flag(block.encodeAbsent), source.Pointer(), source.mask, values});
+        CountDense(source.width, block.output.width, block.activation, source.capacity);
         return source.mask;
     }
 
@@ -905,25 +983,40 @@ private:
         std::string const projections = Table(index, 2, *parameters.at(2), square);
         std::size_t const scratchSize = 3 * source.capacity * source.width + source.capacity;
         std::string const scratch = Buffer(buffer + "_scratch", scratchSize);
-        body_ << "    " << Name("set_attention") << "(" << queries << ", " << keys << ", " << projections << ", "
-              << source.capacity << ", " << source.width << ", " << (block.residual ? 1 : 0) << ", "
-              << source.expression << ", " << source.mask << ", " << scratch << ", " << values << ");\n";
+        Call("set_attention", {queries, keys, projections, Count(source.capacity), Count(source.width),
+            Flag(block.residual), source.Pointer(), source.mask, scratch, values});
+        PolicyExportOperations& operations = Operations();
+        std::size_t const size = source.capacity * source.width;
+        std::size_t const pairs = source.capacity * source.capacity;
+        CountProducts(3 * size * source.width + 2 * pairs * source.width);
+        operations.multiplications += pairs;
+        operations.additions += block.residual ? size : 0;
+        operations.divisions += 1;
+        operations.functions["sqrtf"] += 1;
+        CountSoftmax(source.capacity, source.capacity);
         return source.mask;
     }
 
     /** @brief One query over a set (graph::MaskedAttention): masked, or with a fill value. */
-    void EmitMaskedAttention(BlockSpec const& block, std::string const& name, std::string const& buffer)
+    void EmitMaskedAttention(BlockSpec const& block, std::string const& name)
     {
+        std::string const buffer = Buffer(name, block.output.width);
         usesAttention_ = true;
         usesMaskedAttention_ = true;
         Output const& query = Source(block, 0);
         Output const& set = Source(block, 1);
         Output const& keys = block.keys ? Source(block, 2) : set;
         std::string const weights = Buffer(name + "_weights", set.capacity);
-        body_ << "    " << Name("masked_attention") << "(" << set.capacity << ", " << set.width << ", "
-              << (block.maskFill ? 1 : 0) << ", " << FillLiteral(block) << ", " << query.expression << ", "
-              << keys.expression << ", " << set.expression << ", " << set.mask << ", " << weights << ", " << buffer
-              << ");\n";
+        Call("masked_attention", {Count(set.capacity), Count(set.width), Flag(block.maskFill.has_value()),
+            FillLiteral(block), query.Pointer(), keys.Pointer(), set.Pointer(), set.mask, weights, buffer});
+        PolicyExportOperations& operations = Operations();
+        CountProducts(2 * set.capacity * set.width);
+        // With a fill value a score is divided by the root, and the fill added for an absent entity.
+        (block.maskFill ? operations.divisions : operations.multiplications) += set.capacity;
+        operations.additions += block.maskFill ? set.capacity : 0;
+        operations.divisions += 1;
+        operations.functions["sqrtf"] += 1;
+        CountSoftmax(set.capacity, 1);
     }
 
     /** @brief Mean or maximum over the present entities (graph::MaskedPool). */
@@ -931,15 +1024,17 @@ private:
     {
         usesMaskedPool_ = true;
         Output const& set = Source(block, 0);
-        body_ << "    " << Name("masked_pool") << "(" << set.capacity << ", " << set.width << ", "
-              << (block.pool == graph::PoolMode::Max ? 1 : 0) << ", " << (block.maskFill ? 1 : 0) << ", "
-              << FillLiteral(block) << ", " << set.expression << ", " << set.mask << ", " << buffer << ");\n";
+        bool const maximum = block.pool == graph::PoolMode::Max;
+        Call("masked_pool", {Count(set.capacity), Count(set.width), Flag(maximum), Flag(block.maskFill.has_value()),
+            FillLiteral(block), set.Pointer(), set.mask, buffer});
+        Operations().additions += maximum ? 0 : set.capacity * set.width;
+        Operations().divisions += maximum ? 0 : set.width;
     }
 
     /** @brief The fill value of a block ("mask_fill"), 0 without one. */
     std::string FillLiteral(BlockSpec const& block) const
     {
-        return FloatLiteral(block.maskFill.value_or(0.F), "mask_fill of block '" + block.name + "'");
+        return detail::PolicyFloatLiteral(block.maskFill.value_or(0.F), "mask_fill of block '" + block.name + "'");
     }
 
     /**
@@ -976,14 +1071,12 @@ private:
             Table(index, 0, *parameters.at(0), convolution.filters * channels * kernelHeight * convolution.kernel);
         std::string const biases = Table(index, 1, *parameters.at(1), convolution.filters);
         std::string const padded = Buffer(buffer + "_padded", channels * paddedHeight * (left + width + right));
-        body_ << "    " << Name("pad") << "(" << source.expression << ", " << channels << ", " << height << ", " << width
-              << ", " << top << ", " << paddedHeight << ", " << left << ", " << right << ", "
-              << (horizontal == graph::ConvPadding::Circular ? 1 : 0) << ", " << padded << ");\n"
-              << "    " << Name("convolve") << "(" << weights << ", " << biases << ", " << channels << ", "
-              << paddedHeight << ", " << left + width + right << ", " << convolution.filters << ", " << kernelHeight
-              << ", " << convolution.kernel << ", " << convolution.stride << ", " << outputHeight << ", "
-              << outputWidth << ", " << Name(ActivationName(block.activation)) << ", " << padded << ", " << buffer
-              << ");\n";
+        Call("pad", {source.Pointer(), Count(channels), Count(height), Count(width), Count(top), Count(paddedHeight),
+            Count(left), Count(right), Flag(horizontal == graph::ConvPadding::Circular), padded});
+        Call("convolve", {weights, biases, Count(channels), Count(paddedHeight), Count(left + width + right),
+            Count(convolution.filters), Count(kernelHeight), Count(convolution.kernel), Count(convolution.stride),
+            Count(outputHeight), Count(outputWidth), Name(ActivationName(block.activation)), padded, buffer});
+        CountDense(channels * kernelHeight * convolution.kernel, block.output.width, block.activation);
     }
 
     /** @brief The windows of every grid (graph::Pool2d). */
@@ -995,10 +1088,12 @@ private:
             graph::ConvOutputLength(grid.height, grid.kernel, grid.stride, graph::ConvPadding::None);
         std::size_t const outputWidth =
             graph::ConvOutputLength(grid.width, grid.kernel, grid.stride, graph::ConvPadding::None);
-        body_ << "    " << Name("pool2d") << "(" << grid.channels << ", " << grid.height << ", " << grid.width << ", "
-              << grid.kernel << ", " << grid.stride << ", " << outputHeight << ", " << outputWidth << ", "
-              << (block.pool == graph::PoolMode::Max ? 1 : 0) << ", " << Source(block, 0).expression << ", " << buffer
-              << ");\n";
+        bool const maximum = block.pool == graph::PoolMode::Max;
+        Call("pool2d", {Count(grid.channels), Count(grid.height), Count(grid.width), Count(grid.kernel),
+            Count(grid.stride), Count(outputHeight), Count(outputWidth), Flag(maximum), Source(block, 0).Pointer(),
+            buffer});
+        Operations().additions += maximum ? 0 : block.output.width * grid.kernel * grid.kernel;
+        Operations().divisions += maximum ? 0 : block.output.width;
     }
 
     /** @brief A dense layer or the linear layer of a head (identity): tensors 0 and 1 of the node. */
@@ -1011,14 +1106,14 @@ private:
             block.type == BlockType::Dense ? block.activation : graph::Activation::Identity;
         std::string const weights = Table(index, 0, *parameters.at(0), block.output.width * source.width);
         std::string const biases = Table(index, 1, *parameters.at(1), block.output.width);
-        DenseCall(weights, biases, source.width, block.output.width, activation, source.expression, buffer);
+        DenseCall(weights, biases, source.width, block.output.width, activation, source.Pointer(), buffer);
     }
 
     void DenseCall(std::string const& weights, std::string const& biases, std::size_t inputs, std::size_t outputs,
         graph::Activation activation, std::string const& input, std::string const& output)
     {
-        body_ << "    " << Name("dense") << "(" << weights << ", " << biases << ", " << inputs << ", " << outputs << ", "
-              << Name(ActivationName(activation)) << ", " << input << ", " << output << ");\n";
+        Call("dense", {weights, biases, Count(inputs), Count(outputs), Name(ActivationName(activation)), input, output});
+        CountDense(inputs, outputs, activation);
     }
 
     /** @brief The layers of an mlp, each into its own buffer; the output is the last one. */
@@ -1033,15 +1128,15 @@ private:
                 Table(index, 2 * layer, *parameters.at(2 * layer), block.width * previous.width);
             std::string const biases = Table(index, 2 * layer + 1, *parameters.at(2 * layer + 1), block.width);
             std::string const output = Buffer(buffer + "_" + std::to_string(layer), block.width);
-            DenseCall(weights, biases, previous.width, block.width, block.activation, previous.expression, output);
-            previous = {output, block.width};
+            DenseCall(weights, biases, previous.width, block.width, block.activation, previous.Pointer(), output);
+            previous = Place(output, block.width);
         }
         outputs_[block.name] = previous;
     }
 
     void Copy(std::string const& target, std::string const& source, std::size_t count)
     {
-        body_ << "    memcpy(" << target << ", " << source << ", " << count << " * sizeof(float));\n";
+        body_ << Indent << "(void)memcpy(" << target << ", " << source << ", " << Count(count) << " * sizeof(float));\n";
     }
 
     void EmitConcat(BlockSpec const& block, std::string const& buffer)
@@ -1050,7 +1145,7 @@ private:
         for (std::size_t port = 0; port < block.sources.size(); ++port)
         {
             Output const& source = Source(block, port);
-            Copy(buffer + " + " + std::to_string(offset), source.expression, source.width);
+            Copy(Place(buffer, 0).Pointer(offset), source.Pointer(), source.width);
             offset += source.width;
         }
     }
@@ -1060,20 +1155,22 @@ private:
         Output const& source = Source(block, 0);
         for (std::size_t index = 0; index < block.indices.size(); ++index)
         {
-            body_ << "    " << buffer << "[" << index << "] = " << source.expression << "[" << block.indices[index]
-                  << "];\n";
+            body_ << Indent << Place(buffer, 0).Element(index) << " = " << source.Element(block.indices[index]) << ";\n";
         }
     }
 
     /** @brief in1 + in2 + ...: the first vector copied, the others added in port order. */
     void EmitAdd(BlockSpec const& block, std::string const& buffer)
     {
-        usesIndex_ = true;
-        Copy(buffer, Source(block, 0).expression, block.output.width);
+        Copy(buffer, Source(block, 0).Pointer(), block.output.width);
         for (std::size_t port = 1; port < block.sources.size(); ++port)
         {
-            body_ << "    for (index = 0; index < " << block.output.width << "; ++index) " << buffer << "[index] += "
-                  << Source(block, port).expression << "[index];\n";
+            Output const& source = Source(block, port);
+            std::string const first = source.offset == 0 ? std::string() : Count(source.offset) + " + ";
+            body_ << Indent << "for (size_t index = 0U; index < " << Count(block.output.width) << "; ++index) {\n"
+                  << Indent << "    " << buffer << "[index] += " << source.array << "[" << first << "index];\n"
+                  << Indent << "}\n";
+            Operations().additions += block.output.width;
         }
     }
 
@@ -1083,9 +1180,13 @@ private:
         std::vector<graph::Parameter*> const parameters = ParametersOf(block);
         std::string const gain = Table(index, 0, *parameters.at(0), block.output.width);
         std::string const bias = Table(index, 1, *parameters.at(1), block.output.width);
-        body_ << "    " << Name("layer_norm") << "(" << gain << ", " << bias << ", "
-              << FloatLiteral(block.epsilon, "epsilon of block '" + block.name + "'") << ", " << block.output.width << ", "
-              << Source(block, 0).expression << ", " << buffer << ");\n";
+        std::size_t const width = block.output.width;
+        Call("layer_norm", {gain, bias, detail::PolicyFloatLiteral(block.epsilon, "epsilon of block '" + block.name + "'"),
+            Count(width), Source(block, 0).Pointer(), buffer});
+        Operations().additions += 4 * width + 1;
+        Operations().multiplications += 2 * width;
+        Operations().divisions += width + 2;
+        Operations().functions["sqrtf"] += 1;
     }
 
     void EmitEmbedding(std::size_t index, BlockSpec const& block, std::string const& buffer)
@@ -1094,8 +1195,9 @@ private:
         Output const& source = Source(block, 0);
         std::string const table =
             Table(index, 0, *ParametersOf(block).at(0), source.width * block.categories * block.width);
-        body_ << "    " << Name("embedding") << "(" << table << ", " << source.width << ", " << block.categories << ", "
-              << block.width << ", " << source.expression << ", " << buffer << ");\n";
+        body_ << Indent << "if (!" << Name("embedding") << "(" << table << ", " << Count(source.width) << ", "
+              << Count(block.categories) << ", " << Count(block.width) << ", " << source.Pointer() << ", " << buffer
+              << ")) {\n" << Indent << "    status = " << upper_ << "_BAD_INPUT;\n" << Indent << "}\n";
     }
 
     /** @brief A gru or an lstm: its place in the memory follows the recurrent blocks before it. */
@@ -1111,9 +1213,15 @@ private:
         std::string const stateWeights = Table(index, 1, *parameters.at(1), gates * width * width);
         std::string const inputBiases = Table(index, 2, *parameters.at(2), gates * width);
         std::string const stateBiases = Table(index, 3, *parameters.at(3), gates * width);
-        body_ << "    " << Name(lstm ? "lstm" : "gru") << "(" << inputWeights << ", " << stateWeights << ", "
-              << inputBiases << ", " << stateBiases << ", " << source.width << ", " << width << ", " << source.expression
-              << ", state->memory + " << memorySize_ << ", " << buffer << ");\n";
+        Call(lstm ? "lstm" : "gru", {inputWeights, stateWeights, inputBiases, stateBiases, Count(source.width),
+            Count(width), source.Pointer(), Place("memory", 0).Pointer(memorySize_), buffer});
+        PolicyExportOperations& operations = Operations();
+        CountProducts(gates * width * (source.width + width));
+        operations.additions += (lstm ? 8 : 7) * width;
+        operations.multiplications += 3 * width;
+        operations.divisions += (gates - 1) * width;
+        operations.functions["expf"] += (gates - 1) * width;
+        operations.functions["tanhf"] += (lstm ? 2 : 1) * width;
         memorySize_ += lstm ? 2 * width : width;
     }
 
@@ -1153,42 +1261,75 @@ private:
             return {};
         }
         heads::ComponentActivity const& activity = found->second;
-        return "(double)observation[" + std::to_string(activity.feature) + "] " + (activity.above ? ">" : "<=") + " "
+        return "(double)observation[" + Count(activity.feature) + "] " + (activity.above ? ">" : "<=") + " "
             + DoubleLiteral(activity.threshold, "an activity threshold");
     }
 
-    /** @brief `statement` for the component `axis`, under its activity rule and `extra` when given. */
-    void Assign(std::size_t axis, std::string const& value, std::string const& extra = {})
+    static std::string LowerBound(schema::ActionGroup const& group)
     {
-        std::string condition = ActiveCondition(axis);
-        if (!extra.empty())
-        {
-            condition = condition.empty() ? extra : "(" + condition + ") && (" + extra + ")";
-        }
-        body_ << "    ";
-        if (!condition.empty())
-        {
-            body_ << "if (" << condition << ") ";
-        }
-        body_ << "action[" << axis << "] = " << value << ";\n";
+        return detail::PolicyFloatLiteral(detail::ClipBound(group.lowerBound), "a bound of action '" + group.name + "'");
     }
 
-    /** @brief The deterministic action from the head outputs: heads::ActionDistribution::Mode. */
+    static std::string UpperBound(schema::ActionGroup const& group)
+    {
+        return detail::PolicyFloatLiteral(detail::ClipBound(group.upperBound), "a bound of action '" + group.name + "'");
+    }
+
+    /** @brief The action of an inactive component and of a refused decision: 0, or the bound nearest to it. */
+    std::string NeutralLiteral(std::size_t axis) const
+    {
+        schema::ActionGroup const* const group = detail::ClippedGroup(*model_.task, axis);
+        return group == nullptr ? "0.0f"
+                                : detail::PolicyFloatLiteral(std::clamp(0.F, detail::ClipBound(group->lowerBound),
+                                                   detail::ClipBound(group->upperBound)), "a neutral action");
+    }
+
+    /** @brief The lines of `statement`, for the component `axis` under its activity rule. */
+    void WhenActive(std::size_t axis, std::vector<std::string> const& lines)
+    {
+        std::string const condition = ActiveCondition(axis);
+        std::string const indent = std::string(Indent) + "    ";
+        if (!condition.empty())
+        {
+            body_ << indent << "if (" << condition << ") {\n";
+        }
+        for (std::string const& line : lines)
+        {
+            body_ << indent << (condition.empty() ? "" : "    ") << line << "\n";
+        }
+        if (!condition.empty())
+        {
+            body_ << indent << "}\n";
+        }
+    }
+
+    /** @brief What the training library checks too: a network output that is not finite is refused. */
+    void RequireFiniteHead(BlockType type)
+    {
+        std::optional<Output> const head = HeadOf(type);
+        if (head)
+        {
+            body_ << Indent << "if (!" << Name("finite") << "(" << head->Pointer() << ", " << Count(head->width)
+                  << ")) {\n" << Indent << "    finite = false;\n" << Indent << "}\n";
+        }
+    }
+
+    /** @brief The deterministic action from the head outputs: heads::ActionDistribution::Mode, then the bounds. */
     void EmitAction()
     {
         heads::ActionHeads const& heads = model_.heads;
-        body_ << "    /* The deterministic action: means, decisions and most likely allowed categories. */\n";
-        for (std::size_t axis = 0; axis < model_.task->actionSize; ++axis)
+        for (BlockType const type : {BlockType::GaussianHead, BlockType::BernoulliHead, BlockType::CategoricalHead})
         {
-            body_ << "    action[" << axis << "] = 0.0f;\n";
+            RequireFiniteHead(type);
         }
+        bool const embeds = usesEmbedding_; // Only an embedding can have refused before.
+        body_ << Indent << (embeds ? "if ((status == " + upper_ + "_OK) && (!finite)) {\n" : "if (!finite) {\n")
+              << Indent << "    status = " << upper_ << "_BAD_OUTPUT;\n" << Indent << "}\n"
+              << Indent << "if (status == " << upper_ << "_OK) {\n"
+              << Indent << "    /* The deterministic action: means, decisions and most likely allowed categories. */\n";
         if (!heads.gaussianAxes.empty())
         {
-            Output const means = RequireHead(BlockType::GaussianHead, heads.gaussianAxes.size());
-            for (std::size_t component = 0; component < heads.gaussianAxes.size(); ++component)
-            {
-                Assign(heads.gaussianAxes[component], means.expression + "[" + std::to_string(component) + "]");
-            }
+            EmitGaussianActions(RequireHead(BlockType::GaussianHead, heads.gaussianAxes.size()));
         }
         if (!heads.bernoulliAxes.empty())
         {
@@ -1197,11 +1338,29 @@ private:
             {
                 std::size_t const axis = heads.bernoulliAxes[component];
                 bool const oneOnTie = std::find(heads.oneOnTie.begin(), heads.oneOnTie.end(), axis) != heads.oneOnTie.end();
-                std::string const logit = logits.expression + "[" + std::to_string(component) + "]";
-                Assign(axis, "1.0f", logit + (oneOnTie ? " >= 0.0f" : " > 0.0f"));
+                WhenActive(axis, {ActionOf(axis) + " = (" + logits.Element(component)
+                    + (oneOnTie ? " >= 0.0f" : " > 0.0f") + ") ? 1.0f : 0.0f;"});
             }
         }
         EmitCategoricalActions();
+        body_ << Indent << "}\n";
+    }
+
+    static std::string ActionOf(std::size_t axis) { return "chosen[" + Count(axis) + "]"; }
+
+    void EmitGaussianActions(Output const& means)
+    {
+        for (std::size_t component = 0; component < model_.heads.gaussianAxes.size(); ++component)
+        {
+            std::size_t const axis = model_.heads.gaussianAxes[component];
+            std::string value = means.Element(component);
+            if (schema::ActionGroup const* const group = detail::ClippedGroup(*model_.task, axis))
+            {
+                usesClip_ = true;
+                value = Name("clip") + "(" + value + ", " + LowerBound(*group) + ", " + UpperBound(*group) + ")";
+            }
+            WhenActive(axis, {ActionOf(axis) + " = " + value + ";"});
+        }
     }
 
     void EmitCategoricalActions()
@@ -1221,11 +1380,97 @@ private:
         std::size_t offset = 0;
         for (heads::CategoricalComponent const& component : heads.categorical)
         {
-            std::string const mask =
-                component.maskOffset ? "observation + " + std::to_string(*component.maskOffset) : std::string("0");
-            Assign(component.axis, Name("mode") + "(" + logits.expression + " + " + std::to_string(offset) + ", " + mask
-                + ", " + std::to_string(component.categories) + ")");
+            std::string const categories = Count(component.categories);
+            std::string const mask = component.maskOffset
+                ? Output{"observation", *component.maskOffset, component.categories, 1, {}}.Pointer() : std::string("NULL");
+            std::string const choose = Name("mode") + "(" + logits.Pointer(offset) + ", " + mask + ", " + categories + ")";
+            std::string const choice = "choice" + std::to_string(component.axis);
+            if (!component.maskOffset)
+            {
+                WhenActive(component.axis, {"const size_t " + choice + " = " + choose + ";",
+                    ActionOf(component.axis) + " = (float)" + choice + ";"});
+            }
+            else
+            {
+                WhenActive(component.axis, {"const size_t " + choice + " = " + choose + ";",
+                    "if (" + choice + " < " + categories + ") {",
+                    "    " + ActionOf(component.axis) + " = (float)" + choice + ";",
+                    "} else {",
+                    "    status = " + upper_ + "_BAD_INPUT; /* no category is allowed */",
+                    "}"});
+            }
             offset += component.categories;
+        }
+    }
+
+    // --- Costs -------------------------------------------------------------------------------
+
+    PolicyExportOperations& Operations() { return cost_.blocks.back().operations; }
+
+    /** @brief Products added one after the other: a sum of `count` terms. */
+    void CountProducts(std::size_t count)
+    {
+        Operations().multiplications += count;
+        Operations().additions += count;
+    }
+
+    /** @brief `rows` dense layers and their activations, each counted at its most expensive branch. */
+    void CountDense(std::size_t inputs, std::size_t outputs, graph::Activation activation, std::size_t rows = 1)
+    {
+        std::size_t const values = outputs * rows;
+        CountProducts(inputs * values);
+        PolicyExportOperations& operations = Operations();
+        switch (activation)
+        {
+        case graph::Activation::Tanh:
+            operations.functions["tanhf"] += values;
+            break;
+        case graph::Activation::Elu:
+            operations.functions["expm1f"] += values;
+            break;
+        case graph::Activation::LeakyRelu:
+            operations.multiplications += values;
+            break;
+        case graph::Activation::Gelu:
+            operations.multiplications += 3 * values;
+            operations.additions += values;
+            operations.functions["erff"] += values;
+            break;
+        case graph::Activation::Sigmoid:
+            operations.additions += values;
+            operations.divisions += values;
+            operations.functions["expf"] += values;
+            break;
+        case graph::Activation::Relu:
+        case graph::Activation::Identity:
+            break;
+        }
+    }
+
+    void CountSoftmax(std::size_t capacity, std::size_t rows)
+    {
+        Operations().additions += 2 * capacity * rows;
+        Operations().divisions += capacity * rows;
+        Operations().functions["expf"] += capacity * rows;
+    }
+
+    /** @brief What surrounds the blocks: the normalization, the neutral and the chosen action, the working copy of the memory. */
+    void CountSurroundings()
+    {
+        cost_.stateBytes = std::max<std::size_t>(memorySize_, 1) * FloatBytes;
+        cost_.stackBytes += (memorySize_ + model_.task->actionSize) * FloatBytes;
+        cost_.constantBytes += model_.task->actionSize * FloatBytes;
+        if (!Normalized())
+        {
+            return;
+        }
+        std::size_t const size = model_.task->observation.size;
+        cost_.stackBytes += size * FloatBytes;
+        cost_.constantBytes += size * (3 * DoubleBytes + IndexBytes + FlagBytes);
+        for (std::size_t value = 0; value < size; ++value)
+        {
+            // (value - center) / scale
+            cost_.doubleOperations += TransformOf(value) == core::ObservationNormalizationSpec::Raw ? 0 : 2;
         }
     }
 
@@ -1248,12 +1493,17 @@ private:
             << " *     " << lower_ << "_reset(&state);                       at the start of every episode\n"
             << " *     " << lower_ << "_act(&state, observation, action);    once per step\n"
             << " * The action is the deterministic one (the mode of the distribution), as ppokit-run play.\n"
-            << " * Needs <math.h> and <string.h> only (link with -lm); allocates nothing.\n *\n"
+            << " * Needs the C99 standard headers only (link with -lm); allocates nothing.\n *\n"
+            << " * " << lower_ << "_act returns " << upper_ << "_OK, or refuses what the training refuses and says why: then\n"
+            << " * the action is neutral (0, or the nearest bound), the memory is unchanged, and the program\n"
+            << " * decides what is safe.\n *\n"
             << " * Numbers: the code repeats the float operations of the training library in the same order.\n"
             << " * Its actions equal those of the library bit for bit when compiled for the same processor\n"
             << " * family with the same C library (expf, tanhf, expm1f, erff of libm), without -ffast-math,\n"
             << " * and without fusing a multiply and an add (FMA): the pragmas below switch that off for GCC,\n"
-            << " * Clang and MSVC; with another compiler pass -ffp-contract=off or its equivalent.\n *\n";
+            << " * Clang and MSVC; with another compiler, or a build that asks for the fusion (-ffp-contract=fast),\n"
+            << " * pass -ffp-contract=off or its equivalent. GCC may round a function of a constant better than\n"
+            << " * the library does: -fno-builtin removes this last difference.\n *\n";
         WriteObservationNames(out);
         WriteActionNames(out);
         WriteNormalizationNote(out);
@@ -1304,8 +1554,9 @@ private:
             }
         }
         std::ostringstream text;
-        text << "a continuous value, not clipped: clip it to " << group.lowerBound << " .. " << group.upperBound
-             << " as the environment does";
+        bool const clipped = group.mapping == schema::ActionMapping::Clip;
+        text << "a continuous value, " << (clipped ? "clipped to " : "not clipped; its bounds are ") << group.lowerBound
+             << " .. " << group.upperBound << (clipped ? " as in the environment" : "");
         return text.str();
     }
 
@@ -1322,7 +1573,7 @@ private:
                     << "  (" << FamilyOf(axis, group);
                 if (activities_.count(axis) != 0)
                 {
-                    out << "; 0 unless " << ActiveCondition(axis);
+                    out << "; " << NeutralLiteral(axis) << " unless " << ActiveCondition(axis);
                 }
                 out << ")\n";
             }
@@ -1343,7 +1594,9 @@ private:
 
     void WriteDeclarations(std::ostream& out) const
     {
-        out << "#ifndef " << upper_ << "_POLICY_H\n#define " << upper_ << "_POLICY_H\n\n"
+        out << "#ifdef " << upper_ << "_IMPLEMENTATION\n#include <float.h>\n#include <math.h>\n#include <stdbool.h>\n"
+            << "#include <stddef.h>\n#include <string.h>\n#endif\n\n"
+            << "#ifndef " << upper_ << "_POLICY_H\n#define " << upper_ << "_POLICY_H\n\n"
             << "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n"
             << "/* Values of an observation, of an action, and of the memory of the recurrent blocks. */\n"
             << "#define " << upper_ << "_OBSERVATION_SIZE " << model_.task->observation.size << "\n"
@@ -1352,23 +1605,31 @@ private:
             << "/* The update of the training this policy comes from, and the SHA-256 of its policy file. */\n"
             << "#define " << upper_ << "_POLICY_UPDATE " << model_.update << "\n"
             << "#define " << upper_ << "_POLICY_SHA256 \"" << model_.policySha256 << "\"\n\n"
+            << "/* What a decision returns: fine; refused, the observation holds a value that is not a finite number,\n"
+               "   a category that does not exist, or a mask that allows nothing; refused, the network overflowed. */\n"
+            << "#define " << upper_ << "_OK 0\n"
+            << "#define " << upper_ << "_BAD_INPUT 1\n"
+            << "#define " << upper_ << "_BAD_OUTPUT 2\n\n"
             << "/* What the policy remembers from one step to the next (nothing for a policy without memory). */\n"
             << "typedef struct " << lower_ << "_state {\n    float memory[" << std::max<std::size_t>(memorySize_, 1)
             << "];\n} " << lower_ << "_state;\n\n"
             << "/* Forgets the episode: call it before the first step of every episode. */\n"
             << "void " << lower_ << "_reset(" << lower_ << "_state* state);\n\n"
             << "/* One decision: reads " << upper_ << "_OBSERVATION_SIZE values, writes " << upper_
-            << "_ACTION_SIZE values. */\n"
-            << "void " << lower_ << "_act(" << lower_ << "_state* state, const float* observation, float* action);\n\n"
+            << "_ACTION_SIZE values, returns\n   " << upper_ << "_OK or why it refused. */\n"
+            << "int " << lower_ << "_act(" << lower_ << "_state* state, const float* observation, float* action);\n\n"
+            << "/* In the test file written beside this header, for a program that compiles it too: the number of\n"
+               "   checks that failed, and the largest difference on a continuous action. */\n"
+            << "int " << lower_ << "_self_test(float* largest_difference);\n\n"
             << "#ifdef __cplusplus\n}\n#endif\n\n#endif /* " << upper_ << "_POLICY_H */\n\n";
     }
 
     std::string Helpers() const
     {
-        std::string helpers;
+        std::string helpers = FiniteHelper;
         if (usesDense_)
         {
-            helpers += Replaced(ActivateHelper, "@leaky", FloatLiteral(graph::LeakyReluSlope, "the leaky relu slope"));
+            helpers += Replaced(ActivateHelper, "@leaky", detail::PolicyFloatLiteral(graph::LeakyReluSlope, "the leaky relu slope"));
         }
         helpers += usesConvolution_ ? ConvolutionHelper : "";
         helpers += usesPool2d_ ? Pool2dHelper : "";
@@ -1380,6 +1641,7 @@ private:
         helpers += usesMaskedPool_ ? MaskedPoolHelper : "";
         helpers += usesLayerNorm_ ? LayerNormHelper : "";
         helpers += usesEmbedding_ ? EmbeddingHelper : "";
+        helpers += usesClip_ ? ClipHelper : "";
         helpers += usesGru_ || usesLstm_ ? RecurrentHelper : "";
         helpers += usesGru_ ? GruHelper : "";
         helpers += usesLstm_ ? LstmHelper : "";
@@ -1414,7 +1676,7 @@ private:
 
     std::string NormalizedFlag(std::size_t value) const
     {
-        return TransformOf(value) == core::ObservationNormalizationSpec::Raw ? "0" : "1";
+        return TransformOf(value) == core::ObservationNormalizationSpec::Raw ? "false" : "true";
     }
 
     std::string CenterLiteral(std::size_t value) const
@@ -1439,34 +1701,26 @@ private:
             "a normalization clip");
     }
 
-    /** @brief Index of the presence flag of the entity of `value`, or -1 outside a masked set. */
+    /** @brief Index of the presence flag of the entity of `value`, or the observation size outside a masked set. */
     std::string PresenceLiteral(std::size_t value) const
     {
         std::size_t const presence = model_.normalizer->Spec().presenceOf[value];
-        return presence == core::ObservationNormalizationSpec::Raw ? "-1" : std::to_string(presence);
+        return presence == core::ObservationNormalizationSpec::Raw ? Count(model_.task->observation.size) : Count(presence);
     }
 
     /** @brief The tables and the function of core::ObservationNormalizer::Normalize, statistics included. */
     void WriteNormalization(std::ostream& out) const
     {
         std::string const size = upper_ + "_OBSERVATION_SIZE";
-        out << "/* Observation normalization of the model: 1 where a value is transformed, then its center,\n"
-               "   scale and clip, and the index of the presence flag of its entity (-1: always present). */\n";
-        WriteValueTable(out, "unsigned char", Name("normalized"), MemberLiteral(&HeaderWriter::NormalizedFlag));
+        out << "/* Observation normalization of the model: true where a value is transformed, then its center,\n"
+               "   scale and clip, and the index of the presence flag of its entity (" << size << ":\n"
+               "   always present). */\n";
+        WriteValueTable(out, "bool", Name("normalized"), MemberLiteral(&HeaderWriter::NormalizedFlag));
         WriteValueTable(out, "double", Name("center"), MemberLiteral(&HeaderWriter::CenterLiteral));
         WriteValueTable(out, "double", Name("scale"), MemberLiteral(&HeaderWriter::ScaleLiteral));
-        WriteValueTable(out, "double", Name("clip"), MemberLiteral(&HeaderWriter::ClipLiteral));
-        WriteValueTable(out, "int", Name("presence"), MemberLiteral(&HeaderWriter::PresenceLiteral));
-        out << "\nstatic void " << Name("normalize") << "(const float* raw, float* normalized)\n{\n"
-            << "    int value;\n    for (value = 0; value < " << size << "; ++value) {\n"
-            << "        const int presence = " << Name("presence") << "[value];\n"
-            << "        double scaled, clip;\n"
-            << "        if (!" << Name("normalized") << "[value] || (presence >= 0 && !(raw[presence] > " << FlagThreshold
-            << "))) {\n            normalized[value] = raw[value];\n            continue;\n        }\n"
-            << "        clip = " << Name("clip") << "[value];\n"
-            << "        scaled = ((double)raw[value] - " << Name("center") << "[value]) / " << Name("scale") << "[value];\n"
-            << "        normalized[value] = (float)(scaled < -clip ? -clip : (clip < scaled ? clip : scaled));\n"
-            << "    }\n}\n\n";
+        WriteValueTable(out, "double", Name("clip_at"), MemberLiteral(&HeaderWriter::ClipLiteral));
+        WriteValueTable(out, "size_t", Name("present_at"), MemberLiteral(&HeaderWriter::PresenceLiteral));
+        out << Replaced(Replaced(Expand(NormalizeHelper), "@size", size), "@flag", FlagThreshold);
     }
 
     /** @brief Binds a member that gives the literal of one observation value, for WriteValueTable. */
@@ -1482,35 +1736,64 @@ private:
     void WriteImplementation(std::ostream& out) const
     {
         out << "#ifdef " << upper_ << "_IMPLEMENTATION\n#ifndef " << upper_ << "_IMPLEMENTATION_DONE\n#define " << upper_
-            << "_IMPLEMENTATION_DONE\n\n#include <math.h>\n#include <string.h>\n\n"
+            << "_IMPLEMENTATION_DONE\n\n"
             << ContractionOff << tables_.str() << "\n" << Helpers();
         if (Normalized())
         {
             WriteNormalization(out);
         }
-        out << "void " << lower_ << "_reset(" << lower_ << "_state* state)\n{\n"
-            << "    memset(state->memory, 0, sizeof(state->memory));\n}\n\n"
-            << "void " << lower_ << "_act(" << lower_ << "_state* state, const float* observation, float* action)\n{\n";
-        if (Normalized())
+        out << "/* The action of a refused decision, and of a component that is not active. */\n"
+            << "static const float " << Name("neutral") << "[" << model_.task->actionSize << "] = {";
+        for (std::size_t axis = 0; axis < model_.task->actionSize; ++axis)
         {
-            out << "    float input[" << upper_ << "_OBSERVATION_SIZE];\n";
+            out << (axis == 0 ? "" : ", ") << NeutralLiteral(axis);
         }
-        else
-        {
-            out << "    const float* input = observation;\n";
-        }
-        out << locals_.str();
-        if (usesIndex_)
-        {
-            out << "    int index;\n";
-        }
-        out << "    (void)state;\n    (void)input;\n";
-        if (Normalized())
-        {
-            out << "    " << Name("normalize") << "(observation, input);\n";
-        }
-        out << body_.str() << "}\n" << ContractionRestore << "\n#endif /* " << upper_ << "_IMPLEMENTATION_DONE */\n#endif /* "
+        out << "};\n\n"
+            << "void " << lower_ << "_reset(" << lower_ << "_state* state)\n{\n"
+            << "    (void)memset(state->memory, 0, sizeof(state->memory));\n}\n\n";
+        WriteAct(out);
+        out << ContractionRestore << "\n#endif /* " << upper_ << "_IMPLEMENTATION_DONE */\n#endif /* "
             << upper_ << "_IMPLEMENTATION */\n";
+    }
+
+    /** @brief The function that decides: it refuses, or computes everything before it changes the memory. */
+    void WriteAct(std::ostream& out) const
+    {
+        std::string const actionBytes = Count(model_.task->actionSize) + " * sizeof(float)";
+        std::string const memoryBytes = Count(memorySize_) + " * sizeof(float)";
+        out << "int " << lower_ << "_act(" << lower_ << "_state* state, const float* observation, float* action)\n{\n"
+            << "    int status = " << upper_ << "_OK;\n" << (memorySize_ == 0 ? "    (void)state;\n" : "")
+            << "    if (!" << Name("finite") << "(observation, " << Count(model_.task->observation.size) << ")) {\n"
+            << "        status = " << upper_ << "_BAD_INPUT;\n    } else {\n" << Indent << "bool finite = true;\n"
+            << Indent << "float chosen[" << upper_ << "_ACTION_SIZE];\n";
+        if (Normalized())
+        {
+            out << Indent << "float input[" << upper_ << "_OBSERVATION_SIZE];\n";
+        }
+        if (memorySize_ != 0)
+        {
+            out << Indent << "float memory[" << upper_ << "_MEMORY_SIZE];\n";
+        }
+        out << locals_.str() << Indent << "(void)memcpy(chosen, " << Name("neutral") << ", " << actionBytes << ");\n";
+        if (memorySize_ != 0)
+        {
+            out << Indent << "(void)memcpy(memory, state->memory, " << memoryBytes << ");\n";
+        }
+        if (Normalized())
+        {
+            out << Indent << Name("normalize") << "(observation, input);\n";
+        }
+        // Written last: a caller may give one array for the observation and the action.
+        out << body_.str() << Indent << "if (status == " << upper_ << "_OK) {\n" << Indent
+            << "    (void)memcpy(action, chosen, " << actionBytes << ");\n";
+        if (memorySize_ != 0)
+        {
+            out << Indent << "    (void)memcpy(state->memory, memory, " << memoryBytes << ");\n";
+        }
+        out << Indent << "}\n";
+        out << "    }\n    if (status != " << upper_ << "_OK) {\n"
+            << "        (void)memcpy(action, " << Name("neutral") << ", " << actionBytes << ");\n";
+        out << "    }\n    return status;\n}\n";
     }
 
     PolicyExportModel const& model_;
@@ -1524,13 +1807,14 @@ private:
     std::ostringstream body_;
     /** @brief Values of the memory given to the recurrent blocks so far: the place of the next one. */
     std::size_t memorySize_ = 0;
+    PolicyExportCost cost_;
     bool usesDense_ = false;
     bool usesLayerNorm_ = false;
     bool usesEmbedding_ = false;
     bool usesGru_ = false;
     bool usesLstm_ = false;
     bool usesMode_ = false;
-    bool usesIndex_ = false;
+    bool usesClip_ = false;
     bool usesConvolution_ = false;
     bool usesPool2d_ = false;
     bool usesPresence_ = false;
@@ -1582,7 +1866,21 @@ PolicyExportModel ModelOf(PolicyExportSetup const& setup)
 /** @brief Steps of the rollout of the team learner the policy is loaded into: it never samples. */
 constexpr std::size_t ExportTeamSteps = 1;
 
-std::string ExportTeam(PolicyExportSetup const& setup)
+/** @brief The header of a loaded actor and its two companions; `decide` runs the training library. */
+PolicyExportFiles FilesOf(PolicyExportModel const& model, std::string const& headerName, detail::Decide const& decide)
+{
+    HeaderWriter writer(model);
+    PolicyExportFiles files;
+    files.header = writer.Write();
+    files.cost = writer.Cost();
+    detail::PolicyTestSequence const sequence = detail::DrawTestSequence(model, decide);
+    files.testDecisions = sequence.steps;
+    files.test = detail::PolicyTestSource(model, headerName, sequence);
+    files.report = detail::PolicyReport(model, headerName, files.cost, sequence);
+    return files;
+}
+
+PolicyExportFiles ExportTeam(PolicyExportSetup const& setup, std::string const& headerName)
 {
     graph::TeamGraphLearner learner(*setup.task, *setup.graphs, core::InferenceSettings(setup.settings),
         ExportTeamSteps, 1, setup.sequenceLength);
@@ -1592,10 +1890,34 @@ std::string ExportTeam(PolicyExportSetup const& setup)
     model.inputs = schema::MakeInputSlices(setup.graphs->actor, "actor", *setup.task);
     model.heads = learner.Models().Heads();
     model.normalizer = &learner.ObservationStatistics();
-    return GeneratePolicyHeader(model);
+    // The first agent of the team decides, alone.
+    std::size_t const agents = setup.task->maximumAgents;
+    std::vector<float> observations(agents * setup.task->observation.size);
+    std::vector<float> actions(agents * setup.task->actionSize);
+    std::vector<std::uint8_t> available(agents, 0);
+    available[0] = 1;
+    return FilesOf(model, headerName, [&](float const* observation, float* action, bool newEpisode) {
+        if (newEpisode)
+        {
+            learner.StartEpisodes();
+        }
+        std::copy_n(observation, setup.task->observation.size, observations.begin());
+        learner.Act(observations.data(), available.data(), actions.data(), true);
+        // The deterministic play of a team does not look for them; its training and the header do.
+        graph::Graph& actor = learner.Models().Actor();
+        for (std::size_t output = 0; output < actor.OutputCount(); ++output)
+        {
+            float const* const values = actor.Output(output).values;
+            if (!std::all_of(values, values + actor.OutputShape(output).width, [](float value) { return std::isfinite(value); }))
+            {
+                throw std::runtime_error("export: non-finite actor output");
+            }
+        }
+        std::copy_n(actions.begin(), setup.task->actionSize, action);
+    });
 }
 
-std::string ExportSingle(PolicyExportSetup const& setup)
+PolicyExportFiles ExportSingle(PolicyExportSetup const& setup, std::string const& headerName)
 {
     graph::PolicyLayout layout = schema::MakePolicyLayout(*setup.graphs, *setup.task);
     PolicyExportModel model = ModelOf(setup);
@@ -1608,10 +1930,93 @@ std::string ExportSingle(PolicyExportSetup const& setup)
     learner.LoadPolicy(setup.policyFile, schema::ArtifactIdentityOf(*setup.task, *setup.graphs));
     model.graph = &learner.Actor();
     model.normalizer = &learner.ObservationStatistics();
-    return GeneratePolicyHeader(model);
+    return FilesOf(model, headerName, [&learner](float const* observation, float* action, bool newEpisode) {
+        if (newEpisode)
+        {
+            learner.StartEpisodes();
+        }
+        learner.Mean(observation, action);
+    });
 }
 
 } // namespace
+
+/** @brief `text` with a decimal point when it reads as an integer, so that it is a floating literal. */
+std::string detail::AsFloating(std::string text)
+{
+    if (text.find_first_of(".eE") == std::string::npos)
+    {
+        text += ".0";
+    }
+    return text;
+}
+
+/**
+ * @brief A C literal that reads back as `value`, bit for bit.
+ * @param what What the value is, for the message of a non-finite one.
+ * @throws PolicyExportError for an infinite value or a NaN: C has no literal for them.
+ */
+std::string detail::PolicyFloatLiteral(float value, std::string const& what)
+{
+    if (!std::isfinite(value))
+    {
+        throw PolicyExportError("export: " + what + " holds a value that is not a finite number: the policy "
+                                "cannot be written as C constants (the training diverged?)");
+    }
+    char text[64];
+    std::snprintf(text, sizeof(text), "%.*g", FloatDigits, static_cast<double>(value));
+    float const read = std::strtof(text, nullptr);
+    if (std::memcmp(&read, &value, sizeof(float)) != 0)
+    {
+        throw PolicyExportError("export: " + what + ": the literal " + text + " does not read back as the same float");
+    }
+    return detail::AsFloating(text) + "f";
+}
+
+std::string detail::Replaced(std::string text, std::string const& mark, std::string const& by)
+{
+    for (std::size_t at = text.find(mark); at != std::string::npos; at = text.find(mark, at + by.size()))
+    {
+        text.replace(at, mark.size(), by);
+    }
+    return text;
+}
+
+std::string detail::UpperCase(std::string text)
+{
+    std::transform(text.begin(), text.end(), text.begin(), [](char letter) {
+        return letter >= 'a' && letter <= 'z' ? static_cast<char>(letter - 'a' + 'A') : letter;
+    });
+    return text;
+}
+
+/** @brief `text` safe inside a C comment: a name of task.json cannot close it. */
+std::string detail::InComment(std::string text)
+{
+    text = detail::Replaced(std::move(text), "*/", "* /");
+    std::replace(text.begin(), text.end(), '\n', ' ');
+    std::replace(text.begin(), text.end(), '\r', ' ');
+    return text;
+}
+
+float detail::ClipBound(double bound) noexcept
+{
+    return static_cast<float>(std::clamp(bound, -static_cast<double>(FLT_MAX), static_cast<double>(FLT_MAX)));
+}
+
+schema::ActionGroup const* detail::ClippedGroup(schema::TaskSchema const& task, std::size_t axis) noexcept
+{
+    for (schema::ActionGroup const& group : task.actions)
+    {
+        if (axis >= group.offset && axis < group.offset + group.Size())
+        {
+            bool const clipped =
+                group.head == schema::ActionHead::Gaussian && group.mapping == schema::ActionMapping::Clip;
+            return clipped ? &group : nullptr;
+        }
+    }
+    return nullptr;
+}
 
 bool IsPolicyExportPrefix(std::string_view prefix) noexcept
 {
@@ -1654,7 +2059,7 @@ std::string GeneratePolicyHeader(PolicyExportModel const& model)
     return HeaderWriter(model).Write();
 }
 
-std::string ExportPolicyHeader(PolicyExportSetup const& setup)
+PolicyExportFiles ExportPolicy(PolicyExportSetup const& setup, std::string const& headerName)
 {
     if (setup.task == nullptr || setup.graphs == nullptr)
     {
@@ -1662,7 +2067,12 @@ std::string ExportPolicyHeader(PolicyExportSetup const& setup)
     }
     RequirePrefix(setup.prefix);
     RequireExportable(setup.graphs->actor);
-    return setup.task->maximumAgents > 1 ? ExportTeam(setup) : ExportSingle(setup);
+    return setup.task->maximumAgents > 1 ? ExportTeam(setup, headerName) : ExportSingle(setup, headerName);
+}
+
+std::string ExportPolicyHeader(PolicyExportSetup const& setup)
+{
+    return ExportPolicy(setup, "policy.h").header;
 }
 
 } // namespace ppokit::tools

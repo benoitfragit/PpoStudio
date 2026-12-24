@@ -71,11 +71,11 @@ jobs:
           path: .deps
           key: deps-v2-ninja-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
 
-      - name: Linux packages (raylib's X11 and OpenGL headers, ccache)
+      - name: Linux packages (raylib's X11 and OpenGL headers, ccache, cppcheck for the MISRA rules of the export)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ninja-build ccache libx11-dev libxrandr-dev libxinerama-dev \
+          sudo apt-get install -y -qq ninja-build ccache cppcheck libx11-dev libxrandr-dev libxinerama-dev \
             libxcursor-dev libxi-dev libgl1-mesa-dev
 
       - name: Compiler cache (Linux)
@@ -119,6 +119,11 @@ jobs:
             -DFETCHCONTENT_BASE_DIR="$DEPS_DIR" \
             -DFETCHCONTENT_UPDATES_DISCONNECTED=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=$launcher -DCMAKE_CXX_COMPILER_LAUNCHER=$launcher $debug_information
+
+      # Without cppcheck the test of the C export would skip the MISRA rules in silence.
+      - name: Check that the MISRA rules of the C export will be checked (Linux)
+        if: runner.os == 'Linux'
+        run: grep -E '^PPOKIT_CPPCHECK:FILEPATH=/' build/CMakeCache.txt
 
       - name: Build
         shell: bash
@@ -296,6 +301,10 @@ jobs:
             "$bin/ppokit-run" export --project "$work/my_pong" --output "$work/c_game/pong_policy.h"
             cp examples/pong/c/pong_game.c "$work/c_game/"
             cc -std=c99 -pedantic -Wall -Wextra -Werror -O2 "$work/c_game/pong_game.c" -o "$work/c_game/pong_game" -lm
+            # Its generated self test, as on a board.
+            cc -std=c99 -pedantic -Wall -Wextra -Werror -O2 "$work/c_game/pong_policy_test.c" -o "$work/c_game/self_test" -lm
+            "$work/c_game/self_test" | tee "$work/c_game/self_test.txt"
+            grep -q '^OK: 16 decisions' "$work/c_game/self_test.txt"
             "$work/c_game/pong_game" 1000 | tee "$work/c_game/score.txt"
             grep -Eq '^won (9[0-9][0-9]|1000) of 1000' "$work/c_game/score.txt"
           fi

@@ -6,7 +6,7 @@
  * @details `ppokit-run export` turns the policy file of a project into a single header in the
  * style of the stb libraries: the declarations always, the implementation under
  * `#define PREFIX_IMPLEMENTATION` in exactly one source file. The header depends on
- * `<math.h>` and `<string.h>` alone, allocates nothing, and plays the deterministic action
+ * the standard headers of C99 alone, allocates nothing, and plays the deterministic action
  * of the actor (the mode of the action distribution: what `ppokit-run play` and a
  * deterministic evaluation play, what `ppokit_policy_act(..., 1)` returns):
  *
@@ -52,10 +52,16 @@
  * the block (PolicyExportError). The critic is never exported: a team exports the actor one
  * agent runs, with one state per agent.
  *
- * Differences from the runtime, all on inputs the runtime refuses with an error: the header
- * cannot report one, so a non-finite observation is computed as it is, a category number
- * out of range of an embedding is clamped into it, and a categorical action whose mask
- * allows no category is 0.
+ * Refusals: `<prefix>_act` refuses what the training refuses and returns why: an observation value
+ * that is not finite, a value of an embedding that is not the number of a category, a mask that
+ * allows no category (`_BAD_INPUT`), a head output that is not finite (`_BAD_OUTPUT`). The action
+ * is then neutral and the memory unchanged. A continuous action of a group with `"map": "clip"` is
+ * clipped to its bounds, as the environment and ppokit::host::Agent clip it.
+ *
+ * Embedded targets: the code follows MISRA C:2012 with the deviations of PolicyExportDeviations,
+ * checked by the tests with the MISRA addon of cppcheck, which does not cover every rule. An export
+ * also gives a test to run on the target and a report of the memory and of the operations
+ * (PolicyExportFiles). None of this is a certification.
  */
 #pragma once
 
@@ -70,6 +76,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -131,6 +138,70 @@ struct PolicyExportModel final
  */
 std::string GeneratePolicyHeader(PolicyExportModel const& model);
 
+/** @brief Floating-point operations of one block for one decision, each branch at its most expensive. */
+struct PolicyExportOperations final
+{
+    /** @brief Additions and subtractions, multiplications, divisions, all in float. */
+    std::uint64_t additions = 0;
+    std::uint64_t multiplications = 0;
+    std::uint64_t divisions = 0;
+    /** @brief Calls of the C mathematical library, by name (`tanhf`, `expf`...). */
+    std::map<std::string, std::uint64_t> functions;
+};
+
+/** @brief What the generated code needs, sizes counted for a 32-bit processor. */
+struct PolicyExportCost final
+{
+    struct Block final
+    {
+        /** @brief `'name' (type)`. */
+        std::string name;
+        std::uint64_t parameters = 0;
+        PolicyExportOperations operations;
+    };
+
+    std::vector<Block> blocks;
+    /** @brief Operations in double: those of the observation normalization. */
+    std::uint64_t doubleOperations = 0;
+    /** @brief Constant tables (they can stay in flash), the state of one agent, the arrays of one decision. */
+    std::uint64_t constantBytes = 0;
+    std::uint64_t stateBytes = 0;
+    std::uint64_t stackBytes = 0;
+
+    /** @brief The operations of every block together. */
+    PolicyExportOperations Total() const;
+};
+
+/** @brief The three files of an export. */
+struct PolicyExportFiles final
+{
+    /** @brief The C99 header (GeneratePolicyHeader). */
+    std::string header;
+    /**
+     * @brief A C99 program that replays decisions of the training library with the header, for the
+     *        target board: `<prefix>_self_test` counts the checks that fail.
+     */
+    std::string test;
+    /** @brief Decisions `test` replays; 0: no observation drawn gave one to compare. */
+    std::size_t testDecisions = 0;
+    /** @brief Markdown: memory, operations, MISRA C deviations, what stays to check. */
+    std::string report;
+    PolicyExportCost cost;
+};
+
+/** @brief A rule of MISRA C:2012 the generated code departs from, and why. */
+struct MisraDeviation final
+{
+    char const* rule;
+    char const* reason;
+};
+
+/**
+ * @brief The accepted deviations of the generated header and test: they are written in the report, and
+ *        the tests refuse any other finding of the MISRA addon of cppcheck.
+ */
+std::vector<MisraDeviation> const& PolicyExportDeviations();
+
 /** @brief A project and one of its policy files: what `ppokit-run export` exports. */
 struct PolicyExportSetup final
 {
@@ -152,11 +223,15 @@ struct PolicyExportSetup final
 
 /**
  * @brief Rebuilds the learner of the project host-side (as the decision X-ray does), loads
- *        the policy file into it and generates the header of its actor.
+ *        the policy file into it and generates the header of its actor, its test and its report.
+ * @param headerName The file name of the header, which the test includes.
  * @throws PolicyExportError as GeneratePolicyHeader (the blocks are checked before the
  *         policy file is read); std::runtime_error, artifacts::ArtifactMismatch or schema
  *         errors when the policy file does not fit the project.
  */
+PolicyExportFiles ExportPolicy(PolicyExportSetup const& setup, std::string const& headerName);
+
+/** @brief The header of ExportPolicy alone. */
 std::string ExportPolicyHeader(PolicyExportSetup const& setup);
 
 } // namespace ppokit::tools
