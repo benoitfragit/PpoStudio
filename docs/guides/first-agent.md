@@ -288,6 +288,7 @@ A C or C++ game, or any engine that can call C code, can use this header.
 |---|---|
 | understand what happens in one update | [PPO step by step](../tutorial-ppo.md) |
 | train a team | [MAPPO step by step](../tutorial-mappo.md) |
+| train on a game written in Python (Gymnasium) | [Teach an AI to play Flappy Bird](python-games.md) |
 | write a whole project from an empty folder, line by line | [From scratch](from-scratch.md) |
 | make an agent for your own game | [Write your own game](write-your-own-game.md) |
 | start from another example | [Templates](templates.md) |

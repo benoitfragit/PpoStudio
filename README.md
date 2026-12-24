@@ -1,10 +1,15 @@
 # PPOStudio
 
 PPOStudio is a C++17 toolkit to learn and use PPO and MAPPO reinforcement learning.
-You describe a task in JSON and a few lines of C++, then train, evaluate and watch an agent.
+You describe a task in JSON, bring a game in C++ or in Python, then train, evaluate and watch an agent.
 It ships a command line (`ppokit-run`), a project generator (`ppokit-new`), a desktop
 application (`ppokit-studio`), a replay viewer (`ppokit-viewer`) and the PPOKit libraries.
-Training runs on the CPU, with no Python and no GPU, and is deterministic for a seed.
+Training runs on the CPU, with no GPU, and is deterministic for a seed. Python is needed only for a game written in Python.
+
+![Two birds of Flappy Bird. Before the training they fall at once; after it, they pass pipe after pipe side by side](docs/images/python-games/flappy-two-birds.gif)
+
+**[Teach an AI to play Flappy Bird](docs/guides/python-games.md)**: take a game from the internet, in Python, plug it in with one
+function, and train it in about a minute. Then teach two birds to fly together (MAPPO). No C++, nothing to build.
 
 ![The same Pong game played by an untrained agent, which misses, and by the trained one, which returns every ball](docs/images/first-agent/before-after.gif)
 
@@ -15,7 +20,7 @@ then run the agent in a plain C program.
 draw its actor and its critic, set the training, and build a curriculum. Then [part 2](docs/guides/from-scratch-team.md) makes a
 team of two robots that learn to help each other (MAPPO).
 
-[What’s new in 1.0.0](docs/releases/1.0.0.md) · [Pong example](examples/pong) · [Project tutorial](#see-an-agent-learn-in-10-minutes) · [Guides](#what-is-in-the-box) · [Build](#build-options) ·
+[What’s new in 1.1.0](docs/releases/1.1.0.md) · [Pong example](examples/pong) · [Project tutorial](#see-an-agent-learn-in-10-minutes) · [Guides](#what-is-in-the-box) · [Build](#build-options) ·
 [CMake package](#use-ppostudio-from-your-cmake-project) · [Compatibility](#compatibility-promise) · [Licences](#licences)
 
 ## Run the included Pong example
@@ -52,6 +57,7 @@ With Visual Studio, add `--config Release` to the build command and use
 | [examples/lander](examples/lander), [examples/cart](examples/cart) | Two small complete games to copy, explained in [Write your own game](docs/guides/write-your-own-game.md) |
 | [examples/starbot](examples/starbot) | The game written from an empty folder in [From scratch](docs/guides/from-scratch.md) |
 | [examples/starteam](examples/starteam) | Two robots who learn to help each other, written in [From scratch, part 2](docs/guides/from-scratch-team.md) |
+| [examples/flappy](examples/flappy), [examples/flappyteam](examples/flappyteam) | Flappy Bird, a game in Python, for one bird then for two, explained in [Teach an AI to play Flappy Bird](docs/guides/python-games.md) |
 | [tests](tests) | [Integration tests](tests/integration), [shared data](tests/fixtures), [helpers](tests/support) and [CTest setup](tests/cmake) |
 | [cmake](cmake) | Dependencies and installation |
 | [docs](docs) | Guides, tutorials and [project status](docs/PROGRESS.md) |
@@ -202,6 +208,7 @@ Next: [PPO step by step on Pong](docs/tutorial-ppo.md) explains what you just ra
 | Start from zero, in the editor, with pictures | `ppokit-studio` | [Your first agent, in pictures](docs/guides/first-agent.md) |
 | Write everything from an empty folder: game, network, training, curriculum | [examples/starbot](examples/starbot) | [From scratch](docs/guides/from-scratch.md) |
 | The same for a team of two robots (MAPPO) | [examples/starteam](examples/starteam) | [From scratch, part 2](docs/guides/from-scratch-team.md) |
+| Train on a game written in Python (Gymnasium, PettingZoo) | [examples/flappy](examples/flappy), [examples/flappyteam](examples/flappyteam) | [Teach an AI to play Flappy Bird](docs/guides/python-games.md) |
 | Write your own game: its library, its evaluation | [examples/lander](examples/lander), [examples/cart](examples/cart) | [Write your own game](docs/guides/write-your-own-game.md) |
 | Understand PPO on a real example | the `pong` template | [PPO step by step](docs/tutorial-ppo.md) |
 | Train a team of agents | the `team` template | [MAPPO step by step](docs/tutorial-mappo.md) |

@@ -1,6 +1,6 @@
 # PPOStudio: current state
 
-Version 1.0.0. This file says, in a few lines, what works today and what is known not to.
+Version 1.1.0. This file says, in a few lines, what works today and what is known not to.
 The user documentation starts at [docs/mainpage.md](mainpage.md).
 
 ## What is in place
@@ -8,7 +8,9 @@ The user documentation starts at [docs/mainpage.md](mainpage.md).
 - **One trainer for every project.** `ppokit-run` trains, evaluates, plays and inspects any
   project from the command line; the Studio (`ppokit-studio`) drives the same program.
   A project is a folder of JSON files (`project.json`, `task.json`, `network.json`,
-  `training.json`, evaluation suites) and an environment library built from C++.
+  `training.json`, evaluation suites) and an environment: a library built from C++, or a Python file.
+- **Python games.** A Gymnasium environment, or a PettingZoo parallel one for a team, trains and plays without
+  C++ and without a build; see [docs/guides/python-games.md](guides/python-games.md).
 - **Algorithms.** PPO for a single agent (Gaussian, Bernoulli and categorical heads, GAE,
   clipped surrogate, KL guard, value normalization) and MAPPO for teams (shared actor,
   centralized critic built from the `team_critic` section, masked sets of agents).
@@ -50,6 +52,7 @@ The user documentation starts at [docs/mainpage.md](mainpage.md).
 - Reward weights are compiled into the environment library. A run started in the Studio takes those of
   `task.json`; on the command line, rebuild after a change or use `--reward-weights`. `sweep` and `tune`
   keep the compiled ones.
+- A Python game has no replay, no Decision X-ray and no Time machine: it draws itself, in its own window, with `play`.
 - Time budgets (`--max-seconds`, `max_seconds`) limit one invocation; they take no part in
   a curriculum's promotion decision and do not measure convergence. A model is qualified
   by an independent multi-seed evaluation.

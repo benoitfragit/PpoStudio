@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 cmake_minimum_required(VERSION 3.21)
-project(PPOStudio VERSION 1.0.0 LANGUAGES C CXX)
+project(PPOStudio VERSION 1.1.0 LANGUAGES C CXX)
 
 option(PPOSTUDIO_BUILD_DESKTOP "Build the desktop programs (ppokit-studio, ppokit-viewer: ImGui, raylib)" ON)
 option(PPOSTUDIO_BUILD_TESTS "Build the unit and integration tests (CTest)" OFF)
@@ -43,10 +43,12 @@ if (PPOSTUDIO_BUILD_DESKTOP)
 endif()
 if (PPOSTUDIO_BUILD_GAMES)
     add_subdirectory(examples/pong)
-    # The reader builds these (docs/guides/write-your-own-game.md, from-scratch.md, from-scratch-team.md): sources only.
+    # The reader builds these (docs/guides/write-your-own-game.md, from-scratch.md, from-scratch-team.md),
+    # or runs them as they are (python-games.md): sources only.
     install(DIRECTORY examples/lander examples/cart examples/starbot examples/starteam examples/flappy examples/flappyteam
         DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/PPOStudio/examples" COMPONENT examples
         PATTERN "build" EXCLUDE PATTERN "checkpoints" EXCLUDE
+        PATTERN ".venv" EXCLUDE PATTERN "__pycache__" EXCLUDE
         PATTERN "*.so" EXCLUDE PATTERN "*.dll" EXCLUDE)
 endif()
 if (PPOSTUDIO_BUILD_TESTS)

@@ -29,7 +29,8 @@ INPUT                   = "@PROJECT_SOURCE_DIR@/docs/mainpage.md" \
 IMAGE_PATH              = "@PROJECT_SOURCE_DIR@/docs/images/first-agent" \
                           "@PROJECT_SOURCE_DIR@/docs/images/your-own-game" \
                           "@PROJECT_SOURCE_DIR@/docs/images/from-scratch" \
-                          "@PROJECT_SOURCE_DIR@/docs/images/from-scratch-team"
+                          "@PROJECT_SOURCE_DIR@/docs/images/from-scratch-team" \
+                          "@PROJECT_SOURCE_DIR@/docs/images/python-games"
 FILE_PATTERNS           = *.hpp *.h *.md
 RECURSIVE               = YES
 USE_MDFILE_AS_MAINPAGE  = "@PROJECT_SOURCE_DIR@/docs/mainpage.md"

@@ -4,6 +4,7 @@ You have a game in mind and want an agent to learn it. This page shows what to w
 games that you copy and change. You need to read simple C++. You do not need to know machine learning.
 
 To write everything yourself from an empty folder, network and curriculum included, follow [From scratch](from-scratch.md).
+Your game is in Python, or you prefer Python? See [Teach an AI to play Flappy Bird](python-games.md): nothing to build.
 If you never trained an agent, do [Your first agent, in pictures](first-agent.md) first: 10 minutes, almost no code.
 
 **You write one library, the game** (a `.dll` on Windows, a `.so` on Linux). PPOStudio does the training. There is
