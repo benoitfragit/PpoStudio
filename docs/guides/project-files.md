@@ -163,6 +163,7 @@ a team. [Teach an AI to play Flappy Bird](python-games.md) is the tutorial.
 | `agents` | for a team, `min` and `max` are the number of names in `possible_agents` |
 | `world` | not allowed: the game draws itself. `play` calls `make(render_mode="human")`. There is no replay |
 | a curriculum stage | its `payload` holds arguments of `make()`, such as `{"pipe_gap": 160}` |
+| the network library | nothing copies `ppokit_graph_network` into the project: the one installed beside `ppokit-run` is used |
 | speed | each environment is a Python process of its own; `environments` near the number of processors is a good start |
 
 ## curriculum.json

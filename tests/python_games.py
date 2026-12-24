@@ -14,6 +14,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -213,6 +214,19 @@ class PythonGames(unittest.TestCase):
         (self.project / "game.py").rename(self.project / "src/game.py")
         self.write("project.json", dict(PROJECT, libraries={"environment": "src/game.py", "network": str(NETWORK)}))
         self.run_it("train", "--updates", "1")
+
+    def test_the_network_is_the_one_installed_beside_the_program(self):
+        """Nothing is built in the project, so nothing copies the library there."""
+        programs = self.project.parent / "bin"
+        programs.mkdir()
+        program = shutil.copy2(RUN, programs)
+        shutil.copy2(NETWORK, programs / ("installed_network" + NETWORK.suffix))
+        self.write("project.json", dict(PROJECT, libraries={"environment": "game.py", "network": "installed_network"}))
+        self.refuses("installed_network")
+        for command in ("train", "bench"):
+            done = subprocess.run([program, command, "--project", str(self.project), "--updates", "1"], capture_output=True,
+                                  text=True, env=dict(os.environ, PPOSTUDIO_PYTHON=sys.executable), timeout=120)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_the_game_of_another_project_is_refused(self):
         other = self.project.parent / "other"

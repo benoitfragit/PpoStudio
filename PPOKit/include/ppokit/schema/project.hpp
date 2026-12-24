@@ -244,7 +244,8 @@ std::vector<std::filesystem::path> ReadProgramRegistry(std::filesystem::path con
  * @brief The file of a library named in project.json: a path, a file of the project folder
  *        (the name itself, or, for a name without extension, the name with this platform's
  *        library extension: name.dll on Windows, name.so on Linux), or a library the
- *        build registered whose name is `name` (prefix "lib" and extension ignored).
+ *        build registered whose name is `name` (prefix "lib" and extension ignored); or, when the
+ *        environment is a Python file, a library beside the running program.
  * @return Absolute path, or empty when none is found or a bare name is ambiguous.
  */
 std::filesystem::path FindLibrary(Project const& project, std::string const& name,
