@@ -20,7 +20,10 @@ then run the agent in a plain C program.
 draw its actor and its critic, set the training, and build a curriculum. Then [part 2](docs/guides/from-scratch-team.md) makes a
 team of two robots that learn to help each other (MAPPO).
 
-[What’s new in 1.1.0](docs/releases/1.1.0.md) · [Pong example](examples/pong) · [Project tutorial](#see-an-agent-learn-in-10-minutes) · [Guides](#what-is-in-the-box) · [Build](#build-options) ·
+**Your program already has its own loop? [Bring your own loop](docs/guides/your-own-loop.md)**: put an agent inside a C++ game, a
+simulator or a robot with two calls, and follow it live in the Studio. Stopping the training does not stop your program.
+
+[What’s new in 1.2.0](docs/releases/1.2.0.md) · [Pong example](examples/pong) · [Project tutorial](#see-an-agent-learn-in-10-minutes) · [Guides](#what-is-in-the-box) · [Build](#build-options) ·
 [CMake package](#use-ppostudio-from-your-cmake-project) · [Compatibility](#compatibility-promise) · [Licences](#licences)
 
 ## Run the included Pong example
@@ -57,6 +60,7 @@ With Visual Studio, add `--config Release` to the build command and use
 | [examples/lander](examples/lander), [examples/cart](examples/cart) | Two small complete games to copy, explained in [Write your own game](docs/guides/write-your-own-game.md) |
 | [examples/starbot](examples/starbot) | The game written from an empty folder in [From scratch](docs/guides/from-scratch.md) |
 | [examples/starteam](examples/starteam) | Two robots who learn to help each other, written in [From scratch, part 2](docs/guides/from-scratch-team.md) |
+| [examples/catch](examples/catch) | A C++ game that keeps its own loop, explained in [Bring your own loop](docs/guides/your-own-loop.md) |
 | [examples/flappy](examples/flappy), [examples/flappyteam](examples/flappyteam) | Flappy Bird, a game in Python, for one bird then for two, explained in [Teach an AI to play Flappy Bird](docs/guides/python-games.md) |
 | [tests](tests) | [Integration tests](tests/integration), [shared data](tests/fixtures), [helpers](tests/support) and [CTest setup](tests/cmake) |
 | [cmake](cmake) | Dependencies and installation |
@@ -210,6 +214,7 @@ Next: [PPO step by step on Pong](docs/tutorial-ppo.md) explains what you just ra
 | The same for a team of two robots (MAPPO) | [examples/starteam](examples/starteam) | [From scratch, part 2](docs/guides/from-scratch-team.md) |
 | Train on a game written in Python (Gymnasium, PettingZoo) | [examples/flappy](examples/flappy), [examples/flappyteam](examples/flappyteam) | [Teach an AI to play Flappy Bird](docs/guides/python-games.md) |
 | Write your own game: its library, its evaluation | [examples/lander](examples/lander), [examples/cart](examples/cart) | [Write your own game](docs/guides/write-your-own-game.md) |
+| Put an agent inside a C++ program that keeps its own loop | [examples/catch](examples/catch), `PPOKit::Host` | [Bring your own loop](docs/guides/your-own-loop.md) |
 | Understand PPO on a real example | the `pong` template | [PPO step by step](docs/tutorial-ppo.md) |
 | Train a team of agents | the `team` template | [MAPPO step by step](docs/tutorial-mappo.md) |
 | Start a project | `ppokit-new --template reach\|pong\|team\|memory` | [Templates](docs/guides/templates.md) |
@@ -302,7 +307,7 @@ of `ppokit_task_semantic_hash()` in your build directory through
 
 - libraries: `PPOKit::Core`, `PPOKit::ComponentSdk`, `PPOKit::Component`,
   `PPOKit::Artifacts`, `PPOKit::Schema` (alias `PPOKit::Evaluation`), `PPOKit::Training`,
-  `PPOKit::Network`, `PPOKit::Live`, `PPOKit::View`, `PPOKit::BackendRltools`;
+  `PPOKit::Network`, `PPOKit::Live`, `PPOKit::Host`, `PPOKit::View`, `PPOKit::BackendRltools`;
 - imported programs: `ppokit-run`, `ppokit-new`, `ppokit-codegen`, `ppokit-artifact`,
   `ppokit_graph_network`, `ppokit-studio`, `ppokit-viewer`;
 - functions of `PPOKitTask.cmake`: `ppokit_bind_task_contract`,

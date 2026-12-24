@@ -3033,6 +3033,11 @@ bool ProjectWindow::TrainsWithRunner() const
     return std::filesystem::path(schema::CommandExecutable(project_, schema::ProjectCommand::Train)).stem() == "ppokit-run";
 }
 
+bool ProjectWindow::TrainingTakesOrders() const
+{
+    return TrainsWithRunner() || project_.controlProtocol == "udp/1";
+}
+
 void ProjectWindow::DrawCurriculum()
 {
     if (BeginViewColumn("curriculum"))
@@ -3844,7 +3849,7 @@ void ProjectWindow::DrawRun()
         }
         DrawWatchedEnvironment();
         if (control_) DrawCommandLineRun();
-        dashboard_->OfferConnection(!control_ && !running_ && TrainsWithRunner());
+        dashboard_->OfferConnection(!control_ && !running_ && TrainingTakesOrders());
         RefreshCurriculum();
         dashboard_->SetCurriculumCompleted(project_.RunsCommonCurriculum()
             && scenario_.SavedCurriculum().kind == editor::CurriculumResume::Kind::Completed);
@@ -4136,7 +4141,7 @@ void ProjectWindow::ConnectTerminalRun()
 
 void ProjectWindow::DrawCommandLineRun()
 {
-    if (running_ || !TrainsWithRunner())
+    if (running_ || !TrainingTakesOrders())
     {
         return;
     }
@@ -4148,7 +4153,7 @@ void ProjectWindow::DrawCommandLineRun()
     }
     if (ImGui::Button("Copy --control argument"))
         ImGui::SetClipboardText(("--control " + control_->Endpoint()).c_str());
-    ItemTooltip("Append this private argument when starting ppokit-run from a terminal.");
+    ItemTooltip("Append this private argument when starting the training from a terminal.");
     ImGui::SameLine();
     if (ImGui::Button("Disconnect")) { dashboard_->SetSupervisor(nullptr); control_.reset(); }
     if (control_ && control_->Connected())

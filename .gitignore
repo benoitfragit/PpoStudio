@@ -72,3 +72,6 @@ Testing/
 # Python
 __pycache__/
 .venv/
+
+# The program examples/catch builds beside its project.json
+/examples/catch/catch

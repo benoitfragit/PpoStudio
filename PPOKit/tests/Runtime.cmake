@@ -63,3 +63,7 @@ add_test(NAME PPOKitProbesTests COMMAND PPOKitProbesTests)
 add_executable(PPOKitSessionControlTests live/session_control_tests.cpp)
 target_link_libraries(PPOKitSessionControlTests PRIVATE PPOKit::Live)
 add_test(NAME PPOKitSessionControlTests COMMAND PPOKitSessionControlTests)
+
+add_executable(PPOKitHostAgentTests host/agent_tests.cpp)
+target_link_libraries(PPOKitHostAgentTests PRIVATE PPOKit::Host PPOKit::Live PPOKit::Schema PPOKit::Training)
+add_test(NAME PPOKitHostAgentTests COMMAND PPOKitHostAgentTests)

@@ -417,7 +417,7 @@ private:
      *        stage call it: none of them waits for a visit to the Overview.
      */
     void RefreshCurriculum();
-    /** @brief Connecting, steering and disconnecting a ppokit-run started from a terminal. */
+    /** @brief Connecting, steering and disconnecting a training started from a terminal. */
     void DrawCommandLineRun();
     /** @brief Opens the session a ppokit-run of a terminal can join (`--control`). */
     void ConnectTerminalRun();
@@ -509,6 +509,8 @@ private:
     void DrawCurriculum();
     /** @brief Whether Train starts ppokit-run, which runs the curriculum file of project.json and no other. */
     bool TrainsWithRunner() const;
+    /** @brief Whether a training started from a terminal can be followed and steered: ppokit-run, or a program that says so. */
+    bool TrainingTakesOrders() const;
     /** @brief Whether the training reads network.json: the graph network of PPOStudio, not one compiled into a program. */
     bool ReadsNetworkFile() const;
     /** @brief Whether the network file can replace the drawing; the page says why not. */

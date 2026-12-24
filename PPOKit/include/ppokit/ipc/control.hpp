@@ -88,6 +88,14 @@ class Supervisor final
     std::unique_ptr<Impl> impl_;
 };
 
+/** @brief What the supervisor wants of a run now. */
+enum class Directive : std::uint8_t
+{
+    Run,
+    Pause,
+    Stop
+};
+
 /** @brief Something else than the supervisor that ends a pause: polled, true once it asks the run to go on. */
 using PauseInterrupt = bool (*)() noexcept;
 
@@ -111,6 +119,11 @@ class Worker final
      *         which knows its reason, acts on it.
      */
     bool Continue(PauseInterrupt interrupted);
+    /**
+     * @brief As Continue(), for a program whose loop must not wait: says what is asked and
+     *        reports it as applied. The caller holds its learning itself while it reads Pause.
+     */
+    Directive Poll() noexcept;
     /** @brief Time between two polls of a pause's interruption. */
     static constexpr int PauseInterruptPollMilliseconds = 50;
     bool Stopping() const noexcept;

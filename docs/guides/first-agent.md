@@ -291,6 +291,7 @@ A C or C++ game, or any engine that can call C code, can use this header.
 | train on a game written in Python (Gymnasium) | [Teach an AI to play Flappy Bird](python-games.md) |
 | write a whole project from an empty folder, line by line | [From scratch](from-scratch.md) |
 | make an agent for your own game | [Write your own game](write-your-own-game.md) |
+| put an agent in a C++ program that keeps its own loop | [Bring your own loop](your-own-loop.md) |
 | start from another example | [Templates](templates.md) |
 | know every page of the editor | [Studio](studio.md) |
 

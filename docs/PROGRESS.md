@@ -1,6 +1,6 @@
 # PPOStudio: current state
 
-Version 1.1.0. This file says, in a few lines, what works today and what is known not to.
+Version 1.2.0. This file says, in a few lines, what works today and what is known not to.
 The user documentation starts at [docs/mainpage.md](mainpage.md).
 
 ## What is in place
@@ -11,6 +11,8 @@ The user documentation starts at [docs/mainpage.md](mainpage.md).
   `training.json`, evaluation suites) and an environment: a library built from C++, or a Python file.
 - **Python games.** A Gymnasium environment, or a PettingZoo parallel one for a team, trains and plays without
   C++ and without a build; see [docs/guides/python-games.md](guides/python-games.md).
+- **Programs with their own loop.** `ppokit::host::Agent` learns inside a C++ program, for one agent and one world,
+  without curriculum nor evaluation; see [docs/guides/your-own-loop.md](guides/your-own-loop.md).
 - **Algorithms.** PPO for a single agent (Gaussian, Bernoulli and categorical heads, GAE,
   clipped surrogate, KL guard, value normalization) and MAPPO for teams (shared actor,
   centralized critic built from the `team_critic` section, masked sets of agents).

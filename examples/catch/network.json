@@ -1,0 +1,57 @@
+{
+ "schema": "ppokit.graph/2",
+ "actor": {
+  "nodes": {
+   "in": {
+    "type": "input",
+    "from": "observation.game"
+   },
+   "trunk": {
+    "type": "mlp",
+    "layers": 2,
+    "width": 64,
+    "activation": "relu"
+   },
+   "move": {
+    "type": "categorical_head"
+   }
+  },
+  "edges": [
+   [
+    "in",
+    "trunk"
+   ],
+   [
+    "trunk",
+    "move"
+   ]
+  ]
+ },
+ "critic": {
+  "nodes": {
+   "in": {
+    "type": "input",
+    "from": "observation.game"
+   },
+   "trunk": {
+    "type": "mlp",
+    "layers": 2,
+    "width": 64,
+    "activation": "relu"
+   },
+   "value": {
+    "type": "value"
+   }
+  },
+  "edges": [
+   [
+    "in",
+    "trunk"
+   ],
+   [
+    "trunk",
+    "value"
+   ]
+  ]
+ }
+}
