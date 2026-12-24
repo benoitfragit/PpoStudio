@@ -16,6 +16,13 @@
 #include <string_view>
 #include <system_error>
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace ppokit::schema {
 namespace {
 
@@ -613,6 +620,25 @@ std::vector<std::filesystem::path> LocalLibraryFiles(Project const& project, std
     return files;
 }
 
+namespace {
+
+/** @brief The folder of the running program, or an empty path when the system does not tell. */
+std::filesystem::path ProgramFolder()
+{
+#if defined(_WIN32)
+    std::wstring buffer(32768, L'\0');
+    DWORD const length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+    if (length == 0 || length >= buffer.size()) return {};
+    buffer.resize(length);
+    return std::filesystem::path(buffer).parent_path();
+#else
+    std::error_code error;
+    return std::filesystem::read_symlink("/proc/self/exe", error).parent_path();
+#endif
+}
+
+} // namespace
+
 std::filesystem::path FindLibrary(Project const& project, std::string const& name,
     std::vector<std::filesystem::path> const& knownPrograms)
 {
@@ -639,6 +665,15 @@ std::filesystem::path FindLibrary(Project const& project, std::string const& nam
         if (LibraryName(known) == name && !AddUniqueCandidate(known, selected))
         {
             return {};
+        }
+    }
+    if (selected.empty() && std::filesystem::path(project.environmentLibrary).extension() == ".py")
+    {
+        // Nothing is built for a Python game, so nothing copied the network library: take the installed one.
+        std::filesystem::path const folder = ProgramFolder();
+        for (char const* extension : {".dll", ".so", ".dylib"})
+        {
+            if (!folder.empty() && selected.empty()) selected = AbsoluteFile(folder / (name + extension));
         }
     }
     return selected;

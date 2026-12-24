@@ -14,6 +14,10 @@
 #include <memory>
 #include <string>
 
+namespace ppokit::schema {
+struct Project;
+}
+
 namespace ppokit::environment {
 
 /** @brief Function table of a loaded environment DLL. */
@@ -45,7 +49,8 @@ class EnvironmentLibrary final
 {
 public:
     /**
-     * @brief Loads an environment DLL by path, or by bare name in `directory`.
+     * @brief Loads an environment DLL by path, or by bare name in `directory`; or the Python file
+     *        of a project ("game.py", ppokit/environment/python_game.hpp).
      * @throws std::runtime_error when it is missing, is not an environment DLL, or was
      *         built for another ABI.
      */
@@ -64,6 +69,9 @@ public:
     /** @brief Check the immutable semantic identity of the loaded module against task.json. */
     void VerifyTaskContract(std::uint64_t expected) const;
 
+    /** @brief Opens `file`, the environment of `project`: a DLL, or a Python file of its folder. @throws like Open. */
+    static std::shared_ptr<EnvironmentLibrary const> OpenFor(schema::Project const& project, std::filesystem::path const& file);
+
     ~EnvironmentLibrary();
     EnvironmentLibrary(EnvironmentLibrary const&) = delete;
     EnvironmentLibrary& operator=(EnvironmentLibrary const&) = delete;
@@ -74,11 +82,16 @@ public:
 
 private:
     EnvironmentLibrary() = default;
+    /** @brief The Python file of a project instead of a DLL: its sizes are those of the task.json beside it. */
+    void OpenPython(std::string const& reference, std::filesystem::path const& directory, bool requireRunProfile);
 
     std::filesystem::path path_;
     void* handle_ = nullptr;
     EnvironmentFunctions functions_;
     PpokitEnvironmentInfo info_{};
+    /** @brief A Python game: the name and the identity of its task (no DLL holds them). */
+    std::string pythonTask_;
+    std::uint64_t pythonContract_ = 0;
 };
 
 /** @brief One environment of a project. Every call throws the DLL's reason. */

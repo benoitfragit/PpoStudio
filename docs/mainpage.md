@@ -14,6 +14,8 @@ minutes.
   the critic, the training settings, the evaluation, the picture and the curriculum.
 - [From scratch, part 2: a team](guides/from-scratch-team.md): the same game with two robots that must help each other,
   written from an empty folder: one actor for both, a critic that sees the team, a shared reward (MAPPO).
+- [Teach an AI to play Flappy Bird, in Python](guides/python-games.md): a game from the internet, plugged in with one
+  function, no C++ and no build; then two birds that learn to fly together (MAPPO).
 - [Write your own game](guides/write-your-own-game.md): each file of a small complete game, from its C++ rules
   to its evaluation.
 - [PPO step by step on Pong](tutorial-ppo.md): observation, actions, reward channels,

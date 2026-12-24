@@ -221,7 +221,7 @@ void ScenarioView::ReadProject(std::vector<std::filesystem::path> const& program
         {
             auto const path = schema::FindLibrary(project_, project_.environmentLibrary, programs);
             if (path.empty()) throw std::runtime_error("Environment module not found");
-            auto const provider = environment::EnvironmentLibrary::Open(path.string(), {}, project_.environmentRunProfile);
+            auto const provider = environment::EnvironmentLibrary::OpenFor(project_, path);
             provider->VerifyTaskContract(schema::SemanticHash(schema::LoadTaskSchema(project_.Task())));
             if (provider->HasScenarioEditor()) provider_ = provider;
         }

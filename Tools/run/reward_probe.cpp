@@ -103,7 +103,7 @@ editor::RewardProbe ProbeRewards(schema::Project const& project)
     std::filesystem::path const file = schema::FindLibrary(
         project, project.environmentLibrary, schema::ReadProgramRegistry(PPOKIT_PROGRAM_REGISTRY));
     if (file.empty()) throw std::runtime_error("environment library '" + project.environmentLibrary + "' not found");
-    auto const library = environment::EnvironmentLibrary::Open(file.string(), {}, project.environmentRunProfile);
+    auto const library = environment::EnvironmentLibrary::OpenFor(project, file);
     library->VerifyTaskContract(schema::SemanticHash(task));
     PpokitEnvironmentInfo const& info = library->Info();
     if (info.observationSize != task.observation.size || info.actionSize != task.actionSize
