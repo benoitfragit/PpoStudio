@@ -7,6 +7,10 @@
 #include "ppokit/environment/environment_library.hpp"
 
 #include "ppokit/component/native_module.hpp"
+#include "ppokit/environment/python_game.hpp"
+#include "ppokit/schema/task_schema.hpp"
+
+#include "python_environment.hpp"
 
 #include <array>
 #include <stdexcept>
@@ -35,6 +39,11 @@ std::shared_ptr<EnvironmentLibrary const> EnvironmentLibrary::Open(std::string c
     std::filesystem::path const& directory, bool requireRunProfile)
 {
     std::shared_ptr<EnvironmentLibrary> library(new EnvironmentLibrary());
+    if (IsPythonGame(reference))
+    {
+        library->OpenPython(reference, directory, requireRunProfile);
+        return library;
+    }
     library->path_ = component::ResolveNativeModule(reference, directory, "environment library");
     library->handle_ = component::OpenNativeModule(library->path_);
     void* const module = library->handle_;
@@ -78,6 +87,33 @@ std::shared_ptr<EnvironmentLibrary const> EnvironmentLibrary::Open(std::string c
     return library;
 }
 
+void EnvironmentLibrary::OpenPython(std::string const& reference, std::filesystem::path const& directory,
+    bool requireRunProfile)
+{
+    std::filesystem::path const written(reference);
+    path_ = std::filesystem::absolute(written.is_absolute() ? written : directory / written).lexically_normal();
+    if (!std::filesystem::is_regular_file(path_)) throw std::runtime_error(path_.string() + ": no such Python file");
+    if (requireRunProfile) throw std::runtime_error(path_.string() + ": a Python game has no environment/1 run profile");
+    // The game is checked against task.json, by name and size, when an environment is created.
+    schema::TaskSchema const task = schema::LoadTaskSchema(path_.parent_path() / "task.json");
+    if (task.world)
+    {
+        throw std::runtime_error("task.json: world: a Python game draws itself, in its own window: remove \"world\"");
+    }
+    pythonTask_ = task.name;
+    pythonContract_ = schema::SemanticHash(task);
+    info_.abi = PPOKIT_ENVIRONMENT_ABI;
+    info_.agentCapacity = static_cast<std::uint32_t>(task.maximumAgents);
+    info_.observationSize = static_cast<std::uint32_t>(task.observation.size);
+    info_.actionSize = static_cast<std::uint32_t>(task.actionSize);
+    info_.rewardChannels = static_cast<std::uint32_t>(task.rewards.size());
+    info_.metricCount = static_cast<std::uint32_t>(task.metrics.size());
+    // Each environment has its own process.
+    info_.parallelInstances = 1;
+    info_.task = pythonTask_.c_str();
+    functions_ = detail::PythonFunctions();
+}
+
 bool EnvironmentLibrary::HasScenarioEditor() const noexcept
 {
     return functions_.scenarioEditable != nullptr && functions_.validateScenario != nullptr;
@@ -112,7 +148,14 @@ PpokitRunProfileV1 EnvironmentLibrary::RunProfile(std::filesystem::path const& p
 
 void EnvironmentLibrary::VerifyTaskContract(std::uint64_t expected) const
 {
-    component::RequireNativeTaskContract(handle_, path_, expected);
+    if (handle_ != nullptr)
+    {
+        component::RequireNativeTaskContract(handle_, path_, expected);
+    }
+    else if (pythonContract_ != expected)
+    {
+        throw std::runtime_error(path_.string() + ": task.json changed while the project was read");
+    }
 }
 
 EnvironmentLibrary::~EnvironmentLibrary()
@@ -120,6 +163,10 @@ EnvironmentLibrary::~EnvironmentLibrary()
     if (handle_ != nullptr)
     {
         component::CloseNativeModule(handle_);
+    }
+    else if (!pythonTask_.empty())
+    {
+        detail::ForgetPythonWorkers(path_);
     }
 }
 
@@ -142,6 +189,10 @@ Environment::~Environment()
 
 void Environment::Require(int code, char const* call) const
 {
+    if (code == detail::WindowClosedCode && IsPythonGame(library_->Path()))
+    {
+        throw GameWindowClosed(library_->Functions().error(environment_));
+    }
     if (code != 0)
     {
         throw std::runtime_error(std::string("environment ") + call + ": " + library_->Functions().error(environment_));

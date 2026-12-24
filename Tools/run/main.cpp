@@ -104,6 +104,7 @@
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/component/native_module.hpp"
 #include "ppokit/environment/environment_library.hpp"
+#include "ppokit/environment/python_game.hpp"
 #include "ppokit/eval/best_store.hpp"
 #include "ppokit/eval/evaluation.hpp"
 #include "ppokit/ipc/control.hpp"
@@ -3776,6 +3777,8 @@ int Play(RunSetup const& setup, Options const& options, ipc::Worker* control)
     if (setup.profile && (episodes > std::numeric_limits<std::uint32_t>::max()
         || episodes - 1 > std::numeric_limits<std::uint32_t>::max() - initialSeed))
         throw UsageError("inference episode count or seed exceeds the native profile range");
+    // A game written in Python plays in its own window, which it opens itself.
+    environment::ShowPythonGames(true);
     environment::Environment environment(setup.environment, setup.project.root, initialSeed);
     // Playing shows the policy: what only training moves (a curriculum) stays as it is, at
     // the last save of the training run.
@@ -4627,6 +4630,10 @@ int main(int argc, char** argv)
         catch (RunStopped const&)
         {
             std::cout << "Stopped on request at a simulation step." << std::endl;
+        }
+        catch (environment::GameWindowClosed const&)
+        {
+            std::cout << "The window of the game was closed." << std::endl;
         }
         if (control) control->Finish();
         return result;

@@ -46,8 +46,10 @@ void WriteHeader(std::filesystem::path const& output, std::string const& header)
 
 /** @brief Delimiter of the raw string literals written by `embed`. */
 constexpr char const* EmbedDelimiter = "PPOKIT_EMBED";
-/** @brief MSVC refuses single string literals above 16 KiB; keep a margin. */
-constexpr std::size_t EmbedLimit = 16000;
+/** @brief MSVC refuses single string literals above 16 KiB; keep a margin. A longer text is written in pieces. */
+constexpr std::size_t EmbedPiece = 16000;
+/** @brief MSVC refuses joined string literals above 65535 bytes. */
+constexpr std::size_t EmbedLimit = 60000;
 
 std::string ReadText(std::filesystem::path const& path)
 {
@@ -89,8 +91,15 @@ std::string GenerateEmbeddedHeader(std::string const& nameSpace, int count, char
         {
             throw std::runtime_error(file.string() + ": contains the embedding delimiter");
         }
-        header += "\n/** @brief Content of " + file.filename().string() + ". */\ninline constexpr char " + name
-            + "[] = R\"" + EmbedDelimiter + "(" + text + ")" + EmbedDelimiter + "\";\n";
+        header += "\n/** @brief Content of " + file.filename().string() + ". */\ninline constexpr char " + name + "[] = ";
+        std::size_t written = 0;
+        do
+        {
+            header += (written == 0 ? "R\"" : "\n    R\"") + std::string(EmbedDelimiter) + "("
+                + text.substr(written, EmbedPiece) + ")" + EmbedDelimiter + "\"";
+            written += EmbedPiece;
+        } while (written < text.size());
+        header += ";\n";
     }
     return header + "\n} // namespace " + nameSpace + "\n";
 }

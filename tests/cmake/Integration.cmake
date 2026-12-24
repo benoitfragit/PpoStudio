@@ -105,6 +105,19 @@ target_compile_definitions(PPOKitRewardProbeTests PRIVATE
     PPOKIT_STRICT_GAME_ENVIRONMENT="$<TARGET_FILE:strict_game_environment>")
 add_test(NAME PPOKitRewardProbeTests COMMAND PPOKitRewardProbeTests)
 
+# --- Games written in Python: their test needs a Python with numpy, as those games do ----
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if (Python3_FOUND)
+    execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import numpy" RESULT_VARIABLE _no_numpy OUTPUT_QUIET ERROR_QUIET)
+endif()
+if (Python3_FOUND AND _no_numpy EQUAL 0)
+    add_test(NAME PPOKitPythonGames
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/python_games.py"
+            --run "$<TARGET_FILE:ppokit-run>" --network "$<TARGET_FILE:ppokit_graph_network>")
+else()
+    message(WARNING "PPOKitPythonGames is not tested: no Python 3 with numpy (choose one with -DPython3_EXECUTABLE=...)")
+endif()
+
 # --- Projects that can be watched: world, environment, observer and view agree -----------
 # ppokit_add_watchable_test(<name> <project folder> <environment target> <Visualiseur target>)
 function(ppokit_add_watchable_test name project environment visualiser)

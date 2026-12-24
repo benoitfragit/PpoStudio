@@ -49,11 +49,15 @@ target_link_libraries(ppokit_training PUBLIC PPOKit::Schema PPOKit::Core
     PRIVATE PPOKit::Artifacts nlohmann_json::nlohmann_json Threads::Threads)
 
 # --- ppokit::network : clients of the network and environment DLLs (stable C APIs) ---
-add_library(ppokit_network STATIC src/network/network_library.cpp src/environment/environment_library.cpp)
+add_library(ppokit_network STATIC src/network/network_library.cpp src/environment/environment_library.cpp
+    src/environment/python_environment.cpp src/environment/python_process.cpp)
 add_library(PPOKit::Network ALIAS ppokit_network)
 target_include_directories(ppokit_network PUBLIC ${PPOKIT_INCLUDE_DIRS})
 target_compile_features(ppokit_network PUBLIC cxx_std_17)
-target_link_libraries(ppokit_network PUBLIC PPOKit::Component PRIVATE PPOKit::Schema)
+target_link_libraries(ppokit_network PUBLIC PPOKit::Component PRIVATE PPOKit::Schema nlohmann_json::nlohmann_json)
+# The Python side of the games written in Python travels inside the library.
+ppokit_embed_files(TARGET ppokit_network HEADER python_worker.hpp NAMESPACE ppokit::environment::detail::python
+    FILES Worker src/environment/python_worker.py)
 
 # One graph backend for all declarative single-agent projects.
 add_library(ppokit_graph_network SHARED src/network/graph_network_library.cpp)

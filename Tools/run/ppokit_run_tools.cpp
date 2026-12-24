@@ -32,6 +32,7 @@
 #include "ppokit/editor/settings_layout.hpp"
 #include "ppokit/editor/training_lock.hpp"
 #include "ppokit/editor/tune_document.hpp"
+#include "ppokit/environment/python_game.hpp"
 #include "ppokit/eval/evaluation.hpp"
 #include "ppokit/runtime/publication.hpp"
 #include "ppokit/runtime/run_log.hpp"
@@ -2582,6 +2583,12 @@ schema::Project CopyProject(fs::path const& project, fs::path const& target)
     CopyResolved(copying.front(), target, excluded, copying);
     schema::Project copy = schema::LoadProject(target);
     RequireWritesInside(copy);
+    // A copy leaves the .venv of the project out: its game still runs with that Python.
+    if (environment::IsPythonGame(source.environmentLibrary))
+    {
+        std::filesystem::path const python = environment::FindPython(source.root);
+        if (!python.empty()) environment::UsePython(python);
+    }
     return copy;
 }
 
