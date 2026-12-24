@@ -148,3 +148,12 @@ specification, licensed under the Apache License, Version 2.0. Its full text is 
 > appear in all copies and derivatives.
 >
 > This software is supplied "as is" without express or implied warranty.
+
+## dm_control: the robot of examples/walker — Apache-2.0
+
+Copyright The dm_control Authors
+
+`examples/walker/walker.xml` and `examples/walker/common/` come from
+[dm_control](https://github.com/google-deepmind/dm_control), licensed under the Apache License, Version 2.0; the left
+leg was painted blue. The full text is in `examples/walker/LICENSE-dm_control`. MuJoCo and GLFW are not part of
+PPOStudio: the example downloads them when someone builds it.

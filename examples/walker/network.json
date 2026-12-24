@@ -1,0 +1,57 @@
+{
+ "schema": "ppokit.graph/2",
+ "actor": {
+  "nodes": {
+   "in": {
+    "type": "input",
+    "from": "observation.body"
+   },
+   "trunk": {
+    "type": "mlp",
+    "layers": 2,
+    "width": 64,
+    "activation": "tanh"
+   },
+   "motors": {
+    "type": "gaussian_head"
+   }
+  },
+  "edges": [
+   [
+    "in",
+    "trunk"
+   ],
+   [
+    "trunk",
+    "motors"
+   ]
+  ]
+ },
+ "critic": {
+  "nodes": {
+   "in": {
+    "type": "input",
+    "from": "observation.body"
+   },
+   "trunk": {
+    "type": "mlp",
+    "layers": 2,
+    "width": 64,
+    "activation": "tanh"
+   },
+   "value": {
+    "type": "value"
+   }
+  },
+  "edges": [
+   [
+    "in",
+    "trunk"
+   ],
+   [
+    "trunk",
+    "value"
+   ]
+  ]
+ }
+}

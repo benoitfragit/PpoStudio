@@ -75,3 +75,4 @@ __pycache__/
 
 # The program examples/catch builds beside its project.json
 /examples/catch/catch
+/examples/walker/walker
