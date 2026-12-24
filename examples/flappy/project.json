@@ -1,0 +1,12 @@
+{
+  "schema": "ppokit.project/1",
+  "name": "flappy",
+  "controlProtocol": "udp/1",
+  "program": {
+    "executable": "ppokit-run",
+    "train": ["train", "--project", "{project}", "--updates", "300", "--history-every", "10"],
+    "evaluate": ["eval", "--project", "{project}"],
+    "inference": ["play", "--project", "{project}"]
+  },
+  "libraries": { "environment": "game.py", "network": "ppokit_graph_network" }
+}

@@ -17,6 +17,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 RUN = NETWORK = None
@@ -178,6 +179,70 @@ class PythonGames(unittest.TestCase):
         self.write("curriculum.json", {"schema": "ppokit.curriculum/1", "id": "line", "stages": [stage]})
         self.refuses('"speed"', "make()")
 
+    def test_a_training_that_changes_stage_is_repeatable(self):
+        self.write("project.json", dict(PROJECT, libraries={"environment": "game.py", "network": str(NETWORK)},
+                                        externalCurriculum="curriculum.json"))
+        promotion = {"source": "episode", "metric": "won", "window": 20, "threshold": 0.1}
+        self.write("curriculum.json", {"schema": "ppokit.curriculum/1", "id": "line", "stages": [
+            {"name": name, "payload": {"pace": pace}, "promotion": promotion}
+            for name, pace in (("fast", 0.5), ("slow", 0.25))]})
+        # Each game writes the seed it is given: none may come without one.
+        self.game(LINE, ("        if seed is not None:\n", "        if seed is not None:\n"
+                         "            open('seeds.txt', 'a').write(f'{self.pace} {seed}\\n')\n"))
+        digests = []
+        for _ in range(2):
+            self.run_it("train", "--updates", "20", "--threads", "1", "--fresh")
+            digests.append(self.digest())
+        self.assertEqual(*digests)
+        seeds = (self.project / "seeds.txt").read_text().split("\n")[:-1]
+        self.assertEqual({line.split()[0] for line in seeds}, {"0.5", "0.25"})
+        self.assertEqual(sorted(seeds[:len(seeds) // 2]), sorted(seeds[len(seeds) // 2:]))
+
+    def test_the_common_generators_are_repeatable_too(self):
+        """A game that draws from numpy.random, and that goes through a set of names."""
+        self.game(LINE, ("self.dice.uniform(-0.5, 0.5)",
+                         "numpy.random.uniform(-0.5, 0.5) * (1 if list({'left', 'right', 'up'})[0] == 'up' else 0.9)"))
+        digests = []
+        for _ in range(3):
+            self.run_it("train", "--updates", "2", "--fresh")
+            digests.append(self.digest())
+        self.assertEqual(len(set(digests)), 1)
+
+    def test_the_game_may_be_in_a_folder_of_the_project(self):
+        (self.project / "src").mkdir()
+        (self.project / "game.py").rename(self.project / "src/game.py")
+        self.write("project.json", dict(PROJECT, libraries={"environment": "src/game.py", "network": str(NETWORK)}))
+        self.run_it("train", "--updates", "1")
+
+    def test_a_game_that_asks_something_does_not_wait_for_ever(self):
+        self.game(LINE, ("        self.steps += 1\n", "        self.steps += 1\n        input('Ready?')\n"))
+        self.refuses("game.py, line", "EOFError")
+
+    def test_a_game_that_never_answers_ends_with_the_training(self):
+        if os.name == "nt":
+            self.skipTest("looks for the process with POSIX signals")
+        self.game(LINE, ("        self.steps += 1\n",
+                         "        import os\n        open('process.txt', 'w').write(str(os.getpid()))\n        while True: pass\n"))
+        self.write("training.json", {"schema": "ppokit.train/1", "ppo": dict(TRAINING["ppo"], environments=1)})
+        training = subprocess.Popen([RUN, "train", "--project", str(self.project), "--updates", "1"],
+                                    env=dict(os.environ, PPOSTUDIO_PYTHON=sys.executable),
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        written = self.project / "process.txt"
+        limit = time.monotonic() + 30
+        while not (written.exists() and written.read_text()) and time.monotonic() < limit:
+            time.sleep(0.05)
+        training.kill()
+        training.wait()
+        game = int(written.read_text())
+        while time.monotonic() < limit:
+            try:
+                os.kill(game, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.1)
+        os.kill(game, 9)
+        self.fail("the game still runs")
+
     def test_a_continuous_action_covers_the_range_of_the_game(self):
         self.write("task.json", dict(TASK, actions={"move": {"head": "gaussian", "names": ["push"], "bounds": [-1, 1],
                                                              "map": "clip"}}))
@@ -208,6 +273,8 @@ class PythonGames(unittest.TestCase):
     def test_a_mistake_says_what_and_where(self):
         self.game("import a_game_nobody_installed\n")
         self.refuses("game.py, line 1", "a_game_nobody_installed", "pip install")
+        self.game("def make(:\n")
+        self.assertNotIn("frozen", self.run_it("train", "--updates", "1", code=1).splitlines()[-1])
         self.game("GAME = 1\n")
         self.refuses("make()")
         self.game("def make():\n    return 3\n")
@@ -320,6 +387,16 @@ class PythonTeams(PythonGames):
         report = json.loads((self.project / "checkpoints/evaluation_line_check.json").read_text(encoding="utf-8"))
         self.assertEqual({episode["length"] for episode in report["episodes"]}, {5})
         self.assertFalse(any(episode["terminated"] for episode in report["episodes"]))
+
+    def test_a_game_cut_short_leaves_its_team_to_the_critic(self):
+        """What the team sees at the last step of a game that a limit cuts is worth something to the critic."""
+        digests = []
+        for last in (0.1, 0.9):
+            self.game(TEAM, ("        return (self.views(), ", "        views = self.views()\n        if self.steps == 5:\n"
+                             f"            views = {{'two': numpy.array([{last}, 1.0])}}\n        return (views, "))
+            self.run_it("train", "--updates", "1", "--fresh")
+            digests.append(self.digest())
+        self.assertNotEqual(*digests)
 
     def test_a_team_of_another_size_is_refused(self):
         self.game(TEAM, ('["one", "two"]', '["one", "two", "three"]'))

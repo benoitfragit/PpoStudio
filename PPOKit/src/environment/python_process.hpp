@@ -37,6 +37,8 @@ private:
     void* process_ = nullptr;
     void* requests_ = nullptr;
     void* answers_ = nullptr;
+    /** @brief Ends the program when this process ends, whatever the reason. */
+    void* job_ = nullptr;
 #else
     int process_ = -1;
     int channel_ = -1;

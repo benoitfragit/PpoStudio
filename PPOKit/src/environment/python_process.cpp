@@ -137,6 +137,12 @@ PythonProcess::PythonProcess(std::filesystem::path const& python, std::string co
             {
                 CloseHandle(information.hThread);
                 process_ = information.hProcess;
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+                limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                job_ = CreateJobObjectW(nullptr, nullptr);
+                if (job_ != nullptr
+                    && SetInformationJobObject(job_, JobObjectExtendedLimitInformation, &limits, sizeof limits))
+                    AssignProcessToJobObject(job_, process_);
             }
         }
         else
@@ -161,6 +167,7 @@ PythonProcess::~PythonProcess()
     if (WaitForSingleObject(process_, ClosingMilliseconds) != WAIT_OBJECT_0) TerminateProcess(process_, 1);
     Close(answers_);
     Close(process_);
+    Close(job_);
 }
 
 bool PythonProcess::Send(void const* data, std::size_t size) noexcept

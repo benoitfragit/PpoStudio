@@ -1,0 +1,36 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "flappyteam",
+  "namespace": "flappyteam",
+  "agents": { "min": 2, "max": 2 },
+  "observation": {
+    "pipes": {
+      "fields": ["x1", "top1", "bottom1", "x2", "top2", "bottom2", "x3", "top3", "bottom3"],
+      "normalize": "running"
+    },
+    "bird": {
+      "fields": ["height", "speed", "angle"],
+      "normalize": "running"
+    },
+    "mate": {
+      "fields": ["mate_distance", "mate_speed"],
+      "normalize": "running"
+    }
+  },
+  "actions": {
+    "wing": { "head": "categorical", "names": ["wing"], "categories": 2 }
+  },
+  "rewards": {
+    "Flight": { "label": "Points of the team", "weight": 1.0 }
+  },
+  "metrics": {
+    "score": { "kind": "number", "label": "Pipes passed" }
+  },
+  "critic": {
+    "own": { "size": 14 },
+    "team_mean": { "size": 14 },
+    "team_max": { "size": 14 },
+    "living": { "size": 1 },
+    "team": { "size": 1 }
+  }
+}

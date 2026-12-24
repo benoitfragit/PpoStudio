@@ -1,0 +1,8 @@
+{
+  "schema": "ppokit.eval/1",
+  "suite": "flappy_confirmation",
+  "seeds": { "first": 7001, "count": 64 },
+  "episodes": 1,
+  "policy": "deterministic",
+  "gates": { "score.mean": ">= 15" }
+}

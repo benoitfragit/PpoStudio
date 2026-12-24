@@ -1,0 +1,24 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "flappy",
+  "namespace": "flappy",
+  "observation": {
+    "pipes": {
+      "fields": ["x1", "top1", "bottom1", "x2", "top2", "bottom2", "x3", "top3", "bottom3"],
+      "normalize": "running"
+    },
+    "bird": {
+      "fields": ["height", "speed", "angle"],
+      "normalize": "running"
+    }
+  },
+  "actions": {
+    "wing": { "head": "categorical", "names": ["wing"], "categories": 2 }
+  },
+  "rewards": {
+    "Flight": { "label": "Points of the game", "weight": 1.0 }
+  },
+  "metrics": {
+    "score": { "kind": "number", "label": "Pipes passed" }
+  }
+}

@@ -27,6 +27,13 @@
 #include <thread>
 #include <vector>
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace ppokit::environment {
 namespace {
 
@@ -44,6 +51,15 @@ fs::path PathVariable(char const* name)
     char const* const value = std::getenv(name);
 #endif
     return value == nullptr ? fs::path() : fs::path(value);
+}
+
+void SetVariable(std::string const& name, fs::path const& value)
+{
+#if defined(_WIN32)
+    _wputenv_s(std::wstring(name.begin(), name.end()).c_str(), value.wstring().c_str());
+#else
+    ::setenv(name.c_str(), value.c_str(), 1);
+#endif
 }
 
 /** @brief The interpreter of a virtual environment, or an empty path. */
@@ -70,6 +86,7 @@ fs::path OnPath(char const* name)
     fs::path const file = name;
 #endif
     fs::path::string_type const folders = PathVariable("PATH").native();
+    fs::path alias;
     std::size_t begin = 0;
     while (begin <= folders.size())
     {
@@ -77,9 +94,14 @@ fs::path OnPath(char const* name)
         fs::path const candidate = fs::path(folders.substr(begin, end - begin)) / file;
         std::error_code error;
         if (end > begin && fs::exists(candidate, error)) return candidate;
+#if defined(_WIN32)
+        // The Python of the Microsoft Store is an alias that only starts: it cannot be opened as a file.
+        if (end > begin && alias.empty() && GetFileAttributesW(candidate.c_str()) != INVALID_FILE_ATTRIBUTES)
+            alias = candidate;
+#endif
         begin = end + 1;
     }
-    return {};
+    return alias;
 }
 
 } // namespace
@@ -108,12 +130,7 @@ fs::path FindPython(fs::path const& project)
 
 void UsePython(fs::path const& interpreter)
 {
-#if defined(_WIN32)
-    std::string const name = PythonVariable;
-    _wputenv_s(std::wstring(name.begin(), name.end()).c_str(), interpreter.wstring().c_str());
-#else
-    ::setenv(PythonVariable, interpreter.c_str(), 1);
-#endif
+    SetVariable(PythonVariable, interpreter);
 }
 
 void ShowPythonGames(bool show) noexcept
@@ -141,7 +158,7 @@ struct Worker final
     static std::string Start(unsigned number)
     {
         return std::string("watching = ") + (number <= std::thread::hardware_concurrency() ? "True" : "False")
-            + "; stream = open(0, 'rb', closefd=False); exec(compile(stream.read("
+            + "; import os; requests = os.dup(0); stream = open(requests, 'rb'); exec(compile(stream.read("
             + std::to_string(sizeof python::Worker - 1) + "), 'ppokit_python_worker', 'exec'))";
     }
 
@@ -359,6 +376,8 @@ private:
         for (std::size_t index = 0; index < count; ++index)
         {
             if (std::isfinite(observations[index])) continue;
+            // The rest of the answer has not been read.
+            worker_->lost = true;
             throw std::runtime_error("the game showed a value that is not a number: observation "
                 + std::to_string(index % observationSize_ + 1) + " of " + std::to_string(observationSize_));
         }
@@ -500,6 +519,8 @@ void Destroy(PpokitEnvironment* environment)
 
 EnvironmentFunctions PythonFunctions() noexcept
 {
+    // Without it, each Python goes through a set of names in an order of its own: a training could not be repeated.
+    if (PathVariable("PYTHONHASHSEED").empty()) SetVariable("PYTHONHASHSEED", "0");
     EnvironmentFunctions functions;
     functions.create = &Create;
     functions.reset = &Reset;

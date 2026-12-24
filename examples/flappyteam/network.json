@@ -1,0 +1,38 @@
+{
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "pipes":    { "type": "input", "from": "observation.pipes" },
+      "bird":     { "type": "input", "from": "observation.bird" },
+      "mate":     { "type": "input", "from": "observation.mate" },
+      "features": { "type": "concat" },
+      "trunk":    { "type": "mlp", "layers": 2, "width": 64, "activation": "relu" },
+      "wing":     { "type": "categorical_head" }
+    },
+    "edges": [
+      ["pipes", "features.in1"], ["bird", "features.in2"], ["mate", "features.in3"],
+      ["features", "trunk"], ["trunk", "wing"]
+    ]
+  },
+  "critic": {
+    "nodes": {
+      "own":      { "type": "input", "from": "critic.own" },
+      "mean":     { "type": "input", "from": "critic.team_mean" },
+      "together": { "type": "concat" },
+      "trunk":    { "type": "mlp", "layers": 2, "width": 64, "activation": "relu" },
+      "value":    { "type": "value" }
+    },
+    "edges": [
+      ["own", "together.in1"], ["mean", "together.in2"],
+      ["together", "trunk"], ["trunk", "value"]
+    ]
+  },
+  "team_critic": {
+    "features": "features",
+    "own": "critic.own",
+    "mean": "critic.team_mean",
+    "max": "critic.team_max",
+    "living_fraction": "critic.living",
+    "team_fraction": "critic.team"
+  }
+}

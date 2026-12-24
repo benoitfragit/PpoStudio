@@ -1,0 +1,29 @@
+{
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "pipes":    { "type": "input", "from": "observation.pipes" },
+      "bird":     { "type": "input", "from": "observation.bird" },
+      "features": { "type": "concat" },
+      "trunk":    { "type": "mlp", "layers": 2, "width": 64, "activation": "relu" },
+      "wing":     { "type": "categorical_head" }
+    },
+    "edges": [
+      ["pipes", "features.in1"], ["bird", "features.in2"],
+      ["features", "trunk"], ["trunk", "wing"]
+    ]
+  },
+  "critic": {
+    "nodes": {
+      "pipes":    { "type": "input", "from": "observation.pipes" },
+      "bird":     { "type": "input", "from": "observation.bird" },
+      "features": { "type": "concat" },
+      "trunk":    { "type": "mlp", "layers": 2, "width": 64, "activation": "relu" },
+      "value":    { "type": "value" }
+    },
+    "edges": [
+      ["pipes", "features.in1"], ["bird", "features.in2"],
+      ["features", "trunk"], ["trunk", "value"]
+    ]
+  }
+}

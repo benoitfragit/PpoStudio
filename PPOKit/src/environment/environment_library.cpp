@@ -8,6 +8,7 @@
 
 #include "ppokit/component/native_module.hpp"
 #include "ppokit/environment/python_game.hpp"
+#include "ppokit/schema/project.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
 #include "python_environment.hpp"
@@ -95,7 +96,12 @@ void EnvironmentLibrary::OpenPython(std::string const& reference, std::filesyste
     if (!std::filesystem::is_regular_file(path_)) throw std::runtime_error(path_.string() + ": no such Python file");
     if (requireRunProfile) throw std::runtime_error(path_.string() + ": a Python game has no environment/1 run profile");
     // The game is checked against task.json, by name and size, when an environment is created.
-    schema::TaskSchema const task = schema::LoadTaskSchema(path_.parent_path() / "task.json");
+    // The file may be in a folder of the project, src/ for example.
+    std::filesystem::path root = path_.parent_path();
+    while (!std::filesystem::exists(root / "project.json") && root.has_relative_path()) root = root.parent_path();
+    if (!std::filesystem::exists(root / "project.json"))
+        throw std::runtime_error(path_.string() + ": no project.json in its folder, nor above");
+    schema::TaskSchema const task = schema::LoadTaskSchema(schema::LoadProject(root).Task());
     if (task.world)
     {
         throw std::runtime_error("task.json: world: a Python game draws itself, in its own window: remove \"world\"");

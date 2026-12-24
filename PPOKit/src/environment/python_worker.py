@@ -7,8 +7,8 @@ its standard input and output. This file is compiled into ppokit-run, which send
 only the standard library and numpy, which every Gymnasium game brings.
 
 The game is what `make` of the project's Python file returns: a Gymnasium environment (one agent) or a
-PettingZoo parallel environment (a team). `stream` and `watching` are
-given by the line that starts this program.
+PettingZoo parallel environment (a team). `requests` (a file descriptor), `stream` (the same, to read from) and
+`watching` are given by the line that starts this program.
 
 A request is one letter and its data; the answer is one byte and its data. The byte
 is 0, or 1 and an error text, or 2 when the player closed the window of the game:
@@ -27,12 +27,20 @@ import random
 import select
 import struct
 import sys
+import threading
 import time
 import traceback
 
 # The answers keep the standard output for themselves: what the game prints goes to the error output.
 ANSWERS = os.dup(1)
-os.dup2(2, 1)
+nowhere = os.open(os.devnull, os.O_RDWR)
+try:
+    os.dup2(2, 1)
+except OSError:  # A program without a terminal has no error output on Windows.
+    os.dup2(nowhere, 1)
+# The requests too: a game that asks something on the keyboard is told that nobody answers.
+os.dup2(nowhere, 0)
+os.close(nowhere)
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "hide")
 # One worker per environment: their mathematics must not fight for the processors.
 os.environ.setdefault("OMP_NUM_THREADS", "1")
@@ -225,6 +233,7 @@ class Team:
         self.pack = struct.Struct(f"={self.capacity * len(task['rewards'])}d").pack
 
     def rows(self, observations, present):
+        """Which agents count, and what each one sees."""
         return bytes(name in present for name in self.names) + b"".join(
             converter.row(observations[name]) if name in observations else self.nothing
             for name, converter in zip(self.names, self.observations))
@@ -249,21 +258,25 @@ class Team:
         end = RUNNING
         if not left:
             end = TERMINATED if any(terminations.get(name) for name in self.playing) else TRUNCATED
+        # A game cut short was not over: the critic must judge the team as it still stands.
+        present = [name for name in self.playing if name in observations] if end == TRUNCATED else left
         self.playing = left
-        return end, self.rows(observations, left) + self.pack(*points)
+        return end, self.rows(observations, present) + self.pack(*points)
 
 
 class Worker:
     """Answers the requests, one game at a time."""
 
     def __init__(self):
-        self.module = self.game = self.table = None
+        self.module = self.game = self.table = self.project = None
         self.stage = {}
 
     def new_game(self, text):
         request = json.loads(text)
         self.close()
         self.task, self.seed, self.show = request["task"], request["seed"], request["show"]
+        # The seed that the next ones come from, when a stage of the curriculum makes another game.
+        self.source, self.changes = self.seed, 0
         self.stage, self.steps, self.points = {}, 0, 0.0
         self.unpack = struct.Struct(f"={self.task['agents'] * sum(g['size'] for g in self.task['actions'])}f").unpack
         self.shuffle(self.seed)
@@ -276,12 +289,18 @@ class Worker:
     def shuffle(self, seed):
         """A game that draws from the common generators is repeatable too."""
         random.seed(seed)
-        if "numpy" in sys.modules:
-            sys.modules["numpy"].random.seed(seed)
+        try:
+            import numpy
+        except ImportError:
+            return  # The game names the packages that are missing.
+        numpy.random.seed(seed)
 
     def new_stage(self, text):
         self.close()
         self.stage = json.loads(text)
+        if self.seed is None:  # The former game had taken it: a new game needs a seed of its own.
+            self.changes += 1
+            self.seed = random.Random(f"{self.source} {self.changes}").getrandbits(31)
 
     def build(self):
         arguments = dict(self.stage)
@@ -333,10 +352,9 @@ class Worker:
             self.build()
         if chosen:
             self.shuffle(seed)
-        elif self.seed is not None:
-            seed = self.seed
+            self.source = seed
         else:
-            seed = None
+            seed = self.seed
         self.seed = None
         self.steps, self.points = 0, 0.0
         return self.table.reset(seed)
@@ -373,9 +391,9 @@ class Worker:
             return str(error)
         frames = traceback.extract_tb(error.__traceback__)
         # This program is not a file: the frames of the project, else those of the packages it uses.
-        project = os.path.join(getattr(self, "project", ""), "")
-        own = [frame for frame in frames if project != os.sep and os.path.abspath(frame.filename).startswith(project)
-               and "site-packages" not in frame.filename]
+        project = os.path.join(self.project, "") if self.project else ""
+        own = [frame for frame in frames if project and os.path.isabs(frame.filename)
+               and frame.filename.startswith(project) and "site-packages" not in frame.filename]
         place = f"{os.path.basename(own[-1].filename)}, line {own[-1].lineno}: " if own else ""
         text = f"{place}{type(error).__name__}: {error}"
         if isinstance(error, ModuleNotFoundError):
@@ -395,7 +413,7 @@ def send(data):
 def watcher():
     """Waits a moment for the next request without sleeping: waking up costs more than a step of a small game."""
     ready = select.poll()
-    ready.register(0, select.POLLIN)
+    ready.register(requests, select.POLLIN)  # noqa: F821
     poll, rest, clock = ready.poll, getattr(os, "sched_yield", lambda: time.sleep(0)), time.perf_counter
 
     def watch():
@@ -406,24 +424,35 @@ def watcher():
     return watch
 
 
-def serve(stream, watching):
-    worker = Worker()
+def leave_with(parent):
+    """Ends this program when ppokit-run is gone, even in the middle of a step that never ends."""
+    while os.getppid() == parent:
+        time.sleep(1)
+    os._exit(1)
+
+
+def read(stream, size):
+    data = stream.read(size)
+    if len(data) != size:
+        raise EOFError
+    return data
+
+
+def serve(worker, stream, watching):
     sizes = {b"R": 5}
     # Each one that watches keeps a processor busy: only as many as there are processors, which ppokit-run counts.
     watch = watcher() if watching and hasattr(select, "poll") else None
     while True:
         if watch is not None:
             watch()
-        letter = stream.read(1)
-        if not letter:
-            break
+        letter = read(stream, 1)
         if letter in b"NC":
-            size = struct.unpack("=I", stream.read(4))[0]
+            size = struct.unpack("=I", read(stream, 4))[0]
         elif letter == b"S":
             size = 4 * worker.task["agents"] * sum(group["size"] for group in worker.task["actions"])
         else:
             size = sizes.get(letter, 0)
-        data = stream.read(size) if size else b""
+        data = read(stream, size)
         try:
             if letter == b"S":
                 answer = worker.step(data)
@@ -442,10 +471,16 @@ def serve(stream, watching):
             send((b"\x02" if closed else b"\x01") + struct.pack("=I", len(text)) + text)
         if answer is not None:
             send(b"\x00" + answer)
-    try:
-        worker.close()
-    except Exception:
-        pass
 
 
-serve(stream, watching)  # noqa: F821
+if os.name != "nt":  # Windows ends this program itself: see python_process.cpp.
+    threading.Thread(target=leave_with, args=(os.getppid(),), daemon=True).start()
+worker = Worker()
+try:
+    serve(worker, stream, watching)  # noqa: F821
+except (EOFError, OSError):
+    pass  # The channel is closed: ppokit-run has finished, or is gone.
+try:
+    worker.close()
+except Exception:
+    pass
