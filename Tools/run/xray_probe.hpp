@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tools/xray_probe.hpp
  * @brief The decision X-ray probe of ppokit-run: a host-side shadow of the policy a network

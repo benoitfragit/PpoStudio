@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/schema/task_schema.hpp
  * @brief Description of a learning task read from `task.json`: observation, critic input,

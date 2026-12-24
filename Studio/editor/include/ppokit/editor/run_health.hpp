@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/editor/run_health.hpp
  * @brief "Is my run going well?": a few health cards read from a run journal.

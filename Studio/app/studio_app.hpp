@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/studio_app.hpp
  * @brief The studio: the start screen, or the project the user opened; with a question

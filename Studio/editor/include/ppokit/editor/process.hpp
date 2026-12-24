@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/editor/process.hpp
  * @brief A program started by the studio (training, evaluation, inference), with its

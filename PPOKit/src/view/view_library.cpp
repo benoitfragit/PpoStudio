@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file src/view/view_library.cpp
  * @brief Loading Visualiseur views and feeding them the frames received in UDP.

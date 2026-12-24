@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/environments/team_line_environment.cpp
  * @brief A team environment DLL for the ppokit-run tests: up to three agents on a line,

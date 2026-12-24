@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/graph/policy_layout.hpp
  * @brief Where graph inputs and outputs live in the flat observation and action vectors.

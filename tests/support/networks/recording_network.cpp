@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/networks/recording_network.cpp
  * @brief A network DLL of the reach task that writes down every learner call a host makes,

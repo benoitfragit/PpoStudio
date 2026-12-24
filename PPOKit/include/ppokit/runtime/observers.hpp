@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/runtime/observers.hpp
  * @brief The observers of a graph (Visualiseur blocks), called after each environment step.

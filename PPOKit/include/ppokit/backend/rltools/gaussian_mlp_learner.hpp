@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/backend/rltools/gaussian_mlp_learner.hpp
  * @brief PPO learner for a Gaussian MLP actor and an MLP critic generated from graph.json.

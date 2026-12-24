@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/curriculum_tests.cpp
  * @brief The curriculum engine (promotion by episodes, evaluations and updates, rehearsal,

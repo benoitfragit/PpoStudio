@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Playback and X-ray models also run in the headless test suite.
 add_executable(ppokit-viewer main.cpp
     playback/viewer_options.cpp playback/replay_switch.cpp

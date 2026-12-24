@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/graph/team_graph_learner.hpp
  * @brief MAPPO team learner of declarative projects: task.json and network.json, no client code.

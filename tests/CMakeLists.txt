@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Shared C++ helpers are included as support/<name>.hpp.
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}")
 set(_pong "${PROJECT_SOURCE_DIR}/examples/pong/project")

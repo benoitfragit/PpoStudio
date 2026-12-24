@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file editor/tests/curriculum_document_tests.cpp
  * @brief The curriculum file edited in the Studio: which values may change, which new values

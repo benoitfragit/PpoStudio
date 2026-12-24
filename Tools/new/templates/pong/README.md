@@ -87,3 +87,6 @@ Time machine ("Play").
 
 A passing unit test does not mean the policy learned: only an evaluation, on seeds
 training never sees, says that.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

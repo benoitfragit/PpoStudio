@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/random_state_tests.cpp
  * @brief Portable random state: the standard text of std::mt19937 (its last 624 values) is

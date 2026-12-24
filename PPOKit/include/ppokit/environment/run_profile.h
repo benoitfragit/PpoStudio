@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file ppokit/environment/run_profile.h
  * @brief Optional environment/1 extension of the environment C ABI.

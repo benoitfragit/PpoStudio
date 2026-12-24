@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Component DLLs built with the SDK, loaded by the component tests.
 add_library(ppokit_test_components MODULE support/components/test_components.cpp)
 target_link_libraries(ppokit_test_components PRIVATE PPOKit::ComponentSdk)

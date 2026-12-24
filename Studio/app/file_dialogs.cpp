@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/file_dialogs.cpp
  * @brief Windows common item dialogs (IFileOpenDialog), as in MFDStudio's editor.

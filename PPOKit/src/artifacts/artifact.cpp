@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file src/artifacts/artifact.cpp
  * @brief The artifact header line and the plain-language refusal of incompatible checkpoints.

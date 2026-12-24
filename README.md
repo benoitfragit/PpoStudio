@@ -15,7 +15,7 @@ then run the agent in a plain C program.
 draw its actor and its critic, set the training, and build a curriculum. Then [part 2](docs/guides/from-scratch-team.md) makes a
 team of two robots that learn to help each other (MAPPO).
 
-[What’s new in 0.9.0](docs/releases/0.9.0.md) · [Pong example](examples/pong) · [Project tutorial](#see-an-agent-learn-in-10-minutes) · [Guides](#what-is-in-the-box) · [Build](#build-options) ·
+[What’s new in 0.10.0](docs/releases/0.10.0.md) · [Pong example](examples/pong) · [Project tutorial](#see-an-agent-learn-in-10-minutes) · [Guides](#what-is-in-the-box) · [Build](#build-options) ·
 [CMake package](#use-ppostudio-from-your-cmake-project) · [Compatibility](#compatibility-promise) · [Licences](#licences)
 
 ## Run the included Pong example
@@ -302,8 +302,8 @@ of `ppokit_task_semantic_hash()` in your build directory through
   `ppokit_generate_task_layout`, `ppokit_generate_networks`, `ppokit_embed_files`,
   `ppokit_register_program`, `ppokit_write_program_registry`.
 
-The package accepts a request for the same minor version: `find_package(PPOStudio 0.9)`
-finds 0.9.x and refuses 0.8 or 0.10. Without a number, it accepts any version.
+The package accepts a request for the same minor version: `find_package(PPOStudio 0.10)`
+finds 0.10.x and refuses 0.9 or 0.11. Without a number, it accepts any version.
 
 ## Compatibility promise
 
@@ -330,11 +330,13 @@ or math library may change the last bit of `tanh` or `exp`, and so the trained w
 
 ## Licences
 
-- Programs, libraries, headers and documentation: the PPOStudio Freeware License, see
-  [`LICENSE`](LICENSE). Free to use, including commercially; what you create with it is
-  yours; copies must be complete and unmodified.
-- The C ABI and SDK headers a project needs, and the CMake files it uses: MIT, see
-  [`LICENSE-SDK`](LICENSE-SDK) for the exact list of files.
-- Dependencies keep their own licences: `THIRD_PARTY_NOTICES.md`.
+- **Noncommercial use is free**: personal projects, study, research, teaching. The whole repository, SDK
+  included, is under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+- **Any commercial use needs my agreement first**, for example a game you sell that is built with PPOStudio or
+  that contains an agent trained with it. [Open an issue on GitHub](https://github.com/benoitfragit/PpoStudio/issues/new) to ask.
+- Dependencies keep their own licences: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
-These lines are a summary: the licence files are the reference.
+These lines are a summary: the licence file is the reference.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

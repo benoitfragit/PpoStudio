@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file src/schema/json_validation.hpp
  * @brief Private helpers shared by the task and network schema readers.

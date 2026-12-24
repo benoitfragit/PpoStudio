@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /** @file launch_settings.hpp
  * @brief Per-launch choices for the generic runner, independent of the persisted project defaults.
  */

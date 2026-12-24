@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/time_machine_view.hpp
  * @brief The Time machine page: the same seeded episodes replayed by the policy of update 0,

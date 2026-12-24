@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/editor/training_lock.hpp
  * @brief Whether a training writes in a project now, whoever started it: ppokit-run says it in

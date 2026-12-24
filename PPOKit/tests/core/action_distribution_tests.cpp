@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/action_distribution_tests.cpp
  * @brief Categorical head and joint action distribution: values, stability, masks,

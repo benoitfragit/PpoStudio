@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file src/tools/policy_export.cpp
  * @brief Generator of the self-contained C99 header of a trained actor (policy_export.hpp).

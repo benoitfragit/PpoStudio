@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file viewer/xray_panel_draw.cpp
  * @brief The decision X-ray panel drawn with raylib primitives, and its keys.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/graph_document_tests.cpp
  * @brief Editor model: drawing a network from scratch until it validates, errors located on

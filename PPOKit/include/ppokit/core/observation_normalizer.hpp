@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/core/observation_normalizer.hpp
  * @brief Optional normalization of the observation the networks read (task.json "normalize").

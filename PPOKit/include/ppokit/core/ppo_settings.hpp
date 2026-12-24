@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/core/ppo_settings.hpp
  * @brief PPO hyper-parameters and update diagnostics shared by every PPOKit learner.

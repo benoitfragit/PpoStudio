@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/support/environments/strict_game_environment.cpp
  * @brief A team game of two agents that refuses to be played wrongly, for `ppokit-run rewards --probe`.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/xray_probe_tests.cpp
  * @brief The decision X-ray probe (tools/xray_probe.hpp) against the network DLL it shadows.

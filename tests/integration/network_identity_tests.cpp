@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/network_identity_tests.cpp
  * @brief Regression: the fixture networks keep their identity and their arithmetic.

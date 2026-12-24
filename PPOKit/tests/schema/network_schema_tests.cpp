@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/network_schema_tests.cpp
  * @brief graph.json parsing, validation messages and generated rl_tools network header.

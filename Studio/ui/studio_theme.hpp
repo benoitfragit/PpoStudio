@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/studio_theme.hpp
  * @brief Look of the PPOKit studio: Segoe UI and a monospace font for figures, dark surfaces

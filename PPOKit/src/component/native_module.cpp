@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file src/component/native_module.cpp
  * @brief Loading a DLL on Windows (LoadLibrary) and POSIX (dlopen).

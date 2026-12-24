@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file visualiser.cpp
  * @brief The @NAME@ Visualiseur: an observer that sends the arena after each step, and the

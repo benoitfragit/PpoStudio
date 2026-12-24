@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file src/editor/run_health.cpp
  * @brief Health cards of a run journal: latest values, trends and plain-word verdicts.

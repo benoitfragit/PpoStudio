@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Documentation of PPOStudio as it is installed: the guide pages and the reference of the
 # installed headers, without the sources: no source browser, no inlined bodies, no private
 # members (the .cpp files are not shipped).

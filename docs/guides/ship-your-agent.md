@@ -144,3 +144,6 @@ actor of the BluePatrol attention network (nine agents, sets of red and blue tra
   clamped, a categorical action whose mask allows nothing is 0.
 - The action is always the deterministic one; there is no sampling.
 - The header holds the weights of one update. Export again after a new training.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

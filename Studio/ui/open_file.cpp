@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/open_file.cpp
  * @brief ShellExecuteW on Windows, `open` on macOS, `xdg-open` elsewhere.

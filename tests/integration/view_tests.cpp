@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/view_tests.cpp
  * @brief A Visualiseur end to end, without a window: its observer sends frames in UDP, the

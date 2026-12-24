@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/backend_learner_tests.cpp
  * @brief End-to-end PPOKit training on a toy task: task.json + graph.json -> generated

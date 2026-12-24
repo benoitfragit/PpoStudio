@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/artifacts/random_state.hpp
  * @brief Portable text form of a std::mt19937 state, so a checkpoint resumes on Windows and

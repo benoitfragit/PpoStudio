@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /** @file shift_controller.cpp
  * @brief Keep the recorded decision immutable while a worker evaluates a bounded input change.
  */

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file viewer/replay_switch.hpp
  * @brief Going from one replay to another in the viewer while staying at the same moment:

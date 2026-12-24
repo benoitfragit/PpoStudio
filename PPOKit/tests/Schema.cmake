@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 add_executable(PPOKitTaskSchemaTests schema/task_schema_tests.cpp)
 target_link_libraries(PPOKitTaskSchemaTests PRIVATE PPOKit::Schema)
 target_compile_definitions(PPOKitTaskSchemaTests PRIVATE

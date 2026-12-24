@@ -503,3 +503,6 @@ Every error names the node and the port:
 
 The same validation runs live in the Studio after each edit: the faulty node, port or wire
 turns red with the message.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

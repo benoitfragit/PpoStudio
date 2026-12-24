@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/timeline_document_tests.cpp
  * @brief The time machine's reader: the history read as the trainer reads it (a stale index

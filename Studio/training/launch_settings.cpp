@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /** @file launch_settings.cpp
  * @brief Show the effective project defaults and replace selected arguments when launching.
  */

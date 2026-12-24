@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # find_package(PPOStudio CONFIG REQUIRED)
 #
 #   Libraries:  PPOKit::Core, PPOKit::ComponentSdk, PPOKit::Component, PPOKit::Artifacts,

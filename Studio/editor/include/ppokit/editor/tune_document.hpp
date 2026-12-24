@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/editor/tune_document.hpp
  * @brief "Find good settings": the search `ppokit-run tune` makes around the training.json of

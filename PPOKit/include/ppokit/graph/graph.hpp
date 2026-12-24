@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/graph/graph.hpp
  * @brief Graph engine of PPOKit: nodes wired port to port, forward and backward passes.

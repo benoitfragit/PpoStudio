@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/artifacts/sha256.hpp
  * @brief SHA-256 digests (FIPS 180-4) of bytes and of files, in lowercase hexadecimal.

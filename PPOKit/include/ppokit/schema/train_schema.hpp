@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/schema/train_schema.hpp
  * @brief Training plan read from `train.json`: PPO hyper-parameters, optimizer and probes.

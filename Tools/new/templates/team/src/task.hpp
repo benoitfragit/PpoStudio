@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file task.hpp
  * @brief The @NAME@ task: a team of agents must cover every target, one agent per target.

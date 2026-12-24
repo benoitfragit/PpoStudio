@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/team_rollout_tests.cpp
  * @brief TeamRollout: per-agent GAE along team steps, destroyed agents, episode ends, and

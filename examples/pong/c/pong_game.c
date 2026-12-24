@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /* A complete game in plain C, played by the agent you trained: no PPOStudio, no library.
  *
  *   ppokit-run export --project <your project> --output pong_policy.h

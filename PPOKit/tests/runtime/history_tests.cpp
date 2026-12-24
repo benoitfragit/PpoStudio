@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/history_tests.cpp
  * @brief The learning history of a run: when a snapshot is due, which one thinning removes,

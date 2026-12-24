@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/hosted_trainer_tests.cpp
  * @brief Hosted MAPPO: the test's own loop drives a team of three agents and calls the

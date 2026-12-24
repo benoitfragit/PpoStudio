@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/recent_projects_tests.cpp
  * @brief The studio's recent projects: most recent first, once each, bounded, vanished

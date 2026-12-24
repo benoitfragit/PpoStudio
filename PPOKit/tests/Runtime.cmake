@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 add_executable(PPOKitTeamRolloutTests runtime/team_rollout_tests.cpp)
 target_link_libraries(PPOKitTeamRolloutTests PRIVATE PPOKit::Core)
 add_test(NAME PPOKitTeamRolloutTests COMMAND PPOKitTeamRolloutTests)

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/task_actions_tests.cpp
  * @brief Changing the kind of an action of task.json (ppokit/editor/task_actions.hpp): the

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/watchable_project_tests.cpp
  * @brief A project that can be watched, without a window: its task declares a world, its

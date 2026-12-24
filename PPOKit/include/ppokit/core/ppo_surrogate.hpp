@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/core/ppo_surrogate.hpp
  * @brief Clipped PPO surrogate of one sample and its derivative with respect to log pi.

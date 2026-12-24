@@ -16,7 +16,7 @@ Each reference directory contains two files.
 - `files.sha256` records the reviewed output, including hidden files and relative
   paths. The comparison normalizes CRLF to LF and checks the task contract too.
 
-Run `ctest --test-dir build -R 'Scaffold|SdkLicense|Watchable|NextSteps' --output-on-failure`
+Run `ctest --test-dir build -R 'Scaffold|Watchable|NextSteps' --output-on-failure`
 after building. For an intentional template change, review the generated files
 first. Update the corresponding task contract if it changed. To refresh a manifest
 from a clean LF build on Linux, run the following from the repository root,
@@ -29,3 +29,6 @@ name=pong_template
 ```
 
 Rebuild and run the checks again. Commit only the reference data.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

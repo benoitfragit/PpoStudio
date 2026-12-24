@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/components/test_components.cpp
  * @brief A component DLL written with the SDK, for the component tests: a trainable

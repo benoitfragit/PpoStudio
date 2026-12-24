@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /** @file xray_shift.hpp
  * @brief A local, single-coordinate sensitivity check on a recorded categorical decision.
  */

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/runtime/hosted_trainer.hpp
  * @brief Hosted MAPPO: the client's simulation drives the loop and calls PPOKit each step.

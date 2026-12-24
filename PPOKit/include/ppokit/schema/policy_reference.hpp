@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /** @file policy_reference.hpp
  * @brief Immutable, source-attributed policies declared in a project's models.json.
  */

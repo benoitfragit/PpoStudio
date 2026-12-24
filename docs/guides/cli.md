@@ -1055,3 +1055,6 @@ What the figures mean and how to act on them: [Performance](performance.md).
 | `ppokit-new` | `ppokit-new <name> [--into DIR] [--template NAME] [--curriculum]`, `ppokit-new --list-templates`; see [Templates](templates.md) |
 | `ppokit-studio` | `ppokit-studio` (start screen), `ppokit-studio <project folder>`, `ppokit-studio --check <task.json> <network.json>` (validate a network, no window); see [Studio](studio.md) |
 | `ppokit-viewer` | see [eval](#eval) above |
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

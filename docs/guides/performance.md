@@ -101,3 +101,6 @@ What this says:
    your evaluation suite.
 5. A run that is slow for no visible reason may share its cores with something else: the
    figures above varied by up to ±60 % under load.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

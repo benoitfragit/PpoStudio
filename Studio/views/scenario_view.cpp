@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /** @file scenario_view.cpp
  * @brief Display the configured JSON sources with their actual paths and parse diagnostics.
  */

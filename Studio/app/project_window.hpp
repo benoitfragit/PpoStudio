@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/project_window.hpp
  * @brief One project open in the studio: a top bar (the project, what runs, Train, Evaluate

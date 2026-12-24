@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tools/ppokit_new.cpp
  * @brief ppokit-new: creates a PPOKit project that already trains, to start from.

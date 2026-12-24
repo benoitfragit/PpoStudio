@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/heads/action_distribution.hpp
  * @brief The joint distribution of one action vector: Gaussian, Bernoulli and categorical

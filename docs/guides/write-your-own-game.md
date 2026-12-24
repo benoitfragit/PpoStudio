@@ -326,3 +326,6 @@ ppokit-run eval --project .
 | put the agent in your program, in plain C | [Ship your agent](ship-your-agent.md) |
 | know every field of every file | [Project files](project-files.md) |
 | make several agents play together | [MAPPO step by step](../tutorial-mappo.md) |
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

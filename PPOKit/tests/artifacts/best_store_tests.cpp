@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/best_store_tests.cpp
  * @brief The BEST store keeps the policy that was evaluated and its training checkpoint under

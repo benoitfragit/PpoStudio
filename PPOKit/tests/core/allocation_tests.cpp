@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/allocation_tests.cpp
  * @brief The hot paths of the common engine do not allocate: collection and update of a

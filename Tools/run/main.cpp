@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tools/ppokit_run.cpp
  * @brief ppokit-run: trains, evaluates or plays a project from its two DLLs.

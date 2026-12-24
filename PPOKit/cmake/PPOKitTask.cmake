@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # CMake helpers that generate PPOKit headers at build time.
 #
 #   ppokit_generate_task_layout(TARGET <target> TASK <task.json> HEADER <layout.hpp>)

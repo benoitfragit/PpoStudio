@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/runtime/collector.hpp
  * @brief Owned-mode collection: PPOKit drives the task step by step and fills a rollout.

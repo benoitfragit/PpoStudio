@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file src/runtime/run_state.cpp
  * @brief The environment's training state beside the run's checkpoint, and the archive of a

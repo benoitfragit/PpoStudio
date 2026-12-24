@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/networks/team_line_network.cpp
  * @brief A team network DLL for the ppokit-run tests (team_line environment): a one-gain

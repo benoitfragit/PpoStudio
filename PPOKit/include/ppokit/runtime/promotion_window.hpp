@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/runtime/promotion_window.hpp
  * @brief The promotion rule of every curriculum: a window of episodes, then a success rate.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/graph/team_graph_models.hpp
  * @brief Actor and critic block graphs for the hosted MAPPO trainer.

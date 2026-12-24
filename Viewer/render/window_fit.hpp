@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file window_fit.hpp
  * @brief Where a new desktop window goes, so that no part of it is off the screen.

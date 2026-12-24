@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/graph_engine_tests.cpp
  * @brief Graph engine: end-to-end gradients of a Blue-like attention actor against finite

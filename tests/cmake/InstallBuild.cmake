@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # cmake -DBUILD=<build tree> -DPREFIX=<dir> -DCONFIG=<configuration> -P InstallBuild.cmake
 # Installs the build tree under PREFIX for the tests that use PPOStudio as a newcomer does
 # (PPOKitScaffoldBuildsAlone_*). An installation needs every program and library of the tree:

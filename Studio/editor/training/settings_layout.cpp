@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file src/editor/settings_layout.cpp
  * @brief Layout of a settings object as a form, and the curriculum progress in sentences

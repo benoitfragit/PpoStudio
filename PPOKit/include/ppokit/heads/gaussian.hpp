@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/heads/gaussian.hpp
  * @brief Diagonal Gaussian action head: log-density, entropy and gradients, axis by axis.

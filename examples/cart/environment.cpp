@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file environment.cpp
  * @brief The cart: it rolls on a line, the agent pushes it left or right, it must stop on the mark.

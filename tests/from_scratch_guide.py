@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Follows docs/guides/from-scratch.md as a reader does, and stops at the first thing that is not as written.
 
 The files are typed from the code blocks of the guide, step after step, in an empty folder. Every step that
@@ -64,6 +66,11 @@ def add_before_last_brace(path, addition):
         raise SystemExit(f"{path.name} does not end with a brace alone on its line")
     path.write_text(text[:-2] + ",\n" + addition.rstrip("\n") + "\n}\n", encoding="utf-8", newline="\n")
     json.loads(path.read_text(encoding="utf-8"))
+
+
+def without_licence(text):
+    """The guides do not show the two licence lines that start the files of the examples."""
+    return re.sub(r"\A(?:(?://|#) SPDX-[^\n]*\n)+", "", text)
 
 
 class Reader:
@@ -217,7 +224,7 @@ class Reader:
     def compare(self, folder):
         for expected in sorted(path for path in folder.rglob("*") if path.is_file() and path.name != "README.md"):
             name = expected.relative_to(folder)
-            written, example = (self.work / name).read_text(encoding="utf-8"), expected.read_text(encoding="utf-8")
+            written, example = (self.work / name).read_text(encoding="utf-8"), without_licence(expected.read_text(encoding="utf-8"))
             same = json.loads(written) == json.loads(example) if name.suffix == ".json" else written == example
             if not same:
                 raise SystemExit(f"{name} written from the guide is not the one of examples/{folder.name}")

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/runtime/potential_shaping.hpp
  * @brief Potential-based reward shaping of the channels task.json marks `"potential": true`.

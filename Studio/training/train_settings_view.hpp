@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/train_settings_view.hpp
  * @brief ImGui editor of a train.json: PPO parameters and probes on the Training page.

@@ -101,3 +101,6 @@ the affected guide, implementation, callers and tests before editing.
   residual risks, reviewed SHA and next action in the project tracker.
   Keep private records and model artefacts out of public commits. Do not mark
   a task complete with a failed or missing required check.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

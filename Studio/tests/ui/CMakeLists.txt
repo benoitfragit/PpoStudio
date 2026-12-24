@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # A copy of the BluePatrol task and graph (tests/fixtures, taken from PPOTrial): a real team graph to edit.
 set(_ppokit_blue "${PROJECT_SOURCE_DIR}/tests/fixtures/blue_patrol")
 set(_ppokit_blue_task "${_ppokit_blue}/task.json")

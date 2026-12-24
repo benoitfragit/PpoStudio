@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Follows docs/guides/from-scratch-team.md as a reader does, and stops at the first thing that is not as written.
 
 The files are typed from the code blocks of the guide in an empty folder, which must be the one of

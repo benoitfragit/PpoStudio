@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/tests/view_layout_tests.cpp
  * @brief The parts shared by the views, run headless: a header whose actions answer a click,

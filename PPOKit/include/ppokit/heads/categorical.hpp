@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/heads/categorical.hpp
  * @brief Categorical action head: one choice among K categories, drawn from softmax(logits).
