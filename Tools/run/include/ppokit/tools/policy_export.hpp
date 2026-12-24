@@ -26,7 +26,7 @@
  *
  * What the header holds: the sizes of the observation and of the action, a comment naming
  * every observation feature and every action component of task.json, the identity of the
- * model (task, model (task, policy SHA-256, update) normalization of the model baked
+ * model (task, policy SHA-256, update), the observation normalization of the model baked
  * in as constants (ppokit/core/observation_normalizer.hpp: the same double arithmetic, in
  * the same order), and every weight as a decimal literal of nine significant digits, which
  * reads back as the same float.
@@ -52,7 +52,7 @@
  * the block (PolicyExportError). The critic is never exported: a team exports the actor one
  * agent runs, with one state per agent.
  *
- * Refusals: `<prefix>_act` refuses what the runtime refuses and returns why: an observation value
+ * Refusals: `<prefix>_act` refuses what the training refuses and returns why: an observation value
  * that is not finite, a value of an embedding that is not the number of a category, a mask that
  * allows no category (`_BAD_INPUT`), a head output that is not finite (`_BAD_OUTPUT`). The action
  * is then neutral and the memory unchanged. A continuous action of a group with `"map": "clip"` is

@@ -10,10 +10,11 @@
 
 #include <algorithm>
 #include <cmath>
-#include <iomanip>
+#include <map>
 #include <optional>
 #include <random>
 #include <sstream>
+#include <string_view>
 
 namespace ppokit::tools {
 
@@ -27,8 +28,10 @@ using schema::BlockType;
 constexpr std::size_t TestSteps = 16;
 constexpr std::size_t TestEpisodeSteps = 8;
 /** @brief Sequences drawn before settling for one whose actions never change, or for none. */
-constexpr std::uint32_t TestAttempts = 64;
-/** @brief Relative change of the observations that must leave every choice as it is. */
+constexpr std::uint32_t TestAttempts = 16;
+/** @brief Usable sequences drawn when the actions never change: a large network must not make an export slow. */
+constexpr std::size_t ConstantAttempts = 3;
+/** @brief Change of the observations, relative to what the draw spreads, that must leave every choice as it is. */
 constexpr float Nudge = 1e-5F;
 constexpr float FlagProbability = 0.7F;
 constexpr std::size_t ValuesPerLine = 6;
@@ -130,8 +133,10 @@ std::vector<ValueKind> KindsOf(PolicyExportModel const& model)
         {
             if (std::optional<std::size_t> const value = ObservationIndex(model, source->name, feature))
             {
-                kinds.at(*value).type = ValueKind::Type::Category;
-                kinds.at(*value).categories = block.categories;
+                ValueKind& kind = kinds.at(*value);
+                bool const shared = kind.type == ValueKind::Type::Category;
+                kind.categories = shared ? std::min(kind.categories, block.categories) : block.categories;
+                kind.type = ValueKind::Type::Category;
             }
         }
     }
@@ -190,6 +195,10 @@ std::optional<std::vector<float>> Play(PolicyExportModel const& model, Decide co
             decide(observations.data() + step * model.task->observation.size, action, step % TestEpisodeSteps == 0);
             for (std::size_t axis = 0; axis < size; ++axis)
             {
+                if (!std::isfinite(action[axis]))
+                {
+                    return std::nullopt;
+                }
                 if (schema::ActionGroup const* const group = detail::ClippedGroup(*model.task, axis))
                 {
                     action[axis] = std::clamp(action[axis], detail::ClipBound(group->lowerBound),
@@ -215,14 +224,16 @@ bool IsContinuous(PolicyExportModel const& model, std::size_t axis)
 bool IsSteady(PolicyExportModel const& model, Decide const& decide, std::vector<ValueKind> const& kinds,
     PolicyTestSequence const& sequence)
 {
-    for (float const factor : {1.F + Nudge, 1.F - Nudge})
+    for (float const nudge : {Nudge, -Nudge})
     {
         std::vector<float> observations = sequence.observations;
         for (std::size_t index = 0; index < observations.size(); ++index)
         {
-            if (kinds[index % kinds.size()].type == ValueKind::Type::Number)
+            ValueKind const& kind = kinds[index % kinds.size()];
+            if (kind.type == ValueKind::Type::Number)
             {
-                observations[index] *= factor;
+                double const value = static_cast<double>(observations[index]);
+                observations[index] = static_cast<float>(value + static_cast<double>(nudge) * (value - kind.center));
             }
         }
         std::optional<std::vector<float>> const actions = Play(model, decide, observations);
@@ -278,7 +289,9 @@ constexpr char TestIntroduction[] = R"(/*
  *
  * On a computer, or a board with a console:
  *     cc -std=c99 @t.c -o @t -lm && ./@t
- * In a firmware that already holds the policy, define @P_TEST_NO_MAIN for this file and call
+ * In a firmware, one source file of which defines @P_IMPLEMENTATION, add this file, compile it with
+ * -D@P_TEST_NO_MAIN and call, after including the header:
+ *     float difference;
  *     int failures = @p_self_test(&difference);       0: every check passed
  */
 #include <math.h>
@@ -292,8 +305,6 @@ constexpr char TestIntroduction[] = R"(/*
 
 /* The largest difference accepted on a continuous action, relative above 1. Choices must be equal. */
 #define @P_TEST_TOLERANCE 1.0e-4f
-
-int @p_self_test(float* largest_difference);
 
 )";
 
@@ -437,6 +448,7 @@ PolicyTestSequence detail::DrawTestSequence(PolicyExportModel const& model, Deci
 {
     std::vector<ValueKind> const kinds = KindsOf(model);
     PolicyTestSequence kept;
+    std::size_t constant = 0;
     for (std::uint32_t seed = 1; seed <= TestAttempts; ++seed)
     {
         PolicyTestSequence sequence;
@@ -458,7 +470,7 @@ PolicyTestSequence detail::DrawTestSequence(PolicyExportModel const& model, Deci
         {
             kept = std::move(sequence);
         }
-        if (varies)
+        if (varies || ++constant == ConstantAttempts)
         {
             break;
         }
@@ -470,15 +482,21 @@ std::string detail::PolicyTestSource(PolicyExportModel const& model, std::string
     PolicyTestSequence const& sequence)
 {
     std::string const upper = UpperCase(model.prefix);
-    auto const expand = [&](std::string text) {
-        text = Replaced(std::move(text), "@call", sequence.steps == 0
-                ? "" : "    failures += " + model.prefix + "_test_decisions(largest_difference);\n");
-        text = Replaced(std::move(text), "@h", headerName);
-        text = Replaced(std::move(text), "@t", StemOf(headerName) + "_test");
-        text = Replaced(std::move(text), "@s", std::to_string(sequence.steps));
-        text = Replaced(std::move(text), "@e", std::to_string(sequence.episodeSteps));
-        text = Replaced(std::move(text), "@p", model.prefix);
-        return Replaced(std::move(text), "@P", upper);
+    // One pass: what is put in, such as a file name, is not looked at again.
+    std::map<std::string, std::string> const marks = {
+        {"@call", sequence.steps == 0 ? "" : "    failures += " + model.prefix + "_test_decisions(largest_difference);\n"},
+        {"@h", headerName}, {"@t", StemOf(headerName) + "_test"}, {"@s", std::to_string(sequence.steps)},
+        {"@e", std::to_string(sequence.episodeSteps)}, {"@p", model.prefix}, {"@P", upper}};
+    auto const expand = [&marks](std::string_view text) {
+        std::string expanded;
+        while (!text.empty())
+        {
+            auto const mark = std::find_if(marks.begin(), marks.end(),
+                [text](auto const& item) { return text.substr(0, item.first.size()) == item.first; });
+            expanded += mark == marks.end() ? std::string(text.substr(0, 1)) : mark->second;
+            text.remove_prefix(mark == marks.end() ? 1 : mark->first.size());
+        }
+        return expanded;
     };
     std::ostringstream out;
     out << expand(TestIntroduction);
@@ -503,7 +521,7 @@ std::vector<MisraDeviation> const& PolicyExportDeviations()
     static std::vector<MisraDeviation> const deviations = {
         {"2.5", "the header offers constants that your program may not use, such as the update of the training"},
         {"8.9", "the weights are declared together at the top of the file, not inside the function that reads them"},
-        {"21.6", "only the console part of the test prints; `_TEST_NO_MAIN` leaves it out of a firmware"},
+        {"21.6", "only the console part of the test prints; `@P_TEST_NO_MAIN` leaves it out of a firmware"},
     };
     return deviations;
 }
@@ -521,10 +539,11 @@ std::string detail::PolicyReport(PolicyExportModel const& model, std::string con
         << "| Constants: weights and tables, which can stay in flash | " << Grouped(cost.constantBytes) << " |\n"
         << "| `" << model.prefix << "_state`, one per agent | " << Grouped(cost.stateBytes) << " |\n"
         << "| Arrays on the stack during `" << model.prefix << "_act` | " << Grouped(cost.stackBytes) << " |\n\n"
-        << "Nothing is allocated. The code itself, and the few scalars and return addresses on the stack, depend on the\n"
-        << "compiler: with GCC, `-fstack-usage` and `arm-none-eabi-size` give them.\n\n"
+        << "Nothing is allocated. The compiler adds the code itself to the flash, and about a hundred bytes or more to the\n"
+        << "stack (scalars, return addresses, the C library): measure them before you size a task, for instance with the\n"
+        << "option `-fstack-usage` of GCC and the program `arm-none-eabi-size` of its version for Arm.\n\n"
         << "## One decision\n\n"
-        << "At most, whatever the observation. Comparisons and copies are not counted.\n\n"
+        << "The most that one decision can need, whatever the observation. Comparisons and copies are not counted.\n\n"
         << "| Block | Parameters | Additions | Multiplications | Divisions | Library calls |\n|---|---:|---:|---:|---:|---|\n";
     std::uint64_t parameters = 0;
     for (PolicyExportCost::Block const& block : cost.blocks)
@@ -549,9 +568,9 @@ std::string detail::PolicyReport(PolicyExportModel const& model, std::string con
     }
     else
     {
-        out << "checks that wrong observations are refused. It replays no decision: no valid observation\ncould be drawn for this network.\n";
+        out << "checks that wrong observations are refused. It replays **no decision**: none of the\nobservations drawn gave this network a choice clear enough to compare between two machines.\n";
     }
-    out << "Its first comment says how to run it. Do not compile with `-ffast-math`: it removes the checks of the inputs,\nand this test then fails.\n\n"
+    out << "Its first comment says how to run it. Do not compile with `-ffast-math`: it can remove the checks of the inputs,\nand this test does not always see it.\n\n"
         << "## MISRA C:2012\n\n"
         << "The code is written to follow MISRA C:2012. The tests of PPOStudio run the MISRA addon of cppcheck on exports that\n"
         << "use every block, and accept only the deviations below. That addon does not cover every rule, and this file was not\n"
@@ -559,7 +578,8 @@ std::string detail::PolicyReport(PolicyExportModel const& model, std::string con
         << "| Rule | Why the code departs from it |\n|---|---|\n";
     for (MisraDeviation const& deviation : PolicyExportDeviations())
     {
-        out << "| " << deviation.rule << " | " << deviation.reason << " |\n";
+        out << "| " << deviation.rule << " | "
+            << Replaced(deviation.reason, "@P", UpperCase(model.prefix)) << " |\n";
     }
     out << "\n## What this is not\n\n"
         << "**This code is not certified.** A certification (DO-178C, ISO 26262...) covers a whole product and its\n"

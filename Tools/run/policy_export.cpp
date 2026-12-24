@@ -400,6 +400,7 @@ static void @p_priv_set_attention(const float* wq, const float* wk, const float*
     float* keys = &scratch[size];
     float* values = &scratch[2U * size];
     float* weights = &scratch[3U * size];
+    (void)memset(scratch, 0, ((3U * size) + capacity) * sizeof(float));
     for (size_t read = 0U; read < capacity; ++read) {
         if (mask[read]) {
             const float* entity = &set[read * width];
@@ -1320,7 +1321,8 @@ private:
         {
             RequireFiniteHead(type);
         }
-        body_ << Indent << "if ((status == " << upper_ << "_OK) && (!finite)) {\n"
+        bool const embeds = usesEmbedding_; // Only an embedding can have refused before.
+        body_ << Indent << (embeds ? "if ((status == " + upper_ + "_OK) && (!finite)) {\n" : "if (!finite) {\n")
               << Indent << "    status = " << upper_ << "_BAD_OUTPUT;\n" << Indent << "}\n"
               << Indent << "if (status == " << upper_ << "_OK) {\n"
               << Indent << "    /* The deterministic action: means, decisions and most likely allowed categories. */\n";
@@ -1498,7 +1500,9 @@ private:
             << " * Its actions equal those of the library bit for bit when compiled for the same processor\n"
             << " * family with the same C library (expf, tanhf, expm1f, erff of libm), without -ffast-math,\n"
             << " * and without fusing a multiply and an add (FMA): the pragmas below switch that off for GCC,\n"
-            << " * Clang and MSVC; with another compiler pass -ffp-contract=off or its equivalent.\n *\n";
+            << " * Clang and MSVC; with another compiler, or a build that asks for the fusion (-ffp-contract=fast),\n"
+            << " * pass -ffp-contract=off or its equivalent. GCC may round a function of a constant better than\n"
+            << " * the library does: -fno-builtin removes this last difference.\n *\n";
         WriteObservationNames(out);
         WriteActionNames(out);
         WriteNormalizationNote(out);
@@ -1613,6 +1617,9 @@ private:
             << "/* One decision: reads " << upper_ << "_OBSERVATION_SIZE values, writes " << upper_
             << "_ACTION_SIZE values, returns\n   " << upper_ << "_OK or why it refused. */\n"
             << "int " << lower_ << "_act(" << lower_ << "_state* state, const float* observation, float* action);\n\n"
+            << "/* In the test file written beside this header, for a program that compiles it too: the number of\n"
+               "   checks that failed, and the largest difference on a continuous action. */\n"
+            << "int " << lower_ << "_self_test(float* largest_difference);\n\n"
             << "#ifdef __cplusplus\n}\n#endif\n\n#endif /* " << upper_ << "_POLICY_H */\n\n";
     }
 
@@ -1892,6 +1899,16 @@ PolicyExportFiles ExportTeam(PolicyExportSetup const& setup, std::string const& 
         }
         std::copy_n(observation, setup.task->observation.size, observations.begin());
         learner.Act(observations.data(), available.data(), actions.data(), true);
+        // The deterministic play of a team does not look for them; its training and the header do.
+        graph::Graph& actor = learner.Models().Actor();
+        for (std::size_t output = 0; output < actor.OutputCount(); ++output)
+        {
+            float const* const values = actor.Output(output).values;
+            if (!std::all_of(values, values + actor.OutputShape(output).width, [](float value) { return std::isfinite(value); }))
+            {
+                throw std::runtime_error("export: non-finite actor output");
+            }
+        }
         std::copy_n(actions.begin(), setup.task->actionSize, action);
     });
 }

@@ -13,7 +13,7 @@ ppokit-run export --project . --output pong_policy.h
 ```
 Exported ./checkpoints/policy.ppokit (task 'mypong', 5 observations, 1 actions) to pong_policy.h.
 Use it: #define POLICY_IMPLEMENTATION in one source file, include the header, then policy_reset(&state) and policy_act(&state, observation, action).
-Memory: 5392 bytes of constants, 4 per agent, 288 on the stack. Details: pong_policy_report.md.
+Memory: 5392 bytes of constants, 4 per agent, 288 of arrays on the stack. Details: pong_policy_report.md.
 Check it on the machine that will run it: pong_policy_test.c.
 ```
 
@@ -30,7 +30,7 @@ Three files are written. Your game needs the first one only:
 | `--output FILE.h` | the header to write (required) |
 | `--model BEST\|LATEST` | which policy; default: the BEST if the project has one, else the latest |
 | `--policy FILE` | another policy file, for instance a snapshot of `checkpoints/history/` |
-| `--name PREFIX` | prefix of the generated names (default `policy`): `--name pong` gives `pong_act`, `PONG_IMPLEMENTATION` |
+| `--name PREFIX` | prefix of the generated names (default `policy`): `--name pong` gives `pong_act`, `PONG_IMPLEMENTATION`; keep it short, some embedded compilers read 31 letters of a name |
 
 ## What the header says
 
@@ -129,8 +129,9 @@ applies it. If your program already clips it, nothing changes.
 
 Nothing to turn on: every export is written this way.
 
-1. **Read the report.** It gives the bytes of constants (they can stay in flash), of state and of stack, and
-   the operations of one decision, block by block: you see whether the agent fits, and which block costs the most.
+1. **Read the report.** It gives the bytes of constants (they can stay in flash), of state and of the arrays on
+   the stack, and the operations of one decision, block by block: you see whether the agent fits, and which block
+   costs the most. The compiler adds its own part to the stack: measure it before you size a task.
 2. **Run the test on the board.** It replays 16 decisions of the training library and checks that wrong
    observations are refused. With a console, compile it alone:
 
@@ -142,8 +143,19 @@ Nothing to turn on: every export is written this way.
    OK: 16 decisions and 2 refusals, 0 failed, largest difference 0
    ```
 
-   Without a console, compile it with `POLICY_TEST_NO_MAIN` in the firmware that holds the policy, and call
-   `policy_self_test(&difference)`: 0 means that every check passed.
+   Without a console, add the test to the firmware, whose `game.c` defines `POLICY_IMPLEMENTATION`:
+
+   ```sh
+   cc -std=c99 -O2 -c game.c
+   cc -std=c99 -O2 -DPOLICY_TEST_NO_MAIN -c pong_policy_test.c
+   ```
+
+   then call it once at the start. 0 means that every check passed:
+
+   ```c
+   float difference;
+   int failures = policy_self_test(&difference);   /* declared in pong_policy.h */
+   ```
 3. **Write your own safety rule** around the agent, by hand, and decide what to do when it refuses.
 
 The code follows MISRA C:2012, the coding rules of embedded C. The tests of PPOStudio check exports that use
@@ -175,14 +187,17 @@ Its actions equal those of the network library **bit for bit** when:
 
 - it is compiled for the same processor family with the same C library (the `expf`,
   `tanhf`, `expm1f` and `erff` of libm: another implementation may change the last bits);
-- without `-ffast-math` (nor `-Ofast`, `/fp:fast`), which also removes the checks of the inputs;
+- without `-ffast-math` (nor `-Ofast`, `/fp:fast`), which can also remove the checks of the inputs;
 - without fusing a multiply and an add into an FMA. The header switches the fusion off
-  with pragmas for GCC, Clang and MSVC; with another compiler, or to be explicit, pass
+  with pragmas for GCC, Clang and MSVC; with another compiler, or if your build asks for
+  `-ffp-contract=fast`, which Clang prefers to the pragma, pass
   `-ffp-contract=off` (`/fp:precise` with MSVC):
 
   ```sh
   cc -std=c99 -O2 -ffp-contract=off -c game.c
   ```
+- with `-fno-builtin` for GCC. Without it, GCC computes a function of a value it knows in advance, `tanhf(0.3f)` for
+  instance, and rounds it better than the C library: the last bit of a very small network may change.
 
 `tests/policy_export_tests.cpp` proves it, compiling each header with
 `cc -std=c99 -pedantic -Wall -Wextra -Werror` and comparing the actions, clipped as above, with the library on

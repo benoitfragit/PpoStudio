@@ -780,6 +780,77 @@ void WrongObservationsAreRefused(bool compiler)
     BothRefuse("a network that overflows", "grids", "0.0f, 0.0f", calm, huge, BadOutput);
 }
 
+constexpr char FarTask[] = R"({"schema": "ppokit.task/1", "name": "t", "namespace": "a::b", "observation": {"s":
+{"fields": ["north", "east"], "normalize": {"mode": "fixed", "center": [5000000, 400000], "scale": [100, 100]}}},
+"actions": {"a": {"head": "gaussian", "names": ["a", "b"], "bounds": [-1, 1], "map": "clip"}}, "rewards": {"G":
+{"label": "g"}}})";
+
+
+constexpr char FarNetworks[] = R"({"schema": "ppokit.graph/2", "actor": {"nodes": {"s": {"type": "input", "from":
+"observation.s"}, "d": {"type": "dense", "width": 16, "activation": "tanh"}, "h": {"type": "gaussian_head"}}, "edges":
+[["s", "d"], ["d", "h"]]}, "critic": {"nodes": {"s": {"type": "input", "from": "observation.s"}, "v": {"type":
+"value"}}, "edges": [["s", "v"]]}})";
+
+
+constexpr char OverflowTask[] = R"({"schema": "ppokit.task/1", "name": "team_graph", "namespace":
+"ppokit::tests::team_graph", "agents": {"min": 1, "max": 3}, "observation": {"line": {"fields": ["offset",
+"elapsed"]}, "foes": {"set": {"capacity": 1, "features": 4, "mask": "last"}}}, "critic": {"own": {"size": 4},
+"team_mean": {"size": 4}, "team_max": {"size": 4}, "living_fraction": {"size": 1}, "team_fraction": {"size": 1}},
+"actions": {"move": {"head": "bernoulli", "names": ["velocity"]}}, "rewards": {"Progress": {"label": "Gain"}}})";
+
+
+constexpr char OverflowNetworks[] = R"({"schema": "ppokit.graph/2", "actor": {"nodes": {"line": {"type": "input",
+"from": "observation.line"}, "embed": {"type": "dense", "width": 4, "activation": "relu"}, "trunk": {"type": "mlp",
+"layers": 1, "width": 32, "activation": "relu"}, "policy": {"type": "bernoulli_head"}, "foes_in": {"type": "input",
+"from": "observation.foes"}, "near": {"type": "masked_pool", "mode": "max", "mask_fill": -3.4e+38}, "both": {"type":
+"concat"}}, "edges": [["embed", "trunk"], ["trunk", "policy"], ["foes_in", "near"], ["line", "both.in1"], ["near",
+"both.in2"], ["both", "embed"]]}, "critic": {"nodes": {"own": {"type": "input", "from": "critic.own"}, "team_mean":
+{"type": "input", "from": "critic.team_mean"}, "team_max": {"type": "input", "from": "critic.team_max"},
+"living_fraction": {"type": "input", "from": "critic.living_fraction"}, "team_fraction": {"type": "input", "from":
+"critic.team_fraction"}, "all": {"type": "concat"}, "trunk": {"type": "mlp", "layers": 1, "width": 16, "activation":
+"relu"}, "value": {"type": "value"}}, "edges": [["own", "all.in1"], ["team_mean", "all.in2"], ["team_max", "all.in3"],
+["living_fraction", "all.in4"], ["team_fraction", "all.in5"], ["all", "trunk"], ["trunk", "value"]]}, "team_critic":
+{"features": "embed", "own": "critic.own", "mean": "critic.team_mean", "max": "critic.team_max", "living_fraction":
+"critic.living_fraction", "team_fraction": "critic.team_fraction"}})";
+
+
+void PlaceFar(float* observation)
+{
+    observation[0] = 5000000.F + 100.F * observation[0];
+    observation[1] = 400000.F + 100.F * observation[1];
+}
+
+/** @brief A normalized feature far from 0 beside its scale: a position in meters on a map. */
+void ANormalizationFarFromZeroIsReplayed(bool compiler)
+{
+    (void)ProveSingle("far", WriteProject("far_project", FarTask, FarNetworks), "far", PlaceFar, compiler);
+}
+
+/**
+ * @brief A team whose network overflows when its set is empty, which its deterministic play accepts: the export
+ *        succeeds, and its self test, whose file name holds the marks of the template, passes.
+ */
+void AnOverflowDoesNotEnterTheSelfTest(bool compiler)
+{
+    TestProject const project(WriteProject("overflow_project", OverflowTask, OverflowNetworks));
+    fs::path const folder = Folder("overflow");
+    graph::TeamGraphLearner learner(project.task, project.graphs, project.settings, RolloutSteps);
+    for (graph::Parameter* const parameter : learner.Models().Actor().Parameters())
+    {
+        for (float& value : parameter->value)
+        {
+            value *= 2.F;
+        }
+    }
+    learner.SavePolicy(folder / "policy.ppokit", project.Identity());
+    tools::PolicyExportFiles const files =
+        tools::ExportPolicy(project.Setup(folder / "policy.ppokit", "overflow"), "agent@p@end.h");
+    WriteText(folder / "agent@p@end.h", files.header);
+    WriteText(folder / "agent_test.c", files.test);
+    Check(!compiler || RunC(folder, "agent_test.c"),
+        "overflow: the self test of a team passes: " + TextOf(folder / "agent_test.c.log"));
+}
+
 /** @brief Lines and grids: a lidar of 2 channels x 12 ranges, an image of 2 channels x 4 rows x 5 columns. */
 constexpr char GridsTask[] = R"({
   "schema": "ppokit.task/1", "name": "grids", "namespace": "ppokit::tests::export_grids",
@@ -1050,6 +1121,8 @@ int main()
         ActorOfATeam(compiler);
         BluePatrolAttention(compiler);
         WrongObservationsAreRefused(compiler);
+        ANormalizationFarFromZeroIsReplayed(compiler);
+        AnOverflowDoesNotEnterTheSelfTest(compiler);
         for (tools::MisraDeviation const& deviation : tools::PolicyExportDeviations())
         {
             Check(std::string(PPOKIT_CPPCHECK).empty() || usedDeviations.count(deviation.rule) != 0,

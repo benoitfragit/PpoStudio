@@ -2489,7 +2489,7 @@ int Export(int argc, char** argv)
               << "Use it: #define " << guard << "_IMPLEMENTATION in one source file, include the header, then "
               << setup.prefix << "_reset(&state) and " << setup.prefix << "_act(&state, observation, action).\n"
               << "Memory: " << files.cost.constantBytes << " bytes of constants, " << files.cost.stateBytes
-              << " per agent, " << files.cost.stackBytes << " on the stack. Details: " << report.string() << ".\n"
+              << " per agent, " << files.cost.stackBytes << " of arrays on the stack. Details: " << report.string() << ".\n"
               << "Check it on the machine that will run it: " << test.string() << ".\n";
     return 0;
 }
