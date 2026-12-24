@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file ppokit/component/sdk.hpp
  * @brief C++ SDK to write PPOKit components: a class in, the C ABI table out.

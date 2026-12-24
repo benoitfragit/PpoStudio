@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/editor/evaluation_document.hpp
  * @brief The evaluation suites of a project (eval/<suite>.json), as the studio edits them (no GUI).

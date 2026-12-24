@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/tune_document_tests.cpp
  * @brief "Find good settings" without a training: the search space around a training.json

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/editor/ppo_help.hpp
  * @brief Help texts of the PPO hyper-parameters and training metrics, for the studio.

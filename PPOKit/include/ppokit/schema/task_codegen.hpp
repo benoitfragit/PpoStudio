@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/schema/task_codegen.hpp
  * @brief Generation of the C++ layout header of a task from its validated schema.

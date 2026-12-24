@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/stabilization_tests.cpp
  * @brief The optional stabilizations of PPOKit (docs/guides/training-stability.md):

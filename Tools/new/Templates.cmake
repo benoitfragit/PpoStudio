@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # The templates of ppokit-new besides "reach" (--template pong|team|memory): their files, with
 # @NAME@ and @TYPE@ for the project's name, are embedded in the scaffold library.
 foreach(_template pong team memory)

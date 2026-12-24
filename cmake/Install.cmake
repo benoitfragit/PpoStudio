@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Installation of PPOStudio: programs, SDK (headers, static libraries, CMake package) and the
 # license files. `cmake --install <build> --prefix <dir>` lays out:
 #
@@ -8,7 +10,7 @@
 #   lib/cmake/PPOStudio/       find_package(PPOStudio) and the CMake helpers (PPOKitTask.cmake)
 #   lib/cmake/RLtools/, share/cmake/nlohmann_json/   the packages of the two SDK dependencies
 #   share/PPOStudio/examples/  pong/: the Pong project with its DLLs (environment, Visualiseur), ready to train (examples/pong/project)
-#   share/doc/PPOStudio/       LICENSE, LICENSE-SDK, THIRD_PARTY_NOTICES.md, third_party/<dependency>/,
+#   share/doc/PPOStudio/       LICENSE, THIRD_PARTY_NOTICES.md, third_party/<dependency>/,
 #                              html/ (with PPOSTUDIO_BUILD_DOCS)
 #
 # Component sdk_libraries holds the static libraries and their export: a Windows package
@@ -67,9 +69,9 @@ install(EXPORT PPOStudioPrograms DESTINATION "${PPOSTUDIO_CMAKE_DIR}" COMPONENT 
 configure_package_config_file(cmake/PPOStudioConfig.cmake.in
     "${CMAKE_BINARY_DIR}/install/PPOStudioConfig.cmake"
     INSTALL_DESTINATION "${PPOSTUDIO_CMAKE_DIR}")
-# 0.x: a minor version may break the SDK; from 1.0 on, the major version does.
+# Since 1.0, only a new major version may break the SDK.
 write_basic_package_version_file("${CMAKE_BINARY_DIR}/install/PPOStudioConfigVersion.cmake"
-    VERSION ${PROJECT_VERSION} COMPATIBILITY SameMinorVersion)
+    VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)
 install(FILES
     "${CMAKE_BINARY_DIR}/install/PPOStudioConfig.cmake"
     "${CMAKE_BINARY_DIR}/install/PPOStudioConfigVersion.cmake"
@@ -83,7 +85,7 @@ if (PPOSTUDIO_BUILD_DOCS)
 endif()
 
 # --- Licenses -----------------------------------------------------------------
-foreach(_file LICENSE LICENSE-SDK THIRD_PARTY_NOTICES.md)
+foreach(_file LICENSE THIRD_PARTY_NOTICES.md)
     if (EXISTS "${PROJECT_SOURCE_DIR}/${_file}")
         install(FILES "${PROJECT_SOURCE_DIR}/${_file}" DESTINATION "${PPOSTUDIO_DOC_DIR}")
     endif()

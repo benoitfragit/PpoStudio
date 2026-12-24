@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file src/editor/trained_agents.cpp
  * @brief Looks for the agent a command of ppokit-run would load (documented in the header).

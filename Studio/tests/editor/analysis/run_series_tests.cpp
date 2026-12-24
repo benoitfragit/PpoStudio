@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/run_series_tests.cpp
  * @brief Dashboard curves from a journal (gaps for missing values) and the help texts.

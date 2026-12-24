@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/support/corridor_task.hpp
  * @brief Toy corridor task shared by the learner tests (rl_tools and graph learners).

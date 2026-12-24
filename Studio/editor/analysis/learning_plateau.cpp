@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "learning_plateau.hpp"
 
 #include "ppokit/editor/number_text.hpp"

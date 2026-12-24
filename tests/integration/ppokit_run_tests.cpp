@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/ppokit_run_tests.cpp
  * @brief ppokit-run on a project made of the reach environment DLL and the reach network

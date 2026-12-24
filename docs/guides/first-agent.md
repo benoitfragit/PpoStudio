@@ -292,3 +292,6 @@ A C or C++ game, or any engine that can call C code, can use this header.
 | make an agent for your own game | [Write your own game](write-your-own-game.md) |
 | start from another example | [Templates](templates.md) |
 | know every page of the editor | [Studio](studio.md) |
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

@@ -1,8 +1,9 @@
-# The headers that this output and the MIT headers include are all MIT (LICENSE-SDK).
-add_test(NAME PPOKitSdkLicense
-    COMMAND "${CMAKE_COMMAND}" -DSOURCE_DIR=${PROJECT_SOURCE_DIR} -DSCAFFOLD_DIR=${CMAKE_CURRENT_BINARY_DIR}/scaffold
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckSdkLicense.cmake")
-
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Every source and build file names its licence in its first lines.
+add_test(NAME PPOKitLicenseHeaders
+    COMMAND "${CMAKE_COMMAND}" -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckLicenseHeaders.cmake")
 
 # Existing networks keep their identity and their numbers when blocks are added.
 add_executable(PPOKitNetworkIdentityTests integration/network_identity_tests.cpp)

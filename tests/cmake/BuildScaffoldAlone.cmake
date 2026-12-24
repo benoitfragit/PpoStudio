@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # cmake -DPREFIX=<installed PPOStudio> -DTEMPLATE=<template> -DWORK=<dir> -DCONFIG=<configuration>
 #       -DSUFFIX=<.so or .dll> [-DCOMPILER=<C++ compiler>] [-DBEST_WITHIN=<updates>]
 #       -P BuildScaffoldAlone.cmake

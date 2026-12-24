@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/runtime/rollout.hpp
  * @brief On-policy rollout storage: transitions, GAE, advantage normalization, explained variance.

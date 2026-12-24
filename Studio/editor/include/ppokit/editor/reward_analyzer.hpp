@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/editor/reward_analyzer.hpp
  * @brief "What does each reward channel do?": per-channel figures and verdicts read from a

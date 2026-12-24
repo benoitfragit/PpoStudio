@@ -205,3 +205,6 @@ included, as one C99 header: keep one state per agent (see
 - The critic of a team keeps no memory: a `gru` or `lstm` there is refused. Put memory in
   the actor; `team_critic.features` may follow it.
 - The team may change size between episodes (a curriculum stage), not within one.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

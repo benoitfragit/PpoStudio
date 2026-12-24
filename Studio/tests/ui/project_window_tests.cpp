@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/tests/project_window_tests.cpp
  * @brief The studio on a copy of the reach project, headless: every section draws, the

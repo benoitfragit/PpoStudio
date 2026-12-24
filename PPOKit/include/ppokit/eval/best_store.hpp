@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/eval/best_store.hpp
  * @brief The BEST of a project: `checkpoints/best/<suite>.json`, the policy it evaluated and

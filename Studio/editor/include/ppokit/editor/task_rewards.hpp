@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file task_rewards.hpp
  * @brief Changing the reward weights of task.json, and giving the changed ones to the next training.

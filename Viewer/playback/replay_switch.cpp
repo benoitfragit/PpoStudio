@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file viewer/replay_switch.cpp
  * @brief Switching replay at the same moment (documented in the header).

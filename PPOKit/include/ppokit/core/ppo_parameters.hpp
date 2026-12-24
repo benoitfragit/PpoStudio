@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/core/ppo_parameters.hpp
  * @brief The PPO hyper-parameters a user can set, with their ranges and defaults.

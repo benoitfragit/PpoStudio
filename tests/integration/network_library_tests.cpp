@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/network_library_tests.cpp
  * @brief The network DLL of the reach project (ppokit_add_network_library): its C API gives

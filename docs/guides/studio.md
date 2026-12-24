@@ -370,3 +370,6 @@ elsewhere", Train is dimmed until it ends, and the Progress tab follows its jour
 change its weights from the Studio, choose **... > Connect a terminal run** on the Progress tab (a
 link on the page itself before the first curves), then start it with the argument that
 **Copy --control argument** gives.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

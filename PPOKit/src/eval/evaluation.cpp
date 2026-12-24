@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file src/eval/evaluation.cpp
  * @brief Evaluation suite parsing, metrics, gates and JSON report.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /** @file graph_kl_guard_tests.cpp
  *  @brief A rejected minibatch does not step warmed Adam, with or without shared blocks.
  */

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/run_report_tests.cpp
  * @brief The HTML report of a run journal: sections, escaping, golden bytes whatever the

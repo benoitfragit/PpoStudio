@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/graph/nodes_extra.hpp
  * @brief Graph nodes of the blocks added after the first version of the engine

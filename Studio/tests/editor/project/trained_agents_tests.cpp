@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/trained_agents_tests.cpp
  * @brief Whether Evaluate and Play have an agent to load, as ppokit-run chooses it: nothing

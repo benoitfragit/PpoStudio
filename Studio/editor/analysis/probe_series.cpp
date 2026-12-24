@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file src/editor/probe_series.cpp
  * @brief Probe curves and plain-language diagnostics of the blocks of a network.

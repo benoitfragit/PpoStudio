@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/train_start_tests.cpp
  * @brief The studio's "where Train starts from" line: the checkpoint on disk and the launch

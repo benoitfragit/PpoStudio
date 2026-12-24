@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 add_subdirectory(editor)
 if (NOT PPOSTUDIO_BUILD_DESKTOP)
     return()

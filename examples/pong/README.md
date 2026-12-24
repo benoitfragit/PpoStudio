@@ -101,3 +101,6 @@ In the installation, they are relative to `share/PPOStudio/examples/pong/`.
 | `training.json` | PPO parameters |
 | `curriculum.json` | two stages of ball speed, used when `"curriculumEnabled"` is switched on |
 | `eval/validation.json`, `eval/confirmation.json` | evaluation seeds and pass gates |
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

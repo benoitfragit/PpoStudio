@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/runtime/advantages.hpp
  * @brief Advantage normalization and explained variance shared by every PPOKit rollout.

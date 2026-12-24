@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/view/xray.hpp
  * @brief Decision X-ray files (`ppokit.xray/1`): what a policy saw, the distribution it had,

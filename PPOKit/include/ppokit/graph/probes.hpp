@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/graph/probes.hpp
  * @brief Probes on the blocks of a graph: what each block outputs, and how much gradient

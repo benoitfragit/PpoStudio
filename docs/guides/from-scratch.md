@@ -1228,3 +1228,6 @@ means, saw a training fail, understood why, and fixed it with a curriculum.
 | **Play** shows nothing, or says that it waits for a frame | the lines of `network.json` in step 10 are missing, or another player is already open |
 | **Progress** says *Worth a look: skipped actor steps* | normal from time to time, above all with a large `actor_learning_rate`: `target_kl` does its job (step 7). Lower the learning rate only if the curve does not climb |
 | another message | [Troubleshooting](troubleshooting.md) |
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

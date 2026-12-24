@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/graph/parallel.hpp
  * @brief Threads for the passes of an update: the same arithmetic, shared between threads.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file src/editor/tune_document.cpp
  * @brief The search space, the halving schedule, the summary file and the apply step of

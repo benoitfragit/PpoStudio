@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/editor/train_settings_document.hpp
  * @brief The PPO parameters and probes of a train.json, as the studio edits them (no GUI).

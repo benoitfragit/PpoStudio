@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/tests/train_settings_view_tests.cpp
  * @brief The PPO settings editor, run headless: every group drawn, with and without

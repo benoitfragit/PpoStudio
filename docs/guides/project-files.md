@@ -281,3 +281,6 @@ unchanged graph keeps its checkpoints.
 | `ppokit.bench/1` | `bench --json` |
 | `ppokit.sweep/1`, `ppokit.sweep-summary/1` | sweep spec and its `summary.json` |
 | `ppokit.component/1` | manifest of a component library |
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

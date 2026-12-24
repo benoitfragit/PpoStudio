@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/graph_blocks_tests.cpp
  * @brief Graph blocks: exact gradients against finite differences, masks and empty sets.

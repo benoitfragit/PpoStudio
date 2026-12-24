@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file learning_plateau.hpp
  * @brief A plateau proved by evaluations: the same gate keeps failing without a clear gain.

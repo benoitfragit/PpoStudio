@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Check the complete output of ppokit-new against the last reviewed project.
 # Normalize checkout line endings, as in the original byte comparison.
 cmake_minimum_required(VERSION 3.21)

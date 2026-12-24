@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file viewer/main.cpp
  * @brief ppokit-viewer: a window on the world of a run, drawn by an example's Visualiseur view.

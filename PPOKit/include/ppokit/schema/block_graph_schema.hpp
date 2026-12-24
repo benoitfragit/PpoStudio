@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/schema/block_graph_schema.hpp
  * @brief Actor and critic block graphs of a task, read from `graph.json` (`ppokit.graph/2`).

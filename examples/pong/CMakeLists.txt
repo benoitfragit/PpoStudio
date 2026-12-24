@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # The pong project: its DLL contains the simulation only; ppokit-run owns PPO.
 add_library(pong_environment SHARED src/environment.cpp)
 target_link_libraries(pong_environment PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)

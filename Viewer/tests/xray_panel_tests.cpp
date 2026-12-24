@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/xray_panel_tests.cpp
  * @brief The model of the viewer's decision X-ray panel (viewer/xray_panel.cpp), without a

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/tune_panel.cpp
  * @brief Implementation of the "Find good settings" section (studio/tune_panel.hpp).

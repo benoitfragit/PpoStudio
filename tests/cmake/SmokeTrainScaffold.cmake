@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # cmake -DRUNNER=<ppokit-run> -DPROJECT=<build>/tests/scaffold/NAME -DWORK=<dir> -DNAME=<project name>
 #       -P SmokeTrainScaffold.cmake
 # Trains the generated project in a private runtime folder for a few updates with the build's ppokit-run, then

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/artifact_tests.cpp
  * @brief Versioned artifacts: header round trip, refusals that say what changed, an exact

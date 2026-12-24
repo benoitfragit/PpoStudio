@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/artifacts/artifact.hpp
  * @brief Versioned artifacts: the identity of the networks a checkpoint was trained with.

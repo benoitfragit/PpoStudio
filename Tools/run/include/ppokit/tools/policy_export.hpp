@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/tools/policy_export.hpp
  * @brief "Ship your agent": a trained actor written as one self-contained C99 header.

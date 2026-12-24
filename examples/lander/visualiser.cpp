@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file visualiser.cpp
  * @brief The picture of the lander: one class sends the "world" of task.json, one draws it.

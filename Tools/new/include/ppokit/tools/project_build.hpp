@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/tools/project_build.hpp
  * @brief How a project made by ppokit-new is built: the lines to copy into a terminal.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file visualiser.cpp
  * @brief The @NAME@ Visualiseur: an observer that sends the court after each step, and the

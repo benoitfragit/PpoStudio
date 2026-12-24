@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/runtime/update_threads.hpp
  * @brief The threads a learner offers to the passes of its updates (ppokit/graph/parallel.hpp).

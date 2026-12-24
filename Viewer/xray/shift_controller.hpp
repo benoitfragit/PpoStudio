@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /** @file shift_controller.hpp
  * @brief A single, non-blocking sensitivity request for the paused replay frame.
  */

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/live_weights_tests.cpp
  * @brief Live reward weights: the studio's draft, the request it builds for the control

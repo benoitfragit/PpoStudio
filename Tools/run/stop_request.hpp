@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tools/stop_request.hpp
  * @brief A graceful stop asked from the terminal (Ctrl+C, SIGTERM), merged with the stop of

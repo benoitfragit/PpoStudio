@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # cmake -DNEW=<ppokit-new> -DWORK=<dir> -P CheckNextSteps.cmake
 # What ppokit-new prints after "Created": the lines a newcomer copies, with the name of the
 # folder, the same on every system. This ppokit-new runs from the build tree, so the

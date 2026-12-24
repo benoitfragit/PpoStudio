@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/editor/settings_layout.hpp
  * @brief How a JSON settings file is laid out as a form: plain values in rows, lists of

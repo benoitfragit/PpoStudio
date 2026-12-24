@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/editor/timeline_document.hpp
  * @brief The training time machine as the Studio reads it: the snapshots a run kept of its

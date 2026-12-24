@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tools/ppokit_run_tools.hpp
  * @brief The commands of ppokit-run that need no library of the project: `rewards`, `report`, `sweep`,

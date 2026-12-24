@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/tests/graph_editor_view_tests.cpp
  * @brief The imnodes editor view, run headless: real ImGui and imnodes frames without a

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Release of PPOStudio: push a tag v<major>.<minor>.<patch> on a commit of main whose CI is green.
 #
 # The tag creates a release of this repository, and nothing else: no build, no package, no

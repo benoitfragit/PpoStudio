@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/core/value_normalizer.hpp
  * @brief Normalization of the critic's regression targets (training.json "value_normalization"),

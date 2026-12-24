@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Linux release check. Run from a clone with the baseline tag and a local PPOTrial clone.
 
 python3 tests/ppotrial_compat.py ../PPOTrial /tmp/new-check --baseline v0.4.0

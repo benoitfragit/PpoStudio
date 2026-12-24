@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Command line, replay switching and logical viewport metrics, without a window.
 add_executable(PPOKitViewerOptionsTests viewer_options_tests.cpp "${PROJECT_SOURCE_DIR}/Viewer/playback/viewer_options.cpp"
     "${PROJECT_SOURCE_DIR}/Viewer/playback/replay_switch.cpp")

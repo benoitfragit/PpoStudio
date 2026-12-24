@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file src/editor/learning_guide.cpp
  * @brief Texts of "How it learns" (PPO, MAPPO) and the time shares of a run.

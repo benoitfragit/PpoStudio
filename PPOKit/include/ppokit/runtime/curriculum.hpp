@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/runtime/curriculum.hpp
  * @brief The curriculum of a project: stages from easy to hard, run by ppokit-run.

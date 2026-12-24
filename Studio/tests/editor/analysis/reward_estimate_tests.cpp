@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /** @brief The estimate of a reward over one episode, against sums written out step by step. */
 #include "ppokit/editor/reward_estimate.hpp"
 

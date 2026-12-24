@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/program_failure_tests.cpp
  * @brief Why a program failed, in plain words: read from the last refusal ppokit-run wrote and

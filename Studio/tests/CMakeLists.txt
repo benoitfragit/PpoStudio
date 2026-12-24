@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # The reader of the history and of the timelines, behind the Studio's time machine.
 add_executable(PPOKitTimelineDocumentTests editor/documents/timeline_document_tests.cpp)
 target_link_libraries(PPOKitTimelineDocumentTests PRIVATE PPOKit::Editor)

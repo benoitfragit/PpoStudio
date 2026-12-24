@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/editor/curriculum_document.hpp
  * @brief Editing the curriculum file ppokit-run executes ("ppokit.curriculum/1"): what the

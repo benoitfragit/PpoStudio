@@ -1,6 +1,6 @@
 # PPOStudio: current state
 
-Version 0.9.0. This file says, in a few lines, what works today and what is known not to.
+Version 1.0.0. This file says, in a few lines, what works today and what is known not to.
 The user documentation starts at [docs/mainpage.md](mainpage.md).
 
 ## What is in place
@@ -53,3 +53,6 @@ The user documentation starts at [docs/mainpage.md](mainpage.md).
 - Time budgets (`--max-seconds`, `max_seconds`) limit one invocation; they take no part in
   a curriculum's promotion decision and do not measure convergence. A model is qualified
   by an independent multi-seed evaluation.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

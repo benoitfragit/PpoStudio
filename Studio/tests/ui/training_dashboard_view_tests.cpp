@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/tests/training_dashboard_view_tests.cpp
  * @brief The run dashboard, run headless on a journal written like a live run: every tab

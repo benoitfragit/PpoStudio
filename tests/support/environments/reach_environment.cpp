@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/environments/reach_environment.cpp
  * @brief The reach task (examples/reach/task.hpp) as an environment DLL for ppokit-run,

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file reward_probe.hpp
  * @brief `ppokit-run rewards --probe`: what the game gives for each reward, seen by playing it at random.

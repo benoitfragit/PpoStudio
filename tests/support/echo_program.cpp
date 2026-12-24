@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/support/echo_program.cpp
  * @brief Program started by the process tests: prints its arguments one per line (stdout and

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/graph_editor_view.hpp
  * @brief ImGui + imnodes view of a block graph: a toolbar, the canvas, one panel on its right

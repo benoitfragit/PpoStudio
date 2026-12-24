@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "ppokit/editor/run_assistant.hpp"
 
 #include "ppokit/editor/number_text.hpp"

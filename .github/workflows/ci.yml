@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Build and test PPOStudio on every pull request, on Linux and on Windows.
 #
 # The repository is private, so every minute counts (Windows minutes count double):
@@ -426,7 +428,7 @@ jobs:
             echo "Viewer switching requires two distinct replays" >&2
             exit 1
           fi
-          for file in LICENSE LICENSE-SDK THIRD_PARTY_NOTICES.md \
+          for file in LICENSE THIRD_PARTY_NOTICES.md \
               third_party/nlohmann_json/LICENSE.MIT third_party/rl_tools/LICENSE \
               third_party/Dear_ImGui/LICENSE.txt third_party/ImPlot/LICENSE \
               third_party/imnodes/LICENSE.md third_party/raylib/LICENSE \

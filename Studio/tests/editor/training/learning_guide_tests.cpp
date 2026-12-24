@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/learning_guide_tests.cpp
  * @brief "How it learns" with the numbers of a project, team detection, the MAPPO texts, and

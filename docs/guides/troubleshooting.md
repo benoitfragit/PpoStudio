@@ -283,3 +283,6 @@ critic is not kept: the history keeps the actor of each snapshot (its policy fil
 critic lives in the training checkpoint, 6 (pong) to 15 (team) times larger, kept for the
 newest update only. `timeline --xray` says it once: `X-ray: 15 of 16 snapshots have no critic
 value V(s)`. Expected.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

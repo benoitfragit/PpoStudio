@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/backend/rltools/mlp_probes.hpp
  * @brief Probes on the dense layers of an rl_tools MLP: what each layer outputs, and how

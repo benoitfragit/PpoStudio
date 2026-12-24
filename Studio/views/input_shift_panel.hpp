@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/input_shift_panel.hpp
  * @brief "Try another input", on the Time machine page: which input of the observation to

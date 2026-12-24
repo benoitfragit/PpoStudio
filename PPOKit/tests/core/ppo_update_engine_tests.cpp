@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/ppo_update_engine_tests.cpp
  * @brief Shared update scheduling, rollout preparation and reduction regressions.

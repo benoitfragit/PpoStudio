@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /** @brief `ppokit-run rewards --probe` on a game that refuses to be played wrongly (strict_game_environment.cpp). */
 #include "ppokit/editor/process.hpp"
 #include "ppokit/editor/reward_estimate.hpp"

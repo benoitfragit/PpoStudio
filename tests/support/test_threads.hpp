@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/support/test_threads.hpp
  * @brief Threads for the tests of ppokit/graph/parallel.hpp: a new thread per share at each

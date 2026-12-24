@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/heads/bernoulli.hpp
  * @brief Bernoulli action head: a yes/no decision drawn with probability sigmoid(logit).

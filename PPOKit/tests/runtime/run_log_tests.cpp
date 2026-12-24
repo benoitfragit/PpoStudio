@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/run_log_tests.cpp
  * @brief Reward ledger (per-channel step, episode and cumulative means, weight changes,

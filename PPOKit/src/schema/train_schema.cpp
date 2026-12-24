@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file src/schema/train_schema.cpp
  * @brief Parsing and validation of `train.json` (PPO parameters, optimizer and probes).

@@ -149,3 +149,6 @@ The curriculum ended the training at update 371, checkpoint saved.
 Measured on seed 1: pong 371 updates, team 53, memory 16; validation and confirmation pass
 in the three cases. Do not use `--until-passed` alone with a curriculum: Pong then stopped
 at update 180, still in its first stage, and failed its confirmation (0.61).
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

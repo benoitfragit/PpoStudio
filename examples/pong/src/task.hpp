@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file task.hpp
  * @brief The pong task: a paddle at the bottom of a court returns a bouncing ball.

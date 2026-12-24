@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/file_dialogs.hpp
  * @brief Native folder and file pickers (Windows); elsewhere the studio asks for a typed path.

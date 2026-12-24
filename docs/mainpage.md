@@ -65,7 +65,10 @@ The SDK provides the same task binding through `find_package` and `FetchContent`
 
 ## Licences
 
-Programs, libraries, headers and documentation: the PPOStudio Freeware License
-(`LICENSE`). The C ABI and SDK headers a project needs, and the CMake files it uses: MIT
-(`LICENSE-SDK` lists the files). Dependencies: their own licences
-(`THIRD_PARTY_NOTICES.md`).
+Noncommercial use is free, under the PolyForm Noncommercial License 1.0.0 (`LICENSE`), SDK included. Any
+commercial use needs the agreement of the author first:
+[open an issue on GitHub](https://github.com/benoitfragit/PpoStudio/issues/new). Dependencies: their own
+licences (`THIRD_PARTY_NOTICES.md`).
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

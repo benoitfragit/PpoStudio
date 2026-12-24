@@ -13,3 +13,6 @@ cmake --build build --config Release
 ppokit-run train --project . --updates 100
 ppokit-run eval --project .
 ```
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

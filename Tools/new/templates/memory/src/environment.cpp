@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file environment.cpp
  * @brief @NAME@ simulation adapter for the common ppokit-run learner.

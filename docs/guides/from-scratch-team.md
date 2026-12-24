@@ -972,3 +972,6 @@ team:
 | `door_width must be two numbers` | correct the stage it names in `curriculum.json` |
 | **Play** shows nothing | `components` and `observers` are missing at the end of `network.json` |
 | another message | [Troubleshooting](troubleshooting.md) |
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

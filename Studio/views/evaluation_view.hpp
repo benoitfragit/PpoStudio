@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/evaluation_view.hpp
  * @brief ImGui editor of the evaluation suites of a project (eval/<suite>.json), and their results.

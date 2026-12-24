@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/runtime_tests.cpp
  * @brief Rollout buffer, GAE over episodes, advantage normalization, explained variance

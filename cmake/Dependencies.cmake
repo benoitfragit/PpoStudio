@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Third-party dependencies of PPOStudio, fetched at configure time and pinned.
 #
 #   Always:  nlohmann_json (MIT), rl_tools (MIT, header-only, CPU backend).

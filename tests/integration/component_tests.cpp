@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/component_tests.cpp
  * @brief Component DLLs: loading and its messages, manifests and configurations, the

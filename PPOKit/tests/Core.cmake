@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 add_executable(PPOKitAtomicFileTests artifacts/atomic_file_tests.cpp)
 target_link_libraries(PPOKitAtomicFileTests PRIVATE PPOKit::Artifacts Threads::Threads)
 add_test(NAME PPOKitAtomicFileTests COMMAND PPOKitAtomicFileTests)

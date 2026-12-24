@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file src/schema/network_schema.cpp
  * @brief Parsing of `graph.json` and generation of the rl_tools network types.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file task.hpp
  * @brief The @NAME@ task: a lamp lit at the first step tells which door to take at the end

@@ -252,3 +252,6 @@ For a ready-made search around your current settings, see `ppokit-run tune` in
 - `running` normalization in MAPPO with a memory actor.
 - In the Studio: overlaying the curves of a sweep, and settings for normalization and
   initialization (edit the JSON files).
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

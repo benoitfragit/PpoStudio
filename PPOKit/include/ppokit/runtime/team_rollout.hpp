@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/runtime/team_rollout.hpp
  * @brief Rollout of synchronized agents for MAPPO: one row per agent and team step.

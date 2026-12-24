@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/graph/blocks.hpp
  * @brief Differentiable blocks of PPOKit graphs: dense, entity encoder, masked attention,

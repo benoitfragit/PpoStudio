@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file src/artifacts/atomic_file.cpp
  * @brief Durable, concurrent and atomic file replacement on Windows and POSIX.

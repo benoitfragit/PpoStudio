@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/editor/learning_guide.hpp
  * @brief "How it learns" and "Where the time goes": the texts the studio shows to explain PPO

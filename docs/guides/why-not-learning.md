@@ -199,3 +199,6 @@ ignores that input there: check that it is in a sensible unit and range in `task
 Make the task easier first with a [curriculum](project-files.md#curriculumjson), then check the
 stability options in [Training stability](training-stability.md). An error message rather than a
 bad score: [Troubleshooting](troubleshooting.md).
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

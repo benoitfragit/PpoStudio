@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tools/ppokit_artifact.cpp
  * @brief ppokit-artifact: what a checkpoint holds, and whether it fits a task and a graph.

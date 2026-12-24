@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/core/running_moments.hpp
  * @brief Mean and variance of a stream of numbers, updated one value at a time (Welford) and

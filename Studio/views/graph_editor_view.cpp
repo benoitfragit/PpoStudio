@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/graph_editor_view.cpp
  * @brief Drawing and gesture handling of the block graph editor (ImGui + imnodes).

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/core/ppo_schedules.hpp
  * @brief Optional schedules of a PPO run (training.json): the actor learning rate adapted to

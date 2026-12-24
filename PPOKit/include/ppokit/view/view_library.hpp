@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/view/view_library.hpp
  * @brief The viewer's side of a Visualiseur DLL: load its views, feed one with the frames

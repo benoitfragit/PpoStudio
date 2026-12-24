@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # The templates through the library: the list, the refusals, files that load.
 add_executable(PPOKitScaffoldTests new/scaffold_tests.cpp)
 target_link_libraries(PPOKitScaffoldTests PRIVATE PPOKit::Schema PPOKit::Scaffold)

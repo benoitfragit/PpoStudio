@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file ppokit/view/sdk.hpp
  * @brief C++ SDK of a Visualiseur DLL: the observer that sends frames, and the views that

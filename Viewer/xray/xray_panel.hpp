@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file viewer/xray_panel.hpp
  * @brief The decision X-ray panel of ppokit-viewer: what an agent saw, the distribution it

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/studio_icons.cpp
  * @brief ImDrawList painters of the studio icons and the buttons that show them.

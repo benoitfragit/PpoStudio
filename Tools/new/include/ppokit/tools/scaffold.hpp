@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/tools/scaffold.hpp
  * @brief Writes a new project that already trains: what ppokit-new and the studio's

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/editor/number_text.hpp
  * @brief Numbers as text, the same bytes whatever the process locale (LC_NUMERIC).

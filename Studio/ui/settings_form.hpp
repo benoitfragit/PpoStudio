@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/settings_form.hpp
  * @brief Draws a JSON settings object as a form, the way the Training page shows PPO

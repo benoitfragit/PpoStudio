@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/tests/pong_demo_tests.cpp
  * @brief The one-click Pong demo of the start screen, headless, with the real ppokit-run: a

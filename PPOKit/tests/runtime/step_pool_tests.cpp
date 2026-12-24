@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/step_pool_tests.cpp
  * @brief StepPool: every item runs once per Run, always on the same thread and never on two

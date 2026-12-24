@@ -209,3 +209,6 @@ on seed 1 this took 371 updates and the confirmation passed.
 
 More options (normalization, schedules, gradient clipping): [Training stability](guides/training-stability.md).
 All commands and flags: [Command line](guides/cli.md).
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->
