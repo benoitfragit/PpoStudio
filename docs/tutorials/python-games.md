@@ -1,5 +1,7 @@
 # Teach an AI to play Flappy Bird, in Python
 
+[Documentation](../README.md) › Tutorials
+
 In this guide, you take a game that already exists, **Flappy Bird**, and teach an AI to play it. The game comes from the
 internet, in Python. Once PPOStudio is installed, you write no C++ and build nothing. Then you teach **two birds to fly
 together**, without touching each other:
@@ -28,7 +30,7 @@ lists the usual messages.
 
 ## 1. Get the game
 
-You need **PPOStudio**, installed as in [step 0 of From scratch](from-scratch.md#0-install-ppostudio), and **Python 3.10
+You need **PPOStudio**, installed as in [Install](../install.md), and **Python 3.10
 or newer**. Open a terminal. In each new one, first type the line that lets it find PPOStudio: `export
 PATH="$HOME/ppostudio/bin:$PATH"` on Linux, `$env:Path = "$HOME\ppostudio\bin;$env:Path"` on Windows. Then create a
 folder with its own Python:
@@ -717,7 +719,7 @@ Good to know:
 - **Pictures.** A game that shows only an image is not a good choice here: PPOStudio learns from numbers.
 - **Speed.** Each game runs in its own Python. As many `environments` as your computer has processors is a good start.
 - **Your trained bird elsewhere.** `ppokit-run export` writes the actor in one C file: see [Ship your
-  agent](ship-your-agent.md).
+  agent](../guides/ship-your-agent.md).
 
 ## Something goes wrong
 
@@ -732,7 +734,11 @@ Good to know:
 | `it reads raw observations, task.json now normalizes some` | you changed `normalize` after the training: train again with `--fresh` |
 | `it was trained for the task` | the folder `checkpoints` comes from another project: train with `--fresh` |
 | no window with `play` | give `render_mode` to the game in `make()`, and check that you are not on a computer without a screen |
-| it does not learn | the three lines of step 8, then [My agent does not learn](why-not-learning.md) |
+| it does not learn | the three lines of step 8, then [My agent does not learn](../guides/why-not-learning.md) |
+
+---
+
+← [From scratch, part 2](from-scratch-team.md) · [All the documentation](../README.md) · [Write your own game](write-your-own-game.md) →
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit
 SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

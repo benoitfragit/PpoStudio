@@ -1,5 +1,7 @@
 # Network blocks
 
+[Documentation](../README.md) › Reference
+
 `network.json` (schema `ppokit.graph/2`) describes the actor and the critic as **blocks**
 (nodes) joined by **wires** (edges). The graph is built when the file is loaded: no
 recompilation. Sizes are inferred and checked once, every buffer is allocated then, and a
@@ -60,7 +62,7 @@ Root keys besides `actor` and `critic`:
 
 | Key | Meaning |
 |---|---|
-| `initialization` | `"uniform"` (default) or `"orthogonal"`; see [Training stability](training-stability.md) |
+| `initialization` | `"uniform"` (default) or `"orthogonal"`; see [Training stability](../guides/training-stability.md) |
 | `team_critic` | how the centralized critic's input is built for a team; see [below](#the-team-critic-mappo) |
 | `components` | component libraries the graphs use |
 | `observers` | a third graph that feeds the viewer from the `world` groups; it never trains |
@@ -436,7 +438,7 @@ Each part fills a group of `"critic"` in `task.json`. The width of `own`, `mean`
 is the width of the `features` block. The members of an episode are the agents present at
 its first step; a row that was never present is ignored (no action, no update).
 
-See [MAPPO step by step](../tutorial-mappo.md) for a worked example.
+See [MAPPO step by step](../tutorials/mappo-step-by-step.md) for a worked example.
 
 ## Component DLLs
 

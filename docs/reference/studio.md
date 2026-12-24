@@ -1,6 +1,8 @@
 # The Studio: `ppokit-studio`
 
-New to PPOStudio? [Your first agent, in pictures](first-agent.md) shows these pages in use.
+[Documentation](../README.md) › Reference
+
+New to PPOStudio? [Your first agent, in pictures](../tutorials/first-agent.md) shows these pages in use.
 
 `ppokit-studio` is the desktop front end of a project folder. It reads and writes the same
 files as the command line, and its Train, Evaluate and Play buttons run `ppokit-run` in
@@ -13,9 +15,25 @@ ppokit-studio path/to/mypong       # open that project
 ppokit-studio --check task.json network.json   # validate a network, no window ("valid: network.json")
 ```
 
+| You look for | Go to |
+|---|---|
+| how to open or create a project | [Start screen](#start-screen) |
+| the buttons at the top, the launch settings, the menu | [The project window](#the-project-window) |
+| where the project stands | [Overview](#overview) |
+| what the agent sees, does and wins, and the curriculum | [Environment](#environment) |
+| the drawing of the actor and the critic | [Network](#network) |
+| the PPO settings, and how to find better ones | [Training: Settings](#training-settings) |
+| the curves of a training | [Training: Progress](#training-progress) |
+| how the agent learned | [Training: Time machine](#training-time-machine) |
+| the exam of the agent | [Evaluation](#evaluation) |
+| what the program printed | [Console](#console) |
+| pause, stop, change a weight while it trains | [Live weights and stopping](#live-weights-and-stopping) |
+
 ## Start screen
 
 **Question: which project do I work on?**
+
+![The start screen: Watch an AI learn Pong, Open project, New project](../images/studio/studio-start.png)
 
 **Watch an AI learn Pong** opens a ready project and trains it at once, with the player beside
 the curves. Training stops when the agent wins all 64 validation games, about 2 to 4 seconds on
@@ -74,6 +92,8 @@ the project asks for it, as Pong does). Behind **Show N advanced settings**: pro
 policy evaluated and played (BEST, LATEST, a custom file) and how long Studio waits for a stopped
 training.
 
+![The panel of the launch settings: Start, Length and History](../images/studio/studio-launch-settings.png)
+
 For a single-agent project that trains with `ppokit-run` and `ppokit_graph_network`,
 check **Launch settings → Show N advanced settings → Probes** and choose the interval in updates (initially 10).
 Inspect the results in **Training → Progress → Probes**. Smaller intervals grow the journal faster.
@@ -103,6 +123,8 @@ hover over it.
 
 ### Overview
 
+![The Overview of a trained Pong: its curve, its BEST, its last evaluation, and one line per part of the project](../images/studio/studio-overview.png)
+
 First the agent. **Last training** says when it ran and for how long, and draws the mean episode
 reward, with three figures (BEST, LATEST, the last evaluation) and, with a curriculum, the
 current stage. **Open progress** shows the full curves. A project that came with its model
@@ -115,6 +137,8 @@ update as boxes (collect, advantages, policy, critic, repeat) with the project's
 a team it adds what MAPPO changes.
 
 ### Environment
+
+![The Task tab: five values seen, one choice, two rewards with their weights and what they are worth](../images/studio/studio-task.png)
 
 **Task** shows `task.json`: what the agent sees, what it controls, what it is rewarded for (a table:
 **Reward**, **Name**, **Weight**, [**Seen from the start**](#what-each-reward-is-worth)) and the metrics it is judged on. Type a new weight: it is saved in
@@ -142,7 +166,7 @@ curriculum if there is one. So this is an estimate, not a score to expect:
   is often negative here. In one channel that mixes a cost of each step with a prize on the way, the prize is
   spread over the steps too: give it a channel of its own;
 - **not seen** means that random play never got it, **not a number** that the game has a fault to fix, and
-  **guides only** marks a [potential](training-stability.md).
+  **guides only** marks a [potential](../guides/training-stability.md).
 
 **Longest episode** is the longest one random play met. When random play always ends early, as in Pong, type the time
 limit of your game: it changes the estimates, not the game. **Reset** goes back to
@@ -182,6 +206,8 @@ train further."
 
 ### Network
 
+![The actor of Pong: two inputs, a concat, an MLP and a categorical head. The line below says Ready to train](../images/studio/studio-network.png)
+
 The actor and critic graphs of `network.json`, and the Observers canvas (what feeds the
 viewer). Without that file the page is an empty drawing, and Train waits for it. "+ Add block" opens the palette; drag a block onto the canvas or onto a wire.
 Drag from pin to pin to wire. Double-click a block for its settings. Delete removes,
@@ -194,6 +220,8 @@ Components are the "Custom" family; "Add a DLL..." copies a library into `compon
 Block reference: [Network blocks](blocks.md).
 
 ### Training: Settings
+
+![The five settings that matter most, then Find good settings and Try a change](../images/studio/studio-settings.png)
 
 This tab edits the PPO settings in `training.json`. A status line says whether the values work
 together. The five settings that matter most come first (learning rate, horizon, data per update,
@@ -234,12 +262,14 @@ one on the same seeds, on copies of the project, then says *better*, *worse* or 
 shown*. Each trial takes seeds that no trial of the project used. After a gain, **Confirm on N new
 seeds** repeats the same comparison and answers *Confirmed* or *Not confirmed*: a value picked because
 it won may only have been lucky. **Use** puts the value in the page, and **Save** keeps it. Example and
-advice: [My agent does not learn, step 5](why-not-learning.md#5-repeat-on-several-seeds). The seed
+advice: [My agent does not learn, step 5](../guides/why-not-learning.md#5-repeat-on-several-seeds). The seed
 and the data per update are not offered: at the same number of updates, more data is more
 experience, not a better setting. A verdict made before the project changed says so. Each
 trial keeps its runs in `checkpoints/seed-trials/`: you can delete that folder to free space.
 
 ### Training: Progress
+
+![The Progress tab: the verdict Going well, the curve of the return, and where the return comes from](../images/studio/studio-progress.png)
 
 The curves and the health of the last training, live while it runs, read from
 `checkpoints/metrics.jsonl`. A summary line says in plain words whether it goes well and, once the
@@ -298,9 +328,11 @@ Six tabs give the detail:
   changes. See [comparison checks and limitations](cli.md#compare).
 
 Train opens the player beside the curves; close it to give them the full width. "Open viewer" starts `ppokit-viewer` on the run's world. The verdicts are explained in
-[PPO step by step](../tutorial-ppo.md#5-read-the-run-the-health-verdicts).
+[PPO step by step](../tutorials/ppo-step-by-step.md#5-read-the-run-the-health-verdicts).
 
 ### Training: Time machine
+
+![The Time machine: one point for each snapshot, and the sentence It clicked at update 150](../images/studio/studio-time-machine.png)
 
 The same seeded episodes replayed by the policy of update 0, 25, 50...: how the agent
 learned and where it clicked. It needs a learning history: tick **Keep learning
@@ -332,6 +364,8 @@ unsaved edits included, since a build saves them first); the task contract chang
 file does not record its suite and task and cannot be checked.
 
 ### Evaluation
+
+![The Evaluation page: 8 seeds of 4 games, pass if success.rate is at least 0.95, and the results of the training](../images/studio/studio-evaluation.png)
 
 One tab per suite of `eval/`, and **+ Add suite**. A suite is a test: games the agent never trained
 on, and what it must reach. **Evaluate now** plays the suite shown; **Evaluate** in the top bar plays
@@ -369,7 +403,7 @@ boundary. A training started from a terminal is not supervised: the top bar says
 elsewhere", Train is dimmed until it ends, and the Progress tab follows its journal. To pause it and
 change its weights from the Studio, choose **... > Connect a terminal run** on the Progress tab (a
 link on the page itself before the first curves), then start it with the argument that
-**Copy --control argument** gives. A program of yours that keeps [its own loop](your-own-loop.md) connects the same way.
+**Copy --control argument** gives. A program of yours that keeps [its own loop](../tutorials/your-own-loop.md) connects the same way.
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit
 SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

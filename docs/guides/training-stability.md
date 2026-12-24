@@ -1,5 +1,7 @@
 # Training stability
 
+[Documentation](../README.md) › Guides
+
 Options that make PPO and MAPPO training more stable, and the two tools that tell you
 whether you need them: `ppokit-run rewards` and `ppokit-run sweep`.
 
@@ -8,7 +10,7 @@ or `network.json`, a project trains, loads and evaluates exactly as before: same
 bytes, same journal, same replays.
 
 Start simple. Train with the defaults, read the health verdicts
-([PPO step by step](../tutorial-ppo.md)), and switch on one option at a time, checked by a
+([PPO step by step](../tutorials/ppo-step-by-step.md)), and switch on one option at a time, checked by a
 sweep on several seeds.
 
 ## Summary
@@ -134,7 +136,7 @@ The default template (`reach`) writes this `training.json`:
 | `max_gradient_norm` | 0.5 |
 | `entropy_coefficient` | 0.01 |
 
-The other templates differ slightly ([Templates](templates.md)). The options of this page
+The other templates differ slightly ([Templates](../reference/templates.md)). The options of this page
 (normalization, adaptive rate, entropy schedule, orthogonal initialization) stay at their
 defaults: switch them on per project, after a sweep shows they help on that project.
 
@@ -169,7 +171,7 @@ correlation with the return, non-finite values, then verdicts. Below 100 steps o
 | high variance | variance > 90 % of the total variance with less than 50 % of the signal |
 | contradictory | correlation with the episode return < −0.5 (needs 10 episodes) |
 
-Real output on a trained Pong project is in [the CLI guide](cli.md).
+Real output on a trained Pong project is in [the CLI guide](../reference/cli.md).
 
 ### Constraints
 
@@ -210,7 +212,7 @@ Each run (settings × weights × seed) trains a **copy** of the project without 
 checkpoints (`train --fresh --updates N`), evaluates it independently
 (`eval --suite S --model LATEST`) and writes `result.json`. The copy holds real files where
 the project has symbolic links, and must write only inside itself
-([Copies of a project](cli.md#copies-of-a-project)). `summary.json` and `summary.txt` rank
+([Copies of a project](../reference/cli.md#copies-of-a-project)). `summary.json` and `summary.txt` rank
 the configurations by fewer failed seeds first (a run that gives no score), then by the mean
 of the criterion over the evaluated seeds (with median, deviation, min, max, mean return,
 gates passed, transitions and transitions/s): a failed seed counts against its
@@ -229,13 +231,13 @@ configuration.
 - Seeds range from 0 to 4294967295.
 - `rank_by` is any metric the suite reports, built-in or of the task, and a `weights`
   variant trains its copies with `train --reward-weights` (see
-  [the CLI guide](cli.md)).
+  [the CLI guide](../reference/cli.md)).
 
 To know whether a difference is more than the luck of the seeds, add a
-[`reference`](cli.md#is-the-difference-more-than-luck) to the spec, with at least 6 seeds.
+[`reference`](../reference/cli.md#is-the-difference-more-than-luck) to the spec, with at least 6 seeds.
 
 For a ready-made search around your current settings, see `ppokit-run tune` in
-[the CLI guide](cli.md).
+[the CLI guide](../reference/cli.md).
 
 ## Compatibility notes
 

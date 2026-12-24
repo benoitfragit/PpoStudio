@@ -1,5 +1,7 @@
 # Project files
 
+[Documentation](../README.md) › Reference
+
 A project is one folder. Everything a trained agent needs lives in it, and every file
 starts with its schema. Unknown keys are errors, so a typo never changes a layout
 silently.
@@ -86,11 +88,11 @@ hash of it: a library built from another `task.json` is refused ("rebuild the li
 |---|---|
 | `name`, `namespace` | task name; C++ namespace of the generated header |
 | `agents` | `min`, `max`: a team when `max` > 1 (MAPPO); absent for one agent |
-| `observation` | groups, in order. A group has `fields` (names) or `size` (a count), or is a `set` with `capacity`, `fields` (or `features`) and `mask` (`"none"`, `"last"`, a field name or index). Optional `normalize` ([Training stability](training-stability.md#observation-normalization)) |
-| `critic` | groups the centralized critic of a team reads (`size` each); see [MAPPO](../tutorial-mappo.md) |
+| `observation` | groups, in order. A group has `fields` (names) or `size` (a count), or is a `set` with `capacity`, `fields` (or `features`) and `mask` (`"none"`, `"last"`, a field name or index). Optional `normalize` ([Training stability](../guides/training-stability.md#observation-normalization)) |
+| `critic` | groups the centralized critic of a team reads (`size` each); see [MAPPO](../tutorials/mappo-step-by-step.md) |
 | `world` | groups only the viewer and the observers read; the policy never sees them |
 | `actions` | groups with a `head`: `gaussian` (`bounds`, `map`: `clip` or `none`), `bernoulli` (`on_zero`), `categorical` (`categories`, optional `mask`: a plain observation group with one flag per category). `names` or `size`. Optional `active`: `{"brake": {"when": "rollout", "above": 0.5}}` (or `at_most`): an inactive component is not drawn and takes no part in the loss |
-| `rewards` | channels, in order: `label`, default `weight` (compiled into a C++ environment library: rebuild after a change, or change it on the Task page of the Studio), `potential` (shaping, see [Training stability](training-stability.md#potential-based-channel)) |
+| `rewards` | channels, in order: `label`, default `weight` (compiled into a C++ environment library: rebuild after a change, or change it on the Task page of the Studio), `potential` (shaping, see [Training stability](../guides/training-stability.md#potential-based-channel)) |
 | `metrics` | per-episode values the environment reports: `kind` `flag` (gives `<m>.rate` in evaluations) or `number` (gives `<m>.mean`); optional `label`, `unit` |
 | `scenario` | settings a curriculum may change: `type` `float`, `int` (`range`, `default`), `bool`, `enum` (`values`) |
 | `contract` | optional name of the environment the networks are trained in (for instance an aircraft and its version); a checkpoint of another contract needs [`transfer`](cli.md#transfer) |
@@ -114,7 +116,7 @@ The actor, the critic, optional `team_critic`, `components`, `observers` and
 
 | Key | Default | Range | Meaning |
 |---|---|---|---|
-| `gamma` | 0.99 | 0 to 1 | discount of future rewards |
+| `gamma` | 0.99 | 0 to 1 | discount of future rewards: how far ahead the agent looks (**Horizon** in the Studio) |
 | `lambda` | 0.95 | 0 to 1 | GAE bias/variance trade-off |
 | `rollout_steps` | 2048 | 1 to 1048576 | steps collected per update (team steps for a team) |
 | `environments` | 1 | 1 to 256 | environments stepped together; the rollout is shared between them |
@@ -125,7 +127,7 @@ The actor, the critic, optional `team_critic`, `components`, `observers` and
 | `critic_learning_rate` | 1e-3 | 1e-7 to 0.1 | Adam step of the critic |
 | `clip` | 0.2 | 0.01 to 1 | PPO clip range |
 | `target_kl` | 0 (off) | 0 to 1 | KL guard: a minibatch beyond 1.5 × target skips its actor step |
-| `learning_rate_schedule` | `constant` | `constant`, `kl_adaptive` | see [Training stability](training-stability.md#step-size) |
+| `learning_rate_schedule` | `constant` | `constant`, `kl_adaptive` | see [Training stability](../guides/training-stability.md#step-size) |
 | `minimum_actor_learning_rate`, `maximum_actor_learning_rate` | 1e-6, 1e-2 | 1e-7 to 0.1 | bounds of the adaptive rate |
 | `entropy_coefficient` | 0 | 0 to 0.5 | bonus for exploring |
 | `entropy_schedule` | `constant` | `constant`, `linear`, `exponential` | |
@@ -142,7 +144,7 @@ The actor, the critic, optional `team_critic`, `components`, `observers` and
 `optimizer`: `adam` is `reference` (default) or `rltools`, with an optional `epsilon`
 (default 1e-8, or 1e-7 for `rltools`). `probes.every`: measure the network blocks of a **team**
 every N updates (the Studio's Probes tab); off without the section. A single agent trained by
-`ppokit-run` ignores it: use `train --probe-every N`, or **Launch settings → Probes** in Studio. An agent in [your own loop](your-own-loop.md) follows it. A curriculum is not declared
+`ppokit-run` ignores it: use `train --probe-every N`, or **Launch settings → Probes** in Studio. An agent in [your own loop](../tutorials/your-own-loop.md) follows it. A curriculum is not declared
 here: it is `curriculum.json`.
 
 A mistyped key is reported with a suggestion, for example
@@ -152,7 +154,7 @@ A mistyped key is reported with a suggestion, for example
 
 `"environment": "game.py"` names a Python file, in the folder of the project, instead of a library. There is nothing to build. The file
 has a function `make(render_mode=None)` that returns a Gymnasium environment, or a PettingZoo parallel environment for
-a team. [Teach an AI to play Flappy Bird](python-games.md) is the tutorial.
+a team. [Teach an AI to play Flappy Bird](../tutorials/python-games.md) is the tutorial.
 
 | What | How it works |
 |---|---|

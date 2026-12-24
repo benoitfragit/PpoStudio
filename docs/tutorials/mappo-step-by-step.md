@@ -1,13 +1,15 @@
 # MAPPO step by step on the team template
 
+[Documentation](../README.md) › Tutorials
+
 MAPPO is PPO for a team: several agents act together, one actor network is shared by all
 of them, and the critic sees the whole team. This page walks through the `team` template.
-Read [PPO step by step](tutorial-ppo.md) first: everything there still holds. To write a team yourself, from an empty
-folder, follow [From scratch, part 2](guides/from-scratch-team.md).
+Read [PPO step by step](ppo-step-by-step.md) first: everything there still holds. To write a team yourself, from an empty
+folder, follow [From scratch, part 2](from-scratch-team.md).
 
 ## 1. Create, build, train
 
-With PPOStudio installed as in the [quickstart](../README.md):
+With PPOStudio installed as in the [quickstart](quickstart.md):
 
 ```sh
 ppokit-new squad --template team
@@ -72,6 +74,8 @@ achieves.
 
 ## 3. One shared actor
 
+![The actor of the team in the Studio: three inputs, two entity encoders, attention and pooling, then one summary](../images/studio/studio-team-actor.png)
+
 The actor of `network.json` is applied to each agent's own observation, with the same
 weights. It reads the sets with blocks that do not care how many entities are present, nor
 in which order:
@@ -90,7 +94,7 @@ own --------------------------------------------------------------------+
 - `masked_pool`: the mean or the maximum over present entities.
 
 A `set_attention` block (entities looking at each other) is also available; it is not used
-here. See [Network blocks](guides/blocks.md#sets-entity_encoder-masked_attention-masked_pool-set_attention).
+here. See [Network blocks](../reference/blocks.md#sets-entity_encoder-masked_attention-masked_pool-set_attention).
 
 ## 4. A centralized critic
 
@@ -117,6 +121,8 @@ times faster on this small game. What *is* required is that the agents see each 
 with the mates set masked and `target_lead` zeroed, no seed passed in 600 updates.
 
 ## 5. One update
+
+![One update of MAPPO in the Studio: the boxes of PPO, then one actor for all the agents and one critic that judges the team](../images/studio/studio-mappo-update.png)
 
 With `rollout_steps` 1024 and 3 agents, an update collects 1024 team steps, that is 3072
 rows (one per agent and step). Each agent's rows form its own trajectory for GAE; the
@@ -188,14 +194,14 @@ ppokit-run xray-audit --project . --policy checkpoints/policy.ppokit \
 
 Exit code 0 means that all 1056 decisions were reproduced, 352 for each of the three agents.
 `critic_values_checked` says that the critic's values were too. Details:
-[`xray-audit`](guides/cli.md#xray-audit).
+[`xray-audit`](../reference/cli.md#xray-audit).
 
-**It does not learn?** Follow [My agent does not learn](guides/why-not-learning.md). To record the
+**It does not learn?** Follow [My agent does not learn](../guides/why-not-learning.md). To record the
 Probes of a team, tick **Training → Settings → Show N advanced settings → Probe the network blocks**.
 
 **Export.** `ppokit-run export` writes the actor one agent runs, sets and attention
 included, as one C99 header: keep one state per agent (see
-[Ship your agent](guides/ship-your-agent.md)).
+[Ship your agent](../guides/ship-your-agent.md)).
 
 ## 7. Make it yours
 
@@ -205,6 +211,10 @@ included, as one C99 header: keep one state per agent (see
 - The critic of a team keeps no memory: a `gru` or `lstm` there is refused. Put memory in
   the actor; `team_critic.features` may follow it.
 - The team may change size between episodes (a curriculum stage), not within one.
+
+---
+
+← [PPO step by step](ppo-step-by-step.md) · [All the documentation](../README.md)
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit
 SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

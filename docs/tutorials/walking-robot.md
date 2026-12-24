@@ -1,5 +1,7 @@
 # Teach a robot to walk, then to run
 
+[Documentation](../README.md) › Tutorials
+
 ![The same robot three times: it limps on one leg, it walks on both, it runs](../images/walking-robot/robot-three-gaits.gif)
 
 A robot with two legs, six motors, and nobody to tell it how to walk. It learns alone, on your computer, without a graphics card.
@@ -28,7 +30,7 @@ runs it, it only takes the place of the pilot, as in [Bring your own loop](your-
 | **stride** | one step of the right leg, then one of the left leg |
 
 You need Windows or Linux on a usual PC (x86-64), a C++ compiler, CMake, and PPOStudio installed in `$HOME/ppostudio`
-(see [Build options](../../README.md#build-options)).
+(see [Install](../install.md)).
 
 ## 1. Build the robot
 
@@ -189,6 +191,10 @@ each update.
    say that the robot limps.
 
 A real robot learns in a simulator like this one, never on the machine itself: it falls thousands of times before it walks.
+
+---
+
+← [Bring your own loop](your-own-loop.md) · [All the documentation](../README.md) · [PPO step by step](ppo-step-by-step.md) →
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit
 SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

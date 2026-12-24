@@ -27,7 +27,7 @@
  * the fill value, an attention that adds the fill value to their scores and softmaxes over
  * every entity. With no present entity these networks output what those weights expect
  * (the fill value propagates), where the default masking outputs zeros.
- * User guide: docs/guides/blocks.md.
+ * User guide: docs/reference/blocks.md.
  */
 #pragma once
 

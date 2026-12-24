@@ -26,7 +26,7 @@
  *        "conv1d" with "filters", "kernel" and "padding" to convolve a vector laid out as a line,
  *        "conv2d" with "height" and "width" for a vector laid out as a grid, and "gru" with
  *        "width" for a memory of the earlier steps of the episode; "layer_norm" and "add" for
- *        normalized and residual layers: docs/guides/blocks.md lists every block)
+ *        normalized and residual layers: docs/reference/blocks.md lists every block)
  *       "trunk":  { "type": "mlp", "layers": 2, "width": 128, "activation": "tanh" },
  *       "policy": { "type": "gaussian_head" }
  *     },

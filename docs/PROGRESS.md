@@ -1,7 +1,7 @@
 # PPOStudio: current state
 
 Version 1.3.0. This file says, in a few lines, what works today and what is known not to.
-The user documentation starts at [docs/mainpage.md](mainpage.md).
+The user documentation starts at [the documentation](README.md).
 
 ## What is in place
 
@@ -10,17 +10,17 @@ The user documentation starts at [docs/mainpage.md](mainpage.md).
   A project is a folder of JSON files (`project.json`, `task.json`, `network.json`,
   `training.json`, evaluation suites) and an environment: a library built from C++, or a Python file.
 - **Python games.** A Gymnasium environment, or a PettingZoo parallel one for a team, trains and plays without
-  C++ and without a build; see [docs/guides/python-games.md](guides/python-games.md).
+  C++ and without a build; see [Flappy Bird, in Python](tutorials/python-games.md).
 - **Programs with their own loop.** `ppokit::host::Agent` learns inside a C++ program, for one agent and one world,
-  without curriculum nor evaluation; see [docs/guides/your-own-loop.md](guides/your-own-loop.md).
+  without curriculum nor evaluation; see [Bring your own loop](tutorials/your-own-loop.md).
 - **Algorithms.** PPO for a single agent (Gaussian, Bernoulli and categorical heads, GAE,
   clipped surrogate, KL guard, value normalization) and MAPPO for teams (shared actor,
   centralized critic built from the `team_critic` section, masked sets of agents).
 - **Networks as graphs.** Dense, entity encoder, masked attention, set attention, pooling,
   conv1d, conv2d, pool2d, embedding, GRU, LSTM and native components, described in
-  `network.json` and edited in the Studio. See [docs/guides/blocks.md](guides/blocks.md).
+  `network.json` and edited in the Studio. See [Network blocks](reference/blocks.md).
 - **Templates.** `ppokit-new --template reach|pong|team|memory` writes a project that
-  already trains; see [docs/guides/templates.md](guides/templates.md).
+  already trains; see [Templates](reference/templates.md).
 - **Two models per project.** LATEST is what training resumes and overwrites; BEST is
   replaced only by a policy that passes the evaluation gates and ranks higher.
 - **Evaluation with gates.** Suites of seeds and gates; exit code 3 when a gate fails.
@@ -28,21 +28,21 @@ The user documentation starts at [docs/mainpage.md](mainpage.md).
   stages by blocks counted per stage or over the whole run (`rehearsal_clock`).
 - **Inspection.** Replays and X-ray files for the viewer, `timeline`, `rewards` (reward
   channel diagnosis), `report` (one HTML page), `bench`. Single-agent graph PPO can
-  record block measurements with `--probe-every`. Use [xray-shift](guides/cli.md#xray-shift)
+  record block measurements with `--probe-every`. Use [xray-shift](reference/cli.md#xray-shift)
   to compare categorical decisions before and after a bounded input change.
-- **Diagnosis.** The [learning assistant](guides/cli.md#learning-assistant) lists supported
+- **Diagnosis.** The [learning assistant](reference/cli.md#learning-assistant) lists supported
   hypotheses with a follow-up test, in the report and in Studio, or says that it found no known problem pattern.
-  [`compare`](guides/cli.md#compare) overlays two runs and checks paired evaluations.
-- **Tuning.** [`sweep`](guides/cli.md#sweep) compares training settings and reward
+  [`compare`](reference/cli.md#compare) overlays two runs and checks paired evaluations.
+- **Tuning.** [`sweep`](reference/cli.md#sweep) compares training settings and reward
   weights across seeds, can rank runs by a task metric and says whether a difference with a
   `reference` is more than luck. `tune` performs a short
   search around the current settings.
 - **Tools in the Studio.** Watch an AI learn Pong in one click, change the weight of a reward for the
   next training, see what each reward is worth over an episode, try one change on several seeds and confirm it on new ones, open the report, try another
-  input in a replay. See [Studio](guides/studio.md) and [My agent does not learn](guides/why-not-learning.md).
+  input in a replay. See [Studio](reference/studio.md) and [My agent does not learn](guides/why-not-learning.md).
 - **Shipping.** `export` writes the trained actor as one self-contained C99 header, written to follow MISRA C, with
   a test for the target board and a report of its memory and operations; see
-  [docs/guides/ship-your-agent.md](guides/ship-your-agent.md).
+  [Ship your agent](guides/ship-your-agent.md).
 - **Formats.** Checkpoints `ppokit.artifact/1`, BEST manifests `ppokit.best/2`, generations
   `ppokit.generation/2`. Older formats are not read.
 

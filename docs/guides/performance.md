@@ -1,5 +1,7 @@
 # Performance
 
+[Documentation](../README.md) › Guides
+
 Training time splits into **collection** (the actor decides, the environment steps, the
 learner records) and the **update** (the PPO epochs). `ppokit-run bench` measures both,
 plus the time of one decision, on a temporary copy of the project.

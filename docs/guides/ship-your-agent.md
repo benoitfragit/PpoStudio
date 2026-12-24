@@ -1,5 +1,7 @@
 # Ship your agent: `ppokit-run export`
 
+[Documentation](../README.md) › Guides
+
 Once a policy is good enough, put it in your game without PPOStudio: `export` writes the
 trained actor as **one C99 header**, in the style of the stb libraries. It needs only the
 standard headers of C, allocates nothing, and plays the deterministic action
@@ -102,7 +104,7 @@ The ball is to the left and falling: the paddle goes left. With MSVC: `cl /O2 ga
 
 A complete game driven by the exported agent, about 110 lines of C:
 [pong_game.c](../../examples/pong/c/pong_game.c), explained in
-[Your first agent, step 7](first-agent.md#7-put-the-agent-in-your-game-in-plain-c).
+[Your first agent, step 7](../tutorials/first-agent.md#7-put-the-agent-in-your-game-in-plain-c).
 
 ## When the agent refuses
 

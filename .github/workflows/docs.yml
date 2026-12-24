@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# The links, the titles and the pictures of the documentation, on every pull request: a page may name any
+# file of the repository. Nothing is built. ci.yml follows the commands of the tutorials.
+name: Documentation
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  links:
+    name: Links and pictures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/docs_check.py

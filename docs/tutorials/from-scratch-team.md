@@ -1,5 +1,7 @@
 # From scratch, part 2: your first team
 
+[Documentation](../README.md) › Tutorials
+
 In [part 1](from-scratch.md), one robot learned to reach a star. Now there are **two robots**, and the door is locked.
 A button opens it, only while somebody stands on it. One robot must hold the button so that the other one can go
 through. Alone, nobody can win.
@@ -949,10 +951,10 @@ found by themselves who does what. Then you removed each idea, and saw what it w
 | You want to | Do this |
 |---|---|
 | **a harder game** | make the button smaller, or give each game two buttons that must be held together |
-| **three robots or more** | `Agents`, `agents` in `task.json`, `SomeoneOnButton`, which looks at two robots, `RobotCount` and the circles in `visualiser.cpp`, and `mate`: a list of mates is a *set*. [MAPPO step by step](../tutorial-mappo.md) shows a team of 2 or 3 with sets and attention |
-| see what each robot saw when it decided | the Decision X-ray, in [MAPPO step by step](../tutorial-mappo.md#6-what-to-watch): the key Tab goes from one robot to the other |
-| put the team in your own program | [Ship your agent](ship-your-agent.md): each robot runs the same exported actor |
-| know every block, or every field of every file | [Network blocks](blocks.md#the-team-critic-mappo), [Project files](project-files.md) |
+| **three robots or more** | `Agents`, `agents` in `task.json`, `SomeoneOnButton`, which looks at two robots, `RobotCount` and the circles in `visualiser.cpp`, and `mate`: a list of mates is a *set*. [MAPPO step by step](mappo-step-by-step.md) shows a team of 2 or 3 with sets and attention |
+| see what each robot saw when it decided | the Decision X-ray, in [MAPPO step by step](mappo-step-by-step.md#6-what-to-watch): the key Tab goes from one robot to the other |
+| put the team in your own program | [Ship your agent](../guides/ship-your-agent.md): each robot runs the same exported actor |
+| know every block, or every field of every file | [Network blocks](../reference/blocks.md#the-team-critic-mappo), [Project files](../reference/project-files.md) |
 
 ## Something goes wrong
 
@@ -971,7 +973,11 @@ team:
 | both robots go to the button, or both to the door | normal at the start of a lesson. If it lasts, check the signs in piece 7: it is always *the thing* minus `me` |
 | `door_width must be two numbers` | correct the stage it names in `curriculum.json` |
 | **Play** shows nothing | `components` and `observers` are missing at the end of `network.json` |
-| another message | [Troubleshooting](troubleshooting.md) |
+| another message | [Troubleshooting](../guides/troubleshooting.md) |
+
+---
+
+← [From scratch](from-scratch.md) · [All the documentation](../README.md) · [Flappy Bird, in Python](python-games.md) →
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit
 SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

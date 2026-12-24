@@ -1,6 +1,6 @@
 # starteam
 
-The finished files of [From scratch, part 2](https://github.com/benoitfragit/PpoStudio/blob/main/docs/guides/from-scratch-team.md),
+The finished files of [From scratch, part 2](https://github.com/benoitfragit/PpoStudio/blob/main/docs/tutorials/from-scratch-team.md),
 the guide that writes this game from an empty folder: two robots, a star, and a door that stays open only while one of
 them stands on a button. One actor plays both robots, a critic sees the team (MAPPO), and a curriculum of five stages
 teaches them to share the work.

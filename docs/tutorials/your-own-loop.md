@@ -1,5 +1,7 @@
 # Bring your own loop
 
+[Documentation](../README.md) › Tutorials
+
 You already have a program: a game with its `main`, a simulator, a robot. It runs its own loop and you do not want to turn it
 into a library. This page puts an agent inside it. **Your program stays in charge**, and PPOStudio learns from it.
 
@@ -16,7 +18,7 @@ You need to read simple C++. You do not need to know machine learning.
 ## 1. See it work
 
 [examples/catch](../../examples/catch) is a small game: a ball falls, a paddle must be under it. Ten balls win, one miss loses.
-Copy it, build it, run it. Here PPOStudio is installed in `$HOME/ppostudio` (see [Build options](../../README.md#build-options)):
+Copy it, build it, run it. Here PPOStudio is installed in `$HOME/ppostudio` (see [Install](../install.md)):
 
 ```sh
 cp -r $HOME/ppostudio/share/PPOStudio/examples/catch my_catch
@@ -125,7 +127,7 @@ What the agent does is a choice between keys here: `"head": "categorical"` in `t
 "push": {"head": "gaussian", "names": ["force"], "bounds": [-1, 1], "map": "clip"}
 ```
 
-[Project files](project-files.md) explains every key, and [Network blocks](blocks.md) every block. Three rules make learning easier:
+[Project files](../reference/project-files.md) explains every key, and [Network blocks](../reference/blocks.md) every block. Three rules make learning easier:
 
 - Give numbers between about -1 and 1. A distance of 800 pixels becomes 0.8.
 - Give the raw reward to `Learn` ("1 ball caught"). The weight is in `task.json`, and the Studio can change it live.
@@ -183,10 +185,14 @@ go on after its training.
 | `reward "Catch" is not finite` | a division by zero in your program | correct the value; the step was not recorded |
 | `no saved agent at ...` | `learn` is `false` and nothing was learned yet | learn once first |
 | `the task has no categorical action` | `network.json` does not end with the block of the action | `gaussian_head` for `"head": "gaussian"`, `categorical_head` for a choice |
-| the agent does not improve | often the order of the arrays, which no message can find | `ppokit-run rewards --project .` shows each reward: a rare one that is there at every step is in the wrong place. Then [My agent does not learn](why-not-learning.md); `ppokit-run report --project .` works on this folder |
+| the agent does not improve | often the order of the arrays, which no message can find | `ppokit-run rewards --project .` shows each reward: a rare one that is there at every step is in the wrong place. Then [My agent does not learn](../guides/why-not-learning.md); `ppokit-run report --project .` works on this folder |
 | **Connect a terminal run** is not there | `project.json` has no `"controlProtocol": "udp/1"` | add it, then open the project again |
 
 The reference of the class is in [agent.hpp](../../PPOKit/include/ppokit/host/agent.hpp).
+
+---
+
+← [Write your own game](write-your-own-game.md) · [All the documentation](../README.md) · [Teach a robot to walk](walking-robot.md) →
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit
 SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

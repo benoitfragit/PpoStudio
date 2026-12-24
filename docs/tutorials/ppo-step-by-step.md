@@ -1,7 +1,9 @@
 # PPO step by step on Pong
 
+[Documentation](../README.md) › Tutorials
+
 This page explains what happens when the `pong` template learns, with the numbers of the
-template. It assumes you ran the [quickstart](../README.md): a project `mypong`, built and
+template. It assumes you ran the [quickstart](quickstart.md): a project `mypong`, built and
 trained. Every output below comes from that project (Linux, Release build; your timings
 will differ, the update counts will not for the same seed).
 
@@ -29,16 +31,22 @@ scores -0.625 on the validation episodes.
 
 ## 2. The networks
 
-PPO trains two networks, described in `network.json` ([all blocks](guides/blocks.md)):
+PPO trains two networks, described in `network.json` ([all blocks](../reference/blocks.md)):
 
 - the **actor** (the policy): 5 inputs, two hidden layers of 32 `tanh` units, a
   `categorical_head` that gives 3 logits, hence the probability of left, stay and right;
 - the **critic**: the same inputs and trunk, and a `value` output: the return it expects
   from this state.
 
+![The actor of Pong in the Studio: the ball and the paddle go into a concat, then an MLP, then a head with three choices](../images/studio/studio-network.png)
+
 The two do not share weights here. The actor decides; the critic only helps it learn.
 
 ## 3. One update, step by step
+
+The Studio draws it with the numbers of your project, in **Overview → Show how it learns**:
+
+![One update of PPO: collect 512 steps, compute the advantages, update the policy, update the critic, repeat](../images/studio/studio-ppo-update.png)
 
 `training.json` of the template:
 
@@ -148,7 +156,7 @@ without an activation diagnosis.
 ## 6. When it does not learn
 
 Work from the cheapest check to the most expensive. The report's **Learning assistant** is the
-quickest start; [My agent does not learn](guides/why-not-learning.md) walks through every tool
+quickest start; [My agent does not learn](../guides/why-not-learning.md) walks through every tool
 in order, with examples. This section covers the reward and the settings.
 
 **1. Is the reward what you think?** `ppokit-run rewards` reads the journal:
@@ -167,16 +175,16 @@ Updates 131-150: 10240 steps, 34 episodes
 
 Here "dominant" is expected: a good paddle rarely misses. Other verdicts are "never
 active", "saturated", "high variance", "contradictory" and "non-finite"
-([details](guides/training-stability.md#the-reward-analyzer-ppokit-run-rewards)).
+([details](../guides/training-stability.md#the-reward-analyzer-ppokit-run-rewards)).
 
 In the Studio, change a weight in **Environment → Task**: the next **Train** takes it, without a rebuild.
 **Training → Progress → Rewards** changes the weights of a running training live. On the command line, the
 weights of `task.json` are compiled into the environment library: rebuild after changing one
-(`cmake --build build --config Release` in the project's folder), or give them to the run with [`--reward-weights`](guides/cli.md).
+(`cmake --build build --config Release` in the project's folder), or give them to the run with [`--reward-weights`](../reference/cli.md).
 
 **2. Is the policy stepping too far or not at all?** Read the verdicts above.
 
-**3. Let the computer try settings.** `tune` trains 15 variations of `training.json`
+**3. Let the computer try settings.** `tune` trains `training.json` and 14 variations of it
 (learning rates ×3 and ÷3, entropy, clip, epochs, minibatch, gamma, lambda) and keeps the
 best third at each of three budgets (successive halving):
 
@@ -207,8 +215,12 @@ on a slow ball, then a fast one. Switch it on in the Studio (Environment → Cur
 `"curriculumEnabled": false` from `project.json`, then train with `--until-curriculum`:
 on seed 1 this took 371 updates and the confirmation passed.
 
-More options (normalization, schedules, gradient clipping): [Training stability](guides/training-stability.md).
-All commands and flags: [Command line](guides/cli.md).
+More options (normalization, schedules, gradient clipping): [Training stability](../guides/training-stability.md).
+All commands and flags: [Command line](../reference/cli.md).
+
+---
+
+← [Teach a robot to walk](walking-robot.md) · [All the documentation](../README.md) · [MAPPO step by step](mappo-step-by-step.md) →
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit
 SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

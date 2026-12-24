@@ -1,5 +1,7 @@
 # Command line: `ppokit-run`
 
+[Documentation](../README.md) › Reference
+
 `ppokit-run` trains, evaluates, plays and inspects a project folder. The Studio runs the
 same program for its buttons. Every command takes `--project DIR`, the folder that holds
 `project.json`.
@@ -39,7 +41,7 @@ way and removes its temporary copy of the project.
 `ppokit-run --help` says what each command is for and lists every option. A wrong command
 line prints what is wrong and exits 2.
 
-Every output below comes from the `mypong` project of the [quickstart](../../README.md)
+Every output below comes from the `mypong` project of the [quickstart](../tutorials/quickstart.md)
 (Linux), trimmed where `...` shows.
 
 ## Options shared by several commands
@@ -505,7 +507,7 @@ Updates 131-150: 10240 steps, 34 episodes
   Hit (dominant): Dominant: 92% of the reward. The other channels hardly matter next to it; check their weights.
 ```
 
-The verdicts and their thresholds: [Training stability](training-stability.md#the-reward-analyzer-ppokit-run-rewards).
+The verdicts and their thresholds: [Training stability](../guides/training-stability.md#the-reward-analyzer-ppokit-run-rewards).
 
 ### Before any training
 
@@ -528,7 +530,7 @@ ppokit-run compare --project A --project B --suite NAME --html > comparison.html
 
 Did a change help this run? Train the project and a changed copy for the same number of
 updates, evaluate both on the same suite, then compare. The complete recipe:
-[Change one thing and compare](why-not-learning.md#4-change-one-thing-and-compare). Open
+[Change one thing and compare](../guides/why-not-learning.md#4-change-one-thing-and-compare). Open
 `comparison.html` in a browser, or use **Training → Progress → Compare** in Studio. A is the first project:
 
 ```
@@ -586,7 +588,7 @@ coefficient or minimum deviation, on paired seeds. No gain on held-out seeds wea
 ```
 
 Each lead gives what was seen, then the test that would confirm it. A pattern is not a proof:
-run the test ([how](why-not-learning.md#4-change-one-thing-and-compare)) before you keep a
+run the test ([how](../guides/why-not-learning.md#4-change-one-thing-and-compare)) before you keep a
 change. "Cannot judge this run yet" says what is missing, often a longer training. "No known problem pattern" means that none of the patterns below was found, not that
 the run is good. The rest of this section gives the exact rules.
 
@@ -848,7 +850,7 @@ ppokit-run tune --project DIR [--budget-updates N] [--parallel P] [--seeds S] [-
 ppokit-run tune --project DIR --apply
 ```
 
-Tries 15 variations of `training.json` (the current settings, learning rates ×3 and ÷3,
+Tries 15 candidates around `training.json` (the current settings, learning rates ×3 and ÷3,
 entropy, clip, epochs, minibatch, gamma, lambda), each on S seeds (default 2, from the seed
 of `training.json`). Successive halving: all candidates train to a third of the budget,
 the best third continue (resumed) to the next rung, up to `--budget-updates` (default 90:
@@ -1022,7 +1024,7 @@ Memory: 5392 bytes of constants, 4 per agent, 292 of arrays on the stack. Detail
 Check it on the machine that will run it: pong_policy_test.c.
 ```
 
-How to use it, and what it cannot export: [Ship your agent](ship-your-agent.md).
+How to use it, and what it cannot export: [Ship your agent](../guides/ship-your-agent.md).
 
 ## bench
 
@@ -1049,7 +1051,7 @@ Medians over 3 updates; collection on 1 thread, updates on up to 4, 4 processors
 Measures written to /home/me/mypong/bench.json.
 ```
 
-What the figures mean and how to act on them: [Performance](performance.md).
+What the figures mean and how to act on them: [Performance](../guides/performance.md).
 
 ## Other programs
 
