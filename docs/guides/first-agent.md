@@ -231,6 +231,8 @@ ppokit-run export --project mypong --output pong_policy.h
 
 If the terminal does not find `ppokit-run`, write its full path: `$HOME/ppostudio/bin/ppokit-run`.
 
+Two more files appear, a test and a report. They are for [embedded boards](ship-your-agent.md#on-an-embedded-board): leave them.
+
 Using it takes three steps: describe the game, ask, move.
 
 ```c

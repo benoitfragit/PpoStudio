@@ -28,7 +28,7 @@ team of two robots that learn to help each other (MAPPO).
 **Your program already has its own loop? [Bring your own loop](docs/guides/your-own-loop.md)**: put an agent inside a C++ game, a
 simulator or a robot with two calls, and follow it live in the Studio. Stopping the training does not stop your program.
 
-[What’s new in 1.2.0](docs/releases/1.2.0.md) · [Pong example](examples/pong) · [Project tutorial](#see-an-agent-learn-in-10-minutes) · [Guides](#what-is-in-the-box) · [Build](#build-options) ·
+[What’s new in 1.3.0](docs/releases/1.3.0.md) · [Pong example](examples/pong) · [Project tutorial](#see-an-agent-learn-in-10-minutes) · [Guides](#what-is-in-the-box) · [Build](#build-options) ·
 [CMake package](#use-ppostudio-from-your-cmake-project) · [Compatibility](#compatibility-promise) · [Licences](#licences)
 
 ## Run the included Pong example
@@ -235,7 +235,7 @@ Next: [PPO step by step on Pong](docs/tutorial-ppo.md) explains what you just ra
 | Know whether a change really helped | `ppokit-run compare`, `sweep` with a `reference` | [My agent does not learn, steps 4 and 5](docs/guides/why-not-learning.md#4-change-one-thing-and-compare) |
 | Check a recorded evaluation, test one decision | `ppokit-run xray-audit`, `xray-shift` | [Command line](docs/guides/cli.md#xray-audit) |
 | Find better settings | `ppokit-run tune`, `ppokit-run sweep` | [Command line](docs/guides/cli.md), [Training stability](docs/guides/training-stability.md) |
-| Put the trained agent in your game | `ppokit-run export`: one C99 header | [Ship your agent](docs/guides/ship-your-agent.md) |
+| Put the trained agent in your game | `ppokit-run export`: one C99 header, ready for an embedded board | [Ship your agent](docs/guides/ship-your-agent.md) |
 | Make it faster | `ppokit-run bench`, `--threads` | [Performance](docs/guides/performance.md) |
 | Fix an error message | | [Troubleshooting](docs/guides/troubleshooting.md) |
 | Call the C++ API | `PPOKit::*` libraries | HTML reference, see [Build options](#build-options) |
