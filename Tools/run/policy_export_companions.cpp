@@ -568,7 +568,7 @@ std::string detail::PolicyReport(PolicyExportModel const& model, std::string con
     }
     else
     {
-        out << "checks that wrong observations are refused. It replays **no decision**: none of the\nobservations drawn gave this network a choice clear enough to compare between two machines.\n";
+        out << "checks that wrong observations are refused. It replays **no decision**: for every\nobservation drawn, the training library refused the output of the network, or the choice was not clear enough to\ncompare between two machines. Its OK says nothing of the decisions.\n";
     }
     out << "Its first comment says how to run it. Do not compile with `-ffast-math`: it can remove the checks of the inputs,\nand this test does not always see it.\n\n"
         << "## MISRA C:2012\n\n"

@@ -1018,7 +1018,7 @@ latest policy. `--name` changes the prefix of the generated names (default `poli
 ```
 Exported ./checkpoints/policy.ppokit (task 'mypong', 5 observations, 1 actions) to pong_policy.h.
 Use it: #define POLICY_IMPLEMENTATION in one source file, include the header, then policy_reset(&state) and policy_act(&state, observation, action).
-Memory: 5392 bytes of constants, 4 per agent, 288 of arrays on the stack. Details: pong_policy_report.md.
+Memory: 5392 bytes of constants, 4 per agent, 292 of arrays on the stack. Details: pong_policy_report.md.
 Check it on the machine that will run it: pong_policy_test.c.
 ```
 

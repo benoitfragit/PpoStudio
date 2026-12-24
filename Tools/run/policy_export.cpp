@@ -289,6 +289,7 @@ static void @p_priv_masked_attention(size_t capacity, size_t width, bool filled,
     const float scale = 1.0f / root;
     float largest = 0.0f;
     bool any = false;
+    (void)memset(weights, 0, capacity * sizeof(float));
     for (size_t entity = 0U; entity < capacity; ++entity) {
         if (filled || mask[entity]) {
             float score = @p_priv_dot(query, &keys[entity * width], width);
@@ -1345,7 +1346,7 @@ private:
         body_ << Indent << "}\n";
     }
 
-    static std::string ActionOf(std::size_t axis) { return "action[" + Count(axis) + "]"; }
+    static std::string ActionOf(std::size_t axis) { return "chosen[" + Count(axis) + "]"; }
 
     void EmitGaussianActions(Output const& means)
     {
@@ -1453,11 +1454,11 @@ private:
         Operations().functions["expf"] += capacity * rows;
     }
 
-    /** @brief What surrounds the blocks: the normalization, the neutral action, the working copy of the memory. */
+    /** @brief What surrounds the blocks: the normalization, the neutral and the chosen action, the working copy of the memory. */
     void CountSurroundings()
     {
         cost_.stateBytes = std::max<std::size_t>(memorySize_, 1) * FloatBytes;
-        cost_.stackBytes += memorySize_ * FloatBytes;
+        cost_.stackBytes += (memorySize_ + model_.task->actionSize) * FloatBytes;
         cost_.constantBytes += model_.task->actionSize * FloatBytes;
         if (!Normalized())
         {
@@ -1762,9 +1763,9 @@ private:
         std::string const memoryBytes = Count(memorySize_) + " * sizeof(float)";
         out << "int " << lower_ << "_act(" << lower_ << "_state* state, const float* observation, float* action)\n{\n"
             << "    int status = " << upper_ << "_OK;\n" << (memorySize_ == 0 ? "    (void)state;\n" : "")
-            << "    (void)memcpy(action, " << Name("neutral") << ", " << actionBytes << ");\n"
             << "    if (!" << Name("finite") << "(observation, " << Count(model_.task->observation.size) << ")) {\n"
-            << "        status = " << upper_ << "_BAD_INPUT;\n    } else {\n" << Indent << "bool finite = true;\n";
+            << "        status = " << upper_ << "_BAD_INPUT;\n    } else {\n" << Indent << "bool finite = true;\n"
+            << Indent << "float chosen[" << upper_ << "_ACTION_SIZE];\n";
         if (Normalized())
         {
             out << Indent << "float input[" << upper_ << "_OBSERVATION_SIZE];\n";
@@ -1773,7 +1774,7 @@ private:
         {
             out << Indent << "float memory[" << upper_ << "_MEMORY_SIZE];\n";
         }
-        out << locals_.str();
+        out << locals_.str() << Indent << "(void)memcpy(chosen, " << Name("neutral") << ", " << actionBytes << ");\n";
         if (memorySize_ != 0)
         {
             out << Indent << "(void)memcpy(memory, state->memory, " << memoryBytes << ");\n";
@@ -1782,12 +1783,14 @@ private:
         {
             out << Indent << Name("normalize") << "(observation, input);\n";
         }
-        out << body_.str();
+        // Written last: a caller may give one array for the observation and the action.
+        out << body_.str() << Indent << "if (status == " << upper_ << "_OK) {\n" << Indent
+            << "    (void)memcpy(action, chosen, " << actionBytes << ");\n";
         if (memorySize_ != 0)
         {
-            out << Indent << "if (status == " << upper_ << "_OK) {\n" << Indent
-                << "    (void)memcpy(state->memory, memory, " << memoryBytes << ");\n" << Indent << "}\n";
+            out << Indent << "    (void)memcpy(state->memory, memory, " << memoryBytes << ");\n";
         }
+        out << Indent << "}\n";
         out << "    }\n    if (status != " << upper_ << "_OK) {\n"
             << "        (void)memcpy(action, " << Name("neutral") << ", " << actionBytes << ");\n";
         out << "    }\n    return status;\n}\n";
@@ -1871,6 +1874,7 @@ PolicyExportFiles FilesOf(PolicyExportModel const& model, std::string const& hea
     files.header = writer.Write();
     files.cost = writer.Cost();
     detail::PolicyTestSequence const sequence = detail::DrawTestSequence(model, decide);
+    files.testDecisions = sequence.steps;
     files.test = detail::PolicyTestSource(model, headerName, sequence);
     files.report = detail::PolicyReport(model, headerName, files.cost, sequence);
     return files;

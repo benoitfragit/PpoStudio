@@ -2491,6 +2491,10 @@ int Export(int argc, char** argv)
               << "Memory: " << files.cost.constantBytes << " bytes of constants, " << files.cost.stateBytes
               << " per agent, " << files.cost.stackBytes << " of arrays on the stack. Details: " << report.string() << ".\n"
               << "Check it on the machine that will run it: " << test.string() << ".\n";
+    if (files.testDecisions == 0)
+    {
+        std::cout << "Warning: this test replays no decision of the agent, only refusals; the report says why.\n";
+    }
     return 0;
 }
 

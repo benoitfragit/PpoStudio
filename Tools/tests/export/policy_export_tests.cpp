@@ -706,19 +706,26 @@ void EveryExportedBlock(bool compiler)
         "blocks: the normalization, the mask, the activity rule and the memory of lstm and gru are in the header");
 }
 
-/** @brief A program that plays a first observation, then a wrong one: it returns 10 + the answer to the second. */
+/**
+ * @brief A program that plays a first observation, then a wrong one: it returns 10 + the answer to the second.
+ * @details Before, it plays the first one with a single array for the observation and the action, as a game may.
+ */
 std::string RefusalSource(std::string const& prefix, std::string const& neutral)
 {
     std::string const upper = UpperCase(prefix);
     return "#define " + upper + "_IMPLEMENTATION\n#include \"policy.h\"\n#include <stdio.h>\n#include <string.h>\n\n"
         "int main(void)\n{\n"
         "    static const float neutral[" + upper + "_ACTION_SIZE] = {" + neutral + "};\n"
+        "    float shared[" + upper + "_OBSERVATION_SIZE + " + upper + "_ACTION_SIZE];\n"
         "    float rows[2][" + upper + "_OBSERVATION_SIZE];\n    float action[" + upper + "_ACTION_SIZE];\n"
         "    " + prefix + "_state state;\n    " + prefix + "_state before;\n    int answer;\n"
         "    FILE* in = fopen(\"refused.bin\", \"rb\");\n"
         "    if (in == NULL || fread(rows, sizeof(rows), 1, in) != 1) return 1;\n    fclose(in);\n"
         "    " + prefix + "_reset(&state);\n"
         "    if (" + prefix + "_act(&state, rows[0], action) != " + upper + "_OK) return 2;\n"
+        "    memcpy(shared, rows[0], sizeof(rows[0]));\n    " + prefix + "_reset(&before);\n"
+        "    if (" + prefix + "_act(&before, shared, shared) != " + upper + "_OK) return 5;\n"
+        "    if (memcmp(shared, action, sizeof(action)) != 0) return 6;\n"
         "    before = state;\n    answer = " + prefix + "_act(&state, rows[1], action);\n"
         "    if (memcmp(&before, &state, sizeof(state)) != 0) return 3;\n"
         "    if (memcmp(neutral, action, sizeof(action)) != 0) return 4;\n    return 10 + answer;\n}\n";
@@ -747,7 +754,7 @@ void BothRefuse(std::string const& name, std::string const& projectName, std::st
     std::string const command = "cd \"" + folder.string() + "\" && \"" + PPOKIT_C_COMPILER
         + "\" -std=c99 -O2 refusal.c -o refusal -lm && { ./refusal; test $? -eq " + std::to_string(10 + answer) + "; }";
     Check(std::system(command.c_str()) == 0,
-        name + ": the header refuses it, with a neutral action and its memory unchanged");
+        name + ": the header refuses it, with a neutral action and its memory unchanged, and may share one array");
 }
 
 void WrongObservationsAreRefused(bool compiler)

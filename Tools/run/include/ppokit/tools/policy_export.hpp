@@ -182,6 +182,8 @@ struct PolicyExportFiles final
      *        target board: `<prefix>_self_test` counts the checks that fail.
      */
     std::string test;
+    /** @brief Decisions `test` replays; 0: no observation drawn gave one to compare. */
+    std::size_t testDecisions = 0;
     /** @brief Markdown: memory, operations, MISRA C deviations, what stays to check. */
     std::string report;
     PolicyExportCost cost;

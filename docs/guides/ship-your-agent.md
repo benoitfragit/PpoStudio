@@ -13,7 +13,7 @@ ppokit-run export --project . --output pong_policy.h
 ```
 Exported ./checkpoints/policy.ppokit (task 'mypong', 5 observations, 1 actions) to pong_policy.h.
 Use it: #define POLICY_IMPLEMENTATION in one source file, include the header, then policy_reset(&state) and policy_act(&state, observation, action).
-Memory: 5392 bytes of constants, 4 per agent, 288 of arrays on the stack. Details: pong_policy_report.md.
+Memory: 5392 bytes of constants, 4 per agent, 292 of arrays on the stack. Details: pong_policy_report.md.
 Check it on the machine that will run it: pong_policy_test.c.
 ```
 
@@ -133,7 +133,7 @@ Nothing to turn on: every export is written this way.
    the stack, and the operations of one decision, block by block: you see whether the agent fits, and which block
    costs the most. The compiler adds its own part to the stack: measure it before you size a task.
 2. **Run the test on the board.** It replays 16 decisions of the training library and checks that wrong
-   observations are refused. With a console, compile it alone:
+   observations are refused. If the export warns that it replays none, its OK says nothing of the decisions. With a console, compile it alone:
 
    ```sh
    cc -std=c99 pong_policy_test.c -o pong_policy_test -lm && ./pong_policy_test
@@ -199,7 +199,7 @@ Its actions equal those of the network library **bit for bit** when:
 - with `-fno-builtin` for GCC. Without it, GCC computes a function of a value it knows in advance, `tanhf(0.3f)` for
   instance, and rounds it better than the C library: the last bit of a very small network may change.
 
-`tests/policy_export_tests.cpp` proves it, compiling each header with
+`Tools/tests/export/policy_export_tests.cpp` proves it, compiling each header with
 `cc -std=c99 -pedantic -Wall -Wextra -Werror` and comparing the actions, clipped as above, with the library on
 hundreds of seeded observations, for: a Gaussian, a categorical and a recurrent policy;
 every vector block; conv1d, conv2d and pool2d with every padding; every set block; and the

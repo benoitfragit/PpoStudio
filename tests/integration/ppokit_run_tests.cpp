@@ -5480,7 +5480,7 @@ void ExportHeader(fs::path const& root)
         "export: the test and the report are written beside the header: " + exported.output);
     fs::path const own = root / "export-own";
     fs::create_directories(own);
-    std::ofstream(own / "mine_test.c") << "/* my file */\n";
+    std::ofstream(own / "mine_test.c", std::ios::binary) << "/* my file */\n";
     Outcome const refused = Run("export" + at + " --output \"" + (own / "mine.h").string() + "\"");
     Check(refused.code == 1 && Contains(refused.output, "mine_test.c") && !fs::exists(own / "mine.h")
             && Snapshot(own).at("mine_test.c") == "/* my file */\n",
