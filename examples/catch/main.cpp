@@ -72,7 +72,7 @@ private:
     bool over_ = false;
 };
 
-/** The game's own loop. It goes on when the learning ends, and leaves after 100 more games. */
+/** The game's own loop. It goes on when the learning ends, and leaves 100 games later. */
 int Play(ppokit::host::Agent& agent)
 {
     Game game(1);
@@ -105,12 +105,16 @@ try
     ppokit::host::AgentOptions options;
     options.project = argc > 1 ? argv[1] : ".";
     options.control = ppokit::host::ControlArgument(argc, argv);
-    options.updates = 100;
+    options.updates = 100; // enough for this game; 0 learns until the Studio stops it
     for (int index = 1; index < argc; ++index)
     {
         if (std::strcmp(argv[index], "--play") == 0)
         {
             options.learn = false;
+        }
+        if (std::strcmp(argv[index], "--endless") == 0)
+        {
+            options.updates = 0;
         }
     }
     ppokit::host::Agent agent(options);

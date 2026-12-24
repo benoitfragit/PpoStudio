@@ -84,7 +84,8 @@ add_library(ppokit_host STATIC src/host/agent.cpp)
 add_library(PPOKit::Host ALIAS ppokit_host)
 target_include_directories(ppokit_host PUBLIC ${PPOKIT_INCLUDE_DIRS})
 target_compile_features(ppokit_host PUBLIC cxx_std_17)
-target_link_libraries(ppokit_host PUBLIC PPOKit::Core PRIVATE PPOKit::Live PPOKit::Training PPOKit::Schema)
+target_link_libraries(ppokit_host PUBLIC PPOKit::Core PRIVATE PPOKit::Live PPOKit::Training PPOKit::Schema
+    nlohmann_json::nlohmann_json)
 
 # --- ppokit::view : Visualiseur views fed in UDP, for ppokit-viewer (no graphics library) ---
 add_library(ppokit_view STATIC src/view/view_library.cpp)

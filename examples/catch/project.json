@@ -3,7 +3,7 @@
  "name": "catch",
  "program": {
   "executable": "catch",
-  "train": ["{project}"],
+  "train": ["{project}", "--endless"],
   "inference": ["{project}", "--play"]
  },
  "controlProtocol": "udp/1"

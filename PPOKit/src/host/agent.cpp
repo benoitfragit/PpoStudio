@@ -6,6 +6,7 @@
  */
 #include "ppokit/host/agent.hpp"
 
+#include "ppokit/eval/best_store.hpp"
 #include "ppokit/graph/graph_learner.hpp"
 #include "ppokit/ipc/control.hpp"
 #include "ppokit/runtime/history.hpp"
@@ -18,6 +19,8 @@
 #include "ppokit/schema/project.hpp"
 #include "ppokit/schema/task_schema.hpp"
 #include "ppokit/schema/train_schema.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -96,9 +99,59 @@ std::vector<fs::path> TrainingOutputs(schema::Project const& project)
 std::vector<fs::path> RunFiles(schema::Project const& project)
 {
     fs::path const checkpoints = project.Checkpoints();
-    return {project.LatestCheckpoint(), project.TrainingPolicy(), project.Journal(),
+    std::vector<fs::path> files{project.LatestCheckpoint(), project.TrainingPolicy(), project.Journal(),
         runtime::TrainingStateFolder(checkpoints), checkpoints / "generation.json",
-        runtime::HistoryFolder(checkpoints), checkpoints / runtime::TimelineFolderName, checkpoints / "best"};
+        runtime::HistoryFolder(checkpoints), checkpoints / runtime::TimelineFolderName};
+    std::vector<fs::path> const best = eval::BestRunFiles(checkpoints, {}, project.TrainingPolicy());
+    files.insert(files.end(), best.begin(), best.end());
+    if (!project.externalCurriculumProgress.empty())
+    {
+        files.push_back(project.root / project.externalCurriculumProgress);
+    }
+    return files;
+}
+
+/**
+ * @brief The state of the resumed generation, for a run without curriculum.
+ * @details The progress of a curriculum stays in it, marked as paused since `update`, as after
+ *          `ppokit-run train --no-curriculum`: the updates learned here count for no stage.
+ */
+std::string StateToCarry(std::string const& state, std::uint64_t update)
+{
+    nlohmann::json envelope = nlohmann::json::parse(state, nullptr, false);
+    if (!envelope.is_object() || !envelope.contains("curriculum") || envelope.contains("curriculum_paused_since"))
+    {
+        return state;
+    }
+    envelope["curriculum_paused_since"] = update;
+    return envelope.dump();
+}
+
+/** @brief Weights of a checkpoint saved without its generation: those its journal had in force; empty when unknown. */
+std::vector<double> WeightsOfJournal(fs::path const& journal, std::uint64_t updates, std::size_t channels)
+{
+    if (!fs::exists(journal))
+    {
+        return {};
+    }
+    runtime::RunLog const log = runtime::LoadRunLog(journal);
+    if (log.header.channels.size() != channels)
+    {
+        return {};
+    }
+    std::vector<double> weights;
+    for (runtime::RunChannel const& channel : log.header.channels)
+    {
+        weights.push_back(channel.weight);
+    }
+    for (runtime::WeightChange const& change : log.weightChanges)
+    {
+        if (change.fromUpdate <= updates + 1 && change.weights.size() == channels)
+        {
+            weights = change.weights;
+        }
+    }
+    return weights;
 }
 
 double Seconds(Clock::duration duration)
@@ -141,6 +194,11 @@ struct Agent::Impl final
         row.action.resize(task.actionSize);
         if (!options.learn)
         {
+            if (!fs::exists(project.Policy()))
+            {
+                throw std::runtime_error(
+                    "no saved agent at " + project.Policy().string() + ": learn once first (AgentOptions::learn)");
+            }
             learner.LoadPolicy(project.Policy(), identity);
             return;
         }
@@ -160,7 +218,10 @@ struct Agent::Impl final
         learning = true;
         started = Clock::now();
         collectionStarted = started;
-        EndAtLimit();
+        if (AtLimit())
+        {
+            Finish();
+        }
     }
 
     static std::vector<double> DefaultWeights(schema::TaskSchema const& task)
@@ -195,11 +256,14 @@ struct Agent::Impl final
                 {
                     throw std::runtime_error("learner update differs from publication");
                 }
-                if (generation->rewardWeights.size() == ledger.Channels())
-                {
-                    ledger.SetWeights(generation->rewardWeights);
-                }
-                state = generation->state;
+                state = StateToCarry(generation->state, learner.Updates());
+            }
+            std::vector<double> const weights = generation
+                ? generation->rewardWeights
+                : WeightsOfJournal(project.Journal(), learner.Updates(), ledger.Channels());
+            if (weights.size() == ledger.Channels())
+            {
+                ledger.SetWeights(weights);
             }
             savedUpdate = learner.Updates();
         }
@@ -215,6 +279,15 @@ struct Agent::Impl final
         if (resumes)
         {
             journal.emplace(runtime::RunLogWriter::Resume(project.Journal(), header, learner.Updates(), &ledger));
+            try
+            {
+                runtime::DropHistoryAfter(project.Checkpoints(), learner.Updates());
+            }
+            catch (std::exception const&)
+            {
+                // Snapshots of updates this run no longer has, in a folder held elsewhere: the
+                // history is a convenience, the training goes on without it.
+            }
             return;
         }
         std::vector<fs::path> const files = RunFiles(project);
@@ -276,7 +349,8 @@ struct Agent::Impl final
         if (acted == Acted::Best)
         {
             acted = Acted::Nothing;
-            if (runtime::EndsEpisode(end))
+            partialEpisode = !runtime::EndsEpisode(end);
+            if (!partialEpisode)
             {
                 learner.StartEpisodes();
             }
@@ -305,6 +379,13 @@ struct Agent::Impl final
         // The steps played while the learning is held are not recorded: the trajectory is cut
         // here, as by a time limit, instead of being joined to a step it does not precede.
         ipc::Directive const order = control ? control->Poll() : ipc::Directive::Run;
+        if (AtLimit())
+        {
+            // The save of the last update failed: it is tried again, nothing more is learned.
+            acted = Acted::Nothing;
+            Finish();
+            return false;
+        }
         bool const cut = order != ipc::Directive::Run && !runtime::EndsEpisode(end);
         row.reward = reward;
         row.end = cut ? StepEnd::Truncated : end;
@@ -316,9 +397,11 @@ struct Agent::Impl final
         }
         acted = Acted::Nothing;
         ledger.Record(0, rewards);
-        if (cut)
+        if (cut || (partialEpisode && runtime::EndsEpisode(end)))
         {
+            // An episode of which a part was not recorded has no return.
             ledger.AbandonEpisode(0);
+            partialEpisode = false;
         }
         else if (runtime::EndsEpisode(end))
         {
@@ -331,6 +414,7 @@ struct Agent::Impl final
         }
         if (learning)
         {
+            ChangeWeights();
             Follow(order);
         }
         return updated;
@@ -341,6 +425,7 @@ struct Agent::Impl final
     {
         if (control)
         {
+            ChangeWeights();
             Follow(control->Poll());
         }
     }
@@ -375,7 +460,6 @@ struct Agent::Impl final
         catch (std::exception const& error)
         {
             GiveUp(error.what());
-            throw;
         }
         rollout->Clear();
         auto const ended = Clock::now();
@@ -395,16 +479,22 @@ struct Agent::Impl final
             journal->WriteProbes({record.update, "actor", actorProbes->Summary()});
             journal->WriteProbes({record.update, "critic", criticProbes->Summary()});
         }
-        ChangeWeights();
         collectionStarted = Clock::now();
-        if (options.saveEvery != 0 && learner.Updates() % options.saveEvery == 0)
+        if (AtLimit())
+        {
+            Finish();
+        }
+        else if (options.saveEvery != 0 && learner.Updates() % options.saveEvery == 0)
         {
             Save();
         }
-        EndAtLimit();
     }
 
-    /** @brief The weights the Studio asked for, from the next rollout on. */
+    /**
+     * @brief The weights the Studio asked for, from the next step on.
+     * @details Not only at an update: a program in real time may take longer to fill a rollout
+     *          than the Studio waits for its answer. A step keeps the reward it was given.
+     */
     void ChangeWeights()
     {
         std::optional<runtime::WeightRequest> const request =
@@ -431,13 +521,7 @@ struct Agent::Impl final
         control->Answer({request->id, true, "Applied from update " + std::to_string(from)});
     }
 
-    void EndAtLimit()
-    {
-        if (options.updates != 0 && learner.Updates() >= options.updates)
-        {
-            Finish();
-        }
-    }
+    bool AtLimit() const noexcept { return options.updates != 0 && learner.Updates() >= options.updates; }
 
     void Save()
     {
@@ -477,23 +561,25 @@ struct Agent::Impl final
         }
     }
 
-    /** @brief An update that failed was undone: the agent of the last good one is kept. */
-    void GiveUp(std::string const& reason)
+    /** @brief An update that failed was undone: the agent of the last good one is kept, and the learning ends. */
+    [[noreturn]] void GiveUp(std::string reason)
     {
-        if (control)
-        {
-            control->Fail(reason);
-        }
         try
         {
             Save();
         }
-        catch (std::exception const&)
+        catch (std::exception const& error)
         {
-            // The reason the learning ends is the failed update, thrown by the caller.
+            reason += "; the last good agent could not be saved: ";
+            reason += error.what();
+        }
+        if (control)
+        {
+            control->Fail(reason);
         }
         Close();
         control.reset();
+        throw std::runtime_error(reason);
     }
 
     /** @brief The learning is over: the program goes on alone and another training may take the project. */
@@ -501,7 +587,11 @@ struct Agent::Impl final
     {
         learning = false;
         paused = false;
-        acted = Acted::Nothing;
+        if (acted == Acted::Tried)
+        {
+            // Ended between an Act and its Learn: that Learn is still welcome, and ignored.
+            acted = Acted::Best;
+        }
         learner.StartEpisodes();
         writer.reset();
     }
@@ -537,6 +627,8 @@ struct Agent::Impl final
     bool weightsChanged = false;
     bool learning = false;
     bool paused = false;
+    /** @brief The running episode began while the learning was held: its return would be wrong. */
+    bool partialEpisode = false;
     Acted acted = Acted::Nothing;
     Clock::time_point started;
     Clock::time_point collectionStarted;

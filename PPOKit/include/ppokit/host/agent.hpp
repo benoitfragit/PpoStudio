@@ -60,7 +60,7 @@ struct AgentOptions final
     std::uint64_t updates = 0;
     /** @brief Updates between two saves; 0 saves only when the learning ends or on Save(). */
     std::uint64_t saveEvery = 10;
-    /** @brief Control address the Studio gives (ControlArgument); empty for a program on its own. */
+    /** @brief Control address the Studio gives (ControlArgument); empty for a program on its own. Unused without `learn`. */
     std::string control;
 };
 
@@ -125,7 +125,7 @@ public:
     bool Paused() const noexcept;
     /** @brief Updates of the networks since the start of the run, those of a resumed run included. */
     std::uint64_t Updates() const noexcept;
-    /** @brief Reward weights in force, in the order of task.json. */
+    /** @brief Reward weights in force: the Studio changes them between two steps, in the order of task.json. */
     std::vector<double> const& RewardWeights() const noexcept;
 
     /** @brief Saves the agent now; steps collected since the last update are not part of it. */

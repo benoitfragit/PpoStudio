@@ -253,6 +253,11 @@ void TestSupervisor(std::string const& network)
     loop.RightOf(500);
     Check(agent.Learning() && agent.Updates() == held, "the program goes on and nothing is learned");
 
+    // Answered at once, although no update comes while the learning is held.
+    Check(studio.SetRewards({2, {{1, -3.0}}}), "the weights are not sent during the pause");
+    until([&] { return (answer = studio.TakeAnswer()).has_value(); }, "the weights are not answered during the pause");
+    Check(answer->applied && agent.Paused() && agent.RewardWeights()[1] == -3.0, "live weights during the pause");
+
     Check(studio.Request(ipc::Command::Resume), "the resume is not sent");
     until([&] { return agent.Updates() > held; }, "the learning does not go on");
     Check(!agent.Paused(), "the pause is over");
@@ -284,6 +289,80 @@ void TestStopWhilePaused()
     studio.Request(ipc::Command::Stop);
     until([&] { return !agent.Learning(); }, "a held learning does not stop");
     Check(!agent.Paused(), "a finished learning is not held");
+}
+
+/** @brief The program ends the learning in the middle of a step: its loop goes on as it is. */
+void TestFinishInsideAStep()
+{
+    ProjectFolder const folder("ppokit-host-finish");
+    host::Agent agent(folder.Options());
+    float const observation = 1.F;
+    float key = 0.F;
+    double const rewards[2] = {1.0, 0.0};
+    agent.Act(&observation, &key);
+    agent.Finish();
+    Check(!agent.Learn(rewards, host::StepEnd::Running, &observation) && !agent.Learning(), "the step after Finish");
+}
+
+/** @brief A reward no update can learn from: the learning ends with a reason and a saved agent, the program goes on. */
+void TestFailedUpdate()
+{
+    ProjectFolder const folder("ppokit-host-failure");
+    host::Agent agent(folder.Options());
+    Loop loop(agent);
+    loop.TurnUntil([&] { return agent.Updates() == 3; }, "the run does not start");
+    float const observation = 1.F;
+    float key = 0.F;
+    double const rewards[2] = {1e300, 0.0};
+    CheckThrows<std::runtime_error>(
+        [&] {
+            for (int turn = 0; turn < 64; ++turn)
+            {
+                agent.Act(&observation, &key);
+                agent.Learn(rewards, host::StepEnd::Running, &observation);
+            }
+        },
+        "", "a reward out of range is learned");
+    Check(!agent.Learning() && agent.Updates() == 3, "a failed update ends the learning at the last good one");
+    loop.RightOf(100);
+    std::optional<runtime::PublishedGeneration> const generation = runtime::VerifyPublication(folder.Project());
+    Check(generation && generation->update == 3, "the last good agent is saved");
+}
+
+/** @brief The updates learned here count for no stage of a curriculum that ppokit-run trained before. */
+void TestCurriculumIsKeptPaused()
+{
+    ProjectFolder const folder("ppokit-host-curriculum");
+    schema::Project const project = folder.Project();
+    host::AgentOptions options = folder.Options();
+    options.updates = 2;
+    {
+        host::Agent agent(options);
+        Loop loop(agent);
+        loop.TurnUntil([&] { return !agent.Learning(); }, "the run does not end");
+    }
+    fs::path const copies = folder.Path() / "copies";
+    fs::create_directories(copies);
+    fs::copy_file(project.LatestCheckpoint(), copies / "training");
+    fs::copy_file(project.TrainingPolicy(), copies / "policy");
+    runtime::PublishGeneration(project, 2,
+        R"({"schema":"ppokit.run-training-state/1","environment":"door","curriculum":"stage 2"})", {4.0, -1.0},
+        [&](fs::path const& training, fs::path const& policy) {
+            fs::copy_file(copies / "training", training, fs::copy_options::overwrite_existing);
+            fs::copy_file(copies / "policy", policy, fs::copy_options::overwrite_existing);
+        });
+    options.updates = 3;
+    {
+        host::Agent agent(options);
+        Check(agent.RewardWeights()[0] == 4.0, "a resumed run keeps its weights");
+        Loop loop(agent);
+        loop.TurnUntil([&] { return !agent.Learning(); }, "the resumed run does not end");
+    }
+    std::string const state = runtime::VerifyPublication(project)->state;
+    Check(state.find("\"curriculum\":\"stage 2\"") != std::string::npos
+            && state.find("\"curriculum_paused_since\":2") != std::string::npos
+            && state.find("\"environment\":\"door\"") != std::string::npos,
+        "the progress of the curriculum is kept, paused");
 }
 
 void TestBounds()
@@ -341,7 +420,7 @@ void TestMisuse()
             options.learn = false;
             host::Agent refused(options);
         },
-        "", "a player without policy starts");
+        "no saved agent", "a player without policy starts");
 
     char const* const given[] = {"game", "--fast", "--control", "1/ab"};
     char const* const missing[] = {"game", "--control"};
@@ -359,6 +438,9 @@ int main()
         TestSupervisor(Network(Dense, "categorical_head"));
         TestSupervisor(Network(Memory, "categorical_head"));
         TestStopWhilePaused();
+        TestFinishInsideAStep();
+        TestFailedUpdate();
+        TestCurriculumIsKeptPaused();
         TestBounds();
         TestMisuse();
         std::cout << "PPOKitHostAgentTests: OK\n";
