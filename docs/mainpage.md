@@ -18,6 +18,8 @@ minutes.
   function, no C++ and no build; then two birds that learn to fly together (MAPPO).
 - [Write your own game](guides/write-your-own-game.md): each file of a small complete game, from its C++ rules
   to its evaluation.
+- [Bring your own loop](guides/your-own-loop.md): an agent inside a C++ program that keeps its own `main` and its own
+  loop, followed and steered from the Studio.
 - [PPO step by step on Pong](tutorial-ppo.md): observation, actions, reward channels,
   collect, GAE, clipped update, critic; reading the health verdicts; what to change when
   it does not learn.
@@ -55,12 +57,13 @@ The **Files**, **Namespaces** and **Classes** tabs list the installed headers un
 | `eval/` | evaluation suites, the evaluator, the BEST store |
 | `artifacts/` | checkpoint files, atomic writes, SHA-256, random state |
 | `view/`, `live/`, `ipc/` | replays, Decision X-ray files, frames sent to the viewer, the control session of the Studio |
+| `host/` | an agent that learns inside a program that keeps its own loop |
 | `backend/rltools/` | the rl_tools Gaussian MLP learner |
 
 The CMake package (`find_package(PPOStudio CONFIG REQUIRED)`) provides `PPOKit::Core`
 (header-only), `PPOKit::ComponentSdk`, `PPOKit::Component`, `PPOKit::Artifacts`,
 `PPOKit::Schema` (alias `PPOKit::Evaluation`), `PPOKit::Training`, `PPOKit::Network`,
-`PPOKit::Live`, `PPOKit::View` and `PPOKit::BackendRltools`.
+`PPOKit::Live`, `PPOKit::Host`, `PPOKit::View` and `PPOKit::BackendRltools`.
 
 The editor and command-line headers are private to Studio and Tools.
 The SDK provides the same task binding through `find_package` and `FetchContent`.

@@ -141,8 +141,8 @@ The actor, the critic, optional `team_critic`, `components`, `observers` and
 
 `optimizer`: `adam` is `reference` (default) or `rltools`, with an optional `epsilon`
 (default 1e-8, or 1e-7 for `rltools`). `probes.every`: measure the network blocks of a **team**
-every N updates (the Studio's Probes tab); off without the section. A single agent ignores it: use
-`train --probe-every N`, or **Launch settings → Probes** in Studio. A curriculum is not declared
+every N updates (the Studio's Probes tab); off without the section. A single agent trained by
+`ppokit-run` ignores it: use `train --probe-every N`, or **Launch settings → Probes** in Studio. An agent in [your own loop](your-own-loop.md) follows it. A curriculum is not declared
 here: it is `curriculum.json`.
 
 A mistyped key is reported with a suggestion, for example

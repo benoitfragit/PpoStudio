@@ -1,0 +1,10 @@
+{
+ "schema": "ppokit.project/1",
+ "name": "catch",
+ "program": {
+  "executable": "catch",
+  "train": ["{project}"],
+  "inference": ["{project}", "--play"]
+ },
+ "controlProtocol": "udp/1"
+}

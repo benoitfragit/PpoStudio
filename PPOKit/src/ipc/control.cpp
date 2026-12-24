@@ -633,6 +633,18 @@ bool Worker::Continue(PauseInterrupt interrupted)
     s.state = State::Stopping;
     return false;
 }
+Directive Worker::Poll() noexcept
+{
+    auto &s = *impl_;
+    if (s.stop)
+    {
+        s.state = State::Stopping;
+        return Directive::Stop;
+    }
+    bool const pause = s.pause;
+    s.state = pause ? State::Paused : State::Running;
+    return pause ? Directive::Pause : Directive::Run;
+}
 bool Worker::Stopping() const noexcept
 {
     return impl_->stop.load();

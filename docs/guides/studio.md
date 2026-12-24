@@ -369,7 +369,7 @@ boundary. A training started from a terminal is not supervised: the top bar says
 elsewhere", Train is dimmed until it ends, and the Progress tab follows its journal. To pause it and
 change its weights from the Studio, choose **... > Connect a terminal run** on the Progress tab (a
 link on the page itself before the first curves), then start it with the argument that
-**Copy --control argument** gives.
+**Copy --control argument** gives. A program of yours that keeps [its own loop](your-own-loop.md) connects the same way.
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit
 SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

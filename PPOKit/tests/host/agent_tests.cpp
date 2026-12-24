@@ -1,0 +1,372 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+/**
+ * @file agent_tests.cpp
+ * @brief An agent inside a loop that is not PPOStudio's: learning, saves, resume, and a
+ *        supervisor that pauses and stops the learning while the loop goes on.
+ */
+#include "ppokit/host/agent.hpp"
+#include "ppokit/ipc/control.hpp"
+#include "ppokit/runtime/publication.hpp"
+#include "ppokit/runtime/run_log.hpp"
+#include "ppokit/runtime/writer_lock.hpp"
+#include "ppokit/schema/project.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <limits>
+#include <memory>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <thread>
+
+namespace {
+
+using namespace ppokit;
+using namespace std::chrono_literals;
+namespace fs = std::filesystem;
+
+void Check(bool condition, char const* message)
+{
+    if (!condition)
+    {
+        throw std::runtime_error(message);
+    }
+}
+
+/** @brief `action` throws an exception whose text holds `part`. */
+template<class Error, class Action>
+void CheckThrows(Action const& action, std::string const& part, char const* message)
+{
+    try
+    {
+        action();
+    }
+    catch (Error const& error)
+    {
+        if (std::string(error.what()).find(part) == std::string::npos)
+        {
+            throw std::runtime_error(std::string(message) + ": " + error.what());
+        }
+        return;
+    }
+    throw std::runtime_error(message);
+}
+
+void Write(fs::path const& path, std::string const& text)
+{
+    std::ofstream(path, std::ios::binary) << text;
+}
+
+constexpr char Task[] = R"({"schema": "ppokit.task/1", "name": "side", "namespace": "side",
+ "observation": {"game": {"fields": ["target"]}},
+ "actions": {"move": {"head": "categorical", "names": ["key"], "categories": 2}},
+ "rewards": {"Right": {"weight": 1.0}, "Wrong": {"weight": -1.0}}})";
+
+constexpr char ContinuousTask[] = R"({"schema": "ppokit.task/1", "name": "side", "namespace": "side",
+ "observation": {"game": {"fields": ["target"]}},
+ "actions": {"move": {"head": "gaussian", "names": ["push"], "map": "clip", "bounds": [-0.1, 0.1]}},
+ "rewards": {"Right": {"weight": 1.0}, "Wrong": {"weight": -1.0}}})";
+
+std::string Network(std::string const& block, std::string const& head)
+{
+    auto const graph = [&](std::string const& output, std::string const& type) {
+        return R"({"nodes": {"in": {"type": "input", "from": "observation.game"}, "trunk": )" + block + R"(, ")" + output
+            + R"(": {"type": ")" + type + R"("}}, "edges": [["in", "trunk"], ["trunk", ")" + output + R"("]]})";
+    };
+    return R"({"schema": "ppokit.graph/2", "actor": )" + graph("move", head) + R"(, "critic": )" + graph("value", "value")
+        + "}";
+}
+
+std::string const Dense = R"({"type": "mlp", "layers": 1, "width": 16, "activation": "tanh"})";
+std::string const Memory = R"({"type": "gru", "width": 8})";
+
+constexpr char Training[] = R"({"schema": "ppokit.train/1", "probes": {"every": 5},
+ "ppo": {"rollout_steps": 64, "minibatch": 32, "actor_learning_rate": 0.01, "critic_learning_rate": 0.01}})";
+
+/** @brief A project folder, removed at the end. */
+class ProjectFolder final
+{
+public:
+    explicit ProjectFolder(std::string const& name, std::string const& network = Network(Dense, "categorical_head"),
+        std::string const& task = Task, std::string const& training = Training)
+        : path_(fs::temp_directory_path()
+              / (name + "-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())))
+    {
+        fs::create_directories(path_);
+        Write(path_ / "task.json", task);
+        Write(path_ / "network.json", network);
+        Write(path_ / "training.json", training);
+    }
+    ~ProjectFolder()
+    {
+        std::error_code ignored;
+        fs::remove_all(path_, ignored);
+    }
+    ProjectFolder(ProjectFolder const&) = delete;
+    ProjectFolder& operator=(ProjectFolder const&) = delete;
+
+    host::AgentOptions Options() const
+    {
+        host::AgentOptions options;
+        options.project = path_;
+        return options;
+    }
+    schema::Project Project() const
+    {
+        schema::Project project;
+        project.root = path_;
+        return project;
+    }
+    fs::path const& Path() const noexcept { return path_; }
+
+private:
+    fs::path path_;
+};
+
+/** @brief The program: it shows -1 or 1, and the key of that side is the right one. */
+class Loop final
+{
+public:
+    explicit Loop(host::Agent& agent) : agent_(agent) {}
+
+    /** @brief One turn of the loop. @return Whether the key was right. */
+    bool Turn()
+    {
+        float key = -1.F;
+        agent_.Act(&target_, &key);
+        Check(key == 0.F || key == 1.F, "a choice is its number");
+        bool const right = (key == 1.F) == (target_ > 0.F);
+        double const rewards[2] = {right ? 1.0 : 0.0, right ? 0.0 : 1.0};
+        target_ = std::uniform_int_distribution<int>(0, 1)(dice_) == 0 ? -1.F : 1.F;
+        ++turns_;
+        bool const over = turns_ % 10 == 0;
+        agent_.Learn(rewards, over ? host::StepEnd::Terminated : host::StepEnd::Running, &target_);
+        return right;
+    }
+
+    void TurnUntil(std::function<bool()> const& done, char const* message)
+    {
+        auto const deadline = std::chrono::steady_clock::now() + 20s;
+        while (!done())
+        {
+            Check(std::chrono::steady_clock::now() < deadline, message);
+            Turn();
+        }
+    }
+
+    int RightOf(int turns)
+    {
+        int right = 0;
+        for (int turn = 0; turn < turns; ++turn)
+        {
+            right += Turn() ? 1 : 0;
+        }
+        return right;
+    }
+
+private:
+    host::Agent& agent_;
+    std::mt19937 dice_{3};
+    float target_ = 1.F;
+    int turns_ = 0;
+};
+
+void TestLearnSaveResumePlay()
+{
+    ProjectFolder const folder("ppokit-host-learn");
+    host::AgentOptions options = folder.Options();
+    options.updates = 30;
+    {
+        host::Agent agent(options);
+        Check(agent.ObservationSize() == 1 && agent.ActionSize() == 1 && agent.RewardCount() == 2, "sizes of task.json");
+        Check(agent.Learning() && !agent.Paused() && agent.Updates() == 0, "a new run learns from nothing");
+        CheckThrows<std::exception>([&] { host::Agent other(options); }, "", "two trainings share a project");
+        Loop loop(agent);
+        loop.TurnUntil([&] { return !agent.Learning(); }, "the learning does not end at the limit");
+        Check(agent.Updates() == 30, "the limit is an update count");
+        Check(loop.RightOf(200) == 200, "the program goes on with what was learned");
+        Check(agent.Updates() == 30, "nothing is learned after the end");
+        // The project is free although the program still runs.
+        runtime::WriterLock free({folder.Project().Journal()});
+    }
+    schema::Project const project = folder.Project();
+    std::optional<runtime::PublishedGeneration> const generation = runtime::VerifyPublication(project);
+    Check(generation && generation->update == 30, "the last update is published");
+    runtime::RunLog const log = runtime::LoadRunLog(project.Journal());
+    Check(log.updates.size() == 30 && log.updates.back().rewards.channels.size() == 2, "every update is in the journal");
+    Check(!log.probes.empty() && log.probes.front().update == 5, "the probes of training.json are recorded");
+
+    options.learn = false;
+    {
+        host::Agent player(options);
+        Loop loop(player);
+        Check(!player.Learning() && loop.RightOf(200) == 200, "a player uses the saved policy");
+        player.Save();
+        player.Finish();
+    }
+    options.learn = true;
+    options.updates = 32;
+    {
+        host::Agent agent(options);
+        Check(agent.Updates() == 30, "a run resumes at its last save");
+        Loop loop(agent);
+        loop.TurnUntil([&] { return !agent.Learning(); }, "a resumed run does not end");
+    }
+    Check(runtime::LoadRunLog(project.Journal()).updates.size() == 32, "a resumed run continues its journal");
+    options.resume = false;
+    {
+        host::Agent agent(options);
+        Check(agent.Updates() == 0, "a run without resume starts from nothing");
+    }
+    Check(fs::exists(project.Checkpoints() / "archive") && !fs::exists(project.LatestCheckpoint()),
+        "the former run is archived");
+}
+
+void TestSupervisor(std::string const& network)
+{
+    ProjectFolder const folder("ppokit-host-control", network);
+    ipc::Supervisor studio;
+    host::AgentOptions options = folder.Options();
+    options.control = studio.Endpoint();
+    host::Agent agent(options);
+    Loop loop(agent);
+    auto const until = [&](std::function<bool()> const& done, char const* message) {
+        loop.TurnUntil([&] { studio.Tick(); return done(); }, message);
+    };
+    until([&] { return studio.Connected() && agent.Updates() >= 2; }, "the run does not reach the studio");
+
+    Check(studio.SetRewards({1, {{0, 2.0}}}), "the weights are not sent");
+    std::optional<runtime::WeightAnswer> answer;
+    until([&] { return (answer = studio.TakeAnswer()).has_value(); }, "the weights are not answered");
+    Check(answer->applied && agent.RewardWeights()[0] == 2.0 && agent.RewardWeights()[1] == -1.0, "live weights");
+
+    Check(studio.Request(ipc::Command::Pause), "the pause is not sent");
+    until([&] { return agent.Paused(); }, "the learning is not held");
+    until([&] { return studio.LastState() == ipc::State::Paused; }, "the pause is not reported");
+    std::uint64_t const held = agent.Updates();
+    loop.RightOf(500);
+    Check(agent.Learning() && agent.Updates() == held, "the program goes on and nothing is learned");
+
+    Check(studio.Request(ipc::Command::Resume), "the resume is not sent");
+    until([&] { return agent.Updates() > held; }, "the learning does not go on");
+    Check(!agent.Paused(), "the pause is over");
+
+    Check(studio.Request(ipc::Command::Stop), "the stop is not sent");
+    until([&] { return !agent.Learning(); }, "the learning does not stop");
+    std::uint64_t const last = agent.Updates();
+    loop.RightOf(500);
+    Check(agent.Updates() == last, "the program goes on after the stop");
+    until([&] { return studio.LastState() == ipc::State::Stopped; }, "the end is not reported");
+    std::optional<runtime::PublishedGeneration> const generation = runtime::VerifyPublication(folder.Project());
+    Check(generation && generation->update == last && generation->rewardWeights[0] == 2.0, "the stop saves the agent");
+}
+
+void TestStopWhilePaused()
+{
+    ProjectFolder const folder("ppokit-host-paused-stop");
+    ipc::Supervisor studio;
+    host::AgentOptions options = folder.Options();
+    options.control = studio.Endpoint();
+    host::Agent agent(options);
+    Loop loop(agent);
+    auto const until = [&](std::function<bool()> const& done, char const* message) {
+        loop.TurnUntil([&] { studio.Tick(); return done(); }, message);
+    };
+    until([&] { return studio.Connected(); }, "the run does not reach the studio");
+    studio.Request(ipc::Command::Pause);
+    until([&] { return agent.Paused() && studio.LastState() == ipc::State::Paused; }, "the learning is not held");
+    studio.Request(ipc::Command::Stop);
+    until([&] { return !agent.Learning(); }, "a held learning does not stop");
+    Check(!agent.Paused(), "a finished learning is not held");
+}
+
+void TestBounds()
+{
+    ProjectFolder const folder("ppokit-host-bounds", Network(Dense, "gaussian_head"), ContinuousTask);
+    host::Agent agent(folder.Options());
+    float const observation = 0.5F;
+    double const rewards[2] = {1.0, 0.0};
+    bool reached = false;
+    for (int turn = 0; turn < 200; ++turn)
+    {
+        float push = 0.F;
+        agent.Act(&observation, &push);
+        Check(std::fabs(push) <= 0.1F, "a clipped action is within its bounds");
+        reached = reached || std::fabs(push) == 0.1F;
+        agent.Learn(rewards, host::StepEnd::Running, &observation);
+    }
+    Check(reached, "the tried actions reach the bounds");
+}
+
+void TestMisuse()
+{
+    ProjectFolder const folder("ppokit-host-misuse");
+    host::Agent agent(folder.Options());
+    float const observation = 1.F;
+    float const wrong = std::numeric_limits<float>::quiet_NaN();
+    float key = 0.F;
+    double const rewards[2] = {1.0, 0.0};
+    double const broken[2] = {1.0, std::numeric_limits<double>::infinity()};
+    CheckThrows<std::logic_error>([&] { agent.Learn(rewards, host::StepEnd::Running, &observation); }, "Act",
+        "a step without action is learned");
+    agent.Act(&observation, &key);
+    CheckThrows<std::logic_error>([&] { agent.Act(&observation, &key); }, "Learn", "an action is lost");
+    CheckThrows<std::invalid_argument>([&] { agent.Learn(broken, host::StepEnd::Running, &observation); }, "Wrong",
+        "an infinite reward is learned");
+    CheckThrows<std::invalid_argument>([&] { agent.Learn(rewards, host::StepEnd::Running, &wrong); }, "observation",
+        "a broken observation is learned");
+    agent.Learn(rewards, host::StepEnd::Running, &observation);
+
+    ProjectFolder const several("ppokit-host-several", Network(Dense, "categorical_head"), Task,
+        R"({"schema": "ppokit.train/1", "ppo": {"environments": 4}})");
+    CheckThrows<std::invalid_argument>([&] { host::Agent refused(several.Options()); }, "environments",
+        "several environments are accepted");
+    ProjectFolder const potential("ppokit-host-potential", Network(Dense, "categorical_head"),
+        R"({"schema": "ppokit.task/1", "name": "side", "namespace": "side",
+ "observation": {"game": {"fields": ["target"]}},
+ "actions": {"move": {"head": "categorical", "names": ["key"], "categories": 2}},
+ "rewards": {"Near": {"weight": 1.0, "potential": true}}})");
+    CheckThrows<std::invalid_argument>([&] { host::Agent refused(potential.Options()); }, "Near",
+        "a potential is accepted");
+    CheckThrows<std::exception>(
+        [&] {
+            ProjectFolder const empty("ppokit-host-empty");
+            host::AgentOptions options = empty.Options();
+            options.learn = false;
+            host::Agent refused(options);
+        },
+        "", "a player without policy starts");
+
+    char const* const given[] = {"game", "--fast", "--control", "1/ab"};
+    char const* const missing[] = {"game", "--control"};
+    Check(host::ControlArgument(4, given) == "1/ab" && host::ControlArgument(2, given).empty(), "--control VALUE");
+    CheckThrows<std::invalid_argument>([&] { host::ControlArgument(2, missing); }, "--control", "--control alone");
+}
+
+} // namespace
+
+int main()
+{
+    try
+    {
+        TestLearnSaveResumePlay();
+        TestSupervisor(Network(Dense, "categorical_head"));
+        TestSupervisor(Network(Memory, "categorical_head"));
+        TestStopWhilePaused();
+        TestBounds();
+        TestMisuse();
+        std::cout << "PPOKitHostAgentTests: OK\n";
+        return 0;
+    }
+    catch (std::exception const& error)
+    {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

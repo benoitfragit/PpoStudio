@@ -58,9 +58,9 @@
 
 namespace ppokit::studio {
 
-/** @brief The studio follows and steers a ppokit-run started from a terminal. */
+/** @brief The studio follows and steers a training started from a terminal. */
 inline constexpr char ConnectRunLabel[] = "Connect a terminal run";
-inline constexpr char ConnectRunHelp[] = "Follow and steer a ppokit-run started from a terminal: it gives a private argument to add "
+inline constexpr char ConnectRunHelp[] = "Follow and steer a training started from a terminal: it gives a private argument to add "
                                          "to its command line.";
 
 class TrainingDashboardView final

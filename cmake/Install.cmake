@@ -34,6 +34,7 @@ set(PPOSTUDIO_SDK_LIBRARIES
     ppokit_training Training
     ppokit_network Network
     ppokit_live Live
+    ppokit_host Host
     ppokit_view View
     ppokit_backend_rltools BackendRltools)
 set(_ppostudio_sdk_targets)

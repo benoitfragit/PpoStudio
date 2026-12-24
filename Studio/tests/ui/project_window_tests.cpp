@@ -2185,6 +2185,35 @@ bool CompletedShortOfItsGoal(studio::ProjectWindow const& window, std::string co
 }
 
 /**
+ * @brief A training started from a terminal is followed and steered whatever its program is, as
+ *        long as project.json says that it takes orders.
+ */
+void TerminalRunOfAnyProgram(std::filesystem::path const& into)
+{
+    struct Case final
+    {
+        char const* executable;
+        char const* protocol;
+        bool offered;
+    };
+    for (Case const& given : {Case{"ppokit-run", "udp/1", true}, Case{"my_game", "udp/1", true}, Case{"my_game", "", false}})
+    {
+        std::filesystem::path const folder = CopyReach(into);
+        schema::Project project = schema::LoadProject(folder);
+        project.program.executable = given.executable;
+        project.controlProtocol = given.protocol;
+        schema::SaveProject(project);
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        window.Show(studio::ProjectWindow::Section::Run);
+        std::string text;
+        Frame(window);
+        Frame(window, &text);
+        Check((text.find(studio::ConnectRunLabel) != std::string::npos) == given.offered,
+            std::string("the connection of a terminal run, for ") + given.executable + " with \"" + given.protocol + "\": " + ViewText(text));
+    }
+}
+
+/**
  * @brief The Progress page names the stage of the curriculum on a line of its own, without a
  *        visit to the Overview, and follows what the run publishes: a completed curriculum
  *        is said to be completed there too.
@@ -3966,6 +3995,7 @@ int Run()
     CommonCurriculumPage(root / "common_curriculum_page");
     CommonCurriculumEditing(root / "common_curriculum_editing");
     StageOnProgress(root / "stage_on_progress");
+    TerminalRunOfAnyProgram(root / "terminal_run_of_any_program");
     TrainAfterCurriculumChange(root / "train_after_curriculum_change");
     CurriculumSwitchedOffAndOn(root / "curriculum_off_and_on");
     CurriculumChosenByTheCommand(root / "curriculum_of_the_command");
