@@ -5,17 +5,20 @@
  * without its BeginStep, an episode started before the stage of its curriculum or while learning. It prints a dot
  * at each step and never ends the line. Episodes last 30 steps (won) and 40 steps (cut), in turn;
  * the second agent is lost at step 10, the first one is away at steps 16 and 21 and comes back.
+ * Episode 1001 stops for longer than the probe plays, once the second agent is lost: it is never finished.
  */
 #include "ppokit/environment/sdk.hpp"
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace {
@@ -56,6 +59,7 @@ public:
     {
         if (!std::exchange(begun_, false)) throw std::logic_error("strict_game: a step without BeginStep");
         std::cout << '.';
+        if (episode_ == 1001 && step_ == 20) std::this_thread::sleep_for(std::chrono::milliseconds(2100));
         for (std::size_t agent = 0; agent < Agents; ++agent)
         {
             if (!Present(agent)) continue;

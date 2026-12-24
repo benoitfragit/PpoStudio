@@ -150,6 +150,7 @@ editor::RewardProbe ProbeRewards(schema::Project const& project)
     bool playing = true;
     while (playing && probe.episodes < MaximumEpisodes)
     {
+        std::vector<editor::RewardSample> const finished = probe.channels;
         game.Reset(observation.data(), available.data(), worldRows);
         std::size_t const hold = static_cast<std::size_t>(std::uniform_int_distribution<int>(1, LongestHold)(random));
         std::size_t steps = 0;
@@ -199,7 +200,12 @@ editor::RewardProbe ProbeRewards(schema::Project const& project)
                 }
             }
         }
-        if (!runtime::EndsEpisode(ended)) break;
+        if (!runtime::EndsEpisode(ended))
+        {
+            // Half an episode says nothing of its end: it only counts when there is no whole one.
+            if (probe.episodes != 0) probe.channels = finished;
+            break;
+        }
         ++probe.episodes;
         for (std::size_t channel = 0; channel < info.rewardChannels; ++channel)
         {
