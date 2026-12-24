@@ -1,0 +1,218 @@
+/**
+ * @file reward_probe.cpp
+ * @brief Random play that measures the points of each reward (reward_probe.hpp).
+ */
+#include "reward_probe.hpp"
+
+#include "ppokit_run_tools.hpp"
+
+#include "ppokit/environment/environment_library.hpp"
+#include "ppokit/runtime/curriculum.hpp"
+#include "ppokit/schema/network_schema.hpp"
+#include "ppokit/schema/task_schema.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <random>
+#include <stdexcept>
+#include <vector>
+
+namespace ppokit::tools {
+namespace {
+
+constexpr auto PlayingTime = std::chrono::seconds(2);
+constexpr std::size_t MaximumEpisodes = 50000;
+constexpr std::uint64_t Seed = 1;
+/** @brief Longest time an action is held, in steps. */
+constexpr int LongestHold = 32;
+
+/** @brief Whether an action component may be used in the state `observation`. */
+bool Active(schema::TaskSchema const& task, std::size_t axis, float const* observation)
+{
+    for (schema::ActionActivity const& activity : task.activities)
+    {
+        if (activity.axis != axis) continue;
+        bool const above = observation[activity.feature] > activity.threshold;
+        if (above != (activity.test == schema::ActivityTest::Above)) return false;
+    }
+    return true;
+}
+
+/** @brief Draws the action of one agent. */
+void DrawAction(schema::TaskSchema const& task, std::mt19937_64& random, float* action)
+{
+    for (schema::ActionGroup const& group : task.actions)
+    {
+        for (std::size_t component = 0; component < group.Size(); ++component)
+        {
+            float& value = action[group.offset + component];
+            switch (group.head)
+            {
+            case schema::ActionHead::Gaussian:
+                value = static_cast<float>(std::uniform_real_distribution<double>(group.lowerBound, group.upperBound)(random));
+                break;
+            case schema::ActionHead::Bernoulli:
+                value = std::bernoulli_distribution(0.5)(random) ? 1.F : 0.F;
+                break;
+            case schema::ActionHead::Categorical:
+                value = static_cast<float>(std::uniform_int_distribution<std::size_t>(0, group.categories - 1)(random));
+                break;
+            }
+        }
+    }
+}
+
+/** @brief The drawn action made legal in this state: masked categories and inactive components. */
+void Allow(schema::TaskSchema const& task, std::mt19937_64& random, float const* observation, float* action)
+{
+    for (schema::ActionGroup const& group : task.actions)
+    {
+        for (std::size_t component = 0; component < group.Size(); ++component)
+        {
+            float& value = action[group.offset + component];
+            if (group.maskOffset)
+            {
+                float const* const allowed = observation + *group.maskOffset + component * group.categories;
+                if (!(allowed[static_cast<std::size_t>(value)] > 0.5F))
+                {
+                    std::vector<std::size_t> choices;
+                    for (std::size_t choice = 0; choice < group.categories; ++choice)
+                        if (allowed[choice] > 0.5F) choices.push_back(choice);
+                    if (!choices.empty())
+                    {
+                        std::uniform_int_distribution<std::size_t> pick(0, choices.size() - 1);
+                        value = static_cast<float>(choices[pick(random)]);
+                    }
+                }
+            }
+            if (!Active(task, group.offset + component, observation)) value = 0.F;
+        }
+    }
+}
+
+} // namespace
+
+editor::RewardProbe ProbeRewards(schema::Project const& project)
+{
+    RequireBuilt(project);
+    schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
+    std::filesystem::path const file = schema::FindLibrary(
+        project, project.environmentLibrary, schema::ReadProgramRegistry(PPOKIT_PROGRAM_REGISTRY));
+    if (file.empty()) throw std::runtime_error("environment library '" + project.environmentLibrary + "' not found");
+    auto const library = environment::EnvironmentLibrary::Open(file.string(), {}, project.environmentRunProfile);
+    library->VerifyTaskContract(schema::SemanticHash(task));
+    PpokitEnvironmentInfo const& info = library->Info();
+    if (info.observationSize != task.observation.size || info.actionSize != task.actionSize
+        || info.rewardChannels != task.rewards.size() || info.agentCapacity != task.maximumAgents)
+    {
+        throw std::runtime_error("the environment and task.json do not have the same sizes: rebuild the environment");
+    }
+
+    environment::Environment game(library, project.root, Seed);
+    game.SetLearning(false);
+    if (project.RunsCommonCurriculum())
+    {
+        runtime::OrchestrationPlan const plan = runtime::LoadOrchestrationPlan(project.root / project.externalCurriculum);
+        if (!plan.stages.empty()) game.ApplyCurriculumStage(plan.stages.front().name, plan.stages.front().payload);
+    }
+    // The points themselves: the page multiplies them by the weight it shows, 0 included.
+    game.SetWeights(std::vector<double>(info.rewardChannels, 1.0).data());
+
+    std::size_t const agents = info.agentCapacity;
+    std::vector<float> observation(agents * info.observationSize);
+    std::vector<std::uint8_t> available(agents);
+    std::vector<float> world(agents * info.worldSize);
+    std::vector<float> drawn(agents * info.actionSize);
+    std::vector<float> action(agents * info.actionSize);
+    std::vector<double> rewards(agents);
+    std::vector<double> channels(agents * info.rewardChannels);
+    float* const worldRows = world.empty() ? nullptr : world.data();
+
+    editor::RewardProbe probe;
+    for (schema::RewardChannel const& channel : task.rewards)
+    {
+        editor::RewardSample sample;
+        sample.name = channel.name;
+        sample.potential = channel.potential;
+        probe.channels.push_back(std::move(sample));
+    }
+    // Steps of the episode that gave each reward to each agent.
+    std::vector<std::size_t> times(agents * info.rewardChannels);
+    std::mt19937_64 random(Seed);
+    auto const end = std::chrono::steady_clock::now() + PlayingTime;
+    std::size_t unfinished = 0;
+    bool playing = true;
+    while (playing && probe.episodes < MaximumEpisodes)
+    {
+        game.Reset(observation.data(), available.data(), worldRows);
+        std::size_t const hold = static_cast<std::size_t>(std::uniform_int_distribution<int>(1, LongestHold)(random));
+        std::size_t steps = 0;
+        std::fill(times.begin(), times.end(), std::size_t{0});
+        runtime::StepEnd ended = runtime::StepEnd::Running;
+        while (!runtime::EndsEpisode(ended))
+        {
+            if (std::chrono::steady_clock::now() >= end)
+            {
+                playing = false;
+                unfinished = steps;
+                break;
+            }
+            if (steps != 0) game.BeginStep(observation.data(), available.data(), worldRows);
+            std::vector<std::uint8_t> const acting = available;
+            for (std::size_t agent = 0; agent < agents; ++agent)
+            {
+                float* const choice = drawn.data() + agent * info.actionSize;
+                if (steps % hold == 0) DrawAction(task, random, choice);
+                std::copy_n(choice, info.actionSize, action.data() + agent * info.actionSize);
+                if (acting[agent] != 0)
+                    Allow(task, random, observation.data() + agent * info.observationSize, action.data() + agent * info.actionSize);
+            }
+            ended = game.Step(action.data(), observation.data(), available.data(), worldRows, rewards.data(), channels.data());
+            ++steps;
+            for (std::size_t agent = 0; agent < agents; ++agent)
+            {
+                if (acting[agent] == 0) continue;
+                // An agent lost while its team plays on: the episode ends for it.
+                bool const last = runtime::EndsEpisode(ended) || available[agent] == 0;
+                for (std::size_t channel = 0; channel < info.rewardChannels; ++channel)
+                {
+                    editor::RewardSample& sample = probe.channels[channel];
+                    double const points = channels[agent * info.rewardChannels + channel];
+                    ++sample.steps;
+                    if (last) ++sample.endSteps;
+                    if (!std::isfinite(points)) ++sample.notFinite;
+                    if (points == 0.0 || !std::isfinite(points)) continue;
+                    std::size_t& given = times[agent * info.rewardChannels + channel];
+                    sample.mostTimes = std::max(sample.mostTimes, ++given);
+                    sample.least = sample.given == 0 ? points : std::min(sample.least, points);
+                    sample.most = sample.given == 0 ? points : std::max(sample.most, points);
+                    ++sample.given;
+                    sample.points += points;
+                    if (!last) continue;
+                    ++sample.givenAtTheEnd;
+                    sample.pointsAtTheEnd += points;
+                }
+            }
+        }
+        if (!runtime::EndsEpisode(ended)) break;
+        ++probe.episodes;
+        for (std::size_t channel = 0; channel < info.rewardChannels; ++channel)
+        {
+            bool given = false;
+            for (std::size_t agent = 0; agent < agents; ++agent) given = given || times[agent * info.rewardChannels + channel] != 0;
+            if (given) ++probe.channels[channel].episodes;
+        }
+        if (steps >= probe.longestEpisode)
+        {
+            bool const cut = ended == runtime::StepEnd::Truncated;
+            probe.reachedTimeLimit = cut || (steps == probe.longestEpisode && probe.reachedTimeLimit);
+            probe.longestEpisode = steps;
+        }
+    }
+    if (probe.episodes == 0) probe.longestEpisode = unfinished;
+    return probe;
+}
+
+} // namespace ppokit::tools

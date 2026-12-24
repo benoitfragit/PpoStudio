@@ -2787,6 +2787,41 @@ void RewardWeightsOnTheTaskPage(std::filesystem::path const& folder, std::vector
         }
         return false;
     };
+    // Before any training: the game is played at random, and each reward has its estimate.
+    std::string before = page();
+    for (int wait = 0; wait < 500 && before.find("Seen from the start") == std::string::npos; ++wait)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        before = page();
+    }
+    Check(before.find("Seen from the start") != std::string::npos && before.find("Longest episode") != std::string::npos,
+        "the rewards of an episode are estimated before any training: " + before);
+    Check(!std::filesystem::exists(folder / "checkpoints"), "and nothing is written in the project");
+    {
+        // The order of the rewards is the order of their values: another one is another task, shown at once.
+        auto const original = ReadOrderedJson(folder / "task.json");
+        auto reordered = original;
+        reordered["rewards"] = nlohmann::ordered_json::object();
+        std::vector<std::string> names;
+        for (auto const& reward : original["rewards"].items()) names.push_back(reward.key());
+        for (auto name = names.rbegin(); name != names.rend(); ++name) reordered["rewards"][*name] = original["rewards"][*name];
+        auto const written = [&](nlohmann::ordered_json const& task) {
+            WriteOrderedJson(folder / "task.json", task);
+            std::string text;
+            // The files of the project are looked at once a second.
+            for (int wait = 0; wait < 60; ++wait)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                text = page();
+            }
+            return text;
+        };
+        std::string const other = written(reordered);
+        Check(other.find("Time spent") < other.find("Progress to the target") && other.find("Seen from the start") == std::string::npos,
+            "rewards in another order: the page follows, without the measure of the former task: " + other);
+        std::string const back = written(original);
+        Check(back.find("Seen from the start") != std::string::npos, "and the measure is back with the task it is of: " + back);
+    }
     train();
     Check(inForce() == 1.0 && page().find("At the next Train") == std::string::npos, "the first training has the weights of the task");
     train();
@@ -2984,7 +3019,8 @@ void FailuresInPlainWords(std::filesystem::path const& root, std::vector<std::fi
         elsewhere.Launching().budget = studio::LaunchSettings::Budget::Absolute;
         elsewhere.Launching().updates = 1000000;
         Check(elsewhere.Launch(Command::Train), "a long training starts in another window: " + elsewhere.Status());
-        for (int frame = 0; frame < 6000 && !ConsoleHas(elsewhere, "update "); ++frame)
+        // An update done, not the "Resuming ... at update 1." said before the training holds the project.
+        for (int frame = 0; frame < 6000 && !ConsoleHas(elsewhere, "  episodes "); ++frame)
         {
             Frame(elsewhere);
             std::this_thread::sleep_for(std::chrono::milliseconds(5));

@@ -29,6 +29,7 @@
 #include "ppokit/editor/loaded_model.hpp"
 #include "ppokit/editor/process.hpp"
 #include "ppokit/editor/program_failure.hpp"
+#include "ppokit/editor/reward_estimate.hpp"
 #include "ppokit/editor/task_actions.hpp"
 #include "ppokit/editor/train_start.hpp"
 #include "ppokit/editor/trained_agents.hpp"
@@ -523,6 +524,14 @@ private:
     void DrawTaskObservation();
     /** @brief "It is rewarded for": the reward channels, and where their weights are changed. */
     void DrawTaskRewards();
+    /** @brief Starts playing the game at random, when it changed since the last time. */
+    void ProbeRewards();
+    /** @brief Takes what that measured once it is over; ends a game that does not answer, whatever the page shown. */
+    void PollRewardProbe();
+    /** @brief Keeps the longest episode typed on the page for the next time the project is opened. */
+    void KeepLongestEpisode();
+    /** @brief The gamma of the settings as the Training page shows them. */
+    double TrainingGamma() const;
     /** @brief Reads the weights of task.json again when the file changed, here or in a text editor. */
     void ReadRewardWeights();
     /** @brief "At the next Train: Ball missed 2 (now 1).", or what the training keeps; empty when nothing differs. */
@@ -716,6 +725,18 @@ private:
     /** @brief The reward whose weight is being typed (none: empty), and what is typed. */
     std::string rewardBeingEdited_;
     double rewardWeight_ = 0.0;
+    /** @brief The random play that measures the points of each reward (`ppokit-run rewards --probe`), and when it started. */
+    editor::Process rewardProbeProcess_;
+    std::chrono::steady_clock::time_point rewardProbeStarted_{};
+    std::vector<std::string> rewardProbeLines_;
+    bool rewardProbeRuns_ = false;
+    /** @brief What it measured; empty before, or when the game could not be played. */
+    std::optional<editor::RewardProbe> rewardProbe_;
+    /** @brief The game it measured: its task without the weights, its files and when each was written. */
+    std::string rewardProbeOf_;
+    std::optional<std::chrono::steady_clock::time_point> rewardProbeCheckedAt_;
+    /** @brief Steps of the longest episode, for the estimates: the longest one played until another is typed. */
+    double longestEpisode_ = 0.0;
     ImVec2 stopButtonCenter_{};
     editor::Process process_;
     /** @brief ppokit-viewer, opened from the View button; independent of the run. */

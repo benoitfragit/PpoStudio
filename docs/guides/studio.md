@@ -117,7 +117,7 @@ a team it adds what MAPPO changes.
 ### Environment
 
 **Task** shows `task.json`: what the agent sees, what it controls, what it is rewarded for (a table:
-**Reward**, **Name**, **Weight**) and the metrics it is judged on. Type a new weight: it is saved in
+**Reward**, **Name**, **Weight**, [**Seen from the start**](#what-each-reward-is-worth)) and the metrics it is judged on. Type a new weight: it is saved in
 `task.json`, and the next **Train** takes it, even when it continues a training. No rebuild is needed.
 The line under the table says what the next Train takes, or which other weight the training keeps (one changed
 live in **Progress**, for example).
@@ -125,6 +125,28 @@ live in **Progress**, for example).
 For the rest, the environment library sets the task: click **Open task.json**, change it, then rebuild. **Change a kind** changes the type of an action here;
 it needs a rebuild and a new training too. **Show details** gives the files and, when the project
 has a curriculum, the scenario parameters a stage can set.
+
+#### What each reward is worth
+
+**Seen from the start** estimates, before any training, what each reward adds up to over the longest episode, seen
+from its first step: points that come k steps later count gamma^k. The bars compare the rewards with each other.
+Rest the mouse on a line for the points, when they come, in how many episodes, and the sum without gamma. Amber marks
+a reward given once in an episode and of which less than a tenth is left at the start: the agent hardly sees it from there. A
+larger gamma, a shorter episode or smaller rewards on the way help.
+
+The points come from the game itself, which the Studio plays at random for a moment, in the first stage of the
+curriculum if there is one. So this is an estimate, not a score to expect:
+
+- a reward given once, a win for example, is counted at the last step, the least favourable case;
+- the others keep the frequency and the points of random play: a trained agent does better, and a reward for progress
+  is often negative here. In one channel that mixes a cost of each step with a prize on the way, the prize is
+  spread over the steps too: give it a channel of its own;
+- **not seen** means that random play never got it, **not a number** that the game has a fault to fix, and
+  **guides only** marks a [potential](training-stability.md).
+
+**Longest episode** is the longest one random play met. When random play always ends early, as in Pong, type the time
+limit of your game: it changes the estimates, not the game. **Reset** goes back to
+the one of random play.
 
 **Settings** exists only when the project has a settings file. A value is editable only where the
 environment allows it.

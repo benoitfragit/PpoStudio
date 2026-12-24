@@ -1,0 +1,22 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "strict_game",
+  "namespace": "strict_game",
+  "agents": { "min": 2, "max": 2 },
+  "observation": {
+    "allowed": { "fields": ["left", "stay", "right"] },
+    "ground": { "fields": ["on_ground"] }
+  },
+  "actions": {
+    "move": { "head": "categorical", "names": ["direction"], "categories": 3, "mask": "allowed" },
+    "pedals": { "head": "gaussian", "names": ["throttle", "brake"], "bounds": [0, 2], "map": "clip",
+                "active": { "brake": { "when": "on_ground", "above": 0.5 } } }
+  },
+  "rewards": {
+    "Cost": { "weight": 3.0 },
+    "Lost": { "weight": 3.0 },
+    "Win": { "weight": 3.0 },
+    "Never": { "weight": 3.0 },
+    "Broken": { "weight": 3.0 }
+  }
+}

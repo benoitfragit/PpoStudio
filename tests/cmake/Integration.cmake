@@ -94,6 +94,16 @@ target_compile_definitions(PPOKitRunTests PRIVATE
     PPOKIT_TEST_COMPONENTS="$<TARGET_FILE:ppokit_test_components>")
 add_test(NAME PPOKitRunTests COMMAND PPOKitRunTests)
 
+add_executable(PPOKitRewardProbeTests integration/reward_probe_tests.cpp)
+ppokit_use_utf8_paths(PPOKitRewardProbeTests)
+target_link_libraries(PPOKitRewardProbeTests PRIVATE PPOKit::Editor)
+add_dependencies(PPOKitRewardProbeTests ppokit-run strict_game_environment)
+target_compile_definitions(PPOKitRewardProbeTests PRIVATE
+    PPOKIT_RUN="$<TARGET_FILE:ppokit-run>"
+    PPOKIT_STRICT_GAME_TASK="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/tasks/strict_game_task.json"
+    PPOKIT_STRICT_GAME_ENVIRONMENT="$<TARGET_FILE:strict_game_environment>")
+add_test(NAME PPOKitRewardProbeTests COMMAND PPOKitRewardProbeTests)
+
 # --- Projects that can be watched: world, environment, observer and view agree -----------
 # ppokit_add_watchable_test(<name> <project folder> <environment target> <Visualiseur target>)
 function(ppokit_add_watchable_test name project environment visualiser)
