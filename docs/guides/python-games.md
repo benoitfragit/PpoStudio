@@ -1,18 +1,18 @@
 # Teach an AI to play Flappy Bird, in Python
 
 In this guide, you take a game that already exists, **Flappy Bird**, and teach an AI to play it. The game comes from the
-internet, in Python. You write no C++, and there is nothing to build. Then you teach **two birds to fly together**, without
-touching each other:
+internet, in Python. Once PPOStudio is installed, you write no C++ and build nothing. Then you teach **two birds to fly
+together**, without touching each other:
 
-![Left: before the training, the two birds fall at once. Right: after it, they pass pipe after pipe side by side and never touch](../images/python-games/flappy-two-birds.gif)
+![Left: before the training, the two birds crash at once. Right: after it, they pass pipe after pipe side by side and never touch](../images/python-games/flappy-two-birds.gif)
 
-You start with an empty folder, and every line you need is on this page. Allow half an hour. You need to read simple
-Python. You do not need to know machine learning.
+You start with an empty folder, and every line you need is on this page. Allow half an hour, once PPOStudio is
+installed. You need to read simple Python. You do not need to know machine learning.
 
 | Step | You write | You will |
 |---|---|---|
 | [1](#1-get-the-game) | | install the game |
-| [2](#2-plug-the-game-in-gamepy) | `game.py` | give the game to PPOStudio, in one function, and play it yourself |
+| [2](#2-connect-the-game-gamepy) | `game.py` | connect the game to PPOStudio, in one function, and play it yourself |
 | [3](#3-say-what-the-bird-sees-and-does-taskjson) | `task.json` | name what the bird sees, does and wins |
 | [4](#4-give-it-a-brain-networkjson) | `network.json` | describe its brain |
 | [5](#5-set-the-training-and-the-exam) | `project.json`, `training.json`, `eval/*.json` | say how it learns, and what "good" means |
@@ -20,7 +20,7 @@ Python. You do not need to know machine learning.
 | [7](#7-watch-it-play) | | watch it play, in the real window of the game |
 | [8](#8-why-the-numbers-are-rescaled) | | remove one idea, and see what it was for |
 | [9](#9-two-birds-one-brain-mappo) | the same files, for a team | teach two birds to fly together (MAPPO) |
-| [10](#10-your-turn-another-game) | | plug in another game |
+| [10](#10-your-turn-another-game) | | connect another game |
 
 A letter wrong somewhere? The finished files are in [examples/flappy](../../examples/flappy) and
 [examples/flappyteam](../../examples/flappyteam): compare yours with them. [Something goes wrong](#something-goes-wrong)
@@ -29,7 +29,9 @@ lists the usual messages.
 ## 1. Get the game
 
 You need **PPOStudio**, installed as in [step 0 of From scratch](from-scratch.md#0-install-ppostudio), and **Python 3.10
-or newer**. Open a terminal, type the line of that step that sets `PATH`, then create a folder with its own Python:
+or newer**. Open a terminal. In each new one, first type the line that lets it find PPOStudio: `export
+PATH="$HOME/ppostudio/bin:$PATH"` on Linux, `$env:Path = "$HOME\ppostudio\bin;$env:Path"` on Windows. Then create a
+folder with its own Python:
 
 **On Linux** (on Ubuntu or Debian, `sudo apt-get install -y python3-venv` first):
 
@@ -57,10 +59,10 @@ The folder `.venv` is a small Python that belongs to this project. **PPOStudio f
 activate.
 
 [This game](https://github.com/markub3327/flappy-bird-gymnasium) was written by others, for
-[Gymnasium](https://gymnasium.farama.org): the usual way to write a game for an AI in Python. Hundreds of games follow it, and
-all of them plug in like this one.
+[Gymnasium](https://gymnasium.farama.org): the usual way to write a game for an AI in Python. Hundreds of games follow
+it, and they connect like this one, as long as they show numbers.
 
-## 2. Plug the game in: game.py
+## 2. Connect the game: game.py
 
 **Every file of steps 2 to 5 goes in the folder `flappy`.** Create `game.py`:
 
@@ -115,7 +117,8 @@ Then start it, click in the window, and flap with the **space bar**:
 .venv/bin/python play_yourself.py
 ```
 
-On Windows, type `.venv\Scripts\python play_yourself.py`. The bird falls at once: be ready, and start again as often as you like.
+On Windows, type `.venv\Scripts\python play_yourself.py`. The bird falls at once, so be ready. One crash ends the game:
+type the command again for another try.
 How many pipes did you pass? The AI will have to pass 18 on average.
 
 ## 3. Say what the bird sees and does: task.json
@@ -155,7 +158,7 @@ At each step, the game shows 12 numbers and waits for one choice.
 
 | Part | What it says |
 |---|---|
-| `observation` | the 12 numbers, **in the order of the game**, in two groups: `pipes` and `bird`. `normalize` rescales them; step 8 shows why it matters |
+| `observation` | the 12 numbers, **in the order of the game**, in two groups: `pipes` (from left to right, the first one may just have been passed) and `bird` (`height` is counted from the top). `normalize` rescales them; step 8 shows why it matters |
 | `actions` | one choice between 2: `0` does nothing, `1` flaps |
 | `rewards` | the points. There is one reward, so it is the reward of the game: +0.1 at each step alive, +1 for a pipe, -1 for a crash, and -0.5 for touching the top of the screen |
 | `metrics` | what we measure to judge the bird. `score` is a name that the game gives in its `info` |
@@ -165,8 +168,9 @@ differs.
 
 ## 4. Give it a brain: network.json
 
-There are two brains. The **actor** plays: it reads the 12 numbers and chooses. The **critic** is a coach: it guesses how
-many points will come, and the actor learns from the difference. It is only there during the training. Create `network.json`:
+There are two brains. The **actor** plays: it reads the 12 numbers and chooses. The **critic** is a coach: it guesses
+how many points will come, and the actor learns from the difference. It is only there during the training. Create
+`network.json`:
 
 ```json
 {
@@ -205,8 +209,9 @@ You will soon see it as a drawing in Studio:
 ![The actor in Studio: the inputs pipes and bird go into a concat, then an MLP, then a head with two choices](../images/python-games/flappy-network.png)
 
 Read the drawing from left to right. The two groups are put together (`concat`), go through two layers of 64 small
-calculators (`mlp`), and come out as a choice (`categorical_head`). The critic is the same, but gives one number: its guess.
-You can also draw all this with the mouse: [From scratch](from-scratch.md#6-build-the-brain-the-actor-and-the-critic) shows how.
+calculators (`mlp`), and come out as a choice (`categorical_head`). The critic is the same, but gives one number: its
+guess. You can also draw all this with the mouse: [From
+scratch](from-scratch.md#6-build-the-brain-the-actor-and-the-critic) shows how.
 
 ## 5. Set the training and the exam
 
@@ -255,8 +260,8 @@ You can also draw all this with the mouse: [From scratch](from-scratch.md#6-buil
 | `actor_learning_rate`, `critic_learning_rate` | how much one pack changes each brain |
 | `gamma` | how far ahead it looks. 0.99: about 100 steps, the time to cross almost three pipes |
 | `entropy_coefficient` | a little curiosity: it keeps trying both choices |
-| `target_kl` | a safety: the lesson stops when the actor has changed enough |
-| `value_normalization` | rescales the guesses of the critic, as `normalize` does for the numbers it reads |
+| `target_kl` | a safety: the lesson stops early if the actor is changing too much at once |
+| `value_normalization` | puts the guesses of the critic on a small, steady scale, as `normalize` does for the numbers it reads |
 | `seed` | the luck of this training. The same number gives the same training again |
 
 One lesson is called an **update**.
@@ -277,7 +282,9 @@ Two exams decide what "good" means. Create `eval/flappy_validation.json`:
 ```
 
 It is played every 10 updates, on 16 games that are always the same: the bird passes with **18 pipes on average, out of
-20**. Then create `eval/flappy_confirmation.json`, with 64 other games that nothing in the training looks at:
+20**. In this file, `seeds` chooses the games, `gates` is the pass mark, and `deterministic` means that the bird always
+takes the choice it prefers. Then create `eval/flappy_confirmation.json`, with 64 other games that nothing in the
+training looks at:
 
 ```json
 {
@@ -307,13 +314,13 @@ evaluation 'flappy_validation' at update 60: 16 episodes, passed, new BEST  [sco
 Suite 'flappy_validation' passed at update 60, checkpoint saved.
 ```
 
-This took less than a minute on a computer with 4 processors. `--until-passed` stops as soon as the exam is passed, and `--history-every`
-keeps a copy of the bird every 10 updates. Here are four of them:
+This took about a minute on a computer with 4 processors. `--until-passed` stops as soon as the exam is passed, and
+`--history-every` keeps a copy of the bird every 10 updates. Here are four of them:
 
 ![Four birds side by side. Before the training and after 20 updates, they crash into the first or second pipe. After 40 updates, the bird passes a few pipes. After 60, it does not stop](../images/python-games/flappy-learning.gif)
 
 Your numbers can differ a little from these, because two computers do not calculate exactly alike. With five different
-seeds, we needed 60 to MAX1 updates.
+seeds, we needed 60 to 200 updates.
 
 Now the second exam, on 64 games that it has never seen:
 
@@ -325,10 +332,10 @@ ppokit-run eval --project . --suite flappy_confirmation
 evaluation 'flappy_confirmation' at update 60: 64 episodes, passed  [score.mean 18.4219 ok]
 ```
 
-**You prefer buttons?** Open the folder in Studio with `ppokit-studio .`, and press **Train**. The curve is the reward of
-each game, and it moves while the bird learns:
+**You prefer buttons?** Open the folder in Studio with `ppokit-studio .`, press **Train**, and watch the curve: it shows
+the points of each game. Then **Stop**, and **Play**:
 
-![In Studio, Train is pressed: the curve of the reward goes up while the training runs](../images/python-games/flappy-studio.gif)
+![In Studio, Train is pressed and the curve goes up, faster than in reality. Then Play opens the window of the game, and the bird passes the pipes](../images/python-games/flappy-studio.gif)
 
 ## 7. Watch it play
 
@@ -336,8 +343,8 @@ each game, and it moves while the bird learns:
 ppokit-run play --project .
 ```
 
-The real window of the game opens, and nobody touches the space bar. Close the window to stop. In Studio, the button
-**Play** does the same.
+The real window of the game opens, and nobody touches the space bar. Close the window to stop. The terminal shows the
+points of each game, and why it ended: `terminated` for a crash, `truncated` when it reached the 20 pipes.
 
 To see what it was like at the start, play one of the copies:
 
@@ -348,29 +355,36 @@ ppokit-run play --project . --policy checkpoints/history/00000020/policy.ppokit
 ## 8. Why the numbers are rescaled
 
 Look again at `"normalize": "running"` in `task.json`. A brain learns badly when one number hardly moves and another one
-jumps. The place of a hole moves between 0.2 and 0.6, for example, while the angle of the bird goes from -1 to 0.5. `running` measures
-each number while the bird plays, and brings them all to the same scale. `value_normalization` does it for the guesses of the critic.
+jumps. The place of a hole moves between 0.2 and 0.6, for example, while the angle of the bird goes from -1 to 0.5.
+`running` measures each number while the bird plays, and brings them all to the same scale. `value_normalization` does
+it for the guesses of the critic.
 
-Remove both and train again. In `task.json`, delete the two lines `"normalize": "running"` (and the comma at the end of the
-line above each), and in `training.json`, the line `"value_normalization"`. Then:
+Remove both and train again. In `task.json`, delete the two lines `"normalize": "running"` (and the comma at the end of
+the line above each), and in `training.json`, the line `"value_normalization"`. Then:
 
 ```sh
 ppokit-run train --project . --updates 200 --until-passed flappy_validation --fresh
 ```
 
 `--fresh` starts again from nothing. This time the exam is never passed: after 200 updates, our bird was at
-7.6 pipes, and its best exam was 9.7. With the three lines, 60 updates were enough. **Put them back**
-before you go on.
+7.6 pipes, and its best exam was 9.7. With the three lines, 60 updates were enough.
+
+**Put the three lines back**, then train again as in step 6, with `--fresh`: the bird you have now learned without them,
+and PPOStudio refuses to mix the two.
+
+```sh
+ppokit-run train --project . --updates 300 --history-every 10 --until-passed flappy_validation --fresh
+```
 
 This is worth remembering for your own games. When nothing is learned, look first at what the agent sees.
 
 ## 9. Two birds, one brain: MAPPO
 
-Now two birds, in the same sky, with the same pipes. They must pass together, **and never touch each other**. If one falls, both
-have lost.
+Now two birds, in the same sky, with the same pipes. They must pass together, **and never touch each other**. If one
+falls, both have lost.
 
-Flappy Bird has no version for two, so we make one, in a second folder. The game is installed again, because each project
-has its own Python. On Linux:
+Flappy Bird has no version for two, so we make one, in a second folder. The game is installed again, because each
+project has its own Python. On Linux:
 
 ```sh
 cd "$HOME"
@@ -385,8 +399,8 @@ On Windows, use the lines of step 1, with `flappyteam` instead of `flappy`.
 
 ### The game for two: game.py
 
-The idea is simple: **two games of Flappy Bird run side by side with the same pipes**, one bird in each. We only add what
-happens between the birds. Create `game.py` in `flappyteam`:
+The idea is simple: **two games of Flappy Bird run side by side with the same pipes**, one bird in each. We only add
+what happens between the birds. Create `game.py` in `flappyteam`:
 
 ```python
 import flappy_bird_gymnasium
@@ -491,7 +505,7 @@ It looks long, but only these parts matter:
 | `draw` | shows one game, and draws the second bird in it |
 
 This is how [PettingZoo](https://pettingzoo.farama.org/api/parallel/), the Gymnasium of teams, writes its *parallel*
-games: if you find one there, it plugs in the same way. The hole is larger here (`pipe_gap=200`), since two birds must
+games: if you find one there, it connects the same way. The hole is larger here (`pipe_gap=200`), since two birds must
 fit in it.
 
 ### What changes in the other files
@@ -537,8 +551,8 @@ fit in it.
 }
 ```
 
-`network.json`: **there is still one actor**. Both birds use the same brain, each with its own 14 numbers. The critic, the coach, looks at the
-two birds together:
+`network.json`: **there is still one actor**. Both birds use the same brain, each with its own 14 numbers. The critic,
+the coach, looks at the two birds together:
 
 ```json
 {
@@ -655,18 +669,21 @@ evaluation 'flappyteam_validation' at update 140: 16 episodes, passed, new BEST 
 evaluation 'flappyteam_confirmation' at update 140: 64 episodes, passed  [score.mean 19.5625 ok]
 ```
 
-It is longer than for one bird: TIME2 here, and between 1 and 3 minutes with four different seeds. The exam can go down for a
-while before it is passed: this is usual, keep going.
+It is longer than for one bird: 80 seconds here. With five different seeds, we needed 120 to 140 updates. The exam can go
+down for a while before it is passed: this is usual, keep going.
 
-Watch them. Nobody told them who flies above and who flies below: **they found an agreement**, because the same points go
+Watch them. Nobody told them how to share the hole: **they learned to keep their distance**, because the same points go
 to both.
 
 ## 10. Your turn: another game
 
-For another Gymnasium game, start from the folder `flappy` and change:
+For another Gymnasium game, make a new folder with its own `.venv`, as in step 1. Copy the files of `flappy` in it,
+**but not the folder `checkpoints`**, which holds the trained bird. Then change:
 
-1. **The package**, with `pip install` in the `.venv` of the project, and the call in `game.py`.
-2. **`task.json`**. This prints what a game shows and waits for:
+1. **The names**: `name` in `project.json`, `name` and `namespace` in `task.json`, the two files of `eval` and their
+   `suite`.
+2. **The game**: its package with `pip install`, and the call in `game.py`.
+3. **`task.json`**. This prints what a game shows and waits for:
 
 ```sh
 .venv/bin/python -c "import game; g = game.make(); print(g.observation_space, g.action_space, g.reset(), sep='\n')"
@@ -674,24 +691,33 @@ For another Gymnasium game, start from the folder `flappy` and change:
 
 | The game says | In `task.json` |
 |---|---|
-| `Box(..., (12,), ...)` for the observation | 12 names in `observation`, in any groups you like |
-| `Discrete(2)` | `"head": "categorical"`, one name, `"categories": 2` |
+| `Box(..., (12,), ...)` first: 12 numbers to see | 12 names in `observation`, in any groups you like |
+| `Discrete(2)`: one choice between 2 | `"head": "categorical"`, one name, `"categories": 2` |
 | `MultiDiscrete([3 2])` | two `categorical` actions, of 3 and 2 categories |
 | `MultiBinary(4)` | `"head": "bernoulli"`, 4 names |
 | `Box(-2.0, 2.0, (1,), ...)` for the action | `"head": "gaussian"`, 1 name, `"bounds": [-1, 1]`, `"map": "clip"`. PPOStudio brings -1 and 1 to the limits of the game |
 
-3. **`network.json`**: the groups in the inputs, and the head: `categorical_head`, `bernoulli_head` or `gaussian_head`.
-4. **The metrics** and the exams. A metric is a name of the last `info` of the game. `steps`, the length of the game, is always there.
+The name of the reward is yours to choose.
+
+4. **`network.json`**: the groups in the inputs, and the head: `categorical_head`, `bernoulli_head` or `gaussian_head`.
+5. **The metrics**, in `task.json`, and the pass mark, in `eval`. A metric is a name of the last `info` of the game. One
+   needs nothing from the game: `"steps": { "kind": "number" }`, the length of a game.
+
+Then train it with the command of step 6 and the new name of the exam. CartPole, for example, where a stick must stay
+up, is `gymnasium.make("CartPole-v1", render_mode=render_mode)`: 4 numbers to see, one choice between 2, and a pass mark
+of `"steps.mean": ">= 475"`. Its package is `"gymnasium[classic-control]"`. It learns in a few seconds.
 
 Good to know:
 
-- **Several rewards.** A game that puts `info["rewards"] = {"Pipe": 1.0, "Crash": 0.0}` gives each one separately. Name them in
-  `task.json`: you can then weight them there, and Studio draws one curve for each.
-- **A curriculum.** The `payload` of a stage becomes the arguments of `make()`. `make(render_mode=None, pipe_gap=100)` can start with
-  `{"pipe_gap": 160}`, and make the hole smaller later. [From scratch](from-scratch.md#11-make-it-hard-the-curriculum) shows how to write the stages.
+- **Several rewards.** A game that puts `info["rewards"] = {"Pipe": 1.0, "Crash": 0.0}` gives each one separately. Name
+  them in `task.json`: you can then weight them there, and Studio draws one curve for each.
+- **A curriculum.** A curriculum goes from easy to hard, stage by stage. The settings of a stage (`payload`) become the
+  arguments of `make()`. `make(render_mode=None, pipe_gap=100)` can start with `{"pipe_gap": 160}`, and make the hole
+  smaller later. [From scratch](from-scratch.md#11-make-it-hard-the-curriculum) shows how to write the stages.
 - **Pictures.** A game that shows only an image is not a good choice here: PPOStudio learns from numbers.
 - **Speed.** Each game runs in its own Python. As many `environments` as your computer has processors is a good start.
-- **Your trained bird elsewhere.** `ppokit-run export` writes the actor in one C file: see [Ship your agent](ship-your-agent.md).
+- **Your trained bird elsewhere.** `ppokit-run export` writes the actor in one C file: see [Ship your
+  agent](ship-your-agent.md).
 
 ## Something goes wrong
 
@@ -703,6 +729,8 @@ Good to know:
 | `the game waits for one choice among 2` | `actions` does not describe the choices of the game |
 | `task.json has the metric "score", but the game does not give it` | the message lists the names that exist: use one of them |
 | `game.py, line 12: ...` | an error of the game itself. The line is that of your file, and the details are printed above |
+| `it reads raw observations, task.json now normalizes some` | you changed `normalize` after the training: train again with `--fresh` |
+| `it was trained for the task` | the folder `checkpoints` comes from another project: train with `--fresh` |
 | no window with `play` | give `render_mode` to the game in `make()`, and check that you are not on a computer without a screen |
 | it does not learn | the three lines of step 8, then [My agent does not learn](why-not-learning.md) |
 

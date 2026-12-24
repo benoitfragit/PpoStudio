@@ -76,10 +76,12 @@ class PythonReader(Reader):
             raise SystemExit("the lines that step 8 removes are not those of the files")
         self.write("task.json", task)
         self.write("training.json", training)
-        for line in self.commands("8. "):
-            self.command(re.sub(r"--updates \d+ --until-passed \S+", "--updates 2", line))
+        without, again = [re.sub(r"--updates \d+ (.*)--until-passed \S+", r"--updates 2 \1", line)
+                          for line in self.commands("8. ")]
+        self.command(without)
         for name, text in files.items():
             self.write(name, text)
+        self.command(again)
 
     def step_10_what_a_game_shows(self):
         code = re.search(r'python -c "(.+)"', self.guide.under("10. ", "sh")[0]).group(1)

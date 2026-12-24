@@ -36,6 +36,14 @@ void Bind(void* module, char const* name, Function& function, std::filesystem::p
 
 } // namespace
 
+std::shared_ptr<EnvironmentLibrary const> EnvironmentLibrary::OpenFor(schema::Project const& project,
+    std::filesystem::path const& file)
+{
+    bool const python = IsPythonGame(file);
+    return Open(python ? std::filesystem::absolute(file).string() : file.string(),
+        python ? project.root : std::filesystem::path(), project.environmentRunProfile);
+}
+
 std::shared_ptr<EnvironmentLibrary const> EnvironmentLibrary::Open(std::string const& reference,
     std::filesystem::path const& directory, bool requireRunProfile)
 {
@@ -99,8 +107,10 @@ void EnvironmentLibrary::OpenPython(std::string const& reference, std::filesyste
     // The file may be in a folder of the project, src/ for example.
     std::filesystem::path root = path_.parent_path();
     while (!std::filesystem::exists(root / "project.json") && root.has_relative_path()) root = root.parent_path();
-    if (!std::filesystem::exists(root / "project.json"))
-        throw std::runtime_error(path_.string() + ": no project.json in its folder, nor above");
+    std::error_code unknown;
+    if (!std::filesystem::exists(root / "project.json")
+        || (!directory.empty() && !std::filesystem::equivalent(root, directory, unknown)))
+        throw std::runtime_error(path_.string() + ": the Python file of a game must be in the folder of its project");
     schema::TaskSchema const task = schema::LoadTaskSchema(schema::LoadProject(root).Task());
     if (task.world)
     {

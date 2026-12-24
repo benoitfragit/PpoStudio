@@ -49,7 +49,7 @@ The user documentation starts at [docs/mainpage.md](mainpage.md).
   errors and mismatches between an X-ray and the selected policy.
 - `export` supports set inputs and convolutions. It refuses actor blocks that require
   a component library. See the [supported blocks](guides/ship-your-agent.md#limits).
-- Reward weights are compiled into the environment library. A run started in the Studio takes those of
+- Reward weights are compiled into the environment library (not those of a Python game, read in `task.json`). A run started in the Studio takes those of
   `task.json`; on the command line, rebuild after a change or use `--reward-weights`. `sweep` and `tune`
   keep the compiled ones.
 - A Python game has no replay, no Decision X-ray and no Time machine: it draws itself, in its own window, with `play`.

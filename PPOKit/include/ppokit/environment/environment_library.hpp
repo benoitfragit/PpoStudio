@@ -14,6 +14,10 @@
 #include <memory>
 #include <string>
 
+namespace ppokit::schema {
+struct Project;
+}
+
 namespace ppokit::environment {
 
 /** @brief Function table of a loaded environment DLL. */
@@ -64,6 +68,9 @@ public:
 
     /** @brief Check the immutable semantic identity of the loaded module against task.json. */
     void VerifyTaskContract(std::uint64_t expected) const;
+
+    /** @brief Opens `file`, the environment of `project`: a DLL, or a Python file of its folder. @throws like Open. */
+    static std::shared_ptr<EnvironmentLibrary const> OpenFor(schema::Project const& project, std::filesystem::path const& file);
 
     ~EnvironmentLibrary();
     EnvironmentLibrary(EnvironmentLibrary const&) = delete;

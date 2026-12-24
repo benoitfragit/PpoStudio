@@ -214,6 +214,20 @@ class PythonGames(unittest.TestCase):
         self.write("project.json", dict(PROJECT, libraries={"environment": "src/game.py", "network": str(NETWORK)}))
         self.run_it("train", "--updates", "1")
 
+    def test_the_game_of_another_project_is_refused(self):
+        other = self.project.parent / "other"
+        other.mkdir()
+        (self.project / "game.py").rename(other / "game.py")
+        self.write("project.json", dict(PROJECT, libraries={"environment": "../other/game.py", "network": str(NETWORK)}))
+        self.refuses("must be in the folder of its project")
+        (other / "project.json").write_text((self.project / "project.json").read_text())
+        self.refuses("must be in the folder of its project")
+
+    def test_the_last_words_of_a_game_are_shown(self):
+        self.game("import os\nprint('why I died \\u2192')\nos._exit(3)\n")
+        self.assertIn("why I died", self.run_it("train", "--updates", "1", code=1, PYTHONUNBUFFERED="",
+                                                PYTHONIOENCODING="cp1252"))
+
     def test_a_game_that_asks_something_does_not_wait_for_ever(self):
         self.game(LINE, ("        self.steps += 1\n", "        self.steps += 1\n        input('Ready?')\n"))
         self.refuses("game.py, line", "EOFError")

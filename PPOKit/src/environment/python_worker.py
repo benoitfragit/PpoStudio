@@ -41,6 +41,10 @@ except OSError:  # A program without a terminal has no error output on Windows.
 # The requests too: a game that asks something on the keyboard is told that nobody answers.
 os.dup2(nowhere, 0)
 os.close(nowhere)
+for output in (sys.stdout, sys.stderr):
+    if output is not None:
+        # Shown at once, even if the game dies just after, and in any alphabet, even on Windows.
+        output.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "hide")
 # One worker per environment: their mathematics must not fight for the processors.
 os.environ.setdefault("OMP_NUM_THREADS", "1")

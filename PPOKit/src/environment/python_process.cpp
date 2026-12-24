@@ -220,7 +220,9 @@ PythonProcess::PythonProcess(std::filesystem::path const& python, std::string co
     {
         // Between fork and exec, only calls that are safe in a program that has threads.
         ::signal(SIGINT, SIG_IGN);
-        if (::dup2(ends[1], 0) >= 0 && ::dup2(ends[1], 1) >= 0)
+        // The flag is cleared too: dup2 leaves it when the number was already the right one.
+        if (::dup2(ends[1], 0) >= 0 && ::dup2(ends[1], 1) >= 0 && ::fcntl(0, F_SETFD, 0) == 0
+            && ::fcntl(1, F_SETFD, 0) == 0)
             ::execv(program.c_str(), const_cast<char* const*>(arguments));
         int const failure = errno;
         [[maybe_unused]] auto const told = ::write(report[1], &failure, sizeof failure);

@@ -704,7 +704,7 @@ RunSetup Prepare(Options& options)
         setup.environments = ppo.Environments();
         setup.rolloutSteps = ppo.RolloutSteps();
     }
-    setup.environment = environment::EnvironmentLibrary::Open(environment.string(), {}, setup.project.environmentRunProfile);
+    setup.environment = environment::EnvironmentLibrary::OpenFor(setup.project, environment);
     setup.network = network::NetworkLibrary::Open(
         RequireLibrary(setup.project, setup.project.networkLibrary, "network").string(), {}, &setup.task);
     PpokitEnvironmentInfo const& world = setup.environment->Info();

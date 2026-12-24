@@ -6,7 +6,7 @@ It ships a command line (`ppokit-run`), a project generator (`ppokit-new`), a de
 application (`ppokit-studio`), a replay viewer (`ppokit-viewer`) and the PPOKit libraries.
 Training runs on the CPU, with no GPU, and is deterministic for a seed. Python is needed only for a game written in Python.
 
-![Two birds of Flappy Bird. Before the training they fall at once; after it, they pass pipe after pipe side by side](docs/images/python-games/flappy-two-birds.gif)
+![Two birds of Flappy Bird. Before the training they crash at once; after it, they pass pipe after pipe side by side](docs/images/python-games/flappy-two-birds.gif)
 
 **[Teach an AI to play Flappy Bird](docs/guides/python-games.md)**: take a game from the internet, in Python, plug it in with one
 function, and train it in about a minute. Then teach two birds to fly together (MAPPO). No C++, nothing to build.

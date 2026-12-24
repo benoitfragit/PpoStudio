@@ -90,7 +90,7 @@ hash of it: a library built from another `task.json` is refused ("rebuild the li
 | `critic` | groups the centralized critic of a team reads (`size` each); see [MAPPO](../tutorial-mappo.md) |
 | `world` | groups only the viewer and the observers read; the policy never sees them |
 | `actions` | groups with a `head`: `gaussian` (`bounds`, `map`: `clip` or `none`), `bernoulli` (`on_zero`), `categorical` (`categories`, optional `mask`: a plain observation group with one flag per category). `names` or `size`. Optional `active`: `{"brake": {"when": "rollout", "above": 0.5}}` (or `at_most`): an inactive component is not drawn and takes no part in the loss |
-| `rewards` | channels, in order: `label`, default `weight` (compiled into the environment library: rebuild after a change, or change it on the Task page of the Studio), `potential` (shaping, see [Training stability](training-stability.md#potential-based-channel)) |
+| `rewards` | channels, in order: `label`, default `weight` (compiled into a C++ environment library: rebuild after a change, or change it on the Task page of the Studio), `potential` (shaping, see [Training stability](training-stability.md#potential-based-channel)) |
 | `metrics` | per-episode values the environment reports: `kind` `flag` (gives `<m>.rate` in evaluations) or `number` (gives `<m>.mean`); optional `label`, `unit` |
 | `scenario` | settings a curriculum may change: `type` `float`, `int` (`range`, `default`), `bool`, `enum` (`values`) |
 | `contract` | optional name of the environment the networks are trained in (for instance an aircraft and its version); a checkpoint of another contract needs [`transfer`](cli.md#transfer) |
@@ -150,7 +150,7 @@ A mistyped key is reported with a suggestion, for example
 
 ## A game in Python
 
-`"environment": "game.py"` names a Python file of the project instead of a library. There is nothing to build. The file
+`"environment": "game.py"` names a Python file, in the folder of the project, instead of a library. There is nothing to build. The file
 has a function `make(render_mode=None)` that returns a Gymnasium environment, or a PettingZoo parallel environment for
 a team. [Teach an AI to play Flappy Bird](python-games.md) is the tutorial.
 
@@ -158,8 +158,8 @@ a team. [Teach an AI to play Flappy Bird](python-games.md) is the tutorial.
 |---|---|
 | the interpreter | the first that exists: the variable `PPOSTUDIO_PYTHON`, `.venv` or `venv` in the project, the active virtual environment, then `PATH` |
 | `observation` | the numbers of the game, in its order; the sizes are checked before the training starts |
-| `rewards` | one reward: that of the game. Several: the game gives each one by name in `info["rewards"]`. The weights are read in `task.json` at each start |
-| `metrics` | read by name in the last `info` of an episode; `steps`, its length, always exists |
+| `rewards` | one reward: that of the game. Several: the game gives each one by name in `info["rewards"]`. The weights are those of `task.json` when a new training starts; one that goes on keeps its own, unless `--reward-weights` changes them |
+| `metrics` | read by name in the last `info` of an episode. A metric named `steps` needs nothing from the game: it is the length of the episode |
 | `agents` | for a team, `min` and `max` are the number of names in `possible_agents` |
 | `world` | not allowed: the game draws itself. `play` calls `make(render_mode="human")`. There is no replay |
 | a curriculum stage | its `payload` holds arguments of `make()`, such as `{"pipe_gap": 160}` |
