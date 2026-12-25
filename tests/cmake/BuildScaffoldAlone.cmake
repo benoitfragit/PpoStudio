@@ -19,6 +19,8 @@ set(name alone_${TEMPLATE})
 set(project "${WORK}/${name}")
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}")
+# The project keeps to the public headers: it must build without what they still bring to 1.x programs.
+set(ENV{CXXFLAGS} "$ENV{CXXFLAGS} -DPPOKIT_PUBLIC_ONLY")
 set(compiler)
 if (COMPILER)
     set(compiler "-DCMAKE_CXX_COMPILER=${COMPILER}")

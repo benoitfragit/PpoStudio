@@ -21,6 +21,7 @@
 
 #include "ppokit/core/gae.hpp"
 #include "ppokit/runtime/advantages.hpp"
+#include "ppokit/runtime/step_end.hpp"
 
 #include <array>
 #include <cmath>
@@ -32,23 +33,6 @@
 #include <vector>
 
 namespace ppokit::runtime {
-
-/** @brief How a transition relates to the end of its episode. */
-enum class StepEnd : std::uint8_t
-{
-    /** @brief The episode continues. */
-    Running,
-    /** @brief The episode really ended (crash, landing, mission outcome): the future is worth zero. */
-    Terminated,
-    /** @brief The episode was stopped from outside (time limit): the future still had value. */
-    Truncated,
-};
-
-/** @brief True when the transition is the last one of its episode. */
-constexpr bool EndsEpisode(StepEnd end) noexcept
-{
-    return end != StepEnd::Running;
-}
 
 /**
  * @brief Compute GAE for interleaved, independent trajectory streams.

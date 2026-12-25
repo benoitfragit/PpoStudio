@@ -36,6 +36,7 @@
 
 #include "ppokit/runtime/reward_ledger.hpp"
 #include "ppokit/runtime/rollout.hpp"
+#include "ppokit/runtime/step_outcome.hpp"
 #include "ppokit/runtime/step_watcher.hpp"
 
 #include <array>
@@ -54,15 +55,6 @@ struct PolicyDecision final
     Scalar logProbability{};
     /** @brief Critic value of the observation the decision was made on. */
     Scalar value{};
-};
-
-/** @brief Result of one task step. */
-template<typename Scalar>
-struct StepOutcome final
-{
-    /** @brief Total (weighted) reward of the step. */
-    Scalar reward{};
-    StepEnd end = StepEnd::Running;
 };
 
 /** @brief Counters of the episodes finished during collection, for logs and curriculum gates. */

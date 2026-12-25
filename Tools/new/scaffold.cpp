@@ -158,7 +158,7 @@ constexpr char TaskHpp[] = R"(// SPDX-FileCopyrightText: 2026 benoitfragit
 
 #include "@NAME@_layout.hpp"
 
-#include "ppokit/runtime/collector.hpp"
+#include "ppokit/runtime/step_outcome.hpp"
 
 #include <algorithm>
 #include <array>

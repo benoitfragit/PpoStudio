@@ -4,6 +4,8 @@
 add_library(pong_environment SHARED src/environment.cpp)
 target_link_libraries(pong_environment PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)
 set_target_properties(pong_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
+# The game and its view keep to the public headers, without what these still bring to 1.x programs.
+target_compile_definitions(pong_environment PRIVATE PPOKIT_PUBLIC_ONLY)
 # Sizes, channel and scenario names of task.json, regenerated whenever task.json changes.
 ppokit_bind_task_contract(TARGET pong_environment TASK project/task.json HEADER pong_layout.hpp)
 ppokit_register_program(pong_environment)
@@ -13,6 +15,7 @@ ppokit_register_program(pong_environment)
 add_library(pong_visualiser MODULE src/visualiser.cpp)
 target_link_libraries(pong_visualiser PRIVATE PPOKit::ComponentSdk PPOKit::Live)
 set_target_properties(pong_visualiser PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON PREFIX "")
+target_compile_definitions(pong_visualiser PRIVATE PPOKIT_PUBLIC_ONLY)
 ppokit_register_program(pong_visualiser)
 
 # --- Installed example: share/PPOStudio/examples/pong ---------------------------

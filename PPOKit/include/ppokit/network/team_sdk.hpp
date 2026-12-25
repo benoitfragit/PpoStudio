@@ -47,7 +47,10 @@
 // A native team DLL is bound to its task with ppokit_bind_task_contract(TARGET name TASK task.json).
 
 #include "ppokit/network/network_abi.h"
-#include "ppokit/runtime/rollout.hpp"
+#include "ppokit/runtime/step_end.hpp"
+#ifndef PPOKIT_PUBLIC_ONLY
+#include "ppokit/runtime/rollout.hpp" // 1.x programs may use the names it declares.
+#endif
 
 #include <cstddef>
 #include <cstdint>

@@ -309,6 +309,8 @@ jobs:
             "$work/c_game/pong_game" 1000 | tee "$work/c_game/score.txt"
             grep -Eq '^won (9[0-9][0-9]|1000) of 1000' "$work/c_game/score.txt"
           fi
+          # From here on, the examples build without what the public headers still bring to 1.x programs.
+          export CXXFLAGS="${CXXFLAGS:-} -DPPOKIT_PUBLIC_ONLY"
           # The two games of docs/tutorials/write-your-own-game.md, copied and renamed as the guide says:
           # each builds alone, with the default generator, and learns.
           for example in lander cart; do

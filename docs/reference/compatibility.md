@@ -28,6 +28,11 @@ Environment ABI 8, network ABI 6, view ABI 2,
 component ABI 1. A library built for another number is refused with "rebuild it"; nothing
 is loaded on a guess. Rebuilding your library against the new headers is enough.
 
+## C++ headers
+
+A program written for 1.x compiles with every later 1.x, whichever installed header it includes. A header that stops being
+[public](cpp-api.md#public-headers), or a name it only passed on, leaves in a major version, not before.
+
 ## Not promised
 
 Results are deterministic on one machine and one build. Another compiler
