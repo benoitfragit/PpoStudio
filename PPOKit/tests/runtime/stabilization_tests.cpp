@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tests/stabilization_tests.cpp
- * @brief The optional stabilizations of PPOKit (docs/guides/training-stability.md):
+ * @brief The optional stabilizations of PPOKit (guides/training-stability.md on the website):
  *        running moments, value and observation normalization, KL-adaptive learning rate,
  *        entropy schedules and value clipping, from their mathematics to a PPO and a MAPPO
  *        learner that save and reload them.

@@ -12,7 +12,7 @@
  * journal,
  * `sweep` starts this same program (train, then eval) on generated copies of the project, at
  * most `--parallel` at once. The source project is never written. See
- * docs/guides/training-stability.md. CopyProject, the copy of a project, is shared with `bench`.
+ * guides/training-stability.md on the website. CopyProject, the copy of a project, is shared with `bench`.
  */
 #include "ppokit_run_tools.hpp"
 #include "reward_probe.hpp"

@@ -1,6 +1,6 @@
 # flappyteam
 
-The two birds of [Teach an AI to play Flappy Bird, in Python](https://github.com/benoitfragit/PpoStudio/blob/main/docs/tutorials/python-games.md#9-two-birds-one-brain-mappo):
+The two birds of [Teach an AI to play Flappy Bird, in Python](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/python-games#9-two-birds-one-brain-mappo):
 they must pass the same pipes together without touching each other. One actor plays both birds, and a critic sees the
 team (MAPPO).
 

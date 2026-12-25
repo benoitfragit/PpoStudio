@@ -7,9 +7,9 @@
 
 - every link to a file, a picture or a title of this repository leads somewhere, also when it is written as a
   GitHub address of the main branch, and every page that a source file names exists;
-- every page of docs/ can be reached from docs/README.md, and every picture of docs/images/ is shown somewhere;
-- the pictures have different names: the HTML documentation puts them all in one folder;
-- every page of tutorials/, guides/ and reference/ starts with the line that leads back to docs/README.md;
+- every page of docs/ can be reached from docs/README.md;
+- every page of reference/ starts with the line that leads back to docs/README.md;
+- no user guide comes back in docs/: their only place is the website, ppostudio-production;
 - every code block is closed.
 """
 
@@ -29,7 +29,7 @@ LINKS = (
     re.compile(r"<(?:img|a)\b[^>]*?\b(?:src|href)=[\"']([^\"']+)[\"']"),
 )
 SOURCES = {".cmake", ".cpp", ".hpp", ".h", ".in", ".py", ".yml"}
-# A page named in the comments of the sources: docs/tutorials/from-scratch.md.
+# A page named in the comments of the sources: docs/reference/repository.md.
 CITED = re.compile(r"(?<![\w/.-])docs/[\w./-]+\.md\b")
 
 
@@ -137,26 +137,19 @@ def main():
         # A link to a folder shows its pages.
         waiting += [page for page in pages for path in leads_to.get(name, ())
                     if path in folders and str(pathlib.PurePosixPath(page).parent) == path]
-    shown = set().union(*leads_to.values())
-    names = {}
     for name in sorted(files):
         if name.startswith("docs/") and name.endswith(".md") and name not in reached:
             problems.append(f"{name}: no link leads to this page from {start}")
-        if name.startswith("docs/images/"):
-            if name not in shown:
-                problems.append(f"{name}: no page shows this picture")
-            base = name.rsplit("/", 1)[1]
-            if base in names:
-                problems.append(f"{name}: {names[base]} has the same name")
-            names[base] = name
-        section = re.match(r"docs/(tutorials|guides|reference)/[^/]+\.md$", name)
+        if re.match(r"docs/(tutorials|guides|images)/", name):
+            problems.append(f"{name}: the user guides and their pictures live on the website, ppostudio-production")
+        section = re.match(r"docs/reference/[^/]+\.md$", name)
         if section and not any(line.startswith("[Documentation](../README.md) › ")
                                for line in pages[name].splitlines()[:4]):
             problems.append(f"{name}: the line that leads back to docs/README.md is missing under the title")
 
     for problem in problems:
         print(problem)
-    print(f"{len(pages)} pages, {links} links, {len(names)} pictures: "
+    print(f"{len(pages)} pages, {links} links: "
           + (f"{len(problems)} problems" if problems else "all good"))
     return 1 if problems else 0
 

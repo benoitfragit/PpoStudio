@@ -11,7 +11,7 @@
  * what its rows compute one by one, in the same order, bit for bit: outputs, input gradients
  * and accumulated parameter gradients. Every sum is taken in index order, in single
  * precision, with functions of `<cmath>` only.
- * Their graph nodes are in ppokit/graph/nodes_extra.hpp. User guide: docs/reference/blocks.md.
+ * Their graph nodes are in ppokit/graph/nodes_extra.hpp. User guide: reference/blocks.md on the website.
  */
 #pragma once
 

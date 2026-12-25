@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 benoitfragit
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-"""Follows docs/tutorials/from-scratch-team.md as a reader does, and stops at the first thing that is not as written.
+"""Follows the guide tutorials/from-scratch-team.md of the website as a reader does, and stops at the first thing that is not as written.
 
 The files are typed from the code blocks of the guide in an empty folder, which must be the one of
 examples/starteam. The trainings are run as written, with 2 updates: the lessons, and the changes of step 9.
@@ -14,9 +14,9 @@ import json
 import re
 import sys
 
-from from_scratch_guide import REPOSITORY, Guide, Reader, follow, replace_once
+from from_scratch_guide import REPOSITORY, Guide, Reader, follow, guide_text, replace_once
 
-GUIDE = REPOSITORY / "docs/tutorials/from-scratch-team.md"
+GUIDE = "tutorials/from-scratch-team.md"
 EXAMPLE = REPOSITORY / "examples/starteam"
 
 
@@ -89,7 +89,7 @@ class TeamReader(Reader):
 
 
 def main():
-    return follow(__doc__, "starteam", lambda *place: TeamReader(Guide(GUIDE.read_text(encoding="utf-8")), *place),
+    return follow(__doc__, "starteam", lambda *place: TeamReader(Guide(guide_text(GUIDE)), *place),
                   ("step_2_to_5_the_game", "step_6_the_brains", "step_7_the_training_and_the_lessons",
                    "step_8_the_commands", "step_9_what_is_removed", "what_a_wrong_lesson_says",
                    "the_folder_is_the_example"))

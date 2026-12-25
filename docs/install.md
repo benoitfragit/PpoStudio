@@ -1,9 +1,9 @@
-# Install PPOStudio
+# Build PPOStudio from the sources
 
 **The short way: [download it](https://benoitfragit.github.io/ppostudio-production/downloads.html)**, for Windows or Linux, and extract the archive.
 Its `README.txt` gives the next steps.
 
-This page builds PPOStudio from the sources instead: a few minutes, once. You end with the programs in one folder of your home, `ppostudio`.
+This page builds PPOStudio from this repository instead: a few minutes, once. You end with the programs in one folder of your home, `ppostudio`.
 
 You need Git, CMake 3.21 or newer and a C++17 compiler: the sections below install them. You will use four programs:
 
@@ -73,8 +73,6 @@ ppokit-studio
 
 Click **Watch an AI learn Pong**. It learns in a few seconds, and then it plays. Nothing else to build.
 
-![The Pong demo: the curve climbs to 5 on the left, the best agent plays on the right](images/first-agent/demo.png)
-
 ## Something goes wrong
 
 | You see | Do this |
@@ -82,7 +80,7 @@ Click **Watch an AI learn Pong**. It learns in a few seconds, and then it plays.
 | `CMake 3.21 or higher is required` | your system has an older CMake: take the one of [cmake.org](https://cmake.org/download/) |
 | the build stops on a missing `X11` or `GL` header | run the `apt-get` line above again. Without a screen, add `-DPPOSTUDIO_BUILD_DESKTOP=OFF` to the first `cmake` line |
 | `ppokit-run: command not found`, or *not recognized* | type the `PATH` line again in this terminal |
-| another message | [Troubleshooting](guides/troubleshooting.md) |
+| another message | [Troubleshooting](https://benoitfragit.github.io/ppostudio-production/manual.html?page=guides/troubleshooting) |
 
 ## Build options
 
@@ -103,7 +101,7 @@ What the installation folder holds:
 | Folder | Content |
 |---|---|
 | `bin/` | the programs and `ppokit_graph_network` |
-| `include/`, `lib/` | the public C++ headers, the static libraries and the [CMake package](reference/cmake-package.md) |
+| `include/`, `lib/` | the public C++ headers, the static libraries and the [CMake package](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/cmake-package) |
 | `share/PPOStudio/examples/` | the examples of the tutorials; `pong` is ready to train |
 | `share/doc/PPOStudio/` | licences, third-party notices, and `html/` when it was built |
 

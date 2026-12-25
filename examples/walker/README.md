@@ -1,7 +1,7 @@
 # walker
 
 A robot with two legs, in the [MuJoCo](https://mujoco.org) physics engine, learns to walk, then to run, in a program that keeps its own loop.
-[Teach a robot to walk, then to run](https://github.com/benoitfragit/PpoStudio/blob/main/docs/tutorials/walking-robot.md) explains it.
+[Teach a robot to walk, then to run](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/walking-robot) explains it.
 
 This example is never built with PPOStudio: it downloads MuJoCo and GLFW for itself. In this folder, with PPOStudio installed
 in `$HOME/ppostudio`:

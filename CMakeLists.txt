@@ -44,7 +44,7 @@ if (PPOSTUDIO_BUILD_DESKTOP)
 endif()
 if (PPOSTUDIO_BUILD_GAMES)
     add_subdirectory(examples/pong)
-    # The reader builds these (docs/tutorials/write-your-own-game.md, from-scratch.md, from-scratch-team.md,
+    # The reader builds these (tutorials/write-your-own-game.md, from-scratch.md, from-scratch-team.md,
     # your-own-loop.md, walking-robot.md), or runs them as they are (python-games.md): sources only, never built with PPOStudio.
     install(DIRECTORY examples/lander examples/cart examples/catch examples/walker examples/starbot examples/starteam examples/flappy examples/flappyteam
         DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/PPOStudio/examples" COMPONENT examples
@@ -57,15 +57,13 @@ if (PPOSTUDIO_BUILD_TESTS)
     add_subdirectory(tests)
 endif()
 
-# --- Documentation (Doxygen): guide pages and the reference of the installed headers ---
+# --- Documentation (Doxygen): technical pages and the reference of the installed headers ---
 if (PPOSTUDIO_BUILD_DOCS)
     find_package(Doxygen REQUIRED)
     set(PPOSTUDIO_DOCS_OUTPUT "${CMAKE_BINARY_DIR}/docs")
     configure_file(docs/Doxyfile.in "${CMAKE_BINARY_DIR}/Doxyfile" @ONLY)
     add_custom_target(docs ALL
         COMMAND Doxygen::doxygen "${CMAKE_BINARY_DIR}/Doxyfile"
-        # The guides name their pictures ../images/...: beside html/, as in the repository.
-        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${PROJECT_SOURCE_DIR}/docs/images" "${PPOSTUDIO_DOCS_OUTPUT}/images"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
         COMMENT "Generating the HTML documentation"
         VERBATIM)

@@ -86,7 +86,7 @@ constexpr char NetworkJson[] = R"({
 }
 )";
 
-// The profile recommended for a new project (docs/guides/training-stability.md).
+// The profile recommended for a new project (guides/training-stability.md on the website).
 constexpr char TrainingJson[] = R"({
   "schema": "ppokit.train/1",
   "ppo": {

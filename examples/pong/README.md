@@ -33,9 +33,9 @@ position (coordinate 4) and compare the probabilities of left, stay and right.
 ./build/ppokit-run xray-shift --project examples/pong/project --policy checkpoints/policy.ppokit --xray-file checkpoints/evaluation_pong_confirmation.xray --record 0 --coordinate 4 --delta 0.1 --lower -1 --upper 1
 ```
 
-The [sensitivity check](../../docs/reference/cli.md#xray-shift) leaves both the
+The [sensitivity check](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/cli#xray-shift) leaves both the
 recording and the policy untouched. To change the input while paused, use the
-[interactive viewer](../../docs/reference/cli.md#try-a-shift-in-the-viewer).
+[interactive viewer](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/cli#try-a-shift-in-the-viewer).
 
 Start in `src/task.hpp` for reset, physics and rewards. `src/environment.cpp` connects the task
 to PPOKit. `src/world.hpp` and `src/visualiser.cpp` define what the viewer receives and draws.

@@ -2,7 +2,7 @@
 
 A small complete game to copy: a ship falls, its motor slows it down, it must land softly. The agent makes one
 choice, and a picture shows it play.
-[Write your own game](https://github.com/benoitfragit/PpoStudio/blob/main/docs/tutorials/write-your-own-game.md) explains
+[Write your own game](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/write-your-own-game) explains
 each file and how to make it yours.
 
 In this folder, with PPOStudio installed in `$HOME/ppostudio`:

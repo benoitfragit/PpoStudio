@@ -7,21 +7,21 @@ something, read [AGENTS.md](../../AGENTS.md), the rules of the contributors.
 
 | Directory | Contents |
 |---|---|
-| [PPOKit](../../PPOKit) | [public C++ headers](../../PPOKit/include/ppokit) ([what each is for](cpp-api.md#public-headers)), [headers of the engine](../../PPOKit/engine/ppokit), never installed, [implementations](../../PPOKit/src), [CMake API](../../PPOKit/cmake) and [unit tests](../../PPOKit/tests) |
+| [PPOKit](../../PPOKit) | [public C++ headers](../../PPOKit/include/ppokit) ([what each is for](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/cpp-api#public-headers)), [headers of the engine](../../PPOKit/engine/ppokit), never installed, [implementations](../../PPOKit/src), [CMake API](../../PPOKit/cmake) and [unit tests](../../PPOKit/tests) |
 | [Studio](../../Studio) | Desktop application, views, training controls, [headless editor](../../Studio/editor) and [tests](../../Studio/tests) |
 | [Viewer](../../Viewer) | Replay playback, rendering, Decision X-ray and [tests](../../Viewer/tests) |
 | [Tools](../../Tools) | Command line, code generation, artifact inspection, [project generator](../../Tools/new) and [tests](../../Tools/tests) |
 | [examples/pong](../../examples/pong) | [C++ sources](../../examples/pong/src) and [the project to open in Studio](../../examples/pong/project) |
-| [examples/lander](../../examples/lander), [examples/cart](../../examples/cart) | Two small complete games to copy, explained in [Write your own game](../tutorials/write-your-own-game.md) |
-| [examples/starbot](../../examples/starbot) | The game written from an empty folder in [From scratch](../tutorials/from-scratch.md) |
-| [examples/starteam](../../examples/starteam) | Two robots who learn to help each other, written in [From scratch, part 2](../tutorials/from-scratch-team.md) |
-| [examples/catch](../../examples/catch) | A C++ game that keeps its own loop, explained in [Bring your own loop](../tutorials/your-own-loop.md) |
-| [examples/walker](../../examples/walker) | A MuJoCo robot that learns to walk and to run, explained in [Teach a robot to walk](../tutorials/walking-robot.md). It downloads MuJoCo for itself and is never built with PPOStudio |
-| [examples/flappy](../../examples/flappy), [examples/flappyteam](../../examples/flappyteam) | Flappy Bird, a game in Python, for one bird then for two, explained in [Teach an AI to play Flappy Bird](../tutorials/python-games.md) |
+| [examples/lander](../../examples/lander), [examples/cart](../../examples/cart) | Two small complete games to copy, explained in [Write your own game](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/write-your-own-game) |
+| [examples/starbot](../../examples/starbot) | The game written from an empty folder in [From scratch](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/from-scratch) |
+| [examples/starteam](../../examples/starteam) | Two robots who learn to help each other, written in [From scratch, part 2](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/from-scratch-team) |
+| [examples/catch](../../examples/catch) | A C++ game that keeps its own loop, explained in [Bring your own loop](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/your-own-loop) |
+| [examples/walker](../../examples/walker) | A MuJoCo robot that learns to walk and to run, explained in [Teach a robot to walk](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/walking-robot). It downloads MuJoCo for itself and is never built with PPOStudio |
+| [examples/flappy](../../examples/flappy), [examples/flappyteam](../../examples/flappyteam) | Flappy Bird, a game in Python, for one bird then for two, explained in [Teach an AI to play Flappy Bird](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/python-games) |
 | [tests](../../tests) | [Integration tests](../../tests/integration), [shared data](../../tests/fixtures), [helpers](../../tests/support) and [CTest setup](../../tests/cmake) |
 | [cmake](../../cmake) | Dependencies and installation |
 | [packaging](../../packaging/README.md) | The packages people download, and how a version is published |
-| [docs](../README.md) | Tutorials, guides, reference and [project status](../PROGRESS.md) |
+| [docs](../README.md) | Technical documentation and [project status](../PROGRESS.md) |
 
 The [project templates](../../Tools/new/templates) belong to `ppokit-new`. Each separates
 `src/` from `project/`. Reach is embedded in [scaffold.cpp](../../Tools/new/scaffold.cpp).

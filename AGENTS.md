@@ -1,6 +1,6 @@
 # PPOStudio contributor contract
 
-Applies to the entire repository. Read the [compatibility promise](docs/reference/compatibility.md),
+Applies to the entire repository. Read the [compatibility promise](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/compatibility),
 the affected guide, implementation, callers and tests before editing.
 
 ## Work in small, reviewable steps
