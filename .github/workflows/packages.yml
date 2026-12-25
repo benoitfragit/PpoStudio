@@ -131,8 +131,8 @@ jobs:
           done
       - name: The SDK holds the public headers, and every library links
         env:
-          # The project of this check uses Visual Studio, which builds in 64 bits when nothing is said.
-          CMAKE_GENERATOR_PLATFORM: ${{ matrix.arch == 'x86' && 'Win32' || 'x64' }}
+          # With the compiler chosen above. Visual Studio would build in 64 bits when nothing is said.
+          CMAKE_GENERATOR: Ninja
         run: |
           cmake -DSOURCE_DIR="$(cygpath -m "$PWD")" -DPREFIX="$(cygpath -m "$PWD")/build/installed" \
             -DWORK="$(cygpath -m "$RUNNER_TEMP")/installed_sdk" -DCONFIG=${{ matrix.config }} -P tests/cmake/CheckInstalledSdk.cmake

@@ -154,6 +154,10 @@ def problems_in(folder, product, system, config, forbidden):
         public = set(re.findall(r"^\s+(ppokit/\S+?)\)?$", text, re.M))
         headers = {path.relative_to(folder / "include").as_posix() for path in (folder / "include" / "ppokit").rglob("*") if path.is_file()}
         found += [f"include/{name}: not the public headers" for name in sorted(public ^ headers)]
+        # A dependency that would install itself with PPOStudio.
+        ours = {"include": r"ppokit|nlohmann", "lib": r"cmake|(lib)?ppokit_\w+\.(a|lib)", "lib/cmake": "PPOStudio"}
+        found += [f"{place}/{path.name}: not part of the SDK" for place, names in ours.items()
+                  for path in sorted((folder / place).iterdir()) if not re.fullmatch(names, path.name)]
     return found
 
 
