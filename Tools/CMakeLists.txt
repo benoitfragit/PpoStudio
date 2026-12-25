@@ -9,7 +9,7 @@ add_library(ppokit_policy_export STATIC run/policy_export.cpp run/policy_export_
 add_library(PPOKit::PolicyExport ALIAS ppokit_policy_export)
 target_include_directories(ppokit_policy_export PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/run/include")
 target_compile_features(ppokit_policy_export PUBLIC cxx_std_17)
-target_link_libraries(ppokit_policy_export PUBLIC PPOKit::Schema PPOKit::Core PPOKit::Training PPOKit::Artifacts)
+target_link_libraries(ppokit_policy_export PUBLIC ppokit_engine PPOKit::Schema PPOKit::Core PPOKit::Training PPOKit::Artifacts)
 
 # ppokit-new <name> [--into DIR] [--template NAME] [--curriculum] and the studio's "New project": a project
 # that already trains, and the lines that build it (new/project_build.cpp).
@@ -21,16 +21,16 @@ target_compile_features(ppokit_scaffold PUBLIC cxx_std_17)
 include(new/Templates.cmake)
 
 add_executable(ppokit-artifact artifact/main.cpp)
-target_link_libraries(ppokit-artifact PRIVATE PPOKit::Schema)
+target_link_libraries(ppokit-artifact PRIVATE ppokit_engine PPOKit::Schema)
 target_compile_definitions(ppokit-artifact PRIVATE PPOKIT_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
 
 add_executable(ppokit-codegen codegen/main.cpp)
-target_link_libraries(ppokit-codegen PRIVATE PPOKit::Schema PPOKit::Artifacts)
+target_link_libraries(ppokit-codegen PRIVATE ppokit_engine PPOKit::Schema PPOKit::Artifacts)
 
 add_executable(ppokit-new new/main.cpp)
 target_link_libraries(ppokit-new PRIVATE PPOKit::Scaffold)
 
-# Decision X-ray: ppokit.xray/1 files (include/ppokit/view/xray.hpp, header-only + nlohmann_json), the host-side
+# Decision X-ray: ppokit.xray/1 files (PPOKit/engine/ppokit/view/xray.hpp, header-only + nlohmann_json), the host-side
 # shadow of a played policy (run/xray_probe.*) and the viewer's panel model (Viewer/xray/xray_panel.cpp).
 # ppokit-run links PPOKit::XrayProbe for `eval --replay --xray` and `timeline --xray`.
 add_library(ppokit_xray_probe STATIC run/assistant_xray.cpp run/xray_probe.cpp run/xray_shift.cpp)

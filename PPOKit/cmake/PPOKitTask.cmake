@@ -6,8 +6,8 @@
 #       Constants of the task: offsets, sizes, names, shape hash.
 #
 #   ppokit_generate_networks(TARGET <target> TASK <task.json> GRAPH <graph.json> HEADER <networks.hpp>)
-#       rl_tools types of the networks described in graph.json. Include the rl_tools
-#       operation headers before the generated header.
+#       rl_tools types of the networks described in graph.json, for a project that brings
+#       rl_tools itself. Include its operation headers before the generated header.
 #
 #   ppokit_embed_files(TARGET <target> HEADER <files.hpp> NAMESPACE <ns> FILES <Name> <file> ...)
 #       String constants holding the files (e.g. task.json and graph.json), so that a

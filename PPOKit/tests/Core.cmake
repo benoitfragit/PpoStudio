@@ -19,8 +19,9 @@ add_executable(PPOKitActionDistributionTests core/action_distribution_tests.cpp)
 target_link_libraries(PPOKitActionDistributionTests PRIVATE PPOKit::Core)
 add_test(NAME PPOKitActionDistributionTests COMMAND PPOKitActionDistributionTests)
 
+# The reference learner on rl_tools, which the graph engine is compared with. Only these tests use rl_tools.
 add_executable(PPOKitBackendLearnerTests core/backend_learner_tests.cpp)
-target_link_libraries(PPOKitBackendLearnerTests PRIVATE PPOKit::BackendRltools PPOKit::Evaluation)
+target_link_libraries(PPOKitBackendLearnerTests PRIVATE RLtools::Core PPOKit::Evaluation)
 target_compile_definitions(PPOKitBackendLearnerTests PRIVATE
     PPOKIT_CORRIDOR_SMOKE_SUITE="${_fixtures}/corridor/eval/smoke.json")
 ppokit_generate_networks(TARGET PPOKitBackendLearnerTests TASK "${_fixtures}/corridor/task.json"

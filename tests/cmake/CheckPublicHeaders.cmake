@@ -3,19 +3,15 @@
 # cmake -DSOURCE_DIR=<PPOStudio sources> -P CheckPublicHeaders.cmake
 # The headers of cmake/PublicHeaders.cmake exist and include no header of the engine; the examples,
 # the templates of ppokit-new and the documentation include no other ppokit header, by any path.
-# What a public header still brings to 1.x programs stands between "#ifndef PPOKIT_PUBLIC_ONLY" and "#endif".
+# PPOKit/include holds these headers and no other: it is what the installation copies.
 cmake_minimum_required(VERSION 3.21)
 include("${SOURCE_DIR}/cmake/PublicHeaders.cmake")
 set(include_line "#[ \t]*include[ \t]*[<\"]([^>\"]*(ppokit|rl_tools)/[^>\"]+)[>\"]")
-set(for_1x "#ifndef PPOKIT_PUBLIC_ONLY[ \t\r]*\n[^#]*(#include[^#]*)+#endif")
 set(problems)
 
-# check_file(<path> <name shown> [HEADER]): adds to `problems` each include that is not public.
+# check_file(<path> <name shown>): adds to `problems` each include that is not public.
 function(check_file path name)
     file(READ "${path}" text)
-    if (ARGN STREQUAL "HEADER")
-        string(REGEX REPLACE "${for_1x}" "" text "${text}")
-    endif()
     string(REGEX MATCHALL "${include_line}" lines "${text}")
     foreach(line IN LISTS lines)
         string(REGEX REPLACE "${include_line}" "\\1" header "${line}")
@@ -29,10 +25,17 @@ function(check_file path name)
     set(includes "${includes}" PARENT_SCOPE)
 endfunction()
 
+file(GLOB_RECURSE present RELATIVE "${SOURCE_DIR}/PPOKit/include" "${SOURCE_DIR}/PPOKit/include/*")
+foreach(header IN LISTS present)
+    if (NOT header IN_LIST PPOSTUDIO_PUBLIC_HEADERS)
+        list(APPEND problems "PPOKit/include/${header} would be installed: list it, or keep it in PPOKit/engine")
+    endif()
+endforeach()
+
 set(includes 0)
 foreach(header IN LISTS PPOSTUDIO_PUBLIC_HEADERS)
     if (EXISTS "${SOURCE_DIR}/PPOKit/include/${header}")
-        check_file("${SOURCE_DIR}/PPOKit/include/${header}" "the public header ${header}" HEADER)
+        check_file("${SOURCE_DIR}/PPOKit/include/${header}" "the public header ${header}")
         # Another way to write the path would hide it from the line above.
         file(STRINGS "${SOURCE_DIR}/PPOKit/include/${header}" quoted REGEX "#[ \t]*include[ \t]*\"")
         list(FILTER quoted EXCLUDE REGEX "#include \"ppokit/")

@@ -10,6 +10,21 @@ target_link_libraries(ppokit_not_a_component PRIVATE PPOKit::ComponentSdk)
 add_library(ppokit_test_view MODULE support/components/test_view.cpp)
 target_link_libraries(ppokit_test_view PRIVATE PPOKit::ComponentSdk PPOKit::Live)
 
+# The graph backend built for one task, as a project could before ppokit_graph_network served them all.
+function(ppokit_add_network_library)
+    cmake_parse_arguments(PARSE_ARGV 0 ARG "" "TARGET;TASK" "")
+    if (NOT ARG_TARGET OR NOT ARG_TASK)
+        message(FATAL_ERROR "ppokit_add_network_library: TARGET and TASK are required")
+    endif()
+    set(backend "${PROJECT_SOURCE_DIR}/PPOKit/src/network/graph_network_library.cpp")
+    add_library(${ARG_TARGET} SHARED "${backend}")
+    ppokit_bind_task_contract(TARGET ${ARG_TARGET} TASK "${ARG_TASK}")
+    target_compile_definitions(${ARG_TARGET} PRIVATE PPOKIT_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
+    target_link_libraries(${ARG_TARGET} PRIVATE ppokit_engine PPOKit::Core PPOKit::Schema PPOKit::Training Threads::Threads)
+    # Only the C API is exported; "lib" is not prepended, so the file is named like the target.
+    set_target_properties(${ARG_TARGET} PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON PREFIX "")
+    ppokit_register_program(${ARG_TARGET})
+endfunction()
 # The reach project's network DLL against the in-process learner.
 ppokit_add_network_library(TARGET reach_network TASK "${_reach_task}")
 

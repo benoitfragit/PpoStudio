@@ -5,34 +5,6 @@ add_test(NAME PPOKitLicenseHeaders
     COMMAND "${CMAKE_COMMAND}" -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckLicenseHeaders.cmake")
 
-# Examples, templates and documentation keep to the public headers, which bring no engine with them.
-add_test(NAME PPOKitPublicHeaders
-    COMMAND "${CMAKE_COMMAND}" -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckPublicHeaders.cmake")
-# Each public header compiles alone, included first, with nothing else before it and without the engine.
-include("${PROJECT_SOURCE_DIR}/cmake/PublicHeaders.cmake")
-set(_public_header_sources)
-foreach(header IN LISTS PPOSTUDIO_PUBLIC_HEADERS)
-    string(MAKE_C_IDENTIFIER "${header}" name)
-    set(source "${CMAKE_CURRENT_BINARY_DIR}/public_headers/${name}.cpp")
-    file(CONFIGURE OUTPUT "${source}" CONTENT "#include \"${header}\"\n" @ONLY)
-    list(APPEND _public_header_sources "${source}")
-endforeach()
-add_library(PPOKitPublicHeadersAlone OBJECT ${_public_header_sources})
-target_link_libraries(PPOKitPublicHeadersAlone PRIVATE PPOKit::ComponentSdk)
-target_compile_definitions(PPOKitPublicHeadersAlone PRIVATE PPOKIT_PUBLIC_ONLY)
-# Without that definition, a program written for 1.x still finds the names these headers always brought.
-foreach(header environment/sdk environment/environment_library host/agent network/team_sdk
-        schema/task_schema schema/network_schema schema/task_codegen eval/evaluation eval/best_store)
-    string(MAKE_C_IDENTIFIER "${header}" name)
-    add_library(PPOKitHeaders1x_${name} OBJECT compat/headers_1x.cpp)
-    target_link_libraries(PPOKitHeaders1x_${name} PRIVATE PPOKit::ComponentSdk)
-    target_compile_definitions(PPOKitHeaders1x_${name} PRIVATE "HEADER_1X=\"ppokit/${header}.hpp\"")
-    if (NOT header MATCHES "^(schema|eval)/")
-        target_compile_definitions(PPOKitHeaders1x_${name} PRIVATE BRINGS_ROLLOUT)
-    endif()
-endforeach()
-
 # Existing networks keep their identity and their numbers when blocks are added.
 add_executable(PPOKitNetworkIdentityTests integration/network_identity_tests.cpp)
 target_link_libraries(PPOKitNetworkIdentityTests PRIVATE PPOKit::Schema)

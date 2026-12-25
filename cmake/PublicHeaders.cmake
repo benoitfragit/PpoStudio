@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # The public headers of the SDK: what a game, a component, a Visualiseur or a program of its own
-# may include. Everything else under include/ppokit is the engine: still installed by the 1.x
-# versions, which break no project, but not for new code.
+# may include. They are the files of PPOKit/include, and the only headers installed.
+# The others are the engine (PPOKit/engine), which no other project sees.
 #
 # The test PPOKitPublicHeaders (tests/cmake/CheckPublicHeaders.cmake) refuses an example, a template
 # or a page of the documentation that includes another header, and a public header that brings one in.

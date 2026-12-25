@@ -30,8 +30,26 @@ is loaded on a guess. Rebuilding your library against the new headers is enough.
 
 ## C++ headers
 
-A program written for 1.x compiles with every later 1.x, whichever installed header it includes. A header that stops being
-[public](cpp-api.md#public-headers), or a name it only passed on, leaves in a major version, not before.
+The [public headers](cpp-api.md#public-headers) are the only ones installed. A program written for 2.x compiles with every later
+2.x. A public header, or a name it declares, leaves in a major version, not before.
+
+## From 1.x to 2.0
+
+Version 2.0 stopped installing the headers of the learning engine. Models, project files, journals and built game libraries are
+read as before: only C++ sources and `CMakeLists.txt` may need a change.
+
+| Your 1.x project has | With 2.0 |
+|---|---|
+| `ppokit/runtime/collector.hpp` or `rollout.hpp` in a game | `ppokit/runtime/step_outcome.hpp` (`StepOutcome`) or `ppokit/runtime/step_end.hpp` (`StepEnd`) |
+| `ppokit/core/observation_normalizer.hpp` | `ppokit/core/observation_normalization_spec.hpp`, for the `"normalize"` key of `task.json` |
+| `GraphLearner` to play a trained model | `network::Policy`, or `network::TeamPolicy` for a team, in `ppokit/network/network_library.hpp` |
+| `GraphLearner` or `HostedTrainer` to train inside a program | `host::Agent` in `ppokit/host/agent.hpp`, or `network::Learner` and `network::TeamLearner` |
+| a network library built with `ppokit_add_network_library` | `ppokit_graph_network`, the same for every project |
+| `core/gae.hpp`, `graph/`, `heads/` or another header of the engine | no replacement: `ppokit_graph_network` does this work |
+| `PPOKit::BackendRltools`, `RLtools::Core` | bring rl_tools yourself; `ppokit_generate_networks` still writes its types |
+| `PPOKIT_PUBLIC_ONLY` | remove it: there is nothing left to hide |
+| `find_package(PPOStudio 1.0)` | `find_package(PPOStudio 2.0)`, or no number |
+| a missing name such as `std::sqrt` | include its own header, here `<cmath>`: the engine brought it before |
 
 ## Not promised
 

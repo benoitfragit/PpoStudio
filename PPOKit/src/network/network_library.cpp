@@ -28,7 +28,7 @@ void Bind(void* module, char const* name, Function& function, std::filesystem::p
     if (function == nullptr)
     {
         throw std::runtime_error(path.string() + ": not a PPOKit network library (no " + name
-            + "; build it with ppokit_add_network_library)");
+            + ")");
     }
 }
 

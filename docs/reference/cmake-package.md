@@ -49,7 +49,7 @@ set(PPOSTUDIO_BUILD_DESKTOP OFF CACHE BOOL "")
 set(PPOSTUDIO_BUILD_GAMES OFF CACHE BOOL "")
 FetchContent_Declare(PPOStudio
     GIT_REPOSITORY https://github.com/benoitfragit/PpoStudio.git
-    GIT_TAG v1.2.0 # the version you validated, from the Releases page of GitHub
+    GIT_TAG v2.0.0 # the version you validated, from the Releases page of GitHub
     GIT_SHALLOW TRUE
     OVERRIDE_FIND_PACKAGE)
 find_package(PPOStudio CONFIG REQUIRED)
@@ -64,15 +64,15 @@ of `ppokit_task_semantic_hash()` in your build directory through
 
 - libraries: `PPOKit::Core`, `PPOKit::ComponentSdk`, `PPOKit::Component`,
   `PPOKit::Artifacts`, `PPOKit::Schema` (alias `PPOKit::Evaluation`), `PPOKit::Training`,
-  `PPOKit::Network`, `PPOKit::Live`, `PPOKit::Host`, `PPOKit::View`, `PPOKit::BackendRltools`;
+  `PPOKit::Network`, `PPOKit::Live`, `PPOKit::Host`, `PPOKit::View`;
 - imported programs: `ppokit-run`, `ppokit-new`, `ppokit-codegen`, `ppokit-artifact`,
   `ppokit_graph_network`, `ppokit-studio`, `ppokit-viewer`;
 - functions of `PPOKitTask.cmake`: `ppokit_bind_task_contract`,
   `ppokit_generate_task_layout`, `ppokit_generate_networks`, `ppokit_embed_files`,
   `ppokit_register_program`, `ppokit_write_program_registry`.
 
-The package accepts a request for the same major version: `find_package(PPOStudio 1.0)`
-finds every 1.x and refuses 0.9 or 2.0. Without a number, it accepts any version.
+The package accepts a request for the same major version: `find_package(PPOStudio 2.0)`
+finds every 2.x and refuses 1.x. Without a number, it accepts any version.
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit
 SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

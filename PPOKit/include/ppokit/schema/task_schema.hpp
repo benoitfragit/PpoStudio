@@ -64,9 +64,6 @@
 #pragma once
 
 #include "ppokit/core/observation_normalization_spec.hpp"
-#ifndef PPOKIT_PUBLIC_ONLY
-#include "ppokit/core/observation_normalizer.hpp" // 1.x programs may use the names it declares.
-#endif
 
 #include <cstddef>
 #include <cstdint>

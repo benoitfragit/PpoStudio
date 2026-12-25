@@ -5,10 +5,10 @@
 #
 #   bin/                       ppokit-run, ppokit-studio, ppokit-viewer, ppokit-new, ppokit-codegen,
 #                              ppokit-artifact and the ppokit_graph_network library
-#   include/                   ppokit/ (SDK headers), rl_tools/ and nlohmann/ (their own install rules)
+#   include/                   ppokit/ (the public headers), nlohmann/ (its own install rules)
 #   lib/                       static libraries of the SDK (suffix "d" for Debug)
 #   lib/cmake/PPOStudio/       find_package(PPOStudio) and the CMake helpers (PPOKitTask.cmake)
-#   lib/cmake/RLtools/, share/cmake/nlohmann_json/   the packages of the two SDK dependencies
+#   share/cmake/nlohmann_json/   the package of the dependency of the SDK
 #   share/PPOStudio/examples/  pong/: the Pong project with its DLLs (environment, Visualiseur), ready to train (examples/pong/project)
 #   share/doc/PPOStudio/       LICENSE, THIRD_PARTY_NOTICES.md, third_party/<dependency>/,
 #                              html/ (with PPOSTUDIO_BUILD_DOCS)
@@ -35,8 +35,7 @@ set(PPOSTUDIO_SDK_LIBRARIES
     ppokit_network Network
     ppokit_live Live
     ppokit_host Host
-    ppokit_view View
-    ppokit_backend_rltools BackendRltools)
+    ppokit_view View)
 set(_ppostudio_sdk_targets)
 list(LENGTH PPOSTUDIO_SDK_LIBRARIES _ppostudio_count)
 math(EXPR _ppostudio_last "${_ppostudio_count} - 1")
@@ -70,7 +69,7 @@ install(EXPORT PPOStudioPrograms DESTINATION "${PPOSTUDIO_CMAKE_DIR}" COMPONENT 
 configure_package_config_file(cmake/PPOStudioConfig.cmake.in
     "${CMAKE_BINARY_DIR}/install/PPOStudioConfig.cmake"
     INSTALL_DESTINATION "${PPOSTUDIO_CMAKE_DIR}")
-# Since 1.0, only a new major version may break the SDK.
+# Only a new major version may break the SDK.
 write_basic_package_version_file("${CMAKE_BINARY_DIR}/install/PPOStudioConfigVersion.cmake"
     VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)
 install(FILES

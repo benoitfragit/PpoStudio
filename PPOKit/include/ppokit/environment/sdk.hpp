@@ -80,9 +80,6 @@
 
 #include "ppokit/environment/environment_abi.h"
 #include "ppokit/runtime/step_end.hpp"
-#ifndef PPOKIT_PUBLIC_ONLY
-#include "ppokit/runtime/rollout.hpp" // 1.x programs may use the names it declares.
-#endif
 
 #include <cstddef>
 #include <cstdint>
