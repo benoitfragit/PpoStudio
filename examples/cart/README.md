@@ -2,7 +2,7 @@
 
 A small complete game to copy: a cart rolls on a line, it must stop on the mark. The agent gives one fine value, how
 hard to push. There is no picture.
-[Write your own game](https://github.com/benoitfragit/PpoStudio/blob/main/docs/tutorials/write-your-own-game.md) explains
+[Write your own game](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/write-your-own-game) explains
 each file and how to make it yours.
 
 In this folder, with PPOStudio installed in `$HOME/ppostudio`:

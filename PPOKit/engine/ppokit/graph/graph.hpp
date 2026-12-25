@@ -18,7 +18,7 @@
  * gradients and accumulated parameter gradients (see ppokit/graph/blocks.hpp).
  *
  * Inputs bound with Forward must stay valid until Backward returns, as for the blocks.
- * User guide: docs/reference/blocks.md.
+ * User guide: reference/blocks.md on the website.
  */
 #pragma once
 

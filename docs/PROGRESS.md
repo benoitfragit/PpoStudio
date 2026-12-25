@@ -1,7 +1,7 @@
 # PPOStudio: current state
 
 Version 2.0.1. This file says, in a few lines, what works today and what is known not to.
-The user documentation starts at [the documentation](README.md).
+The user documentation is on [the website](https://benoitfragit.github.io/ppostudio-production/manual.html).
 
 ## What is in place
 
@@ -10,17 +10,17 @@ The user documentation starts at [the documentation](README.md).
   A project is a folder of JSON files (`project.json`, `task.json`, `network.json`,
   `training.json`, evaluation suites) and an environment: a library built from C++, or a Python file.
 - **Python games.** A Gymnasium environment, or a PettingZoo parallel one for a team, trains and plays without
-  C++ and without a build; see [Flappy Bird, in Python](tutorials/python-games.md).
+  C++ and without a build; see [Flappy Bird, in Python](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/python-games).
 - **Programs with their own loop.** `ppokit::host::Agent` learns inside a C++ program, for one agent and one world,
-  without curriculum nor evaluation; see [Bring your own loop](tutorials/your-own-loop.md).
+  without curriculum nor evaluation; see [Bring your own loop](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/your-own-loop).
 - **Algorithms.** PPO for a single agent (Gaussian, Bernoulli and categorical heads, GAE,
   clipped surrogate, KL guard, value normalization) and MAPPO for teams (shared actor,
   centralized critic built from the `team_critic` section, masked sets of agents).
 - **Networks as graphs.** Dense, entity encoder, masked attention, set attention, pooling,
   conv1d, conv2d, pool2d, embedding, GRU, LSTM and native components, described in
-  `network.json` and edited in the Studio. See [Network blocks](reference/blocks.md).
+  `network.json` and edited in the Studio. See [Network blocks](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/blocks).
 - **Templates.** `ppokit-new --template reach|pong|team|memory` writes a project that
-  already trains; see [Templates](reference/templates.md).
+  already trains; see [Templates](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/templates).
 - **Two models per project.** LATEST is what training resumes and overwrites; BEST is
   replaced only by a policy that passes the evaluation gates and ranks higher.
 - **Evaluation with gates.** Suites of seeds and gates; exit code 3 when a gate fails.
@@ -28,32 +28,32 @@ The user documentation starts at [the documentation](README.md).
   stages by blocks counted per stage or over the whole run (`rehearsal_clock`).
 - **Inspection.** Replays and X-ray files for the viewer, `timeline`, `rewards` (reward
   channel diagnosis), `report` (one HTML page), `bench`. Single-agent graph PPO can
-  record block measurements with `--probe-every`. Use [xray-shift](reference/cli.md#xray-shift)
+  record block measurements with `--probe-every`. Use [xray-shift](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/cli#xray-shift)
   to compare categorical decisions before and after a bounded input change.
-- **Diagnosis.** The [learning assistant](reference/cli.md#learning-assistant) lists supported
+- **Diagnosis.** The [learning assistant](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/cli#learning-assistant) lists supported
   hypotheses with a follow-up test, in the report and in Studio, or says that it found no known problem pattern.
-  [`compare`](reference/cli.md#compare) overlays two runs and checks paired evaluations.
-- **Tuning.** [`sweep`](reference/cli.md#sweep) compares training settings and reward
+  [`compare`](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/cli#compare) overlays two runs and checks paired evaluations.
+- **Tuning.** [`sweep`](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/cli#sweep) compares training settings and reward
   weights across seeds, can rank runs by a task metric and says whether a difference with a
   `reference` is more than luck. `tune` performs a short
   search around the current settings.
 - **Tools in the Studio.** Watch an AI learn Pong in one click, change the weight of a reward for the
   next training, see what each reward is worth over an episode, try one change on several seeds and confirm it on new ones, open the report, try another
-  input in a replay. See [Studio](reference/studio.md) and [My agent does not learn](guides/why-not-learning.md).
+  input in a replay. See [Studio](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/studio) and [My agent does not learn](https://benoitfragit.github.io/ppostudio-production/manual.html?page=guides/why-not-learning).
 - **Shipping.** `export` writes the trained actor as one self-contained C99 header, written to follow MISRA C, with
   a test for the target board and a report of its memory and operations; see
-  [Ship your agent](guides/ship-your-agent.md).
+  [Ship your agent](https://benoitfragit.github.io/ppostudio-production/manual.html?page=guides/ship-your-agent).
 - **Formats.** Checkpoints `ppokit.artifact/1`, BEST manifests `ppokit.best/2`, generations
   `ppokit.generation/2`. Older formats are not read.
 
-- **A public SDK.** Only the [public headers](reference/cpp-api.md#public-headers) are installed; the engine is compiled in the programs and `ppokit_graph_network`.
+- **A public SDK.** Only the [public headers](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/cpp-api#public-headers) are installed; the engine is compiled in the programs and `ppokit_graph_network`.
 
 ## Known limits
 
-- [Troubleshooting](guides/troubleshooting.md) covers missing libraries, command
+- [Troubleshooting](https://benoitfragit.github.io/ppostudio-production/manual.html?page=guides/troubleshooting) covers missing libraries, command
   errors and mismatches between an X-ray and the selected policy.
 - `export` supports set inputs and convolutions. It refuses actor blocks that require
-  a component library. See the [supported blocks](guides/ship-your-agent.md#limits).
+  a component library. See the [supported blocks](https://benoitfragit.github.io/ppostudio-production/manual.html?page=guides/ship-your-agent#limits).
 - Reward weights are compiled into the environment library (not those of a Python game, read in `task.json`). A run started in the Studio takes those of
   `task.json`; on the command line, rebuild after a change or use `--reward-weights`. `sweep` and `tune`
   keep the compiled ones.

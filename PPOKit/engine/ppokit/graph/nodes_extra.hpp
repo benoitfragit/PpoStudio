@@ -6,7 +6,7 @@
  *        (ppokit/graph/blocks_extra.hpp): `layer_norm`, `add`, `embedding`, `pool2d`, `lstm` and `set_attention`.
  * @details Each node wires a block to the ports of a Graph (ppokit/graph/graph.hpp) and
  * follows the same rules: Backward adds the gradient of each input to the buffers it is
- * given, and neither pass allocates. User guide: docs/reference/blocks.md.
+ * given, and neither pass allocates. User guide: reference/blocks.md on the website.
  */
 #pragma once
 

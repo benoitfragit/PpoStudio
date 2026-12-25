@@ -1,28 +1,49 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 benoitfragit
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-"""Follows docs/tutorials/from-scratch.md as a reader does, and stops at the first thing that is not as written.
+"""Follows the guide tutorials/from-scratch.md of the website as a reader does, and stops at the first thing that is not as written.
 
 The files are typed from the code blocks of the guide, step after step, in an empty folder. Every step that
 the guide builds is built, the short training of step 9 is run, and the folder must end as examples/starbot.
 The commands of steps 11 and 12 are run as written, with 2 updates: their long trainings, and the numbers and
 the Studio gestures that the text gives, are not checked here. Only an installed PPOStudio is used.
+The guide is downloaded from the website. To try a guide before it is published, set PPOSTUDIO_GUIDES to the folder
+site/manual of a clone of ppostudio-production.
 
   python3 tests/from_scratch_guide.py --prefix INSTALLED [--work FOLDER] [--configuration Release]
 """
 
 import argparse
 import json
+import os
 import pathlib
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.request
 
 REPOSITORY = pathlib.Path(__file__).resolve().parent.parent
-GUIDE = REPOSITORY / "docs/tutorials/from-scratch.md"
+GUIDES = "https://raw.githubusercontent.com/benoitfragit/ppostudio-production/main/site/manual"
+GUIDE = "tutorials/from-scratch.md"
 EXAMPLE = REPOSITORY / "examples/starbot"
+
+
+def guide_text(name):
+    """A guide of the website, its only source: the published one, or the one of the folder PPOSTUDIO_GUIDES."""
+    folder = os.environ.get("PPOSTUDIO_GUIDES")
+    if folder:
+        return (pathlib.Path(folder) / name).read_text(encoding="utf-8")
+    for wait in (2, 10, None):
+        try:
+            with urllib.request.urlopen(f"{GUIDES}/{name}", timeout=30) as answer:
+                return answer.read().decode("utf-8")
+        except OSError as error:
+            if wait is None:
+                raise SystemExit(f"cannot read {GUIDES}/{name}: {error}")
+            time.sleep(wait)
 
 
 class Guide:
@@ -251,7 +272,7 @@ def follow(description, name, reader_of, steps):
 
 
 def main():
-    return follow(__doc__, "starbot", lambda *place: Reader(Guide(GUIDE.read_text(encoding="utf-8")), *place),
+    return follow(__doc__, "starbot", lambda *place: Reader(Guide(guide_text(GUIDE)), *place),
                   ("steps_2_to_4_the_game", "steps_5_to_8_the_project", "step_9_train",
                    "step_10_the_picture", "step_11_the_narrow_door", "step_11_the_curriculum",
                    "step_11_the_stage_that_an_evaluation_plays", "step_11_what_a_wrong_door_says",

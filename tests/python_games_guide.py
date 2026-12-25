@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 benoitfragit
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-"""Follows docs/tutorials/python-games.md as a reader does, and stops at the first thing that is not as written.
+"""Follows the guide tutorials/python-games.md of the website as a reader does, and stops at the first thing that is not as written.
 
 The game is installed with pip in the .venv of the project, so this needs the network. The files are typed from the code
 blocks of the guide, and must be those of examples/flappy and examples/flappyteam. The first training is run as written; that
@@ -15,9 +15,9 @@ import re
 import shutil
 import sys
 
-from from_scratch_guide import REPOSITORY, Guide, Reader, follow, replace_once
+from from_scratch_guide import REPOSITORY, Guide, Reader, follow, guide_text, replace_once
 
-GUIDE = REPOSITORY / "docs/tutorials/python-games.md"
+GUIDE = "tutorials/python-games.md"
 WINDOWS = os.name == "nt"
 
 
@@ -125,7 +125,7 @@ def main():
     # No screen and no sound, and only the Python that the guide installs.
     os.environ.update(SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
     os.environ.pop("PPOSTUDIO_PYTHON", None)
-    return follow(__doc__, "flappy", lambda *place: PythonReader(Guide(GUIDE.read_text(encoding="utf-8")), *place),
+    return follow(__doc__, "flappy", lambda *place: PythonReader(Guide(guide_text(GUIDE)), *place),
                   ("step_1_the_game", "step_2_to_5_the_files", "step_6_train", "step_7_watch", "step_8_without_the_scales",
                    "step_10_what_a_game_shows", "what_the_mistakes_say", "step_9_the_team"))
 

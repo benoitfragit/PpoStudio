@@ -24,20 +24,8 @@ INPUT                   = "@PROJECT_SOURCE_DIR@/docs/README.md" \
                           "@PROJECT_SOURCE_DIR@/README.md" \
                           "@PROJECT_SOURCE_DIR@/docs/install.md" \
                           "@PROJECT_SOURCE_DIR@/docs/PROGRESS.md" \
-                          "@PROJECT_SOURCE_DIR@/docs/tutorials" \
-                          "@PROJECT_SOURCE_DIR@/docs/guides" \
                           "@PROJECT_SOURCE_DIR@/docs/reference" \
                           "@PROJECT_SOURCE_DIR@/PPOKit/include/ppokit"
-IMAGE_PATH              = "@PROJECT_SOURCE_DIR@/docs/images/first-agent" \
-                          "@PROJECT_SOURCE_DIR@/docs/images/from-scratch" \
-                          "@PROJECT_SOURCE_DIR@/docs/images/from-scratch-team" \
-                          "@PROJECT_SOURCE_DIR@/docs/images/gallery" \
-                          "@PROJECT_SOURCE_DIR@/docs/images/overview" \
-                          "@PROJECT_SOURCE_DIR@/docs/images/python-games" \
-                          "@PROJECT_SOURCE_DIR@/docs/images/studio" \
-                          "@PROJECT_SOURCE_DIR@/docs/images/walking-robot" \
-                          "@PROJECT_SOURCE_DIR@/docs/images/your-own-game" \
-                          "@PROJECT_SOURCE_DIR@/docs/images/your-own-loop"
 FILE_PATTERNS           = *.hpp *.h *.md
 RECURSIVE               = YES
 USE_MDFILE_AS_MAINPAGE  = "@PROJECT_SOURCE_DIR@/docs/README.md"
