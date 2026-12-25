@@ -7,8 +7,8 @@
 2. creates the release v<version> of ppostudio-production with them (a draft until every file is there);
 3. replaces site/releases.json there: the site then offers this version, and no older one.
 
-It needs the GitHub CLI, with GH_TOKEN allowed to write the contents of ppostudio-production. It can be started again
-after a failure: a published release is never changed. --check stops after 1.
+It needs the GitHub CLI, with GH_TOKEN allowed to write the contents of ppostudio-production. After a failure, "Re-run
+failed jobs" finishes the work with the same archives: a published release is never changed. --check stops after 1.
 """
 
 import argparse
@@ -73,10 +73,17 @@ def publish_release(folder, version, entries):
     print(f"{tag} published, {len(files)} files")
 
 
+def numbers(version):
+    return [int(number) for number in version.split(".")]
+
+
 def publish_catalog(version, entries):
     lines = ",\n".join(f"  {json.dumps(entry)}" for entry in entries)
     catalog = f'{{"schema": 2, "packages": [\n{lines}\n]}}\n'
     current = json.loads(gh("api", CATALOG))
+    offered = json.loads(base64.b64decode(current["content"])).get("packages") or [{"version": "0.0.0"}]
+    if numbers(offered[0]["version"]) > numbers(version):
+        raise SystemExit(f"the site offers {offered[0]['version']}, newer than {version}: its catalog stays")
     if base64.b64decode(current["content"]).decode("utf-8") == catalog:
         print("the site already offers this version")
         return

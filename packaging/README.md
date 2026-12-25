@@ -13,6 +13,9 @@ The workflow builds the archives, uses each one on a machine without the sources
 `ppostudio-production`, then replaces the catalog of the website. It needs the secret `PPOSTUDIO_PRODUCTION_TOKEN`: a fine-grained
 token with *Contents: read and write* on `ppostudio-production` alone. When it expires, the first job says so.
 
+If the last job fails, choose *Re-run failed jobs* within 14 days: it publishes the same archives. *Re-run all jobs* would build others,
+which a version already published refuses.
+
 ## Files
 
 | File | Role |
@@ -20,6 +23,7 @@ token with *Contents: read and write* on `ppostudio-production` alone. When it e
 | [Package.cmake](../cmake/Package.cmake) | `PPOSTUDIO_PACKAGE=ON`: no debug information, no symbol table, no path of the machine |
 | [package.py](package.py) | makes the archives of one build, and refuses one that shows more than it should |
 | [try_package.py](try_package.py) | uses an archive as a newcomer does |
+| [pong.md](pong.md) | the `README.md` of the Pong example in the archives |
 | [publish.py](publish.py) | gives them to `ppostudio-production` |
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit

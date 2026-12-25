@@ -78,6 +78,7 @@ def readme(product, system, arch, config, version):
                          "libxcursor1:i386 libxi6:i386")
         if config == "debug":
             needs.append("Debug: slower, made to debug your C++ game.")
+    needs.append("The two Flappy Bird examples: Python 3 and an internet connection, once.")
     if sdk:
         needs.append("To build a game: CMake 3.21 or newer and "
                      + ("Visual Studio 2022 with Desktop development with C++." if windows else
@@ -87,21 +88,35 @@ def readme(product, system, arch, config, version):
                          needs="\nNEEDS\n  " + "\n  ".join(needs) + "\n", site=SITE)
 
 
-def lay_out(install, folder, product):
+def lines_for(text, system, arch, config):
+    """The lines that build an example, as LinesForThisInstallation (Tools/new/project_build.cpp) writes those of ppokit-new."""
+    if config == "debug":
+        text = text.replace("-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_BUILD_TYPE=Debug").replace("--config Release", "--config Debug")
+    if arch == "x86":
+        size = "-A Win32" if system == "windows" else '-DCMAKE_CXX_FLAGS="-m32 -msse2 -mfpmath=sse"'
+        text = text.replace("cmake -S . -B build ", f"cmake -S . -B build {size} ")
+    return text
+
+
+def lay_out(install, folder, product, system, arch, config):
     """The installation, less what this package does not give."""
     shutil.copytree(install, folder)
+    examples = folder / "share" / "PPOStudio" / "examples"
     shutil.rmtree(folder / "share" / "pkgconfig", ignore_errors=True)
     if product == "runtime":
         shutil.rmtree(folder / "include")
         shutil.rmtree(folder / "lib")
         shutil.rmtree(folder / "share" / "cmake")
-        for example in (folder / "share" / "PPOStudio" / "examples").iterdir():
+        for example in examples.iterdir():
             if example.name not in READY_EXAMPLES:
                 shutil.rmtree(example)
+    shutil.copyfile(SOURCES / "packaging" / "pong.md", examples / "pong" / "README.md")
     for path in folder.rglob("*"):
         if path.is_file() and path.suffix in {".md", ".txt", ".cpp", ".hpp", ".h", ".json", ".py", ".cmake"}:
             text = path.read_bytes().decode("utf-8")
             changed = SOURCE_LINK.sub(SITE, text)
+            if examples in path.parents:
+                changed = lines_for(changed, system, arch, config)
             # The Required Notice of the licence is the one of the author: it stays as it is.
             if changed != text and path.name != "LICENSE":
                 path.write_bytes(changed.encode("utf-8"))
@@ -200,7 +215,7 @@ def main():
     failed = False
     for product in ("runtime", "sdk"):
         folder = work / f"ppostudio-{product}-{version}-{arguments.os}-{arguments.arch}-{arguments.config}"
-        lay_out(arguments.install, folder, product)
+        lay_out(arguments.install, folder, product, arguments.os, arguments.arch, arguments.config)
         text = readme(product, arguments.os, arguments.arch, arguments.config, version)
         (folder / "README.txt").write_text(text, encoding="utf-8", newline="\r\n" if arguments.os == "windows" else "\n")
         problems = problems_in(folder, product, arguments.os, arguments.config, arguments.forbid)

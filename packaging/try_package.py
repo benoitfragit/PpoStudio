@@ -32,7 +32,7 @@ def run(command, folder, shell=False):
     if shell and WINDOWS:
         command, shell = ["powershell", "-NoProfile", "-Command", f"{command}; exit $LASTEXITCODE"], False
     done = subprocess.run(command, cwd=folder, shell=shell, stdin=subprocess.DEVNULL, capture_output=True,
-                          text=True, encoding="utf-8", errors="replace")
+                          text=True, encoding="utf-8", errors="replace", timeout=900)
     text = done.stdout + done.stderr
     if done.returncode:
         raise SystemExit(f"{text}\nfailed ({done.returncode})")
@@ -75,7 +75,7 @@ def try_runtime(folder, work, window):
             raise SystemExit(f"the Studio closed at once ({done.returncode}):\n{done.stdout}{done.stderr}")
 
 
-def try_sdk(folder, work, config, bits32):
+def try_sdk(folder, work):
     programs = folder / "bin"
     end = ".exe" if WINDOWS else ""
     for template in ("reach", "pong"):
@@ -88,11 +88,12 @@ def try_sdk(folder, work, config, bits32):
         run([programs / f"ppokit-run{end}", "train", "--project", work / f"my_{template}", "--updates", "20"], work)
     lander = work / "lander"
     shutil.copytree(folder / "share" / "PPOStudio" / "examples" / "lander", lander)
-    size = []
-    if bits32:
-        size = ["-A", "Win32"] if WINDOWS else ["-DCMAKE_CXX_FLAGS=-m32 -msse2 -mfpmath=sse"]
-    run(["cmake", "-S", ".", "-B", "build", f"-DCMAKE_BUILD_TYPE={config}", f"-DCMAKE_PREFIX_PATH={folder}", *size], lander)
-    run(["cmake", "--build", "build", "--config", config], lander)
+    # The lines of its README.md, with the folder of this SDK.
+    lines = re.findall(r"^(cmake .*)$", (lander / "README.md").read_text(encoding="utf-8"), re.M)
+    if len(lines) != 2:
+        raise SystemExit(f"two lines to build the Lander expected, not {lines}")
+    for line in lines:
+        run(re.sub(r'(-DCMAKE_PREFIX_PATH=)("[^"]*"|<[^>]*>|\S+)', lambda found: f'{found.group(1)}"{folder.as_posix()}"', line), lander, shell=True)
     run([programs / f"ppokit-run{end}", "train", "--project", lander, "--updates", "5"], work)
 
 
@@ -113,7 +114,7 @@ def main():
             if entry["product"] == "runtime":
                 try_runtime(folder, work, arguments.window)
             else:
-                try_sdk(folder, work, entry["config"].capitalize(), entry["arch"] == "x86")
+                try_sdk(folder, work)
         print(f"OK {archive.name}", flush=True)
 
 

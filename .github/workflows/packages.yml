@@ -26,7 +26,6 @@ permissions:
 jobs:
   # Before two hours of machines: the tag is the version of the sources, and the token is there.
   ready:
-    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -34,22 +33,25 @@ jobs:
         with:
           fetch-depth: 0
       - name: The tag matches the version and lies on main
+        if: github.event_name == 'push'
         run: |
           declared=$(sed -n 's/^project(PPOStudio VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
           [ "$GITHUB_REF_NAME" = "v$declared" ] || { echo "::error::tag $GITHUB_REF_NAME but CMakeLists.txt declares $declared"; exit 1; }
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
           test -f "docs/releases/$declared.md" || { echo "::error::docs/releases/$declared.md is missing"; exit 1; }
+      # Not for a fork, which has no secrets.
       - name: The token can write in ppostudio-production
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ secrets.PPOSTUDIO_PRODUCTION_TOKEN }}
         run: |
           [ -n "$GH_TOKEN" ] || { echo "::error::the secret PPOSTUDIO_PRODUCTION_TOKEN is missing"; exit 1; }
-          [ "$(gh api repos/benoitfragit/ppostudio-production --jq .permissions.push)" = true ] || {
+          # A lone blob, which no commit names: the rights shown by the API are those of the user, not of the token.
+          gh api -X POST repos/benoitfragit/ppostudio-production/git/blobs -f content=check -f encoding=utf-8 --silent || {
             echo "::error::PPOSTUDIO_PRODUCTION_TOKEN cannot write in ppostudio-production"; exit 1; }
 
   linux:
     needs: ready
-    if: ${{ !failure() && !cancelled() }}
     name: Linux ${{ matrix.arch }} ${{ matrix.config }}
     runs-on: ubuntu-24.04
     # The oldest system the packages promise to run on.
@@ -95,12 +97,11 @@ jobs:
           name: packages-linux-${{ matrix.arch }}-${{ matrix.config }}
           path: packages
           compression-level: 0
-          retention-days: 5
+          retention-days: 14
           if-no-files-found: error
 
   windows:
     needs: ready
-    if: ${{ !failure() && !cancelled() }}
     name: Windows ${{ matrix.arch }} ${{ matrix.config }}
     runs-on: windows-2022
     timeout-minutes: 60
@@ -114,19 +115,24 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - uses: mozilla-actions/sccache-action@v0.0.11
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ matrix.arch == 'x86' && 'amd64_x86' || 'x64' }}
       - name: Build
-        env:
-          SCCACHE_GHA_ENABLED: 'true'
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DPPOSTUDIO_PACKAGE=ON \
-            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DPPOSTUDIO_PACKAGE=ON
           cmake --build build --parallel
           cmake --install build --prefix "$PWD/build/installed"
+      # Visual C++ writes the full path of each object in its debug section, even without debug information.
+      - name: Remove the paths of this machine from the libraries
+        run: |
+          for library in build/installed/lib/*.lib; do
+            "/c/Program Files/LLVM/bin/llvm-objcopy.exe" --strip-debug "$library"
+          done
       - name: The SDK holds the public headers, and every library links
+        env:
+          # The project of this check uses Visual Studio, which builds in 64 bits when nothing is said.
+          CMAKE_GENERATOR_PLATFORM: ${{ matrix.arch == 'x86' && 'Win32' || 'x64' }}
         run: |
           cmake -DSOURCE_DIR="$(cygpath -m "$PWD")" -DPREFIX="$(cygpath -m "$PWD")/build/installed" \
             -DWORK="$(cygpath -m "$RUNNER_TEMP")/installed_sdk" -DCONFIG=${{ matrix.config }} -P tests/cmake/CheckInstalledSdk.cmake
@@ -140,13 +146,12 @@ jobs:
           name: packages-windows-${{ matrix.arch }}-${{ matrix.config }}
           path: packages
           compression-level: 0
-          retention-days: 5
+          retention-days: 14
           if-no-files-found: error
 
   # Each archive on a system without the sources, with what its README.txt asks for and no more.
   try-linux:
     needs: linux
-    if: ${{ !failure() && !cancelled() }}
     name: Try on ${{ matrix.image }} ${{ matrix.arch }}
     runs-on: ubuntu-24.04
     container: ${{ matrix.image }}
@@ -182,7 +187,6 @@ jobs:
 
   try-windows:
     needs: windows
-    if: ${{ !failure() && !cancelled() }}
     name: Try on Windows ${{ matrix.arch }}
     runs-on: windows-2022
     timeout-minutes: 45
@@ -206,7 +210,6 @@ jobs:
 
   publish:
     needs: [try-linux, try-windows]
-    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
