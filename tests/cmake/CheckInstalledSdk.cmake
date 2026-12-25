@@ -5,7 +5,10 @@
 # What another project gets: the headers of cmake/PublicHeaders.cmake and those of nlohmann_json, no other.
 # Each compiles alone against the installed package, and one program links every library of it. The package
 # answers a request for 2.x and refuses one for 1.x, whose projects may include headers it no longer has.
+# Its ppokit-codegen writes the rl_tools types of a ppokit.graph/1 file, from CMake too, and says why it
+# refuses the ppokit.graph/2 networks of the examples.
 cmake_minimum_required(VERSION 3.21)
+get_filename_component(SOURCE_DIR "${SOURCE_DIR}" ABSOLUTE)
 include("${SOURCE_DIR}/cmake/PublicHeaders.cmake")
 file(GLOB_RECURSE installed RELATIVE "${PREFIX}/include" "${PREFIX}/include/*")
 list(FILTER installed EXCLUDE REGEX "^nlohmann/")
@@ -85,6 +88,11 @@ if (WIN32)
     add_custom_command(TARGET all_libraries POST_BUILD COMMAND \"\${CMAKE_COMMAND}\" -E copy_if_different
         \$<TARGET_RUNTIME_DLLS:all_libraries> \$<TARGET_FILE_DIR:all_libraries> COMMAND_EXPAND_LISTS)
 endif()
+# Only generated: compiling this header needs rl_tools (PPOKitBackendLearnerTests does it).
+add_library(older_networks INTERFACE)
+ppokit_generate_networks(TARGET older_networks TASK \"${SOURCE_DIR}/tests/fixtures/corridor/task.json\"
+    GRAPH \"${SOURCE_DIR}/tests/fixtures/corridor/graph.json\" HEADER older_networks.hpp)
+add_dependencies(all_libraries older_networks)
 enable_testing()
 add_test(NAME all_libraries COMMAND all_libraries)
 ")
@@ -106,5 +114,25 @@ foreach(step configure build test)
         message(FATAL_ERROR "A project of the installed SDK fails to ${step} (${result}):\n${printed}")
     endif()
 endforeach()
+file(GLOB_RECURSE generated "${WORK}/build/older_networks.hpp")
+if (NOT generated)
+    message(FATAL_ERROR "ppokit_generate_networks wrote no header from a ppokit.graph/1 file")
+endif()
+
+file(GLOB networks "${PREFIX}/share/PPOStudio/examples/*/network.json")
+if (NOT networks)
+    message(FATAL_ERROR "No network.json in the installed examples")
+endif()
+find_program(CODEGEN ppokit-codegen PATHS "${PREFIX}/bin" NO_DEFAULT_PATH REQUIRED)
+foreach(network IN LISTS networks)
+    get_filename_component(example "${network}" DIRECTORY)
+    set(header "${WORK}/refused.hpp")
+    execute_process(COMMAND "${CODEGEN}" networks "${example}/task.json" "${network}" "${header}"
+        RESULT_VARIABLE result ERROR_VARIABLE printed)
+    if (NOT result EQUAL 1 OR NOT printed MATCHES "ppokit.graph/2.*needs no generated header" OR EXISTS "${header}")
+        message(FATAL_ERROR "ppokit-codegen networks must refuse ${network} and say why (${result}): ${printed}")
+    endif()
+endforeach()
+
 list(LENGTH PPOSTUDIO_PUBLIC_HEADERS count)
 message(STATUS "${count} public headers installed, no other; each compiles alone and every library links")

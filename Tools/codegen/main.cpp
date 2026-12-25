@@ -9,7 +9,8 @@
  *     ppokit-codegen embed    <namespace> <Name>=<file>... <output.hpp>
  *
  * `layout` writes the constants of the task (offsets, names, hash); `networks` writes
- * the rl_tools types of the networks described in graph.json; `embed` writes text files
+ * the rl_tools types of the networks described in graph.json, in the older format
+ * `ppokit.graph/1` only (the `ppokit.graph/2` file of a project needs no header); `embed` writes text files
  * as string constants (e.g. task.json and graph.json, so that a program never depends on
  * its working directory). The build system runs
  * the generator only when an input changed, and the header is then always rewritten
@@ -108,7 +109,13 @@ int PrintUsage()
 {
     std::cerr << "usage: ppokit-codegen layout <task.json> <output.hpp>\n"
                  "       ppokit-codegen networks <task.json> <graph.json> <output.hpp>\n"
-                 "       ppokit-codegen embed <namespace> <Name>=<file>... <output.hpp>\n";
+                 "       ppokit-codegen embed <namespace> <Name>=<file>... <output.hpp>\n"
+                 "\n"
+                 "layout    the sizes, offsets and names of the task, for your C++ game\n"
+                 "networks  only for a program that brings rl_tools: its network types, from the older format\n"
+                 "          ppokit.graph/1. The network.json of a project (ppokit.graph/2) needs no header:\n"
+                 "          ppokit-run reads it directly\n"
+                 "embed     text files as C++ string constants\n";
     return 2;
 }
 
