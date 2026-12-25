@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # cmake -DPREFIX=<installed PPOStudio> -DTEMPLATE=<template> -DWORK=<dir> -DCONFIG=<configuration>
-#       -DSUFFIX=<.so or .dll> [-DCOMPILER=<C++ compiler>] [-DBEST_WITHIN=<updates>]
+#       -DSUFFIX=<.so or .dll> [-DCOMPILER=<C++ compiler>] [-DFLAGS=<its flags>] [-DBEST_WITHIN=<updates>]
 #       -P BuildScaffoldAlone.cmake
 # What a newcomer does: the installed ppokit-new writes a project, and the commands it prints
 # are run as they are, in the folder it names. The project must build from its own folder
@@ -19,6 +19,8 @@ set(name alone_${TEMPLATE})
 set(project "${WORK}/${name}")
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}")
+# The flags of the tree that made the installation: a 32-bit one links 32-bit programs only.
+set(ENV{CXXFLAGS} "${FLAGS}")
 set(compiler)
 if (COMPILER)
     set(compiler "-DCMAKE_CXX_COMPILER=${COMPILER}")
@@ -70,15 +72,9 @@ foreach(line IN ITEMS "${configure}" "${build}")
 endforeach()
 
 run_copied("${configure}" configured ${compiler})
-# Neither about its CMakeLists.txt nor about a package file of the installation (eight lines
-# "for project developers" used to come from RLtoolsConfig.cmake at every configure).
+# Neither about its CMakeLists.txt nor about a package file of the installation.
 if (configured MATCHES "CMake [A-Za-z ]*Warning")
     message(FATAL_ERROR "CMake warns when ${name} is configured with the printed line:\n${configured}")
-endif()
-# Silencing that file must leave the project's own setting of developer warnings as it was: unset.
-file(STRINGS "${project}/build/CMakeCache.txt" switched REGEX "^CMAKE_SUPPRESS_DEVELOPER_WARNINGS")
-if (switched)
-    message(FATAL_ERROR "configuring ${name} changed its developer warnings: ${switched}")
 endif()
 # Visual Studio takes the configuration from the build line, not from CMAKE_BUILD_TYPE: the same
 # line must not warn there either. Ninja Multi-Config stands for it, where Ninja is installed.

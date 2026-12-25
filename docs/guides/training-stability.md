@@ -241,9 +241,6 @@ For a ready-made search around your current settings, see `ppokit-run tune` in
 
 ## Compatibility notes
 
-- The rl_tools backend (`GaussianMlpLearner`) refuses `learning_rate_schedule`,
-  `entropy_schedule`, `value_normalization` and `value_clip` away from their defaults: it
-  does not apply them.
 - The journal and the checkpoints keep their format. New fields and sections are written
   only when used, and read as optional.
 

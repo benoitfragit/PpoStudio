@@ -79,7 +79,7 @@
 #pragma once
 
 #include "ppokit/environment/environment_abi.h"
-#include "ppokit/runtime/rollout.hpp"
+#include "ppokit/runtime/step_end.hpp"
 
 #include <cstddef>
 #include <cstdint>

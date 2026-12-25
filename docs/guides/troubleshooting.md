@@ -45,6 +45,10 @@ The computer shows no screen to the program (a remote terminal, a container) or 
 OpenGL 3.3 (some virtual machines). Install the driver of the graphics card, or stay in the terminal:
 [`ppokit-run`](../reference/cli.md) needs no window.
 
+**`ppokit/runtime/collector.hpp: No such file or directory`** (or another `ppokit/` header)
+The project was written for PPOStudio 1.x, which also installed the headers of the learning engine. A game replaces this line by
+`#include "ppokit/runtime/step_outcome.hpp"`; [From 1.x to 2.0](../reference/compatibility.md#from-1x-to-20) lists the others.
+
 **`Could not find a configuration file for package "PPOStudio" that is compatible with requested version "0.7"`**
 The project names a version of PPOStudio that is not the one installed. In its `CMakeLists.txt`, remove
 the number: `find_package(PPOStudio CONFIG REQUIRED)`. Then build again.

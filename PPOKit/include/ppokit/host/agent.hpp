@@ -33,7 +33,7 @@
  */
 #pragma once
 
-#include "ppokit/runtime/rollout.hpp"
+#include "ppokit/runtime/step_end.hpp"
 
 #include <cstddef>
 #include <cstdint>

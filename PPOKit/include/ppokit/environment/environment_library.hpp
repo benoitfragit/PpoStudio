@@ -7,7 +7,7 @@
 #pragma once
 
 #include "ppokit/environment/run_profile.h"
-#include "ppokit/runtime/rollout.hpp"
+#include "ppokit/runtime/step_end.hpp"
 
 #include <cstdint>
 #include <filesystem>

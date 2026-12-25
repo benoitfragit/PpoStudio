@@ -13,6 +13,7 @@ You need Git, CMake 3.21 or newer and a C++17 compiler: the sections below insta
 | `ppokit-viewer` | plays the recorded games |
 
 The first `cmake` line downloads the libraries PPOStudio needs from GitHub: stay connected.
+To replace an older version, delete its folder (`ppostudio`) before the line that installs.
 
 ## Linux
 
@@ -92,14 +93,14 @@ Add an option to the first `cmake` line, for example `-DPPOSTUDIO_BUILD_TESTS=ON
 | `PPOSTUDIO_BUILD_TESTS` | OFF | unit and integration tests; run them with `ctest --test-dir build --output-on-failure` |
 | `PPOSTUDIO_BUILD_DOCS` | OFF | these pages and the C++ reference as HTML (needs Doxygen), in `share/doc/PPOStudio/html` |
 
-The CI checks Windows x64 with MSVC and Linux x64 with GCC.
+The CI checks Windows x64 with MSVC, and Linux with GCC in 64 bits and in 32 bits (without the desktop programs).
 
 What the installation folder holds:
 
 | Folder | Content |
 |---|---|
 | `bin/` | the programs and `ppokit_graph_network` |
-| `include/`, `lib/` | the C++ headers, the static libraries and the [CMake package](reference/cmake-package.md) |
+| `include/`, `lib/` | the public C++ headers, the static libraries and the [CMake package](reference/cmake-package.md) |
 | `share/PPOStudio/examples/` | the examples of the tutorials; `pong` is ready to train |
 | `share/doc/PPOStudio/` | licences, third-party notices, and `html/` when it was built |
 

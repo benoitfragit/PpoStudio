@@ -1,6 +1,6 @@
 # PPOStudio: current state
 
-Version 1.3.0. This file says, in a few lines, what works today and what is known not to.
+Version 2.0.0. This file says, in a few lines, what works today and what is known not to.
 The user documentation starts at [the documentation](README.md).
 
 ## What is in place
@@ -45,6 +45,8 @@ The user documentation starts at [the documentation](README.md).
   [Ship your agent](guides/ship-your-agent.md).
 - **Formats.** Checkpoints `ppokit.artifact/1`, BEST manifests `ppokit.best/2`, generations
   `ppokit.generation/2`. Older formats are not read.
+
+- **A public SDK.** Only the [public headers](reference/cpp-api.md#public-headers) are installed; the engine is compiled in the programs and `ppokit_graph_network`.
 
 ## Known limits
 

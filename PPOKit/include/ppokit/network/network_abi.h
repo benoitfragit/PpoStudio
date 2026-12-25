@@ -192,7 +192,7 @@ typedef struct PpokitTeamSettings
     double maximumActorLearningRate;
 } PpokitTeamSettings;
 
-/** @brief Activity of one block of a network during a probed update (see ppokit/runtime/probe_record.hpp). */
+/** @brief Activity of one block of a network during a probed update. */
 typedef struct PpokitBlockProbe
 {
     /** @brief "actor" or "critic". Strings stay valid until the learner's next call. */

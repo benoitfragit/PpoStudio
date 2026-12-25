@@ -158,7 +158,7 @@ constexpr char TaskHpp[] = R"(// SPDX-FileCopyrightText: 2026 benoitfragit
 
 #include "@NAME@_layout.hpp"
 
-#include "ppokit/runtime/collector.hpp"
+#include "ppokit/runtime/step_outcome.hpp"
 
 #include <algorithm>
 #include <array>
@@ -535,7 +535,7 @@ constexpr char CurriculumSwitchedOff[] = ",\n  \"curriculumEnabled\": false";
 constexpr char ComponentsReadme[] = R"(# Components
 
 Put here the component DLLs the network uses (`.dll`, `.so`, `.dylib`): the studio lists
-their blocks in the palette, ready to wire. See PPOKit/include/ppokit/component/sdk.hpp to
+their blocks in the palette, ready to wire. See include/ppokit/component/sdk.hpp to
 write one.
 )";
 

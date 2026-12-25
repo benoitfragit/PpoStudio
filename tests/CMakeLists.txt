@@ -8,6 +8,9 @@ set(_pong_src "${PROJECT_SOURCE_DIR}/examples/pong/src")
 set(_fixtures "${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 include(cmake/Projects.cmake)
 include(cmake/Support.cmake)
+include(cmake/PublicSdk.cmake)
+# From here on the tests also look inside the engine.
+link_libraries(ppokit_engine)
 include(cmake/Integration.cmake)
 
 # Keep the suites beside their products. Register them after the shared test modules.

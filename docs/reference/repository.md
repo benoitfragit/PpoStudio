@@ -7,7 +7,7 @@ something, read [AGENTS.md](../../AGENTS.md), the rules of the contributors.
 
 | Directory | Contents |
 |---|---|
-| [PPOKit](../../PPOKit) | [Public C++ headers](../../PPOKit/include/ppokit), [implementations](../../PPOKit/src), [CMake API](../../PPOKit/cmake) and [unit tests](../../PPOKit/tests) |
+| [PPOKit](../../PPOKit) | [public C++ headers](../../PPOKit/include/ppokit) ([what each is for](cpp-api.md#public-headers)), [headers of the engine](../../PPOKit/engine/ppokit), never installed, [implementations](../../PPOKit/src), [CMake API](../../PPOKit/cmake) and [unit tests](../../PPOKit/tests) |
 | [Studio](../../Studio) | Desktop application, views, training controls, [headless editor](../../Studio/editor) and [tests](../../Studio/tests) |
 | [Viewer](../../Viewer) | Replay playback, rendering, Decision X-ray and [tests](../../Viewer/tests) |
 | [Tools](../../Tools) | Command line, code generation, artifact inspection, [project generator](../../Tools/new) and [tests](../../Tools/tests) |

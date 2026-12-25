@@ -43,6 +43,7 @@ add_dependencies(PPOKitPolicyExportTests ppokit_graph_network pong_visualiser)
 target_compile_definitions(PPOKitPolicyExportTests PRIVATE
     PPOKIT_PONG_VISUALISER="$<TARGET_FILE:pong_visualiser>"
     PPOKIT_C_COMPILER="${_ppokit_export_compiler}"
+    PPOKIT_C_FLAGS="${CMAKE_C_FLAGS}"
     PPOKIT_CPPCHECK="${_ppokit_cppcheck}"
     PPOKIT_SHARED_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>"
     PPOKIT_REACH_DIR="${_ppokit_reach}"

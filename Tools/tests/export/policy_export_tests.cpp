@@ -308,7 +308,7 @@ std::vector<float> PlayCompiled(std::string const& name, fs::path const& folder,
     WriteText(folder / "declarations.c", DeclarationsSource(prefix));
     WriteFloats(folder / "observations.bin", observations);
     fs::path const program = folder / "driver_program";
-    std::string const compile = std::string("\"") + PPOKIT_C_COMPILER + "\" " + StrictFlags + " -o \""
+    std::string const compile = std::string("\"") + PPOKIT_C_COMPILER + "\" " PPOKIT_C_FLAGS " " + StrictFlags + " -o \""
         + program.string() + "\" \"" + (folder / "driver.c").string() + "\" \"" + (folder / "declarations.c").string()
         + "\" -lm > \"" + (folder / "compile.log").string() + "\" 2>&1";
     bool const compiled = std::system(compile.c_str()) == 0;
@@ -350,7 +350,7 @@ bool RunC(fs::path const& folder, std::string const& source, std::string const& 
 {
     fs::path const program = folder / (source + "_program");
     std::string const log = " > \"" + (folder / (source + ".log")).string() + "\" 2>&1";
-    std::string const compile = std::string("\"") + PPOKIT_C_COMPILER + "\" " + StrictFlags + " " + flags + " -o \""
+    std::string const compile = std::string("\"") + PPOKIT_C_COMPILER + "\" " PPOKIT_C_FLAGS " " + StrictFlags + " " + flags + " -o \""
         + program.string() + "\" \"" + (folder / source).string() + "\" -lm" + log;
     return std::system(compile.c_str()) == 0 && std::system(("\"" + program.string() + "\"" + log).c_str()) == 0;
 }
@@ -752,7 +752,7 @@ void BothRefuse(std::string const& name, std::string const& projectName, std::st
     WriteFloats(folder / "refused.bin", rows);
     WriteText(folder / "refusal.c", RefusalSource(projectName, neutral));
     std::string const command = "cd \"" + folder.string() + "\" && \"" + PPOKIT_C_COMPILER
-        + "\" -std=c99 -O2 refusal.c -o refusal -lm && { ./refusal; test $? -eq " + std::to_string(10 + answer) + "; }";
+        + "\" " PPOKIT_C_FLAGS " -std=c99 -O2 refusal.c -o refusal -lm && { ./refusal; test $? -eq " + std::to_string(10 + answer) + "; }";
     Check(std::system(command.c_str()) == 0,
         name + ": the header refuses it, with a neutral action and its memory unchanged, and may share one array");
 }

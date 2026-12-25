@@ -4,7 +4,7 @@
 #
 #   Libraries:  PPOKit::Core, PPOKit::ComponentSdk, PPOKit::Component, PPOKit::Artifacts,
 #               PPOKit::Schema (alias PPOKit::Evaluation), PPOKit::Training, PPOKit::Network,
-#               PPOKit::Live, PPOKit::View, PPOKit::BackendRltools
+#               PPOKit::Live, PPOKit::Host, PPOKit::View
 #   Programs:   ppokit-run, ppokit-new, ppokit-codegen, ppokit-artifact, ppokit_graph_network,
 #               and with the desktop build ppokit-studio and ppokit-viewer
 #   Helpers:    ppokit_bind_task_contract, ppokit_generate_task_layout, ppokit_generate_networks,
@@ -26,33 +26,6 @@ find_dependency(Threads)
 if (NOT TARGET nlohmann_json::nlohmann_json)
     # The copy installed with PPOStudio, unless the project already has one.
     find_dependency(nlohmann_json 3.12 CONFIG PATHS "${PACKAGE_PREFIX_DIR}" NO_DEFAULT_PATH)
-endif()
-if (NOT TARGET RLtools::Core)
-    # The package file of RLtools ends with a line CMake warns about at each configure ("Syntax
-    # Warning in cmake code", eight lines for developers of that file). It is not ours to edit:
-    # the warnings for developers are switched off while it is read, then put back as they were.
-    # (CMake reads the switch from the cache when it is set, not when it is removed: hence OFF first.)
-    if (DEFINED CACHE{CMAKE_SUPPRESS_DEVELOPER_WARNINGS})
-        set(_ppostudio_developer_warnings "$CACHE{CMAKE_SUPPRESS_DEVELOPER_WARNINGS}")
-    else()
-        unset(_ppostudio_developer_warnings)
-    endif()
-    set(CMAKE_SUPPRESS_DEVELOPER_WARNINGS ON CACHE INTERNAL "" FORCE)
-    # Not find_dependency: it returns from this file when the package is missing, before the switch is put back.
-    find_package(RLtools CONFIG QUIET PATHS "${PACKAGE_PREFIX_DIR}" NO_DEFAULT_PATH)
-    if (DEFINED _ppostudio_developer_warnings)
-        set(CMAKE_SUPPRESS_DEVELOPER_WARNINGS "${_ppostudio_developer_warnings}" CACHE INTERNAL "" FORCE)
-        unset(_ppostudio_developer_warnings)
-    else()
-        set(CMAKE_SUPPRESS_DEVELOPER_WARNINGS OFF CACHE INTERNAL "" FORCE)
-        unset(CMAKE_SUPPRESS_DEVELOPER_WARNINGS CACHE)
-    endif()
-    if (NOT RLtools_FOUND)
-        set(${CMAKE_FIND_PACKAGE_NAME}_NOT_FOUND_MESSAGE
-            "PPOStudio needs the RLtools package installed with it, under ${PACKAGE_PREFIX_DIR}.")
-        set(${CMAKE_FIND_PACKAGE_NAME}_FOUND FALSE)
-        return()
-    endif()
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/PPOStudioTargets.cmake")

@@ -9,6 +9,7 @@
 #   docs.yml checks the links;
 # - the fetched dependencies are cached (keyed on cmake/Dependencies.cmake) and the
 #   compilations go through a compiler cache (ccache on Linux, sccache on Windows).
+# A third job builds and tests in 32 bits on Linux, without the desktop programs.
 # Besides the tests, the installed ppokit-run trains the Pong example (examples/pong/project) to a
 # passing evaluation: a few seconds that check the learner still learns. The templates of the
 # installed ppokit-new are generated, each is built from its own folder with the lines that
@@ -143,6 +144,11 @@ jobs:
           SCCACHE_GHA_ENABLED: ${{ runner.os == 'Windows' && 'true' || '' }}
         run: |
           cmake --install build --prefix "$RUNNER_TEMP/ppostudio"
+          # Exactly the public headers, and every library links. The tests check it on Linux only.
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cmake -DSOURCE_DIR="$PWD" -DPREFIX="$RUNNER_TEMP/ppostudio" -DWORK="$RUNNER_TEMP/installed_sdk" \
+              -DCONFIG=$CONFIGURATION -P tests/cmake/CheckInstalledSdk.cmake
+          fi
           mkdir -p "$RUNNER_TEMP/consumer"
           "$RUNNER_TEMP/ppostudio/bin/ppokit-new" reach --curriculum --into "$RUNNER_TEMP/consumer"
           cat > "$RUNNER_TEMP/consumer/CMakeLists.txt" <<'CMAKE'
@@ -465,7 +471,7 @@ jobs:
             exit 1
           fi
           for file in LICENSE THIRD_PARTY_NOTICES.md \
-              third_party/nlohmann_json/LICENSE.MIT third_party/rl_tools/LICENSE \
+              third_party/nlohmann_json/LICENSE.MIT \
               third_party/Dear_ImGui/LICENSE.txt third_party/ImPlot/LICENSE \
               third_party/imnodes/LICENSE.md third_party/raylib/LICENSE \
               third_party/GLFW/LICENSE.md third_party/rlImGui/LICENSE \
@@ -514,3 +520,45 @@ jobs:
           path: ${{ runner.temp }}/ppostudio-viewer-smoke
           if-no-files-found: error
           retention-days: 7
+
+  # Everything but the desktop programs, compiled and run in 32 bits. SSE2 as in 64 bits: the
+  # x87 registers would round otherwise.
+  linux-32:
+    name: Linux GCC 32-bit (${{ inputs.configuration || 'Release' }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CFLAGS: -m32 -msse2 -mfpmath=sse
+      CXXFLAGS: -m32 -msse2 -mfpmath=sse
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux packages (the 32-bit libraries of GCC, ccache, cppcheck for the MISRA rules of the export)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build ccache cppcheck g++-multilib
+
+      - name: Compiler cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-32-${{ env.CONFIGURATION }}-${{ github.sha }}
+          restore-keys: ccache-32-${{ env.CONFIGURATION }}-
+
+      - name: Configure
+        run: |
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/python" -m pip install --quiet numpy
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=$CONFIGURATION \
+            -DPPOSTUDIO_BUILD_TESTS=ON -DPPOSTUDIO_BUILD_DESKTOP=OFF \
+            -DPython3_EXECUTABLE="$RUNNER_TEMP/python/bin/python" \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Check that the programs are 32-bit ones
+        run: file build/ppokit-run build/ppokit_graph_network.so | tee /dev/stderr | grep -c 'ELF 32-bit' | grep -x 2
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --parallel 2

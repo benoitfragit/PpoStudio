@@ -21,3 +21,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tests/docs_check.py
+      # The code of the pages keeps to the public headers: ci.yml skips a pull request of pages only.
+      - run: cmake -DSOURCE_DIR="$PWD" -P tests/cmake/CheckPublicHeaders.cmake

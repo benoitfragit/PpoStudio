@@ -40,5 +40,5 @@ add_library(PPOKit::Editor ALIAS ppokit_editor)
 target_include_directories(ppokit_editor PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 # The report of a run names the version that wrote it.
 target_compile_definitions(ppokit_editor PRIVATE PPOSTUDIO_VERSION="${PROJECT_VERSION}")
-target_link_libraries(ppokit_editor PUBLIC PPOKit::Schema PPOKit::Training PPOKit::Artifacts nlohmann_json::nlohmann_json
+target_link_libraries(ppokit_editor PUBLIC ppokit_engine PPOKit::Schema PPOKit::Training PPOKit::Artifacts nlohmann_json::nlohmann_json
     Threads::Threads)
