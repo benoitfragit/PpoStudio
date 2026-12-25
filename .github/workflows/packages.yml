@@ -97,7 +97,7 @@ jobs:
           name: packages-linux-${{ matrix.arch }}-${{ matrix.config }}
           path: packages
           compression-level: 0
-          retention-days: 14
+          retention-days: 1
           if-no-files-found: error
 
   windows:
@@ -146,7 +146,7 @@ jobs:
           name: packages-windows-${{ matrix.arch }}-${{ matrix.config }}
           path: C:\ppostudio\packages
           compression-level: 0
-          retention-days: 14
+          retention-days: 1
           if-no-files-found: error
 
   # Each archive on a system without the sources, with what its README.txt asks for and no more.
