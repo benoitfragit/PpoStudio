@@ -91,7 +91,8 @@ if (PROJECT_IS_TOP_LEVEL AND NOT WIN32)
         add_test(NAME PPOKitScaffoldBuildsAlone_${_template}
             COMMAND "${CMAKE_COMMAND}" "-DPREFIX=${_installed}" -DTEMPLATE=${_template}
                 "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/scaffold_alone_${_template}" -DCONFIG=$<CONFIG>
-                "-DSUFFIX=${CMAKE_SHARED_LIBRARY_SUFFIX}" "-DCOMPILER=${CMAKE_CXX_COMPILER}" ${_best}
+                "-DSUFFIX=${CMAKE_SHARED_LIBRARY_SUFFIX}" "-DCOMPILER=${CMAKE_CXX_COMPILER}"
+                "-DFLAGS=${CMAKE_CXX_FLAGS}" ${_best}
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/BuildScaffoldAlone.cmake")
         set_tests_properties(PPOKitScaffoldBuildsAlone_${_template} PROPERTIES FIXTURES_REQUIRED ppokit_installed)
     endforeach()
