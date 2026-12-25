@@ -1,12 +1,14 @@
 # Your first agent, in pictures
 
+[Documentation](../README.md) › Tutorials
+
 Create a game, train an agent, watch it learn, change a rule, then put the agent in a small game
 written in plain C. No knowledge of machine learning is needed. The training itself takes about
 15 seconds.
 
 ![Left: the untrained paddle stays in a corner and misses. Right: after 800 updates it returns every ball.](../images/first-agent/before-after.gif)
 
-You need PPOStudio installed ([README, step 1](../../README.md#1-build-and-install-ppostudio)),
+You need PPOStudio installed ([how](../install.md)),
 CMake and a C++ compiler. The pictures come from Linux; the window is the same on Windows.
 
 | Step | You will |
@@ -214,7 +216,7 @@ we changed the rewards; yours may say *no difference shown*.
 ### Ask why it does not learn
 
 In **Training → Progress**, open **Learning**. The assistant says what looks wrong and what to try.
-[My agent does not learn](why-not-learning.md) goes through it step by step.
+[My agent does not learn](../guides/why-not-learning.md) goes through it step by step.
 
 ![The Learning tab: the assistant found no known problem, the policy changes at a safe pace](../images/first-agent/assistant.png)
 
@@ -231,7 +233,7 @@ ppokit-run export --project mypong --output pong_policy.h
 
 If the terminal does not find `ppokit-run`, write its full path: `$HOME/ppostudio/bin/ppokit-run`.
 
-Two more files appear, a test and a report. They are for [embedded boards](ship-your-agent.md#on-an-embedded-board): leave them.
+Two more files appear, a test and a report. They are for [embedded boards](../guides/ship-your-agent.md#on-an-embedded-board): leave them.
 
 Using it takes three steps: describe the game, ask, move.
 
@@ -282,20 +284,24 @@ On Windows, in a Developer Command Prompt: `cl /O2 pong_game.c`, then `pong_game
 scale, as during training. A mistake here gives no error, only an agent that plays badly.
 
 A C or C++ game, or any engine that can call C code, can use this header.
-[Ship your agent](ship-your-agent.md) has the details and the limits.
+[Ship your agent](../guides/ship-your-agent.md) has the details and the limits.
 
 ## What next?
 
 | You want to | Read |
 |---|---|
-| understand what happens in one update | [PPO step by step](../tutorial-ppo.md) |
-| train a team | [MAPPO step by step](../tutorial-mappo.md) |
+| understand what happens in one update | [PPO step by step](ppo-step-by-step.md) |
+| train a team | [MAPPO step by step](mappo-step-by-step.md) |
 | train on a game written in Python (Gymnasium) | [Teach an AI to play Flappy Bird](python-games.md) |
 | write a whole project from an empty folder, line by line | [From scratch](from-scratch.md) |
 | make an agent for your own game | [Write your own game](write-your-own-game.md) |
 | put an agent in a C++ program that keeps its own loop | [Bring your own loop](your-own-loop.md) |
-| start from another example | [Templates](templates.md) |
-| know every page of the editor | [Studio](studio.md) |
+| start from another example | [Templates](../reference/templates.md) |
+| know every page of the editor | [Studio](../reference/studio.md) |
+
+---
+
+← [Quickstart](quickstart.md) · [All the documentation](../README.md) · [From scratch](from-scratch.md) →
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit
 SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

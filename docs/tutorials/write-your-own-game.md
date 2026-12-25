@@ -1,12 +1,14 @@
 # Write your own game
 
+[Documentation](../README.md) › Tutorials
+
 You have a game in mind and want an agent to learn it. This page shows what to write, on two small complete
 games that you copy and change. You need to read simple C++. You do not need to know machine learning.
 
 To write everything yourself from an empty folder, network and curriculum included, follow [From scratch](from-scratch.md).
 Your game is in Python, or you prefer Python? See [Teach an AI to play Flappy Bird](python-games.md): nothing to build.
 Your program must keep its own loop? See [Bring your own loop](your-own-loop.md).
-If you never trained an agent, do [Your first agent, in pictures](first-agent.md) first: 10 minutes, almost no code.
+If you never trained an agent, do [Your first agent, in pictures](first-agent.md) first: 15 minutes, almost no code.
 
 **You write one library, the game** (a `.dll` on Windows, a `.so` on Linux). PPOStudio does the training. There is
 no library to write for the evaluation either: it is a small text file.
@@ -34,7 +36,7 @@ A few words come back everywhere:
 
 ## 1. Copy an example and see it learn
 
-You need PPOStudio installed ([README, step 1](../../README.md#1-build-and-install-ppostudio)), CMake and
+You need PPOStudio installed ([how](../install.md)), CMake and
 a C++ compiler. `$HOME/ppostudio` below is the folder where you installed PPOStudio.
 
 **Choose the example closest to your game:**
@@ -309,10 +311,10 @@ the action and reads its state.
 | `the task has no categorical action`, or `no Gaussian action` | `network.json` has the wrong block for your action: see step 6 |
 | `port 'ship' expects 4 ...` | the picture expects another number of values: see the last line of the table in step 6 |
 | `task.json changed its shapes or names` | the former agent does not fit: **From scratch**, or `ppokit-run train --fresh --project .` |
-| It trains but does not learn | check that a won game brings more reward than a lost one, that `Reset` sets every variable, and that the game can be won: write a few steps to the screen with `std::printf`. Then [My agent does not learn](why-not-learning.md) |
+| It trains but does not learn | check that a won game brings more reward than a lost one, that `Reset` sets every variable, and that the game can be won: write a few steps to the screen with `std::printf`. Then [My agent does not learn](../guides/why-not-learning.md) |
 | **Evaluate** fails, but it said *passed* during the training | the LATEST agent is in a dip; **Play** uses the BEST. Train a little more and evaluate again |
 | The curve is high but the evaluation never passes | `EpisodeMetrics` does not measure what you reward, or a limit does not suit your game |
-| Another message | [Troubleshooting](troubleshooting.md) |
+| Another message | [Troubleshooting](../guides/troubleshooting.md) |
 
 The same without Studio, in the folder of your game (`ppokit-run` is in the `bin` folder of PPOStudio):
 
@@ -325,9 +327,13 @@ ppokit-run eval --project .
 
 | You want to | Read |
 |---|---|
-| put the agent in your program, in plain C | [Ship your agent](ship-your-agent.md) |
-| know every field of every file | [Project files](project-files.md) |
-| make several agents play together | [MAPPO step by step](../tutorial-mappo.md) |
+| put the agent in your program, in plain C | [Ship your agent](../guides/ship-your-agent.md) |
+| know every field of every file | [Project files](../reference/project-files.md) |
+| make several agents play together | [MAPPO step by step](mappo-step-by-step.md) |
+
+---
+
+← [Flappy Bird, in Python](python-games.md) · [All the documentation](../README.md) · [Bring your own loop](your-own-loop.md) →
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit
 SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

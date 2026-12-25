@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 benoitfragit
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-"""Follows docs/guides/from-scratch.md as a reader does, and stops at the first thing that is not as written.
+"""Follows docs/tutorials/from-scratch.md as a reader does, and stops at the first thing that is not as written.
 
 The files are typed from the code blocks of the guide, step after step, in an empty folder. Every step that
 the guide builds is built, the short training of step 9 is run, and the folder must end as examples/starbot.
@@ -21,7 +21,7 @@ import sys
 import tempfile
 
 REPOSITORY = pathlib.Path(__file__).resolve().parent.parent
-GUIDE = REPOSITORY / "docs/guides/from-scratch.md"
+GUIDE = REPOSITORY / "docs/tutorials/from-scratch.md"
 EXAMPLE = REPOSITORY / "examples/starbot"
 
 

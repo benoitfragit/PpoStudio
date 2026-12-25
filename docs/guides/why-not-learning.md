@@ -1,8 +1,10 @@
 # My agent does not learn
 
+[Documentation](../README.md) › Guides
+
 Follow these steps in order: each costs more time than the one before, and most problems stop
 at the first two. The commands use the `mypong` project of the
-[quickstart](../../README.md). Run them from the folder that **holds** `mypong`: if you are still
+[quickstart](../tutorials/quickstart.md). Run them from the folder that **holds** `mypong`: if you are still
 inside it, `cd ..` first.
 
 | Step | Question | Tool | In Studio |
@@ -172,7 +174,7 @@ Against base / base, training seed by training seed (a failed seed is worse than
 Step 4 made the faster rate look clearly worse. Over 8 training seeds it wins three times and
 loses four: nothing is proven, so keep the setting you have. To confirm a "better", run the same
 file again with other `seeds`, under another name. How to read the other answers:
-[Is the difference more than luck?](cli.md#is-the-difference-more-than-luck)
+[Is the difference more than luck?](../reference/cli.md#is-the-difference-more-than-luck)
 
 ## 6. Let the computer look
 
@@ -180,8 +182,8 @@ file again with other `seeds`, under another name. How to read the other answers
 ppokit-run tune --project mypong --suite mypong_validation --parallel 4
 ```
 
-It tries 15 variations of your settings and tells you whether one beats them by more than the
-luck of the seeds ([`tune`](cli.md#tune)). Its last line is the answer:
+It tries your settings and 14 variations of them, and tells you whether one beats them by more than the
+luck of the seeds ([`tune`](../reference/cli.md#tune)). Its last line is the answer:
 
 ```
 Your current settings stay (success.rate 0.3906 after 90 updates): the best other candidate, lr_high (0.625), leads by 0.2344, not more than the noise of the seeds (1.504): nothing to change.
@@ -192,11 +194,11 @@ Your current settings stay (success.rate 0.3906 after 90 updates): the best othe
 In Studio, open **Training → Time machine → Try another input...**, choose an input that should matter and
 change it at any moment of a replay. If the action and its probabilities do not move, the agent
 ignores that input there: check that it is in a sensible unit and range in `task.json`
-([how it works](studio.md#training-time-machine)).
+([how it works](../reference/studio.md#training-time-machine)).
 
 ## Still stuck?
 
-Make the task easier first with a [curriculum](project-files.md#curriculumjson), then check the
+Make the task easier first with a [curriculum](../reference/project-files.md#curriculumjson), then check the
 stability options in [Training stability](training-stability.md). An error message rather than a
 bad score: [Troubleshooting](troubleshooting.md).
 

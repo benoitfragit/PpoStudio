@@ -1,5 +1,7 @@
 # Project templates
 
+[Documentation](../README.md) › Reference
+
 `ppokit-new` writes a project that already trains. Pick a template with `--template`;
 `ppokit-new --list-templates` describes them, and the Studio shows them as cards under
 **New project**.
@@ -8,6 +10,8 @@
 ppokit-new <name> [--into DIR] [--template NAME] [--curriculum]
 ppokit-new --list-templates
 ```
+
+![Three templates once trained: a paddle returns a ball, three agents cover three targets, an agent remembers which door a lamp showed](../images/overview/templates.png)
 
 `<name>` uses lowercase letters, digits and `_`, and starts with a letter. `--curriculum`
 switches the generated curriculum on (it is written in any case, switched off).
@@ -45,7 +49,7 @@ after each change of the C++ or of `task.json`, or when one of these copies is m
 
 Several projects can share one build: a `CMakeLists.txt` of the folder above with
 `add_subdirectory(<name>)` works too. (A project that only builds that way is an older one:
-see [Troubleshooting](troubleshooting.md).)
+see [Troubleshooting](../guides/troubleshooting.md).)
 
 `ppokit-new` then prints the line that trains the project. For the generated team project,
 run the following commands. For the default template, use the [reach commands](#reach) below.
@@ -105,13 +109,13 @@ evaluation 'myreach_smoke' at update 100: 20 episodes, passed  [success_rate 1 o
 ## pong
 
 A paddle returns a bouncing ball by choosing left, stay or right. Explained step by step
-in [PPO step by step](../tutorial-ppo.md). The same game ships ready to train, without a
+in [PPO step by step](../tutorials/ppo-step-by-step.md). The same game ships ready to train, without a
 build, in `share/PPOStudio/examples/pong` of the install.
 
 ## team
 
 Three agents must each cover a different target, with shared reward channels. Explained in
-[MAPPO step by step](../tutorial-mappo.md). Measured: agents blind to their teammates
+[MAPPO step by step](../tutorials/mappo-step-by-step.md). Measured: agents blind to their teammates
 (mates set masked, `target_lead` zeroed) never pass in 600 updates; a critic that sees
 only the agent's own features still passes, about 1.4 times slower (110 / 180 / 80
 updates). The centralized critic helps; it is not required on this small game.

@@ -1,5 +1,7 @@
 # Troubleshooting
 
+[Documentation](../README.md) › Guides
+
 Real messages, what causes them, and the fix. Messages of `ppokit-run` start with
 `ppokit-run:`; the same text appears in the Studio's Console, and the Studio's status line says
 the cause in plain words. Paths are shortened.
@@ -41,7 +43,7 @@ New projects accept that way too, for several projects in one build.
 **`ppokit-studio` or `ppokit-viewer` stops at once after `GLFW: Failed to initialize`**
 The computer shows no screen to the program (a remote terminal, a container) or its graphics driver has no
 OpenGL 3.3 (some virtual machines). Install the driver of the graphics card, or stay in the terminal:
-[`ppokit-run`](cli.md) needs no window.
+[`ppokit-run`](../reference/cli.md) needs no window.
 
 **`Could not find a configuration file for package "PPOStudio" that is compatible with requested version "0.7"`**
 The project names a version of PPOStudio that is not the one installed. In its `CMakeLists.txt`, remove
@@ -85,7 +87,7 @@ with `ppokit-run train --fresh` (the former run is archived), or restore the old
 `network.json`. `eval` and `play` say the same with `policy: policy.ppokit: ...`.
 
 A checkpoint trained with another environment `"contract"` is refused for the same reason;
-[`ppokit-run transfer`](cli.md#transfer) makes it the starting point on purpose.
+[`ppokit-run transfer`](../reference/cli.md#transfer) makes it the starting point on purpose.
 
 **`PPOKit curriculum: saved state belongs to another curriculum plan`**
 `curriculum.json` changed after the checkpoint was saved (a threshold, a window, a stage): the
@@ -168,7 +170,7 @@ The command line contradicts itself; the message says what to keep.
 **`X-ray policy SHA-256 mismatch`**
 
 The selected policy file differs from the one recorded. Training may have replaced
-LATEST. Point [xray-shift](cli.md#xray-shift) at the original policy file or record
+LATEST. Point [xray-shift](../reference/cli.md#xray-shift) at the original policy file or record
 a new X-ray with the current policy. An equal update number alone is insufficient.
 
 **`X-ray reference action or logits mismatch`**
@@ -188,7 +190,7 @@ Studio the page of that file shows the message instead of its form: fix the file
 page reads it again by itself.
 
 **`network.json: actor.nodes.trunk.type: unknown block type 'mlpp' (types: input, dense, mlp, ...)`**
-A wrong block type; the message lists the valid ones ([Network blocks](blocks.md)).
+A wrong block type; the message lists the valid ones ([Network blocks](../reference/blocks.md)).
 
 **`PPOKit embedding 'kind': feature 1 of its input holds 3.000000, expected the number of a category: ...`**
 The environment writes a value that is not a category number, or the group is normalized.
@@ -202,11 +204,11 @@ exactly what a save at update 41 holds (learner, policy, environment states, cur
 reward weights; no journal line for update 42). Lower the learning rate, check the scale of
 the rewards (`ppokit-run rewards`), consider `max_gradient_norm`; then resume:
 `train --resume` restarts from update 41's saved state, drops the failed rollout, and is not
-bit-identical to a run that never failed ([cli](cli.md#train)).
+bit-identical to a run that never failed ([cli](../reference/cli.md#train)).
 
 **It trains but does not learn.** Follow [My agent does not learn](why-not-learning.md). In
 short: Read the verdicts of the report or of **Training → Progress** in the Studio, and the
-reward analysis: [PPO step by step, section 6](../tutorial-ppo.md#6-when-it-does-not-learn).
+reward analysis: [PPO step by step, section 6](../tutorials/ppo-step-by-step.md#6-when-it-does-not-learn).
 
 **I changed a reward weight in `task.json` and nothing changed.** The weights are compiled
 into the environment library, and a resumed run keeps the ones it was trained with. In the Studio,

@@ -1,5 +1,7 @@
 # From scratch: your first AI, from an empty folder
 
+[Documentation](../README.md) › Tutorials
+
 You start with an **empty folder**. You type every file yourself, in order, and you see what each one adds. At the end
 you have a small game, an agent with its own brain, a training you understand, and a robot that does this:
 
@@ -30,35 +32,20 @@ yours with them. [Something goes wrong](#something-goes-wrong) lists the usual m
 
 ## 0. Install PPOStudio
 
-You need four tools: Git, CMake 3.21 or newer, a C++17 compiler and a text editor.
+Follow [Install PPOStudio](../install.md): a few minutes, once, on Linux or Windows. PPOStudio is then in the folder
+`ppostudio` of your home folder.
 
-**On Linux** (Ubuntu or Debian), in a terminal:
+In **each new terminal**, first type the line that lets it find the programs:
 
 ```sh
-sudo apt-get install -y git cmake g++ libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev
-git clone https://github.com/benoitfragit/PpoStudio
-cd PpoStudio
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel 4
-cmake --install build --prefix "$HOME/ppostudio"
 export PATH="$HOME/ppostudio/bin:$PATH"
 ```
 
-**On Windows**, install [Git](https://git-scm.com), [CMake](https://cmake.org/download/) and [Visual
-Studio](https://visualstudio.microsoft.com) with *Desktop development with C++*. Then open a new PowerShell, so that
-it knows the programs you just installed:
+In PowerShell, on Windows:
 
 ```powershell
-git clone https://github.com/benoitfragit/PpoStudio
-cd PpoStudio
-cmake -S . -B build
-cmake --build build --config Release --parallel 4
-cmake --install build --config Release --prefix "$HOME/ppostudio"
 $env:Path = "$HOME\ppostudio\bin;$env:Path"
 ```
-
-The build takes several minutes, once. PPOStudio is now in the folder `ppostudio` of your home folder. The last line
-lets this terminal find its programs. **It is forgotten when you close the terminal**: type it again in each new one.
 
 Check that it works. This must print the list of its commands:
 
@@ -1186,7 +1173,7 @@ the same.
 | the curve is jagged | more `rollout_steps` |
 | the curve is flat from the start | not a setting: the agent never finds the reward. Make the game easier first, with a curriculum |
 
-[My agent does not learn](why-not-learning.md) goes further, step by step.
+[My agent does not learn](../guides/why-not-learning.md) goes further, step by step.
 
 ## 13. You are done: what you can do now
 
@@ -1196,10 +1183,10 @@ means, saw a training fail, understood why, and fixed it with a curriculum.
 | You want to | Read |
 |---|---|
 | **change this game**: try a second door, a moving star, a smaller stride | [Write your own game](write-your-own-game.md): what to change in each file |
-| put the agent in your own program: `ppokit-run export --project . --output robot.h` writes it as one C file | [Ship your agent](ship-your-agent.md) |
-| know what happens inside one update, with the formulas | [PPO step by step](../tutorial-ppo.md) |
+| put the agent in your own program: `ppokit-run export --project . --output robot.h` writes it as one C file | [Ship your agent](../guides/ship-your-agent.md) |
+| know what happens inside one update, with the formulas | [PPO step by step](ppo-step-by-step.md) |
 | train a team that plays together: two robots, a button and a locked door | [From scratch, part 2](from-scratch-team.md) |
-| know every block, or every field of every file | [Network blocks](blocks.md), [Project files](project-files.md) |
+| know every block, or every field of every file | [Network blocks](../reference/blocks.md), [Project files](../reference/project-files.md) |
 
 ## Something goes wrong
 
@@ -1227,7 +1214,11 @@ means, saw a training fail, understood why, and fixed it with a curriculum.
 | `task.json changed its shapes or names` | the previous agent does not fit this game: **Launch settings...**, **From scratch** |
 | **Play** shows nothing, or says that it waits for a frame | the lines of `network.json` in step 10 are missing, or another player is already open |
 | **Progress** says *Worth a look: skipped actor steps* | normal from time to time, above all with a large `actor_learning_rate`: `target_kl` does its job (step 7). Lower the learning rate only if the curve does not climb |
-| another message | [Troubleshooting](troubleshooting.md) |
+| another message | [Troubleshooting](../guides/troubleshooting.md) |
+
+---
+
+← [Your first agent](first-agent.md) · [All the documentation](../README.md) · [From scratch, part 2](from-scratch-team.md) →
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit
 SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

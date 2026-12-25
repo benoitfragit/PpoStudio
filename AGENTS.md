@@ -1,6 +1,6 @@
 # PPOStudio contributor contract
 
-Applies to the entire repository. Read the [compatibility promise](README.md#compatibility-promise),
+Applies to the entire repository. Read the [compatibility promise](docs/reference/compatibility.md),
 the affected guide, implementation, callers and tests before editing.
 
 ## Work in small, reviewable steps

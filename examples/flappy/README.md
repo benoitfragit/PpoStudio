@@ -1,6 +1,6 @@
 # flappy
 
-The finished files of [Teach an AI to play Flappy Bird, in Python](https://github.com/benoitfragit/PpoStudio/blob/main/docs/guides/python-games.md):
+The finished files of [Teach an AI to play Flappy Bird, in Python](https://github.com/benoitfragit/PpoStudio/blob/main/docs/tutorials/python-games.md):
 a game from the internet, plugged into PPOStudio with one function. No C++, and nothing to build.
 
 The game itself is [flappy-bird-gymnasium](https://github.com/markub3327/flappy-bird-gymnasium) (MIT License), which `pip`

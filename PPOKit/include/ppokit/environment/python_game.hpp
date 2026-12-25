@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file include/ppokit/environment/python_game.hpp
- * @brief Games written in Python (docs/guides/python-games.md): the interpreter that runs them
+ * @brief Games written in Python (docs/tutorials/python-games.md): the interpreter that runs them
  *        and the window that shows them.
  */
 #pragma once
