@@ -63,6 +63,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The user guides, whose only source is the website: the steps below type their code.
+      - uses: actions/checkout@v4
+        with:
+          repository: benoitfragit/ppostudio-production
+          path: build-website
+          sparse-checkout: site/manual/tutorials
+
       - name: Cache the fetched dependencies
         id: deps
         uses: actions/cache@v4
@@ -220,6 +227,7 @@ jobs:
         shell: bash
         env:
           SCCACHE_GHA_ENABLED: ${{ runner.os == 'Windows' && 'true' || '' }}
+          PPOSTUDIO_GUIDES: ${{ github.workspace }}/build-website/site/manual
         run: |
           bin="$RUNNER_TEMP/ppostudio/bin"
           work="$RUNNER_TEMP/templates"
