@@ -97,7 +97,8 @@ ppokit::host::Agent agent(options);
 If your program ends before the learning does, call `agent.Finish()` first: it saves. After a Ctrl+C you only lose what was
 learned since the last save. Start the program again, and it goes on.
 
-The whole `CMakeLists.txt`. The last line puts the program beside `project.json`, where the Studio looks for it:
+The whole `CMakeLists.txt`. It puts the program beside `project.json`, where the Studio looks for it, and on Windows
+`ppokit_graph_network.dll`, which holds the agent, beside the program:
 
 ```cmake
 cmake_minimum_required(VERSION 3.21)
@@ -107,7 +108,15 @@ find_package(PPOStudio CONFIG REQUIRED)
 add_executable(my_program main.cpp)
 target_link_libraries(my_program PRIVATE PPOKit::Host)
 set_target_properties(my_program PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_SOURCE_DIR}>")
+if (WIN32)
+    add_custom_command(TARGET my_program POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different $<TARGET_RUNTIME_DLLS:my_program> $<TARGET_FILE_DIR:my_program> COMMAND_EXPAND_LISTS)
+endif()
 ```
+
+To give your program to someone, give that library with it: `ppokit_graph_network.dll` beside the program on Windows. On Linux
+the program looks for `ppokit_graph_network.so` in the `bin` folder of PPOStudio: to move it, copy the library beside the program and
+link with `set_target_properties(my_program PROPERTIES BUILD_RPATH "$ORIGIN")`.
 
 ## 3. The files beside your program
 

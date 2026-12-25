@@ -66,4 +66,9 @@ add_test(NAME PPOKitSessionControlTests COMMAND PPOKitSessionControlTests)
 
 add_executable(PPOKitHostAgentTests host/agent_tests.cpp)
 target_link_libraries(PPOKitHostAgentTests PRIVATE PPOKit::Host PPOKit::Live PPOKit::Schema PPOKit::Training)
+if (WIN32)
+    # The agent is in ppokit_graph_network.dll.
+    add_custom_command(TARGET PPOKitHostAgentTests POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        $<TARGET_RUNTIME_DLLS:PPOKitHostAgentTests> $<TARGET_FILE_DIR:PPOKitHostAgentTests> COMMAND_EXPAND_LISTS)
+endif()
 add_test(NAME PPOKitHostAgentTests COMMAND PPOKitHostAgentTests)

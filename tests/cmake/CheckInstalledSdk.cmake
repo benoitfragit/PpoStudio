@@ -80,6 +80,11 @@ target_link_libraries(headers PRIVATE PPOKit::ComponentSdk)
 add_executable(all_libraries main.cpp)
 target_link_libraries(all_libraries PRIVATE PPOKit::Core PPOKit::ComponentSdk PPOKit::Component PPOKit::Artifacts
     PPOKit::Schema PPOKit::Evaluation PPOKit::Training PPOKit::Network PPOKit::Live PPOKit::Host PPOKit::View)
+if (WIN32)
+    # As the examples do: ppokit_graph_network.dll beside the program.
+    add_custom_command(TARGET all_libraries POST_BUILD COMMAND \"\${CMAKE_COMMAND}\" -E copy_if_different
+        \$<TARGET_RUNTIME_DLLS:all_libraries> \$<TARGET_FILE_DIR:all_libraries> COMMAND_EXPAND_LISTS)
+endif()
 enable_testing()
 add_test(NAME all_libraries COMMAND all_libraries)
 ")

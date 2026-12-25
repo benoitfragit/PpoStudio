@@ -45,9 +45,10 @@ if (WALKER_WINDOW)
     target_link_libraries(walker PRIVATE glfw)
     target_compile_definitions(walker PRIVATE WALKER_WINDOW)
 endif()
-# Beside project.json, where the Studio looks for it. On Windows, mujoco.dll goes with it.
+# Beside project.json, where the Studio looks for it.
 set_target_properties(walker PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_SOURCE_DIR}>")
 if (WIN32)
+    # The DLLs the program needs, beside it.
     add_custom_command(TARGET walker POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${mujoco_SOURCE_DIR}/bin/mujoco.dll" "$<TARGET_FILE_DIR:walker>")
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different $<TARGET_RUNTIME_DLLS:walker> $<TARGET_FILE_DIR:walker> COMMAND_EXPAND_LISTS)
 endif()

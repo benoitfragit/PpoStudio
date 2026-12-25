@@ -6,7 +6,7 @@
   python3 packaging/package.py --install DIR --os linux --arch x64 --config release --out DIR [--forbid TEXT]...
 
 It stops if a file holds something that must stay here: a path of this machine (--forbid), a header that is not
-public, debug information, or a symbol of the engine that ppokit_graph_network would show.
+public, debug information, the engine in a library to link, or a symbol of it that ppokit_graph_network would show.
 Beside each archive it writes <archive>.json, its entry in the catalog of the website (ppostudio-production).
 """
 
@@ -24,6 +24,8 @@ import zipfile
 SOURCES = pathlib.Path(__file__).resolve().parent.parent
 # In the runtime, the examples that need no compiler.
 READY_EXAMPLES = {"pong", "flappy", "flappyteam"}
+# In the names of the engine's classes, as both compilers write them: only ppokit_graph_network holds it.
+ENGINE_NAMES = (b"graphlearnercore", b"graphprobes", b"maskedattentionnode", b"ppoupdateengine", b"runlogwriter")
 SITE = "https://benoitfragit.github.io/ppostudio-production/"
 # The sources are not public: a page of theirs is replaced by the site.
 SOURCE_LINK = re.compile(r"https://github\.com/benoitfragit/PpoStudio(?:/(?:blob|tree)/main/[^\s)>\"]*)?(?![\w/.-])")
@@ -147,6 +149,8 @@ def problems_in(folder, product, system, config, forbidden):
             if path.stem == "ppokit_graph_network":
                 shown = [line.split()[-1] for line in output("nm", "-D", "--defined-only", str(path)).splitlines()]
                 found += [f"{name}: shows {symbol}" for symbol in shown if not symbol.startswith("ppokit_")]
+        elif path.suffix in {".a", ".lib"} and any(name_of_ours in data for name_of_ours in ENGINE_NAMES):
+            found.append(f"{name}: holds the engine")
         elif path.suffix == ".a" and ".debug_info" in output("readelf", "-SW", str(path)):
             found.append(f"{name}: holds debug information")
     if system == "windows":

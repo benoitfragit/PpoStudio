@@ -11,3 +11,8 @@ add_executable(catch main.cpp)
 target_link_libraries(catch PRIVATE PPOKit::Host)
 # Beside project.json, where the Studio looks for it.
 set_target_properties(catch PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_SOURCE_DIR}>")
+if (WIN32)
+    # The DLLs the program needs, beside it.
+    add_custom_command(TARGET catch POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different $<TARGET_RUNTIME_DLLS:catch> $<TARGET_FILE_DIR:catch> COMMAND_EXPAND_LISTS)
+endif()

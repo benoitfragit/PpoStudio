@@ -65,7 +65,9 @@ endif()
 install(TARGETS ${PPOSTUDIO_PROGRAMS} EXPORT PPOStudioPrograms
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT programs
     # The graph network library sits beside the programs.
-    LIBRARY DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT programs)
+    LIBRARY DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT programs
+    # Its import library, on Windows: PPOKit::Host links it.
+    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT sdk_libraries)
 install(EXPORT PPOStudioPrograms DESTINATION "${PPOSTUDIO_CMAKE_DIR}" COMPONENT programs)
 
 # The runtime of Visual C++, beside the programs: a Windows without Visual Studio may not have it. The licence of

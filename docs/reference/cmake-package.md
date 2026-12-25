@@ -64,7 +64,8 @@ of `ppokit_task_semantic_hash()` in your build directory through
 
 - libraries: `PPOKit::Core`, `PPOKit::ComponentSdk`, `PPOKit::Component`,
   `PPOKit::Artifacts`, `PPOKit::Schema` (alias `PPOKit::Evaluation`), `PPOKit::Training`,
-  `PPOKit::Network`, `PPOKit::Live`, `PPOKit::Host`, `PPOKit::View`;
+  `PPOKit::Network`, `PPOKit::Live`, `PPOKit::Host`, `PPOKit::View`. `PPOKit::Host` needs the library
+  `ppokit_graph_network` when the program runs ([Your own loop](../tutorials/your-own-loop.md) says where to put it);
 - imported programs: `ppokit-run`, `ppokit-new`, `ppokit-codegen`, `ppokit-artifact`,
   `ppokit_graph_network`, `ppokit-studio`, `ppokit-viewer`;
 - functions of `PPOKitTask.cmake`: `ppokit_bind_task_contract`,
