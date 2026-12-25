@@ -65,8 +65,18 @@ endif()
 install(TARGETS ${PPOSTUDIO_PROGRAMS} EXPORT PPOStudioPrograms
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT programs
     # The graph network library sits beside the programs.
-    LIBRARY DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT programs)
+    LIBRARY DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT programs
+    # Its import library, on Windows: PPOKit::Host links it.
+    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT sdk_libraries)
 install(EXPORT PPOStudioPrograms DESTINATION "${PPOSTUDIO_CMAKE_DIR}" COMPONENT programs)
+
+# The runtime of Visual C++, beside the programs: a Windows without Visual Studio may not have it. The licence of
+# Visual Studio allows it for the Release one only, so a Debug package needs Visual Studio.
+if (PPOSTUDIO_PACKAGE AND MSVC AND CMAKE_BUILD_TYPE STREQUAL "Release")
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT programs)
+    include(InstallRequiredSystemLibraries)
+endif()
 
 # --- CMake package ------------------------------------------------------------
 configure_package_config_file(cmake/PPOStudioConfig.cmake.in

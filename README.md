@@ -17,7 +17,8 @@ Every agent above was trained on a PC without a graphics card, in a few seconds 
 
 ## Start in three steps
 
-**1. Install.** On Ubuntu or Debian ([on Windows](docs/install.md#windows), you need Git, CMake and Visual Studio):
+**1. Install.** [Download it](https://benoitfragit.github.io/ppostudio-production/downloads.html), for Windows or Linux. Or build it from
+the sources: on Ubuntu or Debian ([on Windows](docs/install.md#windows), you need Git, CMake and Visual Studio):
 
 ```sh
 sudo apt-get install -y git cmake g++ libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev
@@ -65,7 +66,7 @@ program that keeps [its own loop](docs/tutorials/your-own-loop.md) has no replay
 
 Free for any noncommercial use: personal projects, study, research, teaching
 ([PolyForm Noncommercial 1.0.0](LICENSE)). **Any commercial use needs my agreement first**, for example a game you sell that is
-built with PPOStudio or that contains an agent trained with it: [open an issue](https://github.com/benoitfragit/PpoStudio/issues/new).
+built with PPOStudio or that contains an agent trained with it: [open an issue](https://github.com/benoitfragit/ppostudio-production/issues/new).
 Dependencies keep [their own licences](THIRD_PARTY_NOTICES.md). The licence file is the reference.
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit

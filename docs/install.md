@@ -1,7 +1,9 @@
 # Install PPOStudio
 
-One build, a few minutes, once. You end with the programs in one folder of your home, `ppostudio`. There is nothing
-ready built to download: you compile the sources.
+**The short way: [download it](https://benoitfragit.github.io/ppostudio-production/downloads.html)**, for Windows or Linux, and extract the archive.
+Its `README.txt` gives the next steps.
+
+This page builds PPOStudio from the sources instead: a few minutes, once. You end with the programs in one folder of your home, `ppostudio`.
 
 You need Git, CMake 3.21 or newer and a C++17 compiler: the sections below install them. You will use four programs:
 
@@ -93,7 +95,8 @@ Add an option to the first `cmake` line, for example `-DPPOSTUDIO_BUILD_TESTS=ON
 | `PPOSTUDIO_BUILD_TESTS` | OFF | unit and integration tests; run them with `ctest --test-dir build --output-on-failure` |
 | `PPOSTUDIO_BUILD_DOCS` | OFF | these pages and the C++ reference as HTML (needs Doxygen), in `share/doc/PPOStudio/html` |
 
-The CI checks Windows x64 with MSVC, and Linux with GCC in 64 bits and in 32 bits (without the desktop programs).
+The CI checks Windows x64 with MSVC, and Linux with GCC in 64 bits and in 32 bits (without the desktop programs). The packages to
+download are also built and tried in 32 bits on Windows, and with the desktop programs in 32 bits on Linux.
 
 What the installation folder holds:
 

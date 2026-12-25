@@ -254,7 +254,8 @@ void TestSupervisor(std::string const& network)
     Check(agent.Learning() && agent.Updates() == held, "the program goes on and nothing is learned");
 
     // Answered at once, although no update comes while the learning is held.
-    Check(studio.SetRewards({2, {{1, -3.0}}}), "the weights are not sent during the pause");
+    // The state may come before the acknowledgement of the pause, and one command is sent at a time.
+    until([&] { return studio.SetRewards({2, {{1, -3.0}}}); }, "the weights are not sent during the pause");
     until([&] { return (answer = studio.TakeAnswer()).has_value(); }, "the weights are not answered during the pause");
     Check(answer->applied && agent.Paused() && agent.RewardWeights()[1] == -3.0, "live weights during the pause");
 

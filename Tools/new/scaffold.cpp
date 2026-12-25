@@ -828,7 +828,7 @@ std::filesystem::path WriteNewProject(std::string const& name, std::filesystem::
         std::ofstream stream(path, std::ios::binary);
         std::string text = Replace(Replace(WithoutCarriageReturns(file.text), "@NAME@", name), "@TYPE@", type);
         text = Replace(text, "@CURRICULUM_SWITCH@", enableCurriculum ? "" : CurriculumSwitchedOff);
-        text = Replace(Replace(text, "@PREFIX@", prefix), "@TRAIN@", train);
+        text = LinesForThisInstallation(Replace(Replace(text, "@PREFIX@", prefix), "@TRAIN@", train));
         stream << text;
         if (!stream)
         {

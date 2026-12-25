@@ -1,0 +1,228 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# The packages people download: runtime and SDK, for Windows and Linux, 64 and 32 bits, Release and Debug.
+#
+# A tag v<major>.<minor>.<patch> builds the sixteen archives, uses each one on a machine that never had the sources, then
+# puts them in a release of ppostudio-production and in the catalog of the website, which offers that version only.
+# The secret PPOSTUDIO_PRODUCTION_TOKEN allows it: a fine-grained token, "Contents: read and write" on ppostudio-production
+# alone. A pull request that changes the packaging, or "Run workflow", does the same without publishing: the archives stay
+# in the run for a few days.
+name: Packages
+
+on:
+  push:
+    tags: ['v*.*.*']
+  pull_request:
+    paths: ['packaging/**', 'cmake/**', 'CMakeLists.txt', '.github/workflows/packages.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: packages-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Before two hours of machines: the tag is the version of the sources, and the token is there.
+  ready:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The tag matches the version and lies on main
+        if: github.event_name == 'push'
+        run: |
+          declared=$(sed -n 's/^project(PPOStudio VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          [ "$GITHUB_REF_NAME" = "v$declared" ] || { echo "::error::tag $GITHUB_REF_NAME but CMakeLists.txt declares $declared"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+          test -f "docs/releases/$declared.md" || { echo "::error::docs/releases/$declared.md is missing"; exit 1; }
+      # Not for a fork, which has no secrets.
+      - name: The token can write in ppostudio-production
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ secrets.PPOSTUDIO_PRODUCTION_TOKEN }}
+        run: |
+          [ -n "$GH_TOKEN" ] || { echo "::error::the secret PPOSTUDIO_PRODUCTION_TOKEN is missing"; exit 1; }
+          # A lone blob, which no commit names: the rights shown by the API are those of the user, not of the token.
+          gh api -X POST repos/benoitfragit/ppostudio-production/git/blobs -f content=check -f encoding=utf-8 --silent || {
+            echo "::error::PPOSTUDIO_PRODUCTION_TOKEN cannot write in ppostudio-production"; exit 1; }
+
+  linux:
+    needs: ready
+    name: Linux ${{ matrix.arch }} ${{ matrix.config }}
+    runs-on: ubuntu-24.04
+    # The oldest system the packages promise to run on.
+    container: ubuntu:22.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, x86]
+        config: [Release, Debug]
+    steps:
+      - name: Compiler and libraries
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          libraries="libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev"
+          compiler=g++
+          if [ "${{ matrix.arch }}" = x86 ]; then
+            dpkg --add-architecture i386
+            libraries=$(for library in $libraries; do printf '%s:i386 ' "$library"; done)
+            compiler=g++-multilib
+          fi
+          apt-get update -qq
+          apt-get install -y -qq ca-certificates git cmake ninja-build binutils python3 $compiler $libraries
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          options=""
+          if [ "${{ matrix.arch }}" = x86 ]; then
+            # SSE2 as in 64 bits: the x87 registers would round otherwise.
+            export CFLAGS="-m32 -msse2 -mfpmath=sse" CXXFLAGS="-m32 -msse2 -mfpmath=sse"
+            options="-DCMAKE_LIBRARY_ARCHITECTURE=i386-linux-gnu"
+          fi
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DPPOSTUDIO_PACKAGE=ON \
+            -DCMAKE_INSTALL_LIBDIR=lib $options
+          cmake --build build --parallel
+          cmake --install build --prefix "$PWD/build/installed"
+      - name: Package
+        run: |
+          python3 packaging/package.py --install build/installed --os linux --arch ${{ matrix.arch }} \
+            --config "$(echo ${{ matrix.config }} | tr A-Z a-z)" --out packages --forbid "$PWD" --forbid /home/runner
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-linux-${{ matrix.arch }}-${{ matrix.config }}
+          path: packages
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+  windows:
+    needs: ready
+    name: Windows ${{ matrix.arch }} ${{ matrix.config }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, x86]
+        config: [Release, Debug]
+    defaults:
+      run:
+        shell: bash
+        working-directory: C:\ppostudio
+    steps:
+      - uses: actions/checkout@v4
+      # Visual C++ writes the full path of each object in the libraries, even without debug information: this one says
+      # nothing. Removing it afterwards breaks the 32-bit ones (their .sxdata counts the symbols).
+      - name: Work in a folder with a neutral name
+        working-directory: ${{ github.workspace }}
+        run: cp -r . /c/ppostudio
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.arch == 'x86' && 'amd64_x86' || 'x64' }}
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DPPOSTUDIO_PACKAGE=ON
+          cmake --build build --parallel
+          cmake --install build --prefix "$PWD/build/installed"
+      - name: The SDK holds the public headers, and every library links
+        env:
+          # With the compiler chosen above. Visual Studio would build in 64 bits when nothing is said.
+          CMAKE_GENERATOR: Ninja
+        run: |
+          cmake -DSOURCE_DIR="$(cygpath -m "$PWD")" -DPREFIX="$(cygpath -m "$PWD")/build/installed" \
+            -DWORK="$(cygpath -m "$RUNNER_TEMP")/installed_sdk" -DCONFIG=${{ matrix.config }} -P tests/cmake/CheckInstalledSdk.cmake
+      - name: Package
+        run: |
+          python packaging/package.py --install build/installed --os windows --arch ${{ matrix.arch }} \
+            --config "$(echo ${{ matrix.config }} | tr A-Z a-z)" --out packages \
+            --forbid "$(cygpath -m "$GITHUB_WORKSPACE")" --forbid "$(cygpath -m "$USERPROFILE")"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-windows-${{ matrix.arch }}-${{ matrix.config }}
+          path: C:\ppostudio\packages
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+  # Each archive on a system without the sources, with what its README.txt asks for and no more.
+  try-linux:
+    needs: linux
+    name: Try on ${{ matrix.image }} ${{ matrix.arch }}
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:22.04', 'ubuntu:24.04', 'debian:12']
+        arch: [x64, x86]
+    steps:
+      - name: What the user has
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          libraries="libstdc++6 libgl1 libgl1-mesa-dri libx11-6 libxrandr2 libxinerama1 libxcursor1 libxi6"
+          compiler=g++
+          if [ "${{ matrix.arch }}" = x86 ]; then
+            dpkg --add-architecture i386
+            libraries=$(for library in $libraries; do printf '%s:i386 ' "$library"; done)
+            compiler=g++-multilib
+          fi
+          apt-get update -qq
+          apt-get install -y -qq python3 cmake make xvfb xauth $compiler $libraries
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packaging/try_package.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packages-linux-${{ matrix.arch }}-*
+          path: packages
+          merge-multiple: true
+      - run: xvfb-run -a python3 packaging/try_package.py --window packages/*.tar.gz
+
+  try-windows:
+    needs: windows
+    name: Try on Windows ${{ matrix.arch }}
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, x86]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packaging/try_package.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packages-windows-${{ matrix.arch }}-*
+          path: packages
+          merge-multiple: true
+      # No window here: the machine has no OpenGL 3.3.
+      - shell: bash
+        run: python packaging/try_package.py packages/*.zip
+
+  publish:
+    needs: [try-linux, try-windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packages-*
+          path: packages
+          merge-multiple: true
+      - name: The sixteen packages are there
+        run: python3 packaging/publish.py packages --check
+      - name: Give them to the website
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.PPOSTUDIO_PRODUCTION_TOKEN }}
+        run: python3 packaging/publish.py packages

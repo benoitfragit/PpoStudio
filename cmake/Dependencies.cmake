@@ -84,7 +84,16 @@ set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(raylib GIT_REPOSITORY https://github.com/raysan5/raylib.git GIT_TAG 5.5 GIT_SHALLOW TRUE
     # Linked into the programs only: its install rules (headers, library) stay out of PPOStudio.
     EXCLUDE_FROM_ALL)
-FetchContent_MakeAvailable(raylib)
+if (CMAKE_VERSION VERSION_LESS 3.28)
+    # EXCLUDE_FROM_ALL above means nothing to it: said here instead.
+    FetchContent_GetProperties(raylib)
+    if (NOT raylib_POPULATED)
+        FetchContent_Populate(raylib)
+        add_subdirectory("${raylib_SOURCE_DIR}" "${raylib_BINARY_DIR}" EXCLUDE_FROM_ALL)
+    endif()
+else()
+    FetchContent_MakeAvailable(raylib)
+endif()
 ppostudio_record_license(raylib "${raylib_SOURCE_DIR}/LICENSE")
 ppostudio_record_license(GLFW "${raylib_SOURCE_DIR}/src/external/glfw/LICENSE.md")
 

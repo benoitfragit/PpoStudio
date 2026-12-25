@@ -20,6 +20,7 @@ something, read [AGENTS.md](../../AGENTS.md), the rules of the contributors.
 | [examples/flappy](../../examples/flappy), [examples/flappyteam](../../examples/flappyteam) | Flappy Bird, a game in Python, for one bird then for two, explained in [Teach an AI to play Flappy Bird](../tutorials/python-games.md) |
 | [tests](../../tests) | [Integration tests](../../tests/integration), [shared data](../../tests/fixtures), [helpers](../../tests/support) and [CTest setup](../../tests/cmake) |
 | [cmake](../../cmake) | Dependencies and installation |
+| [packaging](../../packaging/README.md) | The packages people download, and how a version is published |
 | [docs](../README.md) | Tutorials, guides, reference and [project status](../PROGRESS.md) |
 
 The [project templates](../../Tools/new/templates) belong to `ppokit-new`. Each separates
