@@ -1,6 +1,6 @@
 # PPOStudio: current state
 
-Version 2.0.0. This file says, in a few lines, what works today and what is known not to.
+Version 2.0.1. This file says, in a few lines, what works today and what is known not to.
 The user documentation starts at [the documentation](README.md).
 
 ## What is in place

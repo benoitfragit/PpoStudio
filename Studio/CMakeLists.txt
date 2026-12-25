@@ -55,7 +55,7 @@ target_include_directories(ppokit-studio PRIVATE "${PROJECT_SOURCE_DIR}/Viewer/r
 target_link_libraries(ppokit-studio PRIVATE ppokit_studio_view raylib rlImGui)
 # Where the studio finds the programs of the projects (ppokit_register_program).
 target_compile_definitions(ppokit-studio PRIVATE
-    PPOKIT_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
+    PPOKIT_PROGRAM_REGISTRY="${PPOSTUDIO_PROGRAM_REGISTRY}")
 # Where an installed studio finds the built Pong example, from its own folder (examples/pong/CMakeLists.txt).
 file(RELATIVE_PATH _bin_to_pong "/prefix/${CMAKE_INSTALL_BINDIR}" "/prefix/${CMAKE_INSTALL_DATAROOTDIR}/PPOStudio/examples/pong")
 target_compile_definitions(ppokit-studio PRIVATE PPOSTUDIO_INSTALLED_PONG="${_bin_to_pong}")

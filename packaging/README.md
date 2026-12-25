@@ -1,0 +1,26 @@
+# The download packages
+
+People download PPOStudio from [its website](https://benoitfragit.github.io/ppostudio-production/), without the sources.
+[packages.yml](../.github/workflows/packages.yml) makes sixteen archives: the **runtime** (the programs and three ready examples) and
+the **SDK** (the runtime, plus what a game in C++ needs), for Windows and Linux, in 64 and 32 bits, Release and Debug.
+
+## Publish a version
+
+1. Put the version in `CMakeLists.txt` and its notes in `docs/releases/<version>.md`, and merge.
+2. Push the tag `v<version>` on `main`.
+
+The workflow builds the archives, uses each one on a machine without the sources, puts them in a release of
+`ppostudio-production`, then replaces the catalog of the website. It needs the secret `PPOSTUDIO_PRODUCTION_TOKEN`: a fine-grained
+token with *Contents: read and write* on `ppostudio-production` alone. When it expires, the first job says so.
+
+## Files
+
+| File | Role |
+|---|---|
+| [Package.cmake](../cmake/Package.cmake) | `PPOSTUDIO_PACKAGE=ON`: no debug information, no symbol table, no path of the machine |
+| [package.py](package.py) | makes the archives of one build, and refuses one that shows more than it should |
+| [try_package.py](try_package.py) | uses an archive as a newcomer does |
+| [publish.py](publish.py) | gives them to `ppostudio-production` |
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

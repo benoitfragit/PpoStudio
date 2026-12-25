@@ -49,7 +49,7 @@ set(PPOSTUDIO_BUILD_DESKTOP OFF CACHE BOOL "")
 set(PPOSTUDIO_BUILD_GAMES OFF CACHE BOOL "")
 FetchContent_Declare(PPOStudio
     GIT_REPOSITORY https://github.com/benoitfragit/PpoStudio.git
-    GIT_TAG v2.0.0 # the version you validated, from the Releases page of GitHub
+    GIT_TAG v2.0.1 # the version you validated, from the Releases page of GitHub
     GIT_SHALLOW TRUE
     OVERRIDE_FIND_PACKAGE)
 find_package(PPOStudio CONFIG REQUIRED)

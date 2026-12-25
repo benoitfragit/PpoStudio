@@ -54,6 +54,26 @@ std::string PrefixText(std::filesystem::path const& prefix)
     return prefix.empty() ? std::string(InstalledPrefixPlaceholder) : prefix.generic_string();
 }
 
+std::string LinesForThisInstallation(std::string text)
+{
+    [[maybe_unused]] auto const replace = [&text](std::string const& from, std::string const& to) {
+        for (std::size_t at = 0; (at = text.find(from, at)) != std::string::npos; at += to.size())
+        {
+            text.replace(at, from.size(), to);
+        }
+    };
+#if defined(PPOKIT_PROJECT_CONFIGURATION)
+    replace("-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_BUILD_TYPE=" PPOKIT_PROJECT_CONFIGURATION);
+    replace("--config Release", "--config " PPOKIT_PROJECT_CONFIGURATION);
+#endif
+#if defined(PPOKIT_PROJECT_32_BITS) && defined(_WIN32)
+    replace("cmake -S . -B build ", "cmake -S . -B build -A Win32 ");
+#elif defined(PPOKIT_PROJECT_32_BITS)
+    replace("cmake -S . -B build ", "cmake -S . -B build -DCMAKE_CXX_FLAGS=\"-m32 -msse2 -mfpmath=sse\" ");
+#endif
+    return text;
+}
+
 std::string ProjectBuild::Text(std::string const& indent) const
 {
     std::string text;
@@ -87,8 +107,9 @@ ProjectBuild HowToBuild(std::filesystem::path const& folder, std::filesystem::pa
         return build;
     }
     build.lines = {"cd " + QuotedPath(named),
-        "cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=" + QuotedPath(PrefixText(prefix)),
-        "cmake --build build --config Release"};
+        LinesForThisInstallation("cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=")
+            + QuotedPath(PrefixText(prefix)),
+        LinesForThisInstallation("cmake --build build --config Release")};
     return build;
 }
 

@@ -17,12 +17,13 @@ add_library(ppokit_scaffold STATIC new/scaffold.cpp new/project_build.cpp)
 add_library(PPOKit::Scaffold ALIAS ppokit_scaffold)
 target_include_directories(ppokit_scaffold PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/new/include")
 target_compile_features(ppokit_scaffold PUBLIC cxx_std_17)
+target_compile_definitions(ppokit_scaffold PRIVATE ${PPOSTUDIO_PROJECT_DEFINITIONS})
 
 include(new/Templates.cmake)
 
 add_executable(ppokit-artifact artifact/main.cpp)
 target_link_libraries(ppokit-artifact PRIVATE ppokit_engine PPOKit::Schema)
-target_compile_definitions(ppokit-artifact PRIVATE PPOKIT_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
+target_compile_definitions(ppokit-artifact PRIVATE PPOKIT_PROGRAM_REGISTRY="${PPOSTUDIO_PROGRAM_REGISTRY}")
 
 add_executable(ppokit-codegen codegen/main.cpp)
 target_link_libraries(ppokit-codegen PRIVATE ppokit_engine PPOKit::Schema PPOKit::Artifacts)
@@ -46,6 +47,6 @@ add_executable(ppokit-run run/main.cpp run/ppokit_run_tools.cpp run/reward_probe
 ppokit_use_utf8_paths(ppokit-artifact ppokit-codegen ppokit-new ppokit-run)
 target_link_libraries(ppokit-run PRIVATE nlohmann_json::nlohmann_json PPOKit::Network PPOKit::Live PPOKit::Training PPOKit::Schema
     PPOKit::Editor PPOKit::XrayProbe PPOKit::PolicyExport PPOKit::Scaffold)
-target_compile_definitions(ppokit-run PRIVATE PPOKIT_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
+target_compile_definitions(ppokit-run PRIVATE PPOKIT_PROGRAM_REGISTRY="${PPOSTUDIO_PROGRAM_REGISTRY}")
 ppokit_register_program(ppokit-run)
 add_dependencies(ppokit-run ppokit_graph_network)

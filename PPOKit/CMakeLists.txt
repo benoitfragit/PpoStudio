@@ -68,11 +68,17 @@ ppokit_embed_files(TARGET ppokit_network HEADER python_worker.hpp NAMESPACE ppok
 # One graph backend for all declarative single-agent projects.
 add_library(ppokit_graph_network SHARED src/network/graph_network_library.cpp)
 target_compile_definitions(ppokit_graph_network PRIVATE PPOKIT_DYNAMIC_GRAPH=1
-    PPOKIT_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
+    PPOKIT_PROGRAM_REGISTRY="${PPOSTUDIO_PROGRAM_REGISTRY}")
 target_link_libraries(ppokit_graph_network PRIVATE ppokit_engine PPOKit::Core PPOKit::Schema PPOKit::Training Threads::Threads)
 set_target_properties(ppokit_graph_network PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON PREFIX "")
 set_target_properties(ppokit_graph_network PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}" RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+# hidden leaves out the symbols of the static libraries and of the C++ library: only the C interface leaves.
+if (UNIX AND NOT APPLE)
+    set(_exports "${CMAKE_CURRENT_SOURCE_DIR}/src/network/graph_network_library.map")
+    target_link_options(ppokit_graph_network PRIVATE "LINKER:--version-script=${_exports}")
+    set_target_properties(ppokit_graph_network PROPERTIES LINK_DEPENDS "${_exports}")
+endif()
 ppokit_register_program(ppokit_graph_network)
 
 # --- ppokit::live : the studio watches and commands a run (loopback socket) ---

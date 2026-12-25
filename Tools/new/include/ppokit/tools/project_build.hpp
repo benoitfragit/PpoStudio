@@ -33,6 +33,13 @@ std::string QuotedPath(std::filesystem::path const& path);
  */
 std::string PrefixText(std::filesystem::path const& prefix);
 
+/**
+ * @brief `text` with its cmake lines, written for Release and the size of this machine, changed for the PPOStudio
+ *        that runs: a download package may be a Debug one or a 32-bit one (cmake/Package.cmake). The same text in
+ *        an ordinary build.
+ */
+std::string LinesForThisInstallation(std::string text);
+
 /** @brief How the project of a folder is built. Nothing is set for a folder without CMakeLists.txt. */
 struct ProjectBuild final
 {

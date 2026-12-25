@@ -1,0 +1,7 @@
+/* SPDX-FileCopyrightText: 2026 benoitfragit
+   SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+   The C interface of ppokit_graph_network (ppokit/network/network_abi.h, ppokit/component/abi.h). The rest is the engine. */
+{
+    global: ppokit_*;
+    local: *;
+};

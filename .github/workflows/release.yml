@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Release of PPOStudio: push a tag v<major>.<minor>.<patch> on a commit of main whose CI is green.
 #
-# The tag creates a release of this repository, and nothing else: no build, no package, no
-# publication elsewhere. Clients build PPOStudio from its sources at a Git reference (PPOTrial:
+# The tag creates a release of this repository, without any package: packages.yml makes those and gives
+# them to ppostudio-production. Clients also build PPOStudio from its sources at a Git reference (PPOTrial:
 # cmake/PPOStudio.cmake, PPO_PPOSTUDIO_SOURCE_REF), so the release only names a version: its
 # notes list the changes since the previous tag, and GitHub attaches the source archives.
 # The pull request CI (ci.yml) built and tested the same code on Linux and Windows.

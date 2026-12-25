@@ -16,6 +16,9 @@ remains under its own license. The full license texts are installed in
 | [rlImGui](https://github.com/raylib-extras/rlImGui) | 4d8a618 | zlib | ppokit-studio |
 | [GLFW](https://github.com/glfw/glfw) (bundled in raylib) | raylib 5.5 copy | zlib | ppokit-studio, ppokit-viewer |
 
+The Release packages for Windows also hold the runtime of Microsoft Visual C++ (`msvcp140*.dll`, `vcruntime140*.dll`,
+`concrt140.dll`, beside the programs), redistributed under the licence terms of Microsoft Visual Studio.
+
 ### Libraries bundled in raylib 5.5 and Dear ImGui
 
 raylib compiles single-file libraries of its `src/external` folder into its modules. The table
