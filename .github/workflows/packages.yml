@@ -113,8 +113,14 @@ jobs:
     defaults:
       run:
         shell: bash
+        working-directory: C:\ppostudio
     steps:
       - uses: actions/checkout@v4
+      # Visual C++ writes the full path of each object in the libraries, even without debug information: this one says
+      # nothing. Removing it afterwards breaks the 32-bit ones (their .sxdata counts the symbols).
+      - name: Work in a folder with a neutral name
+        working-directory: ${{ github.workspace }}
+        run: cp -r . /c/ppostudio
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ matrix.arch == 'x86' && 'amd64_x86' || 'x64' }}
@@ -123,12 +129,6 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DPPOSTUDIO_PACKAGE=ON
           cmake --build build --parallel
           cmake --install build --prefix "$PWD/build/installed"
-      # Visual C++ writes the full path of each object in its debug section, even without debug information.
-      - name: Remove the paths of this machine from the libraries
-        run: |
-          for library in build/installed/lib/*.lib; do
-            "/c/Program Files/LLVM/bin/llvm-objcopy.exe" --strip-debug "$library"
-          done
       - name: The SDK holds the public headers, and every library links
         env:
           # With the compiler chosen above. Visual Studio would build in 64 bits when nothing is said.
@@ -140,11 +140,11 @@ jobs:
         run: |
           python packaging/package.py --install build/installed --os windows --arch ${{ matrix.arch }} \
             --config "$(echo ${{ matrix.config }} | tr A-Z a-z)" --out packages \
-            --forbid "$(cygpath -m "$PWD")" --forbid "$(cygpath -m "$USERPROFILE")"
+            --forbid "$(cygpath -m "$GITHUB_WORKSPACE")" --forbid "$(cygpath -m "$USERPROFILE")"
       - uses: actions/upload-artifact@v4
         with:
           name: packages-windows-${{ matrix.arch }}-${{ matrix.config }}
-          path: packages
+          path: C:\ppostudio\packages
           compression-level: 0
           retention-days: 14
           if-no-files-found: error

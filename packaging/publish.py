@@ -49,6 +49,14 @@ def packages_in(folder, version):
     return entries
 
 
+def refuse_older(version):
+    """A version of the past, started again, must not take the place of the one people download."""
+    catalog = json.loads(base64.b64decode(json.loads(gh("api", CATALOG))["content"]))
+    offered = [package["version"] for package in catalog["packages"]]
+    if offered and numbers(offered[0]) > numbers(version):
+        raise SystemExit(f"the site offers {offered[0]}, newer than {version}: nothing is published")
+
+
 def publish_release(folder, version, entries):
     tag = f"v{version}"
     # Drafts have no tag yet: they are found in the list.
@@ -81,9 +89,6 @@ def publish_catalog(version, entries):
     lines = ",\n".join(f"  {json.dumps(entry)}" for entry in entries)
     catalog = f'{{"schema": 2, "packages": [\n{lines}\n]}}\n'
     current = json.loads(gh("api", CATALOG))
-    offered = json.loads(base64.b64decode(current["content"])).get("packages") or [{"version": "0.0.0"}]
-    if numbers(offered[0]["version"]) > numbers(version):
-        raise SystemExit(f"the site offers {offered[0]['version']}, newer than {version}: its catalog stays")
     if base64.b64decode(current["content"]).decode("utf-8") == catalog:
         print("the site already offers this version")
         return
@@ -101,6 +106,7 @@ def main():
     entries = packages_in(arguments.folder, version)
     print(f"the {len(entries)} packages of {version} are complete")
     if not arguments.check:
+        refuse_older(version)
         publish_release(arguments.folder, version, entries)
         publish_catalog(version, entries)
 
