@@ -32,23 +32,17 @@ ppostudio_record_license(nlohmann_json "${json_SOURCE_DIR}/LICENSE.MIT")
 
 # --- rl_tools: PPOKitBackendLearnerTests only, never installed -------------------
 if (PPOSTUDIO_BUILD_TESTS)
-    set(RL_TOOLS_ENABLE_TARGETS OFF CACHE BOOL "Build upstream RLtools examples" FORCE)
-    set(RL_TOOLS_ENABLE_TESTS OFF CACHE BOOL "Build upstream RLtools tests" FORCE)
-    set(RL_TOOLS_ENABLE_HDF5 OFF CACHE BOOL "Use RLtools HDF5" FORCE)
-    set(RL_TOOLS_ENABLE_TENSORBOARD OFF CACHE BOOL "Use RLtools TensorBoard" FORCE)
-    set(RL_TOOLS_BACKEND_ENABLE_CUDA OFF CACHE BOOL "Use RLtools CUDA" FORCE)
+    # Header-only: SOURCE_SUBDIR names a folder without CMakeLists.txt, so its own project, with
+    # its install rules and its options, is not added. Its submodules name unavailable commits.
     FetchContent_Declare(rltools
         GIT_REPOSITORY https://github.com/rl-tools/rl-tools.git
         GIT_TAG 63a7520b2d0d967920ff14c7336ce4f7d682c21c
-        # RLtools::Core is header-only. The upstream optional submodules include
-        # unavailable commits; do not fetch them (CMP0097 NEW, CMake >= 3.16).
         GIT_SUBMODULES ""
         GIT_SUBMODULES_RECURSE FALSE
-        EXCLUDE_FROM_ALL)
+        SOURCE_SUBDIR sources-only)
     FetchContent_MakeAvailable(rltools)
-    if (NOT TARGET RLtools::Core)
-        message(FATAL_ERROR "RLtools::Core is missing after FetchContent")
-    endif()
+    add_library(rl_tools_reference INTERFACE)
+    target_include_directories(rl_tools_reference SYSTEM INTERFACE "${rltools_SOURCE_DIR}/include")
 endif()
 
 if (NOT PPOSTUDIO_BUILD_DESKTOP)

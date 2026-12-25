@@ -52,6 +52,9 @@ install(TARGETS ${_ppostudio_sdk_targets} EXPORT PPOStudioTargets
     INCLUDES DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(EXPORT PPOStudioTargets NAMESPACE PPOKit:: DESTINATION "${PPOSTUDIO_CMAKE_DIR}" COMPONENT sdk_libraries)
 
+# Installed over an older version, the headers that this one no longer has would stay, and a program could
+# mix the two: the folder of our headers is replaced, not completed.
+install(CODE "file(REMOVE_RECURSE \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_INCLUDEDIR}/ppokit\")")
 install(DIRECTORY PPOKit/include/ppokit DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 
 # --- Programs: imported under their own names ----------------------------------

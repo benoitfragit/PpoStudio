@@ -107,7 +107,7 @@ private:
 
 /**
  * @brief Normalization of an observation group before the networks read it (task.json
- *        "normalize", see ppokit/core/observation_normalizer.hpp).
+ *        "normalize", see ppokit/core/observation_normalization_spec.hpp).
  * @details Written as "none" (the default), "running", or an object:
  *
  * @code
@@ -175,11 +175,11 @@ struct InputLayout final
 /** @brief Probability distribution of an action group. */
 enum class ActionHead : std::uint8_t
 {
-    /** @brief Diagonal Gaussian, one mean per component (ppokit/heads/gaussian.hpp). */
+    /** @brief Diagonal Gaussian, one mean per component. */
     Gaussian,
-    /** @brief Yes/no decision, one logit per component (ppokit/heads/bernoulli.hpp). */
+    /** @brief Yes/no decision, one logit per component. */
     Bernoulli,
-    /** @brief One choice among several, K logits per component (ppokit/heads/categorical.hpp). */
+    /** @brief One choice among several, K logits per component. */
     Categorical,
 };
 
@@ -264,8 +264,8 @@ struct RewardChannel final
     double weight = 1.0;
     /**
      * @brief task.json `"potential": true`: the environment reports the potential of the state
-     *        reached, and training rewards gamma Phi(s') - Phi(s) instead
-     *        (runtime/potential_shaping.hpp). Not part of any hash: it changes no tensor.
+     *        reached, and training rewards gamma Phi(s') - Phi(s) instead.
+     *        Not part of any hash: it changes no tensor.
      */
     bool potential = false;
 };

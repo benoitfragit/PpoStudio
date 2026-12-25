@@ -5,7 +5,7 @@
 set(PPOKIT_INCLUDE_DIRS "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 set(PPOKIT_ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/engine")
-# For the programs and the tests of this repository. Not exported, and no PPOKit:: target links it.
+# For the programs and the tests of this repository. Not exported, and no library of the SDK links it.
 add_library(ppokit_engine INTERFACE)
 target_include_directories(ppokit_engine INTERFACE "${PPOKIT_ENGINE_DIR}")
 

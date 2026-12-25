@@ -80,7 +80,7 @@ struct NetworkFunctions final
     decltype(&ppokit_team_learner_set_threads) teamLearnerSetThreads = nullptr;
 };
 
-/** @brief Backend name of a graph network DLL built for one task (ppokit_add_network_library). */
+/** @brief Backend name of a graph network DLL built for one task. */
 inline constexpr char FixedGraphBackend[] = "graph";
 
 /**

@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Linux release check. Run from a clone with the baseline tag and a local PPOTrial clone.
 
-python3 tests/ppotrial_compat.py ../PPOTrial /tmp/new-check --baseline v0.4.0
+python3 tests/ppotrial_compat.py ../PPOTrial /tmp/new-check --baseline v1.3.0
 Requires Git, tar, CMake >= 3.24, Ninja and the normal PPOTrial build dependencies.
-Builds committed trees only. Keep the new work directory for logs and reproductions.
+Builds committed trees only: HEAD of the PPOTrial clone, or --trial-revision. It must build with both
+versions, so with the public headers alone when the baseline is a 1.x. Keep the new work directory for logs and reproductions.
 Use --prepare-only to verify fixture extraction without building or running models.
 """
 import argparse
@@ -15,7 +16,6 @@ import shutil
 import subprocess
 import xml.etree.ElementTree as ET
 
-TRIAL = "8a40b80b6554a2bc2098bddfc6e120fee739651e"
 # Project, suite, completed episodes, historical training update (if resumed).
 CASES = {
     "BluePatrol": ("BlueDefense", "validation", 8, 5250),
@@ -122,14 +122,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trial", type=Path)
     parser.add_argument("work", type=Path)
-    parser.add_argument("--baseline", default="v0.4.0")
+    parser.add_argument("--baseline", default="v1.3.0")
+    parser.add_argument("--trial-revision", default="HEAD")
     parser.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
     work = args.work.resolve()
     work.mkdir()
     repo = Path(__file__).resolve().parents[1]
     fixtures = work / "fixtures"
-    extract(args.trial.resolve(), TRIAL, fixtures)
+    print("PPOTrial", extract(args.trial.resolve(), args.trial_revision, fixtures), flush=True)
     hashes = {str(p.relative_to(fixtures)): digest(p) for p in fixtures.rglob("*.ppokit")}
     require(len(hashes) == 23, "Unexpected PPOTrial fixture set")
     for name, (example, suite, _, update) in CASES.items():

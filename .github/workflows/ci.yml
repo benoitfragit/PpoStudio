@@ -144,6 +144,11 @@ jobs:
           SCCACHE_GHA_ENABLED: ${{ runner.os == 'Windows' && 'true' || '' }}
         run: |
           cmake --install build --prefix "$RUNNER_TEMP/ppostudio"
+          # Exactly the public headers, and every library links. The tests check it on Linux only.
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cmake -DSOURCE_DIR="$PWD" -DPREFIX="$RUNNER_TEMP/ppostudio" -DWORK="$RUNNER_TEMP/installed_sdk" \
+              -DCONFIG=$CONFIGURATION -P tests/cmake/CheckInstalledSdk.cmake
+          fi
           mkdir -p "$RUNNER_TEMP/consumer"
           "$RUNNER_TEMP/ppostudio/bin/ppokit-new" reach --curriculum --into "$RUNNER_TEMP/consumer"
           cat > "$RUNNER_TEMP/consumer/CMakeLists.txt" <<'CMAKE'

@@ -13,6 +13,7 @@ You need Git, CMake 3.21 or newer and a C++17 compiler: the sections below insta
 | `ppokit-viewer` | plays the recorded games |
 
 The first `cmake` line downloads the libraries PPOStudio needs from GitHub: stay connected.
+To replace an older version, delete its folder (`ppostudio`) before the line that installs.
 
 ## Linux
 

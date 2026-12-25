@@ -3,7 +3,7 @@
 /**
  * @file include/ppokit/core/observation_normalization_spec.hpp
  * @brief What task.json asks for with "normalize": which observation values, and how.
- * @details The description only. The learner applies it (ppokit/core/observation_normalizer.hpp).
+ * @details The description only. The learner applies it.
  */
 #pragma once
 

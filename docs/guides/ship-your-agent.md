@@ -176,8 +176,7 @@ can prove that a network decides well on every observation.
 
 ## Exactness
 
-The generated code repeats the float operations of the training library
-(`ppokit/graph/blocks.hpp`, `blocks_extra.hpp`) in the same order: the bias first then the
+The generated code repeats the float operations of the training library in the same order: the bias first then the
 terms in input order for a dense layer; channel, kernel row, kernel column for a
 convolution; for an attention, the scores, the largest subtracted before `expf`, the sum,
 then the divisions, over the present entities only (or over every entity, an absent one
