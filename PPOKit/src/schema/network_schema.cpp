@@ -27,6 +27,28 @@ using detail::RequirePositiveInteger;
 
 /** @brief Format identifier accepted in the "schema" key. */
 constexpr char const* NetworkSchemaVersion = "ppokit.graph/1";
+/** @brief Format of the projects: read by ppokit-run and ppokit_graph_network, never turned into C++ types. */
+constexpr char const* BlockGraphSchemaVersion = "ppokit.graph/2";
+
+/** @brief Checks the format first: the keys of another format would only hide the reason of the refusal. */
+void RequireNetworkSchemaVersion(Json const& root, ErrorReporter const& errors)
+{
+    std::string const expected = std::string("expected \"") + NetworkSchemaVersion + "\"";
+    if (!root.contains("schema"))
+    {
+        errors.Fail("schema", expected);
+    }
+    Json const& found = root.at("schema");
+    if (found == BlockGraphSchemaVersion)
+    {
+        errors.Fail("schema", expected + ", the older format that describes rl_tools networks. This file is \""
+            + BlockGraphSchemaVersion + "\": it needs no generated header, ppokit-run reads it directly. Remove this step");
+    }
+    if (found != NetworkSchemaVersion)
+    {
+        errors.Fail("schema", expected);
+    }
+}
 
 NetworkModel ReadModel(Json const& network, std::string const& path, ErrorReporter const& errors)
 {
@@ -216,11 +238,8 @@ NetworkSchema ParseNetworkSchema(std::string_view text, std::string_view sourceN
 {
     ErrorReporter const errors(sourceName);
     Json const root = detail::ParseRootObject(text, errors);
+    RequireNetworkSchemaVersion(root, errors);
     RequireKnownKeys(root, {"schema", "namespace", "actor", "critic"}, "", errors);
-    if (!root.contains("schema") || root.at("schema") != NetworkSchemaVersion)
-    {
-        errors.Fail("schema", std::string("expected \"") + NetworkSchemaVersion + "\"");
-    }
     for (char const* required : {"actor", "critic"})
     {
         if (!root.contains(required))

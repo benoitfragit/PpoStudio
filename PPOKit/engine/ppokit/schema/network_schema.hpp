@@ -3,9 +3,9 @@
 /**
  * @file PPOKit/engine/ppokit/schema/network_schema.hpp
  * @brief Actor and critic networks of a task, read from `graph.json`.
- * @details Version 1 describes multilayer perceptrons, the networks of the current
- * examples, and lets an example keep a hand-written network ("model": "external"),
- * such as the BlueDefense attention actor. Input and output sizes are not written
+ * @details Version 1 is the older format, kept to generate rl_tools types; projects use
+ * version 2 (block_graph_schema.hpp). It describes multilayer perceptrons and lets a
+ * program keep a hand-written network ("model": "external"). Input and output sizes are not written
  * in the file: they come from the task (`task.json`), so both files cannot disagree.
  *
  * @code{.json}

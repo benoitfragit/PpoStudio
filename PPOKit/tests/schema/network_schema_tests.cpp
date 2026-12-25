@@ -88,6 +88,10 @@ void ReportsFaultyKeys()
     auto const task = Task(false);
     ExpectError(R"({"schema": "ppokit.graph/0"})", task, "graph.json: schema: expected \"ppokit.graph/1\"",
         "wrong version");
+    ExpectError("{}", task, "graph.json: schema: expected \"ppokit.graph/1\"", "missing version");
+    // The version comes before the keys that only the other format has.
+    ExpectError(R"({"schema": "ppokit.graph/2", "components": {}, "team_critic": {}})", task,
+        "This file is \"ppokit.graph/2\": it needs no generated header", "graph of a project");
     ExpectError(Graph(R"({"model": "mlp"})", Mlp), task, "actor.hidden: missing", "missing hidden layers");
     ExpectError(Graph(R"({"model": "mlp", "hidden": {"layers": 2, "width": 0}})", Mlp), task,
         "actor.hidden.width: expected a positive integer", "zero width");
