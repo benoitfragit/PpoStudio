@@ -13,6 +13,10 @@ The workflow builds the archives, uses each one on a machine without the sources
 `ppostudio-production`, then replaces the catalog of the website. It needs the secret `PPOSTUDIO_PRODUCTION_TOKEN`: a fine-grained
 token with *Contents: read and write* on `ppostudio-production` alone. When it expires, the first job says so.
 
+*Settings > Releases > Enable release immutability* of `ppostudio-production`, turned on before the tag, locks the files of each new
+release: nobody can replace them, and `gh release verify-asset v<version> <file> --repo benoitfragit/ppostudio-production` proves that
+a file is the published one. The publication checks the SHA-256 of what GitHub holds first, since nothing can be corrected afterwards.
+
 If the last job fails, choose *Re-run failed jobs* within 14 days: it publishes the same archives. *Re-run all jobs* would build others,
 which a version already published refuses.
 
@@ -20,7 +24,7 @@ which a version already published refuses.
 
 | File | Role |
 |---|---|
-| [Package.cmake](../cmake/Package.cmake) | `PPOSTUDIO_PACKAGE=ON`: no debug information, no symbol table, no path of the machine |
+| [Package.cmake](../cmake/Package.cmake) | `PPOSTUDIO_PACKAGE=ON`: no debug information, no symbol table, no path of the machine, optimised code in Debug too |
 | [package.py](package.py) | makes the archives of one build, and refuses one that shows more than it should |
 | [try_package.py](try_package.py) | uses an archive as a newcomer does |
 | [pong.md](pong.md) | the `README.md` of the Pong example in the archives |

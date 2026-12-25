@@ -77,6 +77,12 @@ def publish_release(folder, version, entries):
         gh("release", "create", tag, "--repo", REPOSITORY, "--draft", "--title", f"PPOStudio {version}", "--notes-file", str(notes))
     files = [str(folder / entry["file"]) for entry in entries]
     gh("release", "upload", tag, "--repo", REPOSITORY, "--clobber", *files)
+    # What GitHub holds, before anyone can download it: an immutable release cannot be corrected afterwards.
+    known = json.loads(gh("api", f"repos/{REPOSITORY}/releases?per_page=100"))
+    release = next(release for release in known if release["tag_name"] == tag and release["draft"])
+    held = {asset["name"]: asset.get("digest") for asset in release["assets"]}
+    if held != {entry["file"]: f"sha256:{entry['sha256']}" for entry in entries}:
+        raise SystemExit(f"the files of the draft {tag} are not the sixteen packages: it stays a draft")
     gh("release", "edit", tag, "--repo", REPOSITORY, "--draft=false", "--latest")
     print(f"{tag} published, {len(files)} files")
 

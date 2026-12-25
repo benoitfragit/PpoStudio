@@ -147,6 +147,8 @@ def problems_in(folder, product, system, config, forbidden):
             if path.stem == "ppokit_graph_network":
                 shown = [line.split()[-1] for line in output("nm", "-D", "--defined-only", str(path)).splitlines()]
                 found += [f"{name}: shows {symbol}" for symbol in shown if not symbol.startswith("ppokit_")]
+        elif path.suffix == ".a" and ".debug_info" in output("readelf", "-SW", str(path)):
+            found.append(f"{name}: holds debug information")
     if system == "windows":
         found += windows_problems(folder, config)
     if product == "sdk":
