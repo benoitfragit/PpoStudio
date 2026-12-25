@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Linux release check. Run from a clone with the baseline tag and a local PPOTrial clone.
 
-python3 tests/ppotrial_compat.py ../PPOTrial /tmp/new-check --baseline v1.3.0
+python3 tests/ppotrial_compat.py ../PPOTrial /tmp/new-check --baseline v2.0.1
 Requires Git, tar, CMake >= 3.24, Ninja and the normal PPOTrial build dependencies.
-Builds committed trees only: HEAD of the PPOTrial clone, or --trial-revision. It must build with both
-versions, so with the public headers alone when the baseline is a 1.x. Keep the new work directory for logs and reproductions.
+Builds committed trees only: HEAD of the PPOTrial clone, or --trial-revision. Each version of PPOStudio is
+built and installed, then PPOTrial builds with that installation, as it does with the published SDK.
+Keep the new work directory for logs and reproductions.
 Use --prepare-only to verify fixture extraction without building or running models.
 """
 import argparse
@@ -52,12 +53,22 @@ def extract(repo, revision, dest):
     return sha
 
 
-def consumer(root, trial, *options):
+def install(root):
+    """Builds and installs the PPOStudio sources of root/studio."""
+    build, prefix = root / "studio-build", root / "prefix"
+    run("cmake", "-S", root / "studio", "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+        "-DPPOSTUDIO_BUILD_DESKTOP=OFF", "-DPPOSTUDIO_BUILD_TESTS=OFF")
+    run("cmake", "--build", build)
+    run("cmake", "--install", build, "--prefix", prefix)
+    return prefix
+
+
+def consumer(root, trial, studio):
     build = root / "build"
     run("cmake", "-S", trial, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
         "-DPPO_BUILD_DESKTOP=OFF", "-DPPO_BUILD_CLOUDBREAK=OFF", "-DPPO_BUILD_WORLD=ON",
         "-DPPO_BUILD_FLIGHT_CONTROL=ON", "-DPPO_BUILD_CORE_TESTS=ON",
-        "-DPPO_BUILD_CHECKPOINT_TESTS=ON", *options)
+        "-DPPO_BUILD_CHECKPOINT_TESTS=ON", f"-DPPO_PPOSTUDIO_DIR={studio}")
     run("cmake", "--build", build, "--target", "PPOKitPublishedModelsTests")
     tests = ["ctest", "--test-dir", build, "-C", "Release", "-R",
              "^PPOKitPublishedModels_(" + "|".join(CASES) + ")$"]
@@ -69,7 +80,6 @@ def consumer(root, trial, *options):
     require({c.get("name") for c in cases} == expected and
             all(c.get("status") == "run" and not c.findall("skipped") for c in cases),
             f"Incomplete published model tests in {result}")
-    return build
 
 
 def checkpoint(path, update):
@@ -122,7 +132,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trial", type=Path)
     parser.add_argument("work", type=Path)
-    parser.add_argument("--baseline", default="v1.3.0")
+    parser.add_argument("--baseline", default="v2.0.1")
     parser.add_argument("--trial-revision", default="HEAD")
     parser.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
@@ -154,22 +164,12 @@ def main():
         return
 
     runs = []
-    for label, sha in revisions.items():
+    for label in revisions:
         root = work / label
         trial = shutil.copytree(fixtures, root / "trial")
-        build = consumer(root, trial, f"-DPPO_PPOSTUDIO_SOURCE_REF={sha}",
-                         f"-DFETCHCONTENT_SOURCE_DIR_PPOSTUDIO={root / 'studio'}")
-        sdk = build / "_deps/ppostudio_source-build"
-        run("cmake", "--build", build, "--target", "ppokit-run")
-        runs.append(exercise(trial, sdk))
-        if label == "candidate":
-            prefix = work / "prefix"
-            run("cmake", "--build", build, "--target", "_deps/ppostudio_source-build/all")
-            run("cmake", "--install", sdk, "--prefix", prefix)
-            installed = work / "installed"
-            installed.mkdir()
-            consumer(installed, shutil.copytree(fixtures, installed / "trial"),
-                     "-DPPO_PPOSTUDIO_SOURCE_REF=", f"-DPPO_PPOSTUDIO_DIR={prefix}")
+        studio = install(root)
+        consumer(root, trial, studio)
+        runs.append(exercise(trial, studio / "bin"))
     for key in runs[0]:
         require(runs[0][key] == runs[1][key], f"Compatibility mismatch: {key}")
     print("Matched five BEST reports and replays and two resumed checkpoint pairs")
