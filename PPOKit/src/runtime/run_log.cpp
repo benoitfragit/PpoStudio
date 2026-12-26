@@ -215,6 +215,81 @@ void ReadEvent(Json const& event, RunLog& log, bool first)
     throw std::invalid_argument("unknown event '" + kind + "'");
 }
 
+/** @brief Whether an event says something of the updates up to `update`: a resume from there keeps it. */
+bool KeptByResume(Json const& event, std::uint64_t update)
+{
+    std::string const kind = event.at("event").get<std::string>();
+    if (kind == "start") return true;
+    if (kind == "weights") return event.at("from_update").get<std::uint64_t>() <= update + 1;
+    return event.at("update").get<std::uint64_t>() <= update;
+}
+
+/**
+ * @brief Reads the complete lines of a journal.
+ * @param kept Receives, when it is not null, the lines a resume from update `resumed` keeps.
+ * @throws schema::SchemaError naming the line that cannot be read.
+ */
+RunLog ParseEvents(std::string_view text, std::string_view sourceName, std::uint64_t resumed, std::string* kept)
+{
+    RunLog log;
+    std::size_t position = 0;
+    std::size_t lineNumber = 0;
+    while (position < text.size())
+    {
+        std::size_t const end = text.find('\n', position);
+        ++lineNumber;
+        if (end == std::string_view::npos)
+        {
+            break; // The run is still writing this event.
+        }
+        std::string_view const line = text.substr(position, end - position);
+        position = end + 1;
+        if (line.empty())
+        {
+            continue;
+        }
+        try
+        {
+            Json const event = Json::parse(line);
+            ReadEvent(event, log, lineNumber == 1);
+            if (kept != nullptr && KeptByResume(event, resumed)) kept->append(line).push_back('\n');
+        }
+        catch (std::exception const& error)
+        {
+            throw schema::SchemaError(std::string(sourceName), "line " + std::to_string(lineNumber), error.what());
+        }
+    }
+    if (lineNumber == 0 || log.header.task.empty())
+    {
+        throw schema::SchemaError(std::string(sourceName), "", "empty journal (no start event yet)");
+    }
+    return log;
+}
+
+/** @brief The bytes of the journal; nothing when there is none. */
+std::optional<std::string> ReadJournal(std::filesystem::path const& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    if (!file) return std::nullopt;
+    std::stringstream content;
+    content << file.rdbuf();
+    return content.str();
+}
+
+/** @brief Renames a journal that a resume cannot continue to the first free `<name>.kept-<n><extension>`. */
+std::filesystem::path KeepAside(std::filesystem::path const& path)
+{
+    for (std::size_t number = 1;; ++number)
+    {
+        std::filesystem::path kept = path;
+        kept.replace_extension(".kept-" + std::to_string(number));
+        kept += path.extension();
+        if (std::filesystem::exists(std::filesystem::symlink_status(kept))) continue;
+        artifacts::RenameWhileHeld(path, kept);
+        return kept;
+    }
+}
+
 } // namespace
 
 NamedValues PpoMetrics(core::UpdateStatistics const& statistics)
@@ -357,33 +432,6 @@ std::vector<double> WeightsAfter(RunLog const& log, std::uint64_t update)
     return weights;
 }
 
-/** @brief The lines of `text` describing updates up to `update`, start event first. */
-std::string HistoryUpTo(std::string const& text, std::uint64_t update)
-{
-    std::string kept;
-    std::size_t position = 0;
-    while (position < text.size())
-    {
-        std::size_t const end = text.find('\n', position);
-        if (end == std::string::npos)
-        {
-            break; // an unfinished event of the interrupted run
-        }
-        std::string const line = text.substr(position, end - position);
-        position = end + 1;
-        Json const event = Json::parse(line);
-        std::string const kind = event.at("event").get<std::string>();
-        bool const measured = kind == "update" || kind == "probes" || kind == "evaluation";
-        bool const keep = kind == "start" || (measured && event.at("update").get<std::uint64_t>() <= update)
-            || (kind == "weights" && event.at("from_update").get<std::uint64_t>() <= update + 1);
-        if (keep)
-        {
-            kept += line + "\n";
-        }
-    }
-    return kept;
-}
-
 /** @brief The header setting that says how many environments collect the updates that follow. */
 constexpr char const* EnvironmentsSetting = "environments";
 
@@ -422,20 +470,23 @@ RunLogWriter RunLogWriter::Resume(std::filesystem::path path, RunHeader const& h
     RewardLedger* ledger)
 {
     std::optional<RunLog> previous;
-    std::string text;
+    std::optional<std::string> const content = ReadJournal(path);
+    // Never erase what could not be read: the caller stops before anything is written.
+    if (!content && std::filesystem::exists(path))
+        throw std::runtime_error("cannot read the run journal " + path.string() + ": check its access rights, or rename it");
+    std::string const text = content.value_or(std::string());
+    std::string history;
+    std::string obstacle;
     try
     {
-        previous = LoadRunLog(path);
-        std::ifstream file(path, std::ios::binary);
-        std::stringstream content;
-        content << file.rdbuf();
-        text = content.str();
+        previous = ParseEvents(text, path.filename().string(), resumedUpdates, &history);
+        if (!SameChannels(previous->header, header)) obstacle = "it is of another task or of other reward channels";
     }
-    catch (std::exception const&)
+    catch (std::exception const& error)
     {
-        previous.reset(); // no journal, or not readable: start a new one
+        obstacle = error.what();
     }
-    bool const sameHistory = previous && SameChannels(previous->header, header);
+    bool const sameHistory = previous && obstacle.empty();
     if (ledger && resumedUpdates != 0)
     {
         RewardSummary const* checkpoint = nullptr;
@@ -448,15 +499,20 @@ RunLogWriter RunLogWriter::Resume(std::filesystem::path path, RunHeader const& h
     }
     if (!sameHistory)
     {
-        return RunLogWriter(std::move(path), header);
+        // A journal without one complete event (a run killed at its first write) holds nothing to keep.
+        std::optional<KeptJournal> kept;
+        if (text.find('\n') != std::string::npos) kept = KeptJournal{KeepAside(path), obstacle};
+        RunLogWriter writer(std::move(path), header);
+        writer.kept_ = std::move(kept);
+        return writer;
     }
-    std::string const history = WithEnvironmentsOf(header, HistoryUpTo(text, resumedUpdates));
+    history = WithEnvironmentsOf(header, std::move(history));
     // Rewritten only when something is dropped or the environments changed: Windows cannot
     // replace a file another process (or a session not yet closed) has open.
     if (history != text)
     {
         artifacts::WriteFileAtomically(
-            path, [&history](std::ostream& out) { out << history; }, artifacts::AtomicWriteOptions{},
+            path, [&history](std::ostream& out) { out << history; }, artifacts::AtomicWriteOptions::Binary(),
             "PPOKit run journal");
     }
     std::vector<std::string> names;
@@ -578,38 +634,7 @@ void RunLogWriter::WriteLine(std::string const& line)
 
 RunLog ParseRunLog(std::string_view text, std::string_view sourceName)
 {
-    RunLog log;
-    std::size_t position = 0;
-    std::size_t lineNumber = 0;
-    while (position < text.size())
-    {
-        std::size_t const end = text.find('\n', position);
-        bool const complete = end != std::string_view::npos;
-        std::string_view const line = text.substr(position, complete ? end - position : std::string_view::npos);
-        position = complete ? end + 1 : text.size();
-        ++lineNumber;
-        if (!complete)
-        {
-            break; // The run is still writing this event.
-        }
-        if (line.empty())
-        {
-            continue;
-        }
-        try
-        {
-            ReadEvent(Json::parse(line), log, lineNumber == 1);
-        }
-        catch (std::exception const& error)
-        {
-            throw schema::SchemaError(std::string(sourceName), "line " + std::to_string(lineNumber), error.what());
-        }
-    }
-    if (lineNumber == 0 || log.header.task.empty())
-    {
-        throw schema::SchemaError(std::string(sourceName), "", "empty journal (no start event yet)");
-    }
-    return log;
+    return ParseEvents(text, sourceName, 0, nullptr);
 }
 
 void AppendRunLogLine(RunLog& log, std::string_view line)
@@ -629,14 +654,12 @@ void AppendRunLogLine(RunLog& log, std::string_view line)
 
 RunLog LoadRunLog(std::filesystem::path const& path)
 {
-    std::ifstream file(path, std::ios::binary);
-    if (!file)
+    std::optional<std::string> const text = ReadJournal(path);
+    if (!text)
     {
         throw schema::SchemaError(path.filename().string(), "", "cannot open the journal");
     }
-    std::stringstream text;
-    text << file.rdbuf();
-    return ParseRunLog(text.str(), path.filename().string());
+    return ParseRunLog(*text, path.filename().string());
 }
 
 } // namespace ppokit::runtime

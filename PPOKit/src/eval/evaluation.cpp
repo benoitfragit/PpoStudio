@@ -12,7 +12,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <iomanip>
 #include <limits>
+#include <locale>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -126,6 +128,7 @@ Gate ReadGate(std::string const& section, std::string const& metric, Json const&
         errors.Fail(path, "expected a condition such as \">= 0.9\"");
     }
     std::istringstream condition(value.get<std::string>());
+    condition.imbue(std::locale::classic());
     std::string comparison;
     double threshold = 0;
     condition >> comparison >> threshold;
@@ -183,7 +186,8 @@ std::vector<RankKey> ReadRanking(Json const& value, std::vector<std::string> con
         RankKey key;
         key.metric = item.at("metric").get<std::string>();
         RequireMetric(key.metric, names, path + ".metric", errors);
-        std::string const prefer = item.value("prefer", std::string("higher"));
+        std::string const prefer = item.contains("prefer")
+            ? schema::detail::RequireString(item.at("prefer"), path + ".prefer", errors) : std::string("higher");
         if (prefer != "higher" && prefer != "lower")
         {
             errors.Fail(path + ".prefer", "expected \"higher\" or \"lower\"");
@@ -289,15 +293,31 @@ char const* ComparisonText(Comparison comparison) noexcept
     return "<=";
 }
 
+/** @brief The shortest decimal text that reads back as `value`, from the 6 digits most thresholds need. */
+std::string ThresholdText(double value)
+{
+    for (int digits = 6;; ++digits)
+    {
+        std::ostringstream text;
+        text.imbue(std::locale::classic());
+        text << std::setprecision(digits) << value;
+        std::istringstream written(text.str());
+        written.imbue(std::locale::classic());
+        double read = 0.0;
+        if (digits >= std::numeric_limits<double>::max_digits10 || (written >> read && read == value))
+        {
+            return text.str();
+        }
+    }
+}
+
 /** @brief {"metric": ">= threshold", ...}, the form of "gates" and "goal". */
 Json ConditionsToJson(std::vector<Gate> const& conditions)
 {
     Json json = Json::object();
     for (Gate const& gate : conditions)
     {
-        std::ostringstream condition;
-        condition << ComparisonText(gate.comparison) << ' ' << gate.threshold;
-        json[gate.metric] = condition.str();
+        json[gate.metric] = ComparisonText(gate.comparison) + (' ' + ThresholdText(gate.threshold));
     }
     return json;
 }
@@ -608,7 +628,7 @@ EvaluationReport ReadReportSummary(Json const& root, ErrorReporter const& errors
 EvaluationReport ReportFromJson(std::string_view text, std::string_view sourceName)
 {
     ErrorReporter const errors(sourceName);
-    return ReadReportSummary(schema::detail::ParseRootObject(text, errors), errors);
+    return ReadReportSummary(schema::detail::ParseReportObject(text, errors), errors);
 }
 
 std::filesystem::path EvaluationReportPath(std::filesystem::path const& checkpoints, std::string const& suite)
@@ -620,7 +640,7 @@ std::filesystem::path EvaluationReportPath(std::filesystem::path const& checkpoi
 SavedEvaluation ReadSavedEvaluation(std::filesystem::path const& path)
 {
     ErrorReporter const errors(path.string());
-    auto const root = schema::detail::ParseRootObject(schema::detail::ReadTextFile(path), errors);
+    auto const root = schema::detail::ParseReportObject(schema::detail::ReadTextFile(path), errors);
     SavedEvaluation result;
     result.report = ReadReportSummary(root, errors);
     if (!root.contains("episodes") || !root.at("episodes").is_array() || root.at("episodes").empty())

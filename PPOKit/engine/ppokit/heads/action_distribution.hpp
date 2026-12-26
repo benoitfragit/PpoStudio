@@ -308,6 +308,38 @@ public:
     }
 
     /**
+     * @brief Makes the draws of Sample for the bound observation and keeps nothing of them.
+     * @details For an agent whose action nobody reads: the random stream of the others is the
+     * one they would have if it acted, and the outputs and the masks, which may then hold
+     * anything, are not read (only the activity of the components is).
+     */
+    template<typename Random>
+    void SkipSample(Random& random) const
+    {
+        for (std::size_t const axis : heads_.gaussianAxes)
+        {
+            if (active_[axis] != 0)
+            {
+                static_cast<void>(random.Normal(Scalar(0), Scalar(1)));
+            }
+        }
+        for (std::size_t const axis : heads_.bernoulliAxes)
+        {
+            if (active_[axis] != 0)
+            {
+                static_cast<void>(random.Bernoulli(Scalar(0.5)));
+            }
+        }
+        for (CategoricalComponent const& categorical : heads_.categorical)
+        {
+            if (active_[categorical.axis] != 0)
+            {
+                static_cast<void>(random.Uniform());
+            }
+        }
+    }
+
+    /**
      * @brief Deterministic action: Gaussian means, 1 where a Bernoulli logit is positive
      *        (or zero on a one-on-tie axis), the most likely allowed category; 0 for the
      *        inactive components.

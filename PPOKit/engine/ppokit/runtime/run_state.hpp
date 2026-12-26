@@ -44,6 +44,13 @@ void SaveTrainingState(std::filesystem::path const& checkpoints, std::uint64_t u
 void KeepOnlyTrainingState(std::filesystem::path const& checkpoints, std::uint64_t update);
 
 /**
+ * @brief Removes the states that killed runs left half written under a temporary name.
+ * @details The caller holds the writer lock and has no publication pending: the state of the
+ *          published generation is in its manifest too.
+ */
+void RemoveAbandonedTrainingStates(std::filesystem::path const& checkpoints);
+
+/**
  * @brief Every saved state, by increasing update.
  * @throws std::runtime_error for a damaged file.
  */

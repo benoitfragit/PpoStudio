@@ -16,6 +16,8 @@
  * recovered exactly by undoing the twist X(t+624) = X(t+397) ^ T(upper(X(t)) | lower(X(t+1))),
  * whose transform T(y) = (y >> 1) ^ (odd(y) ? A : 0) is invertible (A has its top bit set).
  * Standard form to libstdc++: the 624 values with p = 624 (the next call twists first).
+ *
+ * Every stream uses the classic locale: the global one of a host program may group digits.
  */
 #pragma once
 
@@ -23,6 +25,7 @@
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
+#include <locale>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -45,6 +48,7 @@ using Words = std::vector<std::uint32_t>;
 inline Words ReadWords(std::string const& text)
 {
     std::istringstream stream(text);
+    stream.imbue(std::locale::classic());
     Words words;
     std::string token;
     while (stream >> token)
@@ -103,6 +107,7 @@ inline Words StandardFromBuffer(Words const& buffer, std::size_t position)
 inline std::size_t LocalWordCount()
 {
     std::ostringstream text;
+    text.imbue(std::locale::classic());
     text << std::mt19937{};
     return ReadWords(text.str()).size();
 }
@@ -110,6 +115,7 @@ inline std::size_t LocalWordCount()
 inline std::string Join(Words const& words)
 {
     std::ostringstream text;
+    text.imbue(std::locale::classic());
     for (std::size_t index = 0; index < words.size(); ++index)
     {
         text << (index == 0U ? "" : " ") << words[index];
@@ -124,6 +130,7 @@ inline std::string StandardRandomText(std::mt19937 const& engine)
 {
     namespace detail = random_state_detail;
     std::ostringstream local;
+    local.imbue(std::locale::classic());
     local << engine;
     detail::Words const words = detail::ReadWords(local.str());
     if (words.size() == detail::StateSize)
@@ -177,6 +184,7 @@ inline std::mt19937 ParseRandomText(std::string const& text, std::string const& 
         local += " 624"; // libstdc++: the next value starts a new block from these 624.
     }
     std::istringstream stream(local);
+    stream.imbue(std::locale::classic());
     std::mt19937 engine;
     if (!(stream >> engine))
     {

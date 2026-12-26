@@ -36,7 +36,8 @@
  * input of the next observations is computed from the states after the step without moving
  * them. An update then trains the actor on sequences of `sequenceLength` consecutive steps of
  * each agent (HostedTrainer::UseActorSequences): with unchanged weights it recomputes the
- * log-probabilities of the collection bit for bit. The deterministic actions (a policy) keep
+ * log-probabilities of the collection bit for bit. An agent that is absent for some steps loses
+ * its memory: it acts again from a cleared state. The deterministic actions (a policy) keep
  * their own states: StartEpisodes clears them, and an agent that appears starts from a cleared
  * one. The states are not saved: the host opens new episodes after a load. The centralized
  * critic keeps no memory of its own (a gru block there is refused): it reads the actor block
@@ -62,6 +63,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <locale>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -782,7 +784,9 @@ private:
     /**
      * @brief After the actor pass of a sampled step (BuildCritics): records the states the
      *        step started from, in the rows of the rollout being filled, then moves the state
-     *        of every member to the one after the step.
+     *        of every agent that acts to the one after the step. The memory of the others is
+     *        cleared: one that returns starts afresh, as with the deterministic actions
+     *        (PlayWithMemory).
      */
     void AdvanceMemory() noexcept
     {
@@ -790,9 +794,14 @@ private:
         std::copy_n(actorState_.data(), stepRows, rolloutStates_.data() + trainer_.CollectedTeamSteps() * stepRows);
         for (std::size_t row = 0; row < rows_; ++row)
         {
-            if (observationRows_[row] != nullptr)
+            float* const state = actorState_.data() + row * stateSize_;
+            if (alive_[row])
             {
-                std::copy_n(nextState_.data() + row * stateSize_, stateSize_, actorState_.data() + row * stateSize_);
+                std::copy_n(nextState_.data() + row * stateSize_, stateSize_, state);
+            }
+            else
+            {
+                std::fill_n(state, stateSize_, 0.F);
             }
         }
     }
@@ -893,6 +902,7 @@ private:
         {
             throw std::runtime_error(source + ": cannot open the checkpoint");
         }
+        in.imbue(std::locale::classic());
         artifacts::ArtifactHeader const header = artifacts::ReadCompatibleHeader(in, expected, source, training);
         // Everything is read before anything is applied: a damaged file leaves the learner as it was.
         std::vector<Parameter*> const actorParameters = models_.Actor().Parameters();

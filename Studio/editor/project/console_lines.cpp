@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 
 namespace ppokit::editor {
 namespace {
@@ -57,6 +58,50 @@ ConsoleLine ClassifyConsoleLine(std::string_view line) noexcept
     bool const passed = ConsoleLineContains(line, "passed") && !ConsoleLineContains(line, "not passed");
     sorted.good = !sorted.warning && (line.find("new BEST") != std::string_view::npos || (sorted.evaluation && passed));
     return sorted;
+}
+
+void ConsoleLog::Trim()
+{
+    if (lines_.size() <= capacity_)
+    {
+        return;
+    }
+    std::size_t const dropped = lines_.size() - capacity_;
+    lines_.erase(lines_.begin(), lines_.begin() + static_cast<std::ptrdiff_t>(dropped));
+    sorted_ -= std::min(sorted_, dropped);
+    for (std::vector<std::size_t>& shown : shown_)
+    {
+        shown.erase(shown.begin(), std::lower_bound(shown.begin(), shown.end(), dropped));
+        for (std::size_t& line : shown) line -= dropped;
+    }
+}
+
+void ConsoleLog::Clear()
+{
+    lines_.clear();
+    sorted_ = 0;
+    for (std::vector<std::size_t>& shown : shown_) shown.clear();
+}
+
+std::vector<std::size_t> const& ConsoleLog::Shown(ConsoleFilter filter, std::string_view search) const
+{
+    if (search != search_)
+    {
+        search_ = search;
+        sorted_ = 0;
+        for (std::vector<std::size_t>& shown : shown_) shown.clear();
+    }
+    auto const of = [this](ConsoleFilter wanted) -> std::vector<std::size_t>& { return shown_[static_cast<std::size_t>(wanted)]; };
+    for (; sorted_ < lines_.size(); ++sorted_)
+    {
+        std::string const& line = lines_[sorted_];
+        if (!ConsoleLineContains(line, search_)) continue;
+        ConsoleLine const sorted = ClassifyConsoleLine(line);
+        of(ConsoleFilter::All).push_back(sorted_);
+        if (sorted.evaluation) of(ConsoleFilter::Evaluations).push_back(sorted_);
+        if (sorted.warning) of(ConsoleFilter::Warnings).push_back(sorted_);
+    }
+    return of(filter);
 }
 
 } // namespace ppokit::editor

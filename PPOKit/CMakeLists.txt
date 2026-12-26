@@ -55,6 +55,8 @@ add_library(ppokit_network STATIC src/network/network_library.cpp src/environmen
 add_library(PPOKit::Network ALIAS ppokit_network)
 target_include_directories(ppokit_network PUBLIC ${PPOKIT_INCLUDE_DIRS})
 target_compile_features(ppokit_network PUBLIC cxx_std_17)
+# Only for the declaration of the functions that ppokit-run alone calls (ppokit/environment/python_requests.hpp).
+target_include_directories(ppokit_network PRIVATE "${PPOKIT_ENGINE_DIR}")
 target_link_libraries(ppokit_network PUBLIC PPOKit::Component PRIVATE PPOKit::Schema nlohmann_json::nlohmann_json)
 # The Python side of the games written in Python travels inside the library.
 ppokit_embed_files(TARGET ppokit_network HEADER python_worker.hpp NAMESPACE ppokit::environment::detail::python
@@ -85,6 +87,11 @@ add_library(ppokit_graph_network SHARED src/network/graph_network_library.cpp sr
 target_compile_definitions(ppokit_graph_network PRIVATE PPOKIT_DYNAMIC_GRAPH=1
     PPOKIT_PROGRAM_REGISTRY="${PPOSTUDIO_PROGRAM_REGISTRY}")
 target_link_libraries(ppokit_graph_network PRIVATE ppokit_engine nlohmann_json::nlohmann_json)
+# Nothing reads errno after a square root: without it the loop of an Adam step can be vectorized.
+# Only for this library, which training runs in. IEEE square roots: the results are the same bytes.
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(ppokit_graph_network PRIVATE -fno-math-errno)
+endif()
 set_target_properties(ppokit_graph_network PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON PREFIX "")
 set_target_properties(ppokit_graph_network PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}" RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")

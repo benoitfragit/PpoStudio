@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <locale>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -78,6 +79,7 @@ std::string UnknownParameterMessage(std::string const& name)
 std::string Shown(double value)
 {
     std::ostringstream text;
+    text.imbue(std::locale::classic());
     text << std::setprecision(10) << value;
     return text.str();
 }

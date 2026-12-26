@@ -86,7 +86,8 @@ std::string ProjectTypeName(std::string const& name);
  *        written as a starting point and project.json keeps it switched off
  *        ("curriculumEnabled": false) until the user switches it on.
  * @throws std::invalid_argument for an invalid name; std::runtime_error when the folder
- *         exists and is not empty (nothing is written then) or a file cannot be written.
+ *         exists and is not empty (nothing is written then) or a file cannot be written
+ *         whole (what was written is removed).
  */
 std::filesystem::path WriteNewProject(std::string const& name, std::filesystem::path const& into,
     bool enableCurriculum = false);
@@ -97,7 +98,8 @@ std::filesystem::path WriteNewProject(std::string const& name, std::filesystem::
  * @param enableCurriculum As above; only for a template that has a curriculum.
  * @throws std::invalid_argument for an invalid name, an unknown template (the message lists
  *         them) or a curriculum asked of a template without one; std::runtime_error when the
- *         folder exists and is not empty (nothing is written then) or a file cannot be written.
+ *         folder exists and is not empty (nothing is written then) or a file cannot be written
+ *         whole (what was written is removed).
  */
 std::filesystem::path WriteNewProject(std::string const& name, std::filesystem::path const& into,
     bool enableCurriculum, std::string const& projectTemplate);

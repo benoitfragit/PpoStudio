@@ -39,6 +39,16 @@ bool Defined(runtime::UpdateRecord const& record, RewardView view) noexcept
     return view != RewardView::EpisodeMean || record.rewards.episodes != 0;
 }
 
+/** @brief A PPO statistic without points yet. */
+Series NamedMetric(std::string const& name)
+{
+    Series curve;
+    curve.name = name;
+    HelpEntry const* const help = FindHelp(name);
+    curve.label = help != nullptr ? help->title : name;
+    return curve;
+}
+
 } // namespace
 
 char const* RewardViewName(RewardView view) noexcept
@@ -133,10 +143,7 @@ std::vector<std::string> MetricNames(runtime::RunLog const& log)
 
 Series MetricSeries(runtime::RunLog const& log, std::string const& name)
 {
-    Series curve;
-    curve.name = name;
-    HelpEntry const* const help = FindHelp(name);
-    curve.label = help != nullptr ? help->title : name;
+    Series curve = NamedMetric(name);
     for (runtime::UpdateRecord const& record : log.updates)
     {
         auto const value = std::find_if(record.ppo.begin(), record.ppo.end(),
@@ -145,6 +152,37 @@ Series MetricSeries(runtime::RunLog const& log, std::string const& name)
         curve.values.push_back(value != record.ppo.end() ? value->second : Missing);
     }
     return curve;
+}
+
+void ExtendMetricSeries(runtime::RunLog const& log, std::vector<Series>& series)
+{
+    for (std::size_t update = series.empty() ? 0 : series.front().updates.size(); update < log.updates.size(); ++update)
+    {
+        runtime::UpdateRecord const& record = log.updates[update];
+        for (Series& curve : series)
+        {
+            curve.updates.push_back(static_cast<double>(record.update));
+            curve.values.push_back(Missing);
+        }
+        for (std::size_t entry = 0; entry < record.ppo.size(); ++entry)
+        {
+            auto const& [name, value] = record.ppo[entry];
+            // The statistics keep their order from one update to the next.
+            std::size_t index = entry < series.size() && series[entry].name == name ? entry : 0;
+            while (index < series.size() && series[index].name != name) ++index;
+            if (index == series.size())
+            {
+                Series curve = NamedMetric(name);
+                for (std::size_t past = 0; past <= update; ++past)
+                {
+                    curve.updates.push_back(static_cast<double>(log.updates[past].update));
+                }
+                curve.values.assign(update + 1, Missing);
+                series.push_back(std::move(curve));
+            }
+            series[index].values[update] = value;
+        }
+    }
 }
 
 } // namespace ppokit::editor

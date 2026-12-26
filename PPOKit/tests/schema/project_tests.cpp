@@ -192,6 +192,15 @@ int main()
         R"({"schema":"ppokit.project/1","name":"invalid","checkpoints":{"root":"/outside"}})");
     Check(LoadError(folder / "rooted.json").find("root") != std::string::npos,
         "a rooted checkpoint path cannot escape its project");
+    WriteText(folder / "types.json", R"({"schema": 1, "name": "typed"})");
+    Check(LoadError(folder / "types.json").find("types.json: schema: must be \"ppokit.project/1\"") != std::string::npos,
+        "a schema that is a number is refused with its file and its key");
+    WriteText(folder / "types.json", R"({"schema": "ppokit.project/1", "name": "typed", "libraries": {"network": 3}})");
+    Check(LoadError(folder / "types.json").find("types.json: libraries.network: expected a text") != std::string::npos,
+        "a library that is a number is refused with its file and its key");
+    WriteText(folder / "types.json", R"({"schema": "ppokit.project/1", "name": "typed", "journal": "a", "journal": "b"})");
+    Check(LoadError(folder / "types.json").find("types.json: journal: this key is written twice") != std::string::npos,
+        "a key written twice is refused with its file");
     WriteText(folder / "supervised.json",
         R"({"schema":"ppokit.project/1","name":"supervised","controlProtocol":"udp/1"})");
     Check(schema::LoadProject(folder / "supervised.json").controlProtocol == "udp/1",

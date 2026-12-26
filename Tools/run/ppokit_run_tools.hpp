@@ -65,6 +65,15 @@ void WriteText(std::filesystem::path const& path, std::string const& text, char 
 /** @brief ". Available: a, b", the names of `suites` for a message, or that there is none. */
 std::string AvailableSuites(std::vector<eval::EvaluationSuite> const& suites);
 
+/**
+ * @brief Refuses a suite that has the name of a former one: the report, the replay and the BEST
+ *        of a suite are named after it, so two would overwrite each other.
+ * @param files The files of eval/, in the order they are read.
+ * @param suites The suites read so far, that of files[i] at i; the last one is checked.
+ * @throws std::runtime_error naming both files.
+ */
+void RequireNewSuiteName(std::vector<std::filesystem::path> const& files, std::vector<eval::EvaluationSuite> const& suites);
+
 /** @brief A mistake on the command line of a tool command (exit code 2). */
 class ToolUsageError final : public std::runtime_error
 {

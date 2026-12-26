@@ -10,6 +10,7 @@
  *        evaluation X-ray.
  */
 #include "training_dashboard_view.hpp"
+#include "plot_curve.hpp"
 
 #include "ppokit/editor/run_report.hpp"
 
@@ -23,7 +24,9 @@
 #include <imgui_internal.h>
 #include <implot.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <thread>
 #include <fstream>
@@ -31,6 +34,7 @@
 #include <limits>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -140,6 +144,195 @@ void WriteRun(std::filesystem::path const& path, bool healthy)
             {"environment_steps_per_second", 100.0 + static_cast<double>(update)}};
         writer.WriteUpdate(record);
     }
+}
+
+/** @brief A journal of `updates` updates with the statistics of a run. */
+void WriteLongRun(std::filesystem::path const& path, std::size_t updates)
+{
+    std::filesystem::remove(path);
+    std::ofstream file(path, std::ios::binary);
+    file << R"({"schema":"ppokit.run/1","event":"start","task":"long","channels":[{"name":"path","label":"Path","weight":1}],)"
+         << R"("settings":{"target_kl":0.02}})" << '\n';
+    for (std::size_t update = 1; update <= updates; ++update)
+    {
+        double const wave = static_cast<double>(update * 7919 % 101) / 100.0;
+        file << R"({"event":"update","update":)" << update << R"(,"elapsed_s":)" << update
+             << R"(,"steps":100,"episodes":4,"episode_return_mean":)" << wave << R"(,"ppo":{)";
+        for (char const* const metric : {"policy_loss", "value_loss", "entropy", "approx_kl", "clip_fraction",
+                 "explained_variance", "actor_gradient_norm", "critic_gradient_norm", "value_mean"})
+        {
+            file << '"' << metric << "\":" << wave << (std::string(metric) == "value_mean" ? "" : ",");
+        }
+        file << R"(},"rewards":{"path":{"step_mean":1,"weighted_step_mean":1,"episode_mean":1,"cumulative":)" << update
+             << R"(}},"timing":{"decide_seconds":1,"environment_seconds":6,"record_seconds":1,"collection_seconds":10,)"
+             << R"("update_seconds":2,"environment_steps_per_second":)" << 100.0 + wave << "}}\n";
+    }
+}
+
+/** @brief A curve thinned to the width of its plot keeps its ends, its extremes and its gaps. */
+void ThinnedCurve()
+{
+    static constexpr std::size_t Columns = 100; // static: MSVC does not read it in a lambda otherwise
+    double const missing = std::numeric_limits<double>::quiet_NaN();
+    editor::Series curve;
+    curve.name = "name";
+    curve.label = "label";
+    for (std::size_t point = 0; point < 2 * Columns; ++point)
+    {
+        curve.updates.push_back(static_cast<double>(point + 1));
+        curve.values.push_back(static_cast<double>(point * 37 % 101));
+    }
+    editor::Series const few = studio::ThinCurve(curve, Columns);
+    Check(few.updates == curve.updates && few.values == curve.values && few.label == "label", "a short curve is drawn as it is");
+
+    for (std::size_t point = 2 * Columns; point < 20000; ++point)
+    {
+        curve.updates.push_back(static_cast<double>(point + 1));
+        curve.values.push_back(static_cast<double>(point * 37 % 101));
+    }
+    curve.values[777] = 5000.0;
+    curve.values[13001] = -4000.0;
+    curve.values.front() = 50.5;
+    curve.values.back() = missing;
+    for (std::size_t point = 5000; point < 7000; ++point) curve.values[point] = missing;
+    curve.values[9000] = missing;
+    editor::Series const thin = studio::ThinCurve(curve, Columns);
+    Check(thin.updates.size() == thin.values.size() && thin.updates.size() <= 2 * Columns + 6,
+        "a long curve has about two points per column: " + std::to_string(thin.updates.size()));
+    Check(thin.updates.front() == 1.0 && thin.values.front() == 50.5 && thin.updates.back() == 20000.0 && std::isnan(thin.values.back()),
+        "its ends stay, so that the axis keeps its limits");
+    Check(std::is_sorted(thin.updates.begin(), thin.updates.end()), "its points stay in order");
+    bool own = true;
+    std::vector<double> lowest(Columns + 1, 1e9), highest(Columns + 1, -1e9), low = lowest, high = highest;
+    auto const column = [](double update) { return static_cast<std::size_t>((update - 1.0) * static_cast<double>(Columns) / 19999.0); };
+    auto const extend = [&column](editor::Series const& of, std::vector<double>& least, std::vector<double>& most) {
+        for (std::size_t point = 0; point < of.values.size(); ++point)
+        {
+            if (std::isnan(of.values[point])) continue;
+            least[column(of.updates[point])] = std::min(least[column(of.updates[point])], of.values[point]);
+            most[column(of.updates[point])] = std::max(most[column(of.updates[point])], of.values[point]);
+        }
+    };
+    for (std::size_t point = 0; point < thin.values.size(); ++point)
+    {
+        double const value = curve.values[static_cast<std::size_t>(thin.updates[point]) - 1];
+        own = own && (value == thin.values[point] || (std::isnan(value) && std::isnan(thin.values[point])));
+    }
+    Check(own, "every point is one of the curve");
+    extend(curve, lowest, highest);
+    extend(thin, low, high);
+    Check(low == lowest && high == highest, "every column keeps its lowest and its highest value");
+    bool gap = false;
+    for (std::size_t point = 1; point < thin.values.size(); ++point)
+    {
+        if (std::isnan(thin.values[point - 1]) || std::isnan(thin.values[point])) continue;
+        for (double update = thin.updates[point - 1]; update <= thin.updates[point]; ++update)
+            gap = gap || std::isnan(curve.values[static_cast<std::size_t>(update) - 1]);
+    }
+    Check(!gap, "no segment crosses a missing value");
+
+    std::fill(curve.values.begin(), curve.values.end(), 1.0);
+    curve.values[0] = curve.values[2] = 0.0;
+    curve.values[1] = 1e-8;
+    editor::Series const logarithmic = studio::ThinCurve(curve, Columns, true);
+    Check(std::count(logarithmic.values.begin(), logarithmic.values.end(), 1e-8) == 1,
+        "a logarithmic axis keeps the lowest value it can show, not a 0 beside it");
+
+    std::fill(curve.values.begin(), curve.values.end(), missing);
+    Check(studio::ThinCurve(curve, Columns).values.size() == 2, "a curve without values keeps its ends");
+    std::fill(curve.updates.begin(), curve.updates.end(), 3.0);
+    std::fill(curve.values.begin(), curve.values.end(), 1.0);
+    Check(!studio::ThinCurve(curve, 0).values.empty(), "a curve at one update is still drawn");
+}
+
+/** @brief A long run is drawn whole: no list of the frame needs more vertices than a small one, whatever its length. */
+void LongRunIsDrawnWhole()
+{
+    using Tab = studio::TrainingDashboardView::Tab;
+    constexpr int Most = 65536;
+    std::filesystem::path const path = std::filesystem::temp_directory_path() / "ppokit_dashboard_long.jsonl";
+    WriteLongRun(path, 12000);
+    {
+        studio::TrainingDashboardView view(path);
+        view.SetOtherStatisticsShown(true);
+        view.SetCurvesShown(true);
+        for (Tab const tab : {Tab::Rewards, Tab::Learning, Tab::Speed})
+        {
+            TabText(view, tab);
+            int largest = 0;
+            for (ImDrawList const* const list : ImGui::GetDrawData()->CmdLists) largest = std::max(largest, list->VtxBuffer.Size);
+            Check(largest > 0 && largest < Most, "tab " + std::to_string(static_cast<int>(tab)) + " of a long run draws "
+                    + std::to_string(largest) + " vertices");
+        }
+    }
+    std::filesystem::remove(path);
+}
+
+/** @brief A journal that another run replaced: the curves are those of the new one, as in a page just opened. */
+void ReplacedJournal()
+{
+    std::filesystem::path const path = std::filesystem::temp_directory_path() / "ppokit_dashboard_replaced.jsonl";
+    auto const drawn = [](studio::TrainingDashboardView& view) {
+        view.SetOtherStatisticsShown(true);
+        TabText(view, studio::TrainingDashboardView::Tab::Learning);
+        std::vector<std::pair<float, float>> points;
+        for (ImDrawList const* const list : ImGui::GetDrawData()->CmdLists)
+            for (ImDrawVert const& vertex : list->VtxBuffer) points.emplace_back(vertex.pos.x, vertex.pos.y);
+        return points;
+    };
+    WriteLongRun(path, 40);
+    {
+        studio::TrainingDashboardView view(path);
+        auto const former = drawn(view);
+        WriteRun(path, false);
+        Check(view.Refresh(), "the new journal is read");
+        auto const replaced = drawn(view);
+        studio::TrainingDashboardView opened(path);
+        Check(replaced != former && replaced == drawn(opened), "nothing of the former run stays in the curves");
+    }
+    std::filesystem::remove(path);
+}
+
+/** @brief Beside the game the page is narrow: its sentences wrap, none leaves it. */
+void NarrowPage()
+{
+    using Tab = studio::TrainingDashboardView::Tab;
+    std::filesystem::path const path = std::filesystem::temp_directory_path() / "ppokit_dashboard_narrow.jsonl";
+    WriteRun(path, true);
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        ImVec2 const usual = io.DisplaySize;
+        io.DisplaySize = ImVec2(560.F, 900.F);
+        studio::TrainingDashboardView view(path);
+        for (bool const changed : {false, true})
+        {
+            if (changed)
+            {
+                std::ofstream(path, std::ios::app | std::ios::binary)
+                    << R"({"event":"weights","from_update":21,"previous":[1,0.5],"weights":[2,0.25]})" << '\n';
+                view.Refresh();
+                view.SetHistoryShown(true);
+            }
+            for (Tab const tab : {Tab::Rewards, Tab::Learning, Tab::Speed})
+            {
+                TabText(view, tab);
+                ImGuiWindow const* const window = ImGui::FindWindowByName("dashboard");
+                float const content = window->DC.CursorMaxPos.x;
+                Check(content <= window->WorkRect.Max.x + 1.F, "tab " + std::to_string(static_cast<int>(tab)) + " stays in a narrow page: "
+                        + std::to_string(content) + " of " + std::to_string(window->WorkRect.Max.x));
+            }
+        }
+        // The longest verdict of the return: too few episodes to tell.
+        WriteLongRun(path, 40);
+        view.Refresh();
+        std::string const verdict = TabText(view, Tab::Rewards);
+        ImGuiWindow const* const window = ImGui::FindWindowByName("dashboard");
+        Check(Has(verdict, "Varies from update to update") && window->DC.CursorMaxPos.x <= window->WorkRect.Max.x + 1.F,
+            "a long verdict wraps: " + std::to_string(window->DC.CursorMaxPos.x) + " " + verdict);
+        io.DisplaySize = usual;
+        Frame(view);
+    }
+    std::filesystem::remove(path);
 }
 
 /** @brief The summary line, the breakdown of the return and the questions of Learning, read as text. */
@@ -599,6 +792,10 @@ int Run()
         "a malformed journal keeps the last good one, got: " + view.Error());
 
     VerdictsFirst();
+    ThinnedCurve();
+    LongRunIsDrawnWhole();
+    NarrowPage();
+    ReplacedJournal();
     EndedShortOfItsTest();
 #if defined(PPOKIT_PONG_PROJECT)
     MissingXrayIsAskedFor();

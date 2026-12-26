@@ -151,6 +151,32 @@ bool StageChanged(runtime::RunLog const& log)
         [&first](runtime::UpdateRecord const& update) { return update.stage != first->stage; });
 }
 
+/**
+ * @brief Why the returns of the two windows of a trend do not compare: the reward weights changed between
+ *        them. Empty when they do.
+ */
+std::string WeightsChanged(runtime::RunLog const& log)
+{
+    // The windows count the updates that ended episodes, as Returns does.
+    std::size_t compared = HealthWindow + TrendDistance;
+    auto first = log.updates.rbegin();
+    for (auto update = log.updates.rbegin(); update != log.updates.rend() && compared != 0; ++update)
+    {
+        if (update->rewards.episodes == 0) continue;
+        first = update;
+        --compared;
+    }
+    for (auto change = log.weightChanges.rbegin(); change != log.weightChanges.rend(); ++change)
+    {
+        if (change->fromUpdate > first->update && change->fromUpdate <= log.updates.back().update && change->weights != change->previous)
+        {
+            return "The reward weights changed at update " + std::to_string(change->fromUpdate)
+                + ": the returns before and after do not compare.";
+        }
+    }
+    return {};
+}
+
 /** @brief A card for a quantity whose latest value is not finite: always a problem. */
 bool RejectNonFinite(HealthCard& card, double value)
 {
@@ -262,7 +288,23 @@ HealthCard ReturnCard(runtime::RunLog const& log)
         return card;
     }
     card.trend = returns.size() >= HealthWindow + TrendDistance ? TrendOf(returns) : Trend::Unknown;
-    if (card.trend == Trend::Down && !SignificantReturnFall(returns, EpisodeCounts(log)))
+    bool const clearFall = card.trend == Trend::Down && SignificantReturnFall(returns, EpisodeCounts(log));
+    if (card.trend != Trend::Unknown && !clearFall)
+    {
+        // A clear fall is worth a look whatever its cause; a rise or a plateau across such a change says nothing.
+        std::string other = WeightsChanged(log);
+        if (other.empty() && card.trend == Trend::Up && StageChanged(log))
+        {
+            other = "The curriculum changed stage (now '" + card.stage + "'): the returns before and after do not compare.";
+        }
+        if (!other.empty())
+        {
+            card.trend = Trend::Unknown;
+            card.message = other;
+            return card;
+        }
+    }
+    if (card.trend == Trend::Down && !clearFall)
     {
         // Few episodes per update, or a dip within the spread of the update means: not a fall.
         card.trend = Trend::Flat;

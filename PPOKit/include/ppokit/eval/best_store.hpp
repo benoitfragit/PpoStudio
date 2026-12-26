@@ -38,6 +38,9 @@
  * an earlier one. The BEST of the stage the project leaves is not lost: it is kept, policy,
  * training checkpoint and manifest, in `best/stages/<stage>/` (StageBestDirectory), one per
  * stage. best/ itself stays the BEST of the furthest stage reached, at its fixed names.
+ * Switching the curriculum on or off compares no better: the BEST replaced then is kept the
+ * same way, in the folder of its stage or, when it was trained without a curriculum, in
+ * `best/stages/standard.training/` (StandardBestDirectory).
  */
 #pragma once
 
@@ -109,12 +112,27 @@ std::filesystem::path BestManifest(std::filesystem::path const& checkpoints, std
 std::filesystem::path StageBestDirectory(std::filesystem::path const& checkpoints, CurriculumStage const& stage);
 
 /**
+ * @brief `checkpoints/best/stages/standard.training`: where the best BEST trained without a
+ *        curriculum is kept once a curriculum took its place. No stage folder has this name.
+ */
+std::filesystem::path StandardBestDirectory(std::filesystem::path const& checkpoints);
+
+/**
  * @brief The BEST kept for `stage`, if the project's BEST left that stage.
  * @throws std::runtime_error for a damaged manifest, a missing file, or a file that does
  *         not match the manifest's SHA-256.
  */
 std::optional<BestRecord> ReadStageBest(std::filesystem::path const& checkpoints, std::string const& suite,
     CurriculumStage const& stage);
+
+/** @brief The BEST of `suite` kept from the training without a curriculum, checked as ReadStageBest checks. */
+std::optional<BestRecord> ReadStandardBest(std::filesystem::path const& checkpoints, std::string const& suite);
+
+/**
+ * @brief Removes the temporary files that promotions of killed runs left in best/ and its stage
+ *        folders, beside the files their manifests name; nothing else. What cannot be removed stays.
+ */
+void RemoveAbandonedBestFiles(std::filesystem::path const& checkpoints) noexcept;
 
 /**
  * @brief Enumerate the run's BEST manifests and the files they keep, for archiving on a fresh start.

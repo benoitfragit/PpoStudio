@@ -30,6 +30,11 @@
 #include <string>
 #include <vector>
 
+#if !defined(_WIN32)
+#include <csignal>
+#include <sys/resource.h>
+#endif
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -146,6 +151,45 @@ void Refusals(fs::path const& root)
         "an invalid name is refused whatever the template");
     Check(!fs::exists(root / "refused"), "a refused project writes nothing");
 }
+
+#if !defined(_WIN32)
+/**
+ * @brief A disk that fills while the files are written (here a limit on the size of a file):
+ *        an error, and nothing left of the project.
+ */
+void FullDiskLeavesNothing(fs::path const& root)
+{
+    fs::create_directories(root / "empty" / "lander");
+    rlimit whole{};
+    getrlimit(RLIMIT_FSIZE, &whole);
+    auto const former = std::signal(SIGXFSZ, SIG_IGN);
+    rlimit small = whole;
+    small.rlim_cur = 1000;
+    setrlimit(RLIMIT_FSIZE, &small);
+    std::vector<std::string> said;
+    for (std::string const place : {"new", "empty"})
+    {
+        for (std::string const kind : {"reach", "pong"})
+        {
+            try
+            {
+                tools::WriteNewProject("lander", root / place, false, kind);
+                said.push_back(place + " " + kind + ": created");
+            }
+            catch (std::runtime_error const& error)
+            {
+                if (!Has(error.what(), "no project was created")) said.push_back(error.what());
+            }
+        }
+    }
+    setrlimit(RLIMIT_FSIZE, &whole);
+    std::signal(SIGXFSZ, former);
+    Check(said.empty(), "files that cannot be written whole are an error: " + (said.empty() ? std::string() : said.front()));
+    Check(!fs::exists(root / "new" / "lander") && fs::is_empty(root / "empty" / "lander"),
+        "a project that cannot be written whole leaves nothing, and an empty folder that was there stays");
+    Check(!FilesOf(tools::WriteNewProject("lander", root / "new", false)).empty(), "the name is free for another try");
+}
+#endif
 
 /** @brief The three lines of a project that builds alone, for an unknown installation. */
 std::vector<std::string> LinesToCopy(std::string const& folder)
@@ -461,6 +505,9 @@ int main()
         TemplateList();
         DefaultTemplateIsUnchanged(root);
         Refusals(root);
+#if !defined(_WIN32)
+        FullDiskLeavesNothing(root / "full_disk");
+#endif
         LinesToBuild(root / "build_lines");
         NamesAsTyped(root / "names");
         for (tools::ProjectTemplate const& known : tools::ProjectTemplates())

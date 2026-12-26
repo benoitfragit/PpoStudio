@@ -28,6 +28,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -129,6 +130,15 @@ NamedValues OptimizerMetrics(double actorGradientNorm, double criticGradientNorm
 NamedValues PpoSettingsValues(core::PpoSettings const& settings);
 NamedValues PpoSettingsValues(TeamPpoSettings const& settings);
 
+/** @brief A journal set aside by a resume that could not continue it. */
+struct KeptJournal final
+{
+    /** @brief Where it is now, complete: `<name>.kept-<n><extension>`, a name that was free. */
+    std::filesystem::path file;
+    /** @brief Why it is not continued. */
+    std::string reason;
+};
+
 /**
  * @brief Appends events to a journal file.
  * @details Each event opens the file, appends its line and closes it: the line is on disk
@@ -148,8 +158,8 @@ public:
      * @details When the file holds a journal of the same task and channels, its history up
      * to that update is kept (events after it described a future the checkpoint never
      * reached) and a `weights` event is added if the weights differ; otherwise a new
-     * journal starts. The kept header then says how many environments the resumed run
-     * steps (setting "environments", absent for one); its other settings stay those of the
+     * journal starts and the former one is kept beside it (Kept). The kept header then says
+     * how many environments the resumed run steps (setting "environments", absent for one); its other settings stay those of the
      * run that started the journal. When events are dropped or that number changes, the
      * kept history is rewritten atomically before appending. The training time of the kept
      * history is added to the elapsed time of every new update, so the journal holds the
@@ -170,6 +180,8 @@ public:
     void WriteEvaluation(EvaluationRecord const& record);
 
     std::filesystem::path const& Path() const noexcept { return path_; }
+    /** @brief The former journal that Resume could not continue, if there was one. */
+    std::optional<KeptJournal> const& Kept() const noexcept { return kept_; }
 
 private:
     /** @brief Appends to a journal already holding a start event. */
@@ -181,6 +193,7 @@ private:
     std::vector<std::string> channelNames_;
     /** @brief Training time of the history a resumed journal keeps, added to new updates. */
     double elapsedOffset_ = 0.0;
+    std::optional<KeptJournal> kept_;
 };
 
 /**

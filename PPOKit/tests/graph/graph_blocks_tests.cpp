@@ -22,9 +22,14 @@
  * threads (ppokit/graph/parallel.hpp) give the outputs, the input gradients and the
  * accumulated parameter gradients of one thread, byte for byte; and one row of a dense layer
  * is the plain sum of each output, byte for byte.
+ *
+ * Plain arithmetic: a dense layer and a GRU of every small size give the bytes of the same
+ * formulas written one addition after the other, on zeros of both signs, denormal numbers,
+ * infinities and NaN too.
  */
 #include "ppokit/graph/blocks.hpp"
 
+#include "support/exact_values.hpp"
 #include "support/test_threads.hpp"
 
 #include <algorithm>
@@ -1366,6 +1371,235 @@ void EntityEncoderOnThreads()
     Check(same && shared, "entity encoder on threads: the encoded sets and the gradients are those of one thread, byte for byte");
 }
 
+/** @brief The formulas of a dense layer, one addition after the other; the gradients add to those given. */
+void PlainDense(Dense& layer, float const* input, float const* outputGradient, std::size_t rows, DensePasses& passes)
+{
+    std::size_t const inputs = layer.Inputs();
+    std::size_t const outputs = layer.Outputs();
+    passes.output.assign(rows * outputs, 0.F);
+    passes.inputGradient.assign(rows * inputs, 0.F);
+    for (std::size_t row = 0; row < rows; ++row)
+    {
+        float const* const x = input + row * inputs;
+        for (std::size_t out = 0; out < outputs; ++out)
+        {
+            float const* const weights = &layer.Weights().value[out * inputs];
+            float sum = layer.Biases().value[out];
+            for (std::size_t in = 0; in < inputs; ++in)
+            {
+                sum += weights[in] * x[in];
+            }
+            float const output = Activate(layer.ActivationKind(), sum);
+            passes.output[row * outputs + out] = output;
+            float const delta =
+                outputGradient[row * outputs + out] * ActivationSlope(layer.ActivationKind(), sum, output);
+            passes.biasGradient[out] += delta;
+            for (std::size_t in = 0; in < inputs; ++in)
+            {
+                passes.weightGradient[out * inputs + in] += delta * x[in];
+                passes.inputGradient[row * inputs + in] += delta * weights[in];
+            }
+        }
+    }
+}
+
+/** @brief Whether a dense layer on random values, gradients already accumulated included, gives PlainDense. */
+bool DenseIsPlain(std::size_t inputs, std::size_t outputs, std::size_t rows, Activation activation,
+    ppokit::tests::Extremes extremes, Parallel* threads, std::mt19937& rng)
+{
+    using ppokit::tests::ExactValues;
+    using ppokit::tests::SameValues;
+    Dense dense(inputs, outputs, activation);
+    dense.Reserve(rows);
+    dense.Weights().value = ExactValues(inputs * outputs, rng, extremes);
+    dense.Biases().value = ExactValues(outputs, rng, extremes);
+    DensePasses plain;
+    plain.weightGradient = dense.Weights().gradient = ExactValues(inputs * outputs, rng, extremes);
+    plain.biasGradient = dense.Biases().gradient = ExactValues(outputs, rng, extremes);
+    std::vector<float> const input = ExactValues(rows * inputs, rng, extremes);
+    std::vector<float> const outputGradient = ExactValues(rows * outputs, rng, extremes);
+    PlainDense(dense, input.data(), outputGradient.data(), rows, plain);
+    ParallelScope const scope(threads);
+    return SameValues(dense.Forward(input.data(), rows), plain.output)
+        && SameValues(dense.Backward(outputGradient.data()), plain.inputGradient)
+        && SameValues(dense.Weights().gradient, plain.weightGradient)
+        && SameValues(dense.Biases().gradient, plain.biasGradient);
+}
+
+void DenseIsPlainArithmetic()
+{
+    using ppokit::tests::Extremes;
+    std::mt19937 rng(47);
+    for (Extremes const extremes : {Extremes::Finite, Extremes::NonFinite})
+    {
+        bool small = true;
+        for (std::size_t size = 0; size < 9 * 9 * 9; ++size)
+        {
+            for (Activation const activation : {Activation::Identity, Activation::Tanh, Activation::Relu})
+            {
+                small = DenseIsPlain(1 + size % 9, 1 + size / 9 % 9, 1 + size / 81, activation, extremes, nullptr, rng)
+                    && small;
+            }
+        }
+        Check(small, "dense: 1 to 9 inputs, outputs and rows give the bytes of the plain formulas");
+
+        bool large = true;
+        bool shared = true;
+        struct Case final
+        {
+            std::size_t inputs;
+            std::size_t outputs;
+            std::size_t rows;
+        };
+        for (Case const& item : {Case{1, 9, 29130}, Case{9, 1, 29129}, Case{3, 5, 17479}, Case{6, 7, 6243},
+                 Case{66, 65, 67}, Case{33, 130, 129}})
+        {
+            large = DenseIsPlain(item.inputs, item.outputs, item.rows, Activation::Tanh, extremes, nullptr, rng) && large;
+            ppokit::tests::TestThreads threads(4);
+            large = DenseIsPlain(item.inputs, item.outputs, item.rows, Activation::Tanh, extremes, &threads, rng) && large;
+            shared = shared && threads.Runs() == 4;
+        }
+        Check(large && shared, "dense: large passes on 1 and 4 threads give the bytes of the plain formulas");
+    }
+}
+
+/** @brief What a pass of a GRU leaves: next states, input gradients, accumulated parameter gradients. */
+struct GruPass final
+{
+    std::vector<float> output;
+    std::vector<float> inputGradient;
+    /** @brief Gradients of the input weights, state weights, input biases and state biases. */
+    std::vector<float> gradients[4];
+};
+
+/** @brief The formulas of a GRU, one addition after the other; the gradients add to those given. */
+void PlainGru(Gru& gru, float const* input, std::vector<float const*> const& states, float const* outputGradient,
+    GruPass& pass)
+{
+    std::size_t const inputs = gru.Inputs();
+    std::size_t const width = gru.Width();
+    std::size_t const rows = states.size();
+    std::size_t const gates = 3 * width;
+    std::vector<float> const& inputWeights = gru.InputWeights().value;
+    std::vector<float> const& stateWeights = gru.StateWeights().value;
+    auto const sigmoid = [](float x) { return 1.F / (1.F + std::exp(-x)); };
+    std::vector<float> previous(rows * width);
+    std::vector<float> activated(rows * gates);
+    std::vector<float> stateCandidate(rows * width);
+    pass.output.assign(rows * width, 0.F);
+    pass.inputGradient.assign(rows * inputs, 0.F);
+    for (std::size_t row = 0; row < rows; ++row)
+    {
+        std::copy_n(states[row] != nullptr ? states[row] : &pass.output[(row - 1) * width], width, &previous[row * width]);
+        std::vector<float> inputTerms = gru.InputBiases().value;
+        std::vector<float> stateTerms = gru.StateBiases().value;
+        for (std::size_t out = 0; out < gates; ++out)
+        {
+            for (std::size_t in = 0; in < inputs; ++in)
+            {
+                inputTerms[out] += inputWeights[out * inputs + in] * input[row * inputs + in];
+            }
+            for (std::size_t in = 0; in < width; ++in)
+            {
+                stateTerms[out] += stateWeights[out * width + in] * previous[row * width + in];
+            }
+        }
+        for (std::size_t unit = 0; unit < width; ++unit)
+        {
+            float* const gate = &activated[row * gates + unit];
+            float const reset = gate[0] = sigmoid(inputTerms[unit] + stateTerms[unit]);
+            float const update = gate[width] = sigmoid(inputTerms[width + unit] + stateTerms[width + unit]);
+            stateCandidate[row * width + unit] = stateTerms[2 * width + unit];
+            float const candidate = gate[2 * width] =
+                std::tanh(inputTerms[2 * width + unit] + reset * stateTerms[2 * width + unit]);
+            pass.output[row * width + unit] = (1.F - update) * candidate + update * previous[row * width + unit];
+        }
+    }
+    std::vector<float> carried(width);
+    std::vector<float> inputDelta(gates);
+    std::vector<float> stateDelta(gates);
+    // Sequence after sequence, each from its last row to its first.
+    for (std::size_t first = 0, last = 0; first < rows; first = last)
+    {
+        for (last = first + 1; last < rows && states[last] == nullptr;) ++last;
+        std::fill(carried.begin(), carried.end(), 0.F);
+        for (std::size_t row = last; row-- > first;)
+        {
+            for (std::size_t unit = 0; unit < width; ++unit)
+            {
+                float const* const gate = &activated[row * gates + unit];
+                float const reset = gate[0];
+                float const update = gate[width];
+                float const candidate = gate[2 * width];
+                float const total = outputGradient[row * width + unit] + carried[unit];
+                float const dCandidate = total * (1.F - update) * (1.F - candidate * candidate);
+                inputDelta[unit] = stateDelta[unit] =
+                    dCandidate * stateCandidate[row * width + unit] * reset * (1.F - reset);
+                inputDelta[width + unit] = stateDelta[width + unit] =
+                    total * (previous[row * width + unit] - candidate) * update * (1.F - update);
+                inputDelta[2 * width + unit] = dCandidate;
+                stateDelta[2 * width + unit] = dCandidate * reset;
+                carried[unit] = total * update;
+            }
+            for (std::size_t out = 0; out < gates; ++out)
+            {
+                pass.gradients[2][out] += inputDelta[out];
+                pass.gradients[3][out] += stateDelta[out];
+                for (std::size_t in = 0; in < inputs; ++in)
+                {
+                    pass.gradients[0][out * inputs + in] += inputDelta[out] * input[row * inputs + in];
+                    pass.inputGradient[row * inputs + in] += inputWeights[out * inputs + in] * inputDelta[out];
+                }
+                for (std::size_t in = 0; in < width; ++in)
+                {
+                    pass.gradients[1][out * width + in] += stateDelta[out] * previous[row * width + in];
+                    carried[in] += stateWeights[out * width + in] * stateDelta[out];
+                }
+            }
+        }
+    }
+}
+
+/** @brief A GRU of 1 to 9 inputs, units and rows (one sequence, then a second one started in the pass) is PlainGru. */
+void GruIsPlainArithmetic()
+{
+    using ppokit::tests::ExactValues;
+    using ppokit::tests::Extremes;
+    using ppokit::tests::SameValues;
+    std::mt19937 rng(53);
+    bool same = true;
+    for (std::size_t size = 0; size < 2 * 9 * 9 * 9; ++size)
+    {
+        Extremes const extremes = size % 2 == 0 ? Extremes::Finite : Extremes::NonFinite;
+        std::size_t const inputs = 1 + size / 2 % 9;
+        std::size_t const width = 1 + size / 18 % 9;
+        std::size_t const rows = 1 + size / 162;
+        Gru gru(inputs, width);
+        gru.Reserve(rows);
+        Parameter* const parameters[] = {&gru.InputWeights(), &gru.StateWeights(), &gru.InputBiases(), &gru.StateBiases()};
+        GruPass plain;
+        for (std::size_t tensor = 0; tensor < 4; ++tensor)
+        {
+            parameters[tensor]->value = ExactValues(parameters[tensor]->value.size(), rng, extremes);
+            parameters[tensor]->gradient = ExactValues(parameters[tensor]->value.size(), rng, extremes);
+            plain.gradients[tensor] = parameters[tensor]->gradient;
+        }
+        std::vector<float> const input = ExactValues(rows * inputs, rng, extremes);
+        std::vector<float> const outputGradient = ExactValues(rows * width, rng, extremes);
+        std::vector<float> const start = ExactValues(width, rng, extremes);
+        std::vector<float const*> states(rows, nullptr);
+        states[0] = states[rows / 2] = start.data();
+        PlainGru(gru, input.data(), states, outputGradient.data(), plain);
+        same = SameValues(gru.Forward(input.data(), states.data(), 0, rows), plain.output)
+            && SameValues(gru.Backward(outputGradient.data()), plain.inputGradient) && same;
+        for (std::size_t tensor = 0; tensor < 4; ++tensor)
+        {
+            same = same && SameValues(parameters[tensor]->gradient, plain.gradients[tensor]);
+        }
+    }
+    Check(same, "gru: 1 to 9 inputs, units and rows give the bytes of the plain formulas");
+}
+
 int main()
 {
     DenseGradients();
@@ -1390,6 +1624,8 @@ int main()
     DenseOnThreads();
     DenseRowIsThePlainSum();
     EntityEncoderOnThreads();
+    DenseIsPlainArithmetic();
+    GruIsPlainArithmetic();
     if (failures != 0)
     {
         std::cerr << failures << " graph block check(s) failed\n";

@@ -88,6 +88,16 @@ std::string AvailableSuites(std::vector<eval::EvaluationSuite> const& suites)
     return ". Available: " + names;
 }
 
+void RequireNewSuiteName(std::vector<std::filesystem::path> const& files, std::vector<eval::EvaluationSuite> const& suites)
+{
+    for (std::size_t former = 0; former + 1 < suites.size(); ++former)
+    {
+        if (suites[former].name != suites.back().name) continue;
+        throw std::runtime_error(files.at(former).string() + " and " + files.at(suites.size() - 1).filename().string()
+            + " both name their suite '" + suites.back().name + "': give each its own \"suite\" name, or remove one");
+    }
+}
+
 void WriteText(std::filesystem::path const& path, std::string const& text, char const* what)
 {
     // Binary: the bytes are the file. A `.bak` beside an exported header or a report is the user's.
@@ -235,6 +245,7 @@ std::vector<eval::EvaluationSuite> ProjectSuites(schema::Project const& project,
     for (fs::path const& file : files)
     {
         suites.push_back(eval::LoadEvaluationSuite(file, task.metrics));
+        RequireNewSuiteName(files, suites);
     }
     return suites;
 }
@@ -578,6 +589,12 @@ std::vector<Variant> ReadVariants(Json const& root, char const* key, char const*
         {
             throw std::runtime_error(source.string() + ": every entry of \"" + key
                 + "\" has a \"name\" made of letters, digits, '_', '-' and '.'");
+        }
+        for (auto const& entry : item.items())
+        {
+            if (entry.key() == "name" || entry.key() == values) continue;
+            throw std::runtime_error(source.string() + ": unknown key '" + entry.key() + "' in \"" + key + "\"."
+                + item.at("name").get<std::string>() + ": an entry has \"name\" and \"" + values + "\"");
         }
         Variant variant{item.at("name").get<std::string>(), item.value(values, Json::object())};
         if (!variant.values.is_object())
@@ -1029,6 +1046,45 @@ SweepReference ReadReference(Json const& reference, SweepSpec const& spec, fs::p
         ReferenceName(reference, "weights", spec.weights, source)};
 }
 
+/** @brief The name of a run, and of its folder in the output. */
+std::string RunName(Variant const& settings, Variant const& weights, std::uint64_t seed)
+{
+    return settings.name + "__" + weights.name + "__seed" + std::to_string(seed);
+}
+
+/**
+ * @brief Refuses a sweep of which two runs would share a folder.
+ * @throws std::runtime_error naming the seed listed twice, or the two configurations.
+ */
+void RequireOwnFolders(SweepSpec const& spec, fs::path const& source)
+{
+    std::set<std::uint64_t> seeds;
+    for (std::uint64_t const seed : spec.seeds)
+    {
+        if (seeds.insert(seed).second) continue;
+        throw std::runtime_error(source.string() + ": \"seeds\" lists " + std::to_string(seed)
+            + " twice: list each seed once");
+    }
+    std::map<std::string, std::string> folders;
+    for (Variant const& settings : spec.settings)
+    {
+        for (Variant const& weights : spec.weights)
+        {
+            std::string folder = RunName(settings, weights, spec.seeds.front());
+#if defined(_WIN32)
+            // Names that differ by their case alone are one folder.
+            std::transform(folder.begin(), folder.end(), folder.begin(),
+                [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+#endif
+            std::string const configuration = settings.name + " / " + weights.name;
+            auto const [former, added] = folders.emplace(folder, configuration);
+            if (added) continue;
+            throw std::runtime_error(source.string() + ": the configurations " + former->second + " and " + configuration
+                + " would share the folder " + RunName(settings, weights, spec.seeds.front()) + ": rename one of them");
+        }
+    }
+}
+
 SweepSpec ReadSweep(fs::path const& path, fs::path const& project)
 {
     Json const root = ReadJson(path);
@@ -1089,6 +1145,7 @@ SweepSpec ReadSweep(fs::path const& path, fs::path const& project)
         spec.threads = Count(root.at("threads").dump(), "threads", false);
     }
     if (root.contains("reference")) spec.reference = ReadReference(root.at("reference"), spec, path);
+    RequireOwnFolders(spec, path);
     return spec;
 }
 
@@ -1306,8 +1363,17 @@ bool TriedItsSettings(Json const& result, std::uint64_t updates)
     return !StoppedBeforeTheBudget(result, updates) && (evaluated == 0 || evaluated == GatesNotPassed);
 }
 
+/** @brief Whether the finished run of `result` was asked the same as `run`, whatever the order of the keys. */
+bool AskedTheSame(Json const& result, SweepSpec const& spec, SweepRun const& run)
+{
+    nlohmann::json asked = result.at("request");
+    // A run that also evaluated during training trained the same way: it has its final score too.
+    if (!spec.RanksSpeed() && asked.is_object()) asked.erase("evaluates_during_training");
+    return asked == nlohmann::json(RunRequest(spec, run));
+}
+
 /**
- * @brief Refuses to compare finished runs that another version of the spec asked for.
+ * @brief Refuses to publish or compare finished runs that another version of the spec asked for.
  * @throws std::runtime_error naming the first run made with other updates, suite or values.
  * @return How many finished runs do not record their request (written by an older version).
  */
@@ -1324,14 +1390,73 @@ std::size_t CheckFinishedRuns(SweepSpec const& spec, std::vector<SweepRun> const
                 "suite passed: choose another \"output\"");
         }
         if (!result.contains("request")) ++unrecorded;
-        else if (result.at("request") != RunRequest(spec, run))
+        else if (!AskedTheSame(result, spec, run))
         {
             throw std::runtime_error("sweep: " + run.name
-                + " was run with other \"updates\", \"suite\", \"rank_by\" or values: it cannot be compared with the others. Choose "
+                + " was run with other \"updates\", \"suite\", \"rank_by\" or values: its result does not answer this sweep. Choose "
                   "another \"output\", or remove its result.json to run it again");
         }
     }
     return unrecorded;
+}
+
+/** @brief Whether two files say the same: the same JSON for JSON files, the same bytes for the others. */
+bool SameContent(fs::path const& left, fs::path const& right)
+{
+    auto const bytes = [](fs::path const& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    std::string const first = bytes(left);
+    std::string const second = bytes(right);
+    if (first == second) return true;
+    if (left.extension() != ".json") return false;
+    nlohmann::json const one = nlohmann::json::parse(first, nullptr, false);
+    nlohmann::json const other = nlohmann::json::parse(second, nullptr, false);
+    return !one.is_discarded() && !other.is_discarded() && one == other;
+}
+
+/**
+ * @brief What changed in the project since the snapshot a resumed sweep keeps, for a note.
+ * @param base The snapshot (StagedSnapshot).
+ * @param suite The suite that ranks the runs.
+ * @return Names of files and of the suite, separated by ", "; empty when nothing the runs read changed.
+ * @throws std::runtime_error when the snapshot is of another project.
+ */
+std::string ChangedSince(fs::path const& base, fs::path const& project, std::string const& suite)
+{
+    schema::Project const kept = schema::LoadProject(base);
+    schema::Project const current = schema::LoadProject(project);
+    if (kept.name != current.name)
+    {
+        throw std::runtime_error("sweep: " + base.parent_path().string() + " holds the runs of the project '" + kept.name
+            + "', not of '" + current.name + "': choose another \"output\"");
+    }
+    std::vector<fs::path> files{current.Task().lexically_relative(current.root),
+        current.Network().lexically_relative(current.root), current.Training().lexically_relative(current.root)};
+    for (NamedFile const& named : FilesNamedBy(current)) files.push_back(named.path);
+    std::string changed;
+    auto const add = [&changed](std::string const& what) { changed += (changed.empty() ? "" : ", ") + what; };
+    for (fs::path const& file : files)
+    {
+        std::error_code missing;
+        bool const now = fs::is_regular_file(current.root / file, missing);
+        if (now != fs::is_regular_file(kept.root / file, missing)
+            || (now && !SameContent(current.root / file, kept.root / file)))
+            add(file.generic_string());
+    }
+    auto const identity = [&suite](schema::Project const& of) -> std::string {
+        try
+        {
+            return eval::SuiteSha256(RankingSuite(ProjectSuites(of, schema::LoadTaskSchema(of.Task())), suite));
+        }
+        catch (std::exception const&)
+        {
+            return {}; // A suite that no longer reads has changed.
+        }
+    };
+    if (identity(kept) != identity(current)) add("the suite '" + suite + "'");
+    return changed;
 }
 
 /** @brief The figures of one configuration over the seeds of the sweep, in the order of the spec. */
@@ -1421,6 +1546,7 @@ Json Summarize(SweepSpec const& spec, std::vector<SweepRun> const& runs)
             std::size_t completedEarly = 0;
             std::size_t untried = 0;
             std::size_t neverPassed = 0;
+            std::size_t stoppedUnrecorded = 0;
             editor::TuneRungResult figures;
             Json seeds = Json::array();
             for (SweepRun const& run : runs)
@@ -1442,6 +1568,7 @@ Json Summarize(SweepSpec const& spec, std::vector<SweepRun> const& runs)
                 if (StoppedBeforeTheBudget(result, spec.updates))
                 {
                     ++stoppedEarly;
+                    stoppedUnrecorded += result.contains("request") ? 0 : 1;
                     continue;
                 }
                 completedEarly += result.value("curriculum_completed", false) ? 1 : 0;
@@ -1472,6 +1599,8 @@ Json Summarize(SweepSpec const& spec, std::vector<SweepRun> const& runs)
                 {"transitions", transitions}, {"train_seconds", seconds},
                 {"transitions_per_second", seconds > 0.0 ? transitions / seconds : 0.0}});
             if (spec.RanksSpeed()) configurations.back()["never_passed"] = neverPassed;
+            // Written only when there are some: these may have been asked for fewer updates.
+            if (stoppedUnrecorded != 0) configurations.back()["stopped_early_unrecorded"] = stoppedUnrecorded;
             scored.push_back({settings.name, weights.name, figures, untried});
             ranked.push_back(std::move(figures));
         }
@@ -1559,7 +1688,11 @@ std::string FormatSummary(Json const& summary)
         if (stopped != 0)
         {
             text << "  " << name << ": " << stopped << (stopped == 1 ? " run" : " runs") << " stopped before update "
-                 << budget << " (a time limit): counted as failed seeds, see their run.log\n";
+                 << budget
+                 << (configuration.contains("stopped_early_unrecorded")
+                            ? " (a time limit, or fewer updates asked by an older version of the sweep)"
+                            : " (a time limit)")
+                 << ": counted as failed seeds, see their run.log\n";
         }
         if (completed != 0)
         {
@@ -1690,13 +1823,14 @@ int Sweep(int argc, char** argv)
                 run.settings = &settings;
                 run.weights = &weights;
                 run.seed = seed;
-                run.name = settings.name + "__" + weights.name + "__seed" + std::to_string(seed);
+                run.name = RunName(settings, weights, seed);
                 run.folder = spec.output / run.name;
                 runs.push_back(std::move(run));
             }
         }
     }
-    std::size_t const unrecorded = spec.reference || spec.RanksSpeed() ? CheckFinishedRuns(spec, runs) : 0;
+    std::size_t const unrecorded = CheckFinishedRuns(spec, runs);
+    std::string const changed = keepsSnapshot ? ChangedSince(base, project, spec.suite) : std::string();
     std::vector<SweepRun const*> pending;
     for (SweepRun const& run : runs)
     {
@@ -1714,11 +1848,17 @@ int Sweep(int argc, char** argv)
             std::cout << "  " << spec.seeds.size() << (spec.seeds.size() == 1 ? " seed" : " seeds")
                       << " cannot show a difference: list at least " << fewest << ".\n";
         }
-        if (unrecorded != 0)
-        {
-            std::cout << "  " << unrecorded << " finished runs do not record what they were asked: check that \"updates\", "
-                      << "\"suite\" and the values have not changed since.\n";
-        }
+    }
+    if (unrecorded != 0)
+    {
+        std::cout << "  " << unrecorded << (unrecorded == 1 ? " finished run does" : " finished runs do")
+                  << " not record what they were asked (an older version made them) and are used as they are: check that "
+                     "\"updates\", \"suite\" and the values have not changed since.\n";
+    }
+    if (!changed.empty())
+    {
+        std::cout << "  The project changed since this sweep started (" << changed << "): every run, new ones included, "
+                     "uses the copy made then. Choose another \"output\" to sweep the project as it is now.\n";
     }
     std::size_t next = 0;
     std::vector<std::string> failures;
@@ -1751,7 +1891,14 @@ int Sweep(int argc, char** argv)
     WriteJson(spec.output / "summary.json", summary, "sweep summary");
     std::string const text = FormatSummary(summary);
     WriteText(spec.output / "summary.txt", text, "sweep summary");
-    std::cout << text;
+    std::cout << text << std::flush;
+    Json const& configurations = summary.at("configurations");
+    if (std::all_of(configurations.begin(), configurations.end(),
+            [](Json const& configuration) { return configuration.at("evaluated").get<std::size_t>() == 0; }))
+    {
+        throw std::runtime_error("sweep: no run was evaluated, so nothing is ranked: read the run.log files in "
+            + spec.output.string() + ", correct the project or the settings, then start again in another output folder");
+    }
     return failures.empty() ? 0 : 1;
 }
 
@@ -2172,8 +2319,8 @@ void PrintTuneResult(editor::TuneDocument const& document, fs::path const& proje
     {
         std::cout << "  " << line << '\n';
     }
-    std::cout << "Nothing was changed. To write these settings into training.json: ppokit-run tune --project \""
-              << project.string() << "\" --apply\n";
+    std::cout << "Nothing was changed. To write these settings into training.json: ppokit-run tune --project "
+              << QuotedPath(project) << " --apply\n";
 }
 
 /**

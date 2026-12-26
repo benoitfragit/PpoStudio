@@ -259,7 +259,7 @@ Project LoadProject(std::filesystem::path const& input)
         document, {"schema", "name", "program", "settings", "networkEditable", "journal", "libraries", "checkpoints", "runProfile",
             "learnerSettings", "controlProtocol", "externalCurriculum", "externalCurriculumProgress", "curriculumEnabled"},
         "", errors);
-    if (document.value("schema", std::string()) != ProjectSchema)
+    if (!document.contains("schema") || document.at("schema") != ProjectSchema)
     {
         errors.Fail("schema", std::string("must be \"") + ProjectSchema + "\"");
     }
@@ -302,8 +302,10 @@ Project LoadProject(std::filesystem::path const& input)
         Json const& libraries = document.at("libraries");
         detail::RequireObject(libraries, "libraries", errors);
         detail::RequireKnownKeys(libraries, {"environment", "network"}, "libraries", errors);
-        project.environmentLibrary = libraries.value("environment", std::string());
-        project.networkLibrary = libraries.value("network", std::string());
+        if (libraries.contains("environment"))
+            project.environmentLibrary = detail::RequireString(libraries.at("environment"), "libraries.environment", errors);
+        if (libraries.contains("network"))
+            project.networkLibrary = detail::RequireString(libraries.at("network"), "libraries.network", errors);
         MigrateBuiltInNetwork(project);
     }
     if (document.contains("checkpoints"))

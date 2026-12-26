@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <sstream>
 #include <string>
 
@@ -314,6 +315,71 @@ void ResumedJournal()
     Check(LoadRunLog(path).updates.empty() && LoadRunLog(path).header.task == "another task",
         "resume: another task starts a new journal");
     std::filesystem::remove(path);
+    std::filesystem::remove(path.parent_path() / "ppokit_run_log_resume.kept-1.jsonl");
+}
+
+std::string ReadBytes(std::filesystem::path const& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    std::stringstream text;
+    text << file.rdbuf();
+    return text.str();
+}
+
+/** @brief A journal that a resume cannot continue is kept whole under a free name; an empty one is not. */
+void KeptJournals()
+{
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_run_log_kept";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    std::filesystem::path const path = folder / "metrics.jsonl";
+    RunHeader header;
+    header.task = "flight";
+    header.channels = {{"progress", "Progress", 1.0}};
+    auto const write = [&path](std::string const& text) { std::ofstream(path, std::ios::binary) << text; };
+    auto const files = [&folder] {
+        auto const entries = std::filesystem::directory_iterator(folder);
+        return std::distance(begin(entries), end(entries));
+    };
+
+    { RunLogWriter first(path, header); }
+    std::string const start = ReadBytes(path);
+    Check(!RunLogWriter::Resume(path, header, 1).Kept() && files() == 1, "resume: a journal it continues is not set aside");
+    write(start + "{\"event\":\"upd");
+    Check(!RunLogWriter::Resume(path, header, 1).Kept() && ReadBytes(path) == start,
+        "resume: the unfinished last line of a killed run is dropped, the rest is continued");
+    write(start + "\n");
+    Check(!RunLogWriter::Resume(path, header, 1).Kept(), "resume: an empty line is no damage");
+
+    std::string const damaged = start + "garbage\n";
+    write(damaged);
+    auto const kept = RunLogWriter::Resume(path, header, 1).Kept();
+    Check(kept && kept->file == folder / "metrics.kept-1.jsonl" && kept->reason.find("line 2") != std::string::npos
+            && ReadBytes(kept->file) == damaged && ReadBytes(path) == start,
+        "resume: an unreadable journal is kept beside the new one, with the line that is damaged");
+    header.channels.push_back({"bonus", "Bonus", 1.0});
+    auto const other = RunLogWriter::Resume(path, header, 1).Kept();
+    Check(other && other->file == folder / "metrics.kept-2.jsonl" && ReadBytes(other->file) == start
+            && ReadBytes(folder / "metrics.kept-1.jsonl") == damaged,
+        "resume: so is one of other channels, and what was kept before is not overwritten");
+
+    write("{\"sche");
+    Check(!RunLogWriter::Resume(path, header, 1).Kept() && files() == 3,
+        "resume: a journal killed at its first event holds nothing to keep");
+    write(damaged);
+    std::filesystem::permissions(path, std::filesystem::perms::owner_write);
+    if (!std::ifstream(path)) // an administrator, or Windows, reads it all the same
+    {
+        bool refused = false;
+        try { (void)RunLogWriter::Resume(path, header, 1); }
+        catch (std::runtime_error const&) { refused = true; }
+        std::filesystem::permissions(path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+        Check(refused && ReadBytes(path) == damaged, "resume: a journal that cannot be read is not erased");
+    }
+    std::filesystem::permissions(path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+    std::filesystem::remove(path);
+    Check(!RunLogWriter::Resume(path, header, 1).Kept() && std::filesystem::exists(path), "resume: a missing journal starts anew");
+    std::filesystem::remove_all(folder);
 }
 
 } // namespace
@@ -327,6 +393,7 @@ int main()
         BoundedReturns();
         JournalRoundTrip();
         ResumedJournal();
+    KeptJournals();
     }
     catch (std::exception const& error)
     {

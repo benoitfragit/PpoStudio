@@ -49,8 +49,6 @@ namespace {
 
 /** @brief Width of the menu, in pixels at the studio font size. */
 constexpr float NavigationWidth = 190.F;
-/** @brief Console lines kept in the window (the program's full history is its journal). */
-constexpr std::size_t MaximumConsoleLines = editor::Process::MaximumLines;
 /** @brief Least height of the lines of the Console page, in lines of text. */
 constexpr float MinimumConsoleLines = 8.F;
 /** @brief Width of the search field of the Console page, in font sizes. */
@@ -646,7 +644,7 @@ void ProjectWindow::ReportUnreadable(Section section, std::string const& file, s
     std::string line = "! " + file + ": " + error;
     if (std::find(unreadableSaid_.begin(), unreadableSaid_.end(), line) == unreadableSaid_.end())
     {
-        console_.push_back(line);
+        console_.Add(line);
         unreadableSaid_.push_back(std::move(line));
     }
 }
@@ -849,7 +847,7 @@ void ProjectWindow::ReadProgramLine(std::string line)
         weightsGiven_ = false;
         editor::RewardWeightsTaken(project_);
     }
-    console_.push_back(std::move(line));
+    console_.Add(std::move(line));
 }
 
 void ProjectWindow::ReadRewardWeights()
@@ -1181,7 +1179,7 @@ bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& sui
     playWatched_ = false;
     gameClosed_.clear();
     consoleCommand_ = ConsoleCommandPrefix + publicCommand;
-    console_.push_back(consoleCommand_);
+    console_.Add(consoleCommand_);
     loadedModel_.StartRun();
     Report(std::string(Verb(command)) + (unsaved ? " (changes saved first)." : ".") + curriculumNote, false);
     if (command == schema::ProjectCommand::Train)
@@ -1286,7 +1284,7 @@ bool ProjectWindow::LaunchTimeline(std::string const& suite)
         control_ = std::move(session);
         dashboard_->SetSupervisor(nullptr);
         consoleCommand_ = ConsoleCommandPrefix + publicCommand;
-        console_.push_back(consoleCommand_);
+        console_.Add(consoleCommand_);
     }
     catch (std::exception const& error)
     {
@@ -1388,7 +1386,7 @@ bool ProjectWindow::LaunchSearch(std::function<std::vector<std::string>()> const
         control_.reset();
         dashboard_->SetSupervisor(nullptr);
         consoleCommand_ = ConsoleCommandPrefix + editor::QuoteCommandLine(program, arguments);
-        console_.push_back(consoleCommand_);
+        console_.Add(consoleCommand_);
     }
     catch (std::exception const& error)
     {
@@ -1543,7 +1541,7 @@ void ProjectWindow::PollViewerOutput()
     {
         if (line.rfind(prefix, 0) != 0) continue;
         viewerMessage_ = line.substr(prefix.size());
-        console_.push_back(std::move(line));
+        console_.Add(std::move(line));
     }
     if (!ended || !replayViewerWatched_) return;
     replayViewerWatched_ = false;
@@ -1592,15 +1590,12 @@ void ProjectWindow::Poll()
         process_.Kill();
     }
     for (std::string& line : process_.TakeLines()) ReadProgramLine(std::move(line));
-    if (console_.size() > MaximumConsoleLines)
-    {
-        console_.erase(console_.begin(), console_.begin() + static_cast<std::ptrdiff_t>(console_.size() - MaximumConsoleLines));
-    }
+    console_.Trim();
     if (running_ && !process_.Running())
     {
         int const code = process_.ExitCode().value_or(-1);
         for (std::string& line : process_.TakeLines()) ReadProgramLine(std::move(line));
-        console_.push_back("< exit code " + std::to_string(code));
+        console_.Add("< exit code " + std::to_string(code));
         if (*running_ == schema::ProjectCommand::Train) StartOverOnlyOnce();
         std::string const what = timelineRunning_ ? "The timeline build"
             : (trialRunning_ ? "The trial" : tuneRunning_ ? "The search of settings" : *running_ == schema::ProjectCommand::Inference ? "Play" : schema::CommandName(*running_));
@@ -3875,19 +3870,20 @@ std::vector<std::string> ProjectWindow::TimelineConsole() const
 
 std::vector<std::string> ProjectWindow::ConsoleSince(char const* commandWord) const
 {
-    for (std::size_t line = console_.size(); line-- > 0;)
+    std::vector<std::string> const& lines = console_.Lines();
+    for (std::size_t line = lines.size(); line-- > 0;)
     {
-        if (console_[line].rfind(ConsoleCommandPrefix, 0) == 0 && console_[line].find(commandWord) != std::string::npos)
+        if (lines[line].rfind(ConsoleCommandPrefix, 0) == 0 && lines[line].find(commandWord) != std::string::npos)
         {
-            return std::vector<std::string>(console_.begin() + static_cast<std::ptrdiff_t>(line + 1), console_.end());
+            return std::vector<std::string>(lines.begin() + static_cast<std::ptrdiff_t>(line + 1), lines.end());
         }
     }
     // The first lines of a long run have left the console, its command with them: what is left is all its own.
     bool const longRun = consoleCommand_.find(commandWord) != std::string::npos
-        && std::none_of(console_.begin(), console_.end(),
+        && std::none_of(lines.begin(), lines.end(),
             [](std::string const& line) { return line.rfind(ConsoleCommandPrefix, 0) == 0; });
-    std::size_t const start = longRun ? 0 : console_.size();
-    return std::vector<std::string>(console_.begin() + static_cast<std::ptrdiff_t>(start), console_.end());
+    std::size_t const start = longRun ? 0 : lines.size();
+    return std::vector<std::string>(lines.begin() + static_cast<std::ptrdiff_t>(start), lines.end());
 }
 
 std::vector<core::PpoParameter> ProjectWindow::IdleSettings() const
@@ -4182,7 +4178,8 @@ void ProjectWindow::OpenTrainingSetting(std::string const& setting)
 
 void ProjectWindow::DrawLastConsoleLine()
 {
-    if (console_.empty())
+    std::vector<std::string> const& lines = console_.Lines();
+    if (lines.empty())
     {
         return;
     }
@@ -4195,30 +4192,14 @@ void ProjectWindow::DrawLastConsoleLine()
     std::size_t const capacity = static_cast<std::size_t>(std::max(available / ImGui::CalcTextSize("0").x, 32.F));
     PopMonoFont();
     // The mark of the end ("< exit code 0") tells nothing the status does not say.
-    bool const ended = console_.size() > 1 && console_.back().rfind("< ", 0) == 0;
-    std::string const shown = editor::ShortenText(ended ? console_[console_.size() - 2] : console_.back(), capacity - 3, false);
+    bool const ended = lines.size() > 1 && lines.back().rfind("< ", 0) == 0;
+    std::string const shown = editor::ShortenText(ended ? lines[lines.size() - 2] : lines.back(), capacity - 3, false);
     MonoText(shown.c_str(), FaintText);
     ImGui::SameLine(ImGui::GetCursorPosX() + available + ImGui::GetStyle().ItemSpacing.x);
     if (ImGui::TextLink("Open console"))
     {
         section_ = Section::Console;
     }
-}
-
-std::vector<std::size_t> ProjectWindow::ConsoleShown(ConsoleFilter filter, std::string const& search) const
-{
-    std::vector<std::size_t> shown;
-    for (std::size_t line = 0; line < console_.size(); ++line)
-    {
-        editor::ConsoleLine const sorted = editor::ClassifyConsoleLine(console_[line]);
-        bool const kept = filter == ConsoleFilter::All || (filter == ConsoleFilter::Evaluations && sorted.evaluation)
-            || (filter == ConsoleFilter::Warnings && sorted.warning);
-        if (kept && editor::ConsoleLineContains(console_[line], search))
-        {
-            shown.push_back(line);
-        }
-    }
-    return shown;
 }
 
 void ProjectWindow::FilterConsole(ConsoleFilter filter, std::string const& search)
@@ -4234,28 +4215,28 @@ void ProjectWindow::DrawConsole()
     if (BeginViewColumn("console"))
     {
         std::string const search = consoleSearch_.data();
-        std::vector<std::size_t> const shown = ConsoleShown(consoleFilter_, search);
+        std::vector<std::size_t> const& shown = console_.Shown(consoleFilter_, search);
         std::optional<std::size_t> const action = ViewHeader("Console",
             "Everything the program writes while it trains, evaluates or plays.",
             {{"Copy", "Copy the lines shown to the clipboard.", !shown.empty()},
-                {"Clear", "Empty the console.", !console_.empty()}});
+                {"Clear", "Empty the console.", !console_.Lines().empty()}});
         if (action == std::optional<std::size_t>(0))
         {
             std::string text;
             for (std::size_t const line : shown)
             {
-                text += console_[line] + "\n";
+                text += console_.Lines()[line] + "\n";
             }
             ImGui::SetClipboardText(text.c_str());
         }
         else if (action == std::optional<std::size_t>(1))
         {
-            console_.clear();
+            console_.Clear();
         }
         DrawConsoleFilters();
         float const height = std::max(bottom - ImGui::GetCursorScreenPos().y - ImGui::GetStyle().WindowPadding.y,
             ImGui::GetTextLineHeightWithSpacing() * MinimumConsoleLines);
-        DrawConsoleLines(action == std::optional<std::size_t>(1) ? std::vector<std::size_t>() : shown, height);
+        DrawConsoleLines(height);
     }
     EndViewColumn();
 }
@@ -4279,7 +4260,7 @@ void ProjectWindow::DrawConsoleFilters()
     {
         // The count follows the search, so that a tab says what it will show.
         std::string const label = std::string(choice.label) + " \xC2\xB7 "
-            + std::to_string(ConsoleShown(choice.filter, search).size()) + "###console-" + choice.label;
+            + std::to_string(console_.Shown(choice.filter, search).size()) + "###console-" + choice.label;
         if (!first)
         {
             ImGui::SameLine(0.F, 0.F);
@@ -4290,24 +4271,26 @@ void ProjectWindow::DrawConsoleFilters()
             consoleFilter_ = choice.filter;
         }
     }
-    ImGui::SameLine();
+    ContinueLine(ImGui::GetFontSize() * ConsoleSearchWidthInEms);
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * ConsoleSearchWidthInEms);
     ImGui::InputTextWithHint("##console-search", "Find in the console\xE2\x80\xA6", consoleSearch_.data(), consoleSearch_.size());
-    ImGui::SameLine();
+    ContinueLine(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Follow the end").x);
     ImGui::Checkbox("Follow the end", &followConsole_);
     ItemTooltip("Keep the last line in view while the program writes.");
     ImGui::Spacing();
 }
 
-void ProjectWindow::DrawConsoleLines(std::vector<std::size_t> const& shown, float height)
+void ProjectWindow::DrawConsoleLines(float height)
 {
+    // The filters above may have changed what is shown.
+    std::vector<std::size_t> const& shown = console_.Shown(consoleFilter_, consoleSearch_.data());
     ImGui::PushStyleColor(ImGuiCol_ChildBg, PanelSurface);
     ImGui::BeginChild("console-lines", ImVec2(0.F, height),
         ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_HorizontalScrollbar);
     ImGui::PopStyleColor();
     if (shown.empty())
     {
-        MutedWrapped(console_.empty() ? "Nothing yet: the program writes here once it is started."
+        MutedWrapped(console_.Lines().empty() ? "Nothing yet: the program writes here once it is started."
                                       : "No line matches this filter and this search.");
     }
     PushMonoFont();
@@ -4317,7 +4300,7 @@ void ProjectWindow::DrawConsoleLines(std::vector<std::size_t> const& shown, floa
     {
         for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
         {
-            std::string const& text = console_[shown[static_cast<std::size_t>(row)]];
+            std::string const& text = console_.Lines()[shown[static_cast<std::size_t>(row)]];
             editor::ConsoleLine const sorted = editor::ClassifyConsoleLine(text);
             // Green for good news, amber for what to look at, muted for the studio's own lines.
             ImVec4 color = ImGui::GetStyleColorVec4(ImGuiCol_Text);

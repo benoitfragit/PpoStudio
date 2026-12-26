@@ -706,6 +706,107 @@ void RehearsalWeightsAreValidated()
     std::filesystem::remove(file);
 }
 
+/** @brief What refuses a curriculum file whose stages are `stages`, with `keys` before them; empty when it is read. */
+std::string CurriculumRefusal(std::string const& stages, std::string const& keys = {})
+{
+    std::filesystem::path const file = std::filesystem::temp_directory_path() / "ppokit_curriculum_keys.json";
+    std::ofstream(file, std::ios::trunc) << R"({"schema": "ppokit.curriculum/1", )" << keys << R"("stages": )" << stages << "}";
+    std::string message;
+    try
+    {
+        ppokit::runtime::LoadOrchestrationPlan(file);
+    }
+    catch (std::exception const& error)
+    {
+        message = error.what();
+    }
+    std::filesystem::remove(file);
+    return message;
+}
+
+/**
+ * @brief A misspelt key or a value of another kind in curriculum.json is refused by its name and
+ *        its stage: it would silently leave the default rule, a promotion after one success.
+ */
+void StageRulesAreValidated()
+{
+    auto const stage = [](std::string const& promotion, std::string const& more = {}) {
+        return R"([{"name": "easy", "promotion": {)" + promotion + "}" + more + "}]";
+    };
+    std::string const rule = R"("source": "episode", "metric": "success", "window": 50, "threshold": 0.8)";
+    auto refusedWith = [](std::string const& message, std::string const& expected) {
+        bool const matches = message.find(expected) != std::string::npos;
+        if (!matches) std::cerr << "  expected '" << expected << "', got '" << message << "'\n";
+        return matches;
+    };
+    Check(CurriculumRefusal(stage(rule, R"(, "payload": {"anything": [1, {"goes": -1.5}]}, "description": "why")"),
+              R"("description": "for its readers", "_note": 1, "block_updates": 10, )").empty(),
+        "curriculum.json: a free payload and descriptions are read");
+    Check(CurriculumRefusal(stage(R"("source": "episode", "window": 50.0, "threshold": 1)")).empty(),
+        "curriculum.json: 50.0 is a whole number");
+    Check(refusedWith(CurriculumRefusal(stage(R"("source": "episode", "windw": 50)")), "stage 'easy'.promotion.windw: unknown key")
+            && refusedWith(CurriculumRefusal(stage(R"("source": "episode", "treshold": 0.8)")), "stage 'easy'.promotion.treshold")
+            && refusedWith(CurriculumRefusal(stage(rule, R"(, "autoadvance": false)")), "stage 'easy'.autoadvance: unknown key")
+            && refusedWith(CurriculumRefusal(stage(rule), R"("rehearsal_every_block": 3, )"), "rehearsal_every_block: unknown key"),
+        "curriculum.json: a misspelt key is refused with its stage");
+    for (char const* const window : {"-1", "-50", "1.9", "true", "\"50\"", "null", "1e30"})
+    {
+        Check(refusedWith(CurriculumRefusal(stage(R"("source": "episode", "window": )" + std::string(window))),
+                  "stage 'easy'.promotion.window: expected a whole number"), "curriculum.json: window is a whole number");
+    }
+    Check(refusedWith(CurriculumRefusal(stage(R"("source": "updates", "updates": -1)")), "stage 'easy'.promotion.updates")
+            && refusedWith(CurriculumRefusal(stage(rule), R"("block_updates": -1, )"), "block_updates: expected a whole number")
+            && refusedWith(CurriculumRefusal(stage(rule), R"("rehearsal_every_blocks": 0.5, )"), "rehearsal_every_blocks: ")
+            && refusedWith(CurriculumRefusal(stage(R"("source": "evaluation", "threshold": -0.5)")), "stage 'easy'.promotion.threshold")
+            && refusedWith(CurriculumRefusal(stage(R"("source": "evaluation", "threshold": "0.5")")), "stage 'easy'.promotion.threshold")
+            && refusedWith(CurriculumRefusal(stage(rule, R"(, "auto_advance": 1)")), "stage 'easy'.auto_advance: expected true or false")
+            && refusedWith(CurriculumRefusal(stage(rule, R"(, "max_seconds": -1)")), "stage 'easy'.max_seconds")
+            && refusedWith(CurriculumRefusal(stage(R"("source": "evaluation", "suite": 3)")), "stage 'easy'.promotion.suite")
+            && refusedWith(CurriculumRefusal(stage(R"("source": "episodes")")), "stage 'easy'.promotion.source: unknown promotion source")
+            && refusedWith(CurriculumRefusal(stage(R"("window": 3)")), "stage 'easy'.promotion.source: missing required key"),
+        "curriculum.json: a value of another kind is refused with its stage and its key");
+    Check(refusedWith(CurriculumRefusal(R"([{"name": 3}])"), "stages[0].name") && refusedWith(CurriculumRefusal("{}"), "stages: ")
+            && refusedWith(CurriculumRefusal(stage(rule + R"(, "threshold": 0.0)")), "stages[0].promotion.threshold: this key is written twice")
+            && refusedWith(CurriculumRefusal(stage(R"("source": "episode", "threshold": 1e999)")),
+                "stages[0].promotion.threshold: the number is too large"),
+        "curriculum.json: a stage without name, a key written twice and a number too large are located");
+}
+
+/** @brief The historical quota files: negative quotas once gave a rehearsal cycle of 0 updates. */
+void HistoricalQuotasAreValidated()
+{
+    using namespace ppokit::runtime;
+    std::filesystem::path const file = std::filesystem::temp_directory_path() / "ppokit_quota_curriculum.json";
+    auto load = [&file](std::string const& primary, std::string const& prior, std::string const& updates) {
+        std::ofstream(file, std::ios::trunc) << R"({"formatVersion": 3, "description": "V3", "observationVersion": 10,
+            "initialization": "scratch", "totalUpdates": 100, "rehearsal": {"primaryUpdates": )" << primary
+            << R"(, "priorUpdates": )" << prior << R"(}, "stages": [
+            {"id": "a", "blue": 1, "red": 0, "hostileZones": false, "updates": )" << updates << R"(},
+            {"id": "b", "blue": 1, "red": 1, "hostileZones": false, "updates": 10}]})";
+        return LoadOrchestrationPlan(file);
+    };
+    auto refused = [&load](std::string const& primary, std::string const& prior, std::string const& updates, char const* part) {
+        try
+        {
+            load(primary, prior, updates);
+        }
+        catch (std::exception const& error)
+        {
+            return std::string(error.what()).find(part) != std::string::npos;
+        }
+        return false;
+    };
+    CurriculumEngine engine(load("27", "3", "1"));
+    engine.RecordUpdate(1);
+    Check(engine.StageName() == "b" && engine.StateJson().find("\"plan\":14269891239271500525,") != std::string::npos,
+        "a quota file is read, with the fingerprint saved states hold");
+    Check(refused("-1", "1", "1", "rehearsal.primaryUpdates") && refused("27", "3", "-1", "stage 'a'.updates")
+            && refused("27.5", "3", "1", "rehearsal.primaryUpdates"),
+        "a negative or fractional quota is refused with its key");
+    Check(refused("18446744073709551615", "1", "1", "quotas are too large"), "a rehearsal cycle never overflows to 0");
+    std::filesystem::remove(file);
+}
+
 void GeneratedScenarioIsTyped()
 {
     std::vector<double> const values{12.5, 1.0, 1.0, 3.0};
@@ -729,6 +830,8 @@ int main()
         PromotionStatesResumeExactly();
         RehearsalEpisodesDoNotPromote();
         RehearsalWeightsAreValidated();
+        StageRulesAreValidated();
+        HistoricalQuotasAreValidated();
         GeneratedScenarioIsTyped();
     }
     catch (std::exception const& error)

@@ -5,6 +5,7 @@
  */
 #include "ppokit/runtime/publication.hpp"
 #include "ppokit/runtime/run_state.hpp"
+#include "ppokit/runtime/writer_lock.hpp"
 
 #include <atomic>
 #include <filesystem>
@@ -142,6 +143,94 @@ void ManifestOfAnotherSchemaIsRefused(schema::Project const& project)
     Require(runtime::VerifyPublication(project)->update == 1, "a new publication replaces the refused manifest");
 }
 
+/** @brief The campaigns still to run are committed with a generation and struck off without touching it. */
+void PendingCampaigns(schema::Project project)
+{
+    project.root /= "campaigns";
+    fs::create_directories(project.root);
+    fs::path const manifest = project.Checkpoints() / "generation.json";
+    auto const save = [&](std::vector<std::string> const& campaigns) {
+        runtime::PublishGeneration(project, 5, "5", {1.0}, [](auto const& training, auto const& policy) {
+            std::ofstream(training) << "training";
+            std::ofstream(policy) << "policy";
+        }, campaigns);
+    };
+    save({});
+    std::string const complete = ReadText(manifest);
+    Require(complete.find("campaigns") == std::string::npos && runtime::VerifyPublication(project)->pendingCampaigns.empty(),
+        "a generation without campaigns is not the manifest it always was");
+    save({"first", "second"});
+    Require(runtime::VerifyPublication(project)->pendingCampaigns == std::vector<std::string>({"first", "second"}),
+        "the campaigns still to run were lost");
+    runtime::SetPendingCampaigns(project, {"second"});
+    Require(runtime::VerifyPublication(project)->pendingCampaigns == std::vector<std::string>({"second"}),
+        "a campaign that ran is still to run");
+    runtime::SetPendingCampaigns(project, {});
+    Require(ReadText(manifest) == complete, "a generation whose campaigns ran differs from one without any");
+}
+
+/** @brief A reader waits for the saves of a live training and finishes the one of a killed training. */
+void ReadersAndSaves(schema::Project project)
+{
+    project.root /= "readers";
+    fs::create_directories(project.root);
+    auto const root = project.Checkpoints();
+    std::vector<fs::path> const outputs{root / "generation.json"};
+    RequireRefusal([&] { runtime::ReadPublished(project, outputs, [] { throw std::runtime_error("no policy"); }); });
+    Require(!fs::exists(root), "a project without a generation was written by a reader");
+    Save(project, 1);
+
+    std::atomic<bool> stop{false};
+    std::atomic<bool> held{false};
+    std::atomic<int> failed{0};
+    std::thread training([&] {
+        runtime::WriterLock const writer(outputs);
+        held = true;
+        try
+        {
+            for (int number = 2; !stop; ++number) Save(project, number);
+        }
+        catch (std::exception const&)
+        {
+            ++failed;
+        }
+    });
+    while (!held) std::this_thread::yield();
+    int wrong = 0;
+    for (int read = 0; read < 20; ++read)
+    {
+        try
+        {
+            std::optional<runtime::PublishedGeneration> generation;
+            runtime::ReadPublished(project, outputs, [&] { generation = runtime::VerifyPublication(project); });
+            wrong += generation && generation->state == std::to_string(generation->update) ? 0 : 1;
+        }
+        catch (std::exception const&)
+        {
+            ++wrong;
+        }
+    }
+    stop = true;
+    training.join();
+    Require(wrong == 0 && failed == 0, "a reader failed while a training was saving");
+
+    fs::path const ready = root / ".publication-ready";
+    fs::create_directory(ready);
+    fs::copy_file(project.LatestCheckpoint(), ready / "training");
+    fs::copy_file(project.TrainingPolicy(), ready / "policy");
+    fs::copy_file(root / "generation.json", ready / "generation.json");
+    {
+        runtime::WriterLock const alive(outputs);
+        RequireRefusal([&] { runtime::ReadPublished(project, outputs, [&] { runtime::VerifyPublication(project); }); });
+        Require(fs::exists(ready), "a reader finished the save of a live training");
+    }
+    runtime::ReadPublished(project, outputs, [&] { runtime::VerifyPublication(project); });
+    Require(!fs::exists(ready), "the save of a killed training was not finished");
+    int tries = 0;
+    RequireRefusal([&] { runtime::ReadPublished(project, outputs, [&] { ++tries; throw std::runtime_error("other"); }); });
+    Require(tries == 2, "a failure that is not a save in progress is tried once more, under the lock");
+}
+
 int main()
 {
     try
@@ -194,6 +283,8 @@ int main()
 
         ConcurrentPublishers(project);
         ArchivedRunIsPutBack(project.root);
+        PendingCampaigns(project);
+        ReadersAndSaves(project);
         ManifestOfAnotherSchemaIsRefused(project);
         std::ofstream(project.TrainingPolicy()) << "unrelated";
         RequireRefusal([&] { runtime::VerifyPublication(project); });

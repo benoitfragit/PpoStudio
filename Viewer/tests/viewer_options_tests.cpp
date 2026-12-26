@@ -287,6 +287,40 @@ void SwitchesReplay()
     Check(held.Index() == 2 && held.Paused() && held.Speed() == 1.0, "a paused playback stays paused after the switch");
 }
 
+void KeepsTheReplayWhenAnotherHasNoFrames()
+{
+    viewer::ViewerOptions options = viewer::ParseViewerOptions(
+        {"--view", "v", "--replay", "good.ppkr", "--replay", "empty.ppkr", "--replay", "other.ppkr"});
+    viewer::Playback playback;
+    playback.replays = {Frames({5}), {}, {}};
+    viewer::StartPlayback(playback, options);
+    playback.player->Step(3);
+    std::optional<view::ViewerSession> session;
+    Check(!viewer::SwitchReplay(playback, 1, options, nullptr, session) && playback.current == 0
+            && playback.player->Index() == 3 && playback.refused == std::size_t{1},
+        "a replay without frames is refused and the one shown stays at its moment");
+    Check(!viewer::SwitchReplay(playback, 0, options, nullptr, session) && playback.refused == std::size_t{1},
+        "the refusal stays on screen until another replay is asked for");
+    Check(!viewer::SwitchReplay(playback, -1, options, nullptr, session) && playback.refused == std::size_t{2},
+        "the other direction names its own file");
+    playback.replays = {{}, Frames({5}), {}, {}};
+    playback.current = 1;
+    Check(!viewer::SwitchReplay(playback, 1, options, nullptr, session) && playback.current == 1
+            && playback.refused == std::size_t{2}, "the walk past them ends at the replay shown");
+    options.replayStart = 1;
+    playback.replays = {Frames({5}), {}, {}};
+    std::string reason;
+    try
+    {
+        viewer::StartPlayback(playback, options);
+    }
+    catch (std::runtime_error const& error)
+    {
+        reason = error.what();
+    }
+    Check(reason == "empty.ppkr has no frames to show", "starting with a replay without frames names its file: " + reason);
+}
+
 view::ReplayFrame PongFrame(std::uint32_t step, float x)
 {
     view::FrameWriter writer({{"ball", 2}, {"paddle", 2}, {"score", 3}}, 1);
@@ -379,7 +413,13 @@ void PongReplayViews(char const* module)
             && playback.player->Index() == 1,
         "returning from a later frame clamps to the shorter source");
     Check(show(playback.player->Index()).trails == 0, "returning does not resurrect a previous trail");
+    playback.replays.insert(playback.replays.begin() + 1, std::vector<view::ReplayFrame>{});
+    Check(viewer::SwitchReplay(playback, 1, options, library, session) && playback.current == 2
+            && playback.refused == std::size_t{1},
+        "a replay without frames is passed over to the one after it");
     playback.replays.resize(1);
+    playback.current = 0;
+    show(0);
     Check(!viewer::SwitchReplay(playback, -1, options, library, session) && session->Received() == 1,
         "a single replay ignores switching and retains its view");
 }
@@ -418,6 +458,7 @@ int main(int argc, char** argv)
     {
         HelpAndNumbers();
         ReadsLiveAndSingleReplay();
+        KeepsTheReplayWhenAnotherHasNoFrames();
         ReadsSeveralReplays();
         ReadsAPlace();
         ShiftArguments();

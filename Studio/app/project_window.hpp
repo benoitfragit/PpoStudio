@@ -29,6 +29,7 @@
 
 #include "ppokit/editor/file_texts.hpp"
 #include "ppokit/editor/loaded_model.hpp"
+#include "ppokit/editor/console_lines.hpp"
 #include "ppokit/editor/process.hpp"
 #include "ppokit/editor/program_failure.hpp"
 #include "ppokit/editor/reward_estimate.hpp"
@@ -252,21 +253,19 @@ public:
      *        from it by default."), as the tooltip of Train says it; empty when it does not apply.
      */
     std::string const& TrainStart() const noexcept { return trainStart_; }
-    std::vector<std::string> const& ConsoleLines() const noexcept { return console_; }
-    /** @brief What the Console page lists: every line, those about evaluations, or the warnings. */
-    enum class ConsoleFilter
-    {
-        All,
-        Evaluations,
-        Warnings,
-    };
+    std::vector<std::string> const& ConsoleLines() const noexcept { return console_.Lines(); }
+    /** @brief What the Console page lists. */
+    using ConsoleFilter = editor::ConsoleFilter;
     /**
      * @brief The lines the Console page shows for a filter and a search.
      * @param filter The tab chosen.
      * @param search Text of the search field; empty for none. The case is ignored.
      * @return Positions in ConsoleLines(), in order.
      */
-    std::vector<std::size_t> ConsoleShown(ConsoleFilter filter, std::string const& search) const;
+    std::vector<std::size_t> const& ConsoleShown(ConsoleFilter filter, std::string const& search) const
+    {
+        return console_.Shown(filter, search);
+    }
     /** @brief Chooses the tab of the Console page and fills its search field, as the user would. */
     void FilterConsole(ConsoleFilter filter, std::string const& search);
     /** @brief Model the last evaluation or inference reported loading, if it did. */
@@ -589,7 +588,7 @@ private:
      * @param shown Positions of the lines to list.
      * @param height Height of the list, in pixels.
      */
-    void DrawConsoleLines(std::vector<std::size_t> const& shown, float height);
+    void DrawConsoleLines(float height);
     /** @brief Opens Curriculum, on the curriculum as it is on disk. */
     void OpenCurriculum();
     /** @brief The parts of the project for the Overview, each named after its page. */
@@ -755,7 +754,8 @@ private:
     bool followConsole_ = true;
     ConsoleFilter consoleFilter_ = ConsoleFilter::All;
     std::array<char, 96> consoleSearch_{};
-    std::vector<std::string> console_;
+    /** @brief The last lines the program wrote (its full history is its journal). */
+    editor::ConsoleLog console_{editor::Process::MaximumLines};
     /** @brief The line of console_ that started the last program; a long run pushes it out of the console. */
     std::string consoleCommand_;
     /** @brief Model the running evaluation or inference reported loading (shown in the header). */

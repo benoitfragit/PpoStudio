@@ -44,7 +44,10 @@
 #include <cstdio>
 #include <cstring>
 #include <exception>
+#include <iomanip>
+#include <locale>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -208,9 +211,18 @@ private:
         {
             return value != 0.0 ? "true" : "false";
         }
-        char text[64];
-        std::snprintf(text, sizeof(text), std::string(type) == "int" ? "%.0f" : "%.17g", value);
-        return text;
+        // The classic locale: the manifest is JSON, whatever the locale of the program.
+        std::ostringstream text;
+        text.imbue(std::locale::classic());
+        if (std::string(type) == "int")
+        {
+            text << std::fixed << std::setprecision(0) << value;
+        }
+        else
+        {
+            text << std::setprecision(17) << value;
+        }
+        return text.str();
     }
 
     std::string name_;
@@ -249,7 +261,10 @@ public:
             }
             else if (text.compare(valueStart, 5, "false") != 0)
             {
-                value = std::strtod(text.c_str() + valueStart, nullptr);
+                // Read as JSON writes it, not with the decimal mark of the locale of the program.
+                std::istringstream number(text.substr(valueStart, text.find_first_of(",}", valueStart) - valueStart));
+                number.imbue(std::locale::classic());
+                number >> value;
             }
             entries_.emplace_back(key, value);
             position = text.find_first_of(",}", valueStart);

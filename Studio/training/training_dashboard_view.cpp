@@ -8,6 +8,7 @@
 #include "training_dashboard_view.hpp"
 
 #include "help_tooltip.hpp"
+#include "plot_curve.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
@@ -29,7 +30,6 @@
 #include <chrono>
 #include <cstdio>
 #include <cmath>
-#include <limits>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -107,8 +107,7 @@ void PlotAccent(editor::Series const& series)
         return;
     }
     ImPlot::SetNextLineStyle(PrimaryAccent);
-    ImPlot::PlotLine(series.label.c_str(), series.updates.data(), series.values.data(),
-        static_cast<int>(series.values.size()), ImPlotLineFlags_SkipNaN);
+    PlotCurve(series.label.c_str(), series);
 }
 
 /**
@@ -126,16 +125,6 @@ void PlotReference(editor::Series const* series, double level, char const* label
         ImPlot::PlotLine(label, updates, levels, 2);
     }
     ImPlot::TagY(level, color, "%s", label);
-}
-
-void PlotSeries(editor::Series const& series, ImPlotLineFlags flags = ImPlotLineFlags_SkipNaN)
-{
-    if (series.values.empty())
-    {
-        return;
-    }
-    ImPlot::PlotLine(series.label.c_str(), series.updates.data(), series.values.data(),
-        static_cast<int>(series.values.size()), flags);
 }
 
 /**
@@ -278,20 +267,22 @@ void TrainingDashboardView::SetRewardView(editor::RewardView view)
 bool TrainingDashboardView::Refresh()
 {
     std::error_code error;
-    std::uintmax_t const size = std::filesystem::file_size(path_, error);
-    if (error)
+    if (!std::filesystem::exists(path_, error))
     {
         error_ = "Waiting for " + path_.filename().string() + " (no journal yet)";
         return false;
     }
-    std::filesystem::file_time_type const time = std::filesystem::last_write_time(path_, error);
-    if (log_ && size == fileSize_ && time == fileTime_)
-    {
-        return false;
-    }
     try
     {
-        ShowLog(runtime::LoadRunLog(path_));
+        editor::RunLogFollower::Change const change = follower_.Read(log_);
+        if (change == editor::RunLogFollower::Change::None)
+        {
+            return false;
+        }
+        if (change == editor::RunLogFollower::Change::Replaced)
+        {
+            metricSeries_.clear();
+        }
     }
     catch (schema::SchemaError const& failure)
     {
@@ -299,18 +290,17 @@ bool TrainingDashboardView::Refresh()
         error_ = failure.what();
         return false;
     }
-    fileSize_ = size;
-    fileTime_ = time;
+    fileTime_ = follower_.WrittenAt();
+    ShowLog();
     return true;
 }
 
-void TrainingDashboardView::ShowLog(runtime::RunLog log)
+void TrainingDashboardView::ShowLog()
 {
     comparison_.reset();
     comparisonError_.clear();
     discardAudit_ = true;
     auditText_.clear();
-    log_ = std::move(log);
     error_.clear();
     if (visible_.size() != log_->header.channels.size())
     {
@@ -352,11 +342,7 @@ void TrainingDashboardView::RebuildSeries()
     }
     rewardSeries_ = editor::RewardSeries(*log_, view_);
     returnSeries_ = editor::ReturnSeries(*log_);
-    metricSeries_.clear();
-    for (std::string const& name : editor::MetricNames(*log_))
-    {
-        metricSeries_.push_back(editor::MetricSeries(*log_, name));
-    }
+    editor::ExtendMetricSeries(*log_, metricSeries_);
     health_ = editor::RunHealth(*log_);
     summary_ = editor::SummariseRun(health_);
     questions_ = editor::LearningQuestions(*log_);
@@ -547,7 +533,7 @@ void TrainingDashboardView::DrawMoreMenu()
     ImGui::MenuItem("Follow the run", nullptr, &follow_);
     if (ImGui::MenuItem("Read again now"))
     {
-        fileSize_ = 0;
+        follower_.Forget();
         Refresh();
     }
     ItemTooltip(path_.string().c_str());
@@ -705,7 +691,7 @@ void TrainingDashboardView::DrawReturn()
         editor::HealthCard const& card = health_.front();
         ImGui::SameLine();
         MonoText(card.value.c_str(), HealthColor(card.health));
-        ImGui::TextColored(MutedText, "%s", card.message.c_str());
+        MutedWrapped(card.message.c_str());
     }
     if (ImPlot::BeginPlot("##return", ImVec2(-1.F, MetricPlotHeight), ImPlotFlags_NoLegend | ImPlotFlags_NoMenus))
     {
@@ -830,21 +816,16 @@ void TrainingDashboardView::DrawWeightActions()
     }
     ItemTooltip("Back to the weights in force");
     ImGui::EndDisabled();
-    ImGui::SameLine();
-    switch (weights_.Status())
+    if (weights_.Status() == editor::LiveWeights::State::Idle)
     {
-    case editor::LiveWeights::State::Idle:
-        break;
-    case editor::LiveWeights::State::Pending:
-        ImGui::TextColored(HealthColor(editor::Health::Watch), "%s (the run must be training)", weights_.Message().c_str());
-        break;
-    case editor::LiveWeights::State::Applied:
-        ImGui::TextColored(HealthColor(editor::Health::Good), "%s", weights_.Message().c_str());
-        break;
-    case editor::LiveWeights::State::Refused:
-        ImGui::TextColored(HealthColor(editor::Health::Watch), "%s", weights_.Message().c_str());
-        break;
+        return;
     }
+    bool const applied = weights_.Status() == editor::LiveWeights::State::Applied;
+    std::string const answer = weights_.Message() + (pending ? " (the run must be training)" : "");
+    ContinueLine(ImGui::CalcTextSize(answer.c_str()).x);
+    ImGui::PushStyleColor(ImGuiCol_Text, HealthColor(applied ? editor::Health::Good : editor::Health::Watch));
+    ImGui::TextWrapped("%s", answer.c_str());
+    ImGui::PopStyleColor();
 }
 
 void TrainingDashboardView::SendWeights()
@@ -878,7 +859,7 @@ void TrainingDashboardView::DrawWeightHistory()
                 line += text.str();
             }
         }
-        ImGui::TextUnformatted(line.c_str());
+        ImGui::TextWrapped("%s", line.c_str());
     }
 }
 
@@ -908,7 +889,7 @@ void TrainingDashboardView::DrawRewardCurves()
         ImGui::PushID(static_cast<int>(channel));
         if (channel != 0)
         {
-            ImGui::SameLine();
+            ContinueLine(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(entry.label.c_str()).x);
         }
         if (ImGui::Checkbox(entry.label.c_str(), &visible))
         {
@@ -929,12 +910,12 @@ void TrainingDashboardView::DrawRewardCurves()
         {
             if (visible_[channel])
             {
-                PlotSeries(rewardSeries_[channel]);
+                PlotCurve(rewardSeries_[channel].label.c_str(), rewardSeries_[channel]);
             }
         }
         if (view_ == editor::RewardView::EpisodeMean)
         {
-            PlotSeries(returnSeries_);
+            PlotCurve(returnSeries_.label.c_str(), returnSeries_);
         }
         if (!weightChanges_.empty())
         {
@@ -1015,28 +996,17 @@ void TrainingDashboardView::DrawCompare()
     ImGui::PushTextWrapPos();
     for (auto const& message : comparison_->messages) ImGui::TextUnformatted(message.c_str());
     ImGui::PopTextWrapPos();
-    auto plot = [](char const* label, editor::Series const& series, ImPlotMarker marker) {
-        if (series.values.empty()) return;
-        ImPlot::SetNextMarkerStyle(marker, 2.F);
-        ImPlot::PlotLine(label, series.updates.data(), series.values.data(), static_cast<int>(series.values.size()));
-    };
     int plotIndex = 0;
     for (auto const& curve : comparison_->curves)
     {
         ImGui::TextWrapped("%s", curve.a.label.c_str());
-        if (curve.a.values.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())
-            || curve.b.values.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
-        {
-            MutedWrapped("Too many samples to plot.");
-            continue;
-        }
         ImGui::PushID(plotIndex++);
         if (ImPlot::BeginPlot("##comparison", ImVec2(-1.F, MetricPlotHeight), ImPlotFlags_NoMenus))
         {
             ImPlot::SetupAxes("update", nullptr, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
             ImPlot::SetupLegend(ImPlotLocation_NorthEast, ImPlotLegendFlags_Outside);
-            plot("A", curve.a, ImPlotMarker_Circle);
-            plot("B", curve.b, ImPlotMarker_Square);
+            PlotCurve("A", curve.a, ImPlotLineFlags_None, ImPlotMarker_Circle);
+            PlotCurve("B", curve.b, ImPlotLineFlags_None, ImPlotMarker_Square);
             ImPlot::EndPlot();
         }
         ImGui::PopID();
@@ -1156,7 +1126,7 @@ void TrainingDashboardView::DrawQuestion(editor::LearningQuestion const& questio
         editor::HelpEntry const* const help = editor::FindHelp(question.setting);
         std::string const link = std::string("Open \"") + (help != nullptr ? help->title : question.setting.c_str())
             + "\" in Training";
-        ImGui::SameLine();
+        ContinueLine(ImGui::CalcTextSize(link.c_str()).x);
         if (ImGui::TextLink(link.c_str()))
         {
             settingRequest_ = question.setting;
@@ -1329,7 +1299,8 @@ void TrainingDashboardView::DrawProbePlot(std::string const& network)
     editor::HelpEntry const* const help = editor::FindHelp(editor::ProbeStatisticName(probeStatistic_));
     ImPlot::SetupAxes("update", help->title, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
     ImPlot::SetupLegend(ImPlotLocation_NorthEast, ImPlotLegendFlags_Outside);
-    if (probeStatistic_ == editor::ProbeStatistic::GradientNorm)
+    bool const logarithmic = probeStatistic_ == editor::ProbeStatistic::GradientNorm;
+    if (logarithmic)
     {
         // Gradient sizes span orders of magnitude: a vanishing block must stay visible.
         ImPlot::SetupAxisScale(ImAxis_Y1, ImPlotScale_Log10);
@@ -1337,8 +1308,8 @@ void TrainingDashboardView::DrawProbePlot(std::string const& network)
     for (std::string const& block : editor::ProbeBlocks(*log_, network))
     {
         // Preserve gaps and keep isolated observations visible on either side.
-        ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 2.F);
-        PlotSeries(editor::ProbeSeries(*log_, network, block, probeStatistic_), ImPlotLineFlags_None);
+        PlotCurve(block.c_str(), editor::ProbeSeries(*log_, network, block, probeStatistic_), ImPlotLineFlags_None,
+            ImPlotMarker_Circle, logarithmic);
     }
     ImPlot::EndPlot();
 }
@@ -1391,13 +1362,14 @@ void TrainingDashboardView::DrawTimeLegend(editor::TimeShares const& shares)
     for (std::size_t index = 0; index < editor::TimePartCount; ++index)
     {
         editor::TimePart const part = editor::TimeParts[index];
-        ImGui::SameLine(0.F, ImGui::GetFontSize() * (index == 0 ? Half : LegendGapInEms));
+        std::string const text = std::string(editor::TimePartLabel(part)) + " " + editor::ShareText(shares.Share(part));
+        ContinueLine(square + ImGui::GetStyle().ItemSpacing.x + ImGui::CalcTextSize(text.c_str()).x,
+            ImGui::GetFontSize() * (index == 0 ? Half : LegendGapInEms));
         ImVec2 const corner = ImGui::GetCursorScreenPos();
         ImGui::Dummy(ImVec2(square, line));
         ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(corner.x, corner.y + (line - square) * Half),
             ImVec2(corner.x + square, corner.y + (line + square) * Half), ImGui::GetColorU32(TimePartColor(index)));
         ImGui::SameLine();
-        std::string const text = std::string(editor::TimePartLabel(part)) + " " + editor::ShareText(shares.Share(part));
         ImGui::TextColored(MutedText, "%s", text.c_str());
         if (editor::HelpEntry const* const help = editor::TimePartHelp(part))
         {

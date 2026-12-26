@@ -9,8 +9,11 @@
 #include "ppokit/artifacts/atomic_file.hpp"
 
 #include <algorithm>
+#include <iterator>
+#include <map>
 #include <set>
 #include <stdexcept>
+#include <system_error>
 #include <utility>
 
 namespace ppokit::editor {
@@ -75,12 +78,27 @@ eval::EvaluationSuite ToSuite(EditableSuite const& editable)
     return suite;
 }
 
+/** @brief A suite name (an identifier) without the case of its letters: what its file is known by on some disks. */
+std::string WithoutCase(std::string name)
+{
+    for (char& letter : name)
+        if (letter >= 'A' && letter <= 'Z') letter = static_cast<char>(letter - 'A' + 'a');
+    return name;
+}
+
+/** @brief Whether two paths lead to one existing file, as names that differ by their case do on some disks. */
+bool SameFile(std::filesystem::path const& first, std::filesystem::path const& second)
+{
+    std::error_code absent;
+    return std::filesystem::equivalent(first, second, absent) && !absent;
+}
+
 /** @brief Whether a suite already has this name. */
 bool NameTaken(std::vector<EditableSuite> const& suites, std::string const& name) noexcept
 {
     for (EditableSuite const& suite : suites)
     {
-        if (suite.name == name)
+        if (WithoutCase(suite.name) == WithoutCase(name))
         {
             return true;
         }
@@ -258,8 +276,14 @@ std::string EvaluationDocument::Problem(std::size_t index) const
     EditableSuite const& suite = suites_.at(index);
     for (std::vector<EditableGate> const* const conditions : {&suite.gates, &suite.goal})
     {
+        std::set<std::string> metrics;
         for (EditableGate const& gate : *conditions)
         {
+            // The file names each condition by its metric: the second one would take the place of the first.
+            if (!metrics.insert(gate.metric).second)
+            {
+                return gate.metric + " has two conditions: a suite takes one per metric.";
+            }
             // The parser takes any number: a share of 1.5 would be asked of every training, and never reached.
             if (IsRateMetric(gate.metric) && (gate.threshold < 0.0 || gate.threshold > 1.0))
             {
@@ -285,7 +309,8 @@ bool EvaluationDocument::Dirty() const
 
 bool EvaluationDocument::Save(std::string& error)
 {
-    std::set<std::string> names;
+    std::map<std::string, std::string> names;
+    std::set<std::string> exactNames;
     for (std::size_t index = 0; index < suites_.size(); ++index)
     {
         std::string const problem = Problem(index);
@@ -294,9 +319,19 @@ bool EvaluationDocument::Save(std::string& error)
             error = "suite '" + suites_[index].name + "': " + problem;
             return false;
         }
-        if (!names.insert(suites_[index].name).second)
+        if (!exactNames.insert(suites_[index].name).second)
         {
             error = "two suites are named '" + suites_[index].name + "'";
+            return false;
+        }
+        auto const [other, added] = names.emplace(WithoutCase(suites_[index].name), suites_[index].name);
+        // Two files of a disk that tells them apart may stay as they are.
+        auto const onDisk = [this](std::string const& name) {
+            return std::find(files_.begin(), files_.end(), std::filesystem::path(name + ".json")) != files_.end();
+        };
+        if (!added && (!onDisk(other->second) || !onDisk(suites_[index].name)))
+        {
+            error = "'" + other->second + "' and '" + suites_[index].name + "' are the same file on some disks: rename one";
             return false;
         }
     }
@@ -322,10 +357,15 @@ bool EvaluationDocument::Save(std::string& error)
     catch (std::exception const& failure)
     {
         // The suites already written are of this page: the next Save goes on, it does not blame another program.
+        FileTexts const texts = JsonTextsOf(folder_);
         for (std::filesystem::path const& file : written)
         {
             if (std::find(files_.begin(), files_.end(), file) == files_.end()) files_.push_back(file);
-            for (auto& [path, text] : TextsOnDisk({folder_ / file})) onDisk_[path] = std::move(text);
+            // The disk may list the file under the case of its former name.
+            for (auto known = onDisk_.begin(); known != onDisk_.end();)
+                known = SameFile(known->first, folder_ / file) ? onDisk_.erase(known) : std::next(known);
+            for (auto const& [path, text] : texts)
+                if (SameFile(path, folder_ / file)) onDisk_[path] = text;
         }
         error = failure.what();
         return false;
@@ -333,9 +373,20 @@ bool EvaluationDocument::Save(std::string& error)
     // The files of suites removed or renamed in the editor go with them.
     for (std::filesystem::path const& old : files_)
     {
-        if (std::find(written.begin(), written.end(), old) == written.end())
+        if (std::find(written.begin(), written.end(), old) != written.end())
         {
-            std::error_code ignored;
+            continue;
+        }
+        std::error_code ignored;
+        auto const same = std::find_if(written.begin(), written.end(),
+            [&](std::filesystem::path const& file) { return SameFile(folder_ / old, folder_ / file); });
+        if (same != written.end())
+        {
+            // Renamed by the case of its letters only: the file just written takes the new name.
+            std::filesystem::rename(folder_ / old, folder_ / *same, ignored);
+        }
+        else
+        {
             std::filesystem::remove(folder_ / old, ignored);
         }
     }

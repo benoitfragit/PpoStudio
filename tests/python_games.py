@@ -122,9 +122,9 @@ class PythonGames(unittest.TestCase):
             text = text.replace(old, new)
         (self.project / "game.py").write_text(text, encoding="utf-8")
 
-    def run_it(self, command, *arguments, code=0, **variables):
+    def run_it(self, command, *arguments, code=0, cwd=None, **variables):
         environment = dict(os.environ, PPOSTUDIO_PYTHON=sys.executable, **variables)
-        done = subprocess.run([RUN, command, "--project", str(self.project), *arguments], env=environment, timeout=120,
+        done = subprocess.run([RUN, command, "--project", str(self.project), *arguments], env=environment, timeout=120, cwd=cwd,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
         self.assertEqual(done.returncode, code, done.stdout + done.stderr)
         return done.stdout + done.stderr
@@ -148,6 +148,44 @@ class PythonGames(unittest.TestCase):
         first = self.digest()
         self.run_it("train", "--updates", "3", "--threads", "2", "--fresh")
         self.assertEqual(first, self.digest())
+
+    def test_a_mistake_of_the_game_is_told_once(self):
+        """Every environment meets it at the same step: one traceback, whatever their number."""
+        self.write("training.json", {"schema": "ppokit.train/1", "ppo": dict(TRAINING["ppo"], environments=4)})
+        self.game(LINE, ("def step(self, action):\n", "def step(self, action):\n        raise ValueError('oops')\n"))
+        text = self.run_it("train", "--updates", "1", "--fresh", code=1)
+        self.assertEqual(text.count("Traceback"), 1, text)
+
+    def test_the_environments_play_at_the_same_time_on_one_thread(self):
+        """Each game waits, in its first reset and its first step, for the other one to be there too."""
+        meet = LINE + """
+
+import os
+import time
+
+
+def meet(place):
+    open(f'{place}.{os.getpid()}', 'w').close()
+    limit = time.monotonic() + 10
+    while sum(name.startswith(place + '.') for name in os.listdir('.')) < 2:
+        if time.monotonic() > limit:
+            raise RuntimeError('alone at the ' + place)
+        time.sleep(0.001)
+"""
+        self.game(meet, ("        if seed is not None:\n", "        if seed is not None:\n            meet('reset')\n"),
+                  ("        self.steps += 1\n", "        self.steps += 1\n        if self.steps == 1:\n            meet('step')\n"))
+        for threads in ("1", "auto"):
+            for name in [*self.project.glob("reset.*"), *self.project.glob("step.*")]:
+                name.unlink()
+            self.run_it("train", "--updates", "1", "--threads", threads, "--fresh")
+
+    def test_a_mistake_is_told_while_another_environment_has_not_answered(self):
+        """The first environment fails at step 3; the second one never ends that step."""
+        self.game(LINE, ("            self.dice = random.Random(seed)\n",
+                         "            self.dice = random.Random(seed)\n            self.first = seed == 4\n"),
+                  ("        self.steps += 1\n", "        self.steps += 1\n        if self.steps == 3:\n"
+                   "            assert not self.first, 'the first one failed'\n            while True: pass\n"))
+        self.refuses("game.py, line", "the first one failed", arguments=("--updates", "1", "--threads", "1", "--fresh"))
 
     def test_an_evaluation_is_repeatable_and_its_episodes_differ(self):
         self.run_it("train", "--updates", "1")
@@ -187,17 +225,22 @@ class PythonGames(unittest.TestCase):
         self.write("curriculum.json", {"schema": "ppokit.curriculum/1", "id": "line", "stages": [
             {"name": name, "payload": {"pace": pace}, "promotion": promotion}
             for name, pace in (("fast", 0.5), ("slow", 0.25))]})
-        # Each game writes the seed it is given: none may come without one.
+        # Each game writes the seed it is given: none may come without one. One file per process:
+        # the games play at the same time, and Windows loses lines that two of them append to one file.
         self.game(LINE, ("        if seed is not None:\n", "        if seed is not None:\n"
-                         "            open('seeds.txt', 'a').write(f'{self.pace} {seed}\\n')\n"))
+                         "            open(f'seeds-{__import__(\"os\").getpid()}.txt', 'a').write(f'{self.pace} {seed}\\n')\n"))
         digests = []
+        rounds = []
         for _ in range(2):
             self.run_it("train", "--updates", "20", "--threads", "1", "--fresh")
             digests.append(self.digest())
+            files = list(self.project.glob("seeds-*.txt"))
+            rounds.append(sorted(line for file in files for line in file.read_text().splitlines()))
+            for file in files:
+                file.unlink()
         self.assertEqual(*digests)
-        seeds = (self.project / "seeds.txt").read_text().split("\n")[:-1]
-        self.assertEqual({line.split()[0] for line in seeds}, {"0.5", "0.25"})
-        self.assertEqual(sorted(seeds[:len(seeds) // 2]), sorted(seeds[len(seeds) // 2:]))
+        self.assertEqual({line.split()[0] for line in rounds[0]}, {"0.5", "0.25"})
+        self.assertEqual(*rounds)
 
     def test_the_common_generators_are_repeatable_too(self):
         """A game that draws from numpy.random, and that goes through a set of names."""
@@ -324,6 +367,21 @@ class PythonGames(unittest.TestCase):
             self.game(LINE, ("        self.steps += 1\n", f"        self.steps += 1\n        {ending}\n"))
             self.refuses("SystemExit" if "System" in ending else "ended unexpectedly")
 
+    def test_the_current_folder_does_not_replace_the_standard_modules(self):
+        """A json.py where the program is started is not the worker's; the modules beside the game still are the game's."""
+        elsewhere = self.project.parent / "elsewhere"
+        elsewhere.mkdir()
+        for name in ("json", "struct", "random", "inspect", "secrets"):
+            (elsewhere / f"{name}.py").write_text("raise RuntimeError('not the standard module')\n")
+        (self.project / "neighbour.py").write_text("PACE = 0.25\n")
+        (self.project / "moved").mkdir()
+        (self.project / "moved/later.py").write_text("")
+        # A game that moves to another folder finds the modules of that one too.
+        self.game(LINE + "\n\nimport os\nimport neighbour\nassert neighbour.PACE == 0.25\nos.chdir('moved')\nimport later\n")
+        self.run_it("train", "--updates", "1", cwd=elsewhere)
+        (self.project / "json.py").write_text("raise RuntimeError('not the standard module')\n")
+        self.run_it("train", "--updates", "1", "--fresh", cwd=self.project)
+
     def test_play_shows_the_game_until_its_window_is_closed(self):
         self.run_it("train", "--updates", "1")
         self.refuses("render_mode", command="play", arguments=())
@@ -416,6 +474,18 @@ class PythonTeams(PythonGames):
         self.assertEqual({episode["length"] for episode in report["episodes"]}, {5})
         self.assertFalse(any(episode["terminated"] for episode in report["episodes"]))
 
+    def test_an_agent_that_left_needs_no_allowed_action(self):
+        """Its row is empty, so its mask allows nothing: nobody reads it, and it gets no action."""
+        task = json.loads((self.project / "task.json").read_text(encoding="utf-8"))
+        task["observation"]["allowed"] = {"fields": ["left", "right"]}
+        task["actions"]["move"]["mask"] = "allowed"
+        self.write("task.json", task)
+        self.game(TEAM, ("return Box(-1.0, 1.0, 2)", "return Box(-1.0, 1.0, 4)"),
+                  ("numpy.array([self.steps / 5, len(self.agents)])",
+                   "numpy.array([self.steps / 5, len(self.agents), 1.0, self.steps % 2])"))
+        self.run_it("train", "--updates", "2")
+        self.run_it("eval")
+
     def test_a_game_cut_short_leaves_its_team_to_the_critic(self):
         """What the team sees at the last step of a game that a limit cuts is worth something to the critic."""
         digests = []
@@ -425,6 +495,34 @@ class PythonTeams(PythonGames):
             self.run_it("train", "--updates", "1", "--fresh")
             digests.append(self.digest())
         self.assertNotEqual(*digests)
+
+    def test_an_agent_that_joins_during_an_episode_is_refused(self):
+        """It would play without the policy: the game is told so, whether the agent is late or comes back."""
+        refusal = ('agent "one"', "joined the game during an episode")
+        team = TEAM.replace("        assert list(actions) == self.agents, (actions, self.agents)\n", "")
+        self.game(team, ("self.agents, self.steps = list(self.possible_agents), 0", "self.agents, self.steps = ['two'], 0"),
+                  ("if not gone[name] and not over[name]]\n",
+                   "if not gone[name] and not over[name]]\n        if self.steps == 2:\n            self.agents.insert(0, 'one')\n"))
+        self.refuses(*refusal)
+        self.game(team, ("if not gone[name] and not over[name]]\n",
+                         "if not gone[name] and not over[name]]\n        if self.steps == 4:\n            self.agents.insert(0, 'one')\n"))
+        self.refuses(*refusal)
+
+    def test_an_agent_still_listed_after_it_ended_has_not_joined(self):
+        """Some games leave the names of those that ended in their list: nothing changes for them."""
+        self.run_it("train", "--updates", "2")
+        first = self.digest()
+        self.game(TEAM, ("        self.agents = [name for name in playing if not gone[name] and not over[name]]\n",
+                         "        self.alive = [name for name in self.alive if not gone[name] and not over[name]]\n"),
+                  ("self.agents, self.steps = list(self.possible_agents), 0",
+                   "self.agents, self.steps = list(self.possible_agents), 0\n        self.alive = list(self.agents)"),
+                  ("        assert list(actions) == self.agents, (actions, self.agents)\n",
+                   "        assert list(actions) == self.alive, (actions, self.alive)\n"),
+                  ("len(self.agents)]) for name in self.agents}", "len(self.alive)]) for name in self.alive}"),
+                  ("playing = list(self.agents)", "playing = list(self.alive)"),
+                  ("len(self.agents) < 2", "len(self.alive) < 2"))
+        self.run_it("train", "--updates", "2", "--fresh")
+        self.assertEqual(first, self.digest())
 
     def test_a_team_of_another_size_is_refused(self):
         self.game(TEAM, ('["one", "two"]', '["one", "two", "three"]'))

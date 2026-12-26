@@ -697,6 +697,15 @@ void GraphDocument::RenameNode(Network network, std::string const& name, std::st
         edge.source = edge.source == name ? newName : edge.source;
         edge.target = edge.target == name ? newName : edge.target;
     }
+    if (network == Network::Actor)
+    {
+        // A critic block shares the parameters of an actor block by name.
+        for (EditorNode& critic : critic_.nodes)
+        {
+            auto const share = critic.parameters.find("share");
+            if (share != critic.parameters.end() && *share == name) *share = newName;
+        }
+    }
     // The team critic reads an actor block by name.
     bool const teamFeatures = network == Network::Actor && teamCritic_.is_object()
         && teamCritic_.contains("features") && teamCritic_.at("features") == name;

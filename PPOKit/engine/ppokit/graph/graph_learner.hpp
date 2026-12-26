@@ -94,6 +94,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <locale>
 #include <memory>
 #include <optional>
 #include <random>
@@ -1609,6 +1610,12 @@ private:
             valueNormalizer_.Observe(buffer[row].valueTarget);
         }
         valueNormalizer_.Publish();
+        if (!valueNormalizer_.Moments().Valid())
+        {
+            // A critic cannot learn in such a scale, and no checkpoint could be read back with it.
+            throw std::runtime_error("PPOKit graph learner: non-finite statistics of the value targets "
+                                     "(the rewards are too large)");
+        }
     }
 
     /** @brief What the networks read for `observation`: itself, or its normalization (valid until the next call). */
@@ -1900,6 +1907,7 @@ private:
         {
             throw std::runtime_error(source + ": cannot open the checkpoint");
         }
+        in.imbue(std::locale::classic());
         artifacts::ArtifactHeader const header = artifacts::ReadCompatibleHeader(in, expected, source, training);
         // Everything is read before anything is applied: a damaged file leaves the learner as it was.
         std::vector<Parameter*> const actorParameters = actor_.Parameters();

@@ -6,6 +6,7 @@
  */
 #include "ppokit/artifacts/atomic_file.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -14,11 +15,13 @@
 #include <exception>
 #if defined(_WIN32)
 #include <iomanip>
+#include <locale>
 #include <sstream>
 #endif
 #include <string>
 #include <system_error>
 #include <thread>
+#include <vector>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -93,6 +96,7 @@ public:
     {
 #if defined(_WIN32)
         std::wostringstream name;
+        name.imbue(std::locale::classic());
         name << L"Local\\PPOKitAtomicFileV2_" << std::hex << std::setw(16) << std::setfill(L'0')
              << PathIdentifier(target);
         handle_ = CreateMutexW(nullptr, FALSE, name.str().c_str());
@@ -346,6 +350,36 @@ fs::path UniqueTemporaryPath(fs::path const& path, char const* suffix)
             throw ArtifactWriteError(FileFailure("atomic file", "inspect temporary", temporary, error.message()));
         }
         if (!exists) return temporary;
+    }
+}
+
+void RemoveAbandonedTemporaries(fs::path const& path, char const* suffix) noexcept
+{
+    try
+    {
+        auto const prefix = SuffixedPath(path.filename(), suffix).native() + fs::path(".").native();
+        auto const isNumber = [](fs::path::string_type const& text) {
+            return !text.empty() && std::all_of(text.begin(), text.end(),
+                [](fs::path::value_type const digit) { return digit >= '0' && digit <= '9'; });
+        };
+        std::vector<fs::path> abandoned;
+        for (fs::directory_entry const& entry : fs::directory_iterator(path.has_parent_path() ? path.parent_path() : "."))
+        {
+            fs::path::string_type const name = entry.path().filename().native();
+            if (name.compare(0, prefix.size(), prefix) != 0) continue;
+            std::size_t const separator = name.find('.', prefix.size());
+            if (separator == fs::path::string_type::npos || !isNumber(name.substr(prefix.size(), separator - prefix.size()))
+                || !isNumber(name.substr(separator + 1)) || !fs::is_regular_file(entry.symlink_status()))
+            {
+                continue;
+            }
+            abandoned.push_back(entry.path());
+        }
+        for (fs::path const& file : abandoned) RemoveQuietly(file);
+    }
+    catch (std::exception const&)
+    {
+        // Leftovers only take space: a folder that cannot be listed does not stop its writer.
     }
 }
 

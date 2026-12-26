@@ -211,37 +211,25 @@ public:
         for (std::size_t tensor = 0; tensor < parameters_.size(); ++tensor)
         {
             Parameter const& parameter = *parameters_[tensor];
-            if (parameter.gradient.size() != next_[tensor].size() || parameter.value.size() != next_[tensor].size())
+            std::size_t const count = next_[tensor].value.size();
+            if (parameter.gradient.size() != count || parameter.value.size() != count)
             {
                 throw std::runtime_error("PPOKit Adam: parameter or gradient changed shape");
             }
-            for (std::size_t index = 0; index < parameter.value.size(); ++index)
+            bool const finite = settings_.arithmetic == core::AdamArithmetic::RlTools
+                ? Stage<core::AdamArithmetic::RlTools>(tensor, corrections)
+                : Stage<core::AdamArithmetic::Reference>(tensor, corrections);
+            if (!finite)
             {
-                float const gradient = parameter.gradient[index];
-                Candidate& next = next_[tensor][index];
-                next.first = settings_.beta1 * firstMoments_[tensor][index] + (1.F - settings_.beta1) * gradient;
-                next.second = settings_.beta2 * secondMoments_[tensor][index]
-                    + (1.F - settings_.beta2) * gradient * gradient;
-                float const update = Update(next.first, next.second, corrections);
-                next.value = parameter.value[index] - update;
-                if (!std::isfinite(next.first) || !std::isfinite(next.second) || next.second < 0.F
-                    || !std::isfinite(next.first / corrections.first)
-                    || !std::isfinite(next.second / corrections.second) || !std::isfinite(update)
-                    || !std::isfinite(next.value))
-                {
-                    throw std::runtime_error("PPOKit Adam: non-finite optimizer step");
-                }
+                throw std::runtime_error("PPOKit Adam: non-finite optimizer step");
             }
         }
         for (std::size_t tensor = 0; tensor < parameters_.size(); ++tensor)
         {
-            for (std::size_t index = 0; index < next_[tensor].size(); ++index)
-            {
-                Candidate const& next = next_[tensor][index];
-                firstMoments_[tensor][index] = next.first;
-                secondMoments_[tensor][index] = next.second;
-                parameters_[tensor]->value[index] = next.value;
-            }
+            Candidate& next = next_[tensor];
+            firstMoments_[tensor].swap(next.first);
+            secondMoments_[tensor].swap(next.second);
+            std::copy(next.value.begin(), next.value.end(), parameters_[tensor]->value.begin());
         }
         ++steps_;
     }
@@ -256,30 +244,79 @@ private:
         float secondScale;
     };
 
+    /** @brief The next values and moments of one tensor. */
+    struct Candidate final
+    {
+        explicit Candidate(std::size_t size) : value(size), first(size), second(size) {}
+
+        std::vector<float> value;
+        std::vector<float> first;
+        std::vector<float> second;
+    };
+
     /**
      * @brief Size of the descent of one parameter from its new moments.
      * @details Reference: lr * (m / c1) / (sqrt(v / c2) + eps). RlTools, as
      * rl_tools::nn::optimizers::Adam: (lr * (1 / c1)) * m / (sqrt(v * (1 / c2)) + eps).
      */
-    float Update(float first, float second, Corrections const& corrections) const noexcept
+    template<core::AdamArithmetic Arithmetic>
+    static float Update(float first, float second, AdamSettings const& settings, Corrections const& corrections) noexcept
     {
-        if (settings_.arithmetic == core::AdamArithmetic::RlTools)
+        if constexpr (Arithmetic == core::AdamArithmetic::RlTools)
         {
-            return settings_.learningRate * corrections.firstScale * first
-                / (std::sqrt(second * corrections.secondScale) + settings_.epsilon);
+            return settings.learningRate * corrections.firstScale * first
+                / (std::sqrt(second * corrections.secondScale) + settings.epsilon);
         }
-        float const firstUnbiased = first / corrections.first;
-        float const secondUnbiased = second / corrections.second;
-        return settings_.learningRate * firstUnbiased / (std::sqrt(secondUnbiased) + settings_.epsilon);
+        else
+        {
+            float const firstUnbiased = first / corrections.first;
+            float const secondUnbiased = second / corrections.second;
+            return settings.learningRate * firstUnbiased / (std::sqrt(secondUnbiased) + settings.epsilon);
+        }
     }
 
-    struct Candidate final
+    /** @brief 1 for an infinity or a NaN, as a number so that a loop adds up its verdicts without a branch. */
+    static int NotFinite(float value) noexcept { return std::isfinite(value) ? 0 : 1; }
+
+    /**
+     * @brief Computes the candidate of one tensor; false when one of its numbers is not usable.
+     * @details Every value is computed and the verdict given at the end. One result per loop, no
+     * exit and the settings in local copies: loops that a compiler vectorizes.
+     */
+    template<core::AdamArithmetic Arithmetic>
+    bool Stage(std::size_t tensor, Corrections const corrections) noexcept
     {
-        float value;
-        float first;
-        float second;
-    };
-    std::vector<std::vector<Candidate>> next_;
+        AdamSettings const settings = settings_;
+        std::vector<float> const& gradient = parameters_[tensor]->gradient;
+        std::vector<float> const& value = parameters_[tensor]->value;
+        std::vector<float> const& first = firstMoments_[tensor];
+        std::vector<float> const& second = secondMoments_[tensor];
+        Candidate& next = next_[tensor];
+        std::size_t const count = next.value.size();
+        for (std::size_t index = 0; index < count; ++index)
+        {
+            next.first[index] = settings.beta1 * first[index] + (1.F - settings.beta1) * gradient[index];
+        }
+        for (std::size_t index = 0; index < count; ++index)
+        {
+            next.second[index] = settings.beta2 * second[index]
+                + (1.F - settings.beta2) * gradient[index] * gradient[index];
+        }
+        int invalid = 0;
+        for (std::size_t index = 0; index < count; ++index)
+        {
+            float const m = next.first[index];
+            float const v = next.second[index];
+            float const update = Update<Arithmetic>(m, v, settings, corrections);
+            float const moved = value[index] - update;
+            next.value[index] = moved;
+            invalid |= NotFinite(m) | NotFinite(v) | (v < 0.F ? 1 : 0) | NotFinite(m / corrections.first)
+                | NotFinite(v / corrections.second) | NotFinite(update) | NotFinite(moved);
+        }
+        return invalid == 0;
+    }
+
+    std::vector<Candidate> next_;
     std::vector<Parameter*> parameters_;
     AdamSettings settings_;
     std::vector<std::vector<float>> firstMoments_;

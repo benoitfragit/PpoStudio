@@ -1018,6 +1018,54 @@ void Mechanics()
         "statistics count available and critic rows");
 }
 
+/**
+ * @brief A destroyed agent does not act: its action is zero whatever its row holds, its team
+ *        mate draws what it would draw beside an agent that acts, and the update runs.
+ */
+void DestroyedAgentsDoNotAct()
+{
+    using Row = std::array<float, 1>;
+    std::array<Row, 2> const criticValues{{{0.5F}, {0.5F}}};
+    auto const critics = RowsOf(criticValues);
+    std::array<float, 2> const rewards{1.F, 1.F};
+    std::array<StepEnd, 2> const ends{StepEnd::Running, StepEnd::Running};
+    TeamPpoSettings settings;
+    settings.minibatch = 4;
+    settings.epochs = 1;
+    for (float const ignored : {-1.F, 0.F, std::numeric_limits<float>::quiet_NaN()})
+    {
+        RecordingModels models;
+        RecordingModels bothModels;
+        ppokit::graph::StandardTeamRandom random(3);
+        ppokit::graph::StandardTeamRandom bothRandom(3);
+        HostedTrainer<RecordingModels, ppokit::graph::StandardTeamRandom> trainer(models, random, 2, 3, settings);
+        HostedTrainer<RecordingModels, ppokit::graph::StandardTeamRandom> both(bothModels, bothRandom, 2, 3, settings);
+        bool zero = true;
+        bool sameMate = true;
+        bool finite = true;
+        for (int step = 0; step < 3; ++step)
+        {
+            std::array<Row, 2> const alive{{{1.F + static_cast<float>(step)}, {-1.F}}};
+            std::array<Row, 2> const observations{{alive[0], {ignored}}};
+            std::array<AgentPresence, 2> const alivePresence{AgentPresence::Active, AgentPresence::Active};
+            std::array<AgentPresence, 2> const presence{AgentPresence::Active, AgentPresence::Destroyed};
+            std::array<float, 2> actions{7.F, 7.F};
+            std::array<float, 2> bothActions{};
+            trainer.ChooseActions(RowsOf(observations).data(), critics.data(), presence.data(), actions.data());
+            both.ChooseActions(RowsOf(alive).data(), critics.data(), alivePresence.data(), bothActions.data());
+            zero = zero && actions[1] == 0.F;
+            sameMate = sameMate && actions[0] == bothActions[0] && random.Engine() == bothRandom.Engine();
+            trainer.Observe(critics.data(), rewards.data(), ends.data());
+            finite = finite && std::isfinite(trainer.RolloutRows()[static_cast<std::size_t>(step) * 2 + 1].observation[0]);
+            both.Observe(critics.data(), rewards.data(), ends.data());
+        }
+        Check(zero, "a destroyed agent gives the simulation a zero action");
+        Check(sameMate, "the loss of an agent does not shift the draws of the others");
+        Check(finite && trainer.CompletedUpdates() == 1 && trainer.LastUpdate().criticRows == 6,
+            "a destroyed agent trains the critic whatever its observation holds");
+    }
+}
+
 } // namespace
 
 int main()
@@ -1025,6 +1073,7 @@ int main()
     try
     {
         Mechanics();
+        DestroyedAgentsDoNotAct();
         TargetKlGuard();
         NonFiniteUpdateIsRefused();
         NonFiniteGradientIsRefused();

@@ -19,6 +19,8 @@
 #include "ppokit/graph/checkpoint_io.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
 
+#include "support/exact_values.hpp"
+
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -1743,6 +1745,130 @@ void LstmThroughTime()
         "lstm after a gru: the states are the gru's output, then the lstm's output and cell");
 }
 
+/**
+ * @brief An LSTM of 1 to 9 inputs, units and rows (one sequence, then a second one started in the pass)
+ *        gives the bytes of its formulas written one addition after the other, extreme values included.
+ */
+void LstmIsPlainArithmetic()
+{
+    using ppokit::tests::ExactValues;
+    using ppokit::tests::Extremes;
+    using ppokit::tests::SameValues;
+    auto const sigmoid = [](float x) { return 1.F / (1.F + std::exp(-x)); };
+    std::mt19937 rng(59);
+    bool same = true;
+    for (std::size_t size = 0; size < 2 * 9 * 9 * 9; ++size)
+    {
+        Extremes const extremes = size % 2 == 0 ? Extremes::Finite : Extremes::NonFinite;
+        std::size_t const inputs = 1 + size / 2 % 9;
+        std::size_t const width = 1 + size / 18 % 9;
+        std::size_t const rows = 1 + size / 162;
+        std::size_t const gates = 4 * width;
+        Lstm lstm(inputs, width);
+        lstm.Reserve(rows);
+        Parameter* const parameters[] = {&lstm.InputWeights(), &lstm.StateWeights(), &lstm.InputBiases(),
+            &lstm.StateBiases()};
+        std::vector<float> gradients[4];
+        for (std::size_t tensor = 0; tensor < 4; ++tensor)
+        {
+            parameters[tensor]->value = ExactValues(parameters[tensor]->value.size(), rng, extremes);
+            parameters[tensor]->gradient = ExactValues(parameters[tensor]->value.size(), rng, extremes);
+            gradients[tensor] = parameters[tensor]->gradient;
+        }
+        std::vector<float> const& inputWeights = lstm.InputWeights().value;
+        std::vector<float> const& stateWeights = lstm.StateWeights().value;
+        std::vector<float> const input = ExactValues(rows * inputs, rng, extremes);
+        std::vector<float> const outputGradient = ExactValues(rows * width, rng, extremes);
+        std::vector<float> const start = ExactValues(2 * width, rng, extremes);
+        std::vector<float const*> states(rows, nullptr);
+        states[0] = states[rows / 2] = start.data();
+
+        // Per row: the state it starts from, its gates, its next state (each state: output, then cell).
+        std::vector<float> previous(rows * 2 * width);
+        std::vector<float> gate(rows * gates);
+        std::vector<float> next(rows * 2 * width);
+        std::vector<float> output(rows * width);
+        for (std::size_t row = 0; row < rows; ++row)
+        {
+            float* const from = &previous[row * 2 * width];
+            std::copy_n(states[row] != nullptr ? states[row] : &next[(row - 1) * 2 * width], 2 * width, from);
+            for (std::size_t out = 0; out < gates; ++out)
+            {
+                float inputTerm = lstm.InputBiases().value[out];
+                float stateTerm = lstm.StateBiases().value[out];
+                for (std::size_t in = 0; in < inputs; ++in)
+                {
+                    inputTerm += inputWeights[out * inputs + in] * input[row * inputs + in];
+                }
+                for (std::size_t in = 0; in < width; ++in)
+                {
+                    stateTerm += stateWeights[out * width + in] * from[in];
+                }
+                float const term = inputTerm + stateTerm;
+                gate[row * gates + out] = out / width == 2 ? std::tanh(term) : sigmoid(term);
+            }
+            for (std::size_t unit = 0; unit < width; ++unit)
+            {
+                float const* const of = &gate[row * gates + unit];
+                float const cell = of[width] * from[width + unit] + of[0] * of[2 * width];
+                next[(row * 2 + 1) * width + unit] = cell;
+                next[row * 2 * width + unit] = output[row * width + unit] = of[3 * width] * std::tanh(cell);
+            }
+        }
+
+        // Sequence after sequence, each from its last row to its first.
+        std::vector<float> inputGradient(rows * inputs, 0.F);
+        std::vector<float> delta(gates);
+        for (std::size_t first = 0, last = 0; first < rows; first = last)
+        {
+            for (last = first + 1; last < rows && states[last] == nullptr;) ++last;
+            std::vector<float> carriedOutput(width, 0.F);
+            std::vector<float> carriedCell(width, 0.F);
+            for (std::size_t row = last; row-- > first;)
+            {
+                float const* const from = &previous[row * 2 * width];
+                for (std::size_t unit = 0; unit < width; ++unit)
+                {
+                    float const* const of = &gate[row * gates + unit];
+                    float const cellTanh = std::tanh(next[(row * 2 + 1) * width + unit]);
+                    float const dOutput = outputGradient[row * width + unit] + carriedOutput[unit];
+                    float const dCell = dOutput * of[3 * width] * (1.F - cellTanh * cellTanh) + carriedCell[unit];
+                    delta[unit] = dCell * of[2 * width] * of[0] * (1.F - of[0]);
+                    delta[width + unit] = dCell * from[width + unit] * of[width] * (1.F - of[width]);
+                    delta[2 * width + unit] = dCell * of[0] * (1.F - of[2 * width] * of[2 * width]);
+                    delta[3 * width + unit] = dOutput * cellTanh * of[3 * width] * (1.F - of[3 * width]);
+                    carriedCell[unit] = dCell * of[width];
+                }
+                std::fill(carriedOutput.begin(), carriedOutput.end(), 0.F);
+                for (std::size_t out = 0; out < gates; ++out)
+                {
+                    gradients[2][out] += delta[out];
+                    gradients[3][out] += delta[out];
+                    for (std::size_t in = 0; in < inputs; ++in)
+                    {
+                        gradients[0][out * inputs + in] += delta[out] * input[row * inputs + in];
+                        inputGradient[row * inputs + in] += inputWeights[out * inputs + in] * delta[out];
+                    }
+                    for (std::size_t in = 0; in < width; ++in)
+                    {
+                        gradients[1][out * width + in] += delta[out] * from[in];
+                        carriedOutput[in] += stateWeights[out * width + in] * delta[out];
+                    }
+                }
+            }
+        }
+
+        same = SameValues(lstm.Forward(input.data(), states.data(), 0, rows), output)
+            && SameValues(lstm.NextState(0), next.data(), next.size())
+            && SameValues(lstm.Backward(outputGradient.data()), inputGradient) && same;
+        for (std::size_t tensor = 0; tensor < 4; ++tensor)
+        {
+            same = same && SameValues(parameters[tensor]->gradient, gradients[tensor]);
+        }
+    }
+    Check(same, "lstm: 1 to 9 inputs, units and rows give the bytes of the plain formulas");
+}
+
 void LstmBlock()
 {
     CheckBlock("lstm", [] { return std::make_unique<LstmNode>(3, 4); }, 4);
@@ -2163,6 +2289,7 @@ int main()
         Pool2dInEditor(blue);
         LstmByHand();
         LstmThroughTime();
+        LstmIsPlainArithmetic();
         LstmBlock();
         LstmLearns();
         LstmInSchema(blue);

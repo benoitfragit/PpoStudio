@@ -251,6 +251,50 @@ void CurriculumIsNamedOnlyWhenTheRunHasOne(runtime::RunLog const& plateau)
         "a fall within one stage is not put on the curriculum: " + Message(settled, "Episode return"));
 }
 
+/** @brief Returns counted with other weights, or at another stage, are not the progress of the agent. */
+void ReturnsOfAnotherScaleAreNoTrend()
+{
+    // The agent does the same all along: from update 21 its points count double.
+    auto doubled = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodes = 40;
+        record.rewards.episodeReturnMean = update < 21 ? 5.0 : 10.0;
+    });
+    doubled.header.channels = {{"hit", "Hit", 1.0}};
+    auto const summary = [](runtime::RunLog const& log) { return editor::SummariseRun(editor::RunHealth(log)); };
+    Check(summary(doubled).headline == "Going well.", "a return that doubles by itself is progress");
+
+    runtime::RunLog weighted = doubled;
+    weighted.weightChanges = {{21, {1.0}, {2.0}}};
+    editor::HealthCard const card = editor::RunHealth(weighted).front();
+    Check(card.trend == editor::Trend::Unknown && card.health == editor::Health::Unknown && !card.tooEarly
+            && card.message.find("weights changed") != std::string::npos && summary(weighted).headline == "Inconclusive.",
+        "a return that rises with its weight is not progress: " + card.message);
+    // A stable return may hide a fall that the new weight makes up for.
+    for (runtime::UpdateRecord& update : weighted.updates) update.rewards.episodeReturnMean = 5.0;
+    Check(editor::RunHealth(weighted).front().trend == editor::Trend::Unknown, "nor is it a plateau");
+
+    // From the first compared update on, all the returns have the new weights; a change that changes nothing is none.
+    for (std::uint64_t const from : {std::uint64_t{16}, std::uint64_t{5}, std::uint64_t{31}})
+    {
+        weighted = doubled;
+        weighted.weightChanges = {{from, {1.0}, {2.0}}};
+        Check(summary(weighted).headline == "Going well.", "a change at update " + std::to_string(from) + " is outside the comparison");
+    }
+    weighted.weightChanges = {{17, {2.0}, {2.0}}};
+    Check(summary(weighted).headline == "Going well.", "the same weights again are no change");
+    weighted.weightChanges = {{17, {1.0}, {2.0}}};
+    Check(summary(weighted).headline == "Inconclusive.", "a change after the first compared update counts");
+
+    runtime::RunLog staged = doubled;
+    for (std::size_t index = 0; index < staged.updates.size(); ++index) staged.updates[index].stage = index < 20 ? "hard" : "easy";
+    editor::HealthCard const moved = editor::RunHealth(staged).front();
+    Check(moved.trend == editor::Trend::Unknown && moved.message.find("'easy'") != std::string::npos
+            && summary(staged).headline == "Inconclusive.",
+        "a return that rises with the stage is not progress: " + moved.message);
+    for (runtime::UpdateRecord& update : staged.updates) update.stage = "easy";
+    Check(summary(staged).headline == "Going well.", "within one stage it is");
+}
+
 /** @brief The summary line: green with nothing to do, the cards to look at, or too early. */
 void Summaries()
 {
@@ -749,6 +793,7 @@ int main()
     NoiseIsNotAWarning();
     EdgeCases();
     Summaries();
+    ReturnsOfAnotherScaleAreNoTrend();
     Questions();
     ExplorationEvidence();
     Durations();

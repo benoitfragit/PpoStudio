@@ -132,6 +132,38 @@ void ValidatesFiles()
         "policy: expected \"deterministic\"", "stochastic evaluation not available yet");
 }
 
+/** @brief Saving a suite keeps its thresholds, and two suites that differ by one have two digests. */
+void ThresholdsKeepEveryDigit()
+{
+    using ppokit::eval::SuiteSha256;
+    using ppokit::eval::SuiteToJson;
+    auto const suite = [](std::string const& threshold) {
+        return ParseEvaluationSuite(R"({"schema": "ppokit.eval/1", "suite": "s", "seeds": [1], "episodes": 1, "gates": {"mean_return": ">= )"
+                + threshold + "\"}}", "s.json");
+    };
+    for (char const* const threshold : {"1234567", "0.1234567", "-0.3333333333333333", "1e+300", "0.30000000000000004", "4.9e-300"})
+    {
+        EvaluationSuite const written = suite(threshold);
+        Check(ParseEvaluationSuite(SuiteToJson(written), "s.json").gates[0].threshold == written.gates[0].threshold,
+            "a threshold is saved with every digit it needs");
+    }
+    Check(SuiteSha256(suite("1234567")) != SuiteSha256(suite("1234571")), "close thresholds have their own digests");
+    // The texts, and so the digests, saved suites and BEST manifests already hold.
+    for (char const* const threshold : {"0.95", "0.9", "0.75", "1", "-0.5", "120", "1e-05", "0.333333", "1e+06"})
+    {
+        Check(SuiteToJson(suite(threshold)).find(std::string("\">= ") + threshold + "\"") != std::string::npos, "a usual threshold keeps its text");
+    }
+    Check(SuiteSha256(suite("0.95")) == "a6f275f9c13d6799cebfb1205e7703ea5e4c0bcab08a3f591e6b396837fa5bb9", "the digest of a usual suite is the one already recorded");
+}
+
+/** @brief A value of another JSON kind is refused with its file and its key. */
+void LocatesWrongTypes()
+{
+    std::string const start = R"({"schema": "ppokit.eval/1", "suite": "s", "seeds": [1], "episodes": 1, )";
+    ExpectError(start + R"("best": [{"metric": "mean_return", "prefer": 1}]})", "smoke.json: best[0].prefer: expected", "a ranking that is a number");
+    ExpectError(start + R"("episodes": 2})", "smoke.json: episodes: this key is written twice", "a key written twice");
+}
+
 void RejectsTrainingSeeds()
 {
     bool rejected = false;
@@ -314,6 +346,8 @@ void EpisodeMetrics()
 int main()
 {
     ValidatesFiles();
+    ThresholdsKeepEveryDigit();
+    LocatesWrongTypes();
     RejectsTrainingSeeds();
     MeasuresAndGates();
     BoundsEndlessEpisodes();

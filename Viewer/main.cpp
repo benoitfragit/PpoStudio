@@ -124,8 +124,7 @@ Playback OpenPlayback(ViewerOptions const& options)
     }
     if (!playback.replays.empty())
     {
-        playback.current = options.replayStart;
-        playback.player = std::make_unique<ppokit::view::ReplayPlayer>(playback.Frames().size(), options.replayRate);
+        ppokit::viewer::StartPlayback(playback, options);
     }
     return playback;
 }
@@ -284,6 +283,10 @@ int main(int argc, char** argv)
                         shown.reset();
                         SwitchXray(xray, options.replays[playback.current].file);
                     }
+                    else if (direction != 0 && playback.refused)
+                    {
+                        std::cerr << "ppokit-viewer: " << ppokit::viewer::NoFramesReason(options, *playback.refused) << '\n';
+                    }
                     xray.ReadKeys();
                     playback.player->Advance(GetFrameTime());
                     if (shown != playback.player->Index())
@@ -320,6 +323,11 @@ int main(int argc, char** argv)
                     DrawReplayStatus(height, *playback.player, frame,
                         ppokit::viewer::ReplayStatusName(options, playback.current),
                         ppokit::viewer::ReplayKeysHint(playback.replays.size() > 1, xray.Loaded(), xray.Agents()));
+                    if (playback.refused)
+                    {
+                        std::string const reason = ppokit::viewer::NoFramesReason(options, *playback.refused);
+                        DrawText(reason.c_str(), 10, height - 48, 16, Color{242, 193, 78, 255});
+                    }
                     xray.Draw(metrics.width, metrics.height, frame.episode, frame.step, comparison);
                 }
                 else

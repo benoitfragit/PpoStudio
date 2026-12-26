@@ -10,6 +10,7 @@
 #include "python_worker.hpp"
 
 #include "ppokit/environment/python_game.hpp"
+#include "ppokit/environment/python_requests.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
@@ -21,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iostream>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -40,6 +42,17 @@ namespace {
 namespace fs = std::filesystem;
 
 std::atomic<bool> showGames{false};
+/** @brief The calls of this thread send their request and return: AskStep and AskReset. */
+thread_local bool onlyAsking = false;
+
+/** @brief Sets onlyAsking until its end. */
+struct OnlyAsking final
+{
+    OnlyAsking() noexcept { onlyAsking = true; }
+    ~OnlyAsking() { onlyAsking = false; }
+    OnlyAsking(OnlyAsking const&) = delete;
+    OnlyAsking& operator=(OnlyAsking const&) = delete;
+};
 
 /** @brief A path of the environment; empty when the variable is not set. */
 fs::path PathVariable(char const* name)
@@ -136,6 +149,18 @@ void UsePython(fs::path const& interpreter)
 void ShowPythonGames(bool show) noexcept
 {
     showGames = show;
+}
+
+void AskStep(Environment& game, float const* actions)
+{
+    OnlyAsking const asking;
+    game.Step(actions, nullptr, nullptr, nullptr, nullptr, nullptr);
+}
+
+void AskReset(Environment& game)
+{
+    OnlyAsking const asking;
+    game.Reset(nullptr, nullptr, nullptr);
 }
 
 namespace detail {
@@ -276,22 +301,36 @@ public:
         pool.idle.push_back(std::move(worker_));
     }
 
-    void Reset(std::optional<std::uint32_t> seed, float* observations, std::uint8_t* available)
+    void AskReset(std::optional<std::uint32_t> seed)
     {
         char request[6] = {'R', static_cast<char>(seed ? 1 : 0)};
         std::uint32_t const value = seed.value_or(0);
         std::memcpy(request + 2, &value, sizeof value);
         Ask(request, sizeof request);
+        asked_ = 'R';
+    }
+
+    void Reset(std::optional<std::uint32_t> seed, float* observations, std::uint8_t* available)
+    {
+        if (asked_ != 'R') AskReset(seed);
+        asked_ = 0;
         Answer();
         ReadRows(observations, available);
     }
 
-    std::uint32_t Step(float const* actions, float* observations, std::uint8_t* available, double* rewards, double* channels)
+    void AskStep(float const* actions)
     {
         request_.resize(1 + agents_ * actionSize_ * sizeof(float));
         request_[0] = 'S';
         std::memcpy(request_.data() + 1, actions, request_.size() - 1);
         Ask(request_.data(), request_.size());
+        asked_ = 'S';
+    }
+
+    std::uint32_t Step(float const* actions, float* observations, std::uint8_t* available, double* rewards, double* channels)
+    {
+        if (asked_ != 'S') AskStep(actions);
+        asked_ = 0;
         Answer();
         std::uint8_t end = 0;
         Read(&end, 1);
@@ -330,6 +369,7 @@ public:
 private:
     void Ask(void const* data, std::size_t size)
     {
+        if (asked_ != 0) throw std::logic_error("a Python game was asked for something before its last answer was read");
         if (worker_->waiting) Answer();
         // A program that is gone is noticed when its answer is read.
         worker_->process.Send(data, size);
@@ -364,6 +404,12 @@ private:
         Read(&size, sizeof size);
         std::string text(size, '\0');
         Read(text.data(), text.size());
+        // The sentence, then the traceback of the game when there is one.
+        if (std::size_t const end = text.find('\0'); end != std::string::npos)
+        {
+            std::cerr << text.substr(end + 1) << std::flush;
+            text.resize(end);
+        }
         if (status == 2) throw GameWindowClosed(text);
         throw std::runtime_error(text);
     }
@@ -393,6 +439,8 @@ private:
     std::vector<double> weights_;
     std::vector<double> points_;
     std::vector<char> request_;
+    /** @brief The request sent before the call that reads its answer: a step, a reset, or none. */
+    char asked_ = 0;
 };
 
 /** @brief What the handle of the C API points to. */
@@ -444,7 +492,10 @@ PpokitEnvironment* Create(char const* project, std::uint64_t seed, char* error, 
 
 int Reset(PpokitEnvironment* environment, float* observations, std::uint8_t* available, float*)
 {
-    return Guarded(environment, [&](Game& game) { game.Reset(std::nullopt, observations, available); });
+    return Guarded(environment, [&](Game& game) {
+        if (onlyAsking) game.AskReset(std::nullopt);
+        else game.Reset(std::nullopt, observations, available);
+    });
 }
 
 int ResetEvaluation(PpokitEnvironment* environment, std::uint32_t seed, std::uint32_t episode, std::uint32_t,
@@ -468,8 +519,10 @@ int EpisodeMetrics(PpokitEnvironment const* environment, double* metrics)
 int Step(PpokitEnvironment* environment, float const* actions, float* observations, std::uint8_t* available, float*,
     double* rewards, double* channels, std::uint32_t* end)
 {
-    return Guarded(environment,
-        [&](Game& game) { *end = game.Step(actions, observations, available, rewards, channels); });
+    return Guarded(environment, [&](Game& game) {
+        if (onlyAsking) game.AskStep(actions);
+        else *end = game.Step(actions, observations, available, rewards, channels);
+    });
 }
 
 int SetLearning(PpokitEnvironment*, int)

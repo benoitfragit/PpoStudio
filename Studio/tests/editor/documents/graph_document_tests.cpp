@@ -622,6 +622,40 @@ void ExtendedParameters()
     Check(refused, "the type cannot be changed through several parameters either");
 }
 
+/** @brief A critic block that shares an actor block follows its name; one undo brings both names back. */
+void SharedBlocks()
+{
+    auto const task = schema::ParseTaskSchema(R"({ "schema": "ppokit.task/1", "name": "t", "namespace": "t",
+      "observation": { "o": { "fields": ["a", "b"] } },
+      "actions": { "u": { "head": "gaussian", "names": ["x"], "bounds": [-1, 1], "map": "clip" } },
+      "rewards": { "r": { "weight": 1 } } })", "task.json");
+    GraphDocument document = GraphDocument::Open(R"({ "schema": "ppokit.graph/2",
+      "actor": { "nodes": { "o": { "type": "input", "from": "observation.o" },
+          "h": { "type": "dense", "width": 8, "activation": "tanh" }, "g": { "type": "gaussian_head" } },
+        "edges": [["o", "h"], ["h", "g"]] },
+      "critic": { "nodes": { "o": { "type": "input", "from": "observation.o" },
+          "h": { "type": "dense", "width": 8, "activation": "tanh", "share": "h" }, "v": { "type": "value" } },
+        "edges": [["o", "h"], ["h", "v"]] } })");
+    std::string const before = document.GraphJson();
+    auto const shared = [&document] { return document.At(Network::Critic).nodes[1].parameters.value("share", ""); };
+    Check(document.Validate(task).valid, "shared block: the graph is valid");
+    document.RenameNode(Network::Critic, "h", "own");
+    Check(shared() == "h" && document.Validate(task).valid, "shared block: the name of the critic block is its own");
+    document.Undo();
+    document.RenameNode(Network::Actor, "h", "trunk");
+    Check(shared() == "trunk" && document.Validate(task).valid,
+        "shared block: the critic follows the name of the actor block: " + document.Validate(task).message);
+    document.Undo();
+    Check(document.GraphJson() == before, "shared block: one undo brings both names back");
+    document.Redo();
+    Check(shared() == "trunk", "shared block: redo renames both again");
+    // Without its actor block the critic block is reported, not silently given parameters of its own.
+    document.RemoveNode(Network::Actor, "trunk");
+    Check(shared() == "trunk" && !document.Validate(task).valid, "shared block: a removed block is reported");
+    document.Undo();
+    Check(document.Validate(task).valid, "shared block: one undo brings the block back");
+}
+
 /** @brief A team's "team_critic" section survives editing and follows a rename of its actor block. */
 void TeamCritic()
 {
@@ -704,6 +738,7 @@ int main()
         ExtendedParameters();
         Components(corridor);
         Observers(schema::LoadTaskSchema(PPOKIT_OBSERVER_TASK));
+        SharedBlocks();
         TeamCritic();
         HeadsInPlainWords();
     }
