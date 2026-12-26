@@ -21,6 +21,8 @@ import sys
 import tarfile
 import zipfile
 
+import sbom
+
 SOURCES = pathlib.Path(__file__).resolve().parent.parent
 # In the runtime, the examples that need no compiler.
 READY_EXAMPLES = {"pong", "flappy", "flappyteam", "apex"}
@@ -228,6 +230,9 @@ def main():
         lay_out(arguments.install, folder, product, arguments.os, arguments.arch, arguments.config)
         text = readme(product, arguments.os, arguments.arch, arguments.config, version)
         (folder / "README.txt").write_text(text, encoding="utf-8", newline="\r\n" if arguments.os == "windows" else "\n")
+        document = sbom.bill(product, arguments.os, arguments.arch, arguments.config, version)
+        (folder / "share" / "doc" / "PPOStudio" / "sbom.spdx.json").write_text(
+            json.dumps(document, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
         problems = problems_in(folder, product, arguments.os, arguments.config, arguments.forbid)
         for problem in problems[:40]:
             print(f"{folder.name}: {problem}", file=sys.stderr)

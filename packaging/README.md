@@ -26,6 +26,7 @@ which a version already published refuses.
 |---|---|
 | [Package.cmake](../cmake/Package.cmake) | `PPOSTUDIO_PACKAGE=ON`: no debug information, no symbol table, no path of the machine, optimised code in Debug too |
 | [package.py](package.py) | makes the archives of one build, and refuses one that shows more than it should |
+| [sbom.py](sbom.py) | writes `share/doc/PPOStudio/sbom.spdx.json` in each archive: the components, their versions and licences, in SPDX 2.3. A dependency it does not know stops the packaging |
 | [try_package.py](try_package.py) | uses an archive as a newcomer does |
 | [pong.md](pong.md) | the `README.md` of the Pong example in the archives |
 | [publish.py](publish.py) | gives them to `ppostudio-production` |
