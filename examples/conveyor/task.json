@@ -1,0 +1,31 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "conveyor",
+  "namespace": "conveyor",
+  "observation": {
+    "before": { "size": 960 },
+    "previous": { "size": 960 },
+    "now": { "size": 960 }
+  },
+  "actions": {
+    "gate": { "head": "categorical", "names": ["bin"], "categories": 5 }
+  },
+  "rewards": {
+    "Right": { "label": "Part in its bin", "weight": 1.0 },
+    "Wrong": { "label": "Part in a wrong bin", "weight": 1.0 }
+  },
+  "metrics": {
+    "sorted": { "kind": "number", "label": "Parts sorted right" },
+    "screws": { "kind": "number", "label": "Good screws sorted right" },
+    "nuts": { "kind": "number", "label": "Good nuts sorted right" },
+    "washers": { "kind": "number", "label": "Good washers sorted right" },
+    "gears": { "kind": "number", "label": "Good gears sorted right" },
+    "defects": { "kind": "number", "label": "Defective parts rejected" }
+  },
+  "world": {
+    "belt": { "fields": ["travelled", "speed", "gate", "outcome", "choice", "truth", "since_drop", "steps"] },
+    "bins": { "fields": ["screws", "nuts", "washers", "gears", "rejects"] },
+    "right": { "fields": ["right_screws", "right_nuts", "right_washers", "right_gears", "right_rejects"] },
+    "parts": { "size": 60 }
+  }
+}

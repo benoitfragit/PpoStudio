@@ -1,0 +1,63 @@
+{
+  "schema": "ppokit.graph/2",
+  "components": ["conveyor_visualiser"],
+  "actor": {
+    "nodes": {
+      "before":   { "type": "input", "from": "observation.before" },
+      "previous": { "type": "input", "from": "observation.previous" },
+      "now":      { "type": "input", "from": "observation.now" },
+      "video":    { "type": "concat" },
+      "see":      { "type": "conv2d", "channels": 3, "height": 24, "width": 40, "filters": 8, "kernel": 5, "stride": 2, "activation": "relu" },
+      "shape":    { "type": "conv2d", "channels": 8, "height": 10, "width": 18, "filters": 16, "kernel": 3, "stride": 2, "activation": "relu" },
+      "think":    { "type": "dense", "width": 64, "activation": "relu" },
+      "gate":     { "type": "categorical_head" }
+    },
+    "edges": [
+        ["before", "video.in1"],
+        ["previous", "video.in2"],
+        ["now", "video.in3"],
+        ["video", "see"],
+        ["see", "shape"],
+        ["shape", "think"],
+        ["think", "gate"]
+    ]
+  },
+  "critic": {
+    "nodes": {
+      "before":   { "type": "input", "from": "observation.before" },
+      "previous": { "type": "input", "from": "observation.previous" },
+      "now":      { "type": "input", "from": "observation.now" },
+      "video":    { "type": "concat" },
+      "see":      { "type": "conv2d", "channels": 3, "height": 24, "width": 40, "filters": 4, "kernel": 5, "stride": 3, "activation": "relu" },
+      "shape":    { "type": "conv2d", "channels": 4, "height": 7, "width": 12, "filters": 8, "kernel": 3, "stride": 2, "activation": "relu" },
+      "think":    { "type": "dense", "width": 32, "activation": "relu" },
+      "value":    { "type": "value" }
+    },
+    "edges": [
+        ["before", "video.in1"],
+        ["previous", "video.in2"],
+        ["now", "video.in3"],
+        ["video", "see"],
+        ["see", "shape"],
+        ["shape", "think"],
+        ["think", "value"]
+    ]
+  },
+  "observers": {
+    "nodes": {
+      "belt":   { "type": "input", "from": "world.belt" },
+      "bins":   { "type": "input", "from": "world.bins" },
+      "right":  { "type": "input", "from": "world.right" },
+      "parts":  { "type": "input", "from": "world.parts" },
+      "camera": { "type": "input", "from": "observation.now" },
+      "watch":  { "type": "component:conveyor_watch@1", "config": { "port": 47000, "rate": 60 } }
+    },
+    "edges": [
+        ["belt", "watch.belt"],
+        ["bins", "watch.bins"],
+        ["right", "watch.right"],
+        ["parts", "watch.parts"],
+        ["camera", "watch.camera"]
+    ]
+  }
+}

@@ -57,7 +57,7 @@ constexpr char Linear[] = R"("head": {"type": "categorical_head"}}, "edges": [["
 constexpr char Hidden[] = R"("trunk": {"type": "dense", "width": 32, "activation": "tanh"}, "head": {"type": "categorical_head"}},
     "edges": [["in", "trunk"], ["trunk", "head"]])";
 
-constexpr char Unbounded[] = R"("trunk": {"type": "dense", "width": 32, "activation": "relu"}, "head": {"type": "categorical_head"}},
+constexpr char Unbounded[] = R"("trunk": {"type": "dense", "width": 1024, "activation": "relu"}, "head": {"type": "categorical_head"}},
     "edges": [["in", "trunk"], ["trunk", "head"]])";
 
 struct Project final
@@ -147,6 +147,38 @@ void OneStepFollowsThePapers()
         }
     }
     Check(targetsDiffer, "the trials tell double targets from the others");
+}
+
+/** Two environments, more steps than the memory holds: the last ones are there, each with what followed it. */
+void ReplayKeepsTheLastSteps()
+{
+    constexpr std::size_t Capacity = 6;
+    ppokit::algorithms::ReplayMemory memory(Capacity, 1, 2);
+    std::vector<std::array<float, 3>> expected;
+    for (int step = 0; step < 40; ++step)
+    {
+        for (int environment = 0; environment < 2; ++environment)
+        {
+            std::vector<float> const from{static_cast<float>(100 * environment + step)};
+            float const seen = from[0];
+            // Every fifth step ends its episode; every seventh is followed by an observation of its own (a time limit).
+            bool const ends = step % 5 == 4;
+            std::vector<float> const next{step % 7 == 6 ? seen + 0.5F : seen + 1.F};
+            memory.Add(static_cast<std::size_t>(environment), from.data(), 1, seen * 2.F, ends ? nullptr : next.data());
+            expected.push_back({seen, ends ? -1.F : next[0], seen * 2.F});
+        }
+        std::vector<std::array<float, 3>> held;
+        for (std::size_t at = 0; at < memory.Size(); ++at)
+        {
+            float const* const next = memory.Following(at);
+            held.push_back({*memory.Observation(at), next != nullptr ? *next : -1.F, memory.Reward(at)});
+        }
+        std::vector<std::array<float, 3>> last(expected.end() - static_cast<std::ptrdiff_t>(std::min(Capacity, expected.size())), expected.end());
+        std::sort(held.begin(), held.end());
+        std::sort(last.begin(), last.end());
+        Check(held == last, "the memory holds the last steps, after step " + std::to_string(step));
+        Check(memory.Frames() <= Capacity + 4, "and shares their observations");
+    }
 }
 
 /** Two rooms: the action that pays now is not the one that leads to the reward. */
@@ -322,6 +354,7 @@ int main()
     try
     {
         OneStepFollowsThePapers();
+        ReplayKeepsTheLastSteps();
         LearnsAndResumes(folder);
         FailedUpdateIsUndone(folder);
         Refusals();

@@ -41,65 +41,112 @@
 
 namespace ppokit::algorithms {
 
-/** @brief The last steps collected, the oldest replaced first. */
+/**
+ * @brief The last steps collected, the oldest replaced first.
+ * @details The observation after a step is most often the one the next step starts from: it is
+ * kept once for both, which halves the memory a project with images needs.
+ */
 class ReplayMemory final
 {
 public:
-    ReplayMemory(std::size_t capacity, std::size_t observationSize)
-        : capacity_(capacity), observationSize_(observationSize)
+    ReplayMemory(std::size_t capacity, std::size_t observationSize, std::size_t environments)
+        : capacity_(capacity), observationSize_(observationSize), last_(environments, None)
     {
     }
 
-    std::size_t Size() const noexcept { return actions_.size(); }
+    std::size_t Size() const noexcept { return steps_.size(); }
+    /** @brief Observations held in memory. */
+    std::size_t Frames() const noexcept { return frames_.size() - free_.size(); }
 
     /** @param next Observation after the step; null when the step terminated its episode. */
-    void Add(float const* observation, std::size_t action, float reward, float const* next)
+    void Add(std::size_t environment, float const* observation, std::size_t action, float reward, float const* next)
     {
-        std::size_t const at = next_;
-        if (Size() < capacity_ && at == Size())
+        Step step;
+        step.action = static_cast<std::uint32_t>(action);
+        step.reward = reward;
+        std::size_t const last = last_[environment];
+        bool const continues = last != None && std::equal(frames_[last].begin(), frames_[last].end(), observation);
+        step.observation = continues ? last : Keep(observation);
+        ++users_[step.observation];
+        if (next != nullptr)
         {
-            observations_.resize((at + 1) * observationSize_);
-            following_.resize((at + 1) * observationSize_);
-            rewards_.push_back(0.F);
-            bootstraps_.push_back(0);
-            actions_.push_back(0);
+            step.following = Keep(next);
+            ++users_[step.following];
+            ++users_[step.following];
         }
-        std::copy_n(observation, observationSize_, observations_.data() + at * observationSize_);
-        if (next != nullptr) std::copy_n(next, observationSize_, following_.data() + at * observationSize_);
-        actions_[at] = static_cast<std::uint32_t>(action);
-        rewards_[at] = reward;
-        bootstraps_[at] = next != nullptr ? 1 : 0;
-        next_ = (at + 1) % capacity_;
+        if (last != None) Release(last);
+        last_[environment] = step.following;
+        if (Size() < capacity_)
+        {
+            steps_.push_back(step);
+            return;
+        }
+        std::swap(steps_[oldest_], step);
+        oldest_ = (oldest_ + 1) % capacity_;
+        Release(step.observation);
+        if (step.following != None) Release(step.following);
     }
 
     void Clear() noexcept
     {
-        observations_.clear();
-        following_.clear();
-        rewards_.clear();
-        bootstraps_.clear();
-        actions_.clear();
-        next_ = 0;
+        steps_.clear();
+        frames_.clear();
+        users_.clear();
+        free_.clear();
+        std::fill(last_.begin(), last_.end(), None);
+        oldest_ = 0;
     }
 
-    float const* Observation(std::size_t step) const noexcept { return observations_.data() + step * observationSize_; }
+    float const* Observation(std::size_t step) const noexcept { return frames_[steps_[step].observation].data(); }
     /** @brief The observation after the step; null when the step terminated its episode. */
     float const* Following(std::size_t step) const noexcept
     {
-        return bootstraps_[step] != 0 ? following_.data() + step * observationSize_ : nullptr;
+        std::size_t const frame = steps_[step].following;
+        return frame != None ? frames_[frame].data() : nullptr;
     }
-    std::size_t Action(std::size_t step) const noexcept { return actions_[step]; }
-    float Reward(std::size_t step) const noexcept { return rewards_[step]; }
+    std::size_t Action(std::size_t step) const noexcept { return steps_[step].action; }
+    float Reward(std::size_t step) const noexcept { return steps_[step].reward; }
 
 private:
+    static constexpr std::size_t None = std::numeric_limits<std::size_t>::max();
+
+    struct Step final
+    {
+        std::size_t observation = None;
+        std::size_t following = None;
+        std::uint32_t action = 0;
+        float reward = 0.F;
+    };
+
+    std::size_t Keep(float const* observation)
+    {
+        if (free_.empty())
+        {
+            frames_.emplace_back(observation, observation + observationSize_);
+            users_.push_back(0);
+            return frames_.size() - 1;
+        }
+        std::size_t const frame = free_.back();
+        free_.pop_back();
+        std::copy_n(observation, observationSize_, frames_[frame].begin());
+        return frame;
+    }
+
+    void Release(std::size_t frame)
+    {
+        if (--users_[frame] == 0) free_.push_back(frame);
+    }
+
     std::size_t capacity_;
     std::size_t observationSize_;
-    std::size_t next_ = 0;
-    std::vector<float> observations_;
-    std::vector<float> following_;
-    std::vector<float> rewards_;
-    std::vector<std::uint8_t> bootstraps_;
-    std::vector<std::uint32_t> actions_;
+    std::size_t oldest_ = 0;
+    std::vector<Step> steps_;
+    std::vector<std::vector<float>> frames_;
+    /** @brief Per frame: the steps that read it, and the environment it is the last observation of. */
+    std::vector<std::uint8_t> users_;
+    std::vector<std::size_t> free_;
+    /** @brief Per environment: the observation after its last step. */
+    std::vector<std::size_t> last_;
 };
 
 class DqnAlgorithm final : public SingleAgentAlgorithm
@@ -169,7 +216,7 @@ public:
         float const chosen = step.action[0];
         if (!(chosen >= 0.F) || chosen >= static_cast<float>(actions_))
             throw std::invalid_argument("PPOKit DQN: the action is not one of the task");
-        replay_.Add(Checked(step.observation), static_cast<std::size_t>(chosen), reward,
+        replay_.Add(environment, Checked(step.observation), static_cast<std::size_t>(chosen), reward,
             terminated ? nullptr : following.observation.data());
         following.known = false;
         ++collected_;
@@ -291,7 +338,8 @@ private:
           random_(static_cast<std::uint32_t>(settings_.Whole(core::DqnParameter::Seed))),
           onlineParameters_(online_.Parameters()), targetParameters_(target_.Parameters()),
           optimizer_(onlineParameters_, graph::AdamFor(setup.plan.Settings(), settings_[core::DqnParameter::LearningRate])),
-          replay_(settings_.Whole(core::DqnParameter::ReplaySteps), observationSize_),
+          replay_(settings_.Whole(core::DqnParameter::ReplaySteps), observationSize_,
+              settings_.Whole(core::DqnParameter::Environments)),
           pending_(settings_.Whole(core::DqnParameter::Environments))
     {
         RequireChoices();
