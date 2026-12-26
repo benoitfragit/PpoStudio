@@ -1,0 +1,113 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+/**
+ * @file PPOKit/engine/ppokit/algorithms/ppo_algorithm.hpp
+ * @brief PPO for one agent (ppokit/graph/graph_learner.hpp) as a SingleAgentAlgorithm.
+ */
+#pragma once
+
+#include "ppokit/algorithms/algorithm.hpp"
+#include "ppokit/graph/graph_learner.hpp"
+#include "ppokit/runtime/rollout.hpp"
+
+#include <algorithm>
+
+namespace ppokit::algorithms {
+
+class PpoAlgorithm final : public SingleAgentAlgorithm
+{
+public:
+    explicit PpoAlgorithm(AlgorithmSetup const& setup)
+        : learner_(schema::BuildGraph(setup.graphs.actor), schema::BuildGraph(setup.graphs.critic),
+              schema::MakePolicyLayout(setup.graphs, setup.task), setup.plan.Settings(), setup.task.observation.size,
+              setup.task.actionSize),
+          buffer_(setup.plan.RolloutSteps(), setup.task.observation.size, setup.task.actionSize, setup.plan.Environments())
+    {
+        learner_.SetSequenceLength(setup.plan.SequenceLength());
+        learner_.ReserveEnvironments(setup.plan.Environments());
+        learner_.ReserveRollout(setup.plan.RolloutSteps());
+        row_.observation.resize(setup.task.observation.size);
+        row_.action.resize(setup.task.actionSize);
+    }
+
+    std::size_t Environments() const noexcept override { return buffer_.Streams(); }
+
+    void Decide(float const* observation, float* action, double& logProbability, double& value,
+        std::size_t environment) override
+    {
+        learner_.Decide(observation, action, logProbability, value, environment);
+    }
+
+    void DecideAll(float const* const* observations, float* const* actions, double* logProbabilities,
+        double* values) override
+    {
+        learner_.DecideAll(observations, actions, logProbabilities, values, buffer_.Streams());
+    }
+
+    void Best(float const* observation, float* action) override { learner_.Mean(observation, action); }
+
+    double Value(float const* observation, std::size_t environment) override
+    {
+        return learner_.Value(observation, environment);
+    }
+
+    void ValueAll(std::uint32_t const* environments, float const* const* observations, double* values,
+        std::size_t count) override
+    {
+        learner_.ValueAll(environments, observations, values, count);
+    }
+
+    void Append(AlgorithmStep const& step, std::size_t environment) override
+    {
+        std::copy_n(step.observation, row_.observation.size(), row_.observation.begin());
+        std::copy_n(step.action, row_.action.size(), row_.action.begin());
+        row_.logProbability = step.logProbability;
+        row_.value = step.value;
+        row_.reward = step.reward;
+        row_.nextValue = step.nextValue;
+        row_.end = step.end;
+        buffer_.Append(row_, environment);
+        if (learner_.Recurrent())
+        {
+            // Networks with a memory: the states this step started from, and whether it ended its episode.
+            learner_.RecordStep(buffer_.Size() - 1, environment, row_.end);
+        }
+    }
+
+    std::size_t Collected() const noexcept override { return buffer_.Size(); }
+    std::size_t StepsPerUpdate() const noexcept override { return buffer_.Capacity(); }
+    core::UpdateStatistics Update() override { return learner_.Update(buffer_); }
+    std::uint64_t Updates() const noexcept override { return learner_.Updates(); }
+    bool UpdateFailed() const noexcept override { return learner_.UpdateFailed(); }
+    bool Recurrent() const noexcept override { return learner_.Recurrent(); }
+    void StartEpisodes() override { learner_.StartEpisodes(); }
+
+    void SaveTraining(std::filesystem::path const& file, artifacts::ArtifactIdentity const& identity) override
+    {
+        learner_.SaveTraining(file, identity);
+    }
+    void SavePolicy(std::filesystem::path const& file, artifacts::ArtifactIdentity const& identity) override
+    {
+        learner_.SavePolicy(file, identity);
+    }
+    void LoadTraining(std::filesystem::path const& file, artifacts::ArtifactIdentity const& expected) override
+    {
+        learner_.LoadTraining(file, expected);
+    }
+
+    void SetParallel(graph::Parallel* threads) noexcept override { learner_.SetParallel(threads); }
+    graph::GraphProbes ActorProbes() override { return learner_.ActorProbes(); }
+    std::optional<graph::GraphProbes> CriticProbes() override { return learner_.CriticProbes(); }
+    void SetProbes(graph::GraphProbes* actor, graph::GraphProbes* critic) noexcept override
+    {
+        learner_.SetProbes(actor, critic);
+    }
+
+private:
+    graph::GraphLearnerCore learner_;
+    runtime::DynamicRolloutBuffer buffer_;
+    /** @brief The step being appended, allocated once. */
+    runtime::DynamicTransition row_;
+};
+
+} // namespace ppokit::algorithms

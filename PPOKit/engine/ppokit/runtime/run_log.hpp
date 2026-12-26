@@ -25,6 +25,7 @@
 #include "ppokit/runtime/hosted_trainer.hpp"
 #include "ppokit/runtime/probe_record.hpp"
 #include "ppokit/runtime/reward_ledger.hpp"
+#include "ppokit/schema/train_schema.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -123,12 +124,16 @@ struct RunLog final
 NamedValues PpoMetrics(core::UpdateStatistics const& statistics);
 /** @brief Stable names of the hosted MAPPO statistics, the same names plus the team ones. */
 NamedValues PpoMetrics(TeamUpdateStatistics const& statistics);
+/** @brief Names of the DQN statistics: PPO's where they mean the same, and those of its own. */
+NamedValues DqnMetrics(core::UpdateStatistics const& statistics);
 /** @brief A team update's optimizer diagnostics, under the names a single agent's update uses. */
 NamedValues OptimizerMetrics(double actorGradientNorm, double criticGradientNorm, double actorLearningRate,
     double criticLearningRate);
 /** @brief The PPO hyper-parameters as journal settings (gamma, lambda, clip...). */
 NamedValues PpoSettingsValues(core::PpoSettings const& settings);
 NamedValues PpoSettingsValues(TeamPpoSettings const& settings);
+/** @brief The parameters of the algorithm the plan names, for one agent. */
+NamedValues SettingsValues(schema::TrainingPlan const& plan);
 
 /** @brief A journal set aside by a resume that could not continue it. */
 struct KeptJournal final

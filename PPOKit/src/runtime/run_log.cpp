@@ -321,6 +321,14 @@ NamedValues PpoMetrics(TeamUpdateStatistics const& statistics)
         {"value_deviation", statistics.valueDeviation}, {"normalization_kl", statistics.normalizationKl}};
 }
 
+NamedValues DqnMetrics(core::UpdateStatistics const& statistics)
+{
+    return {{"value_loss", statistics.valueLoss}, {"explained_variance", statistics.explainedVariance},
+        {"actor_gradient_norm", statistics.actorGradientNorm},
+        {"effective_actor_learning_rate", statistics.actorLearningRate}, {"action_value_mean", statistics.valueMean},
+        {"exploration", statistics.entropyCoefficient}};
+}
+
 NamedValues OptimizerMetrics(double actorGradientNorm, double criticGradientNorm, double actorLearningRate,
     double criticLearningRate)
 {
@@ -348,6 +356,20 @@ NamedValues PpoSettingsValues(core::PpoSettings const& settings)
         {"entropy_schedule_updates", static_cast<double>(settings.entropyScheduleUpdates)},
         {"value_normalization", static_cast<double>(settings.valueNormalization)},
         {"value_clip", settings.valueClip}};
+}
+
+NamedValues SettingsValues(schema::TrainingPlan const& plan)
+{
+    if (!plan.Dqn()) return PpoSettingsValues(plan.Settings());
+    NamedValues values;
+    for (std::size_t index = 0; index < core::DqnParameterCount; ++index)
+    {
+        // As for PPO, the runner writes the number of environments when there are several.
+        auto const parameter = static_cast<core::DqnParameter>(index);
+        if (parameter != core::DqnParameter::Environments)
+            values.emplace_back(core::DqnParameterSpecs[index].name, plan.dqn[parameter]);
+    }
+    return values;
 }
 
 NamedValues PpoSettingsValues(TeamPpoSettings const& settings)

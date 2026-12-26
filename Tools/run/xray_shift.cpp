@@ -312,9 +312,9 @@ auto WithProjectActor(schema::Project const& project, std::filesystem::path cons
     setup.policyFile = project.root / policy;
     if (std::filesystem::exists(project.Training()))
     {
-        auto const ppo = schema::LoadTrainingPlan(project.Training()).ppo;
-        setup.settings = ppo.Settings();
-        setup.sequenceLength = ppo.SequenceLength();
+        schema::TrainingPlan const plan = schema::LoadTrainingPlan(project.Training());
+        setup.settings = plan.Settings();
+        setup.sequenceLength = plan.SequenceLength();
     }
     return inspect(setup);
 }

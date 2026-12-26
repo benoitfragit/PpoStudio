@@ -2609,9 +2609,9 @@ int Export(int argc, char** argv)
     setup.graphs = &graphs;
     if (fs::exists(project.Training()))
     {
-        core::PpoParameterValues const ppo = schema::LoadTrainingPlan(project.Training()).ppo;
-        setup.settings = ppo.Settings();
-        setup.sequenceLength = ppo.SequenceLength();
+        schema::TrainingPlan const plan = schema::LoadTrainingPlan(project.Training());
+        setup.settings = plan.Settings();
+        setup.sequenceLength = plan.SequenceLength();
     }
     setup.policyFile = ExportedPolicy(project, model, policy);
     if (!fs::is_regular_file(setup.policyFile))

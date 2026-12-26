@@ -9,6 +9,7 @@
 #define PPOKIT_HOST_BUILD 1
 #include "agent_abi.h"
 
+#include "ppokit/algorithms/registry.hpp"
 #include "ppokit/eval/best_store.hpp"
 #include "ppokit/graph/graph_learner.hpp"
 #include "ppokit/ipc/control.hpp"
@@ -38,6 +39,7 @@ namespace {
 
 namespace fs = std::filesystem;
 using Learner = graph::GraphLearnerCore;
+using algorithms::SingleAgentAlgorithm;
 using Clock = std::chrono::steady_clock;
 
 /** @brief State published with a run whose environment keeps its own (the reader of ppokit-run and the Studio). */
@@ -83,7 +85,7 @@ schema::TrainingPlan LoadPlan(schema::Project const& project)
         return {};
     }
     schema::TrainingPlan plan = schema::LoadTrainingPlan(project.Training());
-    if (plan.ppo.Environments() != 1)
+    if (plan.Environments() != 1)
     {
         throw std::invalid_argument(project.Training().string()
             + ": the program steps one environment, \"environments\" must be 1");
@@ -168,15 +170,10 @@ struct EngineAgent final
     explicit EngineAgent(AgentOptions const& given)
         : options(given), project(OpenProject(given.project)), task(LoadTask(project)),
           graphs(schema::LoadBlockGraph(project.Network(), task)), plan(LoadPlan(project)),
-          settings(given.learn ? plan.ppo.Settings() : core::InferenceSettings(plan.ppo.Settings())),
-          identity(schema::ArtifactIdentityOf(task, graphs)),
-          learner(schema::BuildGraph(graphs.actor), schema::BuildGraph(graphs.critic),
-              schema::MakePolicyLayout(graphs, task), settings, task.observation.size, task.actionSize),
-          ledger(DefaultWeights(task), 1)
+          identity(schema::ArtifactIdentityOf(task, graphs)), ledger(DefaultWeights(task), 1)
     {
-        learner.SetSequenceLength(plan.ppo.SequenceLength());
-        row.observation.resize(task.observation.size);
-        row.action.resize(task.actionSize);
+        observed.resize(task.observation.size);
+        tried.resize(task.actionSize);
         if (!options.learn)
         {
             if (!fs::exists(project.Policy()))
@@ -184,16 +181,19 @@ struct EngineAgent final
                 throw std::runtime_error(
                     "no saved agent at " + project.Policy().string() + ": learn once first (AgentOptions::learn)");
             }
-            learner.LoadPolicy(project.Policy(), identity);
+            policy.emplace(schema::BuildGraph(graphs.actor), schema::BuildGraph(graphs.critic),
+                schema::MakePolicyLayout(graphs, task), core::InferenceSettings(plan.Settings()),
+                task.observation.size, task.actionSize);
+            policy->LoadPolicy(project.Policy(), identity);
             return;
         }
-        ledger.SetDiscount(settings.gamma);
-        learner.ReserveRollout(plan.ppo.RolloutSteps());
-        rollout.emplace(plan.ppo.RolloutSteps(), task.observation.size, task.actionSize);
+        learner = algorithms::MakeSingleAgent({task, graphs, plan});
+        ledger.SetDiscount(plan.Settings().gamma);
         if (plan.probeEvery != 0)
         {
-            actorProbes.emplace(learner.ActorProbes());
-            criticProbes.emplace(learner.CriticProbes());
+            actorProbes.emplace(learner->ActorProbes());
+            std::optional<graph::GraphProbes> critic = learner->CriticProbes();
+            if (critic) criticProbes.emplace(std::move(*critic));
         }
         OpenRun();
         if (!options.control.empty())
@@ -234,23 +234,23 @@ struct EngineAgent final
         if (resumes)
         {
             std::optional<runtime::PublishedGeneration> const generation = runtime::VerifyPublication(project);
-            learner.LoadTraining(project.LatestCheckpoint(), identity);
+            learner->LoadTraining(project.LatestCheckpoint(), identity);
             if (generation)
             {
-                if (generation->update != learner.Updates())
+                if (generation->update != learner->Updates())
                 {
                     throw std::runtime_error("learner update differs from publication");
                 }
-                state = StateToCarry(generation->state, learner.Updates());
+                state = StateToCarry(generation->state, learner->Updates());
             }
             std::vector<double> const weights = generation
                 ? generation->rewardWeights
-                : WeightsOfJournal(project.Journal(), learner.Updates(), ledger.Channels());
+                : WeightsOfJournal(project.Journal(), learner->Updates(), ledger.Channels());
             if (weights.size() == ledger.Channels())
             {
                 ledger.SetWeights(weights);
             }
-            savedUpdate = learner.Updates();
+            savedUpdate = learner->Updates();
         }
         runtime::RunHeader header;
         header.task = task.name;
@@ -259,14 +259,14 @@ struct EngineAgent final
             header.channels.push_back(
                 {task.rewards[channel].name, task.rewards[channel].label, ledger.Weights()[channel]});
         }
-        header.settings = runtime::PpoSettingsValues(settings);
+        header.settings = runtime::SettingsValues(plan);
         header.settings.emplace_back("checkpoint_every", static_cast<double>(options.saveEvery));
         if (resumes)
         {
-            journal.emplace(runtime::RunLogWriter::Resume(project.Journal(), header, learner.Updates(), &ledger));
+            journal.emplace(runtime::RunLogWriter::Resume(project.Journal(), header, learner->Updates(), &ledger));
             try
             {
-                runtime::DropHistoryAfter(project.Checkpoints(), learner.Updates());
+                runtime::DropHistoryAfter(project.Checkpoints(), learner->Updates());
             }
             catch (std::exception const&)
             {
@@ -296,7 +296,8 @@ struct EngineAgent final
     {
         if (!learning || paused)
         {
-            learner.Mean(observation, action);
+            if (policy) policy->Mean(observation, action);
+            else learner->Best(observation, action);
             acted = Acted::Best;
         }
         else
@@ -306,9 +307,9 @@ struct EngineAgent final
                 throw std::logic_error("ppokit::host::Agent: Act needs the Learn of the previous action (end an "
                                        "episode the program gives up with StepEnd::Truncated)");
             }
-            learner.Decide(observation, row.action.data(), row.logProbability, row.value);
-            std::copy_n(observation, row.observation.size(), row.observation.begin());
-            std::copy(row.action.begin(), row.action.end(), action);
+            learner->Decide(observation, tried.data(), step.logProbability, step.value, 0);
+            std::copy_n(observation, observed.size(), observed.begin());
+            std::copy(tried.begin(), tried.end(), action);
             acted = Acted::Tried;
         }
         for (schema::ActionGroup const& group : task.actions)
@@ -337,7 +338,8 @@ struct EngineAgent final
             partialEpisode = !runtime::EndsEpisode(end);
             if (!partialEpisode)
             {
-                learner.StartEpisodes();
+                if (policy) policy->StartEpisodes();
+                else learner->StartEpisodes();
             }
             if (learning)
             {
@@ -372,14 +374,12 @@ struct EngineAgent final
             return false;
         }
         bool const cut = order != ipc::Directive::Run && !runtime::EndsEpisode(end);
-        row.reward = reward;
-        row.end = cut ? StepEnd::Truncated : end;
-        row.nextValue = end == StepEnd::Terminated ? 0.0 : learner.Value(nextObservation);
-        rollout->Append(row);
-        if (learner.Recurrent())
-        {
-            learner.RecordStep(rollout->Size() - 1, 0, row.end);
-        }
+        step.observation = observed.data();
+        step.action = tried.data();
+        step.reward = reward;
+        step.end = cut ? StepEnd::Truncated : end;
+        step.nextValue = end == StepEnd::Terminated ? 0.0 : learner->Value(nextObservation, 0);
+        learner->Append(step, 0);
         acted = Acted::Nothing;
         ledger.Record(0, rewards);
         if (cut || (partialEpisode && runtime::EndsEpisode(end)))
@@ -392,7 +392,7 @@ struct EngineAgent final
         {
             ledger.EndEpisode(0);
         }
-        bool const updated = rollout->Full();
+        bool const updated = learner->Full();
         if (updated)
         {
             Update();
@@ -427,49 +427,48 @@ struct EngineAgent final
         {
             paused = holds;
             // The memory of the networks belongs to the trajectory that was cut.
-            learner.StartEpisodes();
+            learner->StartEpisodes();
         }
     }
 
     void Update()
     {
         auto const begun = Clock::now();
-        std::uint64_t const next = learner.Updates() + 1;
+        std::uint64_t const next = learner->Updates() + 1;
         bool const probed = schema::ProbesDue(plan.probeEvery, next);
-        learner.SetProbes(probed ? &*actorProbes : nullptr, probed ? &*criticProbes : nullptr);
+        learner->SetProbes(probed ? &*actorProbes : nullptr, probed && criticProbes ? &*criticProbes : nullptr);
         core::UpdateStatistics statistics;
         try
         {
-            statistics = learner.Update(*rollout);
+            statistics = learner->Update();
         }
         catch (std::exception const& error)
         {
             GiveUp(error.what());
         }
-        rollout->Clear();
         auto const ended = Clock::now();
         runtime::UpdateRecord record;
-        record.update = learner.Updates();
+        record.update = learner->Updates();
         record.elapsedSeconds = Seconds(ended - started);
-        record.ppo = runtime::PpoMetrics(statistics);
+        record.ppo = plan.Dqn() ? runtime::DqnMetrics(statistics) : runtime::PpoMetrics(statistics);
         record.rewards = ledger.Summarize();
         double const total = Seconds(ended - collectionStarted);
         record.timing = {{"collection_seconds", Seconds(begun - collectionStarted)},
             {"update_seconds", Seconds(ended - begun)},
             {"environment_steps_per_second",
-                total > 0.0 ? static_cast<double>(rollout->Capacity()) / total : 0.0}};
+                total > 0.0 ? static_cast<double>(learner->StepsPerUpdate()) / total : 0.0}};
         journal->WriteUpdate(record);
         if (probed)
         {
             journal->WriteProbes({record.update, "actor", actorProbes->Summary()});
-            journal->WriteProbes({record.update, "critic", criticProbes->Summary()});
+            if (criticProbes) journal->WriteProbes({record.update, "critic", criticProbes->Summary()});
         }
         collectionStarted = Clock::now();
         if (AtLimit())
         {
             Finish();
         }
-        else if (options.saveEvery != 0 && learner.Updates() % options.saveEvery == 0)
+        else if (options.saveEvery != 0 && learner->Updates() % options.saveEvery == 0)
         {
             Save();
         }
@@ -499,14 +498,14 @@ struct EngineAgent final
             }
             weights[channel] = weight;
         }
-        std::uint64_t const from = learner.Updates() + 1;
+        std::uint64_t const from = learner->Updates() + 1;
         ledger.SetWeights(weights);
         journal->WriteWeights({from, previous, weights});
         weightsChanged = true;
         control->Answer({request->id, true, "Applied from update " + std::to_string(from)});
     }
 
-    bool AtLimit() const noexcept { return options.updates != 0 && learner.Updates() >= options.updates; }
+    bool AtLimit() const noexcept { return options.updates != 0 && learner->Updates() >= options.updates; }
 
     void Save()
     {
@@ -515,16 +514,16 @@ struct EngineAgent final
             return;
         }
         // Between two updates the networks are those of the last one: the same agent is not written twice.
-        if (savedUpdate == learner.Updates() && !weightsChanged)
+        if (savedUpdate == learner->Updates() && !weightsChanged)
         {
             return;
         }
-        runtime::PublishGeneration(project, learner.Updates(), state, ledger.Weights(),
+        runtime::PublishGeneration(project, learner->Updates(), state, ledger.Weights(),
             [this](fs::path const& training, fs::path const& policy) {
-                learner.SaveTraining(training, identity);
-                learner.SavePolicy(policy, identity);
+                learner->SaveTraining(training, identity);
+                learner->SavePolicy(policy, identity);
             });
-        savedUpdate = learner.Updates();
+        savedUpdate = learner->Updates();
         weightsChanged = false;
     }
 
@@ -577,7 +576,7 @@ struct EngineAgent final
             // Ended between an Act and its Learn: that Learn is still welcome, and ignored.
             acted = Acted::Best;
         }
-        learner.StartEpisodes();
+        learner->StartEpisodes();
         writer.reset();
     }
 
@@ -595,12 +594,15 @@ struct EngineAgent final
     schema::TaskSchema task;
     schema::BlockGraphSchema graphs;
     schema::TrainingPlan plan;
-    core::PpoSettings settings;
     artifacts::ArtifactIdentity identity;
-    Learner learner;
+    /** @brief One of the two: what learns (AgentOptions::learn), or the saved agent that plays. */
+    std::unique_ptr<SingleAgentAlgorithm> learner;
+    std::optional<Learner> policy;
     runtime::RewardLedger ledger;
-    std::optional<runtime::DynamicRolloutBuffer> rollout;
-    runtime::DynamicTransition row;
+    /** @brief The step in progress: what the agent saw, what it tried, and what came of it. */
+    std::vector<float> observed;
+    std::vector<float> tried;
+    algorithms::AlgorithmStep step;
     std::optional<graph::GraphProbes> actorProbes;
     std::optional<graph::GraphProbes> criticProbes;
     std::unique_ptr<runtime::WriterLock> writer;
@@ -718,7 +720,7 @@ PPOKIT_HOST_FUNCTION int ppokit_host_learning(PpokitHostAgent const* agent) { re
 
 PPOKIT_HOST_FUNCTION int ppokit_host_paused(PpokitHostAgent const* agent) { return agent->engine.paused ? 1 : 0; }
 
-PPOKIT_HOST_FUNCTION uint64_t ppokit_host_updates(PpokitHostAgent const* agent) { return agent->engine.learner.Updates(); }
+PPOKIT_HOST_FUNCTION uint64_t ppokit_host_updates(PpokitHostAgent const* agent) { return agent->engine.learner->Updates(); }
 
 PPOKIT_HOST_FUNCTION void ppokit_host_weights(PpokitHostAgent const* agent, double* weights)
 {

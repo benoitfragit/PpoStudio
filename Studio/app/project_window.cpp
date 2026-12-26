@@ -3312,7 +3312,7 @@ double ProjectWindow::TrainingGamma() const
     if (training_) return training_->Document().Values()[core::PpoParameter::Gamma];
     try
     {
-        return schema::LoadTrainingPlan(project_.Training()).ppo[core::PpoParameter::Gamma];
+        return schema::LoadTrainingPlan(project_.Training()).Settings().gamma;
     }
     catch (std::exception const&)
     {

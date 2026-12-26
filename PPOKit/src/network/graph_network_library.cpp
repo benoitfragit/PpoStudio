@@ -14,6 +14,7 @@
 #include PPOKIT_TASK_LAYOUT
 #endif
 
+#include "ppokit/algorithms/registry.hpp"
 #include "ppokit/component/native_module.hpp"
 #include "ppokit/graph/graph_learner.hpp"
 #if defined(PPOKIT_DYNAMIC_GRAPH)
@@ -45,23 +46,15 @@ constexpr std::size_t ObservationSize = Layout::Observation::Size;
 constexpr std::size_t ActionSize = Layout::Action::Size;
 #endif
 using Learner = ppokit::graph::GraphLearnerCore;
-using Rollout = ppokit::runtime::DynamicRolloutBuffer;
-using Transition = ppokit::runtime::DynamicTransition;
+using ppokit::algorithms::SingleAgentAlgorithm;
 
-/** @brief Task, networks and PPO settings of a project folder, checked against this DLL. */
+/** @brief Task, networks and training plan of a project folder, checked against this DLL. */
 struct ProjectNetworks final
 {
     ppokit::schema::TaskSchema task;
     ppokit::schema::BlockGraphSchema graphs;
-    ppokit::core::PpoSettings settings;
-    /** @brief Steps per rollout (training.json), or a default without one. */
-    std::size_t rolloutSteps = 2048;
-    /** @brief Environments stepped together (training.json "environments"): they share the rollout. */
-    std::size_t environments = 1;
-    /** @brief Steps networks with a memory learn through (training.json "sequence_length"). */
-    std::size_t sequenceLength = Learner::DefaultSequenceLength;
-    /** @brief Interval between probed updates; zero disables probes. */
-    std::size_t probeEvery = 0;
+    /** @brief training.json, or its defaults without one. */
+    ppokit::schema::TrainingPlan plan;
     ppokit::artifacts::ArtifactIdentity identity;
 };
 
@@ -99,24 +92,35 @@ ProjectNetworks ReadProject(std::filesystem::path const& folder, std::uint64_t e
     project.graphs = ppokit::schema::LoadBlockGraph(files.Network(), project.task);
     if (std::filesystem::exists(files.Training()))
     {
-        ppokit::schema::TrainingPlan const plan = ppokit::schema::LoadTrainingPlan(files.Training());
-        project.settings = plan.ppo.Settings();
-        project.rolloutSteps = plan.ppo.RolloutSteps();
-        project.environments = plan.ppo.Environments();
-        project.sequenceLength = plan.ppo.SequenceLength();
-        project.probeEvery = plan.probeEvery;
+        project.plan = ppokit::schema::LoadTrainingPlan(files.Training());
     }
     project.identity = ppokit::schema::ArtifactIdentityOf(project.task, project.graphs);
     return project;
 }
 
-Learner MakeLearner(ProjectNetworks const& project)
+/** @brief What plays a policy file: the actor of network.json, whatever the algorithm that taught it. */
+Learner MakePolicy(ProjectNetworks const& project)
 {
     Learner learner(ppokit::schema::BuildGraph(project.graphs.actor), ppokit::schema::BuildGraph(project.graphs.critic),
-        ppokit::schema::MakePolicyLayout(project.graphs, project.task), project.settings,
+        ppokit::schema::MakePolicyLayout(project.graphs, project.task),
+        ppokit::core::InferenceSettings(project.plan.Settings()),
         project.task.observation.size, project.task.actionSize);
-    learner.SetSequenceLength(project.sequenceLength);
+    learner.SetSequenceLength(project.plan.SequenceLength());
     return learner;
+}
+
+ppokit::algorithms::AlgorithmSetup SetupOf(ProjectNetworks const& project)
+{
+    return {project.task, project.graphs, project.plan};
+}
+
+/** @brief The seed the caller asks for in place of the one of training.json. */
+void SetSeed(ppokit::schema::TrainingPlan& plan, std::uint64_t seed)
+{
+    if (seed == 0) return;
+    auto const value = static_cast<double>(static_cast<std::uint32_t>(seed));
+    plan.ppo.Set(ppokit::core::PpoParameter::Seed, value);
+    plan.dqn.Set(ppokit::core::DqnParameter::Seed, value);
 }
 
 void CopyError(std::string const& message, char* error, std::size_t errorSize) noexcept
@@ -125,15 +129,6 @@ void CopyError(std::string const& message, char* error, std::size_t errorSize) n
     {
         std::snprintf(error, errorSize, "%s", message.c_str());
     }
-}
-
-/** @brief Allocate the transition scratch row once, outside the collection loop. */
-Transition MakeTransition(ProjectNetworks const& project)
-{
-    Transition row;
-    row.observation.resize(project.task.observation.size);
-    row.action.resize(project.task.actionSize);
-    return row;
 }
 
 /** @brief Runs `body`; an exception becomes return code 1 and `error`. */
@@ -175,12 +170,12 @@ ppokit::runtime::StepEnd ToStepEnd(std::uint32_t end)
 /** @brief Created only on request, once the learner and its graphs have their final addresses. */
 struct LearnerProbes final
 {
-    LearnerProbes(Learner& learner, std::uint32_t interval)
+    LearnerProbes(SingleAgentAlgorithm& learner, std::uint32_t interval)
         : every(interval), actor(learner.ActorProbes()), critic(learner.CriticProbes())
     {
         // Graph topology is fixed at creation. Count queries need no allocation, even on failure.
         std::size_t const actors = actor.Summary().size();
-        std::size_t const critics = critic.Summary().size();
+        std::size_t const critics = critic ? critic->Summary().size() : 0;
         if (actors > UINT32_MAX || critics > UINT32_MAX - actors)
         {
             throw std::length_error("too many blocks for PPO probes");
@@ -194,7 +189,7 @@ struct LearnerProbes final
         if (!cached)
         {
             actorSummary = actor.Summary();
-            criticSummary = critic.Summary();
+            if (critic) criticSummary = critic->Summary();
             cached = true;
         }
         bool const fromActor = index < actorSummary.size();
@@ -207,7 +202,7 @@ struct LearnerProbes final
     std::uint32_t every;
     std::uint32_t count = 0;
     ppokit::graph::GraphProbes actor;
-    ppokit::graph::GraphProbes critic;
+    std::optional<ppokit::graph::GraphProbes> critic;
     std::vector<ppokit::runtime::BlockProbe> actorSummary;
     std::vector<ppokit::runtime::BlockProbe> criticSummary;
     bool ready = false;
@@ -236,9 +231,7 @@ struct PpokitPolicy final
 struct PpokitLearner final
 {
     ProjectNetworks project;
-    Learner learner;
-    Rollout buffer;
-    Transition row;
+    std::unique_ptr<SingleAgentAlgorithm> algorithm;
     mutable std::string error;
 #if defined(PPOKIT_DYNAMIC_GRAPH)
     // Readers share the lazy summaries and the error string, even when probes are disabled.
@@ -255,7 +248,8 @@ struct PpokitTeamPolicy final
 {
     explicit PpokitTeamPolicy(ProjectNetworks networks)
         : project(std::move(networks)),
-          learner(project.task, project.graphs, project.settings, 1, 1, project.sequenceLength)
+          learner(project.task, project.graphs, ppokit::core::InferenceSettings(project.plan.Settings()), 1, 1,
+              project.plan.SequenceLength())
     {
     }
 
@@ -268,14 +262,12 @@ struct PpokitTeamLearner final
 {
     explicit PpokitTeamLearner(ProjectNetworks networks)
         : project(std::move(networks)),
-          learner(project.task, project.graphs, project.settings, project.rolloutSteps, project.environments,
-              project.sequenceLength),
-          ends(project.environments)
+          algorithm(ppokit::algorithms::MakeTeam(SetupOf(project))), ends(algorithm->Environments())
     {
-        if (project.probeEvery != 0)
+        if (project.plan.probeEvery != 0)
         {
-            actorProbes = std::make_unique<ppokit::graph::GraphProbes>(learner.Models().Actor());
-            criticProbes = std::make_unique<ppokit::graph::GraphProbes>(learner.Models().Critic());
+            actorProbes = std::make_unique<ppokit::graph::GraphProbes>(algorithm->ActorProbes());
+            criticProbes = std::make_unique<ppokit::graph::GraphProbes>(algorithm->CriticProbes());
             ScheduleProbes();
         }
     }
@@ -283,14 +275,14 @@ struct PpokitTeamLearner final
     /** @brief Enable probes for the next scheduled update, after creation or resume. */
     void ScheduleProbes() noexcept
     {
-        bool const enabled = project.probeEvery != 0
-            && learner.Updates() % project.probeEvery == project.probeEvery - 1;
+        bool const enabled = project.plan.probeEvery != 0
+            && algorithm->Updates() % project.plan.probeEvery == project.plan.probeEvery - 1;
         if (enabled)
         {
             actorProbes->Reset();
             criticProbes->Reset();
         }
-        learner.Models().SetProbes(enabled ? actorProbes.get() : nullptr, enabled ? criticProbes.get() : nullptr);
+        algorithm->SetProbes(enabled ? actorProbes.get() : nullptr, enabled ? criticProbes.get() : nullptr);
         probing = enabled;
     }
 
@@ -308,7 +300,7 @@ struct PpokitTeamLearner final
     }
 
     ProjectNetworks project;
-    ppokit::graph::TeamGraphLearner learner;
+    std::unique_ptr<ppokit::algorithms::TeamAlgorithm> algorithm;
     std::unique_ptr<ppokit::graph::GraphProbes> actorProbes;
     std::unique_ptr<ppokit::graph::GraphProbes> criticProbes;
     std::vector<ppokit::runtime::BlockProbe> actorSummary;
@@ -356,8 +348,7 @@ PPOKIT_NETWORK_EXPORT PpokitPolicy* ppokit_policy_open(char const* project, char
     try
     {
         ProjectNetworks networks = ReadProject(project, expectedContract);
-        networks.settings = ppokit::core::InferenceSettings(networks.settings);
-        Learner learner = MakeLearner(networks);
+        Learner learner = MakePolicy(networks);
         learner.LoadPolicy(policyFile, networks.identity);
         return new PpokitPolicy{std::move(networks), std::move(learner), {}};
     }
@@ -414,17 +405,9 @@ PPOKIT_NETWORK_EXPORT PpokitLearner* ppokit_learner_create(char const* project, 
     try
     {
         ProjectNetworks networks = ReadProject(project, expectedContract);
-        if (seed != 0)
-        {
-            networks.settings.seed = seed;
-        }
-        Learner learner = MakeLearner(networks);
-        learner.ReserveEnvironments(networks.environments);
-        learner.ReserveRollout(networks.rolloutSteps);
-        Rollout buffer(networks.rolloutSteps, networks.task.observation.size, networks.task.actionSize,
-            networks.environments);
-        auto row = MakeTransition(networks);
-        return new PpokitLearner{std::move(networks), std::move(learner), std::move(buffer), std::move(row), {}};
+        SetSeed(networks.plan, seed);
+        std::unique_ptr<SingleAgentAlgorithm> algorithm = ppokit::algorithms::MakeSingleAgent(SetupOf(networks));
+        return new PpokitLearner{std::move(networks), std::move(algorithm), {}};
     }
     catch (std::exception const& failure)
     {
@@ -435,28 +418,28 @@ PPOKIT_NETWORK_EXPORT PpokitLearner* ppokit_learner_create(char const* project, 
 
 PPOKIT_NETWORK_EXPORT std::uint32_t ppokit_learner_environments(PpokitLearner const* learner)
 {
-    return static_cast<std::uint32_t>(learner->buffer.Streams());
+    return static_cast<std::uint32_t>(learner->algorithm->Environments());
 }
 
 PPOKIT_NETWORK_EXPORT int ppokit_learner_decide(PpokitLearner* learner, std::uint32_t environment,
     float const* observation, float* action, double* logProbability, double* value)
 {
     return Guarded(learner->error, [&] {
-        learner->learner.Decide(observation, action, *logProbability, *value, environment);
+        learner->algorithm->Decide(observation, action, *logProbability, *value, environment);
     });
 }
 
 PPOKIT_NETWORK_EXPORT int ppokit_learner_value(PpokitLearner* learner, std::uint32_t environment,
     float const* observation, double* value)
 {
-    return Guarded(learner->error, [&] { *value = learner->learner.Value(observation, environment); });
+    return Guarded(learner->error, [&] { *value = learner->algorithm->Value(observation, environment); });
 }
 
 PPOKIT_NETWORK_EXPORT int ppokit_learner_decide_all(PpokitLearner* learner, float const* const* observations,
     float* const* actions, double* logProbabilities, double* values)
 {
     return Guarded(learner->error, [&] {
-        learner->learner.DecideAll(observations, actions, logProbabilities, values, learner->buffer.Streams());
+        learner->algorithm->DecideAll(observations, actions, logProbabilities, values);
     });
 }
 
@@ -464,34 +447,24 @@ PPOKIT_NETWORK_EXPORT int ppokit_learner_value_all(PpokitLearner* learner, std::
     std::uint32_t const* environments, float const* const* observations, double* values)
 {
     return Guarded(learner->error,
-        [&] { learner->learner.ValueAll(environments, observations, values, count); });
+        [&] { learner->algorithm->ValueAll(environments, observations, values, count); });
 }
 
 PPOKIT_NETWORK_EXPORT int ppokit_learner_append(PpokitLearner* learner, std::uint32_t environment,
     PpokitTransition const* transition)
 {
     return Guarded(learner->error, [&] {
-        auto& row = learner->row;
-        std::copy_n(transition->observation, row.observation.size(), row.observation.begin());
-        std::copy_n(transition->action, row.action.size(), row.action.begin());
-        row.logProbability = transition->logProbability;
-        row.value = transition->value;
-        row.reward = transition->reward;
-        row.nextValue = transition->nextValue;
-        row.end = ToStepEnd(transition->end);
-        learner->buffer.Append(row, environment);
-        if (learner->learner.Recurrent())
-        {
-            // Networks with a memory: the states this step started from, and whether it ended its episode.
-            learner->learner.RecordStep(learner->buffer.Size() - 1, environment, row.end);
-        }
+        learner->algorithm->Append({transition->observation, transition->action, transition->logProbability,
+                                       transition->value, transition->reward, transition->nextValue,
+                                       ToStepEnd(transition->end)},
+            environment);
     });
 }
 
 PPOKIT_NETWORK_EXPORT int ppokit_learner_restart_episode(PpokitLearner* learner)
 {
     return Guarded(learner->error, [&] {
-        if (learner->learner.Recurrent() && learner->buffer.Size() != 0)
+        if (learner->algorithm->Recurrent() && learner->algorithm->Collected() != 0)
         {
             // The steps already collected would run, without an end between them, into the
             // new episodes: the update would replay them from states the collection never had.
@@ -499,13 +472,13 @@ PPOKIT_NETWORK_EXPORT int ppokit_learner_restart_episode(PpokitLearner* learner)
                 "PPOKit graph learner: restarting the episodes of a network with memory requires an empty rollout "
                 "(update boundary)");
         }
-        learner->learner.StartEpisodes();
+        learner->algorithm->StartEpisodes();
     });
 }
 
 PPOKIT_NETWORK_EXPORT int ppokit_learner_full(PpokitLearner const* learner)
 {
-    return learner->buffer.Full() ? 1 : 0;
+    return learner->algorithm->Full() ? 1 : 0;
 }
 
 PPOKIT_NETWORK_EXPORT int ppokit_learner_update(PpokitLearner* learner, PpokitUpdateStatistics* statistics)
@@ -520,11 +493,11 @@ PPOKIT_NETWORK_EXPORT int ppokit_learner_update(PpokitLearner* learner, PpokitUp
             // attached accumulators before training. A failed update publishes nothing.
             probes->ready = false;
             probes->cached = false;
-            due = learner->learner.Updates() % probes->every == probes->every - 1;
-            learner->learner.SetProbes(due ? &probes->actor : nullptr, due ? &probes->critic : nullptr);
+            due = learner->algorithm->Updates() % probes->every == probes->every - 1;
+            learner->algorithm->SetProbes(due ? &probes->actor : nullptr, due && probes->critic ? &*probes->critic : nullptr);
         }
 #endif
-        ppokit::core::UpdateStatistics const result = learner->learner.Update(learner->buffer);
+        ppokit::core::UpdateStatistics const result = learner->algorithm->Update();
 #if defined(PPOKIT_DYNAMIC_GRAPH)
         if (due)
         {
@@ -557,15 +530,15 @@ PPOKIT_NETWORK_EXPORT int ppokit_learner_save(PpokitLearner* learner, char const
         if (trainingFile != nullptr)
         {
             // The rollout of a failed update is not part of the state: SaveTraining writes update N, the last completed one.
-            if (learner->buffer.Size() != 0 && !learner->learner.UpdateFailed())
+            if (learner->algorithm->Collected() != 0 && !learner->algorithm->UpdateFailed())
             {
                 throw std::logic_error("PPOKit graph learner: training checkpoint requires an empty rollout (update boundary)");
             }
-            learner->learner.SaveTraining(trainingFile, learner->project.identity);
+            learner->algorithm->SaveTraining(trainingFile, learner->project.identity);
         }
         if (policyFile != nullptr)
         {
-            learner->learner.SavePolicy(policyFile, learner->project.identity);
+            learner->algorithm->SavePolicy(policyFile, learner->project.identity);
         }
     });
 }
@@ -573,11 +546,11 @@ PPOKIT_NETWORK_EXPORT int ppokit_learner_save(PpokitLearner* learner, char const
 PPOKIT_NETWORK_EXPORT int ppokit_learner_load(PpokitLearner* learner, char const* trainingFile)
 {
     return Guarded(learner->error, [&] {
-        if (learner->buffer.Size() != 0)
+        if (learner->algorithm->Collected() != 0)
         {
             throw std::logic_error("PPOKit graph learner: loading training state requires an empty rollout (update boundary)");
         }
-        learner->learner.LoadTraining(trainingFile, learner->project.identity);
+        learner->algorithm->LoadTraining(trainingFile, learner->project.identity);
 #if defined(PPOKIT_DYNAMIC_GRAPH)
         if (learner->probes)
         {
@@ -589,7 +562,7 @@ PPOKIT_NETWORK_EXPORT int ppokit_learner_load(PpokitLearner* learner, char const
 
 PPOKIT_NETWORK_EXPORT std::uint64_t ppokit_learner_updates(PpokitLearner const* learner)
 {
-    return learner->learner.Updates();
+    return learner->algorithm->Updates();
 }
 
 PPOKIT_NETWORK_EXPORT char const* ppokit_learner_error(PpokitLearner const* learner)
@@ -614,9 +587,9 @@ PPOKIT_NETWORK_EXPORT int ppokit_learner_set_probe_interval_v1(PpokitLearner* le
         std::unique_ptr<LearnerProbes> next;
         if (every != 0)
         {
-            next = std::make_unique<LearnerProbes>(learner->learner, every);
+            next = std::make_unique<LearnerProbes>(*learner->algorithm, every);
         }
-        learner->learner.SetProbes(nullptr, nullptr);
+        learner->algorithm->SetProbes(nullptr, nullptr);
         learner->probes = std::move(next);
     });
 }
@@ -656,18 +629,18 @@ PPOKIT_NETWORK_EXPORT int ppokit_learner_set_threads(PpokitLearner* learner, std
 {
     return Guarded(learner->error, [&] {
         // The learner must never keep threads that are gone: withdrawn first, offered once made.
-        learner->learner.SetParallel(nullptr);
+        learner->algorithm->SetParallel(nullptr);
         learner->threads = std::make_unique<ppokit::runtime::UpdateThreads>(ppokit::runtime::UpdateThreadCount(threads));
-        learner->learner.SetParallel(learner->threads->Parallel());
+        learner->algorithm->SetParallel(learner->threads->Parallel());
     });
 }
 
 PPOKIT_NETWORK_EXPORT int ppokit_team_learner_set_threads(PpokitTeamLearner* learner, std::uint32_t threads)
 {
     return Guarded(learner->error, [&] {
-        learner->learner.SetParallel(nullptr);
+        learner->algorithm->SetParallel(nullptr);
         learner->threads = std::make_unique<ppokit::runtime::UpdateThreads>(ppokit::runtime::UpdateThreadCount(threads));
-        learner->learner.SetParallel(learner->threads->Parallel());
+        learner->algorithm->SetParallel(learner->threads->Parallel());
     });
 }
 
@@ -677,7 +650,6 @@ PPOKIT_NETWORK_EXPORT PpokitTeamPolicy* ppokit_graph_team_policy_open(char const
     try
     {
         ProjectNetworks networks = ReadProject(project, expectedContract, true);
-        networks.settings = ppokit::core::InferenceSettings(networks.settings);
         auto policy = std::make_unique<PpokitTeamPolicy>(std::move(networks));
         policy->learner.LoadPolicy(policyFile, policy->project.identity);
         return policy.release();
@@ -716,10 +688,7 @@ PPOKIT_NETWORK_EXPORT PpokitTeamLearner* ppokit_graph_team_learner_create(char c
     try
     {
         ProjectNetworks networks = ReadProject(project, expectedContract, true);
-        if (seed != 0)
-        {
-            networks.settings.seed = static_cast<std::uint32_t>(seed);
-        }
+        SetSeed(networks.plan, seed);
         return new PpokitTeamLearner(std::move(networks));
     }
     catch (std::exception const& failure)
@@ -731,14 +700,14 @@ PPOKIT_NETWORK_EXPORT PpokitTeamLearner* ppokit_graph_team_learner_create(char c
 
 PPOKIT_NETWORK_EXPORT std::uint32_t ppokit_team_learner_environments(PpokitTeamLearner const* learner)
 {
-    return static_cast<std::uint32_t>(learner->learner.Environments());
+    return static_cast<std::uint32_t>(learner->algorithm->Environments());
 }
 
 PPOKIT_NETWORK_EXPORT int ppokit_team_learner_act(PpokitTeamLearner* learner, float const* const* observations,
     std::uint8_t const* const* available, float* const* actions, int deterministic)
 {
     return Guarded(learner->error,
-        [&] { learner->learner.Act(observations, available, actions, deterministic != 0); });
+        [&] { learner->algorithm->Act(observations, available, actions, deterministic != 0); });
 }
 
 PPOKIT_NETWORK_EXPORT int ppokit_team_learner_observe(PpokitTeamLearner* learner,
@@ -747,22 +716,22 @@ PPOKIT_NETWORK_EXPORT int ppokit_team_learner_observe(PpokitTeamLearner* learner
 {
     return Guarded(learner->error, [&] {
         ReadStepEnds(ends, learner->ends);
-        *updated = learner->learner.Observe(observations, available, rewards, learner->ends.data()) ? 1 : 0;
+        *updated = learner->algorithm->Observe(observations, available, rewards, learner->ends.data()) ? 1 : 0;
         if (*updated != 0) learner->FinishUpdate();
     });
 }
 
 PPOKIT_NETWORK_EXPORT int ppokit_team_learner_restart_episode(PpokitTeamLearner* learner)
 {
-    return Guarded(learner->error, [&] { learner->learner.RestartEpisode(); });
+    return Guarded(learner->error, [&] { learner->algorithm->RestartEpisode(); });
 }
 
 PPOKIT_NETWORK_EXPORT int ppokit_team_learner_statistics(PpokitTeamLearner const* learner,
     PpokitUpdateStatistics* statistics)
 {
-    ppokit::runtime::TeamUpdateStatistics const& last = learner->learner.LastUpdate();
+    ppokit::runtime::TeamUpdateStatistics const& last = learner->algorithm->LastUpdate();
     *statistics = PpokitUpdateStatistics{};
-    statistics->updates = learner->learner.Updates();
+    statistics->updates = learner->algorithm->Updates();
     statistics->policyLoss = last.policyLoss;
     statistics->valueLoss = last.valueLoss;
     statistics->entropy = last.entropy;
@@ -774,7 +743,7 @@ PPOKIT_NETWORK_EXPORT int ppokit_team_learner_statistics(PpokitTeamLearner const
     statistics->actionStdMean = last.actionStdMean;
     statistics->learnableRows = last.learnableRows;
     statistics->criticRows = last.criticRows;
-    ppokit::graph::TeamOptimizerReport const& optimizer = learner->learner.LastOptimization();
+    ppokit::graph::TeamOptimizerReport const& optimizer = learner->algorithm->LastOptimization();
     statistics->actorGradientNorm = optimizer.actorGradientNorm;
     statistics->criticGradientNorm = optimizer.criticGradientNorm;
     statistics->actorLearningRate = optimizer.actorLearningRate;
@@ -790,7 +759,7 @@ PPOKIT_NETWORK_EXPORT int ppokit_team_learner_statistics(PpokitTeamLearner const
 PPOKIT_NETWORK_EXPORT int ppokit_team_learner_settings(PpokitTeamLearner const* learner,
     PpokitTeamSettings* settings)
 {
-    ppokit::runtime::TeamPpoSettings const& team = learner->learner.Settings();
+    ppokit::runtime::TeamPpoSettings const& team = learner->algorithm->Settings();
     settings->gamma = team.gamma;
     settings->lambda = team.lambda;
     settings->clip = team.clip;
@@ -802,7 +771,7 @@ PPOKIT_NETWORK_EXPORT int ppokit_team_learner_settings(PpokitTeamLearner const* 
     settings->finalEntropyCoefficient = team.finalEntropyCoefficient;
     settings->entropyScheduleUpdates = team.entropyScheduleUpdates;
     settings->valueClip = team.valueClip;
-    ppokit::core::PpoSettings const& schedule = learner->learner.ScheduleSettings();
+    ppokit::core::PpoSettings const& schedule = learner->algorithm->ScheduleSettings();
     settings->learningRateSchedule = static_cast<std::uint32_t>(schedule.learningRateSchedule);
     settings->minimumActorLearningRate = schedule.minimumActorLearningRate;
     settings->maximumActorLearningRate = schedule.maximumActorLearningRate;
@@ -846,11 +815,11 @@ PPOKIT_NETWORK_EXPORT int ppokit_team_learner_save(PpokitTeamLearner* learner, c
     return Guarded(learner->error, [&] {
         if (trainingFile != nullptr)
         {
-            learner->learner.SaveTraining(trainingFile, learner->project.identity);
+            learner->algorithm->SaveTraining(trainingFile, learner->project.identity);
         }
         if (policyFile != nullptr)
         {
-            learner->learner.SavePolicy(policyFile, learner->project.identity);
+            learner->algorithm->SavePolicy(policyFile, learner->project.identity);
         }
     });
 }
@@ -858,7 +827,7 @@ PPOKIT_NETWORK_EXPORT int ppokit_team_learner_save(PpokitTeamLearner* learner, c
 PPOKIT_NETWORK_EXPORT int ppokit_team_learner_load(PpokitTeamLearner* learner, char const* trainingFile)
 {
     return Guarded(learner->error, [&] {
-        learner->learner.LoadTraining(trainingFile, learner->project.identity);
+        learner->algorithm->LoadTraining(trainingFile, learner->project.identity);
         learner->actorSummary.clear();
         learner->criticSummary.clear();
         learner->ScheduleProbes();
@@ -867,7 +836,7 @@ PPOKIT_NETWORK_EXPORT int ppokit_team_learner_load(PpokitTeamLearner* learner, c
 
 PPOKIT_NETWORK_EXPORT std::uint64_t ppokit_team_learner_updates(PpokitTeamLearner const* learner)
 {
-    return learner->learner.Updates();
+    return learner->algorithm->Updates();
 }
 
 PPOKIT_NETWORK_EXPORT char const* ppokit_team_learner_error(PpokitTeamLearner const* learner)

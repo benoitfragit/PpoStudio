@@ -13,6 +13,10 @@
  * }
  * @endcode
  *
+ * "algorithm" names what learns: "ppo" (one agent) and "mappo" (a team) read the "ppo" section,
+ * "dqn" reads a "dqn" section (ppokit/core/dqn_settings.hpp). Without it, PPO or MAPPO, as the
+ * task has one agent or several.
+ *
  * A PPO parameter the file does not set takes its default (ppokit/core/ppo_parameters.hpp
  * lists them all). Probes (ppokit/graph/probes.hpp) measure the network blocks every `every`
  * updates; they are off without the section. A curriculum is not declared here: it is the
@@ -20,6 +24,7 @@
  */
 #pragma once
 
+#include "ppokit/core/dqn_settings.hpp"
 #include "ppokit/core/ppo_parameters.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
@@ -36,11 +41,48 @@ namespace ppokit::schema {
 /** @brief Validated content of train.json. */
 struct TrainingPlan final
 {
+    /** @brief Name of the algorithm as the file gives it; empty when it does not. */
+    std::string algorithm;
     /** @brief PPO hyper-parameters: the file's values, defaults for the others. */
     core::PpoParameterValues ppo;
+    /** @brief DQN parameters: the file's values, defaults for the others. */
+    core::DqnSettings dqn;
     /** @brief Updates between two probed updates; 0 when the probes are off. */
     std::size_t probeEvery = 0;
+
+    /** @brief The algorithm that learns a task of one agent, or of a `team`. */
+    std::string AlgorithmFor(bool team) const
+    {
+        return algorithm.empty() ? (team ? "mappo" : "ppo") : algorithm;
+    }
+
+    // What the collection of the steps needs, whatever the algorithm.
+    bool Dqn() const noexcept { return algorithm == "dqn"; }
+    /** @brief Environment steps collected per update, all environments together. */
+    std::size_t RolloutSteps() const noexcept
+    {
+        return Dqn() ? dqn.Whole(core::DqnParameter::RolloutSteps) : ppo.RolloutSteps();
+    }
+    std::size_t Environments() const noexcept
+    {
+        return Dqn() ? dqn.Whole(core::DqnParameter::Environments) : ppo.Environments();
+    }
+    std::size_t SequenceLength() const noexcept { return ppo.SequenceLength(); }
+    /** @brief The PPO settings; with DQN, its discount, seed and optimizer among PPO's defaults. */
+    core::PpoSettings Settings() const noexcept
+    {
+        core::PpoSettings settings = ppo.Settings();
+        if (Dqn())
+        {
+            settings.gamma = dqn[core::DqnParameter::Gamma];
+            settings.seed = static_cast<decltype(settings.seed)>(dqn[core::DqnParameter::Seed]);
+        }
+        return settings;
+    }
 };
+
+/** @brief The names "algorithm" accepts. */
+inline constexpr char const* TrainingAlgorithms[] = {"ppo", "mappo", "dqn"};
 
 /** @brief Whether update `update` (counted from 1) is probed with probes every `every` updates. */
 constexpr bool ProbesDue(std::size_t every, std::uint64_t update) noexcept
