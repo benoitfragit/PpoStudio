@@ -2693,7 +2693,8 @@ void RefusalsTheStudioExplains(fs::path const& root)
     ppokit::ipc::Supervisor supervisor;
     auto owner = std::async(std::launch::async, [&] {
         return Run("train --updates 100000 --max-seconds 15 --control " + supervisor.Endpoint() + at); });
-    Check(PollUntil(supervisor, [&] { return supervisor.Connected(); }), "the training that holds the project started");
+    Check(PollUntil(supervisor, [&] { return supervisor.Connected() && JournaledUpdates(project) >= 2; }),
+        "the training that holds the project started");
     Check(explained("train --updates 1").cause == FailureCause::AlreadyTraining, "a second training on the project: already training");
     Check(explained("timeline").cause == FailureCause::AlreadyTraining, "a timeline during a training: already training");
     supervisor.Request(ppokit::ipc::Command::Stop);
