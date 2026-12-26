@@ -77,7 +77,15 @@ std::filesystem::path ResolveNativeModule(std::string const& reference, std::fil
     std::filesystem::path const base = written.is_absolute() ? written : directory / written;
     std::vector<std::filesystem::path> candidates{base};
     std::string const stem = base.filename().string();
-    for (char const* pattern : {"%s.dll", "lib%s.so", "%s.so", "lib%s.dylib", "%s.dylib"})
+    // The files of this system first: a project folder may also hold the library built for another one.
+#if defined(_WIN32)
+    constexpr std::array<char const*, 5> patterns{"%s.dll", "lib%s.so", "%s.so", "lib%s.dylib", "%s.dylib"};
+#elif defined(__APPLE__)
+    constexpr std::array<char const*, 5> patterns{"lib%s.dylib", "%s.dylib", "lib%s.so", "%s.so", "%s.dll"};
+#else
+    constexpr std::array<char const*, 5> patterns{"lib%s.so", "%s.so", "%s.dll", "lib%s.dylib", "%s.dylib"};
+#endif
+    for (char const* const pattern : patterns)
     {
         std::array<char, 512> name{};
         std::snprintf(name.data(), name.size(), pattern, stem.c_str());

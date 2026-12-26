@@ -13,6 +13,8 @@
 #include "ppokit/graph/adam.hpp"
 #include "ppokit/graph/graph.hpp"
 
+#include "support/exact_values.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -898,6 +900,96 @@ void AdamRejectsNonFiniteSteps()
     }
 }
 
+/** @brief A tensor of an Adam step: its values, its moments, the gradient of the step. */
+struct AdamTensor final
+{
+    std::vector<float> value;
+    std::vector<float> first;
+    std::vector<float> second;
+    std::vector<float> gradient;
+};
+
+/** @brief The step of Adam written for one number at a time; false, as Adam refuses, when one is not usable. */
+bool PlainAdamStep(AdamTensor& tensor, AdamSettings const& settings, std::size_t steps)
+{
+    float const firstCorrection = 1.F - std::pow(settings.beta1, static_cast<float>(steps + 1));
+    float const secondCorrection = 1.F - std::pow(settings.beta2, static_cast<float>(steps + 1));
+    for (std::size_t index = 0; index < tensor.value.size(); ++index)
+    {
+        float const gradient = tensor.gradient[index];
+        float const first = settings.beta1 * tensor.first[index] + (1.F - settings.beta1) * gradient;
+        float const second = settings.beta2 * tensor.second[index] + (1.F - settings.beta2) * gradient * gradient;
+        float update = settings.learningRate * (first / firstCorrection)
+            / (std::sqrt(second / secondCorrection) + settings.epsilon);
+        if (settings.arithmetic == ppokit::core::AdamArithmetic::RlTools)
+        {
+            update = settings.learningRate * (1.F / firstCorrection) * first
+                / (std::sqrt(second * (1.F / secondCorrection)) + settings.epsilon);
+        }
+        for (float const number : {first, second, first / firstCorrection, second / secondCorrection, update,
+                 tensor.value[index] - update})
+        {
+            if (!std::isfinite(number))
+            {
+                return false;
+            }
+        }
+        tensor.first[index] = first;
+        tensor.second[index] = second;
+        tensor.value[index] -= update;
+    }
+    return true;
+}
+
+/** @brief Tensors of 1 to 9 and 67 numbers, extreme ones included, take the plain step or none at all. */
+void AdamIsPlainArithmetic()
+{
+    using ppokit::core::AdamArithmetic;
+    using ppokit::tests::ExactValues;
+    using ppokit::tests::Extremes;
+    using ppokit::tests::SameValues;
+    std::mt19937 rng(61);
+    bool same = true;
+    std::size_t refused = 0;
+    std::size_t taken = 0;
+    for (std::size_t const size : {1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U, 9U, 67U})
+    {
+        for (AdamArithmetic const arithmetic : {AdamArithmetic::Reference, AdamArithmetic::RlTools})
+        {
+            for (std::size_t steps = 0; steps < 24; ++steps)
+            {
+                // The largest gradients, values and learning rate overflow: a step that must change nothing.
+                Extremes const extremes = steps % 3 == 0 ? Extremes::NonFinite : Extremes::Finite;
+                AdamSettings settings;
+                settings.arithmetic = arithmetic;
+                settings.learningRate = steps % 4 == 1 ? 1e38F : 3e-4F;
+                AdamTensor plain{ExactValues(size, rng, extremes), ExactValues(size, rng, Extremes::Finite),
+                    ExactValues(size, rng, Extremes::Finite), ExactValues(size, rng, extremes)};
+                for (float& moment : plain.second)
+                {
+                    moment = std::abs(moment);
+                }
+                Parameter parameter(size);
+                parameter.value = plain.value;
+                parameter.gradient = plain.gradient;
+                Adam adam({&parameter}, settings);
+                adam.Restore({steps, {plain.first}, {plain.second}});
+                AdamTensor const before = plain;
+                bool const usable = PlainAdamStep(plain, settings, steps);
+                bool const threw = Throws([&] { adam.Step(); }, "non-finite");
+                AdamTensor const& expected = usable ? plain : before;
+                ++(usable ? taken : refused);
+                Adam::State const after = adam.Save();
+                same = same && threw == !usable && after.steps == steps + (usable ? 1 : 0)
+                    && SameValues(parameter.value, expected.value) && SameValues(after.first[0], expected.first)
+                    && SameValues(after.second[0], expected.second)
+                    && SameValues(parameter.gradient, expected.gradient);
+            }
+        }
+    }
+    Check(same && taken > 100 && refused > 10, "adam: a step gives the bytes of the plain formulas, or changes nothing");
+}
+
 /** @brief Global gradient norm clipping, as torch's clip_grad_norm_: scaled once over every tensor. */
 void AdamClipsGradientNorm()
 {
@@ -935,6 +1027,7 @@ int main()
     GridConvolutionInGraph();
     AdamFitsTarget();
     AdamRejectsNonFiniteSteps();
+    AdamIsPlainArithmetic();
     AdamClipsGradientNorm();
     if (failures != 0)
     {

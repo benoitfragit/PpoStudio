@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace ppokit::viewer {
@@ -28,11 +29,22 @@ struct Playback final
     std::vector<std::vector<view::ReplayFrame>> replays;
     std::size_t current = 0;
     std::unique_ptr<view::ReplayPlayer> player;
+    /** @brief The replay asked for last, when it has no frames: the current one stayed. */
+    std::optional<std::size_t> refused;
 
     std::vector<view::ReplayFrame> const& Frames() const noexcept { return replays[current]; }
 };
 
-/** @brief Selects another replay, with a fresh view and the same playback moment and speed. */
+/** @brief Why replay `index` of the command line cannot be shown: it has no frames. */
+std::string NoFramesReason(ViewerOptions const& options, std::size_t index);
+
+/** @brief Starts at the replay of --replay-start. @throws std::runtime_error naming its file when it has no frames. */
+void StartPlayback(Playback& playback, ViewerOptions const& options);
+
+/**
+ * @brief Selects another replay, with a fresh view and the same playback moment and speed.
+ * @return False when the current one stays, as when the other has no frames (Playback::refused).
+ */
 bool SwitchReplay(Playback& playback, int direction, ViewerOptions const& options,
     std::shared_ptr<view::ViewLibrary const> const& library, std::optional<view::ViewerSession>& session);
 

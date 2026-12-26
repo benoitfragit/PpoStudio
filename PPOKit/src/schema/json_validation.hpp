@@ -64,8 +64,17 @@ std::size_t RequirePositiveInteger(Json const& value, std::string const& path, E
 /** @brief Returns `value` when it is a finite number, otherwise fails. */
 double RequireFiniteNumber(Json const& value, std::string const& path, ErrorReporter const& errors);
 
-/** @brief Parses JSON text that must hold an object at its root. */
+/** @brief Returns `value` when it is a string, otherwise fails. */
+std::string RequireString(Json const& value, std::string const& path, ErrorReporter const& errors);
+
+/**
+ * @brief Parses the text of a file people write, which must hold an object at its root.
+ * @details A key written twice in an object is refused: the parser would silently keep the last one.
+ */
 Json ParseRootObject(std::string_view text, ErrorReporter const& errors);
+
+/** @brief Parses a report a program wrote, an object that may hold thousands of episodes. */
+Json ParseReportObject(std::string_view text, ErrorReporter const& errors);
 
 /** @brief Reads a whole text file. @throws SchemaError when it cannot be opened. */
 std::string ReadTextFile(std::filesystem::path const& path);

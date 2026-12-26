@@ -9,6 +9,7 @@
 
 #include <iostream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -76,10 +77,51 @@ void Search()
     Check(!ConsoleLineContains("", "x"), "an empty line holds no text");
 }
 
+/** @brief What a filter shows, read from the lines themselves. */
+std::vector<std::size_t> Expected(std::vector<std::string> const& lines, ppokit::editor::ConsoleFilter filter, std::string const& search)
+{
+    using ppokit::editor::ConsoleFilter;
+    std::vector<std::size_t> shown;
+    for (std::size_t line = 0; line < lines.size(); ++line)
+    {
+        ConsoleLine const sorted = ClassifyConsoleLine(lines[line]);
+        bool const kept = filter == ConsoleFilter::All || (filter == ConsoleFilter::Evaluations ? sorted.evaluation : sorted.warning);
+        if (kept && ConsoleLineContains(lines[line], search)) shown.push_back(line);
+    }
+    return shown;
+}
+
+/** @brief The filters follow the console as it grows, drops its oldest lines, is cleared and is searched. */
+void Filters()
+{
+    using ppokit::editor::ConsoleFilter;
+    std::string const kinds[] = {"update 12  return 0.5", "evaluation 'v': passed, new BEST", "! warning: slow", "< exit code 3",
+        "evaluation 'v' failed"};
+    ppokit::editor::ConsoleLog log(40);
+    for (std::size_t step = 0; step < 200; ++step)
+    {
+        for (std::size_t line = 0; line <= step % 4; ++line) log.Add(kinds[(step * 3 + line) % 5] + " " + std::to_string(step));
+        if (step % 3 == 0) log.Trim();
+        if (step == 120) log.Clear();
+        for (std::string const& search : {std::string(), std::string("EVAL"), std::to_string(step % 7)})
+        {
+            if (step % 5 == 0 && !search.empty()) continue;
+            for (ConsoleFilter const filter : {ConsoleFilter::All, ConsoleFilter::Evaluations, ConsoleFilter::Warnings})
+            {
+                Check(log.Shown(filter, search) == Expected(log.Lines(), filter, search),
+                    "filter " + std::to_string(static_cast<int>(filter)) + " of '" + search + "' at step " + std::to_string(step));
+            }
+        }
+    }
+    log.Trim();
+    Check(log.Lines().size() == 40, "the oldest lines leave the console");
+}
+
 } // namespace
 
 int main()
 {
+    Filters();
     Sorting();
     Search();
     if (failures != 0)

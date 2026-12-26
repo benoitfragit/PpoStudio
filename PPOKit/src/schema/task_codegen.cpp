@@ -9,6 +9,7 @@
 #include "ppokit/schema/task_codegen.hpp"
 
 #include "code_writer.hpp"
+#include "json_validation.hpp"
 
 #include <cctype>
 #include <cstdio>
@@ -34,14 +35,31 @@ std::string HexLiteral(std::uint64_t value)
     return buffer;
 }
 
-/** @brief Converts names to PascalCase enumerators and rejects collisions. */
-std::vector<std::string> UniquePascalNames(std::vector<std::string> const& names, std::string const& context)
+/** @brief `name` in PascalCase; fails when that is not a name C++ accepts, as "_1" gives "1". */
+std::string PascalName(std::string const& name, std::string const& context)
+{
+    std::string pascal = ToPascalCase(name);
+    // NULL is a macro of the headers a layout includes.
+    if (!detail::IsIdentifier(pascal) || pascal == "NULL")
+    {
+        throw SchemaError(context + "." + name + ": '" + pascal + "' is not a valid C++ name, rename it");
+    }
+    return pascal;
+}
+
+/** @brief Converts names to PascalCase enumerators and rejects collisions, with the names `taken` too. */
+std::vector<std::string> UniquePascalNames(std::vector<std::string> const& names, std::string const& context,
+    std::set<std::string> const& taken = {})
 {
     std::vector<std::string> converted;
     std::set<std::string> seen;
     for (auto const& name : names)
     {
-        std::string pascal = ToPascalCase(name);
+        std::string pascal = PascalName(name, context);
+        if (taken.count(pascal) != 0)
+        {
+            throw SchemaError(context + "." + name + ": the name '" + pascal + "' is reserved, rename it");
+        }
         if (!seen.insert(pascal).second)
         {
             throw SchemaError(context + ": names collide once converted to C++ ('" + pascal + "')");
@@ -50,6 +68,21 @@ std::vector<std::string> UniquePascalNames(std::vector<std::string> const& names
     }
     return converted;
 }
+
+/** @brief Fails when two groups give the same struct, or one the struct `owner` that holds them. */
+template<typename Groups>
+void RequireDistinctGroups(Groups const& groups, std::string const& context, std::string const& owner)
+{
+    std::vector<std::string> names;
+    for (auto const& group : groups)
+    {
+        names.push_back(group.name);
+    }
+    UniquePascalNames(names, context, {owner});
+}
+
+/** @brief The name WriteEnum adds after the enumerators. */
+std::set<std::string> const EnumeratorCount{"Count"};
 
 /** @brief Writes `enum class <type> : std::size_t { A, B, Count };`. */
 void WriteEnum(CodeWriter& code, std::string const& type, std::vector<std::string> const& enumerators)
@@ -86,10 +119,14 @@ void WriteNameArray(CodeWriter& code, std::string const& name, std::string const
     code.Close(";");
 }
 
-std::string GroupStructName(std::string const& groupName, std::string const& context)
+/**
+ * @brief Name of the struct of a group.
+ * @param members Constants and types the struct declares: C++ refuses a member named like its struct.
+ */
+std::string GroupStructName(std::string const& groupName, std::string const& context, std::set<std::string> const& members)
 {
-    std::string name = ToPascalCase(groupName);
-    if (ReservedMemberNames.count(name) != 0)
+    std::string name = PascalName(groupName, context);
+    if (ReservedMemberNames.count(name) != 0 || members.count(name) != 0)
     {
         throw SchemaError(context + "." + groupName + ": the group name '" + name + "' is reserved, rename the group");
     }
@@ -107,7 +144,20 @@ void WriteInputGroup(CodeWriter& code, ObservationGroup const& group, std::strin
     {
         code.Line("/** @brief Group \"" + group.name + "\": " + std::to_string(group.features) + " features. */");
     }
-    code.Open("struct " + GroupStructName(group.name, context) + " final");
+    std::set<std::string> members{"Offset", "Size"};
+    if (group.isSet)
+    {
+        members.insert({"Capacity", "Features"});
+        if (group.maskFeature)
+        {
+            members.insert("MaskFeature");
+        }
+    }
+    if (!group.featureNames.empty())
+    {
+        members.insert("Feature");
+    }
+    code.Open("struct " + GroupStructName(group.name, context, members) + " final");
     code.Line("static constexpr std::size_t Offset = " + std::to_string(group.offset) + ";");
     code.Line("static constexpr std::size_t Size = " + std::to_string(group.Size()) + ";");
     if (group.isSet)
@@ -122,7 +172,7 @@ void WriteInputGroup(CodeWriter& code, ObservationGroup const& group, std::strin
     }
     if (!group.featureNames.empty())
     {
-        WriteEnum(code, "Feature", UniquePascalNames(group.featureNames, context + "." + group.name));
+        WriteEnum(code, "Feature", UniquePascalNames(group.featureNames, context + "." + group.name, EnumeratorCount));
     }
     code.Close(";");
 }
@@ -144,6 +194,7 @@ void WriteInputLayout(CodeWriter& code, std::string const& structName, std::stri
     InputLayout const& layout, std::string const& context)
 {
     code.Line("/** @brief " + description + " */");
+    RequireDistinctGroups(layout.groups, context, structName);
     code.Open("struct " + structName + " final");
     code.Line("static constexpr std::size_t Size = " + std::to_string(layout.size) + ";");
     for (auto const& group : layout.groups)
@@ -160,7 +211,7 @@ void WriteInputLayout(CodeWriter& code, std::string const& structName, std::stri
         }
         code.Line();
         code.Line("/** @brief Every slot of the flat vector, in order. */");
-        WriteEnum(code, "Slot", UniquePascalNames(names, context));
+        WriteEnum(code, "Slot", UniquePascalNames(names, context, EnumeratorCount));
         WriteNameArray(code, "SlotNames", "Size", names);
     }
     code.Close(";");
@@ -181,7 +232,16 @@ void WriteActionGroup(CodeWriter& code, ActionGroup const& group)
     }
     code.Line("/** @brief Group \"" + group.name + "\": " + head + ", " + std::to_string(group.Size())
         + " components. */");
-    code.Open("struct " + GroupStructName(group.name, "actions") + " final");
+    std::set<std::string> members{"Offset", "Size", "Gaussian"};
+    if (gaussian)
+    {
+        members.insert({"LowerBound", "UpperBound", "Clipped"});
+    }
+    if (group.head == ActionHead::Categorical)
+    {
+        members.insert("Categories");
+    }
+    code.Open("struct " + GroupStructName(group.name, "actions", members) + " final");
     code.Line("static constexpr std::size_t Offset = " + std::to_string(group.offset) + ";");
     code.Line("static constexpr std::size_t Size = " + std::to_string(group.Size()) + ";");
     code.Line(std::string("static constexpr bool Gaussian = ") + (gaussian ? "true" : "false") + ";");
@@ -204,6 +264,7 @@ void WriteActionGroup(CodeWriter& code, ActionGroup const& group)
 void WriteActions(CodeWriter& code, TaskSchema const& schema)
 {
     code.Line("/** @brief Action vector: one value per component (sample, 0/1 decision or category number). */");
+    RequireDistinctGroups(schema.actions, "actions", "Action");
     code.Open("struct Action final");
     code.Line("static constexpr std::size_t Size = " + std::to_string(schema.actionSize) + ";");
     std::vector<std::string> names;
@@ -214,7 +275,7 @@ void WriteActions(CodeWriter& code, TaskSchema const& schema)
         names.insert(names.end(), group.componentNames.begin(), group.componentNames.end());
     }
     code.Line();
-    WriteEnum(code, "Component", UniquePascalNames(names, "actions"));
+    WriteEnum(code, "Component", UniquePascalNames(names, "actions", EnumeratorCount));
     WriteNameArray(code, "ComponentNames", "Size", names);
     code.Close(";");
 }
@@ -267,13 +328,18 @@ std::string FieldConversion(ScenarioParameter const& parameter, std::string cons
 void WriteScenario(CodeWriter& code, TaskSchema const& schema)
 {
     std::vector<std::string> names;
-    std::set<std::string> reserved{"Count", "Names", "From"};
+    std::set<std::string> const reserved{"Count", "Names", "From", "Scenario"};
     for (auto const& parameter : schema.scenario)
     {
         names.push_back(parameter.name);
         if (parameter.type == ParameterType::Enum && reserved.count(ToPascalCase(parameter.name)) != 0)
         {
             throw SchemaError("scenario." + parameter.name + ": the name is reserved, rename the parameter");
+        }
+        if (detail::IsCppKeyword(ToCamelCase(parameter.name)))
+        {
+            throw SchemaError("scenario." + parameter.name + ": '" + ToCamelCase(parameter.name)
+                + "' is a C++ keyword, rename the parameter");
         }
     }
     UniquePascalNames(names, "scenario");
@@ -323,7 +389,7 @@ void WriteRewards(CodeWriter& code, TaskSchema const& schema)
     }
     code.Line("/** @brief Reward channels; the reward is the weighted sum of the channels. */");
     code.Open("struct Reward final");
-    WriteEnum(code, "Channel", UniquePascalNames(names, "rewards"));
+    WriteEnum(code, "Channel", UniquePascalNames(names, "rewards", EnumeratorCount));
     code.Line("static constexpr std::size_t Count = " + std::to_string(names.size()) + ";");
     WriteNameArray(code, "Names", "Count", names);
     WriteNameArray(code, "Labels", "Count", labels);
@@ -359,6 +425,7 @@ std::string ToPascalCase(std::string_view identifier)
 
 std::string GenerateTaskLayoutHeader(TaskSchema const& schema, std::string_view sourceName)
 {
+    detail::RequireCppNamespace(schema.cppNamespace);
     CodeWriter code;
     code.Line("// Generated by ppokit-codegen from " + std::string(sourceName) + ".");
     code.Line("// Do not edit: change the task file instead.");

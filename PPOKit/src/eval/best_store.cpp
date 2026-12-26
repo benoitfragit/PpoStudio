@@ -35,6 +35,9 @@ constexpr char const* TrainingStem = "training";
 constexpr char const* PendingSuffix = ".new";
 /** @brief Folder of best/ that keeps the BEST of each curriculum stage the project has left. */
 constexpr char const* StagesFolder = "stages";
+/** @brief Folder of stages/ for the BEST trained without a curriculum: IsFolderName refuses its dot, so no stage takes it. */
+constexpr char const* StandardFolder = "standard.training";
+constexpr char const* PartialSuffix = ".partial";
 
 std::filesystem::path BestDirectory(std::filesystem::path const& checkpoints)
 {
@@ -122,7 +125,7 @@ void StagePending(std::filesystem::path const& offered, std::string const& diges
 {
     std::filesystem::path const pending = PendingPath(file);
     RemoveQuietly(pending);
-    std::filesystem::path const temporary = artifacts::detail::UniqueTemporaryPath(pending, ".partial");
+    std::filesystem::path const temporary = artifacts::detail::UniqueTemporaryPath(pending, PartialSuffix);
     try
     {
         std::filesystem::copy_file(offered, temporary);
@@ -328,7 +331,7 @@ bool IsFolderName(std::string const& name) noexcept
  */
 void CopyChecked(std::filesystem::path const& source, std::string const& digest, std::filesystem::path const& target)
 {
-    std::filesystem::path const temporary = artifacts::detail::UniqueTemporaryPath(target, ".partial");
+    std::filesystem::path const temporary = artifacts::detail::UniqueTemporaryPath(target, PartialSuffix);
     try
     {
         std::filesystem::copy_file(source, temporary);
@@ -345,8 +348,51 @@ void CopyChecked(std::filesystem::path const& source, std::string const& digest,
     }
 }
 
+/** @brief Where a BEST is kept once a campaign of another stage, or without a stage, replaces it. */
+std::filesystem::path KeptDirectory(std::filesystem::path const& checkpoints, BestRecord const& best)
+{
+    return best.report.curriculum ? StageBestDirectory(checkpoints, *best.report.curriculum) : StandardBestDirectory(checkpoints);
+}
+
+/** @brief Whether two campaigns were played at different stages, or only one of them at a stage. */
+bool DifferentStages(EvaluationReport const& left, EvaluationReport const& right)
+{
+    if (left.curriculum && right.curriculum) return left.curriculum->index != right.curriculum->index;
+    return left.curriculum.has_value() != right.curriculum.has_value();
+}
+
+/** @brief The BEST a stage folder (or the standard one) keeps, its files checked. */
+std::optional<BestRecord> ReadKept(std::filesystem::path const& directory, std::string const& suite)
+{
+    std::filesystem::path const manifest = directory / (suite + ".json");
+    if (!std::filesystem::exists(manifest)) return std::nullopt;
+    BestRecord best = ParseManifestIn(directory, suite);
+    RequireFiles(manifest, best);
+    return best;
+}
+
 /**
- * @brief Keeps `best`, the BEST of the curriculum stage the project leaves, in its stage folder.
+ * @brief Whether the folder of `best` already keeps a better BEST of the same stage (or trained
+ *        without one): a curriculum switched on, off and on again leaves both twice.
+ */
+bool KeepsBetter(std::filesystem::path const& checkpoints, EvaluationSuite const& suite, BestRecord const& best)
+{
+    try
+    {
+        auto const kept = ReadKept(KeptDirectory(checkpoints, best), suite.name);
+        bool const redefined = kept && kept->campaignStage && best.campaignStage
+            && kept->campaignStage->payload != best.campaignStage->payload;
+        return kept && !redefined && !DifferentStages(kept->report, best.report) && !RanksAbove(best.report, kept->report, suite.best);
+    }
+    catch (std::exception const&)
+    {
+        return false; // damaged, or ranked by metrics the task no longer has
+    }
+}
+
+/**
+ * @brief Keeps `best`, the BEST of the curriculum stage (or of the training without one) the
+ *        project leaves, in its folder.
  * @details The caller holds the BEST lock and has not yet touched the BEST. The stage folder
  * is a BEST of its own: the same manifest beside copies of the files it names. A manifest
  * already there is removed first and written last, so the folder never names files it does
@@ -355,7 +401,7 @@ void CopyChecked(std::filesystem::path const& source, std::string const& digest,
  */
 void KeepStageBest(std::filesystem::path const& checkpoints, std::string const& suite, BestRecord const& best)
 {
-    std::filesystem::path const directory = StageBestDirectory(checkpoints, *best.report.curriculum);
+    std::filesystem::path const directory = KeptDirectory(checkpoints, best);
     std::filesystem::path const manifest = directory / (suite + ".json");
     std::filesystem::create_directories(directory);
     std::filesystem::remove(manifest);
@@ -382,15 +428,59 @@ std::filesystem::path StageBestDirectory(std::filesystem::path const& checkpoint
         / (IsFolderName(stage.name) ? stage.name : "stage-" + std::to_string(stage.index + 1));
 }
 
+std::filesystem::path StandardBestDirectory(std::filesystem::path const& checkpoints)
+{
+    return BestDirectory(checkpoints) / StagesFolder / StandardFolder;
+}
+
 std::optional<BestRecord> ReadStageBest(std::filesystem::path const& checkpoints, std::string const& suite,
     CurriculumStage const& stage)
 {
-    std::filesystem::path const directory = StageBestDirectory(checkpoints, stage);
-    std::filesystem::path const manifest = directory / (suite + ".json");
-    if (!std::filesystem::exists(manifest)) return std::nullopt;
-    BestRecord best = ParseManifestIn(directory, suite);
-    RequireFiles(manifest, best);
-    return best;
+    return ReadKept(StageBestDirectory(checkpoints, stage), suite);
+}
+
+std::optional<BestRecord> ReadStandardBest(std::filesystem::path const& checkpoints, std::string const& suite)
+{
+    return ReadKept(StandardBestDirectory(checkpoints), suite);
+}
+
+void RemoveAbandonedBestFiles(std::filesystem::path const& checkpoints) noexcept
+{
+    try
+    {
+        std::filesystem::path const best = BestDirectory(checkpoints);
+        if (!std::filesystem::is_directory(best)) return;
+        artifacts::detail::ScopedPathLock const lock(checkpoints, "BEST publication");
+        std::vector<std::filesystem::path> directories{best};
+        if (std::filesystem::is_directory(best / StagesFolder))
+        {
+            for (auto const& entry : std::filesystem::directory_iterator(best / StagesFolder))
+                if (entry.is_directory()) directories.push_back(entry.path());
+        }
+        std::vector<std::pair<std::filesystem::path, char const*>> written;
+        for (auto const& directory : directories)
+        {
+            for (auto const& entry : std::filesystem::directory_iterator(directory))
+            {
+                if (!entry.is_regular_file() || entry.path().extension() != ".json") continue;
+                auto const files = ReadManifestFiles(entry.path());
+                if (!files) continue;
+                written.emplace_back(entry.path(), artifacts::AtomicWriteOptions{}.temporarySuffix);
+                for (std::string const& name : {files->policy, files->training})
+                {
+                    // A file whose name is free keeps its temporary: it may be the only copy left.
+                    if (name.empty() || !std::filesystem::exists(directory / name)) continue;
+                    written.emplace_back(directory / name, PartialSuffix);
+                    written.emplace_back(PendingPath(directory / name), PartialSuffix);
+                }
+            }
+        }
+        for (auto const& [file, suffix] : written) artifacts::detail::RemoveAbandonedTemporaries(file, suffix);
+    }
+    catch (std::exception const&)
+    {
+        // Leftovers only take space: a folder that cannot be read does not stop the training.
+    }
 }
 
 std::vector<std::filesystem::path> BestRunFiles(std::filesystem::path const& checkpoints,
@@ -493,9 +583,8 @@ bool OfferBest(std::filesystem::path const& checkpoints, EvaluationSuite const& 
     std::string const policyName = FixedName(PolicyStem, candidate.policy);
     std::string const trainingName = FixedName(TrainingStem, candidate.training);
     RequireFilesFree(directory, suite.name, policyName, trainingName);
-    // The curriculum moves the BEST to another stage: the BEST of the stage it leaves is kept.
-    if (incumbent && incumbent->report.curriculum && report.curriculum
-        && incumbent->report.curriculum->index != report.curriculum->index)
+    // The curriculum moves the BEST to another stage, or is switched on or off: the BEST left is kept.
+    if (incumbent && DifferentStages(incumbent->report, report) && !KeepsBetter(checkpoints, suite, *incumbent))
     {
         KeepStageBest(checkpoints, suite.name, *incumbent);
     }

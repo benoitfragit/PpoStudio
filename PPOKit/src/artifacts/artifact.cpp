@@ -15,6 +15,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iterator>
+#include <locale>
 #include <sstream>
 
 namespace ppokit::artifacts {
@@ -28,6 +29,7 @@ constexpr char const* ArtifactSchema = "ppokit.artifact/1";
 std::string Hex(std::uint64_t value)
 {
     std::ostringstream text;
+    text.imbue(std::locale::classic());
     text << std::hex << std::setw(16) << std::setfill('0') << value;
     return text.str();
 }

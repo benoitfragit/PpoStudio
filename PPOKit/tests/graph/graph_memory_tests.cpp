@@ -34,6 +34,8 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
+#include <memory>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -1216,6 +1218,90 @@ void TeamPolicyRemembersAndForgets()
         "an agent that arrives during an episode starts from a cleared memory");
 }
 
+/**
+ * @brief A team whose second and third agents leave and return in one long episode: inside a
+ *        sequence of the update, across two sequences and across two rollouts.
+ */
+struct ReturningTeam final
+{
+    static constexpr std::size_t Steps = 24;
+    static constexpr std::size_t SequenceLength = 8;
+
+    /** @brief The row of an absent agent holds `ignored`. */
+    explicit ReturningTeam(std::size_t step, float ignored)
+    {
+        auto const between = [step](std::size_t first, std::size_t last) { return step >= first && step <= last; };
+        bool const second = !(between(2, 3) || between(6, 9) || between(22, 25) || step == 28);
+        bool const third = !(step == 5 || between(15, 16) || between(31, 32));
+        available = {1, static_cast<std::uint8_t>(second ? 1 : 0), static_cast<std::uint8_t>(third ? 1 : 0)};
+        for (std::size_t value = 0; value < observations.size(); ++value)
+        {
+            observations[value] = available[value / TeamObservationSize] != 0
+                ? std::sin(0.7F * static_cast<float>(step) + 1.3F * static_cast<float>(value))
+                : ignored;
+        }
+    }
+
+    std::array<float, TeamCapacity * TeamObservationSize> observations{};
+    std::array<std::uint8_t, TeamCapacity> available{};
+};
+
+/**
+ * @brief An agent that returns starts from a cleared memory in training as in evaluation: the
+ *        same means, and an update that recomputes the collected log-probabilities exactly.
+ */
+void TeamMembersMayReturn()
+{
+    TeamNetworks const networks;
+    auto const train = [&networks](float ignored, bool check) {
+        PpoSettings settings = Settings();
+        settings.minibatch = 128;
+        settings.epochs = 1;
+        auto const make = [&] {
+            return std::make_unique<graph::TeamGraphLearner>(networks.task, networks.graphs, settings,
+                ReturningTeam::Steps, 1, ReturningTeam::SequenceLength);
+        };
+        auto const learner = make();
+        auto const policy = make();
+        policy->StartEpisodes();
+        bool sameMeans = true;
+        bool exact = true;
+        for (std::size_t step = 0; step < 2 * ReturningTeam::Steps; ++step)
+        {
+            ReturningTeam const now(step, ignored);
+            std::array<float, TeamCapacity> actions{};
+            std::array<float, TeamCapacity> played{};
+            learner->Act(now.observations.data(), now.available.data(), actions.data(), false);
+            // The weights of the policy are those of the learner until its first update.
+            if (step < ReturningTeam::Steps)
+            {
+                policy->Act(now.observations.data(), now.available.data(), played.data(), true);
+                for (std::size_t agent = 0; agent < TeamCapacity; ++agent)
+                {
+                    sameMeans = sameMeans && (now.available[agent] == 0 || learner->Means()[agent] == played[agent]);
+                }
+            }
+            ReturningTeam const next(step + 1, ignored);
+            std::array<double, TeamCapacity> const rewards{0.1 * actions[0], 0.2, 0.05 * static_cast<double>(step % 5)};
+            if (learner->Observe(next.observations.data(), next.available.data(), rewards.data(), StepEnd::Running))
+            {
+                auto const& statistics = learner->LastUpdate();
+                exact = exact && statistics.approximateKl == 0.F && statistics.clipFraction == 0.F
+                    && statistics.learnableRows > 48 && std::isfinite(statistics.policyLoss);
+            }
+        }
+        if (check)
+        {
+            Check(sameMeans, "an agent that returns decides in training as in evaluation, from a cleared memory");
+            Check(exact, "the update recomputes exactly the log-probabilities of the agents that returned");
+        }
+        return ActorWeights(*learner);
+    };
+    auto const weights = train(0.F, true);
+    Check(train(5.F, false) == weights && train(std::numeric_limits<float>::quiet_NaN(), false) == weights,
+        "a team with memory trains the same, bit for bit, whatever the rows of its absent agents hold");
+}
+
 /** @brief What a team cannot do with a memory is refused with its reason. */
 void TeamRefusals()
 {
@@ -1248,6 +1334,7 @@ int main()
         TeamReplayIsExact();
         TeamSequencePadding();
         TeamPolicyRemembersAndForgets();
+        TeamMembersMayReturn();
         TeamRefusals();
     }
     catch (std::exception const& error)

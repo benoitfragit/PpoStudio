@@ -9,17 +9,22 @@
  */
 #include "ppokit/component/component_node.hpp"
 #include "ppokit/component/library.hpp"
+#include "ppokit/component/native_module.hpp"
+#include "ppokit/component/sdk.hpp"
 #include "ppokit/graph/graph_learner.hpp"
 #include "ppokit/graph/probes.hpp"
 #include "ppokit/runtime/observers.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
 #include "support/corridor_task.hpp"
 
+#include <clocale>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <locale>
 #include <string>
 
 namespace {
@@ -89,6 +94,61 @@ void Configurations()
         "an out-of-range setting gives the range");
     Check(component::ComponentHash(scale, R"({"initial":1.0})") != component::ComponentHash(scale, R"({"initial":2.0})"),
         "the hash changes with the configuration");
+}
+
+/** @brief A bare name takes the library of this system, also beside the one built for another. */
+void PlatformLibraryFirst()
+{
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_component_platforms";
+    std::error_code ignored;
+    std::filesystem::remove_all(folder, ignored);
+    std::filesystem::create_directories(folder);
+    std::string const own = Plugin.extension().string();
+    std::string const prefix = Plugin.stem().string().rfind("lib", 0) == 0 ? "lib" : "";
+    for (std::string const& file : {std::string("mixed.dll"), std::string("libmixed.so"), std::string("libmixed.dylib"), prefix + "mixed" + own})
+    {
+        std::ofstream(folder / file) << "a library";
+    }
+    std::filesystem::path const found = component::ResolveNativeModule("mixed", folder, "component library");
+    Check(found.extension() == own, "the library of this system is chosen, not " + found.string());
+    std::filesystem::remove_all(folder, ignored);
+}
+
+/** @brief Numbers with a decimal comma and grouped digits, as some programs set them for the whole process. */
+class CommaNumbers final : public std::numpunct<char>
+{
+protected:
+    char do_decimal_point() const override { return ','; }
+    char do_thousands_sep() const override { return '.'; }
+    std::string do_grouping() const override { return "\3"; }
+};
+
+/** @brief A component reads and writes its numbers alike, whatever the locale of the program. */
+void NumbersIgnoreTheLocale()
+{
+    auto const manifest = [] {
+        sdk::Manifest described("gain", 1);
+        described.Number("gain", 0.1, -1e-7, 1234567.5).Integer("window", 20000, 1, 2000000);
+        return described.ToJson();
+    };
+    std::string const expected = manifest();
+    Check(Contains(expected, R"("default":0.10000000000000001,"range":[-9.9999999999999995e-08,1234567.5])")
+            && Contains(expected, R"("default":20000,"range":[1,2000000])"), "the manifest keeps its bytes: " + expected);
+    std::locale const former = std::locale::global(std::locale(std::locale::classic(), new CommaNumbers));
+    // The C functions too, where the system has such a locale.
+    for (char const* const name : {"de_DE.UTF-8", "fr_FR.UTF-8", "de-DE"})
+    {
+        if (std::setlocale(LC_NUMERIC, name) != nullptr) break;
+    }
+    sdk::Config const config(R"({"scale":0.75,"rate":-1.25e-3,"window":20000,"flag":true})");
+    sdk::Shapes const shapes(R"({"N": 12345})");
+    std::string const written = manifest();
+    bool const read = config.Number("scale") == 0.75 && config.Number("rate") == -1.25e-3 && config.Integer("window") == 20000
+        && config.Flag("flag") && shapes["N"] == 12345;
+    std::setlocale(LC_NUMERIC, "C");
+    std::locale::global(former);
+    Check(written == expected, "the manifest is the same under another locale: " + written);
+    Check(read, "a configuration is read as JSON writes it");
 }
 
 /** @brief A sample-task actor using the components, with `extra` nodes and edges spliced in. */
@@ -262,6 +322,8 @@ void WiringRules(schema::TaskSchema const& task)
     std::string const unknown = error(R"("x": { "type": "component:radar@1" })", R"(["own", "x"], ["x", "policy"])");
     Check(Contains(unknown, "no component radar@1") && Contains(unknown, "scale@1"),
         "an unknown component lists those available: " + unknown);
+    std::string const version = error(R"("x": { "type": "component:scale@4294967297" })", R"(["own", "x"], ["x", "policy"])");
+    Check(Contains(version, "actor.nodes.x.type: the version 4294967297 is too large"), "a version never wraps to another: " + version);
     std::string const port = error(R"("gated": { "type": "component:set_gate@1" },
         "pooled": { "type": "masked_pool", "mode": "max" }, "joined": { "type": "concat" })",
         R"(["red", "gated.trakcs"], ["gated", "pooled"], ["pooled", "joined.in1"], ["own", "joined.in2"],
@@ -461,6 +523,8 @@ int main()
     {
         Loading();
         Configurations();
+        PlatformLibraryFirst();
+        NumbersIgnoreTheLocale();
         auto const task = schema::LoadTaskSchema(PPOKIT_SAMPLE_TASK);
         ThroughAGraph(task);
         BatchesThroughAGraph(task);

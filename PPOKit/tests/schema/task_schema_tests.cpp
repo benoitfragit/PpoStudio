@@ -147,6 +147,18 @@ void ReadsEpisodeMetrics()
         "a metric name that is not an identifier");
 }
 
+/** @brief A key written twice and a number too large for a double: located, never silently replaced. */
+void LocatesFaultyJson()
+{
+    ExpectError(R"({"schema": "ppokit.task/1", "name": "a", "name": "b"})", "task.json: name: this key is written twice", "a key twice");
+    ExpectError(MinimalTask(R"({"own": {"size": 3, "size": 4}})"), "task.json: observation.own.size: this key is written twice",
+        "a key twice in a group");
+    ExpectError(R"({"schema": 1, "list": [{"a": 1}, 2, {"a": 1, "a": 2}]})", "task.json: list[2].a: this key", "a key twice in a list");
+    ExpectError(MinimalTask(R"({"own": {"size": 3}})", R"({"move": {"head": "gaussian", "size": 2, "bounds": [-1, 1e999]}})"),
+        "task.json: actions.move.bounds[1]: the number is too large", "a number too large");
+    ExpectError(R"({"schema": )", "task.json: invalid JSON: ", "a file cut short");
+}
+
 void GeneratesReadableHeader()
 {
     Check(ppokit::schema::ToPascalCase("glide_path_error") == "GlidePathError", "snake_case to PascalCase");
@@ -168,6 +180,53 @@ void GeneratesReadableHeader()
         rejected = std::string(error.what()).find("reserved") != std::string::npos;
     }
     Check(rejected, "a group named like a generated member is rejected with a clear message");
+}
+
+/** @brief A valid task whose names C++ cannot take is refused by the generator, by its key; it stays readable. */
+void RefusesNamesOutsideCpp()
+{
+    std::string const move = R"({"move": {"head": "gaussian", "size": 2}})";
+    auto const refusal = [](std::string const& text) {
+        auto const task = ParseTaskSchema(text, "task.json");
+        try
+        {
+            ppokit::schema::GenerateTaskLayoutHeader(task, "task.json");
+        }
+        catch (SchemaError const& error)
+        {
+            return std::string(error.what());
+        }
+        return std::string();
+    };
+    auto const refused = [&](std::string const& text, std::string const& expected, char const* description) {
+        std::string const message = refusal(text);
+        bool const matches = message.find(expected) != std::string::npos;
+        if (!matches) std::cerr << "  expected '" << expected << "', got '" << message << "'\n";
+        Check(matches, description);
+    };
+    auto const with = [](std::string const& more) {
+        std::string const task = MinimalTask();
+        return task.substr(0, task.size() - 1) + ", " + more + "}";
+    };
+    refused(MinimalTask(R"({"own": {"fields": ["count"]}})"), "observation.own.count: the name 'Count' is reserved", "a feature named count");
+    refused(MinimalTask(R"({"own": {"fields": ["_1"]}})"), "observation.own._1: '1' is not a valid C++ name", "a feature that starts with a digit");
+    refused(MinimalTask(R"({"own": {"fields": ["_"]}})"), "observation.own._: ", "a feature without letter");
+    refused(MinimalTask(R"({"own": {"size": 3}})", R"({"move": {"head": "gaussian", "names": ["count"]}})"),
+        "actions.count: ", "an action named count");
+    refused(MinimalTask(R"({"own": {"size": 3}})", move, R"({"count": {}})"), "rewards.count: ", "a reward named count");
+    refused(MinimalTask(R"({"offset": {"size": 3}})"), "observation.offset: the group name 'Offset' is reserved", "a group named offset");
+    refused(MinimalTask(R"({"observation": {"size": 3}})"), "observation.observation: ", "a group named like its layout");
+    refused(MinimalTask(R"({"own_x": {"size": 1}, "ownX": {"size": 1}})"), "observation: names collide", "two groups of one struct");
+    refused(with(R"("scenario": {"friend": {"type": "float", "range": [0, 1]}})"), "scenario.friend: 'friend' is a C++ keyword", "a keyword");
+    refused(with(R"("scenario": {"Double": {"type": "float", "range": [0, 1]}})"), "scenario.Double: 'double'", "a keyword once converted");
+    refused(with(R"("namespace": "game::int")"), "namespace: 'int' is a C++ keyword", "a namespace that is a keyword");
+    Check(refusal(with(R"("scenario": {"count": {"type": "float", "range": [0, 1]}})")).empty(), "a parameter may be named count");
+    Check(refusal(MinimalTask(R"({"features": {"size": 3}, "capacity": {"size": 2}})")).empty(), "a name no member takes is accepted");
+
+    std::string const label = R"({"Progress": {"label": "two\nlines \"q\" \u00018"}})";
+    std::string const header = ppokit::schema::GenerateTaskLayoutHeader(
+        ParseTaskSchema(MinimalTask(R"({"own": {"size": 3}})", move, label), "task.json"), "task.json");
+    Check(header.find(R"("two\012lines \"q\" \0018",)") != std::string::npos, "control characters of a label are escaped");
 }
 
 // The fixture header is generated at build time by ppokit_generate_task_layout.
@@ -221,6 +280,8 @@ int main()
     ShapeHashTracksShapesOnly();
     SemanticChanges();
     GeneratesReadableHeader();
+    RefusesNamesOutsideCpp();
+    LocatesFaultyJson();
     GeneratedFixtureMatchesRuntimeParse();
     if (failures != 0)
     {

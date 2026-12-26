@@ -8,7 +8,8 @@
  * float bit for bit on every IEEE platform; the file stays readable and diffable. A
  * section starts with its label, so a damaged or foreign file is reported with the
  * section that does not fit. Reading fills staging vectors: nothing is applied to a
- * network until the whole file has been read.
+ * network until the whole file has been read. The caller's stream uses the classic locale:
+ * WriteFileAtomically gives such a stream, a reader imbues its own.
  */
 #pragma once
 

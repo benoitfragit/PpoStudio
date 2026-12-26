@@ -23,14 +23,45 @@ struct PublishedGeneration final
     std::string state;
     /** @brief Reward weights in force from the next collection of this generation; never empty. */
     std::vector<double> rewardWeights;
+    /**
+     * @brief Evaluation suites whose campaign on this generation is still to run ("pending_campaigns");
+     *        empty once they are complete, and in the manifests written before it was recorded.
+     */
+    std::vector<std::string> pendingCampaigns;
 };
 
-/** @brief Requires ownership of the training outputs. A prepared generation is replayable after process exit. */
+/**
+ * @brief Requires ownership of the training outputs. A prepared generation is replayable after process exit.
+ * @param pendingCampaigns Suites to run on this generation, committed with it: a run interrupted
+ *        before they are complete leaves them to the next one.
+ */
 void PublishGeneration(schema::Project const& project, std::uint64_t update, std::string const& state,
-    std::vector<double> const& weights, std::function<void(std::filesystem::path const&, std::filesystem::path const&)> const& save);
+    std::vector<double> const& weights, std::function<void(std::filesystem::path const&, std::filesystem::path const&)> const& save,
+    std::vector<std::string> const& pendingCampaigns = {});
 
-/** @brief Finish a prepared generation before fresh training or resume, holding the writer lock. */
+/** @brief Records the campaigns still to run on the published generation, which is otherwise unchanged. */
+void SetPendingCampaigns(schema::Project const& project, std::vector<std::string> const& pendingCampaigns);
+
+/**
+ * @brief Finish a prepared generation before fresh training or resume, holding the writer lock;
+ *        the temporary files that killed runs left beside the run's files are removed.
+ */
 void RecoverPublication(schema::Project const& project);
+
+/** @brief Whether a save is being installed, or was interrupted while it was. */
+bool SaveInProgress(schema::Project const& project);
+
+/**
+ * @brief Runs `read`, which opens the published generation, for a command that does not train.
+ * @details A failure may only mean that a save is in progress. While a training holds the
+ * writer lock, `read` is tried again for a moment. Otherwise a save that a killed training
+ * left halfway is finished under that lock and `read` runs a last time.
+ * @param outputs The files a training owns, as it gives them to its WriterLock.
+ * @throws What the last `read` threw; std::runtime_error when the save was interrupted and the
+ *         folder cannot be written.
+ */
+void ReadPublished(schema::Project const& project, std::vector<std::filesystem::path> const& outputs,
+    std::function<void()> const& read);
 
 /**
  * @brief Read the committed manifest for display, without opening the learner or actor.

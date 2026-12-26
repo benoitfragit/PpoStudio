@@ -74,4 +74,12 @@ std::vector<std::string> MetricNames(runtime::RunLog const& log);
 /** @brief One PPO statistic, update by update (NaN where an update lacks it). */
 Series MetricSeries(runtime::RunLog const& log, std::string const& name);
 
+/**
+ * @brief Brings the curves of every PPO statistic up to date with a journal that grew.
+ * @details Only the updates the curves do not hold yet are read. The result is MetricSeries of each of MetricNames.
+ * @param log A run journal that begins with the updates of `series`.
+ * @param series The curves of an earlier call on the same journal, or none.
+ */
+void ExtendMetricSeries(runtime::RunLog const& log, std::vector<Series>& series);
+
 } // namespace ppokit::editor

@@ -506,7 +506,8 @@ public:
           inputWeights_(detail::CheckedProduct(detail::CheckedProduct(GateCount, width), inputs)),
           stateWeights_(detail::CheckedProduct(detail::CheckedProduct(GateCount, width), width)),
           inputBiases_(detail::CheckedProduct(GateCount, width)), stateBiases_(detail::CheckedProduct(GateCount, width)),
-          delta_(GateCount * width), carriedOutput_(width), carriedCell_(width)
+          inputTerms_(inputs, GateCount * width), stateTerms_(width, GateCount * width), delta_(GateCount * width),
+          carriedOutput_(width), carriedCell_(width)
     {
         if (inputs == 0 || width == 0)
         {
@@ -572,6 +573,8 @@ public:
         }
         lastInput_ = input;
         rows_ = rows;
+        inputTerms_.Begin(inputWeights_, rows);
+        stateTerms_.Begin(stateWeights_, rows);
         for (std::size_t row = 0; row < rows; ++row)
         {
             float* const previous = &previous_[row * 2 * width_];
@@ -639,27 +642,6 @@ private:
 
     static float Sigmoid(float x) noexcept { return 1.F / (1.F + std::exp(-x)); }
 
-    /** @brief b + W x for output `out` of a tensor of `width` inputs: bias first, then the terms in input order. */
-    static float Affine(Parameter const& weights, Parameter const& biases, std::size_t out, float const* values,
-        std::size_t width) noexcept
-    {
-        float sum = biases.value[out];
-        float const* const row = &weights.value[out * width];
-        for (std::size_t in = 0; in < width; ++in)
-        {
-            sum += row[in] * values[in];
-        }
-        return sum;
-    }
-
-    /** @brief The input term plus the state term of gate `gate` of unit `unit`. */
-    float Gate(std::size_t gate, std::size_t unit, float const* input, float const* previousOutput) const noexcept
-    {
-        std::size_t const out = gate * width_ + unit;
-        return Affine(inputWeights_, inputBiases_, out, input, inputs_)
-            + Affine(stateWeights_, stateBiases_, out, previousOutput, width_);
-    }
-
     /** @brief The gates, the cell and the output of one row, from its input and the state stored in previous_. */
     void ForwardRow(float const* input, std::size_t row) noexcept
     {
@@ -667,12 +649,17 @@ private:
         float const* const previousCell = previousOutput + width_;
         float* const gates = &gates_[row * GateCount * width_];
         float* const next = &next_[row * 2 * width_];
+        float const* const inputTerms = inputTerms_.Of(inputWeights_, inputBiases_, input);
+        float const* const stateTerms = stateTerms_.Of(stateWeights_, stateBiases_, previousOutput);
+        auto const term = [&](std::size_t gate, std::size_t unit) noexcept {
+            return inputTerms[gate * width_ + unit] + stateTerms[gate * width_ + unit];
+        };
         for (std::size_t unit = 0; unit < width_; ++unit)
         {
-            float const in = Sigmoid(Gate(0, unit, input, previousOutput));
-            float const forget = Sigmoid(Gate(1, unit, input, previousOutput));
-            float const candidate = std::tanh(Gate(2, unit, input, previousOutput));
-            float const out = Sigmoid(Gate(3, unit, input, previousOutput));
+            float const in = Sigmoid(term(0, unit));
+            float const forget = Sigmoid(term(1, unit));
+            float const candidate = std::tanh(term(2, unit));
+            float const out = Sigmoid(term(3, unit));
             float const cell = forget * previousCell[unit] + in * candidate;
             float const cellTanh = std::tanh(cell);
             gates[unit] = in;
@@ -732,20 +719,9 @@ private:
         float* const inputGradient = &inputGradient_[row * inputs_];
         std::fill_n(inputGradient, inputs_, 0.F);
         std::fill(carriedOutput_.begin(), carriedOutput_.end(), 0.F);
-        for (std::size_t out = 0; out < GateCount * width_; ++out)
-        {
-            float const delta = delta_[out];
-            float const* const inputRow = &inputWeights_.value[out * inputs_];
-            for (std::size_t in = 0; in < inputs_; ++in)
-            {
-                inputGradient[in] += inputRow[in] * delta;
-            }
-            float const* const stateRow = &stateWeights_.value[out * width_];
-            for (std::size_t in = 0; in < width_; ++in)
-            {
-                carriedOutput_[in] += stateRow[in] * delta;
-            }
-        }
+        detail::AddScaledRows(inputWeights_.value.data(), delta_.data(), GateCount * width_, inputs_, inputGradient);
+        detail::AddScaledRows(stateWeights_.value.data(), delta_.data(), GateCount * width_, width_,
+            carriedOutput_.data());
     }
 
     std::size_t inputs_;
@@ -770,6 +746,9 @@ private:
     std::vector<float> inputGradient_;
     /** @brief 1 for a row that continued the row before it. */
     std::vector<std::uint8_t> continues_;
+    /** @brief Scratch of ForwardRow: what each gate receives from the input and from the state. */
+    detail::GateTerms inputTerms_;
+    detail::GateTerms stateTerms_;
     /** @brief Scratch of BackwardRow: the gradient of the term of each gate, [4 x width]. */
     std::vector<float> delta_;
     /** @brief Gradients of the state the row being differentiated started from, for the row before it. */

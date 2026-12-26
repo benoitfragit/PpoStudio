@@ -15,13 +15,16 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
-#include <cstdio>
 #include <filesystem>
+#include <iomanip>
 #include <iterator>
+#include <locale>
 #include <map>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -311,7 +314,8 @@ std::optional<float> ReadMaskFill(Json const& node, std::string const& path, Err
         return std::nullopt;
     }
     Json const& fill = node.at("mask_fill");
-    if (!fill.is_number() || !std::isfinite(fill.get<double>()))
+    // Finite once stored: 1e300 is a number, not a float.
+    if (!fill.is_number() || !std::isfinite(fill.get<float>()))
     {
         errors.Fail(ChildPath(path, "mask_fill"), "expected a finite number, e.g. -1e9");
     }
@@ -325,7 +329,8 @@ std::optional<float> ReadMaskFill(Json const& node, std::string const& path, Err
 graph::LogStdSettings ReadLogStd(Json const& node, std::string const& path, ErrorReporter const& errors)
 {
     graph::LogStdSettings settings;
-    std::string const mode = node.value("log_std", std::string("parameter"));
+    std::string const mode = node.contains("log_std")
+        ? detail::RequireString(node.at("log_std"), ChildPath(path, "log_std"), errors) : std::string("parameter");
     bool const hasBounds = node.contains("log_std_min") || node.contains("log_std_max");
     if (mode == "parameter")
     {
@@ -345,6 +350,10 @@ graph::LogStdSettings ReadLogStd(Json const& node, std::string const& path, Erro
         if (!node.contains(key) || !node.at(key).is_number())
         {
             errors.Fail(ChildPath(path, key), "a log-std computed from the state needs its bounds");
+        }
+        if (!std::isfinite(node.at(key).get<float>()))
+        {
+            errors.Fail(ChildPath(path, key), "expected a finite number, e.g. -5");
         }
     }
     settings.stateDependent = true;
@@ -611,7 +620,11 @@ BlockSpec ReadComponent(std::string const& name, Json const& node, std::string c
     {
         errors.Fail(typePath, "the version after '@' is a whole number");
     }
-    auto const version = static_cast<std::uint32_t>(std::stoul(versionText));
+    std::uint32_t version = 0;
+    if (std::from_chars(versionText.data(), versionText.data() + versionText.size(), version).ec != std::errc())
+    {
+        errors.Fail(typePath, "the version " + versionText + " is too large");
+    }
     BlockSpec block;
     block.name = name;
     block.type = BlockType::Component;
@@ -1024,6 +1037,10 @@ void InferShapes(std::vector<BlockSpec>& blocks, std::string const& networkPath,
         {
             // Parameters the node rejects for its input, e.g. a select index past the width.
             errors.Fail(blockPath, error.what());
+        }
+        catch (std::length_error const&)
+        {
+            errors.Fail(blockPath, "this block is too large");
         }
         shapes[block.name] = block.output;
     }
@@ -1870,12 +1887,22 @@ char const* BlockTypeName(BlockType type) noexcept
 
 namespace {
 
-/** @brief A float written so that two different values give two different texts. */
+/** @brief A float written so that two different values give two different texts, whatever the locale. */
 std::string ExactNumber(float value)
 {
-    char text[32];
-    std::snprintf(text, sizeof text, "%.9g", static_cast<double>(value));
-    return text;
+    std::ostringstream text;
+    text.imbue(std::locale::classic());
+    text << std::setprecision(9) << value;
+    return text.str();
+}
+
+/** @brief A float with 6 decimals, as std::to_string writes it in the "C" locale. */
+std::string FixedNumber(float value)
+{
+    std::ostringstream text;
+    text.imbue(std::locale::classic());
+    text << std::fixed << std::setprecision(6) << value;
+    return text.str();
 }
 
 /** @brief Everything about a block that fixes what its parameters mean, as text. */
@@ -1905,7 +1932,7 @@ std::string Canonical(BlockSpec const& block)
     }
     if (block.logStd.stateDependent)
     {
-        text += "|log_std:" + std::to_string(block.logStd.minimum) + ":" + std::to_string(block.logStd.maximum);
+        text += "|log_std:" + FixedNumber(block.logStd.minimum) + ":" + FixedNumber(block.logStd.maximum);
     }
     if (!block.share.empty())
     {
@@ -1913,7 +1940,7 @@ std::string Canonical(BlockSpec const& block)
     }
     if (block.maskFill)
     {
-        text += "|mask_fill:" + std::to_string(*block.maskFill);
+        text += "|mask_fill:" + FixedNumber(*block.maskFill);
     }
     if (block.encodeAbsent)
     {

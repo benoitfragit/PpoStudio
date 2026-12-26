@@ -55,6 +55,8 @@ FetchContent_MakeAvailable(imgui)
 file(GLOB PPOSTUDIO_IMGUI_SOURCES "${imgui_SOURCE_DIR}/*.cpp")
 add_library(imgui STATIC ${PPOSTUDIO_IMGUI_SOURCES})
 target_include_directories(imgui PUBLIC "${imgui_SOURCE_DIR}")
+# rlImGui draws a list from its first vertex on: 16-bit indices would wrap in a page of more than 65536 vertices.
+target_compile_definitions(imgui PUBLIC "ImDrawIdx=unsigned int")
 ppostudio_record_license("Dear ImGui" "${imgui_SOURCE_DIR}/LICENSE.txt")
 
 FetchContent_Declare(implot GIT_REPOSITORY https://github.com/epezent/implot.git GIT_TAG v0.17 GIT_SHALLOW TRUE)

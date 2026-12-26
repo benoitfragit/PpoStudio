@@ -336,9 +336,10 @@ public:
      * @brief Actors with a memory: the following updates train on sequences of `length`
      *        consecutive steps of each agent instead of rows shuffled one by one.
      * @details A minibatch then holds whole sequences (`minibatch / length` of them, about
-     * `minibatch` rows) in time order. The first member row of a sequence, and the first row
-     * of an episode inside it, start from the state recorded for them; the others continue
-     * the row before them. The critic trains on the same rows.
+     * `minibatch` rows) in time order. The first member row of a sequence, the first row of
+     * an episode inside it and the first row of an agent that acts again after an absence
+     * start from the state recorded for them; the others continue the row before them. The
+     * critic trains on the same rows.
      * @param length Steps of a sequence, from 1 to the minibatch.
      * @param states The actor state each row of the rollout started from, `stateSize` values
      *        per row in rollout order (team step x Agents() + agent); the client fills the rows
@@ -377,12 +378,15 @@ public:
      * @param means Actor outputs of those observations, `Agents() * OutputSize()` values (one
      *        mean per action when every action is Gaussian).
      * @param critics Centralized critic input of each agent at this step; may be null for an absent row.
-     * @param presence Of each row. A destroyed agent still acts (its action is ignored by the
-     *        simulation) and shares the return, but does not train the actor. An absent row
-     *        draws no action (its actions are zero) and is left out of the update.
+     * @param presence Of each row. A destroyed agent does not act (its actions are zero, its
+     *        observation and outputs may hold anything) and does not train the actor, but shares
+     *        the return; it still makes the random draws of an action, so that its loss does not
+     *        shift those of the others (as many as its row asks for when an action has an "active" condition). An absent row draws nothing (its actions are zero) and
+     *        is left out of the update.
      * @param actions Receives one sampled action per agent, `Agents() * ActionSize()` values.
      * @throws std::logic_error when the previous step has no feedback yet.
-     * @throws std::runtime_error for a non-finite actor output, deviation or sample (agent named).
+     * @throws std::runtime_error for a non-finite actor output, deviation or sample of an agent
+     *         that acts (agent named).
      */
     void ChooseActionsFromMeans(float const* const* observations, float const* means, float const* const* critics,
         AgentPresence const* presence, float* actions)
@@ -405,9 +409,15 @@ public:
                 std::fill_n(agentActions, actionSize_, 0.F);
                 continue;
             }
-            std::copy_n(observations[agent], observationSize_, row.observation.begin());
             std::copy_n(critics[agent], row.critic.size(), row.critic.begin());
             float const* const outputs = means + agent * outputSize_;
+            if (!row.learnable)
+            {
+                RecordDestroyed(row, observations[agent], outputs, draws);
+                std::fill_n(agentActions, actionSize_, 0.F);
+                continue;
+            }
+            std::copy_n(observations[agent], observationSize_, row.observation.begin());
             RequireValidOutputs(outputs, agent);
             distribution_.Bind(distribution_.RowOutputs(outputs, logStd_.data()), row.observation.data());
             row.logProbability = distribution_.Sample(draws, row.action.data());
@@ -734,6 +744,20 @@ private:
         }
     };
 
+    /**
+     * @brief The row of a destroyed agent: no action, the draws of one, and zeros as its observation.
+     * @details The row goes through the actor with the others in the update, without a gradient. What
+     * the environment left in it may not be finite, or overflow in a layer.
+     */
+    void RecordDestroyed(typename Rollout::Row& row, float const* observation, float const* outputs,
+        DistributionRandom& draws)
+    {
+        distribution_.Bind(distribution_.RowOutputs(outputs, logStd_.data()), observation);
+        distribution_.SkipSample(draws);
+        std::fill(row.action.begin(), row.action.end(), 0.F);
+        std::fill(row.observation.begin(), row.observation.end(), 0.F);
+    }
+
     /** @brief Log standard deviations of the Gaussian components, as the models hold them now. */
     void ReadLogStd()
     {
@@ -875,7 +899,8 @@ private:
                     continue;
                 }
                 // `continues` holds only after an earlier step of the sequence: `index - Agents()` exists.
-                bool const starts = !continues || EndsEpisode(rollout_[index - Agents()].end);
+                bool const starts = !continues || EndsEpisode(rollout_[index - Agents()].end)
+                    || (transition->learnable && !rollout_[index - Agents()].learnable);
                 batchRows_[rows] = transition;
                 batchInputs_[rows] = transition->observation.data();
                 batchCritics_[rows] = transition->critic.data();

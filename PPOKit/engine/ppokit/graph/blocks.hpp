@@ -194,6 +194,161 @@ struct Parameter final
     void ZeroGradient() noexcept { std::fill(gradient.begin(), gradient.end(), 0.F); }
 };
 
+namespace detail {
+
+/** @brief Rows of a pass from which a transposed copy of the weights pays for itself. */
+constexpr std::size_t RowsWorthTransposing = 4;
+
+/**
+ * @brief sums += scales[0] rows[0] + scales[1] rows[1] + ..., for `count` rows of `width` values.
+ * @details Every sum adds its terms one after the other, in the order of the rows, as the plain
+ * double loop does. Four rows are read together, so that the sums are loaded and stored once
+ * for four terms; the sums are independent of each other, which a compiler vectorizes.
+ */
+inline void AddScaledRows(float const* rows, float const* scales, std::size_t count, std::size_t width,
+    float* sums) noexcept
+{
+    std::size_t const together = count - count % 4;
+    for (std::size_t row = 0; row < together; row += 4)
+    {
+        float const* const first = rows + row * width;
+        float const* const second = first + width;
+        float const* const third = second + width;
+        float const* const fourth = third + width;
+        float const a = scales[row];
+        float const b = scales[row + 1];
+        float const c = scales[row + 2];
+        float const d = scales[row + 3];
+        for (std::size_t at = 0; at < width; ++at)
+        {
+            // Added from left to right: the order of the plain loop.
+            sums[at] = sums[at] + first[at] * a + second[at] * b + third[at] * c + fourth[at] * d;
+        }
+    }
+    for (std::size_t row = together; row < count; ++row)
+    {
+        float const* const values = rows + row * width;
+        float const scale = scales[row];
+        for (std::size_t at = 0; at < width; ++at)
+        {
+            sums[at] += values[at] * scale;
+        }
+    }
+}
+
+/**
+ * @brief Copies the inputs `first .. last` of `weights` [outputs x inputs] into `columns` [inputs x outputs].
+ * @details Written one input after the other: the copy of an input is contiguous.
+ */
+inline void TransposeWeights(float const* weights, std::size_t inputs, std::size_t outputs, std::size_t first,
+    std::size_t last, float* columns) noexcept
+{
+    for (std::size_t in = first; in < last; ++in)
+    {
+        float* const column = columns + in * outputs;
+        for (std::size_t out = 0; out < outputs; ++out)
+        {
+            column[out] = weights[out * inputs + in];
+        }
+    }
+}
+
+/**
+ * @brief sums = b + W x for one row x, with W of shape [outputs x inputs]: bias first, then the
+ *        terms in input order.
+ * @details The sum of an output is a chain of additions, each waiting for the one before:
+ * the sums of `Chained` outputs advance together, input after input, so that the processor
+ * works on several chains at once. Every sum adds the same terms in the same order as one
+ * output computed alone.
+ * @param store Called with each output and its sum, in order.
+ */
+template<typename Store>
+void WeightedSums(Parameter const& weights, Parameter const& biases, float const* input, std::size_t inputs,
+    std::size_t outputs, Store const& store) noexcept
+{
+    float const* const matrix = weights.value.data();
+    float const* const offsets = biases.value.data();
+    constexpr std::size_t Chained = 4;
+    std::size_t out = 0;
+    for (; out + Chained <= outputs; out += Chained)
+    {
+        float const* const rows = matrix + out * inputs;
+        float chains[Chained];
+        for (std::size_t chain = 0; chain < Chained; ++chain)
+        {
+            chains[chain] = offsets[out + chain];
+        }
+        for (std::size_t in = 0; in < inputs; ++in)
+        {
+            float const value = input[in];
+            for (std::size_t chain = 0; chain < Chained; ++chain)
+            {
+                chains[chain] += rows[chain * inputs + in] * value;
+            }
+        }
+        for (std::size_t chain = 0; chain < Chained; ++chain)
+        {
+            store(out + chain, chains[chain]);
+        }
+    }
+    for (; out < outputs; ++out)
+    {
+        float sum = offsets[out];
+        float const* const row = matrix + out * inputs;
+        for (std::size_t in = 0; in < inputs; ++in)
+        {
+            sum += row[in] * input[in];
+        }
+        store(out, sum);
+    }
+}
+
+/** @brief b + W x of every gate of a memory block (Gru, Lstm) for its input or for its state, one row at a time. */
+class GateTerms final
+{
+public:
+    GateTerms(std::size_t inputs, std::size_t outputs)
+        : inputs_(inputs), outputs_(outputs), columns_(inputs * outputs), terms_(outputs)
+    {
+    }
+
+    /** @brief Before a pass of `rows` rows: copies the weights, which may have changed, when the pass is worth it. */
+    void Begin(Parameter const& weights, std::size_t rows) noexcept
+    {
+        transposed_ = rows >= RowsWorthTransposing;
+        if (transposed_)
+        {
+            TransposeWeights(weights.value.data(), inputs_, outputs_, 0, inputs_, columns_.data());
+        }
+    }
+
+    /** @return The terms of one row, one per output, valid until the next call. */
+    float const* Of(Parameter const& weights, Parameter const& biases, float const* input) noexcept
+    {
+        if (transposed_)
+        {
+            std::copy(biases.value.begin(), biases.value.end(), terms_.begin());
+            AddScaledRows(columns_.data(), input, inputs_, outputs_, terms_.data());
+        }
+        else
+        {
+            WeightedSums(weights, biases, input, inputs_, outputs_,
+                [terms = terms_.data()](std::size_t out, float sum) noexcept { terms[out] = sum; });
+        }
+        return terms_.data();
+    }
+
+private:
+    std::size_t inputs_;
+    std::size_t outputs_;
+    bool transposed_ = false;
+    /** @brief The weights as [inputs x outputs]. */
+    std::vector<float> columns_;
+    std::vector<float> terms_;
+};
+
+} // namespace detail
+
 /** @brief Applies an activation to a pre-activation value. */
 inline float Activate(Activation activation, float x) noexcept
 {
@@ -312,8 +467,7 @@ public:
         preActivation_.assign(rows * outputs_, 0.F);
         output_.assign(rows * outputs_, 0.F);
         inputGradient_.assign(rows * inputs_, 0.F);
-        // Only a pass large enough for threads uses it (BackwardShared).
-        delta_.assign(rows * inputs_ * outputs_ >= ParallelWorkThreshold ? rows * outputs_ : 0, 0.F);
+        delta_.assign(rows * outputs_, 0.F);
     }
 
     /**
@@ -338,67 +492,31 @@ public:
      */
     std::vector<float> const& Backward(float const* outputGradient)
     {
-        if (!delta_.empty() && rows_ > 1)
+        // Once the threads have started (ParallelFor) nothing here can throw: see parallel.hpp.
+        if (Parallel* const threads = rows_ > 1 ? ParallelFor(rows_ * inputs_ * outputs_) : nullptr)
         {
-            if (Parallel* const threads = ParallelFor(rows_ * inputs_ * outputs_))
-            {
-                BackwardShared(*threads, outputGradient);
-                return inputGradient_;
-            }
+            RunRanges(*threads, rows_, [this, outputGradient](std::size_t first, std::size_t last) noexcept {
+                BackwardInputs(outputGradient, first, last);
+            });
+            RunRanges(*threads, outputs_, [this](std::size_t first, std::size_t last) noexcept {
+                AccumulateGradients(first, last);
+            });
         }
-        for (std::size_t row = 0; row < rows_; ++row)
+        else
         {
-            BackwardRow(lastInput_ + row * inputs_, &preActivation_[row * outputs_], &output_[row * outputs_],
-                outputGradient + row * outputs_, &inputGradient_[row * inputs_]);
+            BackwardInputs(outputGradient, 0, rows_);
+            AccumulateGradients(0, outputs_);
         }
         return inputGradient_;
     }
 
-    /**
-     * @brief y = activation(W x + b) for one row, writing the pre-activation and the output.
-     * @details The sum of an output is a chain of additions, each waiting for the one before:
-     * the sums of ChainedOutputs outputs advance together, input after input, so that the
-     * processor works on several chains at once. Every sum adds the same terms in the same
-     * order as one output computed alone.
-     */
+    /** @brief y = activation(W x + b) for one row, writing the pre-activation and the output. */
     void ForwardRow(float const* input, float* preActivation, float* output) const noexcept
     {
-        float const* const weights = weights_.value.data();
-        float const* const biases = biases_.value.data();
-        std::size_t out = 0;
-        for (; out + ChainedOutputs <= outputs_; out += ChainedOutputs)
-        {
-            float const* const rows = weights + out * inputs_;
-            float sums[ChainedOutputs];
-            for (std::size_t chain = 0; chain < ChainedOutputs; ++chain)
-            {
-                sums[chain] = biases[out + chain];
-            }
-            for (std::size_t in = 0; in < inputs_; ++in)
-            {
-                float const value = input[in];
-                for (std::size_t chain = 0; chain < ChainedOutputs; ++chain)
-                {
-                    sums[chain] += rows[chain * inputs_ + in] * value;
-                }
-            }
-            for (std::size_t chain = 0; chain < ChainedOutputs; ++chain)
-            {
-                preActivation[out + chain] = sums[chain];
-                output[out + chain] = Activate(activation_, sums[chain]);
-            }
-        }
-        for (; out < outputs_; ++out)
-        {
-            float sum = biases[out];
-            float const* row = weights + out * inputs_;
-            for (std::size_t in = 0; in < inputs_; ++in)
-            {
-                sum += row[in] * input[in];
-            }
+        detail::WeightedSums(weights_, biases_, input, inputs_, outputs_, [=](std::size_t out, float sum) noexcept {
             preActivation[out] = sum;
             output[out] = Activate(activation_, sum);
-        }
+        });
     }
 
     /**
@@ -409,7 +527,7 @@ public:
      * @param output Receives `rows` rows of activated outputs.
      * @param present Null, or one flag per row: a row whose flag is 0 is left untouched.
      * @details Every pre-activation is the sum of ForwardRow, its terms added in the same
-     * order. From RowsWorthTransposing rows on, the terms of all the outputs of a row are
+     * order. From detail::RowsWorthTransposing rows on, the terms of all the outputs of a row are
      * added together, reading a transposed copy of the weights made for this call: the
      * loop over the outputs is contiguous and independent, which a compiler vectorizes,
      * where the sum of one output alone is a chain of dependent additions.
@@ -419,7 +537,7 @@ public:
     void ForwardRows(float const* input, std::size_t rows, float* preActivation, float* output,
         std::uint8_t const* present = nullptr)
     {
-        bool const transposed = rows >= RowsWorthTransposing;
+        bool const transposed = rows >= detail::RowsWorthTransposing;
         if (transposed)
         {
             if (Parallel* const threads = ParallelFor(rows * outputs_ * (inputs_ + ActivationWork())))
@@ -463,9 +581,6 @@ public:
     Parameter& Biases() noexcept { return biases_; }
 
 private:
-    /** @brief Rows from which a transposed copy of the weights pays for itself. */
-    static constexpr std::size_t RowsWorthTransposing = 4;
-
     /**
      * @brief What the activation of one output costs, in multiplications of the sum before it
      *        (a hyperbolic tangent is worth some tens of them): a narrow layer of many rows
@@ -473,25 +588,13 @@ private:
      */
     std::size_t ActivationWork() const noexcept { return activation_ == Activation::Tanh ? 64 : 0; }
 
-    /** @brief Outputs whose sums ForwardRow advances together. */
-    static constexpr std::size_t ChainedOutputs = 4;
+    /** @brief Rows AccumulateGradients adds to every output before the next ones: their inputs stay in the cache. */
+    static constexpr std::size_t RowsPerBlock = 64;
 
-    /**
-     * @brief Copies the weights of the inputs `first .. last` as [inputs x outputs]; they may
-     *        have changed since the last call.
-     * @details Written one input after the other: the copy of an input is contiguous.
-     */
+    /** @brief Copies the weights of the inputs `first .. last`; they may have changed since the last call. */
     void TransposeWeights(std::size_t first, std::size_t last) noexcept
     {
-        float const* const weights = weights_.value.data();
-        for (std::size_t in = first; in < last; ++in)
-        {
-            float* const column = &transposedWeights_[in * outputs_];
-            for (std::size_t out = 0; out < outputs_; ++out)
-            {
-                column[out] = weights[out * inputs_ + in];
-            }
-        }
+        detail::TransposeWeights(weights_.value.data(), inputs_, outputs_, first, last, transposedWeights_.data());
     }
 
     /** @brief The rows `first .. last` of ForwardRows, one after the other. */
@@ -518,74 +621,62 @@ private:
         }
     }
 
-    /**
-     * @brief Backward on the threads of `threads`: what BackwardRow accumulates row after row,
-     *        each chain of additions computed whole, in its order, by one thread.
-     * @details Three chains, as in BackwardRow. The input gradient of a row sums over the
-     * outputs, in their order: the rows are shared between the threads. The gradient of a
-     * bias and of a weight sums over the rows, in their order: the outputs (a bias and its row
-     * of weights) are shared between the threads, each adding the rows from first to last.
-     * Nothing here can throw: Backward started `threads` (ParallelFor) before the pass began,
-     * and Parallel::Run throws nothing.
-     */
-    void BackwardShared(Parallel& threads, float const* outputGradient) noexcept
+    // Backward has three chains of additions, those BackwardRow makes row after row; each is computed
+    // whole, in its order, by one thread. The input gradient of a row sums over the outputs: threads
+    // share the rows. The gradients of a bias and of a weight sum over the rows: threads share the
+    // outputs (a bias and its row of weights).
+
+    /** @brief d pre-activation (delta_) and d input of the rows `first .. last`. */
+    void BackwardInputs(float const* outputGradient, std::size_t first, std::size_t last) noexcept
     {
-        float const* const input = lastInput_;
-        RunRanges(threads, rows_, [this, outputGradient](std::size_t first, std::size_t last) noexcept {
-            float const* const weights = weights_.value.data();
-            for (std::size_t row = first; row < last; ++row)
+        for (std::size_t row = first; row < last; ++row)
+        {
+            float const* const preActivation = &preActivation_[row * outputs_];
+            float const* const output = &output_[row * outputs_];
+            float const* const rowGradient = outputGradient + row * outputs_;
+            float* const delta = &delta_[row * outputs_];
+            for (std::size_t out = 0; out < outputs_; ++out)
             {
-                float const* const preActivation = &preActivation_[row * outputs_];
-                float const* const output = &output_[row * outputs_];
-                float const* const rowGradient = outputGradient + row * outputs_;
-                float* const delta = &delta_[row * outputs_];
-                float* const inputGradient = &inputGradient_[row * inputs_];
-                std::fill(inputGradient, inputGradient + inputs_, 0.F);
-                for (std::size_t out = 0; out < outputs_; ++out)
-                {
-                    float const value = rowGradient[out] * ActivationSlope(activation_, preActivation[out], output[out]);
-                    delta[out] = value;
-                    float const* const weightRow = weights + out * inputs_;
-                    for (std::size_t in = 0; in < inputs_; ++in)
-                    {
-                        inputGradient[in] += value * weightRow[in];
-                    }
-                }
+                delta[out] = rowGradient[out] * ActivationSlope(activation_, preActivation[out], output[out]);
             }
-        });
-        RunRanges(threads, outputs_, [this, input](std::size_t first, std::size_t last) noexcept {
+            float* const inputGradient = &inputGradient_[row * inputs_];
+            std::fill(inputGradient, inputGradient + inputs_, 0.F);
+            detail::AddScaledRows(weights_.value.data(), delta, outputs_, inputs_, inputGradient);
+        }
+    }
+
+    /** @brief Adds delta_ to the gradients of the biases and weights of the outputs `first .. last`. */
+    void AccumulateGradients(std::size_t first, std::size_t last) noexcept
+    {
+        float deltas[RowsPerBlock];
+        for (std::size_t start = 0; start < rows_; start += RowsPerBlock)
+        {
+            std::size_t const count = std::min(RowsPerBlock, rows_ - start);
             for (std::size_t out = first; out < last; ++out)
             {
-                float* const gradientRow = &weights_.gradient[out * inputs_];
                 float bias = biases_.gradient[out];
-                for (std::size_t row = 0; row < rows_; ++row)
+                for (std::size_t row = 0; row < count; ++row)
                 {
-                    float const value = delta_[row * outputs_ + out];
-                    bias += value;
-                    float const* const rowInput = input + row * inputs_;
-                    for (std::size_t in = 0; in < inputs_; ++in)
-                    {
-                        gradientRow[in] += value * rowInput[in];
-                    }
+                    deltas[row] = delta_[(start + row) * outputs_ + out];
+                    bias += deltas[row];
                 }
                 biases_.gradient[out] = bias;
+                detail::AddScaledRows(lastInput_ + start * inputs_, deltas, count, inputs_,
+                    &weights_.gradient[out * inputs_]);
             }
-        });
+        }
     }
 
     /** @brief ForwardRow from the transposed weights: one input after the other, for every output. */
     void ForwardRowTransposed(float const* input, float* preActivation, float* output) const noexcept
     {
         std::copy(biases_.value.begin(), biases_.value.end(), preActivation);
-        for (std::size_t in = 0; in < inputs_; ++in)
-        {
-            float const value = input[in];
-            float const* column = &transposedWeights_[in * outputs_];
-            for (std::size_t out = 0; out < outputs_; ++out)
-            {
-                preActivation[out] += column[out] * value;
-            }
-        }
+        detail::AddScaledRows(transposedWeights_.data(), input, inputs_, outputs_, preActivation);
+        ActivateRow(preActivation, output);
+    }
+
+    void ActivateRow(float const* preActivation, float* output) const noexcept
+    {
         for (std::size_t out = 0; out < outputs_; ++out)
         {
             output[out] = Activate(activation_, preActivation[out]);
@@ -605,7 +696,7 @@ private:
     std::vector<float> preActivation_;
     std::vector<float> output_;
     std::vector<float> inputGradient_;
-    /** @brief Scratch of BackwardShared: the gradient of every pre-activation, [reserved rows x outputs]. */
+    /** @brief Scratch of Backward: the gradient of every pre-activation, [reserved rows x outputs]. */
     std::vector<float> delta_;
     float const* lastInput_ = nullptr;
 };
@@ -1801,6 +1892,7 @@ public:
           inputWeights_(detail::CheckedProduct(detail::CheckedProduct(GateCount, width), inputs)),
           stateWeights_(detail::CheckedProduct(detail::CheckedProduct(GateCount, width), width)),
           inputBiases_(detail::CheckedProduct(GateCount, width)), stateBiases_(detail::CheckedProduct(GateCount, width)),
+          inputTerms_(inputs, GateCount * width), stateTerms_(width, GateCount * width),
           total_(width), dReset_(width), dUpdate_(width), dCandidate_(width), dStateCandidate_(width), carried_(width)
     {
         if (inputs == 0 || width == 0)
@@ -1866,6 +1958,8 @@ public:
         }
         lastInput_ = input;
         rows_ = rows;
+        inputTerms_.Begin(inputWeights_, rows);
+        stateTerms_.Begin(stateWeights_, rows);
         for (std::size_t row = 0; row < rows; ++row)
         {
             float* const previous = &previous_[row * width_];
@@ -1925,33 +2019,19 @@ private:
 
     static float Sigmoid(float x) noexcept { return 1.F / (1.F + std::exp(-x)); }
 
-    /** @brief b + W x for output `out` of a tensor of `width` inputs: bias first, then the terms in input order. */
-    static float Affine(Parameter const& weights, Parameter const& biases, std::size_t out, float const* values,
-        std::size_t width) noexcept
-    {
-        float sum = biases.value[out];
-        float const* const row = &weights.value[out * width];
-        for (std::size_t in = 0; in < width; ++in)
-        {
-            sum += row[in] * values[in];
-        }
-        return sum;
-    }
-
     /** @brief The gates and the next state of one row, from its input and the state stored in previous_. */
     void ForwardRow(float const* input, std::size_t row) noexcept
     {
         float const* const previous = &previous_[row * width_];
+        float const* const inputTerms = inputTerms_.Of(inputWeights_, inputBiases_, input);
+        float const* const stateTerms = stateTerms_.Of(stateWeights_, stateBiases_, previous);
         for (std::size_t unit = 0; unit < width_; ++unit)
         {
             std::size_t const at = row * width_ + unit;
-            float const reset = Sigmoid(Affine(inputWeights_, inputBiases_, unit, input, inputs_)
-                + Affine(stateWeights_, stateBiases_, unit, previous, width_));
-            float const update = Sigmoid(Affine(inputWeights_, inputBiases_, width_ + unit, input, inputs_)
-                + Affine(stateWeights_, stateBiases_, width_ + unit, previous, width_));
-            float const stateCandidate = Affine(stateWeights_, stateBiases_, 2 * width_ + unit, previous, width_);
-            float const candidate =
-                std::tanh(Affine(inputWeights_, inputBiases_, 2 * width_ + unit, input, inputs_) + reset * stateCandidate);
+            float const reset = Sigmoid(inputTerms[unit] + stateTerms[unit]);
+            float const update = Sigmoid(inputTerms[width_ + unit] + stateTerms[width_ + unit]);
+            float const stateCandidate = stateTerms[2 * width_ + unit];
+            float const candidate = std::tanh(inputTerms[2 * width_ + unit] + reset * stateCandidate);
             reset_[at] = reset;
             update_[at] = update;
             stateCandidate_[at] = stateCandidate;
@@ -2045,15 +2125,7 @@ private:
         float const* const deltas[GateCount] = {dReset_.data(), dUpdate_.data(), candidateDelta};
         for (std::size_t gate = 0; gate < GateCount; ++gate)
         {
-            for (std::size_t unit = 0; unit < width_; ++unit)
-            {
-                float const delta = deltas[gate][unit];
-                float const* const row = &weights.value[(gate * width_ + unit) * width];
-                for (std::size_t in = 0; in < width; ++in)
-                {
-                    gradient[in] += row[in] * delta;
-                }
-            }
+            detail::AddScaledRows(&weights.value[gate * width_ * width], deltas[gate], width_, width, gradient);
         }
     }
 
@@ -2078,6 +2150,9 @@ private:
     std::vector<float> inputGradient_;
     /** @brief 1 for a row that continued the row before it. */
     std::vector<std::uint8_t> continues_;
+    /** @brief Scratch of ForwardRow: what each gate receives from the input and from the state. */
+    detail::GateTerms inputTerms_;
+    detail::GateTerms stateTerms_;
     /** @brief Scratch of BackwardRow, one value per unit: d next state and d of each gate term. */
     std::vector<float> total_;
     std::vector<float> dReset_;

@@ -765,6 +765,81 @@ void PotentialShapingTelescopes()
     Check(!task.rewards[0].potential && task.rewards[1].potential, "potential: task.json marks the channel");
 }
 
+/** @brief A checkpoint without its first line, the header that holds the date. */
+std::string Payload(fs::path const& path)
+{
+    std::string const text = Text(path);
+    return text.substr(text.find('\n') + 1);
+}
+
+/**
+ * @brief A finite reward too large for the statistics of the value targets fails its update:
+ *        the learner keeps update N, whose checkpoint is the one of before and loads. The
+ *        targets of a team are single precision: one that is finite never overflows them.
+ */
+void TooLargeRewardsFailTheUpdate()
+{
+    schema::TaskSchema const task = CorridorTask("running");
+    core::PpoSettings settings = StabilizedSettings();
+    CorridorLearner learner = Corridor(task, settings);
+    ppokit::tests::CorridorTask environment;
+    CorridorLearner::Buffer buffer(256);
+    ppokit::runtime::RolloutCollector<ppokit::tests::CorridorTask, CorridorLearner, CorridorLearner::Buffer> collector(
+        environment, learner);
+    collector.Collect(buffer);
+    learner.Update(buffer);
+    auto const graphs = schema::LoadBlockGraph(PPOKIT_CORRIDOR_BLOCKS, task);
+    auto const identity = schema::ArtifactIdentityOf(task, graphs, "graph");
+    fs::path const folder = Scratch("large_rewards");
+    learner.SaveTraining(folder / "before.ppokit", identity);
+    collector.Collect(buffer);
+    CorridorLearner::Buffer spiked(256);
+    for (std::size_t row = 0; row < buffer.Size(); ++row)
+    {
+        auto transition = buffer[row];
+        if (row == 20) transition.reward = 1e200;
+        spiked.Append(transition);
+    }
+    Check(Contains(Refusal([&] { learner.Update(spiked); }), "statistics of the value targets")
+            && learner.UpdateFailed() && learner.Updates() == 1,
+        "PPO: a reward too large for the value statistics fails the update");
+    learner.SaveTraining(folder / "after.ppokit", identity);
+    Check(Payload(folder / "after.ppokit") == Payload(folder / "before.ppokit"),
+        "PPO: the checkpoint saved after that failure is the one of the last completed update");
+    CorridorLearner resumed = Corridor(task, settings);
+    Check(Refusal([&] { resumed.LoadTraining(folder / "after.ppokit", identity); }).empty() && resumed.Updates() == 1,
+        "PPO: the checkpoint saved after that failure loads");
+
+    fs::path const fixture = PPOKIT_TEAM_GRAPH_PROJECT;
+    schema::TaskSchema const teamTask = schema::LoadTaskSchema(fixture / "task.json");
+    auto const teamGraphs = schema::LoadBlockGraph(fixture / "network.json", teamTask);
+    auto const teamIdentity = schema::ArtifactIdentityOf(teamTask, teamGraphs, "graph");
+    settings.minibatch = 8;
+    // static: MSVC refuses a captured local constant as an array size in the lambda below.
+    static constexpr std::size_t Agents = 3;
+    constexpr std::size_t Steps = 8;
+    ppokit::graph::TeamGraphLearner team(teamTask, teamGraphs, settings, Steps);
+    std::array<float, Agents * 2> const observations{0.5F, 0.1F, -0.5F, 0.2F, 0.F, 0.F};
+    std::array<std::uint8_t, Agents> const available{1, 1, 0};
+    std::array<float, Agents> actions{};
+    auto const rollout = [&](double reward) {
+        for (std::size_t step = 0; step < Steps; ++step)
+        {
+            team.Act(observations.data(), available.data(), actions.data(), false);
+            std::array<double, Agents> const rewards{reward, actions[1], 0.0};
+            team.Observe(observations.data(), available.data(), rewards.data(), ppokit::runtime::StepEnd::Running);
+        }
+    };
+    rollout(1.0);
+    team.SaveTraining(folder / "team_before.ppokit", teamIdentity);
+    Check(Contains(Refusal([&] { rollout(3e38); }), "non-finite advantage or value target") && team.UpdateFailed()
+            && team.Updates() == 1,
+        "MAPPO: rewards whose return is not finite fail the update");
+    team.SaveTraining(folder / "team_after.ppokit", teamIdentity);
+    Check(Payload(folder / "team_after.ppokit") == Payload(folder / "team_before.ppokit"),
+        "MAPPO: the checkpoint saved after that failure is the one of the last completed update");
+}
+
 } // namespace
 
 int main()
@@ -777,6 +852,7 @@ int main()
     TaskSchemaReadsNormalize();
     PpoLearnerTrainsSavesAndReloads();
     TeamLearnerTrainsSavesAndReloads();
+    TooLargeRewardsFailTheUpdate();
     OrthogonalInitializationOnlyWhereAsked();
     LedgerMeasuresEachChannel();
     AnalyzerGivesItsVerdicts();

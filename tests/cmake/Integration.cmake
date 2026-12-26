@@ -71,12 +71,13 @@ add_test(NAME PPOKitNetworkLibraryTests COMMAND PPOKitNetworkLibraryTests)
 add_executable(PPOKitRunTests integration/ppokit_run_tests.cpp)
 # PPOKit::Editor: the refusals of ppokit-run are read as the Studio reads them (editor/program_failure.hpp).
 target_link_libraries(PPOKitRunTests PRIVATE PPOKit::Live PPOKit::Editor nlohmann_json::nlohmann_json)
-add_dependencies(PPOKitRunTests ppokit-run reach_test_environment reach_serial_environment ppokit_graph_network
+add_dependencies(PPOKitRunTests ppokit-run ppokit-artifact reach_test_environment reach_serial_environment ppokit_graph_network
     ppokit_test_components team_line_environment team_line_graph_environment team_line_network
     team_line_world_environment team_line_native_world_environment pong_world_test_environment
     recording_network recording_batch_network)
 target_compile_definitions(PPOKitRunTests PRIVATE
     PPOKIT_RUN="$<TARGET_FILE:ppokit-run>"
+    PPOKIT_ARTIFACT="$<TARGET_FILE:ppokit-artifact>"
     PPOKIT_TEAM_LINE_TASK="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/tasks/team_line_task.json"
     PPOKIT_REACH_DIR="${_ppokit_reach}"
     PPOKIT_REACH_ENVIRONMENT="$<TARGET_FILE:reach_test_environment>"

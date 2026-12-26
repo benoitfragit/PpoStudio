@@ -6,20 +6,27 @@
  */
 #include "ppokit/runtime/curriculum.hpp"
 
+#include "../schema/json_validation.hpp"
+
 #include <algorithm>
 #include <cmath>
-#include <fstream>
 #include <iomanip>
 #include <limits>
+#include <locale>
 #include <nlohmann/json.hpp>
+#include <set>
 #include <sstream>
 #include <stdexcept>
+#include <system_error>
 #include <utility>
 
 namespace ppokit::runtime {
 namespace {
 
 using Json = nlohmann::ordered_json;
+using schema::detail::ChildPath;
+using schema::detail::ErrorReporter;
+using schema::detail::RequireString;
 
 std::string SourceName(PromotionSource source)
 {
@@ -36,16 +43,17 @@ std::string SourceName(PromotionSource source)
 std::string ExactDouble(double value)
 {
     std::ostringstream text;
+    text.imbue(std::locale::classic());
     text << std::setprecision(std::numeric_limits<double>::max_digits10) << value;
     return text.str();
 }
 
-PromotionSource ReadSource(std::string const& source)
+PromotionSource ReadSource(std::string const& source, std::string const& path, ErrorReporter const& errors)
 {
     if (source == "episode") return PromotionSource::Episode;
     if (source == "evaluation") return PromotionSource::Evaluation;
     if (source == "updates") return PromotionSource::Updates;
-    throw std::invalid_argument("PPOKit curriculum: unknown promotion source '" + source + "'");
+    errors.Fail(path, "unknown promotion source '" + source + "' (expected episode, evaluation or updates)");
 }
 
 double MetricValue(std::vector<std::pair<std::string, double>> const& metrics, std::string const& name,
@@ -104,6 +112,8 @@ void ValidatePlan(OrchestrationPlan const& plan)
     }
     if ((plan.primaryUpdates == 0) != (plan.priorUpdates == 0))
         throw std::invalid_argument("PPOKit curriculum: primary and prior rehearsal quotas must be set together");
+    if (plan.primaryUpdates > std::numeric_limits<std::uint64_t>::max() - plan.priorUpdates)
+        throw std::invalid_argument("PPOKit curriculum: the primary and prior rehearsal quotas are too large");
     if (plan.rehearsalEveryBlocks != 0 && plan.blockUpdates == 0)
         throw std::invalid_argument("PPOKit curriculum: a rehearsal block size cannot be zero");
 }
@@ -144,6 +154,200 @@ std::vector<std::uint32_t> ReadRehearsalWeights(Json const& weights, std::vector
         throw std::invalid_argument(where + " must give the stage itself at least one block (\"" + names[index]
             + "\": 1 or more)");
     return result;
+}
+
+/**
+ * @brief The whole number `key` of `object`, `fallback` when absent.
+ * @details 50.0 is the whole number 50; a negative, fractional, too large or non-numeric value is
+ *          refused, not wrapped or truncated.
+ */
+template<typename Count>
+Count ReadCount(Json const& object, char const* key, Count fallback, std::string const& path, ErrorReporter const& errors)
+{
+    if (!object.contains(key)) return fallback;
+    Json const& value = object.at(key);
+    // Above 2^53 a double no longer tells two whole numbers apart.
+    constexpr double largestExact = 9007199254740992.0;
+    double const number = value.is_number_float() ? value.get<double>() : 0.0;
+    bool const whole = value.is_number_unsigned() || (value.is_number_integer() && value.get<std::int64_t>() >= 0)
+        || (value.is_number_float() && number >= 0.0 && number <= largestExact && std::floor(number) == number);
+    std::uint64_t const count = !whole ? 0
+        : value.is_number_float() ? static_cast<std::uint64_t>(number) : value.get<std::uint64_t>();
+    if (!whole || count > std::numeric_limits<Count>::max())
+        errors.Fail(ChildPath(path, key), "expected a whole number of 0 or more, got " + value.dump());
+    return static_cast<Count>(count);
+}
+
+/** @brief The finite number `key` of `object`, 0 or more; `fallback` when absent. */
+double ReadNonNegative(Json const& object, char const* key, double fallback, std::string const& path,
+    ErrorReporter const& errors)
+{
+    if (!object.contains(key)) return fallback;
+    double const number = schema::detail::RequireFiniteNumber(object.at(key), ChildPath(path, key), errors);
+    if (number < 0.0) errors.Fail(ChildPath(path, key), "expected a number of 0 or more, got " + object.at(key).dump());
+    return number;
+}
+
+bool ReadBool(Json const& object, char const* key, bool fallback, std::string const& path, ErrorReporter const& errors)
+{
+    if (!object.contains(key)) return fallback;
+    if (!object.at(key).is_boolean()) errors.Fail(ChildPath(path, key), "expected true or false");
+    return object.at(key).get<bool>();
+}
+
+std::string ReadText(Json const& object, char const* key, std::string const& fallback, std::string const& path,
+    ErrorReporter const& errors)
+{
+    return object.contains(key) ? RequireString(object.at(key), ChildPath(path, key), errors) : fallback;
+}
+
+/** @brief The member `key` of `object`, which must have it. */
+Json const& RequireMember(Json const& object, char const* key, std::string const& path, ErrorReporter const& errors)
+{
+    if (!object.contains(key)) errors.Fail(ChildPath(path, key), "missing required key");
+    return object.at(key);
+}
+
+/** @brief The list of stages under `key`, each one an object named by its text `nameKey`. */
+Json const& RequireStages(Json const& root, char const* key, char const* nameKey, ErrorReporter const& errors)
+{
+    Json const& stages = RequireMember(root, key, "", errors);
+    if (!stages.is_array()) errors.Fail(key, "expected a list of stages");
+    for (std::size_t index = 0; index < stages.size(); ++index)
+    {
+        std::string const path = std::string(key) + "[" + std::to_string(index) + "]";
+        schema::detail::RequireObject(stages[index], path, errors);
+        RequireString(RequireMember(stages[index], nameKey, path, errors), ChildPath(path, nameKey), errors);
+    }
+    return stages;
+}
+
+/** @brief Refuses a key of a `ppokit.curriculum/1` file that nothing reads, but for a description. */
+void RequireStageKeys(Json const& object, std::set<std::string> known, std::string const& path,
+    ErrorReporter const& errors)
+{
+    for (auto const& item : object.items())
+    {
+        // What describes the file to its readers: "description", "$schema", "_note"...
+        static std::set<std::string> const notes{"author", "comment", "description", "label", "note", "notes", "title", "version"};
+        if (notes.count(item.key()) != 0 || item.key().rfind('_', 0) == 0 || item.key().rfind('$', 0) == 0) known.insert(item.key());
+    }
+    schema::detail::RequireKnownKeys(object, known, path, errors);
+}
+
+/** @brief One stage of a `ppokit.curriculum/1` file. @param names Every stage name of the file, in order. */
+OrchestrationStage ReadStage(Json const& value, std::vector<std::string> const& names, std::size_t index,
+    ErrorReporter const& errors)
+{
+    std::string const path = "stage '" + names[index] + "'";
+    RequireStageKeys(value, {"name", "payload", "promotion", "auto_advance", "max_seconds", "rehearsal_weights"}, path, errors);
+    OrchestrationStage stage;
+    stage.name = names[index];
+    stage.payload = value.value("payload", Json::object()).dump();
+    std::string const promotionPath = ChildPath(path, "promotion");
+    Json const& promotion = RequireMember(value, "promotion", path, errors);
+    schema::detail::RequireObject(promotion, promotionPath, errors);
+    RequireStageKeys(promotion, {"source", "metric", "suite", "window", "threshold", "updates"}, promotionPath, errors);
+    PromotionCriterion& criterion = stage.promotion;
+    std::string const sourcePath = ChildPath(promotionPath, "source");
+    criterion.source = ReadSource(
+        RequireString(RequireMember(promotion, "source", promotionPath, errors), sourcePath, errors), sourcePath, errors);
+    criterion.window = ReadCount(promotion, "window", std::size_t{1}, promotionPath, errors);
+    criterion.threshold = ReadNonNegative(promotion, "threshold", 1.0, promotionPath, errors);
+    criterion.updates = ReadCount(promotion, "updates", std::uint64_t{}, promotionPath, errors);
+    criterion.suite = ReadText(promotion, "suite", {}, promotionPath, errors);
+    criterion.metric = ReadText(promotion, "metric", {}, promotionPath, errors);
+    stage.autoAdvance = ReadBool(value, "auto_advance", true, path, errors);
+    stage.maximumSeconds = ReadNonNegative(value, "max_seconds", 0.0, path, errors);
+    if (value.contains("rehearsal_weights"))
+        stage.rehearsalWeights = ReadRehearsalWeights(value.at("rehearsal_weights"), names, index);
+    return stage;
+}
+
+/** @brief A `ppokit.curriculum/1` file. */
+OrchestrationPlan ReadCommonPlan(Json const& root, std::string const& defaultId, ErrorReporter const& errors)
+{
+    RequireStageKeys(root, {"schema", "id", "stages", "block_updates", "rehearsal_every_blocks", "rehearsal_clock"}, "", errors);
+    OrchestrationPlan plan;
+    plan.id = ReadText(root, "id", defaultId, "", errors);
+    plan.rehearsalEveryBlocks = ReadCount(root, "rehearsal_every_blocks", std::size_t{}, "", errors);
+    plan.blockUpdates = ReadCount(root, "block_updates", std::uint64_t{20}, "", errors);
+    std::string clock = "stage";
+    if (root.contains("rehearsal_clock"))
+    {
+        if (!root.at("rehearsal_clock").is_string())
+            throw std::invalid_argument("PPOKit curriculum: rehearsal_clock must be a string, 'stage' or 'run'");
+        clock = root.at("rehearsal_clock").get<std::string>();
+    }
+    if (clock == "run")
+        plan.rehearsalClock = RehearsalClock::Run;
+    else if (clock != "stage")
+        throw std::invalid_argument("PPOKit curriculum: rehearsal_clock is 'stage' or 'run', not '" + clock + "'");
+    // The names first: a rehearsal weight names an earlier stage, never a later one or none.
+    Json const& stages = RequireStages(root, "stages", "name", errors);
+    std::vector<std::string> names;
+    for (Json const& value : stages) names.push_back(value.at("name").get<std::string>());
+    for (std::size_t index = 0; index < stages.size(); ++index)
+        plan.stages.push_back(ReadStage(stages[index], names, index, errors));
+    return plan;
+}
+
+/** @brief What the environment reads of a stage in both historical formats. */
+std::string HistoricalPayload(Json const& stage, std::string const& path, ErrorReporter const& errors)
+{
+    return Json{{"blue", RequireMember(stage, "blue", path, errors)}, {"red", RequireMember(stage, "red", path, errors)},
+        {"hostileZones", RequireMember(stage, "hostileZones", path, errors)}}.dump();
+}
+
+/** @brief The historical adaptive gates (v2); its other keys belong to the tools that wrote it. */
+OrchestrationPlan ReadGates(Json const& root, ErrorReporter const& errors)
+{
+    OrchestrationPlan plan;
+    plan.id = ReadText(root, "contractId", "adaptive-gates", "", errors);
+    plan.rehearsalEveryBlocks = ReadCount(root, "rehearsalEveryBlocks", std::size_t{}, "", errors);
+    for (Json const& gate : RequireStages(root, "gates", "id", errors))
+    {
+        OrchestrationStage stage;
+        stage.name = gate.at("id").get<std::string>();
+        std::string const path = "gate '" + stage.name + "'";
+        stage.payload = HistoricalPayload(gate, path, errors);
+        stage.promotion.source = PromotionSource::Evaluation;
+        stage.promotion.suite = "validation";
+        stage.promotion.metric = "mission_success.rate";
+        RequireMember(gate, "thresholdPercent", path, errors);
+        stage.promotion.threshold = ReadNonNegative(gate, "thresholdPercent", 0.0, path, errors) / 100.0;
+        stage.autoAdvance = ReadBool(gate, "autoAdvance", true, path, errors);
+        stage.maximumSeconds = ReadNonNegative(gate, "maxSeconds", 0.0, path, errors);
+        plan.stages.push_back(std::move(stage));
+    }
+    return plan;
+}
+
+/** @brief The historical update quotas (V2, V3); its other keys belong to the tools that wrote it. */
+OrchestrationPlan ReadQuotas(Json const& root, ErrorReporter const& errors)
+{
+    OrchestrationPlan plan;
+    plan.id = "blue-quota-v" + std::to_string(ReadCount(root, "formatVersion", std::uint32_t{}, "", errors));
+    if (root.contains("rehearsal"))
+    {
+        Json const& rehearsal = root.at("rehearsal");
+        schema::detail::RequireObject(rehearsal, "rehearsal", errors);
+        for (char const* key : {"primaryUpdates", "priorUpdates"}) RequireMember(rehearsal, key, "rehearsal", errors);
+        plan.primaryUpdates = ReadCount(rehearsal, "primaryUpdates", std::uint64_t{}, "rehearsal", errors);
+        plan.priorUpdates = ReadCount(rehearsal, "priorUpdates", std::uint64_t{}, "rehearsal", errors);
+    }
+    for (Json const& value : RequireStages(root, "stages", "id", errors))
+    {
+        OrchestrationStage stage;
+        stage.name = value.at("id").get<std::string>();
+        std::string const path = "stage '" + stage.name + "'";
+        stage.payload = HistoricalPayload(value, path, errors);
+        stage.promotion.source = PromotionSource::Updates;
+        RequireMember(value, "updates", path, errors);
+        stage.promotion.updates = ReadCount(value, "updates", std::uint64_t{}, path, errors);
+        plan.stages.push_back(std::move(stage));
+    }
+    return plan;
 }
 
 } // namespace
@@ -202,6 +406,7 @@ CurriculumDecision CurriculumEngine::RecordEpisode(std::size_t playedStage, bool
     if (promoted)
     {
         std::ostringstream reason;
+        reason.imbue(std::locale::classic());
         if (plan_.stages[stage_].autoAdvance)
         {
             reason << "Promoted after " << criterion.window << " eligible episodes at or above "
@@ -214,6 +419,7 @@ CurriculumDecision CurriculumEngine::RecordEpisode(std::size_t playedStage, bool
         return {false, false, lastReason_};
     }
     std::ostringstream reason;
+    reason.imbue(std::locale::classic());
     if (decisionEpisodes == criterion.window)
         reason << "Maintained after a completed window: " << decisionSuccesses << "/" << decisionEpisodes;
     else
@@ -306,6 +512,7 @@ CurriculumDecision CurriculumEngine::RecordEvaluation(std::string const& suite,
     }
     double const value = MetricValue(metrics, Criterion().metric, passed);
     std::ostringstream evaluation;
+    evaluation.imbue(std::locale::classic());
     evaluation << suite << ": " << (Criterion().metric.empty() ? "passed" : Criterion().metric)
                << "=" << value << ", required=" << Criterion().threshold;
     lastEvaluation_ = evaluation.str();
@@ -443,87 +650,18 @@ std::string CurriculumEngine::StatusJson() const
 
 OrchestrationPlan LoadOrchestrationPlan(std::filesystem::path const& path)
 {
-    std::ifstream stream(path);
-    if (!stream) throw std::runtime_error("PPOKit curriculum: cannot open '" + path.string() + "'");
-    Json const root = Json::parse(stream);
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error))
+        throw std::runtime_error("PPOKit curriculum: cannot open '" + path.string() + "'");
+    Json const root = schema::detail::ParseRootObject(schema::detail::ReadTextFile(path), ErrorReporter(path.string()));
+    ErrorReporter const errors(path.string());
     OrchestrationPlan plan;
-    if (root.value("schema", std::string()) == "ppokit.curriculum/1")
-    {
-        plan.id = root.value("id", path.stem().string());
-        plan.rehearsalEveryBlocks = root.value("rehearsal_every_blocks", std::size_t{});
-        plan.blockUpdates = root.value("block_updates", std::uint64_t{20});
-        std::string clock = "stage";
-        if (root.contains("rehearsal_clock"))
-        {
-            if (!root.at("rehearsal_clock").is_string())
-                throw std::invalid_argument("PPOKit curriculum: rehearsal_clock must be a string, 'stage' or 'run'");
-            clock = root.at("rehearsal_clock").get<std::string>();
-        }
-        if (clock == "run")
-            plan.rehearsalClock = RehearsalClock::Run;
-        else if (clock != "stage")
-            throw std::invalid_argument("PPOKit curriculum: rehearsal_clock is 'stage' or 'run', not '" + clock + "'");
-        // The names first: a rehearsal weight names an earlier stage, never a later one or none.
-        std::vector<std::string> names;
-        for (Json const& value : root.at("stages")) names.push_back(value.at("name").get<std::string>());
-        for (Json const& value : root.at("stages"))
-        {
-            OrchestrationStage stage;
-            stage.name = value.at("name").get<std::string>();
-            stage.payload = value.value("payload", Json::object()).dump();
-            Json const& promotion = value.at("promotion");
-            stage.promotion.source = ReadSource(promotion.at("source").get<std::string>());
-            stage.promotion.window = promotion.value("window", std::size_t{1});
-            stage.promotion.threshold = promotion.value("threshold", 1.0);
-            stage.promotion.updates = promotion.value("updates", std::uint64_t{});
-            stage.promotion.suite = promotion.value("suite", std::string{});
-            stage.promotion.metric = promotion.value("metric", std::string{});
-            stage.autoAdvance = value.value("auto_advance", true);
-            stage.maximumSeconds = value.value("max_seconds", 0.0);
-            if (value.contains("rehearsal_weights"))
-                stage.rehearsalWeights = ReadRehearsalWeights(value.at("rehearsal_weights"), names, plan.stages.size());
-            plan.stages.push_back(std::move(stage));
-        }
-    }
+    if (ReadText(root, "schema", {}, "", errors) == "ppokit.curriculum/1")
+        plan = ReadCommonPlan(root, path.stem().string(), errors);
     else if (root.contains("gates"))
-    {
-        plan.id = root.value("contractId", std::string("adaptive-gates"));
-        plan.rehearsalEveryBlocks = root.value("rehearsalEveryBlocks", std::size_t{});
-        for (Json const& gate : root.at("gates"))
-        {
-            OrchestrationStage stage;
-            stage.name = gate.at("id").get<std::string>();
-            Json payload{{"blue", gate.at("blue")}, {"red", gate.at("red")},
-                {"hostileZones", gate.at("hostileZones")}};
-            stage.payload = payload.dump();
-            stage.promotion.source = PromotionSource::Evaluation;
-            stage.promotion.suite = "validation";
-            stage.promotion.metric = "mission_success.rate";
-            stage.promotion.threshold = gate.at("thresholdPercent").get<double>() / 100.0;
-            stage.autoAdvance = gate.value("autoAdvance", true);
-            stage.maximumSeconds = gate.value("maxSeconds", 0.0);
-            plan.stages.push_back(std::move(stage));
-        }
-    }
+        plan = ReadGates(root, errors);
     else if (root.contains("stages") && root.contains("totalUpdates"))
-    {
-        plan.id = "blue-quota-v" + std::to_string(root.value("formatVersion", 0));
-        if (root.contains("rehearsal"))
-        {
-            plan.primaryUpdates = root.at("rehearsal").at("primaryUpdates").get<std::uint64_t>();
-            plan.priorUpdates = root.at("rehearsal").at("priorUpdates").get<std::uint64_t>();
-        }
-        for (Json const& value : root.at("stages"))
-        {
-            OrchestrationStage stage;
-            stage.name = value.at("id").get<std::string>();
-            stage.payload = Json{{"blue", value.at("blue")}, {"red", value.at("red")},
-                {"hostileZones", value.at("hostileZones")}}.dump();
-            stage.promotion.source = PromotionSource::Updates;
-            stage.promotion.updates = value.at("updates").get<std::uint64_t>();
-            plan.stages.push_back(std::move(stage));
-        }
-    }
+        plan = ReadQuotas(root, errors);
     else
         throw std::invalid_argument("PPOKit curriculum: unsupported configuration '" + path.string() + "'");
     ValidatePlan(plan);

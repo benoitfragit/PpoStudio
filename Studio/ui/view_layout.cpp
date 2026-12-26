@@ -271,6 +271,13 @@ void SectionHeader(char const* title, char const* subtitle)
     ImGui::Separator();
 }
 
+void ContinueLine(float width, float gap)
+{
+    float const right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    float const space = gap < 0.F ? ImGui::GetStyle().ItemSpacing.x : gap;
+    if (ImGui::GetItemRectMax().x + space + width <= right) ImGui::SameLine(0.F, space);
+}
+
 void StatusLine(editor::Health health, char const* sentence, char const* detail)
 {
     float const em = ImGui::GetFontSize();

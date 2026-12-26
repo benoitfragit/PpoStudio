@@ -125,9 +125,29 @@ void KeepOnlyTrainingState(std::filesystem::path const& checkpoints, std::uint64
     {
         if (entry.path() != kept && entry.path().extension() == StateExtension)
         {
-            std::filesystem::remove(entry.path());
+            // Windows refuses while an eval reads it: harmless, the next save removes it.
+            std::error_code ignored;
+            std::filesystem::remove(entry.path(), ignored);
         }
     }
+}
+
+void RemoveAbandonedTrainingStates(std::filesystem::path const& checkpoints)
+{
+    std::filesystem::path const folder = TrainingStateFolder(checkpoints);
+    std::string const temporary = StateExtension + std::string(artifacts::AtomicWriteOptions{}.temporarySuffix) + ".";
+    std::set<std::string> updates;
+    std::error_code error;
+    for (std::filesystem::directory_iterator entry(folder, error), end; !error && entry != end; entry.increment(error))
+    {
+        std::string const name = entry->path().filename().u8string();
+        std::size_t const update = name.find_first_not_of("0123456789");
+        if (update != std::string::npos && update != 0 && name.compare(update, temporary.size(), temporary) == 0)
+            updates.insert(name.substr(0, update));
+    }
+    for (std::string const& update : updates)
+        artifacts::detail::RemoveAbandonedTemporaries(folder / (update + StateExtension),
+            artifacts::AtomicWriteOptions{}.temporarySuffix);
 }
 
 std::vector<SavedTrainingState> ReadTrainingStates(std::filesystem::path const& checkpoints)

@@ -473,6 +473,66 @@ void BestOfEachStage(fs::path const& root, EvaluationSuite const& suite)
         "the run files of the BEST include the folder of the stage BESTs");
 }
 
+/**
+ * @brief A curriculum switched on takes the BEST over, and the BEST trained without it is kept
+ *        whole in a folder no stage can have; switched off, the BEST of its stage is kept too.
+ */
+void BestBeforeTheCurriculum(fs::path const& root, EvaluationSuite const& suite)
+{
+    fs::path const checkpoints = root / "before-curriculum";
+    fs::create_directories(checkpoints);
+    fs::path const kept = checkpoints / "best" / "stages" / "standard.training";
+    auto const offer = [&](std::uint64_t update, std::string const& name, std::size_t stops) {
+        BestCandidate const candidate = Publish(checkpoints, name, "optimizer " + name);
+        return ppokit::eval::OfferBest(checkpoints, suite, update, candidate, Campaign(suite, stops, candidate.policy));
+    };
+    Check(offer(300, "standard A", 3), "a BEST is trained without a curriculum");
+    Check(OfferAtStage(checkpoints, suite, 310, Publish(checkpoints, "easy", "optimizer easy"), 1, 0, "easy")
+            && BestWeights(checkpoints) == "easy",
+        "the first campaign of a curriculum takes the BEST over, whatever its metrics");
+    Check(fs::exists(kept / "validation.json") && Read(kept / "policy.ppokit") == "standard A"
+            && Read(kept / "training.ppokit") == "optimizer standard A",
+        "the BEST trained without the curriculum is kept: policy, training checkpoint, manifest");
+    auto const standard = ppokit::eval::ReadStandardBest(checkpoints, "validation");
+    Check(standard && standard->update == 300 && standard->policy == kept / "policy.ppokit" && !standard->report.curriculum,
+        "and it is read as a stage BEST is");
+    Check(ppokit::eval::StageBestDirectory(checkpoints, {4, "standard.training"}) != kept, "a stage of that name has another folder");
+
+    Check(offer(400, "standard B", 2) && Read(checkpoints / "best" / "stages" / "easy" / "policy.ppokit") == "easy",
+        "switched off, the BEST of the stage is kept in its folder");
+    Check(OfferAtStage(checkpoints, suite, 410, Publish(checkpoints, "easy 2", "optimizer easy 2"), 1, 0, "easy")
+            && Read(kept / "policy.ppokit") == "standard A",
+        "switched on again, a weaker standard BEST does not replace the one kept");
+    Check(OfferAtStage(checkpoints, suite, 420, Publish(checkpoints, "easy best", "optimizer easy best"), 3, 0, "easy")
+            && offer(500, "standard C", 4)
+            && OfferAtStage(checkpoints, suite, 510, Publish(checkpoints, "easy weak", "optimizer easy weak"), 1, 0, "easy")
+            && offer(600, "standard D", 4) && Read(checkpoints / "best" / "stages" / "easy" / "policy.ppokit") == "easy best",
+        "nor does a weaker BEST of a stage replace the one its folder keeps");
+}
+
+/** @brief Temporaries of killed promotions go; the files of the BEST and any other file stay. */
+void AbandonedTemporaries(fs::path const& root, EvaluationSuite const& suite)
+{
+    fs::path const checkpoints = root / "abandoned";
+    fs::create_directories(checkpoints);
+    ppokit::eval::RemoveAbandonedBestFiles(checkpoints);
+    Check(OfferAtStage(checkpoints, suite, 1, Publish(checkpoints, "a", "optimizer a"), 1, 0, "one")
+            && OfferAtStage(checkpoints, suite, 2, Publish(checkpoints, "b", "optimizer b"), 1, 1, "two"),
+        "a BEST and a stage BEST exist");
+    fs::path const best = checkpoints / "best";
+    std::vector<fs::path> const gone{best / "training.ppokit.new.partial.12.0", best / "validation.json.tmp.12.1",
+        best / "stages" / "one" / "policy.ppokit.partial.12.2"};
+    std::vector<fs::path> const kept{best / "policy.ppokit", best / "policy.ppokit.new.partial", best / "policy.ppokit.partial.12.2.3",
+        best / "other.json.tmp.12.1", best / "stages" / "one" / "training.ppokit", best / "stages" / "one" / "validation.json"};
+    for (fs::path const& file : gone) Write(file, "half");
+    for (std::size_t const index : {std::size_t{1}, std::size_t{2}, std::size_t{3}}) Write(kept[index], "mine");
+    fs::create_directories(best / "policy.ppokit.new.partial.12.9");
+    ppokit::eval::RemoveAbandonedBestFiles(checkpoints);
+    for (fs::path const& file : gone) Check(!fs::exists(file), "abandoned temporary removed: " + file.filename().string());
+    for (fs::path const& file : kept) Check(fs::exists(file), "file kept: " + file.filename().string());
+    Check(fs::is_directory(best / "policy.ppokit.new.partial.12.9"), "a folder is never removed");
+}
+
 /** @brief Concurrent rank decisions cannot let a slower, worse candidate replace the winner. */
 void ConcurrentPromotion(fs::path const& root, EvaluationSuite const& suite)
 {
@@ -526,6 +586,8 @@ int main()
         OneBestPerProject(root, suite);
         RunFilesOfTheBest(root, suite);
         BestOfEachStage(root, suite);
+        BestBeforeTheCurriculum(root, suite);
+        AbandonedTemporaries(root, suite);
         ConcurrentPromotion(root, suite);
     }
     catch (std::exception const& error)

@@ -8,9 +8,13 @@
  *        ppokit-artifact check <checkpoint> <task.json> <graph.json>
  *
  * `check` exits with 0 when the checkpoint loads with these files, 1 otherwise, and says
- * why in plain words (the same message the learner gives).
+ * why in plain words (the same message the learner gives). The networks of another engine
+ * than the PPOKit graphs are read by their own library alone: only their header is compared,
+ * and the answer says so.
  */
 #include "ppokit/artifacts/artifact.hpp"
+#include "ppokit/graph/graph_learner.hpp"
+#include "ppokit/graph/team_graph_learner.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/component/native_module.hpp"
@@ -51,6 +55,36 @@ int Inspect(std::filesystem::path const& path)
     return 0;
 }
 
+/** @brief Engine of the checkpoints this program can load: the PPOKit graphs, for one agent and for a team. */
+constexpr char GraphBackend[] = "graph";
+
+/**
+ * @brief Loads the whole checkpoint into the learner that would resume or play it.
+ * @throws std::runtime_error for a damaged file, with the message of the learner.
+ */
+void Load(std::filesystem::path const& path, ppokit::artifacts::ArtifactKind kind,
+    ppokit::schema::TaskSchema const& task, ppokit::schema::BlockGraphSchema const& graphs)
+{
+    auto const identity = ppokit::schema::ArtifactIdentityOf(task, graphs);
+    auto const load = [&](auto& learner) {
+        if (kind == ppokit::artifacts::ArtifactKind::Training) learner.LoadTraining(path, identity);
+        else learner.LoadPolicy(path, identity);
+    };
+    ppokit::core::PpoSettings settings = ppokit::core::InferenceSettings({});
+    // training.json is not given: with the normalization on, a critic trained with or without it loads.
+    settings.valueNormalization = ppokit::core::ValueNormalization::Running;
+    if (task.maximumAgents > 1)
+    {
+        ppokit::graph::TeamGraphLearner learner(task, graphs, settings, 1);
+        load(learner);
+        return;
+    }
+    ppokit::graph::GraphLearnerCore learner(ppokit::schema::BuildGraph(graphs.actor),
+        ppokit::schema::BuildGraph(graphs.critic), ppokit::schema::MakePolicyLayout(graphs, task), settings,
+        task.observation.size, task.actionSize);
+    load(learner);
+}
+
 int Check(std::filesystem::path const& path, std::filesystem::path const& taskPath, std::filesystem::path const& graphPath)
 {
     auto const task = ppokit::schema::LoadTaskSchema(taskPath);
@@ -67,9 +101,16 @@ int Check(std::filesystem::path const& path, std::filesystem::path const& taskPa
         std::cout << mismatch.what() << '\n';
         return 1;
     }
+    bool const loads = header.identity.backend == GraphBackend;
+    if (loads) Load(path, header.kind, task, graphs);
     std::cout << path.filename().string() << ": fits " << taskPath.filename().string() << " and "
               << graphPath.filename().string() << " (" << ppokit::artifacts::ArtifactKindName(header.kind)
               << ", " << header.updates << " updates)\n";
+    if (!loads)
+    {
+        std::cout << "Only its header was checked: its " << header.identity.backend
+                  << " networks are read by their own library, so ppokit-run says whether the file is whole.\n";
+    }
     return 0;
 }
 

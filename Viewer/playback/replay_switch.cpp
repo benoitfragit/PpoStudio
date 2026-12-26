@@ -7,7 +7,24 @@
 #include "replay_switch.hpp"
 #include "viewer_options.hpp"
 
+#include <stdexcept>
+
 namespace ppokit::viewer {
+
+std::string NoFramesReason(ViewerOptions const& options, std::size_t index)
+{
+    return options.replays[index].file + " has no frames to show";
+}
+
+void StartPlayback(Playback& playback, ViewerOptions const& options)
+{
+    playback.current = options.replayStart;
+    if (playback.Frames().empty())
+    {
+        throw std::runtime_error(NoFramesReason(options, playback.current));
+    }
+    playback.player = std::make_unique<view::ReplayPlayer>(playback.Frames().size(), options.replayRate);
+}
 
 bool SwitchReplay(Playback& playback, int direction, ViewerOptions const& options,
     std::shared_ptr<view::ViewLibrary const> const& library, std::optional<view::ViewerSession>& session)
@@ -17,8 +34,19 @@ bool SwitchReplay(Playback& playback, int direction, ViewerOptions const& option
         return false;
     }
 
+    playback.refused.reset();
     auto const& shown = playback.Frames()[playback.player->Index()];
-    auto const next = NeighbourReplay(playback.current, playback.replays.size(), direction);
+    // A replay without frames is named and passed over: those after it stay within reach.
+    auto next = NeighbourReplay(playback.current, playback.replays.size(), direction);
+    while (next != playback.current && playback.replays[next].empty())
+    {
+        if (!playback.refused) playback.refused = next;
+        next = NeighbourReplay(next, playback.replays.size(), direction);
+    }
+    if (next == playback.current)
+    {
+        return false;
+    }
     auto const& frames = playback.replays[next];
     auto const frame = FrameFor(frames, shown.episode, shown.step);
     auto const player = ContinuePlayer(*playback.player, frames.size(), options.replayRate, frame);

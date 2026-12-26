@@ -6,6 +6,10 @@ add_test(NAME PPOKitGraphBlocksTests COMMAND PPOKitGraphBlocksTests)
 
 add_executable(PPOKitGraphEngineTests graph/graph_engine_tests.cpp)
 target_link_libraries(PPOKitGraphEngineTests PRIVATE PPOKit::Core)
+# As ppokit_graph_network: the step of Adam under test is the one training runs.
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(PPOKitGraphEngineTests PRIVATE -fno-math-errno)
+endif()
 add_test(NAME PPOKitGraphEngineTests COMMAND PPOKitGraphEngineTests)
 
 # The blocks and activations of graph/blocks_extra.hpp, engine and schema together.

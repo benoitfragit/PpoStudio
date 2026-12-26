@@ -18,7 +18,9 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <limits>
+#include <locale>
 #include <memory>
 #include <random>
 #include <stdexcept>
@@ -366,6 +368,82 @@ void TestCurriculumIsKeptPaused()
         "the progress of the curriculum is kept, paused");
 }
 
+/** @brief Numbers as a French or German program writes them: a decimal comma, digits grouped by three. */
+class CommaNumbers final : public std::numpunct<char>
+{
+protected:
+    char do_decimal_point() const override { return ','; }
+    char do_thousands_sep() const override { return '.'; }
+    std::string do_grouping() const override { return "\3"; }
+};
+
+/** @brief The global locale of the program, until the end of the scope. */
+class ProgramLocale final
+{
+public:
+    ProgramLocale() : former_(std::locale::global(std::locale(std::locale::classic(), new CommaNumbers))) {}
+    ~ProgramLocale() { std::locale::global(former_); }
+    ProgramLocale(ProgramLocale const&) = delete;
+    ProgramLocale& operator=(ProgramLocale const&) = delete;
+
+private:
+    std::locale former_;
+};
+
+/** @brief The bytes of an agent after its first line, which holds the date. */
+std::string Payload(fs::path const& file)
+{
+    std::ifstream stream(file, std::ios::binary);
+    std::string header;
+    std::getline(stream, header);
+    return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+}
+
+/** @brief A program with its own locale writes the same agent as any other, and reads those of any other. */
+void TestLocaleOfTheProgram()
+{
+    // Running statistics and value normalization: every kind of section a checkpoint may hold.
+    std::string const task = R"({"schema": "ppokit.task/1", "name": "side", "namespace": "side",
+ "observation": {"game": {"fields": ["target"], "normalize": "running"}},
+ "actions": {"move": {"head": "categorical", "names": ["key"], "categories": 2}},
+ "rewards": {"Right": {"weight": 1.0}, "Wrong": {"weight": -1.0}}})";
+    std::string const training = R"({"schema": "ppokit.train/1", "ppo": {"rollout_steps": 64, "minibatch": 32,
+ "value_normalization": "running", "learning_rate_schedule": "kl_adaptive", "target_kl": 0.02}})";
+    ProjectFolder const plain("ppokit-host-locale", Network(Dense, "categorical_head"), task, training);
+    ProjectFolder const comma("ppokit-host-comma", Network(Dense, "categorical_head"), task, training);
+    auto const learn = [](ProjectFolder const& folder, std::uint64_t updates) {
+        host::AgentOptions options = folder.Options();
+        options.updates = updates;
+        host::Agent agent(options);
+        Loop loop(agent);
+        loop.TurnUntil([&] { return !agent.Learning(); }, "the run does not end");
+        return agent.Updates();
+    };
+    auto const same = [&] {
+        return Payload(plain.Project().LatestCheckpoint()) == Payload(comma.Project().LatestCheckpoint())
+            && Payload(plain.Project().TrainingPolicy()) == Payload(comma.Project().TrainingPolicy());
+    };
+    learn(plain, 20);
+    {
+        ProgramLocale const locale;
+        learn(comma, 20);
+    }
+    Check(same(), "the locale of the program changes the bytes of the agent");
+    Check(learn(plain, 22) == 22, "the run resumes");
+    {
+        ProgramLocale const locale;
+        Check(learn(comma, 22) == 22, "the run resumes under the locale of the program");
+        host::AgentOptions options = comma.Options();
+        options.learn = false;
+        host::Agent player(options);
+        float const observation = 1.F;
+        float key = -1.F;
+        player.Act(&observation, &key);
+        Check(key == 0.F || key == 1.F, "the policy plays under the locale of the program");
+    }
+    Check(same(), "the locale of the program changes the resumed agent");
+}
+
 void TestBounds()
 {
     ProjectFolder const folder("ppokit-host-bounds", Network(Dense, "gaussian_head"), ContinuousTask);
@@ -442,6 +520,7 @@ int main()
         TestFinishInsideAStep();
         TestFailedUpdate();
         TestCurriculumIsKeptPaused();
+        TestLocaleOfTheProgram();
         TestBounds();
         TestMisuse();
         std::cout << "PPOKitHostAgentTests: OK\n";

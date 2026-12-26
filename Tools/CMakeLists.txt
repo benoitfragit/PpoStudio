@@ -22,7 +22,7 @@ target_compile_definitions(ppokit_scaffold PRIVATE ${PPOSTUDIO_PROJECT_DEFINITIO
 include(new/Templates.cmake)
 
 add_executable(ppokit-artifact artifact/main.cpp)
-target_link_libraries(ppokit-artifact PRIVATE ppokit_engine PPOKit::Schema)
+target_link_libraries(ppokit-artifact PRIVATE ppokit_engine PPOKit::Schema PPOKit::Core PPOKit::Training PPOKit::Artifacts)
 target_compile_definitions(ppokit-artifact PRIVATE PPOKIT_PROGRAM_REGISTRY="${PPOSTUDIO_PROGRAM_REGISTRY}")
 
 add_executable(ppokit-codegen codegen/main.cpp)

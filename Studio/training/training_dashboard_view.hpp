@@ -22,7 +22,7 @@
  * - Settings: the run's hyper-parameters, read only.
  * Every curve, statistic and parameter has a help tooltip (ppokit/editor/ppo_help.hpp).
  *
- * With "Follow" on, the journal is re-read when it grows. The weights edited here are sent
+ * With "Follow" on, what the journal gains is read as it grows. The weights edited here are sent
  * on the control channel of the training the studio supervises (ppokit/ipc/control.hpp).
  *
  * Needs a current ImGui and ImPlot context, nothing else (the tests run it headless).
@@ -36,6 +36,7 @@
 #include "ppokit/editor/probe_series.hpp"
 #include "ppokit/editor/run_compare.hpp"
 #include "ppokit/editor/run_health.hpp"
+#include "ppokit/editor/run_log_follower.hpp"
 #include "ppokit/editor/run_series.hpp"
 #include "ppokit/ipc/control.hpp"
 #include "ppokit/runtime/run_log.hpp"
@@ -172,8 +173,8 @@ private:
     void DrawMoreMenu();
     /** @brief "starting", "training", "ended" or "stopped or paused". */
     void DrawRunState();
-    /** @brief Takes a new journal on screen. */
-    void ShowLog(runtime::RunLog log);
+    /** @brief Shows the journal as it was just read. */
+    void ShowLog();
     /** @brief Whether the run takes weight changes now. */
     bool WeightsEditable() const;
     /** @brief "Open report": writes the page of `ppokit-run report` in the background, then opens it. */
@@ -236,9 +237,9 @@ private:
     std::array<char, 512> comparisonSuite_{};
     std::optional<editor::RunComparison> comparison_;
     std::string comparisonError_;
+    editor::RunLogFollower follower_{path_};
     std::optional<runtime::RunLog> log_;
     std::string error_;
-    std::uintmax_t fileSize_ = 0;
     std::filesystem::file_time_type fileTime_{};
     /** @brief While a training of the studio runs: when the journal was last written before it started. */
     std::optional<std::filesystem::file_time_type> writtenBefore_;

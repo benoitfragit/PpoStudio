@@ -6,6 +6,7 @@
  */
 #include "overview_view.hpp"
 
+#include "plot_curve.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
@@ -173,8 +174,7 @@ void DrawCurve(editor::Series const& series)
     }
     ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
     ImPlot::SetNextLineStyle(PrimaryAccent);
-    ImPlot::PlotLine("Mean episode reward", series.updates.data(), series.values.data(),
-        static_cast<int>(series.values.size()), ImPlotLineFlags_SkipNaN);
+    PlotCurve("Mean episode reward", series);
     ImPlot::EndPlot();
 }
 

@@ -332,6 +332,7 @@ void SupervisedProject(std::filesystem::path const& folder)
     project.networkLibrary = PPOKIT_REACH_NETWORK;
     project.program.executable = "ppokit-run";
     project.program.train = schema::ProjectCommandLine{{}, {"train", "--project", "{project}", "--updates", "100000"}};
+    project.externalCurriculum.clear(); // completed in a fraction of a second: the training would end before it is stopped
     schema::SaveProject(project);
     studio::ProjectWindow window(folder, {RunnerProgram()});
     Check(window.Launch(schema::ProjectCommand::Train), "Studio starts its UDP-supervised generic runner");
@@ -388,6 +389,7 @@ void WatchedEnvironment(std::filesystem::path const& folder)
     project.networkLibrary = PPOKIT_REACH_NETWORK;
     project.program.executable = "ppokit-run";
     project.program.train = schema::ProjectCommandLine{{}, {"train", "--project", "{project}", "--updates", "100000"}};
+    project.externalCurriculum.clear(); // completed in a fraction of a second: the training would end before it is stopped
     schema::SaveProject(project);
     studio::ProjectWindow window(folder, {RunnerProgram()});
     std::string before;
@@ -2774,6 +2776,7 @@ void StopTraining(std::filesystem::path const& folder, std::vector<std::filesyst
 {
     schema::Project project = schema::LoadProject(folder);
     project.program.train = schema::ProjectCommandLine{{}, {"train", "--project", "{project}", "--updates", "100000"}};
+    project.externalCurriculum.clear(); // completed in a fraction of a second: the training would end before it is stopped
     schema::SaveProject(project);
     studio::ProjectWindow window(folder, programs);
     Check(window.Launch(schema::ProjectCommand::Train), "a long training starts");
@@ -3032,6 +3035,11 @@ void FailuresInPlainWords(std::filesystem::path const& root, std::vector<std::fi
 {
     using Command = schema::ProjectCommand;
     std::filesystem::path const folder = CopyReach(root / "project");
+    // Without its curriculum, which this small task completes in a fraction of a second: a training
+    // asked to be long must still hold the project when the next one starts.
+    schema::Project project = schema::LoadProject(folder);
+    project.externalCurriculum.clear();
+    schema::SaveProject(project);
     studio::ProjectWindow window(folder, programs);
     Check(window.Launch(Command::Train), "the project of the failures trains: " + window.Status());
     WaitForProgram(window);

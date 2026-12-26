@@ -19,6 +19,13 @@ is 0, or 1 and an error text, or 2 when the player closed the window of the game
   M  the metrics of the episode that ended                  -> the values
 """
 
+import sys
+
+# "python -c" looks for modules in the current folder first: a json.py there must not stand in for the standard one.
+# That folder comes back, after the game's own, when the game is loaded (load).
+CURRENT = [folder for folder in sys.path if folder == ""]
+sys.path[:] = [folder for folder in sys.path if folder != ""]
+
 import importlib.util
 import inspect
 import json
@@ -26,7 +33,6 @@ import os
 import random
 import select
 import struct
-import sys
 import threading
 import time
 import traceback
@@ -70,7 +76,7 @@ def load(script):
     """The Python file of the project, as a module: its folder is where it finds its own files."""
     folder = os.path.dirname(script)
     os.chdir(folder)
-    sys.path.insert(0, folder)
+    sys.path[:0] = [folder, *CURRENT]
     specification = importlib.util.spec_from_file_location(os.path.splitext(os.path.basename(script))[0], script)
     module = importlib.util.module_from_spec(specification)
     sys.modules[specification.name] = module
@@ -244,7 +250,8 @@ class Team:
 
     def reset(self, seed):
         observations, infos = self.game.reset(seed=seed)
-        self.playing = [name for name in self.names if name in self.game.agents]
+        self.listed = list(self.game.agents)
+        self.playing = [name for name in self.names if name in self.listed]
         self.infos = tuple((infos or {}).values())
         return self.rows(observations, self.playing)
 
@@ -259,12 +266,17 @@ class Team:
         self.infos = tuple((infos or {}).values())
         left = [name for name in self.playing
                 if name in self.game.agents and not terminations.get(name) and not truncations.get(name)]
-        end = RUNNING
-        if not left:
+        listed, end = list(self.game.agents), RUNNING
+        if left:
+            for name in listed:
+                if name not in self.listed:
+                    raise GameError(f"the agent \"{name}\" joined the game during an episode, which is not supported: "
+                                    "every agent must be there from the reset, and one that left cannot come back")
+        else:
             end = TERMINATED if any(terminations.get(name) for name in self.playing) else TRUNCATED
         # A game cut short was not over: the critic must judge the team as it still stands.
         present = [name for name in self.playing if name in observations] if end == TRUNCATED else left
-        self.playing = left
+        self.playing, self.listed = left, listed
         return end, self.rows(observations, present) + self.pack(*points)
 
 
@@ -404,7 +416,8 @@ class Worker:
             text += (f"\nThis game runs with {sys.executable}. To add a package to it:\n"
                      f"  \"{sys.executable}\" -m pip install <package>")
         else:
-            traceback.print_exception(type(error), error, error.__traceback__)
+            # Printed by ppokit-run when it reads this answer, not by each environment that meets the mistake.
+            text += "\0" + "".join(traceback.format_exception(type(error), error, error.__traceback__))
         return text
 
 

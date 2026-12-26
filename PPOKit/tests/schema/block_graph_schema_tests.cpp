@@ -318,6 +318,8 @@ void MaskFill(schema::TaskSchema const& blue, std::string const& blueText)
             "actor.nodes.red_mean.mask_fill: a fill value applies to a \"max\" pool only"},
         {"fill not a number", Replace(filled, R"("mask_fill": -1e9 },)", R"("mask_fill": "low" },)"),
             "mask_fill: expected a finite number"},
+        {"fill beyond a float", Replace(filled, R"("mask_fill": -1e9 },)", R"("mask_fill": -1e300 },)"),
+            "mask_fill: expected a finite number"},
         {"encode_absent flag", Replace(filled, R"("encode_absent": true)", R"("encode_absent": 1)"),
             "actor.nodes.red_embed.encode_absent: expected true or false"},
         {"fill of a dense block", Replace(blueText, R"("red_embed":      { "type": "entity_encoder", "width": 8, "activation": "tanh" },)",
@@ -352,6 +354,23 @@ void ExpectError(std::string const& text, schema::TaskSchema const& task, char c
         Check(std::string(error.what()).find(expected) != std::string::npos,
             std::string(description) + ": got '" + error.what() + "'");
     }
+}
+
+/** @brief A width, a "log_std" or a bound that cannot be is refused with its key. */
+void ImpossibleValues(schema::TaskSchema const& flight)
+{
+    auto const graph = [](std::string const& settings) {
+        return R"({"schema": "ppokit.graph/2", "actor": {"nodes": {"in": {"type": "input", "from": "observation.runway"},
+            "trunk": {"type": "dense", "width": 4}, "head": {"type": "gaussian_head", )" + settings + R"(}},
+            "edges": [["in", "trunk"], ["trunk", "head"]]}, "critic": {}})";
+    };
+    std::string const wide = Replace(graph(R"("log_std": "parameter")"), R"("width": 4)", R"("width": 18446744073709551615)");
+    ExpectError(wide, flight, "a width no memory holds", "actor.nodes.trunk: this block is too large");
+    ExpectError(graph(R"("log_std": 3)"), flight, "log_std as a number", "actor.nodes.head.log_std: expected a text");
+    ExpectError(graph(R"("log_std": "state", "log_std_min": -1e300, "log_std_max": 2)"), flight, "a minimum beyond a float",
+        "actor.nodes.head.log_std_min: expected a finite number");
+    ExpectError(graph(R"("log_std": "state", "log_std_min": -5, "log_std_max": 1e300)"), flight, "a maximum beyond a float",
+        "actor.nodes.head.log_std_max: expected a finite number");
 }
 
 /**
@@ -729,6 +748,7 @@ int main()
         Errors(blue, blueGraph);
         ExtendedBlocks(blue, blueGraph, flight);
         MaskFill(blue, blueGraph);
+        ImpossibleValues(flight);
         Convolution(blue);
         GridConvolution(blue);
         Memory(blue);

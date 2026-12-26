@@ -608,12 +608,20 @@ void EvaluationView::DrawConditions(FillInSentence& sentence, char const* id, st
     {
         conditions.erase(conditions.begin() + static_cast<std::ptrdiff_t>(removed));
     }
-    if (sentence.Link("+ condition"))
+    // A metric takes one condition: the link offers one that has none yet, and goes when they all have.
+    auto const free = std::find_if(names.rbegin(), names.rend(), [&conditions](std::string const& name) {
+        return std::none_of(conditions.begin(), conditions.end(),
+            [&name](editor::EditableGate const& gate) { return gate.metric == name; });
+    });
+    if (free != names.rend())
     {
-        conditions.push_back({names.back(), true, 0.9});
+        if (sentence.Link("+ condition"))
+        {
+            conditions.push_back({*free, true, 0.9});
+        }
+        ItemTooltip("m.rate: share of episodes where the flag m is set; m.mean: mean of m over the "
+                    "episodes where it applies.");
     }
-    ItemTooltip("m.rate: share of episodes where the flag m is set; m.mean: mean of m over the "
-                "episodes where it applies.");
     ImGui::PopID();
 }
 

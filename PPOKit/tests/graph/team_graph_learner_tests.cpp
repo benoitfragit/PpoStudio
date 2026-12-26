@@ -26,6 +26,7 @@
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <locale>
 #include <memory>
 #include <string>
 #include <utility>
@@ -839,6 +840,144 @@ void SharedBackendTrainsATeam()
     std::filesystem::remove_all(folder);
 }
 
+/** @brief The actions a team received and the weights it reached. */
+struct TrainedTeam final
+{
+    std::vector<float> actions;
+    std::vector<std::vector<float>> weights;
+};
+
+/**
+ * @brief Trains two updates of a team whose second agent is destroyed half-way through every
+ *        episode, its row then filled with `ignored`; a masked choice joins the Gaussian action.
+ */
+TrainedTeam TrainWithLeaver(float ignored)
+{
+    nlohmann::json taskText = nlohmann::json::parse(TextOf(Fixture / "task.json"));
+    taskText["observation"]["allowed"] = nlohmann::json::parse(R"({"fields": ["left", "stay", "right"]})");
+    taskText["actions"]["choice"] = nlohmann::json::parse(
+        R"({"head": "categorical", "names": ["turn"], "categories": 3, "mask": "allowed"})");
+    nlohmann::json graphText = nlohmann::json::parse(TextOf(Fixture / "network.json"));
+    graphText["actor"]["nodes"]["choice"]["type"] = "categorical_head";
+    graphText["actor"]["edges"].push_back(nlohmann::json::parse(R"(["trunk", "choice"])"));
+    graphText["actor"]["nodes"]["embed"]["activation"] = "relu"; // lets a huge value overflow
+    auto const task = schema::ParseTaskSchema(taskText.dump(), "task.json");
+    auto const graphs = schema::ParseBlockGraph(graphText.dump(), "network.json", task);
+    core::PpoSettings settings;
+    settings.seed = 5;
+    settings.minibatch = 8;
+    settings.epochs = 2;
+    settings.valueNormalization = core::ValueNormalization::Running;
+    graph::TeamGraphLearner learner(task, graphs, settings, 2 * EpisodeSteps);
+    std::size_t const observationSize = task.observation.size;
+    std::size_t const actionSize = task.actionSize;
+    std::vector<float> observations(Capacity * observationSize);
+    std::vector<float> actions(Capacity * actionSize);
+    std::array<std::uint8_t, Capacity> available{};
+    auto const show = [&](int clock) {
+        int const step = clock % EpisodeSteps;
+        available = {1, static_cast<std::uint8_t>(step < DestroyedAt ? 1 : 0), 0};
+        for (std::size_t agent = 0; agent < Capacity; ++agent)
+        {
+            float* const row = observations.data() + agent * observationSize;
+            std::fill_n(row, observationSize, ignored);
+            if (available[agent] != 0)
+            {
+                row[0] = std::sin(0.4F * static_cast<float>(clock) + static_cast<float>(agent));
+                row[1] = 0.1F * static_cast<float>(step);
+                std::array<float, 3> const allowed{1.F, step % 2 == 0 ? 1.F : 0.F, 1.F};
+                std::copy(allowed.begin(), allowed.end(), row + 2);
+            }
+        }
+    };
+    TrainedTeam trained;
+    for (int clock = 0; clock < 4 * EpisodeSteps; ++clock)
+    {
+        show(clock);
+        learner.Act(observations.data(), available.data(), actions.data(), false);
+        trained.actions.insert(trained.actions.end(), actions.begin(), actions.end());
+        bool const last = clock % EpisodeSteps == EpisodeSteps - 1;
+        std::array<double, Capacity> const rewards{actions[0], 0.5 - actions[0], 1e9};
+        if (!last)
+        {
+            show(clock + 1);
+        }
+        learner.Observe(observations.data(), available.data(), rewards.data(),
+            last ? runtime::StepEnd::Terminated : runtime::StepEnd::Running);
+    }
+    for (graph::Graph* const network : {&learner.Models().Actor(), &learner.Models().Critic()})
+    {
+        for (graph::Parameter const* const parameter : network->Parameters())
+        {
+            trained.weights.push_back(parameter->value);
+        }
+    }
+    return trained;
+}
+
+/** @brief The row of a destroyed agent is ignored: a mask that allows nothing, noise or a NaN change nothing. */
+void RowOfADestroyedAgentIsIgnored()
+{
+    TrainedTeam const zeros = TrainWithLeaver(0.F);
+    bool idle = true;
+    for (std::size_t clock = 0; clock < static_cast<std::size_t>(4 * EpisodeSteps); ++clock)
+    {
+        for (std::size_t value = 0; value < 2; ++value)
+        {
+            bool const present = clock % static_cast<std::size_t>(EpisodeSteps) < static_cast<std::size_t>(DestroyedAt);
+            idle = idle && (present || zeros.actions[(clock * Capacity + 1) * 2 + value] == 0.F);
+        }
+    }
+    Check(idle, "a destroyed agent receives a zero action while its team trains");
+    for (float const ignored : {1.F, -1e6F, 3.4e38F, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()})
+    {
+        TrainedTeam const other = TrainWithLeaver(ignored);
+        Check(other.actions == zeros.actions && other.weights == zeros.weights,
+            "a team trains the same, bit for bit, with " + std::to_string(ignored) + " in the row of a destroyed agent");
+    }
+}
+
+/** @brief Numbers as a French or German program writes them: a decimal comma, digits grouped by three. */
+class CommaNumbers final : public std::numpunct<char>
+{
+protected:
+    char do_decimal_point() const override { return ','; }
+    char do_thousands_sep() const override { return '.'; }
+    std::string do_grouping() const override { return "\3"; }
+};
+
+/** @brief A team checkpoint saved and read by a program that writes its numbers with commas. */
+void CheckpointsUnderAnotherLocale()
+{
+    auto const task = schema::LoadTaskSchema(Fixture / "task.json");
+    auto const graphs = schema::LoadBlockGraph(Fixture / "network.json", task);
+    auto const identity = schema::ArtifactIdentityOf(task, graphs, "graph");
+    core::PpoSettings settings;
+    settings.minibatch = 8;
+    graph::TeamGraphLearner saved(task, graphs, settings, 8);
+    settings.seed = 9;
+    graph::TeamGraphLearner loaded(task, graphs, settings, 8);
+    std::filesystem::path const file = std::filesystem::temp_directory_path() / "ppokit_team_locale.ppokit";
+    std::locale const former = std::locale::global(std::locale(std::locale::classic(), new CommaNumbers));
+    std::string refusal;
+    try
+    {
+        saved.SaveTraining(file, identity);
+        loaded.LoadTraining(file, identity);
+    }
+    catch (std::exception const& error)
+    {
+        refusal = error.what();
+    }
+    std::locale::global(former);
+    std::filesystem::remove(file);
+    bool same = refusal.empty();
+    auto const expected = saved.Models().Actor().Parameters();
+    auto const read = loaded.Models().Actor().Parameters();
+    for (std::size_t index = 0; index < expected.size(); ++index) same = same && read[index]->value == expected[index]->value;
+    Check(same, "a team checkpoint is the same under another locale: " + refusal);
+}
+
 } // namespace
 
 int main()
@@ -849,6 +988,8 @@ int main()
         TeamCriticSchemaErrors();
         PaddedTeamCritic();
         SeveralEnvironmentsKeepTheirOwnTeams();
+        RowOfADestroyedAgentIsIgnored();
+        CheckpointsUnderAnotherLocale();
         SharedBackendTrainsATeam();
     }
     catch (std::exception const& error)

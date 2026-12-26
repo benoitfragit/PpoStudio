@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <locale>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -54,6 +55,16 @@ private:
  * @return A path on the same filesystem as the final artifact.
  */
 std::filesystem::path UniqueTemporaryPath(std::filesystem::path const& path, char const* suffix);
+
+/**
+ * @brief Removes the temporary files of `path` that killed processes left beside it.
+ * @details Only regular files named exactly as UniqueTemporaryPath names them
+ * (`<path><suffix>.<process>.<sequence>`). The caller holds the lock under which `path` is
+ * written, so that no live writer owns one of them. A file that cannot be removed stays.
+ * @param path Final artifact path.
+ * @param suffix Suffix the writers of `path` give to UniqueTemporaryPath.
+ */
+void RemoveAbandonedTemporaries(std::filesystem::path const& path, char const* suffix) noexcept;
 
 /**
  * @brief Flushes a closed file through the operating-system cache.
@@ -221,7 +232,8 @@ void CommitTemporaryFile(std::filesystem::path const& temporary, std::filesystem
 
 /**
  * @brief Serializes into a temporary file and atomically replaces `path` with it.
- * @tparam Writer Callable invoked as `writer(std::ostream&)`.
+ * @tparam Writer Callable invoked as `writer(std::ostream&)`. The stream writes numbers as the
+ *         classic locale does, whatever the global locale of the program.
  * @param path Final artifact path.
  * @param writer Serialization step; it may throw, in which case nothing is replaced.
  * @param options Suffixes, backup policy and open mode.
@@ -248,6 +260,7 @@ void WriteFileAtomically(std::filesystem::path const& path, Writer&& writer,
     try
     {
         std::ofstream stream(temporary, options.mode | std::ios::out | std::ios::trunc);
+        stream.imbue(std::locale::classic());
         if (!stream)
         {
             throw ArtifactWriteError(std::string(context) + ": cannot create '" + temporary.u8string() + "'");

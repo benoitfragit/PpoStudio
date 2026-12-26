@@ -575,6 +575,37 @@ void MixedDistributionSamplesAndScores()
     Check(Throws([&] { distribution.Mode(action.data()); }), "the mode without any allowed category fails");
 }
 
+/** @brief SkipSample leaves the generator where Sample does, also in a state that allows no category. */
+void SkippedSamplesDrawAsSamples()
+{
+    ActionHeads heads = MixedHeads();
+    for (std::size_t const axis : {std::size_t{1}, std::size_t{2}}) // a category and a decision, beside the Gaussian axis
+    {
+        heads.activities.push_back(heads.activities.front());
+        heads.activities.back().axis = axis;
+    }
+    ActionDistribution<double> distribution(heads, 5, 6);
+    MixedOutputs const outputs;
+    for (float const activity : {1.F, 0.F})
+    {
+        std::array<float, 6> const choice{activity, 1.F, 0.F, 1.F, 0.F, 0.F};
+        std::array<float, 6> const noChoice{activity, 0.F, 0.F, 0.F, 0.F, 0.F};
+        CountingRandom sampled;
+        CountingRandom skipped;
+        std::array<float, 5> action{};
+        for (std::size_t draw = 0; draw < 50; ++draw)
+        {
+            distribution.Bind(outputs.View(), choice.data());
+            distribution.Sample(sampled, action.data());
+            distribution.Bind(outputs.View(), draw % 2 == 0 ? choice.data() : noChoice.data());
+            distribution.SkipSample(skipped);
+        }
+        Check(sampled.engine == skipped.engine && sampled.normals == skipped.normals
+                && sampled.bernoullis == skipped.bernoullis && sampled.uniforms == skipped.uniforms,
+            "a skipped sample makes the draws of a sample, whatever the mask");
+    }
+}
+
 /** @brief surrogateWeight * log p(action) - entropyWeight * entropy, the loss Differentiate derives. */
 double MixedLoss(ActionDistribution<double>& distribution, MixedOutputs const& outputs, float const* observation,
     float const* action, double surrogateWeight, double entropyWeight)
@@ -767,6 +798,7 @@ int main()
     MasksAtExtremeLogits();
     LargeLogitGradientsMatchFiniteDifferences();
     MixedDistributionSamplesAndScores();
+    SkippedSamplesDrawAsSamples();
     MixedDistributionGradientsMatchFiniteDifferences();
     InvalidHeadsAreRefused();
     ExtremeCategoricalComponents<double, CountingRandom>("double");

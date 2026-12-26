@@ -18,6 +18,8 @@
 #include <imgui_internal.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -104,6 +106,85 @@ void ASaveStoppedHalfWay(fs::path const& folder)
         "a file that cannot be written is the reason given: " + view.Status());
     fs::remove_all(folder / "b_second.json");
     Check(view.Save() && fs::exists(folder / "b_second.json") && !view.Dirty(), "the next save writes the rest: " + view.Status());
+}
+
+/** @brief The names of the suite files of a folder, sorted. */
+std::vector<std::string> SuiteFiles(fs::path const& folder)
+{
+    std::vector<std::string> names;
+    for (fs::directory_entry const& entry : fs::directory_iterator(folder)) names.push_back(entry.path().filename().u8string());
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+/** @brief A suite renamed by the case of its letters keeps its file, on a disk that ignores the case as on one that does not. */
+void RenamedByItsCaseOnly(fs::path const& folder)
+{
+    fs::remove_all(folder);
+    ppokit::editor::EvaluationDocument document(folder, LandingMetrics());
+    std::string error;
+    document.Suite(document.Add()).name = "validation";
+    document.Suite(document.Add()).name = "other";
+    Check(document.Save(error), "two suites are saved: " + error);
+    document.Suite(0).name = "Validation";
+    std::size_t const added = document.Add();
+    std::string proposed = document.Suites()[added].name;
+    proposed.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(proposed.front())));
+    document.Suite(added).name = proposed;
+    std::string const next = document.Suites()[document.Add()].name;
+    Check(next.substr(1) != proposed.substr(1), "a new suite does not propose the name of another in other letters: " + next);
+    document.Remove(document.Suites().size() - 1);
+    document.Remove(document.Suites().size() - 1);
+    Check(document.Save(error) && !document.Dirty() && !document.ChangedOnDisk(), "the renamed suite is saved: " + error);
+    Check(SuiteFiles(folder) == std::vector<std::string>{"Validation.json", "other.json"},
+        "the file of the suite follows its name and is not removed");
+    document.Revert();
+    Check(document.Suites().size() == 2 && document.Suites()[0].name == "Validation", "the renamed suite reads back");
+    document.Suite(0).episodesPerSeed = 3;
+    Check(document.Save(error) && SuiteFiles(folder).size() == 2, "and saves again: " + error);
+
+    // Both names are one file on some disks: neither suite may take the place of the other.
+    document.Suite(1).name = "validation";
+    std::vector<std::string> const before = SuiteFiles(folder);
+    Check(!document.Save(error) && error.find("'validation'") != std::string::npos && error.find("'Validation'") != std::string::npos
+            && SuiteFiles(folder) == before,
+        "two names that differ by their case are refused before anything is written: " + error);
+
+    // Files a disk already tells apart stay editable.
+    document.Revert();
+    std::string text;
+    std::getline(std::ifstream(folder / "Validation.json", std::ios::binary), text, '\0');
+    std::size_t const name = text.find("\"Validation\"");
+    Check(name != std::string::npos, "the file names its suite");
+    std::ofstream(folder / "validation.json", std::ios::binary) << text.replace(name, 12, "\"validation\"");
+    document.Revert();
+    if (document.Suites().size() == 3)
+    {
+        document.Suite(0).episodesPerSeed = 4;
+        Check(document.Save(error) && SuiteFiles(folder).size() == 3, "two such files of the disk are saved in place: " + error);
+        std::size_t const third = document.Add();
+        document.Suite(third).name = document.Suites()[1].name;
+        Check(!document.Save(error) && error.find("two suites are named") != std::string::npos && SuiteFiles(folder).size() == 3,
+            "a third suite does not take the name of the second: " + error);
+    }
+}
+
+/** @brief A file holds one condition per metric: a second one is refused, never dropped. */
+void OneConditionPerMetric(fs::path const& folder)
+{
+    fs::remove_all(folder);
+    EvaluationView view(folder, folder / "checkpoints", LandingMetrics());
+    ppokit::editor::EditableSuite& suite = view.Document().Suite(view.Document().Add());
+    suite.gates = {{"mean_length", true, 10.0}, {"mean_length", false, 100.0}};
+    std::string const problem = view.Document().Problem(0);
+    Check(problem.find("mean_length") != std::string::npos, "two conditions on one metric are a problem: " + problem);
+    std::string error;
+    Check(!view.Document().Save(error) && !fs::exists(folder / (suite.name + ".json")), "and nothing is written: " + error);
+    suite.gates.pop_back();
+    suite.goal = {{"mean_length", true, 20.0}, {"stopped.rate", true, 0.9}, {"mean_length", false, 90.0}};
+    Check(!view.Document().Problem(0).empty(), "the goal is held to the same rule");
+    suite.goal = {{"mean_length", true, 20.0}};
+    Check(view.Document().Problem(0).empty() && view.Document().Save(error), "a metric may be in the gates and in the goal: " + error);
 }
 
 /** @brief A journal with one campaign of `suite`. */
@@ -464,6 +545,8 @@ int Run()
         Check(refused, "a suite on an unknown metric is reported when the project opens");
     }
     ASaveStoppedHalfWay(root / "half_way");
+    RenamedByItsCaseOnly(root / "case");
+    OneConditionPerMetric(root / "one_condition");
     fs::remove_all(root, ignored);
     ImGui::DestroyContext();
     if (failures != 0)

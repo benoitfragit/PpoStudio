@@ -25,6 +25,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <system_error>
+#include <vector>
 
 namespace ppokit::tools {
 namespace {
@@ -625,6 +626,29 @@ std::string TemplateNames()
     return names;
 }
 
+/** @brief Undoes a project that could not be written whole: its files, then the folders they leave empty. */
+void RemoveWritten(std::filesystem::path const& folder, std::vector<std::filesystem::path> const& files, bool keepFolder)
+{
+    std::error_code ignored;
+    for (std::filesystem::path const& file : files)
+    {
+        std::filesystem::remove(file, ignored);
+    }
+    for (std::filesystem::path const& file : files)
+    {
+        // Only empty folders go: remove() refuses the others.
+        for (std::filesystem::path parent = file.parent_path(); parent != folder && parent.has_relative_path();
+             parent = parent.parent_path())
+        {
+            std::filesystem::remove(parent, ignored);
+        }
+    }
+    if (!keepFolder)
+    {
+        std::filesystem::remove(folder, ignored);
+    }
+}
+
 /** @brief `text` without carriage returns: a template checked out with CRLF writes the same bytes. */
 std::string WithoutCarriageReturns(std::string text)
 {
@@ -819,21 +843,35 @@ std::filesystem::path WriteNewProject(std::string const& name, std::filesystem::
     std::string const prefix = PrefixText(InstalledPrefix());
     std::string const train = chosen->TrainCommand(name, enableCurriculum);
     TemplateFiles const files = FilesOf(static_cast<std::size_t>(chosen - ProjectTemplates().data()));
-    for (std::size_t index = 0; index < files.count; ++index)
+    bool const hadFolder = std::filesystem::exists(folder, error);
+    std::vector<std::filesystem::path> written;
+    try
     {
-        TemplateFile const& file = files.first[index];
-        std::filesystem::path const path = folder / file.path;
-        std::filesystem::create_directories(path.parent_path(), error);
-        // Binary mode: the same bytes on every platform (the committed example is compared to them).
-        std::ofstream stream(path, std::ios::binary);
-        std::string text = Replace(Replace(WithoutCarriageReturns(file.text), "@NAME@", name), "@TYPE@", type);
-        text = Replace(text, "@CURRICULUM_SWITCH@", enableCurriculum ? "" : CurriculumSwitchedOff);
-        text = LinesForThisInstallation(Replace(Replace(text, "@PREFIX@", prefix), "@TRAIN@", train));
-        stream << text;
-        if (!stream)
+        for (std::size_t index = 0; index < files.count; ++index)
         {
-            throw std::runtime_error("cannot write " + path.string());
+            TemplateFile const& file = files.first[index];
+            std::filesystem::path const path = folder / file.path;
+            std::filesystem::create_directories(path.parent_path(), error);
+            std::string text = Replace(Replace(WithoutCarriageReturns(file.text), "@NAME@", name), "@TYPE@", type);
+            text = Replace(text, "@CURRICULUM_SWITCH@", enableCurriculum ? "" : CurriculumSwitchedOff);
+            text = LinesForThisInstallation(Replace(Replace(text, "@PREFIX@", prefix), "@TRAIN@", train));
+            written.push_back(path);
+            // Binary mode: the same bytes on every platform (the committed example is compared to them).
+            std::ofstream stream(path, std::ios::binary);
+            stream << text;
+            // A full disk may only show when the last bytes leave the buffer.
+            stream.close();
+            if (!stream)
+            {
+                throw std::runtime_error("cannot write " + path.string()
+                    + ": no project was created; check the free space and the permissions of the folder");
+            }
         }
+    }
+    catch (...)
+    {
+        RemoveWritten(folder, written, hadFolder);
+        throw;
     }
     return folder;
 }
