@@ -54,6 +54,9 @@ The user documentation is on [the website](https://benoitfragit.github.io/ppostu
 
 - **A public SDK.** Only the [public headers](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/cpp-api#public-headers) are installed; the engine is compiled in the programs and `ppokit_graph_network`.
 
+- **Measured in public.** The website plays seven public games with each version, beside the scores published by CleanRL, SB3 Zoo and
+  EPyMARL; the CI plays two of them. See [Benchmarks and standards](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/benchmarks).
+
 ## Known limits
 
 - [Troubleshooting](https://benoitfragit.github.io/ppostudio-production/manual.html?page=guides/troubleshooting) covers missing libraries, command

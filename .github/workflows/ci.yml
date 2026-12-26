@@ -63,12 +63,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The user guides, whose only source is the website: the steps below type their code.
+      # The user guides, whose only source is the website: the steps below type their code. And the public benchmark.
       - uses: actions/checkout@v4
         with:
           repository: benoitfragit/ppostudio-production
           path: build-website
-          sparse-checkout: site/manual/tutorials
+          sparse-checkout: |
+            site/manual/tutorials
+            benchmarks
 
       - name: Cache the fetched dependencies
         id: deps
@@ -458,6 +460,18 @@ jobs:
             # Different starting positions even if BEST and LATEST are identical.
             audit_suite pong_validation 32  # 8 other seeds x 4 episodes
           fi
+
+      # The learner against published scores: the two shortest games of the public benchmark, four trainings each, whose seeds
+      # are fixed. It fails when a mean is below its reference. The seven games are played on the packages of each version, by
+      # the workflow of the website.
+      - name: Play CartPole and Acrobot against the scores of CleanRL (Linux)
+        if: runner.os == 'Linux' && env.CONFIGURATION == 'Release'
+        # bash with pipefail: tee must not hide a failure.
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/python/bin/python" -m pip install --quiet -r build-website/benchmarks/requirements.txt
+          "$RUNNER_TEMP/python/bin/python" build-website/benchmarks/run.py --sdk "$RUNNER_TEMP/ppostudio" \
+            --games CartPole-v1 Acrobot-v1 --seeds 4 | tee -a "$GITHUB_STEP_SUMMARY"
 
       # A manual validation handoff only: reuse the existing install and Pong replay.
       - name: Stage the Windows Pong Viewer validation bundle

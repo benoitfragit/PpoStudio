@@ -53,6 +53,20 @@ def unpack(archive, where):
     return folders[0]
 
 
+def check_inventory(folder, version):
+    """sbom.spdx.json: SPDX 2.3, about this package, each component with what the NTIA asks for."""
+    document = json.loads((folder / "share" / "doc" / "PPOStudio" / "sbom.spdx.json").read_text(encoding="utf-8"))
+    packages = {package["SPDXID"]: package for package in document["packages"]}
+    about = [link["relatedSpdxElement"] for link in document["relationships"] if link["relationshipType"] == "DESCRIBES"]
+    if document["spdxVersion"] != "SPDX-2.3" or len(about) != 1 or packages[about[0]]["versionInfo"] != version:
+        raise SystemExit("sbom.spdx.json does not describe this package")
+    linked = {end for link in document["relationships"] for end in (link["spdxElementId"], link["relatedSpdxElement"])}
+    for identity, package in packages.items():
+        if identity not in linked or not all(package.get(key) for key in ("name", "versionInfo", "supplier", "licenseDeclared")):
+            raise SystemExit(f"sbom.spdx.json: {package.get('name', identity)} is incomplete")
+    print(f"sbom.spdx.json: {len(packages)} components", flush=True)
+
+
 def try_runtime(folder, work, window):
     end = ".exe" if WINDOWS else ""
     programs = {name: folder / "bin" / f"ppokit-{name}{end}" for name in ("run", "studio", "viewer", "new")}
@@ -111,6 +125,7 @@ def main():
             work = pathlib.Path(temporary).resolve() / "a folder"
             (work / "installed").mkdir(parents=True)
             folder = unpack(archive.resolve(), work / "installed")
+            check_inventory(folder, entry["version"])
             if entry["product"] == "runtime":
                 try_runtime(folder, work, arguments.window)
             else:
