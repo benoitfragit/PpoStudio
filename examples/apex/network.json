@@ -1,0 +1,33 @@
+{
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "road": { "type": "input", "from": "observation.road" },
+      "car": { "type": "input", "from": "observation.car" },
+      "features": { "type": "concat" },
+      "trunk": { "type": "mlp", "layers": 2, "width": 48, "activation": "tanh" },
+      "steering": { "type": "categorical_head" }
+    },
+    "edges": [
+      ["road", "features.in1"],
+      ["car", "features.in2"],
+      ["features", "trunk"],
+      ["trunk", "steering"]
+    ]
+  },
+  "critic": {
+    "nodes": {
+      "road": { "type": "input", "from": "observation.road" },
+      "car": { "type": "input", "from": "observation.car" },
+      "features": { "type": "concat" },
+      "trunk": { "type": "mlp", "layers": 2, "width": 48, "activation": "tanh" },
+      "value": { "type": "value" }
+    },
+    "edges": [
+      ["road", "features.in1"],
+      ["car", "features.in2"],
+      ["features", "trunk"],
+      ["trunk", "value"]
+    ]
+  }
+}

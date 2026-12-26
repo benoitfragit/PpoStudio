@@ -23,7 +23,7 @@ import zipfile
 
 SOURCES = pathlib.Path(__file__).resolve().parent.parent
 # In the runtime, the examples that need no compiler.
-READY_EXAMPLES = {"pong", "flappy", "flappyteam"}
+READY_EXAMPLES = {"pong", "flappy", "flappyteam", "apex"}
 # In the names of the engine's classes, as both compilers write them: only ppokit_graph_network holds it.
 ENGINE_NAMES = (b"graphlearnercore", b"graphprobes", b"maskedattentionnode", b"ppoupdateengine", b"runlogwriter")
 SITE = "https://benoitfragit.github.io/ppostudio-production/"
@@ -80,7 +80,7 @@ def readme(product, system, arch, config, version):
                          "libxcursor1:i386 libxi6:i386")
         if config == "debug":
             needs.append("Debug: slower, made to debug your C++ game.")
-    needs.append("The two Flappy Bird examples: Python 3 and an internet connection, once.")
+    needs.append("The examples in Python (flappy, flappyteam, apex): Python 3 (3.10 to 3.13 for apex) and an internet connection, once.")
     if sdk:
         needs.append("To build a game: CMake 3.21 or newer and "
                      + ("Visual Studio 2022 with Desktop development with C++." if windows else

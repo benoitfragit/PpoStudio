@@ -45,8 +45,8 @@ endif()
 if (PPOSTUDIO_BUILD_GAMES)
     add_subdirectory(examples/pong)
     # The reader builds these (tutorials/write-your-own-game.md, from-scratch.md, from-scratch-team.md,
-    # your-own-loop.md, walking-robot.md), or runs them as they are (python-games.md): sources only, never built with PPOStudio.
-    install(DIRECTORY examples/lander examples/cart examples/catch examples/walker examples/starbot examples/starteam examples/flappy examples/flappyteam
+    # your-own-loop.md, walking-robot.md), or runs them as they are (python-games.md, car-racing.md): sources only, never built with PPOStudio.
+    install(DIRECTORY examples/lander examples/cart examples/catch examples/walker examples/starbot examples/starteam examples/flappy examples/flappyteam examples/apex
         DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/PPOStudio/examples" COMPONENT examples
         PATTERN "build" EXCLUDE PATTERN "checkpoints" EXCLUDE
         REGEX "/(catch/catch|walker/walker)(\\.exe)?$" EXCLUDE

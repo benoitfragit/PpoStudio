@@ -1,0 +1,12 @@
+{
+  "schema": "ppokit.project/1",
+  "name": "apex",
+  "controlProtocol": "udp/1",
+  "program": {
+    "executable": "ppokit-run",
+    "train": ["train", "--project", "{project}", "--updates", "60", "--history-every", "5"],
+    "evaluate": ["eval", "--project", "{project}"],
+    "inference": ["play", "--project", "{project}"]
+  },
+  "libraries": { "environment": "game.py", "network": "ppokit_graph_network" }
+}

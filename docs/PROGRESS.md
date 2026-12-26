@@ -10,7 +10,9 @@ The user documentation is on [the website](https://benoitfragit.github.io/ppostu
   A project is a folder of JSON files (`project.json`, `task.json`, `network.json`,
   `training.json`, evaluation suites) and an environment: a library built from C++, or a Python file.
 - **Python games.** A Gymnasium environment, or a PettingZoo parallel one for a team, trains and plays without
-  C++ and without a build; see [Flappy Bird, in Python](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/python-games).
+  C++ and without a build; see [Flappy Bird, in Python](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/python-games)
+  and [a racing car](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/car-racing). Their games come from `pip`,
+  in the folder of the project: PPOStudio does not need them.
 - **Programs with their own loop.** `ppokit::host::Agent` learns inside a C++ program, for one agent and one world,
   without curriculum nor evaluation; see [Bring your own loop](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/your-own-loop).
 - **Algorithms.** PPO for a single agent (Gaussian, Bernoulli and categorical heads, GAE,
