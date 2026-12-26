@@ -14,6 +14,9 @@ ppokit-run train --project . --updates 40 --history-every 2
 ppokit-run eval --project . --suite storm_confirmation --best
 ```
 
+If no exam reaches 95 %, there is no BEST policy yet: run the same training command again, it goes on for 40 more
+updates.
+
 Then open the memory of the trained pilot: erase it in flight, give it to another ship, read it (Linux, gcc; on Ubuntu or
 Debian, `sudo apt-get install -y python3-venv` first):
 

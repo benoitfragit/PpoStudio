@@ -96,7 +96,7 @@ private:
         world[2] = static_cast<float>(steps_) / StepsPerWall;
         world[3] = light ? 1.0F : 0.0F;
         world[4] = crashed_ ? -1.0F : Arrived() ? 1.0F : 0.0F;
-        std::copy(gaps_.begin(), gaps_.end(), world + 5);
+        for (int i = 0; i < Walls; ++i) world[5 + i] = static_cast<float>(gaps_[i]);
     }
 
     std::mt19937 random_;
