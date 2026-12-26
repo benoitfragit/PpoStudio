@@ -1,0 +1,26 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "storm",
+  "namespace": "storm",
+  "observation": {
+    "ship": { "fields": ["place", "speed"] },
+    "wall": { "fields": ["distance"] },
+    "flash": { "fields": ["light", "gap_1", "gap_2", "gap_3"] }
+  },
+  "actions": {
+    "steer": { "head": "categorical", "names": ["direction"], "categories": 3 }
+  },
+  "rewards": {
+    "Gap": { "label": "Wall passed", "weight": 1.0 },
+    "Crash": { "label": "Wall hit", "weight": 1.0 },
+    "Closer": { "label": "Closer to the gap", "weight": 1.0 }
+  },
+  "metrics": {
+    "arrived": { "kind": "flag", "label": "All the walls passed" },
+    "walls": { "kind": "number", "label": "Walls passed" }
+  },
+  "world": {
+    "ship": { "fields": ["place", "speed", "travelled", "light", "end"] },
+    "gaps": { "fields": ["gap_1", "gap_2", "gap_3", "gap_4", "gap_5", "gap_6", "gap_7", "gap_8", "gap_9", "gap_10", "gap_11", "gap_12"] }
+  }
+}
