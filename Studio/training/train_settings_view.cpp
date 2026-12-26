@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/train_settings_view.cpp
- * @brief Drawing of the PPO parameter editor of train.json.
+ * @brief Drawing of the PPO and DQN parameter editor of train.json.
  */
 #include "train_settings_view.hpp"
 
@@ -21,12 +21,14 @@
 #include <iomanip>
 #include <optional>
 #include <sstream>
+#include <string_view>
 #include <thread>
 #include <utility>
 
 namespace ppokit::studio {
 namespace {
 
+using core::DqnParameter;
 using core::PpoParameter;
 
 /** @brief One of the settings shown first: its name and its explanation in plain words. */
@@ -50,6 +52,15 @@ constexpr std::array<MainSetting, 5> MainSettings{{
     {PpoParameter::EntropyCoefficient, "Exploration", "Higher keeps the agent trying new actions for longer.", nullptr},
     {PpoParameter::Environments, "Parallel environments", "Episodes run at the same time while collecting.", nullptr},
 }};
+
+/** @brief The DQN settings shown first, in reading order; the others are advanced. */
+constexpr std::array<DqnParameter, 6> MainDqnSettings{DqnParameter::LearningRate, DqnParameter::Gamma,
+    DqnParameter::RolloutSteps, DqnParameter::GradientSteps, DqnParameter::ReplaySteps, DqnParameter::ExplorationUpdates};
+
+bool IsMain(DqnParameter parameter) noexcept
+{
+    return std::find(MainDqnSettings.begin(), MainDqnSettings.end(), parameter) != MainDqnSettings.end();
+}
 
 /** @brief The main setting of a parameter, or null for an advanced one. */
 MainSetting const* FindMain(PpoParameter parameter) noexcept
@@ -111,9 +122,10 @@ bool UsedWith(PpoParameter parameter, core::PpoParameterValues const& values) no
 }
 
 /** @brief Sizes that are usually powers of two get halve/double buttons. */
-bool IsSize(PpoParameter parameter) noexcept
+bool IsSize(core::PpoParameterSpec const& spec) noexcept
 {
-    return parameter == PpoParameter::RolloutSteps || parameter == PpoParameter::Minibatch;
+    constexpr std::array<std::string_view, 4> Sizes{"rollout_steps", "minibatch", "replay_steps", "gradient_steps"};
+    return std::find(Sizes.begin(), Sizes.end(), spec.name) != Sizes.end();
 }
 
 /** @brief "key gamma · default 0.99 · range [0, 1]", the footer of a parameter's tooltip. */
@@ -133,14 +145,13 @@ std::string Footer(core::PpoParameterSpec const& spec, char const* gesture)
         + Shown(spec.minimum) + ", " + Shown(spec.maximum) + "]\n" + gesture;
 }
 
-char const* GestureHint(PpoParameter parameter) noexcept
+char const* GestureHint(core::PpoParameterSpec const& spec) noexcept
 {
-    core::PpoParameterSpec const& spec = core::SpecOf(parameter);
     if (spec.choices != nullptr)
     {
         return "Pick one in the list.";
     }
-    if (IsSize(parameter))
+    if (IsSize(spec))
     {
         return "Type a whole number, or halve / double it with the buttons.";
     }
@@ -185,11 +196,15 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
     {
         DrawHeader();
         ImGui::BeginDisabled(!editingAllowed_);
-        DrawVerdict();
+        if (!document_.UsesDqn()) DrawVerdict();
         // A search or a trial in progress is what matters now: first. At rest the settings come first.
         bool const running = tune != nullptr && (tune->searching || tune->tryingChange);
         if (running) asked = DrawTools(*tune);
-        if (BeginSettings("main"))
+        if (document_.UsesDqn())
+        {
+            DrawDqn();
+        }
+        else if (BeginSettings("main"))
         {
             for (MainSetting const& setting : MainSettings)
             {
@@ -198,7 +213,7 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
             EndSettings();
         }
         ImGui::Spacing();
-        if (AdvancedSettingsLink(AdvancedCount(), advancedShown_) && BeginSettings("advanced"))
+        if (!document_.UsesDqn() && AdvancedSettingsLink(AdvancedCount(), advancedShown_) && BeginSettings("advanced"))
         {
             for (std::size_t index = 0; index < core::PpoParameterCount; ++index)
             {
@@ -208,9 +223,11 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
                 }
             }
             DrawProbes();
+            if (!separateTeamNetworks_) DrawAlgorithm();
             EndSettings();
         }
-        if (tune != nullptr && !running) asked = DrawTools(*tune);
+        // The two tools change PPO parameters.
+        if (!document_.UsesDqn() && tune != nullptr && !running) asked = DrawTools(*tune);
         ImGui::EndDisabled();
     }
     EndViewColumn();
@@ -302,7 +319,8 @@ void TrainSettingsView::DrawHeader()
     std::string const file = path_.lexically_normal().string();
     std::string const saveHelp = "Write " + file + " (Ctrl+S). Only the parameters you set are written.";
     std::optional<std::size_t> const action = ViewHeader("Training",
-        "How PPO learns. The settings that matter most come first; the rest keeps working values.",
+        document_.UsesDqn() ? "How DQN learns. The settings that matter most come first; the rest keeps working values."
+                            : "How PPO learns. The settings that matter most come first; the rest keeps working values.",
         {{"Reset to defaults", "Every parameter back to its default (Ctrl+Z undoes it).", editingAllowed_},
             {"Revert", "Drop the unsaved changes and read the file again.", editingAllowed_ && document_.Dirty() && exists},
             {"Save", saveHelp.c_str(), editingAllowed_ && document_.Dirty(), true}},
@@ -424,7 +442,7 @@ bool TrainSettingsView::Applies(PpoParameter parameter) const
 
 std::size_t TrainSettingsView::AdvancedCount() const
 {
-    std::size_t count = 1; // the probes
+    std::size_t count = separateTeamNetworks_ ? 1 : 2; // the probes, and the algorithm of a single agent
     for (std::size_t index = 0; index < core::PpoParameterCount; ++index)
     {
         PpoParameter const parameter = static_cast<PpoParameter>(index);
@@ -460,7 +478,7 @@ void TrainSettingsView::DrawRow(PpoParameter parameter)
         std::string const what = plain.empty() ? help->what : plain + "\n" + help->what;
         editor::HelpEntry entry = *help;
         entry.what = what.c_str();
-        std::string const footer = Footer(spec, GestureHint(parameter));
+        std::string const footer = Footer(spec, GestureHint(spec));
         HelpTooltip(entry, footer);
         HelpMark(nullptr);
         HelpTooltip(entry, footer);
@@ -468,7 +486,7 @@ void TrainSettingsView::DrawRow(PpoParameter parameter)
     SettingExplanation(help == nullptr ? plain.c_str() : nullptr);
 
     double value = document_.Values()[parameter];
-    if (DrawValue(parameter, value))
+    if (DrawValue(spec, value))
     {
         document_.Set(parameter, value, ImGui::IsItemActive() && !ImGui::IsItemActivated());
         if (focused)
@@ -539,9 +557,8 @@ bool DrawFactorField(double& value, float width, char const* format)
 
 } // namespace
 
-bool TrainSettingsView::DrawValue(PpoParameter parameter, double& value)
+bool TrainSettingsView::DrawValue(core::PpoParameterSpec const& spec, double& value)
 {
-    core::PpoParameterSpec const& spec = core::SpecOf(parameter);
     float const width = ImGui::GetFontSize() * ValueWidthInEms;
     if (spec.choices != nullptr)
     {
@@ -565,7 +582,7 @@ bool TrainSettingsView::DrawValue(PpoParameter parameter, double& value)
     {
         double const one = 1.0;
         double const ten = 10.0;
-        if (IsSize(parameter))
+        if (IsSize(spec))
         {
             // Sizes are usually powers of two: halve and double are one click away.
             bool const changed = DrawFactorField(value, width, "%.0f");
@@ -609,6 +626,73 @@ void TrainSettingsView::DrawProbes()
     if (SettingState(enabled ? SettingMark::Changed : SettingMark::Default, enabled ? "default off" : "off by default"))
     {
         document_.SetProbeEvery(0);
+    }
+    ImGui::PopID();
+}
+
+void TrainSettingsView::DrawAlgorithm()
+{
+    ImGui::PushID("algorithm");
+    SettingLabel("Learning algorithm",
+        "PPO suits every kind of action and network. DQN learns from a memory of past steps: it needs fewer steps of a "
+        "slow environment, for one agent that makes one choice in a list (a categorical action), without gru or lstm.\n"
+        "A trained model does not pass from one to the other: start a new training after a change.\n"
+        "training.json key: algorithm");
+    constexpr char const* Algorithms[] = {"PPO", "DQN"};
+    int choice = document_.UsesDqn() ? 1 : 0;
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * ValueWidthInEms);
+    if (ImGui::Combo("##value", &choice, Algorithms, 2))
+    {
+        document_.UseDqn(choice == 1);
+    }
+    if (SettingState(document_.UsesDqn() ? SettingMark::Changed : SettingMark::Default, "default PPO"))
+    {
+        document_.UseDqn(false);
+    }
+    ImGui::PopID();
+}
+
+void TrainSettingsView::DrawDqn()
+{
+    if (BeginSettings("main"))
+    {
+        DrawAlgorithm();
+        for (DqnParameter const parameter : MainDqnSettings) DrawRow(parameter);
+        EndSettings();
+    }
+    ImGui::Spacing();
+    if (AdvancedSettingsLink(core::DqnParameterCount - MainDqnSettings.size(), advancedShown_) && BeginSettings("advanced"))
+    {
+        for (std::size_t index = 0; index < core::DqnParameterCount; ++index)
+        {
+            if (!IsMain(static_cast<DqnParameter>(index))) DrawRow(static_cast<DqnParameter>(index));
+        }
+        EndSettings();
+    }
+}
+
+void TrainSettingsView::DrawRow(DqnParameter parameter)
+{
+    core::PpoParameterSpec const& spec = core::SpecOf(parameter);
+    editor::HelpEntry const& help = editor::DqnParameterHelp()[static_cast<std::size_t>(parameter)];
+    std::string const footer = Footer(spec, GestureHint(spec));
+    ImGui::PushID(spec.name);
+    BeginSettingRow(help.title, false);
+    HelpTooltip(help, footer);
+    HelpMark(nullptr);
+    HelpTooltip(help, footer);
+    SettingExplanation(nullptr);
+    double value = document_.Dqn()[parameter];
+    if (DrawValue(spec, value))
+    {
+        document_.Set(parameter, value, ImGui::IsItemActive() && !ImGui::IsItemActivated());
+    }
+    bool const changed = document_.IsSet(parameter) && document_.Dqn()[parameter] != spec.defaultValue;
+    char const* const choice = core::ChoiceName(spec, spec.defaultValue);
+    std::string const fallback = "default " + (choice != nullptr ? std::string(choice) : Shown(spec.defaultValue));
+    if (changed ? SettingState(SettingMark::Changed, fallback.c_str()) : SettingState(SettingMark::Default))
+    {
+        document_.Reset(parameter);
     }
     ImGui::PopID();
 }

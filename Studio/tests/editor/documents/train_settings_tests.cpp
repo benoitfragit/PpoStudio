@@ -275,6 +275,31 @@ void SharesTheRolloutBetweenEnvironments()
     Check(!Contains(document.Text(), "environments"), "one environment is the default: nothing is written");
 }
 
+/** @brief The "algorithm" and "dqn" keys: read, edited, undone, and the parameters of PPO kept beside them. */
+void EditsDqn()
+{
+    using ppokit::core::DqnParameter;
+    auto document = TrainSettingsDocument::Open(
+        R"({ "schema": "ppokit.train/1", "algorithm": "dqn", "dqn": { "gamma": 0.5 }, "ppo": { "gamma": 0.9 } })", "train.json");
+    Check(document.UsesDqn() && document.Dqn()[DqnParameter::Gamma] == 0.5 && document.IsSet(DqnParameter::Gamma)
+            && !document.IsSet(DqnParameter::Seed) && !document.Dirty(), "a DQN file is read, and unchanged when opened");
+    document.Set(DqnParameter::DoubleTargets, 0.0);
+    document.Set(DqnParameter::ReplaySteps, 30000.0);
+    Check(Contains(document.Text(), "\"double_targets\": \"off\"") && Contains(document.Text(), "\"replay_steps\": 30000")
+            && Contains(document.Text(), "\"algorithm\": \"dqn\"") && Contains(document.Text(), "0.9"),
+        "DQN parameters are written as training reads them, beside those of PPO");
+    ppokit::schema::ParseTrainingPlan(document.Text(), "train.json");
+    document.Undo();
+    Check(!document.IsSet(DqnParameter::ReplaySteps) && document.IsSet(DqnParameter::DoubleTargets), "one step is undone");
+    document.UseDqn(false);
+    Check(!Contains(document.Text(), "dqn"), "back to PPO: nothing of DQN is written, training would refuse it");
+    ppokit::schema::ParseTrainingPlan(document.Text(), "train.json");
+    document.Undo();
+    Check(document.UsesDqn() && document.Dqn()[DqnParameter::Gamma] == 0.5, "the choice of the algorithm is undone");
+    document.ResetAll();
+    Check(document.UsesDqn() && !document.IsSet(DqnParameter::Gamma), "Reset to defaults keeps the algorithm");
+}
+
 } // namespace
 
 int main()
@@ -289,6 +314,7 @@ int main()
         EditsAndKeepsTheRestOfTheFile();
         ExplainsTheValues();
         SharesTheRolloutBetweenEnvironments();
+        EditsDqn();
     }
     catch (std::exception const& error)
     {

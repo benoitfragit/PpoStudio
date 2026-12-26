@@ -149,9 +149,16 @@ inline std::size_t CheckedProduct(std::size_t left, std::size_t right)
 {
     if (left != 0 && right > std::numeric_limits<std::size_t>::max() / left)
     {
-        throw std::length_error("PPOKit graph: the sizes of a block overflow");
+        throw std::invalid_argument("PPOKit graph: the sizes of a block overflow");
     }
     return left * right;
+}
+
+/** @brief `left * right`, or a size no vector accepts (std::length_error) when it does not fit. */
+inline std::size_t SaturatedProduct(std::size_t left, std::size_t right) noexcept
+{
+    std::size_t const most = std::numeric_limits<std::size_t>::max();
+    return left != 0 && right > most / left ? most : left * right;
 }
 
 /** @brief Checks the rows of a pass against the rows a block reserved storage for. */
@@ -545,7 +552,7 @@ class Dense final
 {
 public:
     Dense(std::size_t inputs, std::size_t outputs, Activation activation)
-        : inputs_(inputs), outputs_(outputs), activation_(activation), weights_(detail::CheckedProduct(inputs, outputs)),
+        : inputs_(inputs), outputs_(outputs), activation_(activation), weights_(detail::SaturatedProduct(inputs, outputs)),
           biases_(outputs), projection_(inputs, outputs)
     {
         if (inputs == 0 || outputs == 0)

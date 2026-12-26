@@ -3,7 +3,7 @@
 /**
  * @file include/ppokit/editor/train_settings_document.hpp
  * @brief The PPO parameters and probes of a train.json, as the studio edits them (no GUI).
- * @details The document holds the "ppo" and "probes" sections of the file. Every other
+ * @details The document holds the "algorithm" key and the "ppo", "dqn" and "probes" sections of the file. Every other
  * section is kept exactly as it was. A parameter is either set in the file or
  * left to its default: Reset removes it from the file rather than writing the default,
  * so that a later change of default reaches every run that did not choose a value.
@@ -13,6 +13,7 @@
  */
 #pragma once
 
+#include "ppokit/core/dqn_settings.hpp"
 #include "ppokit/core/ppo_parameters.hpp"
 
 #include <nlohmann/json.hpp>
@@ -53,6 +54,16 @@ public:
     void Set(core::PpoParameter parameter, double value, bool continuing = false);
     /** @brief Back to the default: the parameter leaves the file. */
     void Reset(core::PpoParameter parameter);
+    /** @brief Whether the file asks for DQN ("algorithm": "dqn") rather than PPO or MAPPO. */
+    bool UsesDqn() const noexcept { return dqn_.used; }
+    /** @brief Chooses DQN, or PPO again. The parameters of the other one are kept until the file is closed. */
+    void UseDqn(bool used);
+    core::DqnSettings const& Dqn() const noexcept { return dqn_.values; }
+    bool IsSet(core::DqnParameter parameter) const noexcept { return dqn_.set[static_cast<std::size_t>(parameter)]; }
+    /** @brief As Set and Reset of a PPO parameter. */
+    void Set(core::DqnParameter parameter, double value, bool continuing = false);
+    void Reset(core::DqnParameter parameter);
+
     /** @brief Every parameter back to its default. */
     void ResetAll();
 
@@ -75,12 +86,21 @@ public:
     void Save(std::filesystem::path const& path);
 
 private:
+    /** @brief The choice of DQN and its parameters. */
+    struct DqnPart final
+    {
+        bool used = false;
+        core::DqnSettings values;
+        std::array<bool, core::DqnParameterCount> set{};
+    };
+
     /** @brief What an undo restores. */
     struct State final
     {
         core::PpoParameterValues values;
         std::array<bool, core::PpoParameterCount> set{};
         std::size_t probeEvery = 0;
+        DqnPart dqn;
     };
 
     static std::size_t Index(core::PpoParameter parameter) noexcept { return static_cast<std::size_t>(parameter); }
@@ -90,11 +110,12 @@ private:
     /** @brief Rebuilds text_ from the kept sections and the current values. */
     void Render();
 
-    /** @brief The file's root without its "ppo" section. */
+    /** @brief The file's root without the sections this document edits. */
     nlohmann::ordered_json others_;
     core::PpoParameterValues values_;
     std::array<bool, core::PpoParameterCount> set_{};
     std::size_t probeEvery_ = 0;
+    DqnPart dqn_;
     std::string text_;
     std::string savedText_;
     std::vector<State> undo_;

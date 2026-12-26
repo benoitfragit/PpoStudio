@@ -267,6 +267,8 @@ private:
             values[4] = static_cast<float>(parts_[i].kind);
             values[5] = parts_[i].defect ? 1.0F : 0.0F;
         }
+        // The last picture, for the visualiser: a replay keeps the world, not the observation.
+        std::copy(history_[0].begin(), history_[0].end(), world + 18 + 6 * parts_.size());
     }
 
     std::mt19937 random_;
@@ -293,6 +295,6 @@ private:
     int sinceDrop_ = 0;
 };
 
-constexpr std::size_t WorldSize = 18 + 6 * parts::PartsPerEpisode;
+constexpr std::size_t WorldSize = 18 + 6 * parts::PartsPerEpisode + parts::Pixels;
 
 PPOKIT_ENVIRONMENT(Conveyor, "conveyor", Layout::Observation::Size, Layout::Action::Size, Layout::Reward::Count, WorldSize)

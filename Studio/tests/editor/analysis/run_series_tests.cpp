@@ -321,7 +321,7 @@ void Help()
 {
     bool documented = true;
     for (auto const* list :
-        {&editor::PpoParameterHelp(), &editor::PpoMetricHelp(), &editor::RewardViewHelp(), &editor::ProbeHelp()})
+        {&editor::PpoParameterHelp(), &editor::DqnParameterHelp(), &editor::PpoMetricHelp(), &editor::RewardViewHelp(), &editor::ProbeHelp()})
     {
         for (editor::HelpEntry const& entry : *list)
         {

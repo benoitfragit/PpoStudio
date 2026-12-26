@@ -1,15 +1,16 @@
 {
   "schema": "ppokit.train/1",
-  "ppo": {
+  "algorithm": "dqn",
+  "dqn": {
+    "gamma": 0.5,
     "rollout_steps": 4096,
-    "environments": 16,
-    "minibatch": 256,
-    "epochs": 4,
-    "actor_learning_rate": 0.002,
-    "critic_learning_rate": 0.002,
-    "gamma": 0.8,
-    "entropy_coefficient": 0.01,
-    "target_kl": 0.02,
-    "seed": 1
+    "environments": 32,
+    "replay_steps": 30000,
+    "minibatch": 64,
+    "gradient_steps": 1024,
+    "learning_rate": 0.0005,
+    "target_every": 500,
+    "final_exploration": 0.02,
+    "exploration_updates": 10
   }
 }

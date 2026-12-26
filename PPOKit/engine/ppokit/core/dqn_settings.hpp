@@ -58,6 +58,11 @@ inline constexpr std::array<PpoParameterSpec, DqnParameterCount> DqnParameterSpe
     {"seed", "Reproducibility", 0.0, 4294967295.0, 1.0, true, false},
 }};
 
+constexpr PpoParameterSpec const& SpecOf(DqnParameter parameter) noexcept
+{
+    return DqnParameterSpecs[static_cast<std::size_t>(parameter)];
+}
+
 /** @brief One value per parameter, the defaults after construction. */
 class DqnSettings final
 {
@@ -69,7 +74,11 @@ public:
 
     double operator[](DqnParameter parameter) const noexcept { return values_[static_cast<std::size_t>(parameter)]; }
     std::size_t Whole(DqnParameter parameter) const noexcept { return static_cast<std::size_t>((*this)[parameter]); }
-    void Set(DqnParameter parameter, double value) noexcept { values_[static_cast<std::size_t>(parameter)] = value; }
+    /** @brief Sets a value, constrained to the parameter's range. */
+    void Set(DqnParameter parameter, double value) noexcept
+    {
+        values_[static_cast<std::size_t>(parameter)] = Constrain(SpecOf(parameter), value);
+    }
 
     /**
      * @brief Share of the actions drawn at random during the collection that follows `updates`

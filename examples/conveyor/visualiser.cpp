@@ -172,13 +172,14 @@ private:
             if (x < parts::Reach - Before) continue;
             Point centre{X(x), Y(value(1))};
             float size = value(3) * scale_;
-            if (value(0) >= parts::Gate && x >= parts::Gate - Belt(Speed))
+            bool const dropping = value(0) >= parts::Gate && value(0) - Belt(Speed) < parts::Gate;
+            if (dropping)
             {
                 // It drops in the bin the gate has chosen, while the belt moves by one step.
                 float const fall = std::min(Since(received_) / stepTime_, 1.0F);
                 Point const bin = BinCentre(canvas, static_cast<int>(Belt(Choice)));
                 centre = {centre.x + (bin.x - centre.x) * fall, centre.y + (bin.y - centre.y) * fall * fall};
-                size *= 1.0F - 0.3F * fall;
+                size += (BinSize(canvas) / 14.0F - size) * fall;
             }
             else if (value(0) >= parts::Gate) continue;
             DrawPart(canvas, static_cast<parts::Kind>(static_cast<int>(value(4))), value(5) > 0.5F, centre, value(2), size, 0.8F);

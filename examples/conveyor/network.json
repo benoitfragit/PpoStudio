@@ -7,9 +7,9 @@
       "previous": { "type": "input", "from": "observation.previous" },
       "now":      { "type": "input", "from": "observation.now" },
       "video":    { "type": "concat" },
-      "see":      { "type": "conv2d", "channels": 3, "height": 24, "width": 40, "filters": 8, "kernel": 5, "stride": 2, "activation": "relu" },
-      "shape":    { "type": "conv2d", "channels": 8, "height": 10, "width": 18, "filters": 16, "kernel": 3, "stride": 2, "activation": "relu" },
-      "think":    { "type": "dense", "width": 64, "activation": "relu" },
+      "see":      { "type": "conv2d", "channels": 3, "height": 24, "width": 40, "filters": 16, "kernel": 5, "stride": 2, "activation": "relu" },
+      "shape":    { "type": "conv2d", "channels": 16, "height": 10, "width": 18, "filters": 32, "kernel": 3, "stride": 2, "activation": "relu" },
+      "think":    { "type": "dense", "width": 128, "activation": "relu" },
       "gate":     { "type": "categorical_head" }
     },
     "edges": [
@@ -49,7 +49,7 @@
       "bins":   { "type": "input", "from": "world.bins" },
       "right":  { "type": "input", "from": "world.right" },
       "parts":  { "type": "input", "from": "world.parts" },
-      "camera": { "type": "input", "from": "observation.now" },
+      "camera": { "type": "input", "from": "world.camera" },
       "watch":  { "type": "component:conveyor_watch@1", "config": { "port": 47000, "rate": 60 } }
     },
     "edges": [

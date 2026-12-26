@@ -30,13 +30,13 @@ constexpr char const* TrainingSchemaVersion = "ppokit.train/1";
  * @brief A value as JSON: the name of a choice ("kl_adaptive"), an integer for whole-number
  *        parameters, so the file reads 4096, not 4096.0, or a number.
  */
-Json ValueJson(PpoParameter parameter, double value)
+Json ValueJson(core::PpoParameterSpec const& spec, double value)
 {
-    if (char const* const choice = core::ChoiceName(parameter, value))
+    if (char const* const choice = core::ChoiceName(spec, value))
     {
         return Json(choice);
     }
-    if (core::SpecOf(parameter).integral)
+    if (spec.integral)
     {
         return Json(static_cast<std::int64_t>(value));
     }
@@ -75,6 +75,18 @@ TrainSettingsDocument TrainSettingsDocument::Open(std::string_view text, std::st
         document.probeEvery_ = schema::ParseProbeEvery(text, sourceName);
         document.others_ = Json::parse(text);
         document.others_.erase("probes");
+        if (document.others_.value("algorithm", "") == "dqn")
+        {
+            document.dqn_.used = true;
+            document.dqn_.values = schema::ParseTrainingPlan(text, sourceName).dqn;
+            Json const section = document.others_.value("dqn", Json::object());
+            for (std::size_t index = 0; index < core::DqnParameterCount; ++index)
+            {
+                document.dqn_.set[index] = section.contains(core::DqnParameterSpecs[index].name);
+            }
+            document.others_.erase("algorithm");
+            document.others_.erase("dqn");
+        }
         if (document.others_.contains("ppo"))
         {
             for (auto const& item : document.others_.at("ppo").items())
@@ -119,9 +131,51 @@ void TrainSettingsDocument::Reset(PpoParameter parameter)
     Render();
 }
 
+void TrainSettingsDocument::UseDqn(bool used)
+{
+    if (used == dqn_.used)
+    {
+        return;
+    }
+    Remember();
+    dqn_.used = used;
+    if (used)
+    {
+        // A name the file gives ("ppo") is replaced; without DQN again, the key leaves the file.
+        others_.erase("algorithm");
+    }
+    Render();
+}
+
+void TrainSettingsDocument::Set(core::DqnParameter parameter, double value, bool continuing)
+{
+    if (!continuing || undo_.empty())
+    {
+        Remember();
+    }
+    dqn_.values.Set(parameter, value);
+    dqn_.set[static_cast<std::size_t>(parameter)] = true;
+    Render();
+}
+
+void TrainSettingsDocument::Reset(core::DqnParameter parameter)
+{
+    Remember();
+    dqn_.values.Set(parameter, core::SpecOf(parameter).defaultValue);
+    dqn_.set[static_cast<std::size_t>(parameter)] = false;
+    Render();
+}
+
 void TrainSettingsDocument::ResetAll()
 {
     Remember();
+    if (dqn_.used)
+    {
+        dqn_.values = core::DqnSettings{};
+        dqn_.set.fill(false);
+        Render();
+        return;
+    }
     values_ = core::PpoParameterValues{};
     set_.fill(false);
     Render();
@@ -144,7 +198,7 @@ void TrainSettingsDocument::Undo()
     {
         return;
     }
-    redo_.push_back({values_, set_, probeEvery_});
+    redo_.push_back({values_, set_, probeEvery_, dqn_});
     Restore(undo_.back());
     undo_.pop_back();
 }
@@ -155,14 +209,14 @@ void TrainSettingsDocument::Redo()
     {
         return;
     }
-    undo_.push_back({values_, set_, probeEvery_});
+    undo_.push_back({values_, set_, probeEvery_, dqn_});
     Restore(redo_.back());
     redo_.pop_back();
 }
 
 void TrainSettingsDocument::Remember()
 {
-    undo_.push_back({values_, set_, probeEvery_});
+    undo_.push_back({values_, set_, probeEvery_, dqn_});
     redo_.clear();
 }
 
@@ -171,6 +225,7 @@ void TrainSettingsDocument::Restore(State const& state)
     values_ = state.values;
     set_ = state.set;
     probeEvery_ = state.probeEvery;
+    dqn_ = state.dqn;
     Render();
 }
 
@@ -188,13 +243,25 @@ void TrainSettingsDocument::Render()
     // Order of the file: schema, then ppo, then the other sections as they were.
     Json root = Json::object();
     root["schema"] = others_.contains("schema") ? others_.at("schema") : Json(TrainingSchemaVersion);
+    if (dqn_.used)
+    {
+        root["algorithm"] = "dqn";
+        Json dqn = Json::object();
+        for (std::size_t index = 0; index < core::DqnParameterCount; ++index)
+        {
+            core::PpoParameterSpec const& spec = core::DqnParameterSpecs[index];
+            double const value = dqn_.values[static_cast<core::DqnParameter>(index)];
+            if (dqn_.set[index]) dqn[spec.name] = ValueJson(spec, value);
+        }
+        if (!dqn.empty()) root["dqn"] = std::move(dqn);
+    }
     Json ppo = Json::object();
     for (std::size_t index = 0; index < core::PpoParameterCount; ++index)
     {
         if (set_[index])
         {
             auto const parameter = static_cast<PpoParameter>(index);
-            ppo[core::PpoParameterSpecs[index].name] = ValueJson(parameter, values_[parameter]);
+            ppo[core::PpoParameterSpecs[index].name] = ValueJson(core::SpecOf(parameter), values_[parameter]);
         }
     }
     if (!ppo.empty())

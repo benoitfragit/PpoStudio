@@ -149,26 +149,32 @@ inline std::optional<std::size_t> FindChoice(PpoParameter parameter, std::string
 }
 
 /** @brief Name of the choice a value stands for; null for a parameter without choices or out of range. */
-inline char const* ChoiceName(PpoParameter parameter, double value) noexcept
+inline char const* ChoiceName(PpoParameterSpec const& spec, double value) noexcept
 {
-    PpoParameterSpec const& spec = SpecOf(parameter);
     if (spec.choices == nullptr || !(value >= 0.0) || value >= static_cast<double>(spec.choiceCount))
     {
         return nullptr;
     }
     return spec.choices[static_cast<std::size_t>(value)];
 }
-
-/** @brief `value` brought into the range of `parameter`, rounded when integral. */
-inline double Constrain(PpoParameter parameter, double value) noexcept
+inline char const* ChoiceName(PpoParameter parameter, double value) noexcept
 {
-    PpoParameterSpec const& spec = SpecOf(parameter);
+    return ChoiceName(SpecOf(parameter), value);
+}
+
+/** @brief `value` brought into the range of the parameter, rounded when integral. */
+inline double Constrain(PpoParameterSpec const& spec, double value) noexcept
+{
     if (!std::isfinite(value))
     {
         return spec.defaultValue;
     }
     double const rounded = spec.integral ? std::round(value) : value;
     return rounded < spec.minimum ? spec.minimum : (rounded > spec.maximum ? spec.maximum : rounded);
+}
+inline double Constrain(PpoParameter parameter, double value) noexcept
+{
+    return Constrain(SpecOf(parameter), value);
 }
 
 } // namespace ppokit::core

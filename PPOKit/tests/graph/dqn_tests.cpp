@@ -153,17 +153,17 @@ void OneStepFollowsThePapers()
 void ReplayKeepsTheLastSteps()
 {
     constexpr std::size_t Capacity = 6;
-    ppokit::algorithms::ReplayMemory memory(Capacity, 1, 2);
+    ppokit::algorithms::ReplayMemory memory(Capacity, Inputs, 2);
     std::vector<std::array<float, 3>> expected;
     for (int step = 0; step < 40; ++step)
     {
         for (int environment = 0; environment < 2; ++environment)
         {
-            std::vector<float> const from{static_cast<float>(100 * environment + step)};
+            std::vector<float> const from{static_cast<float>(100 * environment + step), 0.F};
             float const seen = from[0];
             // Every fifth step ends its episode; every seventh is followed by an observation of its own (a time limit).
             bool const ends = step % 5 == 4;
-            std::vector<float> const next{step % 7 == 6 ? seen + 0.5F : seen + 1.F};
+            std::vector<float> const next{step % 7 == 6 ? seen + 0.5F : seen + 1.F, 0.F};
             memory.Add(static_cast<std::size_t>(environment), from.data(), 1, seen * 2.F, ends ? nullptr : next.data());
             expected.push_back({seen, ends ? -1.F : next[0], seen * 2.F});
         }

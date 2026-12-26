@@ -26,6 +26,7 @@
     "belt": { "fields": ["travelled", "speed", "gate", "outcome", "choice", "truth", "since_drop", "steps"] },
     "bins": { "fields": ["screws", "nuts", "washers", "gears", "rejects"] },
     "right": { "fields": ["right_screws", "right_nuts", "right_washers", "right_gears", "right_rejects"] },
-    "parts": { "size": 60 }
+    "parts": { "size": 60 },
+    "camera": { "size": 960 }
   }
 }

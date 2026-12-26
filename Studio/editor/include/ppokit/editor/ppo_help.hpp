@@ -32,6 +32,9 @@ struct HelpEntry final
 /** @brief Hyper-parameters, in the order of the settings panel. */
 std::vector<HelpEntry> const& PpoParameterHelp();
 
+/** @brief Parameters of DQN, in the order of core::DqnParameter. FindHelp does not search them: PPO uses the same names. */
+std::vector<HelpEntry> const& DqnParameterHelp();
+
 /** @brief Training metrics written by the learners, in the order of the dashboard. */
 std::vector<HelpEntry> const& PpoMetricHelp();
 
