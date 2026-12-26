@@ -2,7 +2,8 @@
 
 [Documentation](../README.md) › Reference
 
-Where things are in the sources of PPOStudio, for a reader who wants to look inside. Before you change
+Where things are in the sources of PPOStudio, for a reader who wants to look inside. How they work
+together is in [Architecture](../architecture.md). Before you change
 something, read [AGENTS.md](../../AGENTS.md), the rules of the contributors.
 
 | Directory | Contents |

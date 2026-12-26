@@ -26,6 +26,7 @@ Then start `$HOME/ppostudio/bin/ppokit-studio` and click **Watch an AI learn Pon
 | You look for | Read |
 |---|---|
 | the rules before a change | [AGENTS.md](AGENTS.md) |
+| how it works, with diagrams | [Architecture](docs/architecture.md) |
 | where things are | [Repository layout](docs/reference/repository.md) |
 | the build options | [Build from the sources](docs/install.md) |
 | how the packages are made and published | [The download packages](packaging/README.md) |
