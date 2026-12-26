@@ -376,6 +376,18 @@ jobs:
           cmake --build "$game/build" --config $CONFIGURATION
           "$bin/ppokit-run" train --project "$game" --updates 80
           "$bin/ppokit-run" eval --project "$game" --suite storm_confirmation --best
+          # The line that sorts parts from a video (convolutions and DQN): it builds alone, trains and is exported in C. Its
+          # 60 updates take several minutes: a few are enough here, on Linux and in Release only.
+          if [ "$RUNNER_OS" != "Windows" ] && [ "$CONFIGURATION" = "Release" ]; then
+            game="$work/conveyor"
+            cp -r "$RUNNER_TEMP/ppostudio/share/PPOStudio/examples/conveyor" "$game"
+            cmake -S "$game" -B "$game/build" -DCMAKE_BUILD_TYPE=$CONFIGURATION -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/ppostudio"
+            cmake --build "$game/build" --config $CONFIGURATION
+            "$bin/ppokit-run" train --project "$game" --updates 5
+            "$bin/ppokit-run" export --project "$game" --output "$game/conveyor.h"
+            cc -std=c99 -O2 "$game/conveyor_test.c" -o "$game/conveyor_test" -lm
+            "$game/conveyor_test"
+          fi
           # tutorials/python-games.md: a game in Python, installed with pip as the guide says. One bird learns; two
           # birds, slower, learn on Linux only.
           python3 tests/python_games_guide.py --prefix "$RUNNER_TEMP/ppostudio"

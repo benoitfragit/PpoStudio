@@ -94,8 +94,8 @@ add_library(ppokit_graph_network SHARED src/network/graph_network_library.cpp sr
 target_compile_definitions(ppokit_graph_network PRIVATE PPOKIT_DYNAMIC_GRAPH=1
     PPOKIT_PROGRAM_REGISTRY="${PPOSTUDIO_PROGRAM_REGISTRY}")
 target_link_libraries(ppokit_graph_network PRIVATE ppokit_engine nlohmann_json::nlohmann_json)
-# Nothing reads errno after a square root: without it the loop of an Adam step can be vectorized.
-# Only for this library, which training runs in. IEEE square roots: the results are the same bytes.
+# Nothing reads errno after a square root: without it a loop with one can be vectorized. Only for this library,
+# which training runs in. IEEE square roots: the results are the same bytes. The step of Adam is in src/kernels/.
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(ppokit_graph_network PRIVATE -fno-math-errno)
 endif()

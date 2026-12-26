@@ -40,7 +40,8 @@ observations. The outputs of the head are the values of the actions. The targets
 
 The replay memory is not written in the checkpoints: a resumed training fills it again before it learns as before, so it does not give the numbers of
 a training that was never stopped. Observations are shared between consecutive steps, but large pictures still
-need memory: `replay_steps` x the size of an observation x 4 bytes.
+need memory: `replay_steps` x the size of an observation x 4 bytes. The memory holds weighted rewards: after a change of a reward weight
+during a training, DQN still learns from the old weights until these steps have left the memory. PPO and MAPPO switch at once.
 
 ## The processor
 
