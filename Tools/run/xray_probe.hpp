@@ -88,6 +88,8 @@ struct XrayProbeSetup final
     std::size_t sequenceLength = DefaultSequenceLength;
     /** @brief The policy file the network DLL plays. */
     std::filesystem::path policyFile;
+    /** @brief False for an algorithm that trains no critic (DQN): no value is looked for. */
+    bool trainsCritic = true;
     /**
      * @brief The training artifact of the same generation (LATEST training.ppokit), for V(s);
      *        empty when there is none. One that does not load, or is of another generation

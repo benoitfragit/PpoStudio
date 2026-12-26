@@ -3,11 +3,11 @@
 [Documentation](README.md) › Architecture
 
 How PPOStudio is built, where each program starts, and what happens between a click on **Train** and a trained agent. It describes
-the sources of version 2.1.0, as they are.
+the sources of version 2.2.0, as they are.
 
 **In four sentences.** One program, `ppokit-run`, trains every project; Studio only starts it and reads what it writes.
-A game and the networks are two libraries, which `ppokit-run` loads through C interfaces. The networks, their gradients, Adam, PPO and
-MAPPO are **our own C++ engine**, PPOKit, on the CPU. RLtools is not in what we ship: [only one test uses it](#where-is-rltools).
+A game and the networks are two libraries, which `ppokit-run` loads through C interfaces. The networks, their gradients, Adam, PPO,
+MAPPO and DQN are **our own C++ engine**, PPOKit, on the CPU. RLtools is not in what we ship: [only one test uses it](#where-is-rltools).
 
 | Colour in the diagrams | Meaning |
 |---|---|
@@ -33,7 +33,7 @@ flowchart TB
   project["The project<br/>task, network, training: JSON"]
   game["The game<br/>C++ library or Python file"]
   run["ppokit-run<br/>owns the training loop"]
-  engine["ppokit_graph_network<br/>networks, PPO, MAPPO"]
+  engine["ppokit_graph_network<br/>networks, PPO, MAPPO, DQN"]
   viewer["ppokit-viewer<br/>watch the game"]
   files["checkpoints/<br/>LATEST, BEST, journal"]
   header["One C99 header<br/>the agent alone"]
@@ -168,7 +168,7 @@ flowchart TB
 | Part | Folder | Role |
 |---|---|---|
 | Public SDK | [PPOKit/include](../PPOKit/include/ppokit) | the only headers installed: `PPOKit::Core`, `ComponentSdk`, `Component`, `Artifacts`, `Schema`, `Training`, `Network`, `Live`, `Host`, `View` |
-| Engine | [PPOKit/engine](../PPOKit/engine/ppokit) | networks, PPO, MAPPO, journal, publication of a run |
+| Engine | [PPOKit/engine](../PPOKit/engine/ppokit) | networks, PPO, MAPPO, DQN, journal, publication of a run |
 | Editor | [Studio/editor](../Studio/editor) | what Studio knows without drawing it: documents, diagnosis, curves. `ppokit-run` uses it for `report`, `compare`, `tune` |
 | Studio views | [Studio/views](../Studio/views), [Studio/training](../Studio/training) | the pages, in Dear ImGui |
 
@@ -220,7 +220,7 @@ sequenceDiagram
 | Studio starts the program | `ProjectWindow::Start` in [project_window.cpp](../Studio/app/project_window.cpp) |
 | project and libraries are checked against each other | `Prepare` in [Tools/run/main.cpp](../Tools/run/main.cpp) |
 | the loop | `Train`, same file; `SingleTrainee` for one agent, `TeamTrainee` for a team |
-| the update | `GraphLearnerCore::Update` or `HostedTrainer::Update`, [below](#inside-the-engine) |
+| the update | `Update` of the algorithm, [below](#inside-the-engine) |
 | the save | `PublishGeneration` in [publication.cpp](../PPOKit/src/runtime/publication.cpp) |
 | the evaluation and the BEST | `RunDueCampaigns` in the same `main.cpp`, then [best_store.cpp](../PPOKit/src/eval/best_store.cpp) |
 
@@ -232,7 +232,8 @@ sequenceDiagram
 
 ## Inside the engine
 
-PPO and MAPPO have their own learner and share everything under it.
+PPO, MAPPO and DQN are three bricks behind a common interface. Each has its own learner and shares everything under it:
+[Algorithms and computation](reference/algorithms.md) describes this interface.
 
 ```mermaid
 flowchart TB
@@ -240,6 +241,8 @@ flowchart TB
   build["BuildGraph<br/>checks shapes, creates the blocks"]
   single["GraphLearnerCore<br/>PPO, one agent"]
   team["TeamGraphLearner<br/>MAPPO, shared actor, central critic"]
+  dqn["DqnAlgorithm<br/>DQN, one agent, replay memory"]
+  kernels["Kernels<br/>SSE2, AVX2 or AVX-512, same results"]
   hosted["HostedTrainer<br/>team rollout and update"]
   models["TeamGraphModels<br/>the two graphs of the team"]
   update["PpoUpdateEngine<br/>advantages, epochs, minibatches"]
@@ -250,6 +253,9 @@ flowchart TB
   json --> build
   build --> single
   build --> team
+  build --> dqn
+  dqn --> graph1
+  dqn --> adam
   team --> hosted
   team --> models
   hosted --> update
@@ -260,23 +266,28 @@ flowchart TB
   models --> graph1
   models --> adam
   graph1 --> blocks
+  blocks --> kernels
+  adam --> kernels
   classDef user fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#0f172a
   classDef prog fill:#fef3c7,stroke:#d97706,stroke-width:2px,color:#0f172a
   classDef engine fill:#ede9fe,stroke:#7c3aed,stroke-width:2px,color:#0f172a
   classDef out fill:#dcfce7,stroke:#16a34a,stroke-width:2px,color:#0f172a
   classDef test fill:#f1f5f9,stroke:#64748b,stroke-width:2px,stroke-dasharray:5 4,color:#0f172a
   class json user
-  class build,single,team,hosted,models,update,math,graph1,adam,blocks engine
+  class build,single,team,dqn,kernels,hosted,models,update,math,graph1,adam,blocks engine
 ```
 
 | Piece | File | What it owns |
 |---|---|---|
 | Blocks | [blocks.hpp](../PPOKit/engine/ppokit/graph/blocks.hpp), [blocks_extra.hpp](../PPOKit/engine/ppokit/graph/blocks_extra.hpp) | the arithmetic: each block has its `Forward` and its hand-written `Backward` |
+| Kernels | [kernels/](../PPOKit/src/kernels) | the loops of the blocks and of Adam, written for the vectors of the processor; the best version is chosen when the library loads |
 | Graph | [graph.hpp](../PPOKit/engine/ppokit/graph/graph.hpp) | blocks wired port to port; a pass allocates nothing |
 | Adam | [adam.hpp](../PPOKit/engine/ppokit/graph/adam.hpp) | the optimizer and the clipping of gradients |
 | PPO learner | [graph_learner.hpp](../PPOKit/engine/ppokit/graph/graph_learner.hpp) | one agent: decisions, update, checkpoint |
 | MAPPO learner | [team_graph_learner.hpp](../PPOKit/engine/ppokit/graph/team_graph_learner.hpp), [hosted_trainer.hpp](../PPOKit/engine/ppokit/runtime/hosted_trainer.hpp) | a team: who is present, what the critic sees, update |
-| Update | [ppo_update_engine.hpp](../PPOKit/engine/ppokit/runtime/ppo_update_engine.hpp) | the order of the samples and of the epochs, for both |
+| DQN learner | [dqn_algorithm.hpp](../PPOKit/engine/ppokit/algorithms/dqn_algorithm.hpp) | one agent: the memory of past steps, exploration, target network, update |
+| Algorithms | [algorithm.hpp](../PPOKit/engine/ppokit/algorithms/algorithm.hpp), [registry.hpp](../PPOKit/engine/ppokit/algorithms/registry.hpp) | what `training.json` calls `algorithm`: the interface and the table of names |
+| Update | [ppo_update_engine.hpp](../PPOKit/engine/ppokit/runtime/ppo_update_engine.hpp) | the order of the samples and of the epochs, for PPO and MAPPO |
 | Formulas | [core/](../PPOKit/engine/ppokit/core), [heads/](../PPOKit/engine/ppokit/heads) | GAE, clipped objective, schedules, normalizations, Gaussian, Bernoulli and categorical actions |
 
 ### One update
@@ -355,7 +366,7 @@ flowchart LR
   end
   subgraph shipped["What we ship"]
     direction LR
-    run["ppokit-run"] --> net["ppokit_graph_network"] --> ours["PPOKit engine<br/>our networks, PPO, MAPPO, Adam"]
+    run["ppokit-run"] --> net["ppokit_graph_network"] --> ours["PPOKit engine<br/>our networks, PPO, MAPPO, DQN, Adam"]
   end
   classDef user fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#0f172a
   classDef prog fill:#fef3c7,stroke:#d97706,stroke-width:2px,color:#0f172a
@@ -391,6 +402,7 @@ check that both learn, not a comparison of their numbers.
 | a block of your own | [component/sdk.hpp](../PPOKit/include/ppokit/component/sdk.hpp), then name its library in `network.json` | none. A block with a memory is refused, and `export` refuses all of them |
 | a block for everyone | see the list below | yes |
 | a training setting | [ppo_parameter_specs.hpp](../PPOKit/engine/ppokit/core/ppo_parameter_specs.hpp): name, limits and default | yes, then the learner that reads it |
+| a learning algorithm | the [five steps](reference/algorithms.md#add-an-algorithm), then its line in the catalog of Studio, [algorithm_catalog.cpp](../Studio/editor/training/algorithm_catalog.cpp) | a new brick; the others do not change |
 | another learning engine | a library that answers [network_abi.h](../PPOKit/include/ppokit/network/network_abi.h), with [team_sdk.hpp](../PPOKit/include/ppokit/network/team_sdk.hpp) for a team; named in `project.json` | none, but no X-ray nor `export` |
 | a command | [Tools/run](../Tools/run) | none |
 | a page of Studio | its logic in [Studio/editor](../Studio/editor), tested without a window; its drawing in [Studio/views](../Studio/views) | none |
@@ -402,9 +414,6 @@ A block for everyone touches these places, in this order:
 3. the editor, in [graph_document.cpp](../Studio/editor/documents/graph_document.cpp) and [graph_editor_view.cpp](../Studio/views/graph_editor_view.cpp);
 4. the C export, in [policy_export.cpp](../Tools/run/policy_export.cpp);
 5. its tests, in [PPOKit/tests/graph](../PPOKit/tests/graph) and [Tools/tests/export](../Tools/tests/export).
-
-**There is no socket for another algorithm yet.** `training.json` describes PPO only, and the network interface follows it: fill a rollout,
-then update. An algorithm of another family, such as SAC, needs either its own network library or a change of the engine.
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit
 SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

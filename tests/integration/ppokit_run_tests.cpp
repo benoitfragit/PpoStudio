@@ -2693,7 +2693,8 @@ void RefusalsTheStudioExplains(fs::path const& root)
     ppokit::ipc::Supervisor supervisor;
     auto owner = std::async(std::launch::async, [&] {
         return Run("train --updates 100000 --max-seconds 15 --control " + supervisor.Endpoint() + at); });
-    Check(PollUntil(supervisor, [&] { return supervisor.Connected(); }), "the training that holds the project started");
+    Check(PollUntil(supervisor, [&] { return supervisor.Connected() && JournaledUpdates(project) >= 2; }),
+        "the training that holds the project started");
     Check(explained("train --updates 1").cause == FailureCause::AlreadyTraining, "a second training on the project: already training");
     Check(explained("timeline").cause == FailureCause::AlreadyTraining, "a timeline during a training: already training");
     supervisor.Request(ppokit::ipc::Command::Stop);
@@ -3204,16 +3205,20 @@ void StoppedCollectionLeavesItsCampaign(fs::path const& root)
 {
     fs::path const project = MakeProject(root / "stopped-collection", 100.0);
     WriteSuite(project, "campaign", ">= 0", 1);
-    std::ofstream(project / "slow-step.fixture") << "";
+    // The training waits in the middle of its second collection, once the first campaign is played.
+    auto const rollout = ReadJson(project / "training.json").at("ppo").at("rollout_steps").get<std::uint64_t>();
+    std::ofstream(project / "hold-step.fixture") << rollout + rollout / 2;
     fs::path const output = root / "stopped-collection.txt";
     pid_t const child = StartRunner({"train", "--updates", "100000", "--fresh", "--project", project.string()}, output);
-    bool played = child > 0 && WaitForUpdates(project, 1);
-    for (int poll = 0; poll < ChildPolls && played && JournaledCampaigns(project).empty(); ++poll)
+    for (int poll = 0; poll < ChildPolls && child > 0 && !fs::exists(project / "held.txt"); ++poll)
         std::this_thread::sleep_for(ChildPoll);
+    Check(JournaledCampaigns(project) == std::vector<std::string>{"campaign@1"}, "the first update has its campaign");
     kill(child, SIGTERM);
+    std::ofstream(project / "release.txt") << "";
     Outcome const stopped = FinishRunner(child, output);
     Json const generation = ReadJson(project / "checkpoints" / "generation.json");
-    Check(stopped.code == 0 && generation.value("pending_campaigns", Json()) == Json::array({"campaign"}),
+    Check(stopped.code == 0 && generation.at("update") == 2
+            && generation.value("pending_campaigns", Json()) == Json::array({"campaign"}),
         "the checkpoint of the stop names the campaign it still waits for: " + generation.dump() + stopped.output);
 }
 

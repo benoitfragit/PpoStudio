@@ -1032,7 +1032,7 @@ void TrainingDashboardView::DrawLearning()
     }
     if (metricSeries_.empty())
     {
-        MutedWrapped("No update yet: the statistics of PPO come with the first one.");
+        MutedWrapped("No update yet: the training statistics come with the first one.");
         return;
     }
     for (editor::LearningQuestion const& question : questions_)

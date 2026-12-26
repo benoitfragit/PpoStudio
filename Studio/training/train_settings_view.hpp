@@ -66,7 +66,7 @@ public:
     /** @brief The name the page gives to a setting. */
     static char const* Label(core::PpoParameter parameter);
     /** @brief The value widget of a setting, for the item width of the pages; true when the user changed the value. */
-    static bool DrawValue(core::PpoParameter parameter, double& value);
+    static bool DrawValue(core::PpoParameterSpec const& spec, double& value);
     /**
      * @brief Draws the page with its section "Find good settings" (after ShowTune).
      * @param context What runs and what the project has.
@@ -121,6 +121,11 @@ private:
     std::size_t AdvancedCount() const;
     /** @brief The settings that act on this project, main ones first: those a trial can change. `idle` ones do not act. */
     std::vector<core::PpoParameter> ActingSettings(std::vector<core::PpoParameter> const& idle) const;
+    /** @brief The list of the algorithms. */
+    void DrawAlgorithm();
+    /** @brief The settings of another algorithm, in place of those of PPO. */
+    void DrawOwnSettings(editor::AlgorithmEntry const& algorithm);
+    void DrawOwnRow(editor::AlgorithmEntry const& algorithm, std::size_t index);
     /** @brief The row of the probes: on or off, and their interval. */
     void DrawProbes();
     /** @brief Recomputes the remarks and the warned parameters (when the document changed). */

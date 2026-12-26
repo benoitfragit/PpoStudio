@@ -5,6 +5,7 @@
  * @brief Dashboard curves from a journal (gaps for missing values), the journal followed as it grows, and
  *        the help texts.
  */
+#include "ppokit/core/dqn_settings.hpp"
 #include "ppokit/editor/ppo_help.hpp"
 #include "ppokit/editor/run_log_follower.hpp"
 #include "ppokit/editor/run_series.hpp"
@@ -321,7 +322,8 @@ void Help()
 {
     bool documented = true;
     for (auto const* list :
-        {&editor::PpoParameterHelp(), &editor::PpoMetricHelp(), &editor::RewardViewHelp(), &editor::ProbeHelp()})
+        {&editor::PpoParameterHelp(), &editor::DqnParameterHelp(), &editor::PpoMetricHelp(), &editor::RewardViewHelp(),
+            &editor::ProbeHelp()})
     {
         for (editor::HelpEntry const& entry : *list)
         {
@@ -346,6 +348,16 @@ void Help()
     {
         covered = covered && editor::FindHelp(name) != nullptr;
     }
+    for (auto const& [name, value] : runtime::DqnMetrics(ppokit::core::UpdateStatistics{}))
+    {
+        covered = covered && editor::FindHelp(name) != nullptr;
+    }
+    bool dqnOrdered = editor::DqnParameterHelp().size() == ppokit::core::DqnParameterCount;
+    for (std::size_t index = 0; dqnOrdered && index < ppokit::core::DqnParameterCount; ++index)
+    {
+        dqnOrdered = std::string(editor::DqnParameterHelp()[index].name) == ppokit::core::DqnParameterSpecs[index].name;
+    }
+    Check(dqnOrdered, "help: the parameters of DQN are described in the order of their catalog");
     for (auto const& [name, value] : runtime::OptimizerMetrics(0.0, 0.0, 0.0, 0.0))
     {
         covered = covered && editor::FindHelp(name) != nullptr;

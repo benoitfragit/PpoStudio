@@ -23,6 +23,7 @@ add_library(ppokit_editor STATIC
     training/settings_layout.cpp
     training/train_start.cpp
     training/live_weights.cpp
+    training/algorithm_catalog.cpp
     training/ppo_help.cpp
     training/learning_guide.cpp
     analysis/run_series.cpp

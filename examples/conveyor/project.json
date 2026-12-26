@@ -1,0 +1,12 @@
+{
+  "schema": "ppokit.project/1",
+  "name": "conveyor",
+  "controlProtocol": "udp/1",
+  "program": {
+    "executable": "ppokit-run",
+    "train": ["train", "--project", "{project}", "--updates", "60", "--history-every", "5"],
+    "evaluate": ["eval", "--project", "{project}"],
+    "inference": ["play", "--project", "{project}", "--realtime", "--step-seconds", "0.25"]
+  },
+  "libraries": { "environment": "conveyor_environment", "network": "ppokit_graph_network" }
+}

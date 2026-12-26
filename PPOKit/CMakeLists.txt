@@ -76,7 +76,14 @@ endif()
 add_library(ppokit_engine STATIC src/schema/task_codegen.cpp src/schema/network_schema.cpp src/schema/train_schema.cpp
     src/schema/block_graph_schema.cpp src/runtime/run_log.cpp src/runtime/run_state.cpp src/runtime/writer_lock.cpp
     src/runtime/observers.cpp src/runtime/publication.cpp src/runtime/step_pool.cpp src/runtime/history.cpp
-    src/ipc/control.cpp)
+    src/ipc/control.cpp src/kernels/kernels.cpp src/kernels/kernels_baseline.cpp src/kernels/kernels_avx2.cpp
+    src/kernels/kernels_avx512.cpp)
+# The loops of the blocks, once per vector length; the processor picks one when a program starts. MSVC
+# compiles these instructions without an option. Another processor than x86 uses the baseline alone.
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i[3-6]86)$")
+    set_source_files_properties(src/kernels/kernels_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2")
+    set_source_files_properties(src/kernels/kernels_avx512.cpp PROPERTIES COMPILE_OPTIONS "-mavx512f")
+endif()
 target_include_directories(ppokit_engine PUBLIC "${PPOKIT_ENGINE_DIR}")
 target_link_libraries(ppokit_engine PUBLIC PPOKit::Core PPOKit::Schema PPOKit::Training PPOKit::Artifacts PPOKit::Live
     Threads::Threads PRIVATE nlohmann_json::nlohmann_json)
@@ -87,8 +94,8 @@ add_library(ppokit_graph_network SHARED src/network/graph_network_library.cpp sr
 target_compile_definitions(ppokit_graph_network PRIVATE PPOKIT_DYNAMIC_GRAPH=1
     PPOKIT_PROGRAM_REGISTRY="${PPOSTUDIO_PROGRAM_REGISTRY}")
 target_link_libraries(ppokit_graph_network PRIVATE ppokit_engine nlohmann_json::nlohmann_json)
-# Nothing reads errno after a square root: without it the loop of an Adam step can be vectorized.
-# Only for this library, which training runs in. IEEE square roots: the results are the same bytes.
+# Nothing reads errno after a square root: without it a loop with one can be vectorized. Only for this library,
+# which training runs in. IEEE square roots: the results are the same bytes. The step of Adam is in src/kernels/.
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(ppokit_graph_network PRIVATE -fno-math-errno)
 endif()

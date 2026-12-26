@@ -65,8 +65,9 @@ constexpr double BarHeight = 28.0;
 constexpr double Percent = 100.0;
 constexpr double SecondsPerMinute = 60.0;
 
-/** @brief The PPO statistics charted, in display order (the KL falls back to max_approx_kl). */
-constexpr char const* ChartedMetrics[] = {"approx_kl", "clip_fraction", "entropy", "explained_variance", "value_loss"};
+/** @brief The statistics of PPO and of DQN charted, in display order (the KL falls back to max_approx_kl). */
+constexpr char const* ChartedMetrics[] = {"approx_kl", "clip_fraction", "entropy", "explained_variance", "value_loss",
+    "action_value_mean", "exploration"};
 constexpr char const* KlFallback = "max_approx_kl";
 
 /** @brief The parts of the time of an update, as the `timing` block names them. */
@@ -78,6 +79,8 @@ constexpr char const* UpdateSeconds = "update_seconds";
 constexpr char const* StepsPerSecond = "environment_steps_per_second";
 /** @brief A statistic only a team (MAPPO) learner journals: its presence tells a team run. */
 constexpr char const* TeamOnlyMetric = "learnable_rows";
+/** @brief A statistic only DQN journals. */
+constexpr char const* DqnOnlyMetric = "exploration";
 
 constexpr char const* Style = R"css(
 :root{--bg:#fbfbfa;--fg:#1f2328;--muted:#5d646d;--card:#ffffff;--border:#d9dce0;--line:#2a6fdb;--ref:#b3541e;
@@ -280,8 +283,13 @@ std::string HeaderSection(runtime::RunLog const& log, RunReportOptions const& op
     html += Fact(IsTeamJournal(log) ? "Agent steps" : "Environment steps", std::to_string(steps));
     html += Fact("Episodes ended", std::to_string(episodes));
     html += "</dl>";
-    html += "<p class=\"muted\">A PPO run alternates two phases: it collects steps of the environment with the current "
-            "policy, then updates the policy and its critic from them. Each update is one point on the curves below.</p>";
+    html += "<p class=\"muted\">";
+    html += NamedValue(last.ppo, DqnOnlyMetric)
+        ? "A DQN run alternates two phases: it collects steps of the environment into its replay memory, then teaches the "
+          "network from steps drawn in that memory."
+        : "A PPO run alternates two phases: it collects steps of the environment with the current "
+          "policy, then updates the policy and its critic from them.";
+    html += " Each update is one point on the curves below.</p>";
     html += "</header>";
     return html;
 }
@@ -341,7 +349,7 @@ std::string VerdictSection(RunSummary const& summary, std::vector<HealthCard> co
     }
     if (!questions.empty())
     {
-        html += "<h3>What the PPO statistics say</h3>";
+        html += "<h3>What the training statistics say</h3>";
         for (LearningQuestion const& question : questions)
         {
             html += QuestionHtml(question);

@@ -158,7 +158,7 @@ void SeedTrialPanel::DrawFields(TuneContext const& context, std::vector<core::Pp
 
     std::string const now = "now " + editor::SeedTrialValue(trial_.parameter, trial_.current);
     SettingLabel("Value to try", "Compared with the current value.");
-    (void)TrainSettingsView::DrawValue(trial_.parameter, trial_.tried);
+    (void)TrainSettingsView::DrawValue(core::SpecOf(trial_.parameter), trial_.tried);
     SettingState(SettingMark::None, now.c_str());
 
     SettingLabel("Seeds", "Trainings per value. At least 6; more seeds show smaller differences.");

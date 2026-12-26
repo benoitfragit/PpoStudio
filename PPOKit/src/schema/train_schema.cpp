@@ -53,12 +53,13 @@ std::size_t EditDistance(std::string_view a, std::string_view b)
     return previous[b.size()];
 }
 
-/** @brief "unknown PPO parameter", with the closest name when it is a likely typo. */
-std::string UnknownParameterMessage(std::string const& name)
+/** @brief "unknown <algorithm> parameter", with the closest name when it is a likely typo. */
+template<typename Specs>
+std::string UnknownParameterMessage(char const* algorithm, Specs const& specs, std::string const& name)
 {
     std::string closest;
     std::size_t best = 4; // farther than three edits is not a typo
-    for (core::PpoParameterSpec const& spec : core::PpoParameterSpecs)
+    for (core::PpoParameterSpec const& spec : specs)
     {
         std::size_t const distance = EditDistance(name, spec.name);
         if (distance < best)
@@ -67,7 +68,7 @@ std::string UnknownParameterMessage(std::string const& name)
             closest = spec.name;
         }
     }
-    std::string message = "unknown PPO parameter";
+    std::string message = std::string("unknown ") + algorithm + " parameter";
     if (!closest.empty())
     {
         message += " (did you mean '" + closest + "'?)";
@@ -88,10 +89,9 @@ std::string Shown(double value)
  * @brief The environments stepped together share the rollout equally: its steps are a
  *        multiple of their number. The message proposes the nearest rollouts that are.
  */
-void RequireSharedRollout(core::PpoParameterValues const& values, ErrorReporter const& errors)
+void RequireSharedRollout(std::string const& section, std::size_t rollout, std::size_t environments,
+    ErrorReporter const& errors)
 {
-    std::size_t const rollout = values.RolloutSteps();
-    std::size_t const environments = values.Environments();
     if (rollout % environments == 0)
     {
         return;
@@ -102,17 +102,20 @@ void RequireSharedRollout(core::PpoParameterValues const& values, ErrorReporter 
     {
         proposal = "rollout_steps " + std::to_string(below) + " or " + std::to_string(below + environments);
     }
-    errors.Fail("ppo.environments", std::to_string(environments) + " environments cannot share "
+    errors.Fail(section + ".environments", std::to_string(environments) + " environments cannot share "
         + std::to_string(rollout) + " rollout steps equally: use " + proposal
         + ", or a number of environments that divides the rollout");
 }
 
 /** @brief A parameter with choices: one of their names, as a string. @return Its index. */
-double ReadChoice(core::PpoParameter parameter, Json const& value, std::string const& path, ErrorReporter const& errors)
+double ReadChoice(core::PpoParameterSpec const& spec, Json const& value, std::string const& path,
+    ErrorReporter const& errors)
 {
-    core::PpoParameterSpec const& spec = core::SpecOf(parameter);
-    std::optional<std::size_t> const choice =
-        value.is_string() ? core::FindChoice(parameter, value.get<std::string>()) : std::nullopt;
+    std::optional<std::size_t> choice;
+    for (std::size_t index = 0; value.is_string() && index < spec.choiceCount; ++index)
+    {
+        if (value.get<std::string>() == spec.choices[index]) choice = index;
+    }
     if (!choice)
     {
         std::string expected;
@@ -126,6 +129,26 @@ double ReadChoice(core::PpoParameter parameter, Json const& value, std::string c
     return static_cast<double>(*choice);
 }
 
+/** @brief A parameter of the catalog: one of its choices, or a finite number in range, whole when needed. */
+double ReadParameter(core::PpoParameterSpec const& spec, Json const& value, std::string const& path,
+    ErrorReporter const& errors)
+{
+    if (spec.choices != nullptr)
+    {
+        return ReadChoice(spec, value, path, errors);
+    }
+    double const number = RequireFiniteNumber(value, path, errors);
+    if (number < spec.minimum || number > spec.maximum)
+    {
+        errors.Fail(path, Shown(number) + " is outside [" + Shown(spec.minimum) + ", " + Shown(spec.maximum) + "]");
+    }
+    if (spec.integral && std::floor(number) != number)
+    {
+        errors.Fail(path, "expected a whole number, got " + Shown(number));
+    }
+    return number;
+}
+
 /** @brief The "ppo" object: known names only, each value finite, in range and whole when needed. */
 core::PpoParameterValues ReadPpoSection(Json const& section, ErrorReporter const& errors)
 {
@@ -137,24 +160,9 @@ core::PpoParameterValues ReadPpoSection(Json const& section, ErrorReporter const
         auto const parameter = core::FindPpoParameter(name);
         if (!parameter)
         {
-            errors.Fail(path, UnknownParameterMessage(name));
+            errors.Fail(path, UnknownParameterMessage("PPO", core::PpoParameterSpecs, name));
         }
-        core::PpoParameterSpec const& spec = core::SpecOf(*parameter);
-        if (spec.choices != nullptr)
-        {
-            values.Set(*parameter, ReadChoice(*parameter, value, path, errors));
-            continue;
-        }
-        double const number = RequireFiniteNumber(value, path, errors);
-        if (number < spec.minimum || number > spec.maximum)
-        {
-            errors.Fail(path, Shown(number) + " is outside [" + Shown(spec.minimum) + ", " + Shown(spec.maximum) + "]");
-        }
-        if (spec.integral && std::floor(number) != number)
-        {
-            errors.Fail(path, "expected a whole number, got " + Shown(number));
-        }
-        values.Set(*parameter, number);
+        values.Set(*parameter, ReadParameter(core::SpecOf(*parameter), value, path, errors));
     }
     try
     {
@@ -164,8 +172,42 @@ core::PpoParameterValues ReadPpoSection(Json const& section, ErrorReporter const
     {
         errors.Fail("ppo", error.what());
     }
-    RequireSharedRollout(values, errors);
+    RequireSharedRollout("ppo", values.RolloutSteps(), values.Environments(), errors);
     return values;
+}
+
+/** @brief The "dqn" object, read as the "ppo" one. */
+core::DqnSettings ReadDqnSection(Json const& section, ErrorReporter const& errors)
+{
+    RequireObject(section, "dqn", errors);
+    core::DqnSettings values;
+    for (auto const& [name, value] : section.items())
+    {
+        std::string const path = detail::ChildPath("dqn", name);
+        std::size_t index = 0;
+        while (index < core::DqnParameterCount && name != core::DqnParameterSpecs[index].name) ++index;
+        if (index == core::DqnParameterCount)
+        {
+            errors.Fail(path, UnknownParameterMessage("DQN", core::DqnParameterSpecs, name));
+        }
+        values.Set(static_cast<core::DqnParameter>(index),
+            ReadParameter(core::DqnParameterSpecs[index], value, path, errors));
+    }
+    RequireSharedRollout("dqn", values.Whole(core::DqnParameter::RolloutSteps),
+        values.Whole(core::DqnParameter::Environments), errors);
+    return values;
+}
+
+/** @brief The "algorithm" key: one of the names that exist. */
+std::string ReadAlgorithm(Json const& value, ErrorReporter const& errors)
+{
+    std::string known;
+    for (char const* const name : TrainingAlgorithms)
+    {
+        if (value == name) return name;
+        known += std::string(known.empty() ? "" : ", ") + "\"" + name + "\"";
+    }
+    errors.Fail("algorithm", "expected one of " + known);
 }
 
 /** @brief The "probes" object: `every`, a positive number of updates. */
@@ -254,9 +296,21 @@ TrainingPlan ParseTrainingPlan(std::string_view text, std::string_view sourceNam
         errors.Fail("curriculum", "a curriculum is not declared in this file: its stages go in the curriculum file "
             "of the project (project.json \"externalCurriculum\": \"curriculum.json\")");
     }
-    RequireKnownKeys(root, {"schema", "ppo", "optimizer", "probes"}, "", errors);
+    RequireKnownKeys(root, {"schema", "algorithm", "ppo", "dqn", "optimizer", "probes"}, "", errors);
     RequireTrainingSchema(root, errors);
     TrainingPlan plan;
+    if (root.contains("algorithm"))
+    {
+        plan.algorithm = ReadAlgorithm(root.at("algorithm"), errors);
+    }
+    if (root.contains("dqn"))
+    {
+        plan.dqn = ReadDqnSection(root.at("dqn"), errors);
+        if (!plan.Dqn())
+        {
+            errors.Fail("dqn", "these parameters are read only with \"algorithm\": \"dqn\"");
+        }
+    }
     if (root.contains("ppo"))
     {
         plan.ppo = ReadPpoSection(root.at("ppo"), errors);

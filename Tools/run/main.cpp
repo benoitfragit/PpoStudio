@@ -645,6 +645,8 @@ struct RunSetup final
     schema::Project project;
     schema::TaskSchema task;
     schema::BlockGraphSchema graphs;
+    /** @brief training.json, or its defaults without one; the values below are read from it. */
+    schema::TrainingPlan plan;
     core::PpoSettings settings;
     /** @brief training.json "sequence_length": the sequences a network with memory is trained through. */
     std::size_t sequenceLength = tools::XrayProbeSetup::DefaultSequenceLength;
@@ -764,11 +766,11 @@ RunSetup Prepare(Options& options)
     }
     if (fs::exists(setup.project.Training()))
     {
-        core::PpoParameterValues const ppo = schema::LoadTrainingPlan(setup.project.Training()).ppo;
-        setup.settings = ppo.Settings();
-        setup.sequenceLength = ppo.SequenceLength();
-        setup.environments = ppo.Environments();
-        setup.rolloutSteps = ppo.RolloutSteps();
+        setup.plan = schema::LoadTrainingPlan(setup.project.Training());
+        setup.settings = setup.plan.Settings();
+        setup.sequenceLength = setup.plan.SequenceLength();
+        setup.environments = setup.plan.Environments();
+        setup.rolloutSteps = setup.plan.RolloutSteps();
     }
     setup.environment = environment::EnvironmentLibrary::OpenFor(setup.project, environment);
     setup.network = network::NetworkLibrary::Open(
@@ -1021,7 +1023,7 @@ void AppendTimes(runtime::NamedValues& metrics, CollectionTimes const& times)
 }
 
 /** @brief A single agent's update, in the journal's names. */
-runtime::NamedValues Metrics(PpokitUpdateStatistics const& statistics)
+runtime::NamedValues Metrics(PpokitUpdateStatistics const& statistics, bool dqn)
 {
     core::UpdateStatistics converted;
     converted.updates = statistics.updates;
@@ -1041,7 +1043,7 @@ runtime::NamedValues Metrics(PpokitUpdateStatistics const& statistics)
     converted.valueMean = statistics.valueMean;
     converted.valueDeviation = statistics.valueDeviation;
     converted.normalizationKl = statistics.normalizationKl;
-    return runtime::PpoMetrics(converted);
+    return dqn ? runtime::DqnMetrics(converted) : runtime::PpoMetrics(converted);
 }
 
 /** @brief A team learner's update, in the journal's names (those of an in-process team learner). */
@@ -2188,7 +2190,7 @@ public:
     virtual void Load(fs::path const& trainingFile) = 0;
     virtual std::uint64_t Updates() const = 0;
     /** @brief The PPO settings of the journal header (`plan`: training.json's). */
-    virtual runtime::NamedValues SettingsValues(core::PpoSettings const& plan) const = 0;
+    virtual runtime::NamedValues SettingsValues(schema::TrainingPlan const& plan) const = 0;
     /** @brief The update's metrics, in the journal's names. */
     virtual runtime::NamedValues UpdateMetrics(PpokitUpdateStatistics const& statistics) const = 0;
     /** @brief Probes of the last update, when the learner made some. */
@@ -2203,8 +2205,8 @@ public:
 class SingleTrainee final : public Trainee
 {
 public:
-    SingleTrainee(RunSetupNetwork const& network, fs::path const& project, std::uint32_t probeEvery)
-        : learner_(network, project), probeEvery_(probeEvery),
+    SingleTrainee(RunSetupNetwork const& network, fs::path const& project, std::uint32_t probeEvery, bool dqn)
+        : learner_(network, project), probeEvery_(probeEvery), dqn_(dqn),
           undoesFailedUpdates_(network::UndoesFailedUpdates(network->Info().backend)),
           logProbabilities_(learner_.Environments()), values_(learner_.Environments()),
           nextValues_(learner_.Environments()), observations_(learner_.Environments()),
@@ -2260,13 +2262,13 @@ public:
     bool UndoesFailedUpdates() const override { return undoesFailedUpdates_; }
     void Load(fs::path const& trainingFile) override { learner_.Load(trainingFile); }
     std::uint64_t Updates() const override { return learner_.Updates(); }
-    runtime::NamedValues SettingsValues(core::PpoSettings const& plan) const override
+    runtime::NamedValues SettingsValues(schema::TrainingPlan const& plan) const override
     {
-        return runtime::PpoSettingsValues(plan);
+        return runtime::SettingsValues(plan);
     }
     runtime::NamedValues UpdateMetrics(PpokitUpdateStatistics const& statistics) const override
     {
-        return Metrics(statistics);
+        return Metrics(statistics, dqn_);
     }
     std::vector<runtime::ProbeRecord> UpdateProbes(std::uint64_t update) const override
     {
@@ -2341,6 +2343,7 @@ private:
 
     network::Learner learner_;
     std::uint32_t const probeEvery_;
+    bool const dqn_;
     /** @brief The backend undoes a failed update (network::UndoesFailedUpdates). */
     bool undoesFailedUpdates_ = false;
     /** @brief What the learner decided for each environment, kept until its step is recorded. */
@@ -2429,20 +2432,21 @@ public:
     bool UndoesFailedUpdates() const override { return undoesFailedUpdates_; }
     void Load(fs::path const& trainingFile) override { learner_.Load(trainingFile); }
     std::uint64_t Updates() const override { return learner_.Updates(); }
-    runtime::NamedValues SettingsValues(core::PpoSettings const& plan) const override
+    runtime::NamedValues SettingsValues(schema::TrainingPlan const& plan) const override
     {
         auto values = TeamSettingsValues(learner_.Settings());
+        core::PpoSettings const settings = plan.Settings();
         if (graphBackend_)
         {
             // These graph optimizer and distribution settings come from training.json;
             // native team backends may instead own their settings independently.
-            values.emplace_back("target_kl", plan.targetKl);
-            values.emplace_back("max_gradient_norm", plan.maxGradientNorm);
-            values.emplace_back("actor_learning_rate", plan.actorLearningRate);
-            values.emplace_back("critic_learning_rate", plan.criticLearningRate);
-            values.emplace_back("initial_log_std", plan.initialLogStd);
-            values.emplace_back("minimum_log_std", plan.minimumLogStd);
-            values.emplace_back("maximum_log_std", plan.maximumLogStd);
+            values.emplace_back("target_kl", settings.targetKl);
+            values.emplace_back("max_gradient_norm", settings.maxGradientNorm);
+            values.emplace_back("actor_learning_rate", settings.actorLearningRate);
+            values.emplace_back("critic_learning_rate", settings.criticLearningRate);
+            values.emplace_back("initial_log_std", settings.initialLogStd);
+            values.emplace_back("minimum_log_std", settings.minimumLogStd);
+            values.emplace_back("maximum_log_std", settings.maximumLogStd);
         }
         return values;
     }
@@ -2512,7 +2516,7 @@ std::unique_ptr<Trainee> CreateTrainee(RunSetup const& setup, std::uint32_t prob
     {
         return std::make_unique<TeamTrainee>(network, project, setup.rolloutSteps);
     }
-    return std::make_unique<SingleTrainee>(network, project, probeEvery);
+    return std::make_unique<SingleTrainee>(network, project, probeEvery, setup.plan.Dqn());
 }
 
 /**
@@ -3359,7 +3363,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         header.channels.push_back(
             {setup.task.rewards[channel].name, setup.task.rewards[channel].label, weights[channel]});
     }
-    header.settings = trainee->SettingsValues(setup.settings);
+    header.settings = trainee->SettingsValues(setup.plan);
     header.settings.emplace_back("environment_seed", static_cast<double>(environmentSeed));
     header.settings.emplace_back("checkpoint_every", static_cast<double>(saveEvery));
     // A run of one environment keeps the journal it always wrote.
@@ -4120,6 +4124,7 @@ tools::XrayProbeSetup XrayProbeSetupFor(RunSetup const& setup, fs::path const& p
     probe.graphs = &setup.graphs;
     probe.settings = setup.settings;
     probe.sequenceLength = setup.sequenceLength;
+    probe.trainsCritic = !setup.plan.Dqn();
     probe.policyFile = policyFile;
     probe.trainingFile = tools::TrainingArtifactFor(setup.project, policyFile);
     return probe;
@@ -4783,7 +4788,7 @@ int Bench(RunSetup const& setup, Options const& options, fs::path const& source)
         document["schema"] = "ppokit.bench/1";
         document["task"] = setup.task.name;
         document["project"] = fs::absolute(source).lexically_normal().generic_string();
-        document["learner"] = team ? "mappo" : "ppo";
+        document["learner"] = setup.plan.AlgorithmFor(team);
         document["seed"] = setup.settings.seed;
         document["updates"] = updates;
         document["environments"] = environments.Count();

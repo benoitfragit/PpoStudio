@@ -494,6 +494,9 @@ private:
     /** @brief Storage of the batches, once: the graphs, their inputs and the gathered gradients. */
     void ReserveBatches()
     {
+        // An update reads the gradients of the parameters only.
+        actor_.SkipInputGradients();
+        critic_.SkipInputGradients();
         actor_.Reserve(BatchRows);
         critic_.Reserve(BatchRows);
         actorInputs_.Reserve(BatchRows);

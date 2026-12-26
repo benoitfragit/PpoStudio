@@ -1,5 +1,13 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+add_executable(PPOKitKernelsTests graph/kernels_tests.cpp)
+target_link_libraries(PPOKitKernelsTests PRIVATE PPOKit::Core)
+add_test(NAME PPOKitKernelsTests COMMAND PPOKitKernelsTests)
+
+add_executable(PPOKitDqnTests graph/dqn_tests.cpp)
+target_link_libraries(PPOKitDqnTests PRIVATE PPOKit::Schema PPOKit::Core PPOKit::Artifacts)
+add_test(NAME PPOKitDqnTests COMMAND PPOKitDqnTests)
+
 add_executable(PPOKitGraphBlocksTests graph/graph_blocks_tests.cpp)
 target_link_libraries(PPOKitGraphBlocksTests PRIVATE PPOKit::Core Threads::Threads)
 add_test(NAME PPOKitGraphBlocksTests COMMAND PPOKitGraphBlocksTests)

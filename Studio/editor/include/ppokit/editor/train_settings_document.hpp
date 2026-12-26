@@ -3,7 +3,7 @@
 /**
  * @file include/ppokit/editor/train_settings_document.hpp
  * @brief The PPO parameters and probes of a train.json, as the studio edits them (no GUI).
- * @details The document holds the "ppo" and "probes" sections of the file. Every other
+ * @details The document holds the "algorithm" key, the "ppo" and "probes" sections, and that of the algorithm. Every other
  * section is kept exactly as it was. A parameter is either set in the file or
  * left to its default: Reset removes it from the file rather than writing the default,
  * so that a later change of default reaches every run that did not choose a value.
@@ -14,6 +14,7 @@
 #pragma once
 
 #include "ppokit/core/ppo_parameters.hpp"
+#include "ppokit/editor/algorithm_catalog.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -53,6 +54,17 @@ public:
     void Set(core::PpoParameter parameter, double value, bool continuing = false);
     /** @brief Back to the default: the parameter leaves the file. */
     void Reset(core::PpoParameter parameter);
+    /** @brief The algorithm the file names when it has settings of its own; null for PPO and MAPPO. */
+    AlgorithmEntry const* Algorithm() const noexcept { return own_.algorithm; }
+    /** @brief Chooses an entry of AlgorithmCatalog, or null for PPO. The settings of the others wait until the file is closed. */
+    void UseAlgorithm(AlgorithmEntry const* algorithm);
+    /** @brief The settings of Algorithm(), by their position in its catalog: as those of PPO above. */
+    double OwnValue(std::size_t index) const { return Own().values.at(index); }
+    bool OwnIsSet(std::size_t index) const { return Own().set.at(index); }
+    std::vector<double> const& OwnValues() const { return Own().values; }
+    void SetOwn(std::size_t index, double value, bool continuing = false);
+    void ResetOwn(std::size_t index);
+
     /** @brief Every parameter back to its default. */
     void ResetAll();
 
@@ -75,26 +87,45 @@ public:
     void Save(std::filesystem::path const& path);
 
 private:
+    struct Settings final
+    {
+        std::vector<double> values;
+        std::vector<bool> set;
+    };
+    /** @brief The choice of an algorithm, and the settings of each entry of AlgorithmCatalog. */
+    struct OwnSettings final
+    {
+        AlgorithmEntry const* algorithm = nullptr;
+        std::vector<Settings> all;
+        OwnSettings();
+        std::size_t Position() const;
+    };
+    Settings const& Own() const { return own_.all.at(own_.Position()); }
+    Settings& Own() { return own_.all.at(own_.Position()); }
+
     /** @brief What an undo restores. */
     struct State final
     {
         core::PpoParameterValues values;
         std::array<bool, core::PpoParameterCount> set{};
         std::size_t probeEvery = 0;
+        OwnSettings own;
     };
 
     static std::size_t Index(core::PpoParameter parameter) noexcept { return static_cast<std::size_t>(parameter); }
     /** @brief Keeps the current state for Undo, before a change. */
     void Remember();
     void Restore(State const& state);
+    void ReadOwn();
     /** @brief Rebuilds text_ from the kept sections and the current values. */
     void Render();
 
-    /** @brief The file's root without its "ppo" section. */
+    /** @brief The file's root without the sections this document edits. */
     nlohmann::ordered_json others_;
     core::PpoParameterValues values_;
     std::array<bool, core::PpoParameterCount> set_{};
     std::size_t probeEvery_ = 0;
+    OwnSettings own_;
     std::string text_;
     std::string savedText_;
     std::vector<State> undo_;

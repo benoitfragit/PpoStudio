@@ -169,6 +169,74 @@ std::vector<HelpEntry> const& PpoParameterHelp()
     return entries;
 }
 
+std::vector<HelpEntry> const& DqnParameterHelp()
+{
+    static std::vector<HelpEntry> const entries{
+        {"gamma", "Discount factor (gamma)",
+            "Weight of future rewards: a reward k steps ahead counts gamma^k.",
+            "0.95 to 0.999; less when an action is paid within a few steps.",
+            "Too low: the agent ignores delayed outcomes. Too high: slower and less stable learning."},
+        {"rollout_steps", "Steps per update",
+            "Environment steps collected and stored in the replay memory before each update.",
+            "256 to 4096.",
+            "Fewer steps with the same optimizer steps reuse each observation more often."},
+        {"environments", "Environments",
+            "Copies of the environment stepped together, each with its own seed and episodes. They share the steps "
+            "of an update equally.",
+            "1 to 32.",
+            "More environments fill the replay memory with more varied episodes."},
+        {"replay_steps", "Replay memory",
+            "Number of past steps kept to learn from; the oldest leave first. It is not written in checkpoints: a "
+            "resumed training fills it again.",
+            "10,000 to 100,000.",
+            "Too small: the agent forgets rare situations. Large images take memory: lower it if the PC runs short."},
+        {"minibatch", "Minibatch size",
+            "Steps drawn at random from the replay memory for each optimizer step.",
+            "32 to 256.",
+            "Larger is steadier but slower."},
+        {"gradient_steps", "Optimizer steps per update",
+            "How many times the network learns from a minibatch after each collection.",
+            "A quarter of the steps per update, up to as many.",
+            "More learns faster from the same data, until the action values run away: watch action_value_mean."},
+        {"learning_rate", "Learning rate",
+            "Size of each Adam step of the network.",
+            "1e-4 to 1e-3.",
+            "Too high: the value loss and the action values grow without limit. Too low: flat curves."},
+        {"target_every", "Target network interval",
+            "Optimizer steps between two copies of the network into the frozen one that gives the targets.",
+            "200 to 10,000.",
+            "Raise it when the action values run away; lower it when learning is steady but slow."},
+        {"double_targets", "Double DQN",
+            "The learning network picks the next action and the frozen one gives its value: this avoids values that "
+            "are too optimistic.",
+            "On, in most problems.",
+            "Turn it off only to compare with the original DQN."},
+        {"max_gradient_norm", "Gradient norm limit",
+            "Largest global norm of the gradients of one optimizer step; a larger one is scaled down to it. 0 turns "
+            "it off.",
+            "1 to 10; 10 is the usual value.",
+            "Lower it if the value loss spikes."},
+        {"initial_exploration", "Exploration at the start",
+            "Share of the actions drawn at random during the first collection.",
+            "1: the agent tries everything.",
+            "Lower it when training continues from a good model."},
+        {"final_exploration", "Exploration at the end",
+            "Share of the actions still drawn at random once exploration has decreased. An evaluation never draws any.",
+            "0.01 to 0.1.",
+            "Lower it when one wrong action ends an episode."},
+        {"exploration_updates", "Updates of exploration",
+            "Updates over which exploration goes from its first value to its last one.",
+            "10 to 50 % of the training.",
+            "Longer when the agent settles on a poor habit."},
+        {"seed", "Seed",
+            "Fixes weights, exploration and the draws of the replay memory: two runs with the same seed and "
+            "settings are identical.",
+            "Any integer.",
+            "Compare settings over several seeds: one seed proves nothing."},
+    };
+    return entries;
+}
+
 std::vector<HelpEntry> const& PpoMetricHelp()
 {
     static std::vector<HelpEntry> const entries{
@@ -218,6 +286,14 @@ std::vector<HelpEntry> const& PpoMetricHelp()
             "Mean weighted reward per step of the rollout.",
             "Rises as the policy learns.",
             "Compare it only between runs with the same weights: a weight change moves it on its own."},
+        {"exploration", "Exploration (DQN)",
+            "Share of the actions drawn at random during the collection of the update.",
+            "Goes from initial_exploration to final_exploration.",
+            "The training return includes these random actions: judge the agent by its evaluations."},
+        {"action_value_mean", "Mean action value (DQN)",
+            "Mean of the return the network expects for the actions it learned from.",
+            "Rises, then settles near the discounted return really obtained.",
+            "Growing without limit: lower the learning rate or raise target_every."},
         {"max_approx_kl", "Largest approximate KL",
             "Largest approximate KL of the minibatches of the update.",
             "Below the target KL.",

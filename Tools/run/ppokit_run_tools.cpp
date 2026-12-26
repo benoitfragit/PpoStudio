@@ -528,7 +528,7 @@ TuneRanking ChooseRanking(eval::EvaluationSuite const& suite, std::string const&
 // ---------------------------------------------------------------------------------------------
 // ppokit-run sweep
 
-/** @brief A named set of overrides: training.json "ppo" values, or task.json reward weights. */
+/** @brief A named set of overrides: training.json "ppo" (or "dqn") values, or task.json reward weights. */
 struct Variant final
 {
     std::string name;
@@ -547,6 +547,8 @@ struct SweepSpec final
     fs::path output;
     std::uint64_t updates = 0;
     std::vector<std::uint64_t> seeds;
+    /** @brief The section of training.json the settings go to (SettingsSection). */
+    std::string section = "ppo";
     std::vector<Variant> settings;
     std::vector<Variant> weights;
     std::string suite;
@@ -560,6 +562,12 @@ struct SweepSpec final
     /** @brief "reference": the configuration the others are compared with, seed by seed; empty for a ranking alone. */
     std::optional<SweepReference> reference;
 };
+
+/** @brief The section of training.json that holds the settings and the seed of its algorithm. */
+char const* SettingsSection(Json const& training)
+{
+    return training.is_object() && training.contains("algorithm") && training.at("algorithm") == "dqn" ? "dqn" : "ppo";
+}
 
 bool IsName(std::string const& name)
 {
@@ -1132,7 +1140,9 @@ SweepSpec ReadSweep(fs::path const& path, fs::path const& project)
         }
         spec.seeds.push_back(seed.get<std::uint64_t>());
     }
-    spec.settings = ReadVariants(root, "settings", "ppo", path);
+    fs::path const training = schema::LoadProject(project).Training();
+    if (fs::exists(training)) spec.section = SettingsSection(ReadJson(training));
+    spec.settings = ReadVariants(root, "settings", spec.section.c_str(), path);
     spec.weights = ReadVariants(root, "weights", "rewards", path);
     if (!root.contains("suite") || !root.at("suite").is_string())
     {
@@ -1166,7 +1176,7 @@ struct SweepRun final
 /** @brief What a run was asked, kept in its result.json: a later --resume compares only like with like. */
 Json RunRequest(SweepSpec const& spec, SweepRun const& run)
 {
-    Json request{{"updates", spec.updates}, {"suite", spec.suite}, {"ppo", run.settings->values},
+    Json request{{"updates", spec.updates}, {"suite", spec.suite}, {spec.section, run.settings->values},
         {"rewards", run.weights->values}};
     // Without its evaluations during training, a finished run cannot tell when it passed.
     if (spec.RanksSpeed()) request["evaluates_during_training"] = true;
@@ -1187,12 +1197,12 @@ void PrepareCopy(fs::path const& base, SweepRun const& run)
     fs::remove_all(target);
     schema::Project const copy = CopyProject(base, target);
     Json training = ReadJson(copy.Training());
-    Json& ppo = training["ppo"];
+    Json& settings = training[SettingsSection(training)];
     for (auto const& item : run.settings->values.items())
     {
-        ppo[item.key()] = item.value();
+        settings[item.key()] = item.value();
     }
-    ppo["seed"] = run.seed;
+    settings["seed"] = run.seed;
     WriteJson(copy.Training(), training, "training settings of a run");
     if (!run.weights->values.empty())
     {
@@ -2361,6 +2371,11 @@ struct TuneSubject final
  */
 TuneSubject ReadTuneSubject(schema::Project const& project, TuneOptions const& options)
 {
+    if (schema::LoadTrainingPlan(project.Training()).Dqn())
+    {
+        throw std::runtime_error("tune tries settings of PPO and MAPPO, and this project trains with DQN: "
+            "compare its settings with ppokit-run sweep");
+    }
     schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
     std::vector<eval::EvaluationSuite> const suites = ProjectSuites(project, task);
     TuneSubject subject;
@@ -2609,9 +2624,9 @@ int Export(int argc, char** argv)
     setup.graphs = &graphs;
     if (fs::exists(project.Training()))
     {
-        core::PpoParameterValues const ppo = schema::LoadTrainingPlan(project.Training()).ppo;
-        setup.settings = ppo.Settings();
-        setup.sequenceLength = ppo.SequenceLength();
+        schema::TrainingPlan const plan = schema::LoadTrainingPlan(project.Training());
+        setup.settings = plan.Settings();
+        setup.sequenceLength = plan.SequenceLength();
     }
     setup.policyFile = ExportedPolicy(project, model, policy);
     if (!fs::is_regular_file(setup.policyFile))

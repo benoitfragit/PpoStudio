@@ -30,13 +30,13 @@ constexpr char const* TrainingSchemaVersion = "ppokit.train/1";
  * @brief A value as JSON: the name of a choice ("kl_adaptive"), an integer for whole-number
  *        parameters, so the file reads 4096, not 4096.0, or a number.
  */
-Json ValueJson(PpoParameter parameter, double value)
+Json ValueJson(core::PpoParameterSpec const& spec, double value)
 {
-    if (char const* const choice = core::ChoiceName(parameter, value))
+    if (char const* const choice = core::ChoiceName(spec, value))
     {
         return Json(choice);
     }
-    if (core::SpecOf(parameter).integral)
+    if (spec.integral)
     {
         return Json(static_cast<std::int64_t>(value));
     }
@@ -75,6 +75,7 @@ TrainSettingsDocument TrainSettingsDocument::Open(std::string_view text, std::st
         document.probeEvery_ = schema::ParseProbeEvery(text, sourceName);
         document.others_ = Json::parse(text);
         document.others_.erase("probes");
+        document.ReadOwn();
         if (document.others_.contains("ppo"))
         {
             for (auto const& item : document.others_.at("ppo").items())
@@ -119,9 +120,88 @@ void TrainSettingsDocument::Reset(PpoParameter parameter)
     Render();
 }
 
+TrainSettingsDocument::OwnSettings::OwnSettings()
+{
+    for (AlgorithmEntry const& entry : AlgorithmCatalog())
+    {
+        Settings settings{{}, std::vector<bool>(entry.count, false)};
+        for (std::size_t index = 0; index < entry.count; ++index) settings.values.push_back(entry.specs[index].defaultValue);
+        all.push_back(std::move(settings));
+    }
+}
+
+std::size_t TrainSettingsDocument::OwnSettings::Position() const
+{
+    if (algorithm == nullptr) throw std::logic_error("PPO has no settings of its own section");
+    return static_cast<std::size_t>(algorithm - AlgorithmCatalog().data());
+}
+
+/** @brief Takes the algorithm and its section out of the kept keys. The file is valid. */
+void TrainSettingsDocument::ReadOwn()
+{
+    std::string const name = others_.value("algorithm", "");
+    for (AlgorithmEntry const& entry : AlgorithmCatalog())
+    {
+        if (name != entry.name) continue;
+        own_.algorithm = &entry;
+        Json const section = others_.value(entry.name, Json::object());
+        for (std::size_t index = 0; index < entry.count; ++index)
+        {
+            core::PpoParameterSpec const& spec = entry.specs[index];
+            if (!section.contains(spec.name)) continue;
+            Json const& value = section.at(spec.name);
+            double number = value.is_number() ? value.get<double>() : 0.0;
+            for (std::size_t choice = 0; value.is_string() && choice < spec.choiceCount; ++choice)
+            {
+                if (value == spec.choices[choice]) number = static_cast<double>(choice);
+            }
+            Own().values[index] = number;
+            Own().set[index] = true;
+        }
+        others_.erase("algorithm");
+        others_.erase(entry.name);
+    }
+}
+
+void TrainSettingsDocument::UseAlgorithm(AlgorithmEntry const* algorithm)
+{
+    if (algorithm == own_.algorithm)
+    {
+        return;
+    }
+    Remember();
+    own_.algorithm = algorithm;
+    Render();
+}
+
+void TrainSettingsDocument::SetOwn(std::size_t index, double value, bool continuing)
+{
+    if (!continuing || undo_.empty())
+    {
+        Remember();
+    }
+    Own().values.at(index) = core::Constrain(own_.algorithm->specs[index], value);
+    Own().set.at(index) = true;
+    Render();
+}
+
+void TrainSettingsDocument::ResetOwn(std::size_t index)
+{
+    Remember();
+    Own().values.at(index) = own_.algorithm->specs[index].defaultValue;
+    Own().set.at(index) = false;
+    Render();
+}
+
 void TrainSettingsDocument::ResetAll()
 {
     Remember();
+    if (own_.algorithm != nullptr)
+    {
+        Own() = OwnSettings().all[own_.Position()];
+        Render();
+        return;
+    }
     values_ = core::PpoParameterValues{};
     set_.fill(false);
     Render();
@@ -144,7 +224,7 @@ void TrainSettingsDocument::Undo()
     {
         return;
     }
-    redo_.push_back({values_, set_, probeEvery_});
+    redo_.push_back({values_, set_, probeEvery_, own_});
     Restore(undo_.back());
     undo_.pop_back();
 }
@@ -155,14 +235,14 @@ void TrainSettingsDocument::Redo()
     {
         return;
     }
-    undo_.push_back({values_, set_, probeEvery_});
+    undo_.push_back({values_, set_, probeEvery_, own_});
     Restore(redo_.back());
     redo_.pop_back();
 }
 
 void TrainSettingsDocument::Remember()
 {
-    undo_.push_back({values_, set_, probeEvery_});
+    undo_.push_back({values_, set_, probeEvery_, own_});
     redo_.clear();
 }
 
@@ -171,6 +251,7 @@ void TrainSettingsDocument::Restore(State const& state)
     values_ = state.values;
     set_ = state.set;
     probeEvery_ = state.probeEvery;
+    own_ = state.own;
     Render();
 }
 
@@ -188,13 +269,24 @@ void TrainSettingsDocument::Render()
     // Order of the file: schema, then ppo, then the other sections as they were.
     Json root = Json::object();
     root["schema"] = others_.contains("schema") ? others_.at("schema") : Json(TrainingSchemaVersion);
+    if (own_.algorithm != nullptr)
+    {
+        root["algorithm"] = own_.algorithm->name;
+        Json section = Json::object();
+        for (std::size_t index = 0; index < own_.algorithm->count; ++index)
+        {
+            core::PpoParameterSpec const& spec = own_.algorithm->specs[index];
+            if (Own().set[index]) section[spec.name] = ValueJson(spec, Own().values[index]);
+        }
+        if (!section.empty()) root[own_.algorithm->name] = std::move(section);
+    }
     Json ppo = Json::object();
     for (std::size_t index = 0; index < core::PpoParameterCount; ++index)
     {
         if (set_[index])
         {
             auto const parameter = static_cast<PpoParameter>(index);
-            ppo[core::PpoParameterSpecs[index].name] = ValueJson(parameter, values_[parameter]);
+            ppo[core::PpoParameterSpecs[index].name] = ValueJson(core::SpecOf(parameter), values_[parameter]);
         }
     }
     if (!ppo.empty())
@@ -207,7 +299,8 @@ void TrainSettingsDocument::Render()
     }
     for (auto const& item : others_.items())
     {
-        if (item.key() != "schema")
+        // The name the file gave ("ppo") waits while another algorithm is chosen.
+        if (item.key() != "schema" && !(own_.algorithm != nullptr && item.key() == "algorithm"))
         {
             root[item.key()] = item.value();
         }
@@ -229,16 +322,9 @@ void AdviseEnvironments(core::PpoParameterValues const& values, std::vector<PpoA
     {
         return;
     }
-    double const remainder = std::fmod(rollout, environments);
-    if (remainder != 0.0)
+    if (std::string const unequal = UnequalShare(rollout, environments); !unequal.empty())
     {
-        double const below = rollout - remainder;
-        std::string const proposal = below > 0.0 ? Shown(below) + " or " + Shown(below + environments)
-                                                 : Shown(below + environments);
-        advice.push_back({AdviceLevel::Warning, {PpoParameter::Environments, PpoParameter::RolloutSteps},
-            Shown(environments) + " environments cannot share " + Shown(rollout)
-                + " rollout steps equally: the training will not start. Use " + NameOf(PpoParameter::RolloutSteps)
-                + " " + proposal + ", or a number of environments that divides the rollout."});
+        advice.push_back({AdviceLevel::Warning, {PpoParameter::Environments, PpoParameter::RolloutSteps}, unequal});
         return;
     }
     advice.push_back({AdviceLevel::Info, {PpoParameter::Environments, PpoParameter::RolloutSteps},
