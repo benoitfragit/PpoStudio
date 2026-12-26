@@ -1,0 +1,27 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "apex",
+  "namespace": "apex",
+  "observation": {
+    "road": { "fields": ["offset", "heading", "near", "middle", "far"] },
+    "car": { "fields": ["speed", "spin", "wheel"] }
+  },
+  "actions": {
+    "steering": {
+      "head": "categorical",
+      "names": ["steering"],
+      "categories": 7
+    }
+  },
+  "rewards": {
+    "Race": {
+      "label": "Points of the race",
+      "weight": 1.0
+    }
+  },
+  "metrics": {
+    "lap": { "kind": "flag", "label": "Lap finished" },
+    "road": { "kind": "number", "label": "Share of the road covered" },
+    "seconds": { "kind": "number", "label": "Time on the road" }
+  }
+}

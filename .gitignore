@@ -73,6 +73,9 @@ Testing/
 __pycache__/
 .venv/
 
+# The driver that examples/apex exports
+/examples/apex/agent.h
+
 # The program examples/catch builds beside its project.json
 /examples/catch/catch
 /examples/walker/walker
