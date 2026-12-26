@@ -1,0 +1,56 @@
+# Algorithms and computation
+
+[Documentation](../README.md) › Reference
+
+How a learning algorithm plugs into PPOStudio, and what all of them share.
+
+## The parts
+
+| Part | Where |
+|---|---|
+| The two interfaces, `SingleAgentAlgorithm` and `TeamAlgorithm` | [algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/algorithm.hpp) |
+| The table of the algorithms | [registry.hpp](../../PPOKit/engine/ppokit/algorithms/registry.hpp) |
+| PPO, MAPPO and DQN | [ppo_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/ppo_algorithm.hpp), [mappo_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/mappo_algorithm.hpp), [dqn_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/dqn_algorithm.hpp) |
+| The blocks of `network.json`, their gradients, and Adam | [graph](../../PPOKit/engine/ppokit/graph) |
+
+The command line, the library for a host program, Studio, the evaluations, the replays and the C export never name an algorithm. They
+collect steps and call `Update`. Whatever the algorithm, a policy is the actor of `network.json`, in the same file format.
+
+## Add an algorithm
+
+1. Declare its name in `TrainingAlgorithms` and its parameters in the schema of `training.json`
+   ([train_schema.hpp](../../PPOKit/engine/ppokit/schema/train_schema.hpp)). A catalog like
+   [dqn_settings.hpp](../../PPOKit/engine/ppokit/core/dqn_settings.hpp) gives the reading, the ranges and the messages.
+2. Write a class that implements one of the two interfaces. Build its networks from the blocks of the graph: the vectors, the threads and
+   the checks come with them. A failed `Update` must leave the last good networks.
+3. Add its line to the table of `registry.hpp`.
+4. Give its metrics their names in the journal ([run_log.cpp](../../PPOKit/src/runtime/run_log.cpp)) and their help in Studio
+   ([ppo_help.cpp](../../Studio/editor/training/ppo_help.cpp)).
+5. Test one update against the formulas of its paper, computed apart in double precision, as
+   [dqn_tests.cpp](../../PPOKit/tests/graph/dqn_tests.cpp) does; then a resumed training, a failed update and the refusals.
+
+An algorithm that is absent from `training.json` changes nothing: a file without `"algorithm"` trains with PPO, or MAPPO for a team.
+
+## DQN
+
+One agent, one choice in a list (one `categorical` head), no memory block (`gru`, `lstm`) and no running normalisation of the
+observations. The outputs of the head are the values of the actions. The targets are those of
+[Mnih et al., 2015](https://doi.org/10.1038/nature14236), or of Double DQN
+([van Hasselt et al., 2016](https://arxiv.org/abs/1509.06461), the default), with the Huber loss.
+
+The replay memory is not written in the checkpoints: a resumed training fills it again before it learns as before, so it does not give the numbers of
+a training that was never stopped. Observations are shared between consecutive steps, but large pictures still
+need memory: `replay_steps` x the size of an observation x 4 bytes.
+
+## The processor
+
+The loops of the blocks and of Adam have three versions: plain (SSE2 on x64), AVX2 and AVX-512. The best one the processor has is chosen when the
+library loads. All three give **the same numbers, bit for bit**, with any number of threads: a model does not depend on the
+machine's vectors. To test or measure a lower version, start the program with the environment variable `PPOKIT_SIMD` set to `avx2` or
+`baseline`.
+
+For this, a kernel never fuses a multiply and an add, and sums in the same order in every version. Keep it so:
+`PPOKitKernelsTests` compares them.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

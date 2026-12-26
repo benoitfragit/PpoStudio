@@ -199,7 +199,7 @@ std::vector<HelpEntry> const& DqnParameterHelp()
             "A quarter of the steps per update, up to as many.",
             "More learns faster from the same data, until the action values run away: watch action_value_mean."},
         {"learning_rate", "Learning rate",
-            "Adam step size of the network.",
+            "Size of each Adam step of the network.",
             "1e-4 to 1e-3.",
             "Too high: the value loss and the action values grow without limit. Too low: flat curves."},
         {"target_every", "Target network interval",
@@ -209,12 +209,12 @@ std::vector<HelpEntry> const& DqnParameterHelp()
         {"double_targets", "Double DQN",
             "The learning network picks the next action and the frozen one gives its value: this avoids values that "
             "are too optimistic.",
-            "on.",
+            "On, in most problems.",
             "Turn it off only to compare with the original DQN."},
         {"max_gradient_norm", "Gradient norm limit",
             "Largest global norm of the gradients of one optimizer step; a larger one is scaled down to it. 0 turns "
             "it off.",
-            "10.",
+            "1 to 10; 10 is the usual value.",
             "Lower it if the value loss spikes."},
         {"initial_exploration", "Exploration at the start",
             "Share of the actions drawn at random during the first collection.",
