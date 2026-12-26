@@ -73,8 +73,9 @@ Testing/
 __pycache__/
 .venv/
 
-# The driver that examples/apex exports
-/examples/apex/agent.h
+# The pilots that examples/apex and examples/storm export, with their test and their report
+/examples/apex/agent*
+/examples/storm/agent*
 
 # The program examples/catch builds beside its project.json
 /examples/catch/catch

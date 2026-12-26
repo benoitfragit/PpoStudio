@@ -1,0 +1,46 @@
+{
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "ship":   { "type": "input", "from": "observation.ship" },
+      "wall":   { "type": "input", "from": "observation.wall" },
+      "flash":  { "type": "input", "from": "observation.flash" },
+      "seen":   { "type": "concat" },
+      "memory": { "type": "dense", "width": 32, "activation": "tanh" },
+      "now":    { "type": "concat" },
+      "think":  { "type": "mlp", "layers": 1, "width": 64, "activation": "tanh" },
+      "steer":  { "type": "categorical_head" }
+    },
+    "edges": [
+      ["flash", "seen.in1"], ["wall", "seen.in2"], ["seen", "memory"],
+      ["ship", "now.in1"], ["wall", "now.in2"], ["memory", "now.in3"],
+      ["now", "think"], ["think", "steer"]
+    ]
+  },
+  "critic": {
+    "nodes": {
+      "ship":   { "type": "input", "from": "observation.ship" },
+      "wall":   { "type": "input", "from": "observation.wall" },
+      "flash":  { "type": "input", "from": "observation.flash" },
+      "seen":   { "type": "concat" },
+      "memory": { "type": "dense", "width": 32, "activation": "tanh" },
+      "now":    { "type": "concat" },
+      "think":  { "type": "mlp", "layers": 1, "width": 64, "activation": "tanh" },
+      "value":  { "type": "value" }
+    },
+    "edges": [
+      ["flash", "seen.in1"], ["wall", "seen.in2"], ["seen", "memory"],
+      ["ship", "now.in1"], ["wall", "now.in2"], ["memory", "now.in3"],
+      ["now", "think"], ["think", "value"]
+    ]
+  },
+  "components": ["storm_visualiser"],
+  "observers": {
+    "nodes": {
+      "ship":  { "type": "input", "from": "world.ship" },
+      "gaps":  { "type": "input", "from": "world.gaps" },
+      "watch": { "type": "component:storm_watch@1", "config": { "port": 47000, "rate": 60 } }
+    },
+    "edges": [ ["ship", "watch.ship"], ["gaps", "watch.gaps"] ]
+  }
+}

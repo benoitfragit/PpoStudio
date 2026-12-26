@@ -1,0 +1,12 @@
+{
+  "schema": "ppokit.project/1",
+  "name": "storm",
+  "controlProtocol": "udp/1",
+  "program": {
+    "executable": "ppokit-run",
+    "train": ["train", "--project", "{project}", "--updates", "40", "--history-every", "2"],
+    "evaluate": ["eval", "--project", "{project}"],
+    "inference": ["play", "--project", "{project}", "--realtime", "--step-seconds", "0.1"]
+  },
+  "libraries": { "environment": "storm_environment", "network": "ppokit_graph_network" }
+}
