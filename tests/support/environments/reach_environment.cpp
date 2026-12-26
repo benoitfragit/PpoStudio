@@ -27,6 +27,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -84,6 +85,7 @@ public:
         : task_(static_cast<std::uint32_t>(seed)),
           deferClock_(std::filesystem::exists(project / "defer-clock.fixture")),
           slowStep_(std::filesystem::exists(project / "slow-step.fixture")),
+          project_(project),
           stagedState_(std::filesystem::exists(project / "stage-state.fixture"))
     {
         // Lets a test see what ppokit-run has done by the time an environment cannot be created.
@@ -104,6 +106,7 @@ public:
         if (killedSeed != 0 && seed == killedSeed) EndAsKilled();
         failAtStep_ = FixtureStep(project / "fail-step.fixture");
         unboundedFromStep_ = FixtureStep(project / "unbounded-step.fixture");
+        holdAtStep_ = FixtureStep(project / "hold-step.fixture");
     }
 
     void Reset(float* observation, float* world)
@@ -124,6 +127,7 @@ public:
             while (std::chrono::steady_clock::now() < until) {}
         }
         ++steps_;
+        if (learning_ && steps_ == holdAtStep_) Hold();
         if (steps_ == failAtStep_)
         {
             throw std::runtime_error("the reach environment fails at step " + std::to_string(steps_)
@@ -245,9 +249,22 @@ private:
         world[3] = observation[1];
     }
 
+    /**
+     * @brief Says that the held step is reached ("held.txt"), then waits for the test ("release.txt"),
+     *        at most a minute: the test acts at a known place of a training, whatever the machine.
+     */
+    void Hold() const
+    {
+        std::ofstream(project_ / "held.txt") << steps_;
+        auto const last = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+        while (!std::filesystem::exists(project_ / "release.txt") && std::chrono::steady_clock::now() < last)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
     ReachTask task_;
     bool const deferClock_;
     bool const slowStep_;
+    std::filesystem::path const project_;
     /** @brief stage-state.fixture: the stage is kept in the training state and "near" ends episodes early. */
     bool const stagedState_;
     std::string stage_;
@@ -259,6 +276,8 @@ private:
     /** @brief Steps made by this environment, and the one that throws (0: none; fail-step.fixture). */
     unsigned long long steps_ = 0;
     unsigned long long failAtStep_ = 0;
+    /** @brief The training step that waits for the test (0: none; hold-step.fixture). */
+    unsigned long long holdAtStep_ = 0;
     /** @brief The step from which the rewards are UnboundedRewardScale times larger (0: never; unbounded-step.fixture). */
     unsigned long long unboundedFromStep_ = 0;
 };
