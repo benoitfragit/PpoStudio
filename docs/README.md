@@ -4,6 +4,7 @@ These pages are for those who change PPOStudio. The user documentation is on [th
 
 | You look for | Read |
 |---|---|
+| how it works: programs, engine, entry points | [Architecture](architecture.md) |
 | how to build it, and the options | [Build from the sources](install.md) |
 | where things are in the sources | [Repository layout](reference/repository.md) |
 | how to add a learning algorithm, and how the processor is used | [Algorithms and computation](reference/algorithms.md) |
