@@ -121,11 +121,11 @@ private:
     std::size_t AdvancedCount() const;
     /** @brief The settings that act on this project, main ones first: those a trial can change. `idle` ones do not act. */
     std::vector<core::PpoParameter> ActingSettings(std::vector<core::PpoParameter> const& idle) const;
-    /** @brief The choice between PPO and DQN. */
+    /** @brief The list of the algorithms. */
     void DrawAlgorithm();
-    /** @brief The settings of a DQN training, in place of those of PPO. */
-    void DrawDqn();
-    void DrawRow(core::DqnParameter parameter);
+    /** @brief The settings of another algorithm, in place of those of PPO. */
+    void DrawOwnSettings(editor::AlgorithmEntry const& algorithm);
+    void DrawOwnRow(editor::AlgorithmEntry const& algorithm, std::size_t index);
     /** @brief The row of the probes: on or off, and their interval. */
     void DrawProbes();
     /** @brief Recomputes the remarks and the warned parameters (when the document changed). */

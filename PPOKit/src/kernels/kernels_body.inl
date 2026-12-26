@@ -408,7 +408,14 @@ bool AdamStage(AdamTensor const& tensor, AdamNumbers const& numbers) noexcept
             ? Divide(Multiply(scaledRate, first), Add(SquareRoot(Multiply(second, secondScale)), epsilon))
             : Divide(Multiply(rate, firstUnbiased), Add(SquareRoot(secondUnbiased), epsilon));
         Vector const moved = Subtract(value, update);
-        usable = !Unusable(first, second, firstUnbiased, secondUnbiased, update, moved) && usable;
+        // The lanes beyond the end hold no parameter: what they compute (0 / 0 without epsilon) says nothing.
+        auto const used = [&](Vector const& lanes) KERNEL_INLINE_LAMBDA {
+            if (whole) return lanes;
+            float kept[Lanes] = {};
+            StorePart(kept, lanes, part);
+            return Load(kept);
+        };
+        usable = !Unusable(used(first), used(second), used(firstUnbiased), used(secondUnbiased), used(update), used(moved)) && usable;
         store(tensor.nextValue, moved);
         store(tensor.nextFirst, first);
         store(tensor.nextSecond, second);

@@ -44,6 +44,7 @@ constexpr std::size_t ShadowTeamSteps = 1;
 
 constexpr char NoTrainingArtifact[] =
     "no training artifact was given: a policy artifact holds the actor alone";
+constexpr char NoCritic[] = "DQN trains no critic: the action values are the outputs of the actor";
 constexpr char CriticWithMemory[] =
     "the critic has a memory (gru): its value is not computed by X-ray version 1";
 constexpr char TeamWithMemory[] =
@@ -370,7 +371,11 @@ LoadedShadow LoadShadow(Shadow& shadow, XrayProbeSetup const& setup, artifacts::
     LoadedShadow loaded;
     std::optional<artifacts::ArtifactHeader> training;
     std::vector<float> trainedActor;
-    if (shadow.ValueLimit() != nullptr)
+    if (!setup.trainsCritic)
+    {
+        loaded.valueNote = NoCritic;
+    }
+    else if (shadow.ValueLimit() != nullptr)
     {
         loaded.valueNote = shadow.ValueLimit();
     }

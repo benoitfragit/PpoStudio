@@ -28,7 +28,7 @@ KERNEL_INLINE Vector LoadPart(float const* from, Part part) noexcept
     {
         return _mm_load_ss(from);
     }
-    __m128 const two = _mm_castpd_ps(_mm_load_sd(reinterpret_cast<double const*>(from)));
+    __m128 const two = _mm_loadl_pi(_mm_setzero_ps(), reinterpret_cast<__m64 const*>(from));
     return part == 2 ? two : _mm_movelh_ps(two, _mm_load_ss(from + 2));
 }
 KERNEL_INLINE void StorePart(float* to, Vector value, Part part) noexcept
@@ -127,7 +127,8 @@ KERNEL_INLINE bool Unusable(Vector const& first, Vector const& second, Vector co
     int faults = 0;
     for (std::size_t lane = 0; lane < Lanes; ++lane)
     {
-        for (Vector const* const vector : {&first, &second, &a, &b, &c, &d})
+        Vector const* const all[]{&first, &second, &a, &b, &c, &d};
+        for (Vector const* const vector : all)
         {
             faults |= std::isfinite(vector->at[lane]) ? 0 : 1;
         }

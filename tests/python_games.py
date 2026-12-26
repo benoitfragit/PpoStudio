@@ -400,6 +400,24 @@ def meet(place):
                   ("        self.steps += 1\n", "        self.steps += 1\n        pygame.event.get()\n"))
         self.assertIn("window of the game was closed", self.run_it("play"))
 
+    def test_dqn_learns_and_its_settings_are_compared(self):
+        if type(self) is not PythonGames:
+            self.skipTest("DQN teaches one agent")
+        self.write("training.json", {"schema": "ppokit.train/1", "algorithm": "dqn", "dqn": {
+            "rollout_steps": 128, "environments": 2, "gradient_steps": 8, "seed": 3}})
+        self.run_it("train", "--updates", "2", "--fresh")
+        self.assertIn("exploration", self.journal()[-1]["ppo"])
+        with tempfile.TemporaryDirectory() as folder:
+            spec = pathlib.Path(folder) / "rates.json"
+            spec.write_text(json.dumps({
+                "schema": "ppokit.sweep/1", "updates": 1, "seeds": [1, 2], "suite": "line_check",
+                "settings": [{"name": "base"}, {"name": "fast", "dqn": {"learning_rate": 0.01}}]}), encoding="utf-8")
+            self.run_it("sweep", "--spec", str(spec))
+            trained = {re.sub(rb'"(created|seed)":("[^"]*"|\d+)', b"", policy.read_bytes())
+                       for policy in (pathlib.Path(folder) / "rates.sweep").glob("*/project/checkpoints/policy.ppokit")}
+            self.assertEqual(len(trained), 4, "a seed or a setting changed nothing")
+        self.assertIn("trains with DQN", self.run_it("tune", "--budget-updates", "16", code=1))
+
     def test_a_copy_of_the_project_keeps_its_python(self):
         """bench, sweep and tune work on a copy, which leaves the .venv out."""
         if os.name == "nt":

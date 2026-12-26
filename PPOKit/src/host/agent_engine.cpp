@@ -720,7 +720,7 @@ PPOKIT_HOST_FUNCTION int ppokit_host_learning(PpokitHostAgent const* agent) { re
 
 PPOKIT_HOST_FUNCTION int ppokit_host_paused(PpokitHostAgent const* agent) { return agent->engine.paused ? 1 : 0; }
 
-PPOKIT_HOST_FUNCTION uint64_t ppokit_host_updates(PpokitHostAgent const* agent) { return agent->engine.learner->Updates(); }
+PPOKIT_HOST_FUNCTION uint64_t ppokit_host_updates(PpokitHostAgent const* agent) { return agent->engine.learner ? agent->engine.learner->Updates() : agent->engine.policy->Updates(); }
 
 PPOKIT_HOST_FUNCTION void ppokit_host_weights(PpokitHostAgent const* agent, double* weights)
 {

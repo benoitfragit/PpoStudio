@@ -19,7 +19,7 @@ constexpr int Width = 40;
 constexpr int Height = 24;
 constexpr int Pixels = Width * Height;
 
-// The gate is beyond the picture, as on a real line: a part leaves the camera, then reaches the gate.
+// The gate is at the edge of the picture: a part drops when its centre gets there, half out of sight.
 constexpr float Gate = 38.0F;
 
 // The three pictures the AI receives are taken two steps apart: t-4, t-2 and t.

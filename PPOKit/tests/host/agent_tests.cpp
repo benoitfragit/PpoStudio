@@ -209,6 +209,7 @@ void TestLearnSaveResumePlay()
         host::Agent player(options);
         Loop loop(player);
         Check(!player.Learning() && loop.RightOf(200) == 200, "a player uses the saved policy");
+        Check(player.Updates() == 0, "a player counts no update of its own");
         player.Save();
         player.Finish();
     }

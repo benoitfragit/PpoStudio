@@ -224,10 +224,13 @@ void Convolutions(kernels::Table const& loops, kernels::Level level, std::mt1993
 
 void Adam(kernels::Table const& loops, kernels::Level level, std::mt19937& rng)
 {
-    for (bool const reciprocals : {false, true})
+    for (int const variant : {0, 1, 2, 3})
     {
+        bool const reciprocals = variant % 2 != 0;
+        // Without epsilon, the lanes beyond the end would compute 0 / 0.
+        float const epsilon = variant < 2 ? 1e-5F : 0.F;
         kernels::AdamNumbers const numbers{
-            0.9F, 0.999F, 3e-4F, 1e-5F, 0.19F, 0.002F, 1.F / 0.19F, 1.F / 0.002F, reciprocals};
+            0.9F, 0.999F, 3e-4F, epsilon, 0.19F, 0.002F, 1.F / 0.19F, 1.F / 0.002F, reciprocals};
         for (std::size_t const count : {1, 3, 4, 8, 15, 16, 17, 50})
         {
             std::vector<float> const gradient = Draw(count, rng);

@@ -301,6 +301,7 @@ public:
         updates_ = header.updates;
         updateFailed_ = false;
         replay_.Clear();
+        collected_ = 0;
         StartEpisodes();
     }
 

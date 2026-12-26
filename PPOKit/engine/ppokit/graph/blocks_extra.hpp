@@ -546,6 +546,7 @@ public:
         carried_.assign(rows * 2 * width_, 0.F);
         continues_.assign(rows, 0);
         starts_.reserve(rows + 1);
+        starts_.assign(1, 0); // no sequence until a Forward
         layer_.Reserve(rows);
     }
 

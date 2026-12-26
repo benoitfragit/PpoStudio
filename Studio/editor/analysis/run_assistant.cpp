@@ -225,7 +225,8 @@ void PlateauLeads(runtime::RunLog const& log, runtime::UpdateRecord const* first
     std::vector<std::string>& findings)
 {
     // Exactly zero means targets without variation, which says nothing about the critic.
-    if (Throughout(first, "explained_variance", [](double fit) { return fit <= UselessFit && fit != 0; }))
+    bool const critic = Sample(first->ppo, "clip_fraction").has_value(); // DQN trains none
+    if (critic && Throughout(first, "explained_variance", [](double fit) { return fit <= UselessFit && fit != 0; }))
         findings.push_back("Critic explains nothing." + evidence + "Explained variance at most " + Show(UselessFit)
             + " at each of the 15 updates, mean " + Show(WindowMean(first, "explained_variance"))
             + ". Test: vary only the critic rate, both up and down, in paired restarts, and check the scale of the "

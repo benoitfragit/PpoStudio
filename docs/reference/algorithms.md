@@ -13,8 +13,8 @@ How a learning algorithm plugs into PPOStudio, and what all of them share.
 | PPO, MAPPO and DQN | [ppo_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/ppo_algorithm.hpp), [mappo_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/mappo_algorithm.hpp), [dqn_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/dqn_algorithm.hpp) |
 | The blocks of `network.json`, their gradients, and Adam | [graph](../../PPOKit/engine/ppokit/graph) |
 
-The command line, the library for a host program, Studio, the evaluations, the replays and the C export never name an algorithm. They
-collect steps and call `Update`. Whatever the algorithm, a policy is the actor of `network.json`, in the same file format.
+The command line and the library for a host program collect steps and call `Update` through these interfaces. They know the
+algorithm only to name its settings and its metrics. Whatever the algorithm, a policy is the actor of `network.json`, in the same file format.
 
 ## Add an algorithm
 

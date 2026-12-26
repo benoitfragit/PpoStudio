@@ -28,7 +28,6 @@
 namespace ppokit::studio {
 namespace {
 
-using core::DqnParameter;
 using core::PpoParameter;
 
 /** @brief One of the settings shown first: its name and its explanation in plain words. */
@@ -52,15 +51,6 @@ constexpr std::array<MainSetting, 5> MainSettings{{
     {PpoParameter::EntropyCoefficient, "Exploration", "Higher keeps the agent trying new actions for longer.", nullptr},
     {PpoParameter::Environments, "Parallel environments", "Episodes run at the same time while collecting.", nullptr},
 }};
-
-/** @brief The DQN settings shown first, in reading order; the others are advanced. */
-constexpr std::array<DqnParameter, 6> MainDqnSettings{DqnParameter::LearningRate, DqnParameter::Gamma,
-    DqnParameter::RolloutSteps, DqnParameter::GradientSteps, DqnParameter::ReplaySteps, DqnParameter::ExplorationUpdates};
-
-bool IsMain(DqnParameter parameter) noexcept
-{
-    return std::find(MainDqnSettings.begin(), MainDqnSettings.end(), parameter) != MainDqnSettings.end();
-}
 
 /** @brief The main setting of a parameter, or null for an advanced one. */
 MainSetting const* FindMain(PpoParameter parameter) noexcept
@@ -196,16 +186,17 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
     {
         DrawHeader();
         ImGui::BeginDisabled(!editingAllowed_);
-        if (!document_.UsesDqn()) DrawVerdict();
+        if (document_.Algorithm() == nullptr) DrawVerdict();
         // A search or a trial in progress is what matters now: first. At rest the settings come first.
         bool const running = tune != nullptr && (tune->searching || tune->tryingChange);
         if (running) asked = DrawTools(*tune);
-        if (document_.UsesDqn())
+        if (document_.Algorithm() != nullptr)
         {
-            DrawDqn();
+            DrawOwnSettings(*document_.Algorithm());
         }
         else if (BeginSettings("main"))
         {
+            if (!separateTeamNetworks_) DrawAlgorithm();
             for (MainSetting const& setting : MainSettings)
             {
                 DrawRow(setting.parameter);
@@ -213,7 +204,7 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
             EndSettings();
         }
         ImGui::Spacing();
-        if (!document_.UsesDqn() && AdvancedSettingsLink(AdvancedCount(), advancedShown_) && BeginSettings("advanced"))
+        if (document_.Algorithm() == nullptr && AdvancedSettingsLink(AdvancedCount(), advancedShown_) && BeginSettings("advanced"))
         {
             for (std::size_t index = 0; index < core::PpoParameterCount; ++index)
             {
@@ -223,11 +214,10 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
                 }
             }
             DrawProbes();
-            if (!separateTeamNetworks_) DrawAlgorithm();
             EndSettings();
         }
         // The two tools change PPO parameters.
-        if (!document_.UsesDqn() && tune != nullptr && !running) asked = DrawTools(*tune);
+        if (document_.Algorithm() == nullptr && tune != nullptr && !running) asked = DrawTools(*tune);
         ImGui::EndDisabled();
     }
     EndViewColumn();
@@ -318,9 +308,10 @@ void TrainSettingsView::DrawHeader()
     std::string const note = HeaderNote();
     std::string const file = path_.lexically_normal().string();
     std::string const saveHelp = "Write " + file + " (Ctrl+S). Only the parameters you set are written.";
+    std::string const purpose = std::string("How ") + (document_.Algorithm() != nullptr ? document_.Algorithm()->label : "PPO")
+        + " learns. The settings that matter most come first; the rest keeps working values.";
     std::optional<std::size_t> const action = ViewHeader("Training",
-        document_.UsesDqn() ? "How DQN learns. The settings that matter most come first; the rest keeps working values."
-                            : "How PPO learns. The settings that matter most come first; the rest keeps working values.",
+        purpose.c_str(),
         {{"Reset to defaults", "Every parameter back to its default (Ctrl+Z undoes it).", editingAllowed_},
             {"Revert", "Drop the unsaved changes and read the file again.", editingAllowed_ && document_.Dirty() && exists},
             {"Save", saveHelp.c_str(), editingAllowed_ && document_.Dirty(), true}},
@@ -442,7 +433,7 @@ bool TrainSettingsView::Applies(PpoParameter parameter) const
 
 std::size_t TrainSettingsView::AdvancedCount() const
 {
-    std::size_t count = separateTeamNetworks_ ? 1 : 2; // the probes, and the algorithm of a single agent
+    std::size_t count = 1; // the probes
     for (std::size_t index = 0; index < core::PpoParameterCount; ++index)
     {
         PpoParameter const parameter = static_cast<PpoParameter>(index);
@@ -632,49 +623,62 @@ void TrainSettingsView::DrawProbes()
 
 void TrainSettingsView::DrawAlgorithm()
 {
+    std::vector<editor::AlgorithmEntry> const& others = editor::AlgorithmCatalog();
+    editor::AlgorithmEntry const* const current = document_.Algorithm();
+    std::string help = "PPO suits every kind of action and network.\n";
+    for (editor::AlgorithmEntry const& entry : others) help += std::string(entry.purpose) + "\n";
+    help += "A trained model does not pass from one to another: start a new training after a change.\ntraining.json key: algorithm";
     ImGui::PushID("algorithm");
-    SettingLabel("Learning algorithm",
-        "PPO suits every kind of action and network. DQN learns from a memory of past steps: it needs fewer steps of a "
-        "slow environment, for one agent that makes one choice in a list (a categorical action), without gru or lstm.\n"
-        "A trained model does not pass from one to the other: start a new training after a change.\n"
-        "training.json key: algorithm");
-    constexpr char const* Algorithms[] = {"PPO", "DQN"};
-    int choice = document_.UsesDqn() ? 1 : 0;
+    SettingLabel("Learning algorithm", help.c_str());
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * ValueWidthInEms);
-    if (ImGui::Combo("##value", &choice, Algorithms, 2))
+    if (ImGui::BeginCombo("##value", current != nullptr ? current->label : "PPO"))
     {
-        document_.UseDqn(choice == 1);
+        if (ImGui::Selectable("PPO", current == nullptr)) document_.UseAlgorithm(nullptr);
+        for (editor::AlgorithmEntry const& entry : others)
+        {
+            if (ImGui::Selectable(entry.label, current == &entry)) document_.UseAlgorithm(&entry);
+        }
+        ImGui::EndCombo();
     }
-    if (SettingState(document_.UsesDqn() ? SettingMark::Changed : SettingMark::Default, "default PPO"))
+    if (current != nullptr ? SettingState(SettingMark::Changed, "default PPO") : SettingState(SettingMark::Default))
     {
-        document_.UseDqn(false);
+        document_.UseAlgorithm(nullptr);
     }
     ImGui::PopID();
 }
 
-void TrainSettingsView::DrawDqn()
+void TrainSettingsView::DrawOwnSettings(editor::AlgorithmEntry const& algorithm)
 {
+    std::string const warning = algorithm.check(document_.OwnValues());
+    StatusLine(warning.empty() ? editor::Health::Good : editor::Health::Watch,
+        warning.empty() ? "These values work together." : warning.c_str());
     if (BeginSettings("main"))
     {
         DrawAlgorithm();
-        for (DqnParameter const parameter : MainDqnSettings) DrawRow(parameter);
+        // The choice just made shows its settings from the next frame.
+        if (document_.Algorithm() == &algorithm)
+        {
+            for (std::size_t const index : algorithm.main) DrawOwnRow(algorithm, index);
+        }
         EndSettings();
     }
     ImGui::Spacing();
-    if (AdvancedSettingsLink(core::DqnParameterCount - MainDqnSettings.size(), advancedShown_) && BeginSettings("advanced"))
+    if (document_.Algorithm() == &algorithm && AdvancedSettingsLink(algorithm.count - algorithm.main.size(), advancedShown_)
+        && BeginSettings("advanced"))
     {
-        for (std::size_t index = 0; index < core::DqnParameterCount; ++index)
+        for (std::size_t index = 0; index < algorithm.count; ++index)
         {
-            if (!IsMain(static_cast<DqnParameter>(index))) DrawRow(static_cast<DqnParameter>(index));
+            bool const main = std::find(algorithm.main.begin(), algorithm.main.end(), index) != algorithm.main.end();
+            if (!main) DrawOwnRow(algorithm, index);
         }
         EndSettings();
     }
 }
 
-void TrainSettingsView::DrawRow(DqnParameter parameter)
+void TrainSettingsView::DrawOwnRow(editor::AlgorithmEntry const& algorithm, std::size_t index)
 {
-    core::PpoParameterSpec const& spec = core::SpecOf(parameter);
-    editor::HelpEntry const& help = editor::DqnParameterHelp()[static_cast<std::size_t>(parameter)];
+    core::PpoParameterSpec const& spec = algorithm.specs[index];
+    editor::HelpEntry const& help = algorithm.help()[index];
     std::string const footer = Footer(spec, GestureHint(spec));
     ImGui::PushID(spec.name);
     BeginSettingRow(help.title, false);
@@ -682,17 +686,17 @@ void TrainSettingsView::DrawRow(DqnParameter parameter)
     HelpMark(nullptr);
     HelpTooltip(help, footer);
     SettingExplanation(nullptr);
-    double value = document_.Dqn()[parameter];
+    double value = document_.OwnValue(index);
     if (DrawValue(spec, value))
     {
-        document_.Set(parameter, value, ImGui::IsItemActive() && !ImGui::IsItemActivated());
+        document_.SetOwn(index, value, ImGui::IsItemActive() && !ImGui::IsItemActivated());
     }
-    bool const changed = document_.IsSet(parameter) && document_.Dqn()[parameter] != spec.defaultValue;
+    bool const changed = document_.OwnIsSet(index) && document_.OwnValue(index) != spec.defaultValue;
     char const* const choice = core::ChoiceName(spec, spec.defaultValue);
     std::string const fallback = "default " + (choice != nullptr ? std::string(choice) : Shown(spec.defaultValue));
     if (changed ? SettingState(SettingMark::Changed, fallback.c_str()) : SettingState(SettingMark::Default))
     {
-        document_.Reset(parameter);
+        document_.ResetOwn(index);
     }
     ImGui::PopID();
 }

@@ -5,6 +5,7 @@
  * @brief PPO parameters of train.json: the catalog, the "ppo" section and its messages,
  *        the studio document (kept sections, reset, save) and the plain-language advice.
  */
+#include "ppokit/core/dqn_settings.hpp"
 #include "ppokit/editor/ppo_help.hpp"
 #include "ppokit/editor/train_settings_document.hpp"
 #include "ppokit/schema/train_schema.hpp"
@@ -279,25 +280,46 @@ void SharesTheRolloutBetweenEnvironments()
 void EditsDqn()
 {
     using ppokit::core::DqnParameter;
+    auto const at = [](DqnParameter parameter) { return static_cast<std::size_t>(parameter); };
+    ppokit::editor::AlgorithmEntry const& dqn = ppokit::editor::AlgorithmCatalog().at(0);
     auto document = TrainSettingsDocument::Open(
         R"({ "schema": "ppokit.train/1", "algorithm": "dqn", "dqn": { "gamma": 0.5 }, "ppo": { "gamma": 0.9 } })", "train.json");
-    Check(document.UsesDqn() && document.Dqn()[DqnParameter::Gamma] == 0.5 && document.IsSet(DqnParameter::Gamma)
-            && !document.IsSet(DqnParameter::Seed) && !document.Dirty(), "a DQN file is read, and unchanged when opened");
-    document.Set(DqnParameter::DoubleTargets, 0.0);
-    document.Set(DqnParameter::ReplaySteps, 30000.0);
+    Check(document.Algorithm() == &dqn && document.OwnValue(at(DqnParameter::Gamma)) == 0.5 && document.OwnIsSet(at(DqnParameter::Gamma))
+            && !document.OwnIsSet(at(DqnParameter::Seed)) && !document.Dirty(), "a DQN file is read, and unchanged when opened");
+    document.SetOwn(at(DqnParameter::DoubleTargets), 0.0);
+    document.SetOwn(at(DqnParameter::ReplaySteps), 30000.0);
     Check(Contains(document.Text(), "\"double_targets\": \"off\"") && Contains(document.Text(), "\"replay_steps\": 30000")
             && Contains(document.Text(), "\"algorithm\": \"dqn\"") && Contains(document.Text(), "0.9"),
         "DQN parameters are written as training reads them, beside those of PPO");
     ppokit::schema::ParseTrainingPlan(document.Text(), "train.json");
     document.Undo();
-    Check(!document.IsSet(DqnParameter::ReplaySteps) && document.IsSet(DqnParameter::DoubleTargets), "one step is undone");
-    document.UseDqn(false);
+    Check(!document.OwnIsSet(at(DqnParameter::ReplaySteps)) && document.OwnIsSet(at(DqnParameter::DoubleTargets)), "one step is undone");
+    document.UseAlgorithm(nullptr);
     Check(!Contains(document.Text(), "dqn"), "back to PPO: nothing of DQN is written, training would refuse it");
     ppokit::schema::ParseTrainingPlan(document.Text(), "train.json");
     document.Undo();
-    Check(document.UsesDqn() && document.Dqn()[DqnParameter::Gamma] == 0.5, "the choice of the algorithm is undone");
+    Check(document.Algorithm() == &dqn && document.OwnValue(at(DqnParameter::Gamma)) == 0.5, "the choice of the algorithm is undone");
+    auto named = TrainSettingsDocument::Open(R"({ "schema": "ppokit.train/1", "algorithm": "ppo" })", "train.json");
+    named.UseAlgorithm(&dqn);
+    Check(Contains(named.Text(), "\"dqn\"") && !Contains(named.Text(), "\"ppo\""), "DQN replaces the name the file gave");
+    named.Undo();
+    Check(!named.Dirty(), "an undo gives the name back");
+    Check(dqn.check(document.OwnValues()).empty(), "the defaults of DQN work together");
+    document.SetOwn(at(DqnParameter::Environments), 3.0);
+    Check(Contains(dqn.check(document.OwnValues()), "cannot share 1024"), "an uneven share is said before Save refuses it");
+    document.SetOwn(at(DqnParameter::Environments), 1.0);
+    document.SetOwn(at(DqnParameter::ReplaySteps), 100.0);
+    Check(Contains(dqn.check(document.OwnValues()), "replay memory (100"), "a replay memory too small is said");
+    for (ppokit::editor::AlgorithmEntry const& entry : ppokit::editor::AlgorithmCatalog())
+    {
+        auto all = TrainSettingsDocument::Open({}, "train.json");
+        all.UseAlgorithm(&entry);
+        for (std::size_t index = 0; index < entry.count; ++index) all.SetOwn(index, entry.specs[index].defaultValue);
+        ppokit::schema::ParseTrainingPlan(all.Text(), "train.json");
+        Check(entry.help().size() == entry.count && !entry.main.empty(), std::string(entry.name) + ": every setting has its help");
+    }
     document.ResetAll();
-    Check(document.UsesDqn() && !document.IsSet(DqnParameter::Gamma), "Reset to defaults keeps the algorithm");
+    Check(document.Algorithm() == &dqn && !document.OwnIsSet(at(DqnParameter::Gamma)), "Reset to defaults keeps the algorithm");
 }
 
 } // namespace
