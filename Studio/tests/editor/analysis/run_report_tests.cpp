@@ -405,6 +405,24 @@ void NoRawNonFiniteText()
     Check(Contains(body, "reached.rate = n/a"), "a metric that is not finite reads n/a");
 }
 
+void DqnHasNoCritic()
+{
+    auto log = Journal(editor::TrendDistance + editor::HealthWindow, false);
+    auto const critic = [&log] {
+        for (auto const& card : editor::RunHealth(log))
+            if (card.metric == "explained_variance") return true;
+        for (auto const& question : editor::LearningQuestions(log))
+            if (Contains(question.question, "critic")) return true;
+        return false;
+    };
+    for (auto& update : log.updates)
+        update.ppo = {{"value_loss", 0.1}, {"explained_variance", -0.5}};
+    Check(critic(), "the critic of a PPO run is judged");
+    for (auto& update : log.updates)
+        update.ppo.push_back({"exploration", 0.02});
+    Check(!critic(), "a DQN run has no critic to judge");
+}
+
 void CriticInvestigation()
 {
     auto log = Journal(editor::TrendDistance + editor::HealthWindow, false);
@@ -616,6 +634,7 @@ int main()
     Deterministic();
     IsolatedPoints();
     NoRawNonFiniteText();
+    DqnHasNoCritic();
     CriticInvestigation();
     TeamJournal();
     OptionalSections();

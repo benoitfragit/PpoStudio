@@ -370,8 +370,23 @@ void DescribeCriticFit(double explained, Health& health, std::string& message)
     }
 }
 
+/** @brief Whether the journal is of DQN, which trains no critic: its value statistics are those of the action values. */
+bool TrainsNoCritic(runtime::RunLog const& log)
+{
+    if (log.updates.empty())
+    {
+        return false;
+    }
+    auto const& last = log.updates.back().ppo;
+    return std::any_of(last.begin(), last.end(), [](auto const& metric) { return metric.first == "exploration"; });
+}
+
 std::optional<HealthCard> ExplainedVarianceCard(runtime::RunLog const& log)
 {
+    if (TrainsNoCritic(log))
+    {
+        return std::nullopt;
+    }
     std::vector<double> const values = Metric(log, "explained_variance");
     std::optional<double> const recent = WindowMean(values, 0, HealthWindow);
     if (!recent)
@@ -893,6 +908,10 @@ std::optional<LearningQuestion> ExplorationQuestion(runtime::RunLog const& log)
 
 std::optional<LearningQuestion> CriticQuestion(runtime::RunLog const& log)
 {
+    if (TrainsNoCritic(log))
+    {
+        return std::nullopt;
+    }
     std::optional<double> const explained = WindowMean(Metric(log, "explained_variance"), 0, HealthWindow);
     std::vector<double> const losses = Metric(log, "value_loss");
     std::optional<double> const loss = WindowMean(losses, 0, HealthWindow);

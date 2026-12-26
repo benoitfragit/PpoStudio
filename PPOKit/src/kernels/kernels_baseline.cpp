@@ -49,7 +49,8 @@ KERNEL_INLINE Vector Divide(Vector left, Vector right) noexcept { return _mm_div
 KERNEL_INLINE Vector SquareRoot(Vector value) noexcept { return _mm_sqrt_ps(value); }
 /** x - x is 0 for a finite x and a NaN otherwise. */
 KERNEL_INLINE Vector Faults(Vector value) noexcept { return _mm_sub_ps(value, value); }
-KERNEL_INLINE bool Unusable(Vector first, Vector second, Vector a, Vector b, Vector c, Vector d) noexcept
+KERNEL_INLINE bool Unusable(Vector const& first, Vector const& second, Vector const& a, Vector const& b,
+    Vector const& c, Vector const& d) noexcept
 {
     Vector const faults = Add(Add(Add(Faults(first), Faults(second)), Add(Faults(a), Faults(b))),
         Add(Faults(c), Faults(d)));
