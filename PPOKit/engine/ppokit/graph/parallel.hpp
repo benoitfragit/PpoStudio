@@ -141,7 +141,7 @@ void RunRanges(Parallel& threads, std::size_t count, Body&& body) noexcept
         "RunRanges: the body of a share must be noexcept");
     struct Ranges final
     {
-        Body* body;
+        std::remove_reference_t<Body>* body;
         std::size_t count;
         std::size_t shares;
     };

@@ -502,12 +502,7 @@ class Lstm final
 {
 public:
     Lstm(std::size_t inputs, std::size_t width)
-        : inputs_(inputs), width_(width),
-          inputWeights_(detail::CheckedProduct(detail::CheckedProduct(GateCount, width), inputs)),
-          stateWeights_(detail::CheckedProduct(detail::CheckedProduct(GateCount, width), width)),
-          inputBiases_(detail::CheckedProduct(GateCount, width)), stateBiases_(detail::CheckedProduct(GateCount, width)),
-          inputTerms_(inputs, GateCount * width), stateTerms_(width, GateCount * width), delta_(GateCount * width),
-          carriedOutput_(width), carriedCell_(width)
+        : inputs_(inputs), width_(width), layer_(inputs, width, detail::CheckedProduct(GateCount, width))
     {
         if (inputs == 0 || width == 0)
         {
@@ -522,7 +517,7 @@ public:
     {
         float const bound = 1.F / std::sqrt(static_cast<float>(width_));
         std::uniform_real_distribution<float> uniform(-bound, bound);
-        for (Parameter* const parameter : {&inputWeights_, &stateWeights_, &inputBiases_, &stateBiases_})
+        for (Parameter* const parameter : {&layer_.inputWeights, &layer_.stateWeights, &layer_.inputBiases, &layer_.stateBiases})
         {
             for (float& value : parameter->value)
             {
@@ -548,7 +543,10 @@ public:
         next_.assign(rows * 2 * width_, 0.F);
         output_.assign(rows * width_, 0.F);
         inputGradient_.assign(rows * inputs_, 0.F);
+        carried_.assign(rows * 2 * width_, 0.F);
         continues_.assign(rows, 0);
+        starts_.reserve(rows + 1);
+        layer_.Reserve(rows);
     }
 
     /**
@@ -573,27 +571,33 @@ public:
         }
         lastInput_ = input;
         rows_ = rows;
-        inputTerms_.Begin(inputWeights_, rows);
-        stateTerms_.Begin(stateWeights_, rows);
         for (std::size_t row = 0; row < rows; ++row)
         {
-            float* const previous = &previous_[row * 2 * width_];
-            bool const continues = states != nullptr && states[row] == nullptr;
-            continues_[row] = continues ? 1 : 0;
-            if (continues)
-            {
-                std::copy_n(&next_[(row - 1) * 2 * width_], 2 * width_, previous);
-            }
-            else if (states != nullptr)
-            {
-                std::copy_n(states[row] + stateOffset, 2 * width_, previous);
-            }
-            else
-            {
-                std::fill_n(previous, 2 * width_, 0.F);
-            }
-            ForwardRow(input + row * inputs_, row);
+            continues_[row] = states != nullptr && states[row] == nullptr ? 1 : 0;
         }
+        detail::FindSequences(continues_, rows, starts_);
+        // Threads share the sequences: the rows of one depend on one another.
+        Parallel* const threads = rows > 1 ? ParallelFor(layer_.Work(rows)) : nullptr;
+        layer_.Begin(input, rows, threads);
+        detail::Share(threads, starts_.size() - 1, [=](std::size_t first, std::size_t last) noexcept {
+            for (std::size_t row = starts_[first]; row < starts_[last]; ++row)
+            {
+                float* const previous = &previous_[row * 2 * width_];
+                if (continues_[row] != 0)
+                {
+                    std::copy_n(&next_[(row - 1) * 2 * width_], 2 * width_, previous);
+                }
+                else if (states != nullptr)
+                {
+                    std::copy_n(states[row] + stateOffset, 2 * width_, previous);
+                }
+                else
+                {
+                    std::fill_n(previous, 2 * width_, 0.F);
+                }
+                ForwardRow(row);
+            }
+        });
         return output_;
     }
 
@@ -608,33 +612,28 @@ public:
      */
     std::vector<float> const& Backward(float const* outputGradient)
     {
-        std::size_t first = 0;
-        while (first < rows_)
-        {
-            std::size_t last = first + 1;
-            while (last < rows_ && continues_[last] != 0)
+        Parallel* const threads = rows_ > 1 ? ParallelFor(layer_.Work(rows_)) : nullptr;
+        detail::Share(threads, starts_.size() - 1, [this, outputGradient](std::size_t first, std::size_t last) noexcept {
+            for (std::size_t sequence = first; sequence < last; ++sequence)
             {
-                ++last;
+                BackwardSequence(outputGradient, starts_[sequence], starts_[sequence + 1]);
             }
-            std::fill(carriedOutput_.begin(), carriedOutput_.end(), 0.F);
-            std::fill(carriedCell_.begin(), carriedCell_.end(), 0.F);
-            for (std::size_t row = last; row-- > first;)
-            {
-                BackwardRow(outputGradient + row * width_, row);
-            }
-            first = last;
-        }
+        });
+        layer_.Accumulate(rows_, threads);
         return inputGradient_;
     }
 
+    /** @brief Backward leaves d input at zero from now on: nobody reads it (Graph::SkipInputGradients). */
+    void SkipInputGradient() noexcept { skipInputGradient_ = true; }
+
     /** @brief [4 x width x inputs]: the rows of the gates i, f, g, o, in that order (as PyTorch). */
-    Parameter& InputWeights() noexcept { return inputWeights_; }
+    Parameter& InputWeights() noexcept { return layer_.inputWeights; }
     /** @brief [4 x width x width], in the same gate order. */
-    Parameter& StateWeights() noexcept { return stateWeights_; }
+    Parameter& StateWeights() noexcept { return layer_.stateWeights; }
     /** @brief [4 x width]: the biases added to the input terms. */
-    Parameter& InputBiases() noexcept { return inputBiases_; }
+    Parameter& InputBiases() noexcept { return layer_.inputBiases; }
     /** @brief [4 x width]: the biases added to the state terms. */
-    Parameter& StateBiases() noexcept { return stateBiases_; }
+    Parameter& StateBiases() noexcept { return layer_.stateBiases; }
 
 private:
     /** @brief The input gate i, the forget gate f, the candidate g and the output gate o. */
@@ -643,14 +642,14 @@ private:
     static float Sigmoid(float x) noexcept { return 1.F / (1.F + std::exp(-x)); }
 
     /** @brief The gates, the cell and the output of one row, from its input and the state stored in previous_. */
-    void ForwardRow(float const* input, std::size_t row) noexcept
+    void ForwardRow(std::size_t row) noexcept
     {
         float const* const previousOutput = &previous_[row * 2 * width_];
         float const* const previousCell = previousOutput + width_;
         float* const gates = &gates_[row * GateCount * width_];
         float* const next = &next_[row * 2 * width_];
-        float const* const inputTerms = inputTerms_.Of(inputWeights_, inputBiases_, input);
-        float const* const stateTerms = stateTerms_.Of(stateWeights_, stateBiases_, previousOutput);
+        float const* const inputTerms = layer_.InputTerms(row);
+        float const* const stateTerms = layer_.StateTerms(row, previousOutput);
         auto const term = [&](std::size_t gate, std::size_t unit) noexcept {
             return inputTerms[gate * width_ + unit] + stateTerms[gate * width_ + unit];
         };
@@ -675,61 +674,51 @@ private:
     }
 
     /**
-     * @brief Backward pass of one row: accumulates the parameter gradients, writes d input, and
-     *        leaves in carriedOutput_ and carriedCell_ the gradients of the state the row started from.
+     * @brief Backward pass of the rows `first .. last` of one sequence, from its last row to its
+     *        first: writes d input and keeps the gradient of every gate term for GateLayer::Accumulate.
      */
-    void BackwardRow(float const* outputGradient, std::size_t row) noexcept
+    void BackwardSequence(float const* outputGradient, std::size_t first, std::size_t last) noexcept
     {
-        float const* const input = lastInput_ + row * inputs_;
-        float const* const previousOutput = &previous_[row * 2 * width_];
-        float const* const previousCell = previousOutput + width_;
-        float const* const gates = &gates_[row * GateCount * width_];
-        for (std::size_t unit = 0; unit < width_; ++unit)
+        // The gradients of the state a row started from (output, then cell), for the row before it.
+        float* const carriedOutput = &carried_[first * 2 * width_];
+        float* const carriedCell = carriedOutput + width_;
+        std::fill_n(carriedOutput, 2 * width_, 0.F);
+        for (std::size_t row = last; row-- > first;)
         {
-            float const in = gates[unit];
-            float const forget = gates[width_ + unit];
-            float const candidate = gates[2 * width_ + unit];
-            float const out = gates[3 * width_ + unit];
-            float const cellTanh = cellTanh_[row * width_ + unit];
-            // The output of a row is the state of the next: its gradient adds to that of the output.
-            float const dOutput = outputGradient[unit] + carriedOutput_[unit];
-            float const dCell = dOutput * out * (1.F - cellTanh * cellTanh) + carriedCell_[unit];
-            delta_[unit] = dCell * candidate * in * (1.F - in);
-            delta_[width_ + unit] = dCell * previousCell[unit] * forget * (1.F - forget);
-            delta_[2 * width_ + unit] = dCell * in * (1.F - candidate * candidate);
-            delta_[3 * width_ + unit] = dOutput * cellTanh * out * (1.F - out);
-            carriedCell_[unit] = dCell * forget;
-        }
-        for (std::size_t out = 0; out < GateCount * width_; ++out)
-        {
-            float const delta = delta_[out];
-            inputBiases_.gradient[out] += delta;
-            stateBiases_.gradient[out] += delta;
-            float* const inputRow = &inputWeights_.gradient[out * inputs_];
-            for (std::size_t in = 0; in < inputs_; ++in)
+            std::size_t const slot = first + (last - 1 - row);
+            float const* const previousOutput = &previous_[row * 2 * width_];
+            float const* const previousCell = previousOutput + width_;
+            float const* const gates = &gates_[row * GateCount * width_];
+            float* const deltas = layer_.InputDeltas(slot);
+            for (std::size_t unit = 0; unit < width_; ++unit)
             {
-                inputRow[in] += delta * input[in];
+                float const in = gates[unit];
+                float const forget = gates[width_ + unit];
+                float const candidate = gates[2 * width_ + unit];
+                float const out = gates[3 * width_ + unit];
+                float const cellTanh = cellTanh_[row * width_ + unit];
+                // The output of a row is the state of the next: its gradient adds to that of the output.
+                float const dOutput = outputGradient[row * width_ + unit] + carriedOutput[unit];
+                float const dCell = dOutput * out * (1.F - cellTanh * cellTanh) + carriedCell[unit];
+                deltas[unit] = dCell * candidate * in * (1.F - in);
+                deltas[width_ + unit] = dCell * previousCell[unit] * forget * (1.F - forget);
+                deltas[2 * width_ + unit] = dCell * in * (1.F - candidate * candidate);
+                deltas[3 * width_ + unit] = dOutput * cellTanh * out * (1.F - out);
+                carriedCell[unit] = dCell * forget;
             }
-            float* const stateRow = &stateWeights_.gradient[out * width_];
-            for (std::size_t in = 0; in < width_; ++in)
-            {
-                stateRow[in] += delta * previousOutput[in];
-            }
+            // The terms of the input and of the state are added: one gradient for both.
+            std::copy_n(deltas, GateCount * width_, layer_.StateDeltas(slot));
+            std::fill_n(carriedOutput, width_, 0.F);
+            layer_.Send(slot, lastInput_ + row * inputs_, previousOutput,
+                skipInputGradient_ ? nullptr : &inputGradient_[row * inputs_], carriedOutput);
         }
-        float* const inputGradient = &inputGradient_[row * inputs_];
-        std::fill_n(inputGradient, inputs_, 0.F);
-        std::fill(carriedOutput_.begin(), carriedOutput_.end(), 0.F);
-        detail::AddScaledRows(inputWeights_.value.data(), delta_.data(), GateCount * width_, inputs_, inputGradient);
-        detail::AddScaledRows(stateWeights_.value.data(), delta_.data(), GateCount * width_, width_,
-            carriedOutput_.data());
     }
 
     std::size_t inputs_;
     std::size_t width_;
-    Parameter inputWeights_;
-    Parameter stateWeights_;
-    Parameter inputBiases_;
-    Parameter stateBiases_;
+    /** @brief The weights and biases, and the sums they make. */
+    detail::GateLayer layer_;
+    bool skipInputGradient_ = false;
     std::size_t reservedRows_ = 1;
     /** @brief Rows of the last Forward. */
     std::size_t rows_ = 0;
@@ -746,14 +735,10 @@ private:
     std::vector<float> inputGradient_;
     /** @brief 1 for a row that continued the row before it. */
     std::vector<std::uint8_t> continues_;
-    /** @brief Scratch of ForwardRow: what each gate receives from the input and from the state. */
-    detail::GateTerms inputTerms_;
-    detail::GateTerms stateTerms_;
-    /** @brief Scratch of BackwardRow: the gradient of the term of each gate, [4 x width]. */
-    std::vector<float> delta_;
-    /** @brief Gradients of the state the row being differentiated started from, for the row before it. */
-    std::vector<float> carriedOutput_;
-    std::vector<float> carriedCell_;
+    /** @brief First row of every sequence of the last Forward, then its rows. */
+    std::vector<std::size_t> starts_;
+    /** @brief Scratch of BackwardSequence, in the first row of each sequence. */
+    std::vector<float> carried_;
 };
 
 /**
@@ -781,9 +766,8 @@ public:
     SetAttention(std::size_t capacity, std::size_t width, bool residual)
         : capacity_(capacity), width_(width), residual_(residual),
           queryWeights_(detail::CheckedProduct(width, width)), keyWeights_(detail::CheckedProduct(width, width)),
-          valueWeights_(detail::CheckedProduct(width, width)),
-          queryGradient_(detail::CheckedProduct(capacity, width)), keyGradient_(detail::CheckedProduct(capacity, width)),
-          valueGradient_(detail::CheckedProduct(capacity, width))
+          valueWeights_(detail::CheckedProduct(width, width)), queryProjection_(width, width),
+          keyProjection_(width, width), valueProjection_(width, width)
     {
         if (capacity == 0 || width == 0)
         {
@@ -824,6 +808,10 @@ public:
         probabilities_.assign(rows * capacity_ * capacity_, 0.F);
         output_.assign(rows * setSize, 0.F);
         inputGradient_.assign(rows * setSize, 0.F);
+        queryGradient_.assign(rows * setSize, 0.F);
+        keyGradient_.assign(rows * setSize, 0.F);
+        valueGradient_.assign(rows * setSize, 0.F);
+        scoreGradient_.assign(rows * capacity_ * capacity_, 0.F);
     }
 
     /**
@@ -837,10 +825,16 @@ public:
         lastSet_ = set;
         lastMask_ = mask;
         rows_ = rows;
-        for (std::size_t row = 0; row < rows; ++row)
-        {
-            ForwardRow(set + row * capacity_ * width_, mask + row * capacity_, row);
-        }
+        Parallel* const threads = rows > 1 ? ParallelFor(Work()) : nullptr;
+        queryProjection_.Begin(queryWeights_, rows * capacity_);
+        keyProjection_.Begin(keyWeights_, rows * capacity_);
+        valueProjection_.Begin(valueWeights_, rows * capacity_);
+        detail::Share(threads, rows, [=](std::size_t first, std::size_t last) noexcept {
+            for (std::size_t row = first; row < last; ++row)
+            {
+                ForwardRow(set + row * capacity_ * width_, mask + row * capacity_, row);
+            }
+        });
         return output_;
     }
 
@@ -852,11 +846,24 @@ public:
      */
     std::vector<float> const& Backward(float const* outputGradient)
     {
-        for (std::size_t row = 0; row < rows_; ++row)
-        {
-            BackwardRow(lastSet_ + row * capacity_ * width_, lastMask_ + row * capacity_,
-                outputGradient + row * capacity_ * width_, row);
-        }
+        Parallel* const threads = rows_ > 1 ? ParallelFor(Work()) : nullptr;
+        detail::Share(threads, rows_, [this, outputGradient](std::size_t first, std::size_t last) noexcept {
+            for (std::size_t row = first; row < last; ++row)
+            {
+                BackwardRow(lastMask_ + row * capacity_, outputGradient + row * capacity_ * width_, row);
+            }
+        });
+        detail::Share(threads, width_, [this](std::size_t first, std::size_t last) noexcept {
+            detail::ForEachRun(lastMask_, rows_ * capacity_, [&](std::size_t from, std::size_t to) noexcept {
+                float const* const entities = lastSet_ + from * width_;
+                detail::AccumulateWeights(&queryGradient_[from * width_], width_, entities, width_, to - from, first,
+                    last, queryWeights_.gradient.data());
+                detail::AccumulateWeights(&keyGradient_[from * width_], width_, entities, width_, to - from, first,
+                    last, keyWeights_.gradient.data());
+                detail::AccumulateWeights(&valueGradient_[from * width_], width_, entities, width_, to - from, first,
+                    last, valueWeights_.gradient.data());
+            });
+        });
         return inputGradient_;
     }
 
@@ -868,20 +875,8 @@ public:
     Parameter& ValueWeights() noexcept { return valueWeights_; }
 
 private:
-    /** @brief out = W x for one entity, each output adding its terms in input order. */
-    void Project(Parameter const& weights, float const* entity, float* out) const noexcept
-    {
-        for (std::size_t unit = 0; unit < width_; ++unit)
-        {
-            float const* const row = &weights.value[unit * width_];
-            float sum = 0.F;
-            for (std::size_t in = 0; in < width_; ++in)
-            {
-                sum += row[in] * entity[in];
-            }
-            out[unit] = sum;
-        }
-    }
+    /** @brief Multiplications of a pass (ParallelFor). */
+    std::size_t Work() const noexcept { return rows_ * capacity_ * width_ * (3 * width_ + 2 * capacity_); }
 
     float Dot(float const* left, float const* right) const noexcept
     {
@@ -903,34 +898,36 @@ private:
         float* const output = &output_[row * setSize];
         float* const probabilities = &probabilities_[row * capacity_ * capacity_];
         float const scale = 1.F / std::sqrt(static_cast<float>(width_));
-        for (std::size_t entity = 0; entity < capacity_; ++entity)
-        {
-            if (mask[entity] != 0)
-            {
-                Project(queryWeights_, set + entity * width_, queries + entity * width_);
-                Project(keyWeights_, set + entity * width_, keys + entity * width_);
-                Project(valueWeights_, set + entity * width_, values + entity * width_);
-            }
-        }
+        detail::ForEachRun(mask, capacity_, [&](std::size_t first, std::size_t last) noexcept {
+            std::size_t const at = first * width_;
+            queryProjection_.Compute(queryWeights_, nullptr, set + at, last - first, queries + at);
+            keyProjection_.Compute(keyWeights_, nullptr, set + at, last - first, keys + at);
+            valueProjection_.Compute(valueWeights_, nullptr, set + at, last - first, values + at);
+        });
         for (std::size_t reader = 0; reader < capacity_; ++reader)
         {
             float* const weights = probabilities + reader * capacity_;
             float* const sum = attended + reader * width_;
             float* const out = output + reader * width_;
-            std::fill_n(weights, capacity_, 0.F);
             std::fill_n(sum, width_, 0.F);
             std::fill_n(out, width_, 0.F);
             if (mask[reader] == 0)
             {
+                std::fill_n(weights, capacity_, 0.F);
                 continue;
             }
             // Softmax over the present entities, shifted by the largest score for numerical stability.
             float largest = -std::numeric_limits<float>::infinity();
+            kernels::Active().weightedSums(keys, nullptr, queries + reader * width_, width_, capacity_, weights);
             for (std::size_t read = 0; read < capacity_; ++read)
             {
-                if (mask[read] != 0)
+                if (mask[read] == 0)
                 {
-                    weights[read] = Dot(queries + reader * width_, keys + read * width_) * scale;
+                    weights[read] = 0.F;
+                }
+                else
+                {
+                    weights[read] *= scale;
                     largest = std::max(largest, weights[read]);
                 }
             }
@@ -945,16 +942,14 @@ private:
             }
             for (std::size_t read = 0; read < capacity_; ++read)
             {
-                if (mask[read] == 0)
+                if (mask[read] != 0)
                 {
-                    continue;
-                }
-                weights[read] /= denominator;
-                for (std::size_t d = 0; d < width_; ++d)
-                {
-                    sum[d] += weights[read] * values[read * width_ + d];
+                    weights[read] /= denominator;
                 }
             }
+            detail::ForEachRun(mask, capacity_, [&](std::size_t first, std::size_t last) noexcept {
+                detail::AddScaledRows(values + first * width_, weights + first, last - first, width_, sum);
+            });
             for (std::size_t d = 0; d < width_; ++d)
             {
                 out[d] = residual_ ? set[reader * width_ + d] + sum[d] : sum[d];
@@ -962,23 +957,8 @@ private:
         }
     }
 
-    /** @brief Adds delta (x) entity to the gradient of `weights`, and W^T delta to `entityGradient`. */
-    void SendBack(Parameter& weights, float const* delta, float const* entity, float* entityGradient) const noexcept
-    {
-        for (std::size_t unit = 0; unit < width_; ++unit)
-        {
-            float const value = delta[unit];
-            float* const gradientRow = &weights.gradient[unit * width_];
-            float const* const row = &weights.value[unit * width_];
-            for (std::size_t in = 0; in < width_; ++in)
-            {
-                gradientRow[in] += value * entity[in];
-                entityGradient[in] += row[in] * value;
-            }
-        }
-    }
-
-    void BackwardRow(float const* set, std::uint8_t const* mask, float const* outputGradient, std::size_t row) noexcept
+    /** @brief Of one row: d queries, d keys and d values of the present entities, and d set. */
+    void BackwardRow(std::uint8_t const* mask, float const* outputGradient, std::size_t row) noexcept
     {
         std::size_t const setSize = capacity_ * width_;
         float const* const queries = &queries_[row * setSize];
@@ -986,35 +966,32 @@ private:
         float const* const values = &values_[row * setSize];
         float const* const attended = &attended_[row * setSize];
         float const* const probabilities = &probabilities_[row * capacity_ * capacity_];
+        float* const scores = &scoreGradient_[row * capacity_ * capacity_];
         float* const inputGradient = &inputGradient_[row * setSize];
+        float* const queryGradient = &queryGradient_[row * setSize];
+        float* const keyGradient = &keyGradient_[row * setSize];
+        float* const valueGradient = &valueGradient_[row * setSize];
         float const scale = 1.F / std::sqrt(static_cast<float>(width_));
         std::fill_n(inputGradient, setSize, 0.F);
-        std::fill(queryGradient_.begin(), queryGradient_.end(), 0.F);
-        std::fill(keyGradient_.begin(), keyGradient_.end(), 0.F);
-        std::fill(valueGradient_.begin(), valueGradient_.end(), 0.F);
+        std::fill_n(queryGradient, setSize, 0.F);
+        std::fill_n(keyGradient, setSize, 0.F);
+        std::fill_n(valueGradient, setSize, 0.F);
+        kernels::Table const& loops = kernels::Active();
         for (std::size_t reader = 0; reader < capacity_; ++reader)
         {
             if (mask[reader] == 0)
             {
                 continue;
             }
+            // d score of (reader, read): the softmax sends back p (g . v - g . y), then the scale.
             float const* const gradient = outputGradient + reader * width_;
             float const expected = Dot(gradient, attended + reader * width_);
+            float* const readerScores = scores + reader * capacity_;
+            loops.weightedSums(values, nullptr, gradient, width_, capacity_, readerScores);
             for (std::size_t read = 0; read < capacity_; ++read)
             {
-                if (mask[read] == 0)
-                {
-                    continue;
-                }
-                float const probability = probabilities[reader * capacity_ + read];
-                // d score of (reader, read): the softmax sends back p (g . v - g . y), then the scale.
-                float const scoreGradient = probability * (Dot(gradient, values + read * width_) - expected) * scale;
-                for (std::size_t d = 0; d < width_; ++d)
-                {
-                    valueGradient_[read * width_ + d] += probability * gradient[d];
-                    queryGradient_[reader * width_ + d] += scoreGradient * keys[read * width_ + d];
-                    keyGradient_[read * width_ + d] += scoreGradient * queries[reader * width_ + d];
-                }
+                readerScores[read]
+                    = probabilities[reader * capacity_ + read] * (readerScores[read] - expected) * scale;
             }
             if (residual_)
             {
@@ -1024,18 +1001,28 @@ private:
                 }
             }
         }
-        for (std::size_t entity = 0; entity < capacity_; ++entity)
-        {
-            if (mask[entity] == 0)
-            {
-                continue;
-            }
-            float const* const x = set + entity * width_;
-            float* const gradient = inputGradient + entity * width_;
-            SendBack(queryWeights_, &queryGradient_[entity * width_], x, gradient);
-            SendBack(keyWeights_, &keyGradient_[entity * width_], x, gradient);
-            SendBack(valueWeights_, &valueGradient_[entity * width_], x, gradient);
-        }
+        detail::ForEachRun(mask, capacity_, [&](std::size_t first, std::size_t last) noexcept {
+            detail::ForEachRun(mask, capacity_, [&](std::size_t from, std::size_t to) noexcept {
+                // Readers first .. last, entities read from .. to.
+                std::size_t const pair = first * capacity_ + from;
+                loops.addProduct(probabilities + pair, 1, capacity_, to - from, outputGradient + first * width_,
+                    last - first, width_, valueGradient + from * width_);
+                loops.addProduct(scores + pair, capacity_, 1, last - first, keys + from * width_, to - from, width_,
+                    queryGradient + first * width_);
+                loops.addProduct(scores + pair, 1, capacity_, to - from, queries + first * width_, last - first,
+                    width_, keyGradient + from * width_);
+            });
+        });
+        detail::ForEachRun(mask, capacity_, [&](std::size_t first, std::size_t last) noexcept {
+            std::size_t const at = first * width_;
+            auto const sendBack = [&](Parameter const& weights, float const* deltas) noexcept {
+                loops.addProduct(deltas + at, width_, 1, last - first, weights.value.data(), width_, width_,
+                    inputGradient + at);
+            };
+            sendBack(queryWeights_, queryGradient);
+            sendBack(keyWeights_, keyGradient);
+            sendBack(valueWeights_, valueGradient);
+        });
     }
 
     std::size_t capacity_;
@@ -1044,6 +1031,9 @@ private:
     Parameter queryWeights_;
     Parameter keyWeights_;
     Parameter valueWeights_;
+    detail::Projection queryProjection_;
+    detail::Projection keyProjection_;
+    detail::Projection valueProjection_;
     std::size_t reservedRows_ = 1;
     /** @brief Rows of the last Forward. */
     std::size_t rows_ = 0;
@@ -1059,10 +1049,11 @@ private:
     std::vector<float> probabilities_;
     std::vector<float> output_;
     std::vector<float> inputGradient_;
-    /** @brief Scratch of BackwardRow: gradients of the queries, keys and values of one row. */
+    /** @brief Scratch of Backward, per row: the gradients of the queries, keys and values, and of the scores. */
     std::vector<float> queryGradient_;
     std::vector<float> keyGradient_;
     std::vector<float> valueGradient_;
+    std::vector<float> scoreGradient_;
 };
 
 } // namespace ppokit::graph

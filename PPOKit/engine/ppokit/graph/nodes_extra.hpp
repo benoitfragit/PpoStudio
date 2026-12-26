@@ -264,6 +264,7 @@ public:
     {
         detail::Accumulate(inputGradients[0], lstm_.Backward(outputGradient), rows * lstm_.Inputs());
     }
+    void SkipInputGradient(std::size_t /*port*/) noexcept override { lstm_.SkipInputGradient(); }
     void Initialize(std::mt19937& rng) override { lstm_.Initialize(rng); }
     void CollectParameters(std::vector<Parameter*>& parameters) override
     {

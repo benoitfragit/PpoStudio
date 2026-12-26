@@ -18,9 +18,11 @@
  * every accumulated parameter gradient is the same, bit for bit. Dense::ForwardRows is the
  * one kernel a faster, reordered product (BLAS) would replace.
  *
- * Threads: inside a ParallelScope (ppokit/graph/parallel.hpp) a dense layer shares the rows
- * of a large pass, and the weights of its gradient, between threads. Each sum keeps its order
- * and is computed whole by one thread, so the results are those of one thread, bit for bit.
+ * Speed: a block says which numbers its sums add, in which order; the loops are those of
+ * ppokit/graph/kernels.hpp, in the vectors of the processor. Inside a ParallelScope
+ * (ppokit/graph/parallel.hpp) threads share the rows of a large pass, and the weights of its
+ * gradient. Each sum keeps its order and is computed whole by one thread: the results are the
+ * same bits whatever the processor and the number of threads.
  *
  * Masking by fill value (the `masked_fill` networks the red RLMission weights were trained
  * with): an entity encoder that encodes absent entities too, a maximum that counts them as
@@ -31,6 +33,7 @@
  */
 #pragma once
 
+#include "ppokit/graph/kernels.hpp"
 #include "ppokit/graph/parallel.hpp"
 
 #include <algorithm>
@@ -141,6 +144,16 @@ void FillOrthogonal(std::vector<float>& matrix, std::size_t rows, std::size_t co
     }
 }
 
+/** @brief `left * right`, refused when it does not fit: the sizes of a block are read from a file. */
+inline std::size_t CheckedProduct(std::size_t left, std::size_t right)
+{
+    if (left != 0 && right > std::numeric_limits<std::size_t>::max() / left)
+    {
+        throw std::length_error("PPOKit graph: the sizes of a block overflow");
+    }
+    return left * right;
+}
+
 /** @brief Checks the rows of a pass against the rows a block reserved storage for. */
 inline void RequireReservedRows(std::size_t rows, std::size_t reserved)
 {
@@ -196,146 +209,120 @@ struct Parameter final
 
 namespace detail {
 
+/** @brief Runs `body(0, count)`, shared between `threads` unless null. */
+template<typename Body>
+void Share(Parallel* threads, std::size_t count, Body const& body) noexcept
+{
+    if (threads != nullptr)
+    {
+        RunRanges(*threads, count, body);
+        return;
+    }
+    body(std::size_t{0}, count);
+}
+
 /** @brief Rows of a pass from which a transposed copy of the weights pays for itself. */
 constexpr std::size_t RowsWorthTransposing = 4;
 
-/**
- * @brief sums += scales[0] rows[0] + scales[1] rows[1] + ..., for `count` rows of `width` values.
- * @details Every sum adds its terms one after the other, in the order of the rows, as the plain
- * double loop does. Four rows are read together, so that the sums are loaded and stored once
- * for four terms; the sums are independent of each other, which a compiler vectorizes.
- */
+/** @brief sums += scales[0] rows[0] + scales[1] rows[1] + ..., in this order, for `count` rows of `width` values. */
 inline void AddScaledRows(float const* rows, float const* scales, std::size_t count, std::size_t width,
     float* sums) noexcept
 {
-    std::size_t const together = count - count % 4;
-    for (std::size_t row = 0; row < together; row += 4)
+    kernels::Active().addProduct(scales, 0, 1, 1, rows, count, width, sums);
+}
+
+/** @brief Calls `body(first, last)` for every run of consecutive nonzero flags; a null `present` is one run. */
+template<typename Body>
+void ForEachRun(std::uint8_t const* present, std::size_t count, Body const& body) noexcept
+{
+    if (present == nullptr)
     {
-        float const* const first = rows + row * width;
-        float const* const second = first + width;
-        float const* const third = second + width;
-        float const* const fourth = third + width;
-        float const a = scales[row];
-        float const b = scales[row + 1];
-        float const c = scales[row + 2];
-        float const d = scales[row + 3];
-        for (std::size_t at = 0; at < width; ++at)
-        {
-            // Added from left to right: the order of the plain loop.
-            sums[at] = sums[at] + first[at] * a + second[at] * b + third[at] * c + fourth[at] * d;
-        }
+        body(std::size_t{0}, count);
+        return;
     }
-    for (std::size_t row = together; row < count; ++row)
+    std::size_t first = 0;
+    while (first < count)
     {
-        float const* const values = rows + row * width;
-        float const scale = scales[row];
-        for (std::size_t at = 0; at < width; ++at)
+        if (present[first] == 0)
         {
-            sums[at] += values[at] * scale;
+            ++first;
+            continue;
         }
+        std::size_t last = first + 1;
+        while (last < count && present[last] != 0)
+        {
+            ++last;
+        }
+        body(first, last);
+        first = last;
     }
 }
 
 /**
- * @brief Copies the inputs `first .. last` of `weights` [outputs x inputs] into `columns` [inputs x outputs].
- * @details Written one input after the other: the copy of an input is contiguous.
+ * @brief b + W x for many x: the forward sums of every block with a matrix of weights.
+ * @details Every sum starts from its bias, then adds its terms in input order. For a pass of
+ * RowsWorthTransposing rows or more, Begin makes a transposed copy of the weights: the terms of all
+ * the outputs of a row are then contiguous.
  */
-inline void TransposeWeights(float const* weights, std::size_t inputs, std::size_t outputs, std::size_t first,
-    std::size_t last, float* columns) noexcept
-{
-    for (std::size_t in = first; in < last; ++in)
-    {
-        float* const column = columns + in * outputs;
-        for (std::size_t out = 0; out < outputs; ++out)
-        {
-            column[out] = weights[out * inputs + in];
-        }
-    }
-}
-
-/**
- * @brief sums = b + W x for one row x, with W of shape [outputs x inputs]: bias first, then the
- *        terms in input order.
- * @details The sum of an output is a chain of additions, each waiting for the one before:
- * the sums of `Chained` outputs advance together, input after input, so that the processor
- * works on several chains at once. Every sum adds the same terms in the same order as one
- * output computed alone.
- * @param store Called with each output and its sum, in order.
- */
-template<typename Store>
-void WeightedSums(Parameter const& weights, Parameter const& biases, float const* input, std::size_t inputs,
-    std::size_t outputs, Store const& store) noexcept
-{
-    float const* const matrix = weights.value.data();
-    float const* const offsets = biases.value.data();
-    constexpr std::size_t Chained = 4;
-    std::size_t out = 0;
-    for (; out + Chained <= outputs; out += Chained)
-    {
-        float const* const rows = matrix + out * inputs;
-        float chains[Chained];
-        for (std::size_t chain = 0; chain < Chained; ++chain)
-        {
-            chains[chain] = offsets[out + chain];
-        }
-        for (std::size_t in = 0; in < inputs; ++in)
-        {
-            float const value = input[in];
-            for (std::size_t chain = 0; chain < Chained; ++chain)
-            {
-                chains[chain] += rows[chain * inputs + in] * value;
-            }
-        }
-        for (std::size_t chain = 0; chain < Chained; ++chain)
-        {
-            store(out + chain, chains[chain]);
-        }
-    }
-    for (; out < outputs; ++out)
-    {
-        float sum = offsets[out];
-        float const* const row = matrix + out * inputs;
-        for (std::size_t in = 0; in < inputs; ++in)
-        {
-            sum += row[in] * input[in];
-        }
-        store(out, sum);
-    }
-}
-
-/** @brief b + W x of every gate of a memory block (Gru, Lstm) for its input or for its state, one row at a time. */
-class GateTerms final
+class Projection final
 {
 public:
-    GateTerms(std::size_t inputs, std::size_t outputs)
-        : inputs_(inputs), outputs_(outputs), columns_(inputs * outputs), terms_(outputs)
+    /** @param outputs Rows of the weights, `[outputs x inputs]`. */
+    Projection(std::size_t inputs, std::size_t outputs) : inputs_(inputs), outputs_(outputs), columns_(inputs * outputs)
     {
     }
 
-    /** @brief Before a pass of `rows` rows: copies the weights, which may have changed, when the pass is worth it. */
-    void Begin(Parameter const& weights, std::size_t rows) noexcept
+    /**
+     * @brief Before a pass of `rows` rows: copies the weights, which may have changed, when it is worth it.
+     * @param threads Threads that share the copy; null for the caller's alone.
+     */
+    void Begin(Parameter const& weights, std::size_t rows, Parallel* threads = nullptr) noexcept
     {
         transposed_ = rows >= RowsWorthTransposing;
-        if (transposed_)
+        if (!transposed_)
         {
-            TransposeWeights(weights.value.data(), inputs_, outputs_, 0, inputs_, columns_.data());
+            return;
         }
+        Share(threads, inputs_, [this, matrix = weights.value.data()](std::size_t first, std::size_t last) noexcept {
+            for (std::size_t in = first; in < last; ++in)
+            {
+                float* const column = &columns_[in * outputs_];
+                for (std::size_t out = 0; out < outputs_; ++out)
+                {
+                    column[out] = matrix[out * inputs_ + in];
+                }
+            }
+        });
     }
 
-    /** @return The terms of one row, one per output, valid until the next call. */
-    float const* Of(Parameter const& weights, Parameter const& biases, float const* input) noexcept
+    /**
+     * @brief The sums of `rows` consecutive inputs, `[rows x outputs]`, each as if computed alone.
+     * @param biases One per output; null for zeros.
+     */
+    void Compute(Parameter const& weights, float const* biases, float const* input, std::size_t rows,
+        float* sums) const noexcept
     {
+        kernels::Table const& loops = kernels::Active();
+        for (std::size_t row = 0; row < rows; ++row)
+        {
+            if (!transposed_)
+            {
+                loops.weightedSums(weights.value.data(), biases, input + row * inputs_, inputs_, outputs_,
+                    sums + row * outputs_);
+            }
+            else if (biases != nullptr)
+            {
+                std::copy_n(biases, outputs_, sums + row * outputs_);
+            }
+            else
+            {
+                std::fill_n(sums + row * outputs_, outputs_, 0.F);
+            }
+        }
         if (transposed_)
         {
-            std::copy(biases.value.begin(), biases.value.end(), terms_.begin());
-            AddScaledRows(columns_.data(), input, inputs_, outputs_, terms_.data());
+            loops.addProduct(input, inputs_, 1, rows, columns_.data(), inputs_, outputs_, sums);
         }
-        else
-        {
-            WeightedSums(weights, biases, input, inputs_, outputs_,
-                [terms = terms_.data()](std::size_t out, float sum) noexcept { terms[out] = sum; });
-        }
-        return terms_.data();
     }
 
 private:
@@ -344,8 +331,156 @@ private:
     bool transposed_ = false;
     /** @brief The weights as [inputs x outputs]. */
     std::vector<float> columns_;
-    std::vector<float> terms_;
 };
+
+/**
+ * @brief Adds the gradients of a matrix of weights: gradient[out][in] += deltas[0][out] rows[0][in]
+ *        + deltas[1][out] rows[1][in] + ..., for the outputs `first .. last`.
+ * @param deltas [count x outputs], the gradient of every sum.
+ * @param rows [count x inputs], what the sums read.
+ */
+inline void AccumulateWeights(float const* deltas, std::size_t outputs, float const* rows, std::size_t inputs,
+    std::size_t count, std::size_t first, std::size_t last, float* gradient) noexcept
+{
+    kernels::Active().addProduct(deltas + first, 1, outputs, last - first, rows, count, inputs,
+        gradient + first * inputs);
+}
+
+/** @brief The same for the biases, each the sum of its column of `deltas`. */
+inline void AccumulateBiases(float const* deltas, std::size_t outputs, std::size_t count, std::size_t first,
+    std::size_t last, float* gradient) noexcept
+{
+    for (std::size_t row = 0; row < count; ++row)
+    {
+        for (std::size_t out = first; out < last; ++out)
+        {
+            gradient[out] += deltas[row * outputs + out];
+        }
+    }
+}
+
+/**
+ * @brief The two matrices of a block with a memory (Gru, Lstm): what its gates receive from the
+ *        input and from the state, and their gradients.
+ * @details Everything a row needs is stored per row, so that threads may share the sequences of a
+ * pass. The gradients of the weights sum over the rows sequence after sequence, each from its last
+ * row to its first: rows give their share in that order (a slot), and Accumulate adds them.
+ */
+class GateLayer final
+{
+public:
+    /** @param outputs Gates times width. */
+    GateLayer(std::size_t inputs, std::size_t state, std::size_t outputs)
+        : inputWeights(CheckedProduct(outputs, inputs)), stateWeights(CheckedProduct(outputs, state)),
+          inputBiases(outputs), stateBiases(outputs), inputs_(inputs), state_(state), outputs_(outputs),
+          inputProjection_(inputs, outputs), stateProjection_(state, outputs)
+    {
+    }
+
+    void Reserve(std::size_t rows)
+    {
+        inputTerms_.assign(rows * outputs_, 0.F);
+        stateTerms_.assign(rows * outputs_, 0.F);
+        inputDeltas_.assign(rows * outputs_, 0.F);
+        stateDeltas_.assign(rows * outputs_, 0.F);
+        orderedInputs_.assign(rows * inputs_, 0.F);
+        orderedStates_.assign(rows * state_, 0.F);
+    }
+
+    /** @brief Before a pass: the terms of every row that come from the input. */
+    void Begin(float const* input, std::size_t rows, Parallel* threads) noexcept
+    {
+        inputProjection_.Begin(inputWeights, rows);
+        stateProjection_.Begin(stateWeights, rows);
+        Share(threads, rows, [this, input](std::size_t first, std::size_t last) noexcept {
+            inputProjection_.Compute(inputWeights, inputBiases.value.data(), input + first * inputs_, last - first,
+                &inputTerms_[first * outputs_]);
+        });
+    }
+
+    float const* InputTerms(std::size_t row) const noexcept { return &inputTerms_[row * outputs_]; }
+    /** @brief The terms of a row that come from the state it starts from. */
+    float const* StateTerms(std::size_t row, float const* state) noexcept
+    {
+        float* const terms = &stateTerms_[row * outputs_];
+        stateProjection_.Compute(stateWeights, stateBiases.value.data(), state, 1, terms);
+        return terms;
+    }
+
+    /** @brief Where a row writes the gradient of its terms before Send. */
+    float* InputDeltas(std::size_t slot) noexcept { return &inputDeltas_[slot * outputs_]; }
+    float* StateDeltas(std::size_t slot) noexcept { return &stateDeltas_[slot * outputs_]; }
+
+    /**
+     * @brief Keeps what the deltas of a slot multiply, and sends them back.
+     * @param inputGradient Overwritten; null when nobody reads it.
+     * @param stateGradient Added to.
+     */
+    void Send(std::size_t slot, float const* input, float const* state, float* inputGradient,
+        float* stateGradient) noexcept
+    {
+        std::copy_n(input, inputs_, &orderedInputs_[slot * inputs_]);
+        std::copy_n(state, state_, &orderedStates_[slot * state_]);
+        if (inputGradient != nullptr)
+        {
+            std::fill_n(inputGradient, inputs_, 0.F);
+            AddScaledRows(inputWeights.value.data(), InputDeltas(slot), outputs_, inputs_, inputGradient);
+        }
+        AddScaledRows(stateWeights.value.data(), StateDeltas(slot), outputs_, state_, stateGradient);
+    }
+
+    /** @brief Adds the slots `0 .. rows` to the gradients of the parameters. */
+    void Accumulate(std::size_t rows, Parallel* threads) noexcept
+    {
+        Share(threads, outputs_, [this, rows](std::size_t first, std::size_t last) noexcept {
+            AccumulateBiases(inputDeltas_.data(), outputs_, rows, first, last, inputBiases.gradient.data());
+            AccumulateBiases(stateDeltas_.data(), outputs_, rows, first, last, stateBiases.gradient.data());
+            AccumulateWeights(inputDeltas_.data(), outputs_, orderedInputs_.data(), inputs_, rows, first, last,
+                inputWeights.gradient.data());
+            AccumulateWeights(stateDeltas_.data(), outputs_, orderedStates_.data(), state_, rows, first, last,
+                stateWeights.gradient.data());
+        });
+    }
+
+    /** @brief Multiplications of a pass of `rows` rows (ParallelFor). */
+    std::size_t Work(std::size_t rows) const noexcept { return rows * outputs_ * (inputs_ + state_); }
+
+    /** @brief [outputs x inputs], [outputs x state] and [outputs] twice. */
+    Parameter inputWeights;
+    Parameter stateWeights;
+    Parameter inputBiases;
+    Parameter stateBiases;
+
+private:
+    std::size_t inputs_;
+    std::size_t state_;
+    std::size_t outputs_;
+    Projection inputProjection_;
+    Projection stateProjection_;
+    std::vector<float> inputTerms_;
+    std::vector<float> stateTerms_;
+    /** @brief Per slot: the gradients of the terms, and the input and state they multiply. */
+    std::vector<float> inputDeltas_;
+    std::vector<float> stateDeltas_;
+    std::vector<float> orderedInputs_;
+    std::vector<float> orderedStates_;
+};
+
+/** @brief First and last row of every sequence of a pass, from the flags of the rows that continue the one before. */
+inline void FindSequences(std::vector<std::uint8_t> const& continues, std::size_t rows,
+    std::vector<std::size_t>& starts) noexcept
+{
+    // The storage was reserved for one sequence per row and the end.
+    starts.clear();
+    for (std::size_t row = 0; row < rows; ++row)
+    {
+        if (continues[row] == 0)
+        {
+            starts.push_back(row);
+        }
+    }
+    starts.push_back(rows);
+}
 
 } // namespace detail
 
@@ -410,8 +545,8 @@ class Dense final
 {
 public:
     Dense(std::size_t inputs, std::size_t outputs, Activation activation)
-        : inputs_(inputs), outputs_(outputs), activation_(activation), weights_(inputs * outputs),
-          biases_(outputs), transposedWeights_(inputs * outputs)
+        : inputs_(inputs), outputs_(outputs), activation_(activation), weights_(detail::CheckedProduct(inputs, outputs)),
+          biases_(outputs), projection_(inputs, outputs)
     {
         if (inputs == 0 || outputs == 0)
         {
@@ -472,14 +607,21 @@ public:
 
     /**
      * @brief Forward pass on `rows` input rows; `input` must stay valid until Backward.
+     * @param present Null, or one flag per row, valid until Backward: a row whose flag is 0 gives
+     *        zeros, and neither receives nor sends back a gradient.
      * @return [reserved rows x outputs]; the first `rows` rows are those of this pass.
      */
-    std::vector<float> const& Forward(float const* input, std::size_t rows = 1)
+    std::vector<float> const& Forward(float const* input, std::size_t rows = 1, std::uint8_t const* present = nullptr)
     {
         detail::RequireReservedRows(rows, reservedRows_);
         lastInput_ = input;
+        lastPresent_ = present;
         rows_ = rows;
-        ForwardRows(input, rows, preActivation_.data(), output_.data());
+        if (present != nullptr)
+        {
+            std::fill_n(output_.begin(), rows * outputs_, 0.F);
+        }
+        ForwardRows(input, rows, preActivation_.data(), output_.data(), present);
         return output_;
     }
 
@@ -493,30 +635,24 @@ public:
     std::vector<float> const& Backward(float const* outputGradient)
     {
         // Once the threads have started (ParallelFor) nothing here can throw: see parallel.hpp.
-        if (Parallel* const threads = rows_ > 1 ? ParallelFor(rows_ * inputs_ * outputs_) : nullptr)
-        {
-            RunRanges(*threads, rows_, [this, outputGradient](std::size_t first, std::size_t last) noexcept {
-                BackwardInputs(outputGradient, first, last);
-            });
-            RunRanges(*threads, outputs_, [this](std::size_t first, std::size_t last) noexcept {
-                AccumulateGradients(first, last);
-            });
-        }
-        else
-        {
-            BackwardInputs(outputGradient, 0, rows_);
-            AccumulateGradients(0, outputs_);
-        }
+        Parallel* const threads = rows_ > 1 ? ParallelFor(rows_ * inputs_ * outputs_) : nullptr;
+        detail::Share(threads, rows_, [this, outputGradient](std::size_t first, std::size_t last) noexcept {
+            BackwardInputs(outputGradient, first, last);
+        });
+        detail::Share(threads, outputs_,
+            [this](std::size_t first, std::size_t last) noexcept { AccumulateGradients(first, last); });
         return inputGradient_;
     }
+
+    /** @brief Backward leaves d input at zero from now on: nobody reads it (Graph::SkipInputGradients). */
+    void SkipInputGradient() noexcept { skipInputGradient_ = true; }
 
     /** @brief y = activation(W x + b) for one row, writing the pre-activation and the output. */
     void ForwardRow(float const* input, float* preActivation, float* output) const noexcept
     {
-        detail::WeightedSums(weights_, biases_, input, inputs_, outputs_, [=](std::size_t out, float sum) noexcept {
-            preActivation[out] = sum;
-            output[out] = Activate(activation_, sum);
-        });
+        kernels::Active().weightedSums(weights_.value.data(), biases_.value.data(), input, inputs_, outputs_,
+            preActivation);
+        ActivateRow(preActivation, output);
     }
 
     /**
@@ -526,34 +662,28 @@ public:
      * @param preActivation Receives `rows` rows of outputs before the activation.
      * @param output Receives `rows` rows of activated outputs.
      * @param present Null, or one flag per row: a row whose flag is 0 is left untouched.
-     * @details Every pre-activation is the sum of ForwardRow, its terms added in the same
-     * order. From detail::RowsWorthTransposing rows on, the terms of all the outputs of a row are
-     * added together, reading a transposed copy of the weights made for this call: the
-     * loop over the outputs is contiguous and independent, which a compiler vectorizes,
-     * where the sum of one output alone is a chain of dependent additions.
      * @throws What starting the threads offered to the pass throws (ParallelFor), before any
      *         output is written.
      */
     void ForwardRows(float const* input, std::size_t rows, float* preActivation, float* output,
         std::uint8_t const* present = nullptr)
     {
-        bool const transposed = rows >= detail::RowsWorthTransposing;
-        if (transposed)
-        {
-            if (Parallel* const threads = ParallelFor(rows * outputs_ * (inputs_ + ActivationWork())))
-            {
-                // Each thread copies its inputs of the weights, then computes its rows whole.
-                RunRanges(*threads, inputs_, [this](std::size_t first, std::size_t last) noexcept {
-                    TransposeWeights(first, last);
+        Parallel* const threads = rows >= detail::RowsWorthTransposing
+            ? ParallelFor(rows * outputs_ * (inputs_ + ActivationWork()))
+            : nullptr;
+        projection_.Begin(weights_, rows, threads);
+        detail::Share(threads, rows, [=](std::size_t first, std::size_t last) noexcept {
+            detail::ForEachRun(present != nullptr ? present + first : nullptr, last - first,
+                [&](std::size_t from, std::size_t to) noexcept {
+                    std::size_t const start = first + from;
+                    projection_.Compute(weights_, biases_.value.data(), input + start * inputs_, to - from,
+                        preActivation + start * outputs_);
+                    for (std::size_t row = start; row < first + to; ++row)
+                    {
+                        ActivateRow(preActivation + row * outputs_, output + row * outputs_);
+                    }
                 });
-                RunRanges(*threads, rows, [this, input, preActivation, output, present](std::size_t first, std::size_t last) noexcept {
-                    ForwardRowRange(first, last, true, input, preActivation, output, present);
-                });
-                return;
-            }
-            TransposeWeights(0, inputs_);
-        }
-        ForwardRowRange(0, rows, transposed, input, preActivation, output, present);
+        });
     }
 
     /** @brief Gradient of one row: accumulates dW and db, writes d input (overwritten). */
@@ -588,40 +718,7 @@ private:
      */
     std::size_t ActivationWork() const noexcept { return activation_ == Activation::Tanh ? 64 : 0; }
 
-    /** @brief Rows AccumulateGradients adds to every output before the next ones: their inputs stay in the cache. */
-    static constexpr std::size_t RowsPerBlock = 64;
-
-    /** @brief Copies the weights of the inputs `first .. last`; they may have changed since the last call. */
-    void TransposeWeights(std::size_t first, std::size_t last) noexcept
-    {
-        detail::TransposeWeights(weights_.value.data(), inputs_, outputs_, first, last, transposedWeights_.data());
-    }
-
-    /** @brief The rows `first .. last` of ForwardRows, one after the other. */
-    void ForwardRowRange(std::size_t first, std::size_t last, bool transposed, float const* input,
-        float* preActivation, float* output, std::uint8_t const* present) const noexcept
-    {
-        for (std::size_t row = first; row < last; ++row)
-        {
-            if (present != nullptr && present[row] == 0)
-            {
-                continue;
-            }
-            float const* const rowInput = input + row * inputs_;
-            float* const rowPreActivation = preActivation + row * outputs_;
-            float* const rowOutput = output + row * outputs_;
-            if (transposed)
-            {
-                ForwardRowTransposed(rowInput, rowPreActivation, rowOutput);
-            }
-            else
-            {
-                ForwardRow(rowInput, rowPreActivation, rowOutput);
-            }
-        }
-    }
-
-    // Backward has three chains of additions, those BackwardRow makes row after row; each is computed
+    // Backward has three chains of additions, row after row; each is computed
     // whole, in its order, by one thread. The input gradient of a row sums over the outputs: threads
     // share the rows. The gradients of a bias and of a weight sum over the rows: threads share the
     // outputs (a bias and its row of weights).
@@ -629,50 +726,40 @@ private:
     /** @brief d pre-activation (delta_) and d input of the rows `first .. last`. */
     void BackwardInputs(float const* outputGradient, std::size_t first, std::size_t last) noexcept
     {
-        for (std::size_t row = first; row < last; ++row)
+        if (!skipInputGradient_)
         {
-            float const* const preActivation = &preActivation_[row * outputs_];
-            float const* const output = &output_[row * outputs_];
-            float const* const rowGradient = outputGradient + row * outputs_;
-            float* const delta = &delta_[row * outputs_];
-            for (std::size_t out = 0; out < outputs_; ++out)
-            {
-                delta[out] = rowGradient[out] * ActivationSlope(activation_, preActivation[out], output[out]);
-            }
-            float* const inputGradient = &inputGradient_[row * inputs_];
-            std::fill(inputGradient, inputGradient + inputs_, 0.F);
-            detail::AddScaledRows(weights_.value.data(), delta, outputs_, inputs_, inputGradient);
+            std::fill_n(&inputGradient_[first * inputs_], (last - first) * inputs_, 0.F);
         }
+        ForPresent(first, last, [this, outputGradient](std::size_t from, std::size_t to) noexcept {
+            for (std::size_t index = from * outputs_; index < to * outputs_; ++index)
+            {
+                delta_[index] = outputGradient[index] * ActivationSlope(activation_, preActivation_[index], output_[index]);
+            }
+            if (!skipInputGradient_)
+            {
+                kernels::Active().addProduct(&delta_[from * outputs_], outputs_, 1, to - from, weights_.value.data(),
+                    outputs_, inputs_, &inputGradient_[from * inputs_]);
+            }
+        });
     }
 
     /** @brief Adds delta_ to the gradients of the biases and weights of the outputs `first .. last`. */
     void AccumulateGradients(std::size_t first, std::size_t last) noexcept
     {
-        float deltas[RowsPerBlock];
-        for (std::size_t start = 0; start < rows_; start += RowsPerBlock)
-        {
-            std::size_t const count = std::min(RowsPerBlock, rows_ - start);
-            for (std::size_t out = first; out < last; ++out)
-            {
-                float bias = biases_.gradient[out];
-                for (std::size_t row = 0; row < count; ++row)
-                {
-                    deltas[row] = delta_[(start + row) * outputs_ + out];
-                    bias += deltas[row];
-                }
-                biases_.gradient[out] = bias;
-                detail::AddScaledRows(lastInput_ + start * inputs_, deltas, count, inputs_,
-                    &weights_.gradient[out * inputs_]);
-            }
-        }
+        ForPresent(0, rows_, [this, first, last](std::size_t from, std::size_t to) noexcept {
+            float const* const deltas = &delta_[from * outputs_];
+            detail::AccumulateBiases(deltas, outputs_, to - from, first, last, biases_.gradient.data());
+            detail::AccumulateWeights(deltas, outputs_, lastInput_ + from * inputs_, inputs_, to - from, first, last,
+                weights_.gradient.data());
+        });
     }
 
-    /** @brief ForwardRow from the transposed weights: one input after the other, for every output. */
-    void ForwardRowTransposed(float const* input, float* preActivation, float* output) const noexcept
+    /** @brief Calls `body(from, to)` on the runs of present rows of the last Forward, within `first .. last`. */
+    template<typename Body>
+    void ForPresent(std::size_t first, std::size_t last, Body const& body) const noexcept
     {
-        std::copy(biases_.value.begin(), biases_.value.end(), preActivation);
-        detail::AddScaledRows(transposedWeights_.data(), input, inputs_, outputs_, preActivation);
-        ActivateRow(preActivation, output);
+        detail::ForEachRun(lastPresent_ != nullptr ? lastPresent_ + first : nullptr, last - first,
+            [&](std::size_t from, std::size_t to) noexcept { body(first + from, first + to); });
     }
 
     void ActivateRow(float const* preActivation, float* output) const noexcept
@@ -688,8 +775,8 @@ private:
     Activation activation_;
     Parameter weights_;
     Parameter biases_;
-    /** @brief Scratch of ForwardRows: the weights as [inputs x outputs]. */
-    std::vector<float> transposedWeights_;
+    detail::Projection projection_;
+    bool skipInputGradient_ = false;
     std::size_t reservedRows_ = 1;
     /** @brief Rows of the last Forward. */
     std::size_t rows_ = 0;
@@ -699,6 +786,8 @@ private:
     /** @brief Scratch of Backward: the gradient of every pre-activation, [reserved rows x outputs]. */
     std::vector<float> delta_;
     float const* lastInput_ = nullptr;
+    /** @brief The rows of the last Forward that take part; null for all. */
+    std::uint8_t const* lastPresent_ = nullptr;
 };
 
 /**
@@ -730,50 +819,22 @@ public:
     std::size_t Width() const noexcept { return dense_.Outputs(); }
 
     /** @brief Storage for passes of up to `rows` sets (one after construction); forgets the last pass. */
-    void Reserve(std::size_t rows)
-    {
-        reservedRows_ = detail::RequireRows(rows);
-        entities_ = 0;
-        std::size_t const entities = rows * capacity_;
-        preActivation_.assign(entities * dense_.Outputs(), 0.F);
-        output_.assign(entities * dense_.Outputs(), 0.F);
-        inputGradient_.assign(entities * dense_.Inputs(), 0.F);
-    }
+    void Reserve(std::size_t rows) { dense_.Reserve(detail::RequireRows(rows) * capacity_); }
 
     /**
      * @param input `rows` sets [capacity x features], one after the other.
-     * @param mask One flag per entity of each set, true when present.
+     * @param mask One flag per entity of each set, true when present; valid until Backward.
      * @param rows Sets in `input`, at most the rows given to Reserve.
      * @return The encoded sets, [reserved rows x capacity x width].
      */
     std::vector<float> const& Forward(float const* input, std::uint8_t const* mask, std::size_t rows = 1)
     {
-        detail::RequireReservedRows(rows, reservedRows_);
-        lastInput_ = input;
-        lastMask_ = mask;
-        entities_ = rows * capacity_;
         // The entities of the pass are the rows of the dense layer; absent ones stay zero.
-        std::fill(output_.begin(), output_.begin() + entities_ * dense_.Outputs(), 0.F);
-        dense_.ForwardRows(input, entities_, preActivation_.data(), output_.data(), encodeAbsent_ ? nullptr : mask);
-        return output_;
+        return dense_.Forward(input, rows * capacity_, encodeAbsent_ ? nullptr : mask);
     }
 
-    /** @param outputGradient One gradient set per set of the last Forward. */
-    std::vector<float> const& Backward(float const* outputGradient)
-    {
-        std::size_t const features = dense_.Inputs();
-        std::size_t const width = dense_.Outputs();
-        std::fill(inputGradient_.begin(), inputGradient_.begin() + entities_ * features, 0.F);
-        for (std::size_t entity = 0; entity < entities_; ++entity)
-        {
-            if (encodeAbsent_ || lastMask_[entity] != 0)
-            {
-                dense_.BackwardRow(lastInput_ + entity * features, &preActivation_[entity * width],
-                    &output_[entity * width], outputGradient + entity * width, &inputGradient_[entity * features]);
-            }
-        }
-        return inputGradient_;
-    }
+    /** @brief Shared weights: accumulates the gradient over the present entities of every row. */
+    std::vector<float> const& Backward(float const* outputGradient) { return dense_.Backward(outputGradient); }
 
     Dense& Layer() noexcept { return dense_; }
 
@@ -781,14 +842,6 @@ private:
     std::size_t capacity_;
     bool encodeAbsent_;
     Dense dense_;
-    std::size_t reservedRows_ = 1;
-    /** @brief Entities of the last Forward: its rows times the capacity. */
-    std::size_t entities_ = 0;
-    std::vector<float> preActivation_;
-    std::vector<float> output_;
-    std::vector<float> inputGradient_;
-    float const* lastInput_ = nullptr;
-    std::uint8_t const* lastMask_ = nullptr;
 };
 
 /**
@@ -821,6 +874,7 @@ public:
         reservedRows_ = detail::RequireRows(rows);
         rows_ = 0;
         probabilities_.assign(rows * capacity_, 0.F);
+        scoreGradient_.assign(rows * capacity_, 0.F);
         present_.assign(rows, 0);
         output_.assign(rows * width_, 0.F);
         queryGradient_.assign(rows * width_, 0.F);
@@ -853,18 +907,20 @@ public:
         lastSet_ = set;
         lastMask_ = mask;
         rows_ = rows;
-        std::size_t const setSize = capacity_ * width_;
-        for (std::size_t row = 0; row < rows; ++row)
-        {
-            float const* const rowQuery = query + row * width_;
-            float const* const rowKeys = keys + row * setSize;
-            float const* const rowSet = set + row * setSize;
-            std::uint8_t const* const rowMask = mask + row * capacity_;
-            float* const probabilities = &probabilities_[row * capacity_];
-            float* const output = &output_[row * width_];
-            present_[row] = fill_ ? ForwardFilledRow(rowQuery, rowKeys, rowSet, rowMask, probabilities, output)
-                                  : ForwardMaskedRow(rowQuery, rowKeys, rowSet, rowMask, probabilities, output);
-        }
+        detail::Share(ParallelFor(Work()), rows, [=](std::size_t first, std::size_t last) noexcept {
+            std::size_t const setSize = capacity_ * width_;
+            for (std::size_t row = first; row < last; ++row)
+            {
+                float const* const rowQuery = query + row * width_;
+                float const* const rowKeys = keys + row * setSize;
+                float const* const rowSet = set + row * setSize;
+                std::uint8_t const* const rowMask = mask + row * capacity_;
+                float* const probabilities = &probabilities_[row * capacity_];
+                float* const output = &output_[row * width_];
+                present_[row] = fill_ ? ForwardFilledRow(rowQuery, rowKeys, rowSet, rowMask, probabilities, output)
+                                      : ForwardMaskedRow(rowQuery, rowKeys, rowSet, rowMask, probabilities, output);
+            }
+        });
         return output_;
     }
 
@@ -876,17 +932,19 @@ public:
      */
     void Backward(float const* outputGradient)
     {
-        std::size_t const setSize = capacity_ * width_;
-        std::fill(queryGradient_.begin(), queryGradient_.begin() + rows_ * width_, 0.F);
-        std::fill(setGradient_.begin(), setGradient_.begin() + rows_ * setSize, 0.F);
-        std::fill(keyGradient_.begin(), keyGradient_.begin() + rows_ * setSize, 0.F);
-        for (std::size_t row = 0; row < rows_; ++row)
-        {
-            if (present_[row] != 0)
+        detail::Share(ParallelFor(Work()), rows_, [this, outputGradient](std::size_t first, std::size_t last) noexcept {
+            std::size_t const setSize = capacity_ * width_;
+            std::fill_n(&queryGradient_[first * width_], (last - first) * width_, 0.F);
+            std::fill_n(&setGradient_[first * setSize], (last - first) * setSize, 0.F);
+            std::fill_n(&keyGradient_[first * setSize], (last - first) * setSize, 0.F);
+            for (std::size_t row = first; row < last; ++row)
             {
-                BackwardRow(row, outputGradient + row * width_);
+                if (present_[row] != 0)
+                {
+                    BackwardRow(row, outputGradient + row * width_);
+                }
             }
-        }
+        });
     }
 
     /** @brief Gradients of the last Backward, [reserved rows x ...]. */
@@ -898,14 +956,22 @@ public:
     std::vector<float> const& Weights() const noexcept { return probabilities_; }
 
 private:
-    float Dot(float const* left, float const* right) const noexcept
+    /** @brief Multiplications of a pass (ParallelFor); a row alone stays on its thread. */
+    std::size_t Work() const noexcept { return rows_ > 1 ? 2 * rows_ * capacity_ * width_ : 0; }
+
+    /** @brief result[e] = left . entities[e] for every entity of a set. */
+    void Dots(float const* left, float const* entities, float* result) const noexcept
     {
-        float sum = 0.F;
-        for (std::size_t d = 0; d < width_; ++d)
-        {
-            sum += left[d] * right[d];
-        }
-        return sum;
+        kernels::Active().weightedSums(entities, nullptr, left, width_, capacity_, result);
+    }
+
+    /** @brief output = sum of probabilities[e] set[e] over the entities that take part. */
+    void Average(float const* probabilities, float const* set, std::uint8_t const* taking, float* output) const noexcept
+    {
+        std::fill(output, output + width_, 0.F);
+        detail::ForEachRun(taking, capacity_, [&](std::size_t first, std::size_t last) noexcept {
+            detail::AddScaledRows(set + first * width_, probabilities + first, last - first, width_, output);
+        });
     }
 
     /**
@@ -918,15 +984,16 @@ private:
         float const scale = 1.F / std::sqrt(static_cast<float>(width_));
         float largest = -std::numeric_limits<float>::infinity();
         std::size_t present = 0;
+        Dots(query, keys, probabilities);
         for (std::size_t entity = 0; entity < capacity_; ++entity)
         {
-            probabilities[entity] = 0.F;
             if (mask[entity] == 0)
             {
+                probabilities[entity] = 0.F;
                 continue;
             }
             ++present;
-            probabilities[entity] = Dot(query, keys + entity * width_) * scale;
+            probabilities[entity] *= scale;
             largest = std::max(largest, probabilities[entity]);
         }
         std::fill(output, output + width_, 0.F);
@@ -946,16 +1013,12 @@ private:
         }
         for (std::size_t entity = 0; entity < capacity_; ++entity)
         {
-            if (mask[entity] == 0)
+            if (mask[entity] != 0)
             {
-                continue;
-            }
-            probabilities[entity] /= denominator;
-            for (std::size_t d = 0; d < width_; ++d)
-            {
-                output[d] += probabilities[entity] * set[entity * width_ + d];
+                probabilities[entity] /= denominator;
             }
         }
+        Average(probabilities, set, mask, output);
         return present;
     }
 
@@ -970,9 +1033,10 @@ private:
         // q . k divided by sqrt(d) in float, then the fill in float: the order the weights were trained with.
         float const root = std::sqrt(static_cast<float>(width_));
         float largest = -std::numeric_limits<float>::infinity();
+        Dots(query, keys, probabilities);
         for (std::size_t entity = 0; entity < capacity_; ++entity)
         {
-            float score = Dot(query, keys + entity * width_) / root;
+            float score = probabilities[entity] / root;
             if (mask[entity] == 0)
             {
                 score += *fill_;
@@ -986,15 +1050,11 @@ private:
             probabilities[entity] = std::exp(probabilities[entity] - largest);
             denominator += probabilities[entity];
         }
-        std::fill(output, output + width_, 0.F);
         for (std::size_t entity = 0; entity < capacity_; ++entity)
         {
             probabilities[entity] /= denominator;
-            for (std::size_t d = 0; d < width_; ++d)
-            {
-                output[d] += probabilities[entity] * set[entity * width_ + d];
-            }
         }
+        Average(probabilities, set, nullptr, output);
         return capacity_;
     }
 
@@ -1013,30 +1073,27 @@ private:
         float* const keyGradient = lastKeys_ == lastSet_ ? setGradient : &keyGradient_[row * setSize];
         float const scale = 1.F / std::sqrt(static_cast<float>(width_));
         // d out / d p_i = v_i; through the softmax: d s_i = p_i (g . v_i - sum_j p_j g . v_j).
+        float* const scores = &scoreGradient_[row * capacity_];
+        Dots(outputGradient, set, scores);
         float expected = 0.F;
         for (std::size_t entity = 0; entity < capacity_; ++entity)
         {
             if (mask[entity] != 0)
             {
-                expected += probabilities[entity] * Dot(outputGradient, set + entity * width_);
+                expected += probabilities[entity] * scores[entity];
             }
         }
         for (std::size_t entity = 0; entity < capacity_; ++entity)
         {
-            if (mask[entity] == 0)
-            {
-                continue;
-            }
-            float const* value = set + entity * width_;
-            float const* key = keys + entity * width_;
-            float const scoreGradient = probabilities[entity] * (Dot(outputGradient, value) - expected) * scale;
-            for (std::size_t d = 0; d < width_; ++d)
-            {
-                setGradient[entity * width_ + d] += probabilities[entity] * outputGradient[d];
-                keyGradient[entity * width_ + d] += scoreGradient * query[d];
-                queryGradient[d] += scoreGradient * key[d];
-            }
+            scores[entity] = probabilities[entity] * (scores[entity] - expected) * scale;
         }
+        kernels::Table const& loops = kernels::Active();
+        detail::ForEachRun(mask, capacity_, [&](std::size_t first, std::size_t last) noexcept {
+            loops.addProduct(probabilities + first, 1, 0, last - first, outputGradient, 1, width_,
+                setGradient + first * width_);
+            loops.addProduct(scores + first, 1, 0, last - first, query, 1, width_, keyGradient + first * width_);
+            loops.addProduct(scores + first, 0, 1, 1, keys + first * width_, last - first, width_, queryGradient);
+        });
     }
 
     std::size_t capacity_;
@@ -1048,6 +1105,8 @@ private:
     /** @brief Rows of the last Forward. */
     std::size_t rows_ = 0;
     std::vector<float> probabilities_;
+    /** @brief Scratch of Backward: the gradient of every score, [reserved rows x capacity]. */
+    std::vector<float> scoreGradient_;
     /** @brief Entities that took part in the softmax of each row of the last Forward. */
     std::vector<std::size_t> present_;
     std::vector<float> output_;
@@ -1147,9 +1206,29 @@ private:
         {
             return;
         }
-        for (std::size_t d = 0; d < width_; ++d)
+        // Entity after entity, for every feature together: the features are independent.
+        if (mode_ == PoolMode::Max && !fill_)
         {
-            output[d] = mode_ == PoolMode::Mean ? MeanOf(set, mask, present, d) : MaxOf(set, mask, d);
+            std::fill(output, output + width_, -std::numeric_limits<float>::infinity());
+        }
+        for (std::size_t entity = 0; entity < capacity_; ++entity)
+        {
+            if (mask[entity] == 0)
+            {
+                continue;
+            }
+            float const* const values = set + entity * width_;
+            for (std::size_t d = 0; d < width_; ++d)
+            {
+                output[d] = mode_ == PoolMode::Mean ? output[d] + values[d] : std::max(output[d], values[d]);
+            }
+        }
+        if (mode_ == PoolMode::Mean)
+        {
+            for (std::size_t d = 0; d < width_; ++d)
+            {
+                output[d] /= static_cast<float>(present);
+            }
         }
     }
 
@@ -1174,32 +1253,6 @@ private:
                 }
             }
         }
-    }
-
-    float MeanOf(float const* set, std::uint8_t const* mask, std::size_t present, std::size_t d) const noexcept
-    {
-        float sum = 0.F;
-        for (std::size_t entity = 0; entity < capacity_; ++entity)
-        {
-            if (mask[entity] != 0)
-            {
-                sum += set[entity * width_ + d];
-            }
-        }
-        return sum / static_cast<float>(present);
-    }
-
-    float MaxOf(float const* set, std::uint8_t const* mask, std::size_t d) const noexcept
-    {
-        float best = fill_.value_or(-std::numeric_limits<float>::infinity());
-        for (std::size_t entity = 0; entity < capacity_; ++entity)
-        {
-            if (mask[entity] != 0)
-            {
-                best = std::max(best, set[entity * width_ + d]);
-            }
-        }
-        return best;
     }
 
     /**
@@ -1276,63 +1329,6 @@ inline std::size_t ConvOutputLength(std::size_t length, std::size_t kernel, std:
 
 namespace detail {
 
-/** @brief `left * right`, refused when it does not fit: the sizes of a block are read from a file. */
-inline std::size_t CheckedProduct(std::size_t left, std::size_t right)
-{
-    if (left != 0 && right > std::numeric_limits<std::size_t>::max() / left)
-    {
-        throw std::invalid_argument("PPOKit graph: the sizes of a block overflow");
-    }
-    return left * right;
-}
-
-/** @brief `target[p] += scale * source[p * stride]`: one kernel weight applied to every output position. */
-inline void AddStrided(float* target, float const* source, float scale, std::size_t count, std::size_t stride) noexcept
-{
-    if (stride == 1)
-    {
-        // Contiguous and independent: the loop a compiler vectorizes.
-        for (std::size_t position = 0; position < count; ++position)
-        {
-            target[position] += scale * source[position];
-        }
-        return;
-    }
-    for (std::size_t position = 0; position < count; ++position)
-    {
-        target[position] += scale * source[position * stride];
-    }
-}
-
-/** @brief `target[p * stride] += scale * source[p]`: the gradient of AddStrided in its source. */
-inline void ScatterStrided(float* target, float const* source, float scale, std::size_t count,
-    std::size_t stride) noexcept
-{
-    if (stride == 1)
-    {
-        for (std::size_t position = 0; position < count; ++position)
-        {
-            target[position] += scale * source[position];
-        }
-        return;
-    }
-    for (std::size_t position = 0; position < count; ++position)
-    {
-        target[position * stride] += scale * source[position];
-    }
-}
-
-/** @brief Sum of `left[p] * right[p * stride]`, its terms added in position order. */
-inline float DotStrided(float const* left, float const* right, std::size_t count, std::size_t stride) noexcept
-{
-    float sum = 0.F;
-    for (std::size_t position = 0; position < count; ++position)
-    {
-        sum += left[position] * right[position * stride];
-    }
-    return sum;
-}
-
 /**
  * @brief Copies a line of `length` values between its padding: `before` values, the line, `after` values.
  * @details The borders are zeros, or the other end of the line for a circular padding
@@ -1376,209 +1372,6 @@ inline void UnpadLine(float const* paddedGradient, std::size_t length, std::size
 
 } // namespace detail
 
-/**
- * @brief Convolution along a line: y[f][p] = activation(b[f] + sum_c sum_k W[f][c][k] x[c][p * stride + k]).
- * @details The input holds its channels one after the other, `[channels x length]`, e.g. the
- * ranges of a lidar, then their kinds; the output holds its filters one after the other,
- * `[filters x output length]`, so that a convolution reads the output of another with
- * `channels` equal to its `filters`. x is the input between its padding (ConvPadding).
- *
- * The borders are handled once per row, by copying it between its padding: the loops of
- * the sums then run over contiguous positions without a test. Every sum adds its terms
- * channel after channel, then kernel position after kernel position.
- */
-class Conv1d final
-{
-public:
-    Conv1d(std::size_t channels, std::size_t length, std::size_t filters, std::size_t kernel, std::size_t stride,
-        ConvPadding padding, Activation activation)
-        : channels_(channels), length_(length), filters_(filters), kernel_(kernel), stride_(stride), padding_(padding),
-          activation_(activation)
-    {
-        if (channels == 0 || length == 0 || filters == 0 || kernel == 0 || stride == 0)
-        {
-            throw std::invalid_argument("PPOKit conv1d: sizes must be positive");
-        }
-        if (kernel > length)
-        {
-            throw std::invalid_argument("PPOKit conv1d: a kernel of " + std::to_string(kernel)
-                + " is longer than the " + std::to_string(length) + " position(s) of each channel");
-        }
-        before_ = ConvPaddingBefore(kernel, padding);
-        paddedLength_ = length + before_ + ConvPaddingAfter(kernel, padding);
-        outputLength_ = ConvOutputLength(length, kernel, stride, padding);
-        weights_ = Parameter(detail::CheckedProduct(detail::CheckedProduct(filters, channels), kernel));
-        biases_ = Parameter(filters);
-        paddedGradient_.assign(detail::CheckedProduct(channels, paddedLength_), 0.F);
-        delta_.assign(detail::CheckedProduct(filters, outputLength_), 0.F);
-        Reserve(1);
-    }
-
-    /** @brief Weights and biases uniform in +/- 1 / sqrt(channels x kernel), the fan-in rule of Dense. */
-    template<typename Engine>
-    void Initialize(Engine& rng)
-    {
-        float const bound = 1.F / std::sqrt(static_cast<float>(channels_ * kernel_));
-        std::uniform_real_distribution<float> uniform(-bound, bound);
-        for (float& weight : weights_.value)
-        {
-            weight = uniform(rng);
-        }
-        for (float& bias : biases_.value)
-        {
-            bias = uniform(rng);
-        }
-    }
-
-    /** @brief Values of one input row: channels x length. */
-    std::size_t Inputs() const noexcept { return channels_ * length_; }
-    /** @brief Values of one output row: filters x output length. */
-    std::size_t Outputs() const noexcept { return filters_ * outputLength_; }
-
-    /** @brief Storage for passes of up to `rows` rows (one after construction); forgets the last pass. */
-    void Reserve(std::size_t rows)
-    {
-        reservedRows_ = detail::RequireRows(rows);
-        rows_ = 0;
-        padded_.assign(rows * channels_ * paddedLength_, 0.F);
-        preActivation_.assign(rows * Outputs(), 0.F);
-        output_.assign(rows * Outputs(), 0.F);
-        inputGradient_.assign(rows * Inputs(), 0.F);
-    }
-
-    /**
-     * @brief Forward pass on `rows` input rows `[channels x length]`, one after the other.
-     * @return [reserved rows x filters x output length]; the first `rows` rows are those of this pass.
-     */
-    std::vector<float> const& Forward(float const* input, std::size_t rows = 1)
-    {
-        detail::RequireReservedRows(rows, reservedRows_);
-        rows_ = rows;
-        for (std::size_t row = 0; row < rows; ++row)
-        {
-            ForwardRow(input + row * Inputs(), &padded_[row * channels_ * paddedLength_],
-                &preActivation_[row * Outputs()], &output_[row * Outputs()]);
-        }
-        return output_;
-    }
-
-    /**
-     * @brief Backward pass of the last Forward: accumulates parameter gradients row after row.
-     * @param outputGradient One gradient row per row of the last Forward.
-     * @return d input, [reserved rows x channels x length].
-     */
-    std::vector<float> const& Backward(float const* outputGradient)
-    {
-        for (std::size_t row = 0; row < rows_; ++row)
-        {
-            BackwardRow(&padded_[row * channels_ * paddedLength_], &preActivation_[row * Outputs()],
-                &output_[row * Outputs()], outputGradient + row * Outputs(), &inputGradient_[row * Inputs()]);
-        }
-        return inputGradient_;
-    }
-
-    Parameter& Weights() noexcept { return weights_; }
-    Parameter& Biases() noexcept { return biases_; }
-
-private:
-    /** @brief Pads one row, then convolves it: every filter starts from its bias and adds one weight at a time. */
-    void ForwardRow(float const* input, float* padded, float* preActivation, float* output) const noexcept
-    {
-        std::size_t const after = paddedLength_ - before_ - length_;
-        for (std::size_t channel = 0; channel < channels_; ++channel)
-        {
-            detail::PadLine(input + channel * length_, length_, before_, after, padding_,
-                padded + channel * paddedLength_);
-        }
-        for (std::size_t filter = 0; filter < filters_; ++filter)
-        {
-            float* const sums = preActivation + filter * outputLength_;
-            std::fill(sums, sums + outputLength_, biases_.value[filter]);
-            for (std::size_t channel = 0; channel < channels_; ++channel)
-            {
-                float const* const line = padded + channel * paddedLength_;
-                float const* const weights = &weights_.value[(filter * channels_ + channel) * kernel_];
-                for (std::size_t tap = 0; tap < kernel_; ++tap)
-                {
-                    detail::AddStrided(sums, line + tap, weights[tap], outputLength_, stride_);
-                }
-            }
-        }
-        for (std::size_t index = 0; index < Outputs(); ++index)
-        {
-            output[index] = Activate(activation_, preActivation[index]);
-        }
-    }
-
-    /**
-     * @brief Gradient of one row: accumulates dW and db, writes d input (overwritten).
-     * @param padded The row between its padding, as ForwardRow left it.
-     */
-    void BackwardRow(float const* padded, float const* preActivation, float const* output,
-        float const* outputGradient, float* inputGradient) noexcept
-    {
-        for (std::size_t index = 0; index < Outputs(); ++index)
-        {
-            delta_[index] = outputGradient[index] * ActivationSlope(activation_, preActivation[index], output[index]);
-        }
-        std::fill(paddedGradient_.begin(), paddedGradient_.end(), 0.F);
-        for (std::size_t filter = 0; filter < filters_; ++filter)
-        {
-            float const* const delta = &delta_[filter * outputLength_];
-            float biasGradient = 0.F;
-            for (std::size_t position = 0; position < outputLength_; ++position)
-            {
-                biasGradient += delta[position];
-            }
-            biases_.gradient[filter] += biasGradient;
-            for (std::size_t channel = 0; channel < channels_; ++channel)
-            {
-                float const* const line = padded + channel * paddedLength_;
-                float* const lineGradient = &paddedGradient_[channel * paddedLength_];
-                std::size_t const first = (filter * channels_ + channel) * kernel_;
-                for (std::size_t tap = 0; tap < kernel_; ++tap)
-                {
-                    weights_.gradient[first + tap] += detail::DotStrided(delta, line + tap, outputLength_, stride_);
-                    detail::ScatterStrided(lineGradient + tap, delta, weights_.value[first + tap], outputLength_,
-                        stride_);
-                }
-            }
-        }
-        std::size_t const after = paddedLength_ - before_ - length_;
-        for (std::size_t channel = 0; channel < channels_; ++channel)
-        {
-            detail::UnpadLine(&paddedGradient_[channel * paddedLength_], length_, before_, after, padding_,
-                inputGradient + channel * length_);
-        }
-    }
-
-    std::size_t channels_;
-    std::size_t length_;
-    std::size_t filters_;
-    std::size_t kernel_;
-    std::size_t stride_;
-    ConvPadding padding_;
-    Activation activation_;
-    /** @brief Padding before the first position, padded length and output length of one channel. */
-    std::size_t before_ = 0;
-    std::size_t paddedLength_ = 0;
-    std::size_t outputLength_ = 0;
-    /** @brief [filters x channels x kernel] and [filters]. */
-    Parameter weights_;
-    Parameter biases_;
-    std::size_t reservedRows_ = 1;
-    /** @brief Rows of the last Forward. */
-    std::size_t rows_ = 0;
-    /** @brief The rows of the last Forward between their padding, [rows x channels x padded length]. */
-    std::vector<float> padded_;
-    std::vector<float> preActivation_;
-    std::vector<float> output_;
-    std::vector<float> inputGradient_;
-    /** @brief Scratch of BackwardRow: d pre-activation and d padded row, of one row. */
-    std::vector<float> delta_;
-    std::vector<float> paddedGradient_;
-};
-
 /** @brief What a convolution over a grid reads beyond its four sides. */
 enum class GridPadding : std::uint8_t
 {
@@ -1614,62 +1407,81 @@ inline ConvPadding HorizontalPadding(GridPadding padding) noexcept
     return ConvPadding::None;
 }
 
+namespace detail {
+
+/** @brief The sizes of a convolution over grids `[channels x height x width]`; a line is a grid of height 1. */
+struct ConvolutionShape final
+{
+    std::size_t channels;
+    std::size_t height;
+    std::size_t width;
+    std::size_t filters;
+    std::size_t kernelHeight;
+    std::size_t kernelWidth;
+    std::size_t stride;
+    ConvPadding vertical;
+    ConvPadding horizontal;
+};
+
 /**
- * @brief Convolution over a grid:
- *        y[f][i][j] = activation(b[f] + sum_c sum_u sum_v W[f][c][u][v] x[c][i * stride + u][j * stride + v]).
- * @details The input holds its channels one after the other, each one row after row,
- * `[channels x height x width]`, e.g. the ranges of a lidar by elevation layer (rows) and
- * azimuth (columns); the output holds its filters the same way, `[filters x output height
- * x output width]`, so that a convolution reads the output of another with `channels`
- * equal to its `filters`. The kernel is square; x is the input between its padding
- * (GridPadding).
- *
- * As for Conv1d, the borders are handled once per row of the batch, by copying it between
- * its padding, and every sum adds its terms channel after channel, kernel row after kernel
- * row, kernel column after kernel column.
+ * @brief The convolution of Conv1d and Conv2d.
+ * @details The borders are handled once per row of the batch, by copying it between its padding.
+ * Every output position starts from the bias of its filter and adds its terms channel after channel,
+ * kernel row after kernel row, kernel column after kernel column. The gradient of a weight adds up
+ * a line of positions, then the lines, then the rows; that of an input value sums over the filters,
+ * then over the weights that read it. kernels::FilterBlock filters are computed together.
  */
-class Conv2d final
+class Convolution final
 {
 public:
-    Conv2d(std::size_t channels, std::size_t height, std::size_t width, std::size_t filters, std::size_t kernel,
-        std::size_t stride, GridPadding padding, Activation activation)
-        : channels_(channels), height_(height), width_(width), filters_(filters), kernel_(kernel), stride_(stride),
-          horizontal_(HorizontalPadding(padding)), activation_(activation)
+    Convolution(ConvolutionShape const& shape, Activation activation)
+        : shape_(shape), activation_(activation), top_(ConvPaddingBefore(shape.kernelHeight, shape.vertical)),
+          left_(ConvPaddingBefore(shape.kernelWidth, shape.horizontal)),
+          right_(ConvPaddingAfter(shape.kernelWidth, shape.horizontal)),
+          paddedHeight_(shape.height + top_ + ConvPaddingAfter(shape.kernelHeight, shape.vertical)),
+          paddedWidth_(shape.width + left_ + right_),
+          outputHeight_(ConvOutputLength(shape.height, shape.kernelHeight, shape.stride, shape.vertical)),
+          outputWidth_(ConvOutputLength(shape.width, shape.kernelWidth, shape.stride, shape.horizontal)),
+          inputs_(CheckedProduct(CheckedProduct(shape.channels, shape.height), shape.width)),
+          paddedSize_(CheckedProduct(CheckedProduct(shape.channels, paddedHeight_), paddedWidth_)),
+          outputs_(CheckedProduct(CheckedProduct(shape.filters, outputHeight_), outputWidth_)),
+          taps_(CheckedProduct(shape.kernelHeight, shape.kernelWidth)),
+          blocks_((shape.filters - 1) / kernels::FilterBlock + 1),
+          weights_(CheckedProduct(CheckedProduct(shape.filters, shape.channels), taps_)), biases_(shape.filters)
     {
-        if (channels == 0 || height == 0 || width == 0 || filters == 0 || kernel == 0 || stride == 0)
+        if (paddedSize_ > std::numeric_limits<std::uint32_t>::max()
+            || outputs_ > std::numeric_limits<std::uint32_t>::max())
         {
-            throw std::invalid_argument("PPOKit conv2d: sizes must be positive");
+            throw std::invalid_argument("PPOKit graph: a convolution of more than 4 billion values");
         }
-        if (kernel > height || kernel > width)
+        std::size_t const weights = shape_.channels * taps_;
+        packedWeights_.assign(blocks_ * weights * kernels::FilterBlock, 0.F);
+        packedGradients_.assign(packedWeights_.size(), 0.F);
+        packedBiases_.assign(blocks_ * kernels::FilterBlock, 0.F);
+        for (std::size_t tap = 0; tap < weights; ++tap)
         {
-            throw std::invalid_argument("PPOKit conv2d: a kernel of " + std::to_string(kernel) + " x "
-                + std::to_string(kernel) + " is larger than the grid of " + std::to_string(height) + " row(s) x "
-                + std::to_string(width) + " column(s) of each channel");
+            std::size_t const channel = tap / taps_;
+            std::size_t const line = tap % taps_ / shape_.kernelWidth;
+            tapOffsets_.push_back(static_cast<std::uint32_t>(
+                (channel * paddedHeight_ + line) * paddedWidth_ + tap % shape_.kernelWidth));
         }
-        ConvPadding const vertical = VerticalPadding(padding);
-        top_ = ConvPaddingBefore(kernel, vertical);
-        left_ = ConvPaddingBefore(kernel, horizontal_);
-        right_ = ConvPaddingAfter(kernel, horizontal_);
-        paddedHeight_ = height + top_ + ConvPaddingAfter(kernel, vertical);
-        paddedWidth_ = width + left_ + right_;
-        outputHeight_ = ConvOutputLength(height, kernel, stride, vertical);
-        outputWidth_ = ConvOutputLength(width, kernel, stride, horizontal_);
-        inputs_ = detail::CheckedProduct(detail::CheckedProduct(channels, height), width);
-        paddedSize_ = detail::CheckedProduct(detail::CheckedProduct(channels, paddedHeight_), paddedWidth_);
-        outputs_ = detail::CheckedProduct(detail::CheckedProduct(filters, outputHeight_), outputWidth_);
-        weights_ = Parameter(
-            detail::CheckedProduct(detail::CheckedProduct(filters, channels), detail::CheckedProduct(kernel, kernel)));
-        biases_ = Parameter(filters);
-        paddedGradient_.assign(paddedSize_, 0.F);
-        delta_.assign(outputs_, 0.F);
+        for (std::size_t line = 0; line < outputHeight_; ++line)
+        {
+            for (std::size_t column = 0; column < outputWidth_; ++column)
+            {
+                positions_.push_back(
+                    static_cast<std::uint32_t>((line * paddedWidth_ + column) * shape_.stride));
+            }
+        }
+        ListReaders();
         Reserve(1);
     }
 
-    /** @brief Weights and biases uniform in +/- 1 / sqrt(channels x kernel x kernel), the fan-in rule of Dense. */
+    /** @brief Weights and biases uniform in +/- 1 / sqrt(weights of a filter), the fan-in rule of Dense. */
     template<typename Engine>
     void Initialize(Engine& rng)
     {
-        float const bound = 1.F / std::sqrt(static_cast<float>(channels_ * kernel_ * kernel_));
+        float const bound = 1.F / std::sqrt(static_cast<float>(shape_.channels * taps_));
         std::uniform_real_distribution<float> uniform(-bound, bound);
         for (float& weight : weights_.value)
         {
@@ -1681,172 +1493,297 @@ public:
         }
     }
 
-    /** @brief Values of one input row: channels x height x width. */
     std::size_t Inputs() const noexcept { return inputs_; }
-    /** @brief Values of one output row: filters x output height x output width. */
     std::size_t Outputs() const noexcept { return outputs_; }
 
-    /** @brief Storage for passes of up to `rows` rows (one after construction); forgets the last pass. */
+    /** @brief Storage for passes of up to `rows` rows; forgets the last pass. */
     void Reserve(std::size_t rows)
     {
-        reservedRows_ = detail::RequireRows(rows);
+        reservedRows_ = RequireRows(rows);
         rows_ = 0;
         // The rows above and below the grids stay zero: only the grids are written afterwards.
         padded_.assign(rows * paddedSize_, 0.F);
         preActivation_.assign(rows * outputs_, 0.F);
         output_.assign(rows * outputs_, 0.F);
         inputGradient_.assign(rows * inputs_, 0.F);
+        delta_.assign(rows * outputs_, 0.F);
+        packedDelta_.assign(rows * PackedOutputs(), 0.F);
+        paddedGradient_.assign(skipInputGradient_ ? 0 : rows * paddedSize_, 0.F);
     }
 
-    /**
-     * @brief Forward pass on `rows` input rows `[channels x height x width]`, one after the other.
-     * @return [reserved rows x filters x output height x output width]; the first `rows` rows are those of this pass.
-     */
-    std::vector<float> const& Forward(float const* input, std::size_t rows = 1)
+    std::vector<float> const& Forward(float const* input, std::size_t rows)
     {
-        detail::RequireReservedRows(rows, reservedRows_);
+        RequireReservedRows(rows, reservedRows_);
         rows_ = rows;
-        for (std::size_t row = 0; row < rows; ++row)
-        {
-            ForwardRow(input + row * inputs_, &padded_[row * paddedSize_], &preActivation_[row * outputs_],
-                &output_[row * outputs_]);
-        }
+        Parallel* const threads = rows > 1 ? ParallelFor(Work()) : nullptr;
+        PackWeights();
+        Share(threads, rows, [this, input](std::size_t first, std::size_t last) noexcept {
+            for (std::size_t row = first; row < last; ++row)
+            {
+                ForwardRow(input + row * inputs_, row);
+            }
+        });
         return output_;
     }
 
-    /**
-     * @brief Backward pass of the last Forward: accumulates parameter gradients row after row.
-     * @param outputGradient One gradient row per row of the last Forward.
-     * @return d input, [reserved rows x channels x height x width].
-     */
     std::vector<float> const& Backward(float const* outputGradient)
     {
-        for (std::size_t row = 0; row < rows_; ++row)
+        Parallel* const threads = rows_ > 1 ? ParallelFor(Work()) : nullptr;
+        if (!skipInputGradient_)
         {
-            BackwardRow(&padded_[row * paddedSize_], &preActivation_[row * outputs_], &output_[row * outputs_],
-                outputGradient + row * outputs_, &inputGradient_[row * inputs_]);
+            PackChannels();
         }
+        Share(threads, rows_, [this, outputGradient](std::size_t first, std::size_t last) noexcept {
+            for (std::size_t row = first; row < last; ++row)
+            {
+                BackwardRow(outputGradient + row * outputs_, row);
+            }
+        });
+        Share(threads, blocks_ * TapGroups(), [this](std::size_t first, std::size_t last) noexcept {
+            for (std::size_t item = first; item < last; ++item)
+            {
+                AccumulateGroup(item / TapGroups(), item % TapGroups());
+            }
+        });
         return inputGradient_;
     }
+
+    /** @brief Backward leaves d input at zero from now on: nobody reads it (Graph::SkipInputGradients). */
+    void SkipInputGradient() noexcept { skipInputGradient_ = true; }
 
     Parameter& Weights() noexcept { return weights_; }
     Parameter& Biases() noexcept { return biases_; }
 
 private:
-    /** @brief Pads the grids of one row, then convolves them: every filter starts from its bias and adds one weight at a time. */
-    void ForwardRow(float const* input, float* padded, float* preActivation, float* output) const noexcept
+    /** @brief Weights of a filter whose gradients one thread computes before it takes others. */
+    static constexpr std::size_t TapsPerGroup = 16;
+
+    std::size_t TapGroups() const noexcept { return (shape_.channels * taps_ - 1) / TapsPerGroup + 1; }
+    std::size_t Area() const noexcept { return outputHeight_ * outputWidth_; }
+    std::size_t PackedOutputs() const noexcept { return blocks_ * kernels::FilterBlock * Area(); }
+    /** @brief The channels, rounded up to whole vectors. */
+    std::size_t ChannelStep() const noexcept
     {
-        for (std::size_t channel = 0; channel < channels_; ++channel)
+        return (shape_.channels + kernels::FilterBlock - 1) / kernels::FilterBlock * kernels::FilterBlock;
+    }
+    std::size_t FiltersOf(std::size_t block) const noexcept
+    {
+        return std::min(kernels::FilterBlock, shape_.filters - block * kernels::FilterBlock);
+    }
+    std::size_t Work() const noexcept { return rows_ * outputs_ * shape_.channels * taps_; }
+    kernels::ConvolutionPlan Plan(std::size_t firstTap, std::size_t taps) const noexcept
+    {
+        return {tapOffsets_.data() + firstTap, taps, positions_.data(), outputHeight_, outputWidth_};
+    }
+
+    /** @brief For each cell of a padded grid, the weights that read it and the positions they read it for. */
+    void ListReaders()
+    {
+        firstReader_.push_back(0);
+        for (std::size_t y = 0; y < paddedHeight_; ++y)
         {
-            for (std::size_t line = 0; line < height_; ++line)
+            for (std::size_t x = 0; x < paddedWidth_; ++x)
             {
-                detail::PadLine(input + (channel * height_ + line) * width_, width_, left_, right_, horizontal_,
-                    padded + (channel * paddedHeight_ + top_ + line) * paddedWidth_);
-            }
-        }
-        std::size_t const outputArea = outputHeight_ * outputWidth_;
-        for (std::size_t filter = 0; filter < filters_; ++filter)
-        {
-            float* const sums = preActivation + filter * outputArea;
-            std::fill(sums, sums + outputArea, biases_.value[filter]);
-            for (std::size_t channel = 0; channel < channels_; ++channel)
-            {
-                float const* const grid = padded + channel * paddedHeight_ * paddedWidth_;
-                float const* const weights = &weights_.value[(filter * channels_ + channel) * kernel_ * kernel_];
-                for (std::size_t tap = 0; tap < kernel_ * kernel_; ++tap)
+                for (std::size_t tap = 0; tap < taps_; ++tap)
                 {
-                    float const* const first = grid + (tap / kernel_) * paddedWidth_ + tap % kernel_;
-                    for (std::size_t line = 0; line < outputHeight_; ++line)
+                    std::size_t const down = tap / shape_.kernelWidth;
+                    std::size_t const across = tap % shape_.kernelWidth;
+                    if (down > y || across > x || (y - down) % shape_.stride != 0 || (x - across) % shape_.stride != 0)
                     {
-                        detail::AddStrided(sums + line * outputWidth_, first + line * stride_ * paddedWidth_,
-                            weights[tap], outputWidth_, stride_);
+                        continue;
+                    }
+                    std::size_t const line = (y - down) / shape_.stride;
+                    std::size_t const column = (x - across) / shape_.stride;
+                    if (line < outputHeight_ && column < outputWidth_)
+                    {
+                        readers_.push_back(static_cast<std::uint32_t>(tap));
+                        readers_.push_back(static_cast<std::uint32_t>(line * outputWidth_ + column));
                     }
                 }
+                firstReader_.push_back(static_cast<std::uint32_t>(readers_.size() / 2));
             }
         }
-        for (std::size_t index = 0; index < outputs_; ++index)
+        channelWeights_.assign(shape_.filters * taps_ * ChannelStep(), 0.F);
+    }
+
+    /** @brief The weights by blocks of filters, `[blocks x taps x FilterBlock]`: they may have changed. */
+    void PackWeights() noexcept
+    {
+        std::size_t const weights = shape_.channels * taps_;
+        for (std::size_t filter = 0; filter < shape_.filters; ++filter)
         {
-            output[index] = Activate(activation_, preActivation[index]);
+            std::size_t const lane = filter % kernels::FilterBlock;
+            float* const packed = &packedWeights_[(filter - lane) * weights + lane];
+            packedBiases_[filter] = biases_.value[filter];
+            for (std::size_t tap = 0; tap < weights; ++tap)
+            {
+                packed[tap * kernels::FilterBlock] = weights_.value[filter * weights + tap];
+            }
         }
     }
 
-    /**
-     * @brief Gradient of one row: accumulates dW and db, writes d input (overwritten).
-     * @param padded The grids of the row between their padding, as ForwardRow left them.
-     */
-    void BackwardRow(float const* padded, float const* preActivation, float const* output,
-        float const* outputGradient, float* inputGradient) noexcept
+    /** @brief The weights with the channels side by side, `[filters x taps of a channel x channel step]`. */
+    void PackChannels() noexcept
     {
-        for (std::size_t index = 0; index < outputs_; ++index)
+        for (std::size_t filter = 0; filter < shape_.filters; ++filter)
         {
-            delta_[index] = outputGradient[index] * ActivationSlope(activation_, preActivation[index], output[index]);
-        }
-        std::fill(paddedGradient_.begin(), paddedGradient_.end(), 0.F);
-        std::size_t const outputArea = outputHeight_ * outputWidth_;
-        for (std::size_t filter = 0; filter < filters_; ++filter)
-        {
-            float const* const delta = &delta_[filter * outputArea];
-            float biasGradient = 0.F;
-            for (std::size_t position = 0; position < outputArea; ++position)
+            for (std::size_t channel = 0; channel < shape_.channels; ++channel)
             {
-                biasGradient += delta[position];
-            }
-            biases_.gradient[filter] += biasGradient;
-            for (std::size_t channel = 0; channel < channels_; ++channel)
-            {
-                std::size_t const gridOffset = channel * paddedHeight_ * paddedWidth_;
-                std::size_t const firstWeight = (filter * channels_ + channel) * kernel_ * kernel_;
-                for (std::size_t tap = 0; tap < kernel_ * kernel_; ++tap)
+                float const* const weights = &weights_.value[(filter * shape_.channels + channel) * taps_];
+                for (std::size_t tap = 0; tap < taps_; ++tap)
                 {
-                    std::size_t const first = gridOffset + (tap / kernel_) * paddedWidth_ + tap % kernel_;
-                    float const weight = weights_.value[firstWeight + tap];
-                    float weightGradient = 0.F;
-                    for (std::size_t line = 0; line < outputHeight_; ++line)
-                    {
-                        std::size_t const read = first + line * stride_ * paddedWidth_;
-                        float const* const lineDelta = delta + line * outputWidth_;
-                        weightGradient += detail::DotStrided(lineDelta, padded + read, outputWidth_, stride_);
-                        detail::ScatterStrided(&paddedGradient_[read], lineDelta, weight, outputWidth_, stride_);
-                    }
-                    weights_.gradient[firstWeight + tap] += weightGradient;
+                    channelWeights_[(filter * taps_ + tap) * ChannelStep() + channel] = weights[tap];
                 }
             }
         }
+    }
+
+    void ForwardRow(float const* input, std::size_t row) noexcept
+    {
+        float* const padded = &padded_[row * paddedSize_];
+        for (std::size_t channel = 0; channel < shape_.channels; ++channel)
+        {
+            for (std::size_t line = 0; line < shape_.height; ++line)
+            {
+                PadLine(input + (channel * shape_.height + line) * shape_.width, shape_.width, left_, right_,
+                    shape_.horizontal, padded + (channel * paddedHeight_ + top_ + line) * paddedWidth_);
+            }
+        }
+        float* const sums = &preActivation_[row * outputs_];
+        std::size_t const weights = shape_.channels * taps_;
+        for (std::size_t block = 0; block < blocks_; ++block)
+        {
+            kernels::Active().convolve(Plan(0, weights), padded,
+                &packedWeights_[block * weights * kernels::FilterBlock], &packedBiases_[block * kernels::FilterBlock],
+                FiltersOf(block), sums + block * kernels::FilterBlock * Area());
+        }
+        float* const output = &output_[row * outputs_];
+        for (std::size_t index = 0; index < outputs_; ++index)
+        {
+            output[index] = Activate(activation_, sums[index]);
+        }
+    }
+
+    /** @brief Of one row: d pre-activation, by filters and by blocks of filters, and d input. */
+    void BackwardRow(float const* outputGradient, std::size_t row) noexcept
+    {
+        float* const delta = &delta_[row * outputs_];
+        float const* const preActivation = &preActivation_[row * outputs_];
+        float const* const output = &output_[row * outputs_];
+        for (std::size_t index = 0; index < outputs_; ++index)
+        {
+            delta[index] = outputGradient[index] * ActivationSlope(activation_, preActivation[index], output[index]);
+        }
+        float* const packed = &packedDelta_[row * PackedOutputs()];
+        for (std::size_t filter = 0; filter < shape_.filters; ++filter)
+        {
+            std::size_t const lane = filter % kernels::FilterBlock;
+            for (std::size_t position = 0; position < Area(); ++position)
+            {
+                packed[(filter - lane) * Area() + position * kernels::FilterBlock + lane]
+                    = delta[filter * Area() + position];
+            }
+        }
+        if (skipInputGradient_)
+        {
+            return;
+        }
+        float* const padded = &paddedGradient_[row * paddedSize_];
+        kernels::Active().convolutionInputs({firstReader_.data(), readers_.data(), paddedHeight_ * paddedWidth_},
+            channelWeights_.data(), taps_, ChannelStep(), shape_.filters, delta, Area(), shape_.channels, padded);
         // The gradient of the zero rows above and below a grid is dropped; circular columns add theirs.
-        for (std::size_t channel = 0; channel < channels_; ++channel)
+        for (std::size_t channel = 0; channel < shape_.channels; ++channel)
         {
-            for (std::size_t line = 0; line < height_; ++line)
+            for (std::size_t line = 0; line < shape_.height; ++line)
             {
-                detail::UnpadLine(&paddedGradient_[(channel * paddedHeight_ + top_ + line) * paddedWidth_], width_,
-                    left_, right_, horizontal_, inputGradient + (channel * height_ + line) * width_);
+                UnpadLine(padded + (channel * paddedHeight_ + top_ + line) * paddedWidth_, shape_.width, left_, right_,
+                    shape_.horizontal, &inputGradient_[row * inputs_ + (channel * shape_.height + line) * shape_.width]);
             }
         }
     }
 
-    std::size_t channels_;
-    std::size_t height_;
-    std::size_t width_;
-    std::size_t filters_;
-    std::size_t kernel_;
-    std::size_t stride_;
-    /** @brief Padding along the width; the padding along the height is zeros or nothing (`top_`). */
-    ConvPadding horizontal_;
+    /** @brief The gradients of TapsPerGroup weights of a block of filters, over every row; the biases with the first. */
+    void AccumulateGroup(std::size_t block, std::size_t group) noexcept
+    {
+        std::size_t const weights = shape_.channels * taps_;
+        std::size_t const firstTap = group * TapsPerGroup;
+        std::size_t const taps = std::min(TapsPerGroup, weights - firstTap);
+        std::size_t const firstFilter = block * kernels::FilterBlock;
+        float* const packed = &packedGradients_[(block * weights + firstTap) * kernels::FilterBlock];
+        for (std::size_t lane = 0; lane < FiltersOf(block); ++lane)
+        {
+            for (std::size_t tap = 0; tap < taps; ++tap)
+            {
+                packed[tap * kernels::FilterBlock + lane]
+                    = weights_.gradient[(firstFilter + lane) * weights + firstTap + tap];
+            }
+        }
+        for (std::size_t row = 0; row < rows_; ++row)
+        {
+            float const* const delta = &packedDelta_[row * PackedOutputs() + firstFilter * Area()];
+            kernels::Active().convolutionWeights(Plan(firstTap, taps), &padded_[row * paddedSize_], delta, packed);
+            if (group == 0)
+            {
+                AccumulateBiasesOf(block, delta);
+            }
+        }
+        for (std::size_t lane = 0; lane < FiltersOf(block); ++lane)
+        {
+            for (std::size_t tap = 0; tap < taps; ++tap)
+            {
+                weights_.gradient[(firstFilter + lane) * weights + firstTap + tap]
+                    = packed[tap * kernels::FilterBlock + lane];
+            }
+        }
+    }
+
+    /** @brief Adds to the biases of a block the sum of one row over its positions. */
+    void AccumulateBiasesOf(std::size_t block, float const* delta) noexcept
+    {
+        float sums[kernels::FilterBlock] = {};
+        for (std::size_t position = 0; position < Area(); ++position)
+        {
+            for (std::size_t lane = 0; lane < kernels::FilterBlock; ++lane)
+            {
+                sums[lane] += delta[position * kernels::FilterBlock + lane];
+            }
+        }
+        for (std::size_t lane = 0; lane < FiltersOf(block); ++lane)
+        {
+            biases_.gradient[block * kernels::FilterBlock + lane] += sums[lane];
+        }
+    }
+
+    ConvolutionShape shape_;
     Activation activation_;
-    /** @brief Rows above a grid, columns before and after it, and its padded size. */
-    std::size_t top_ = 0;
-    std::size_t left_ = 0;
-    std::size_t right_ = 0;
-    std::size_t paddedHeight_ = 0;
-    std::size_t paddedWidth_ = 0;
-    std::size_t outputHeight_ = 0;
-    std::size_t outputWidth_ = 0;
+    /** @brief Rows above a grid, columns before and after it, its padded size and that of an output. */
+    std::size_t top_;
+    std::size_t left_;
+    std::size_t right_;
+    std::size_t paddedHeight_;
+    std::size_t paddedWidth_;
+    std::size_t outputHeight_;
+    std::size_t outputWidth_;
     /** @brief Values of one row: its input, its padded grids and its output. */
-    std::size_t inputs_ = 0;
-    std::size_t paddedSize_ = 0;
-    std::size_t outputs_ = 0;
-    /** @brief [filters x channels x kernel x kernel] and [filters]. */
+    std::size_t inputs_;
+    std::size_t paddedSize_;
+    std::size_t outputs_;
+    /** @brief Weights of a filter for one channel, and blocks of filters. */
+    std::size_t taps_;
+    std::size_t blocks_;
+    /** @brief [filters x channels x kernel height x kernel width] and [filters]. */
     Parameter weights_;
     Parameter biases_;
+    bool skipInputGradient_ = false;
+    std::vector<std::uint32_t> tapOffsets_;
+    std::vector<std::uint32_t> positions_;
+    std::vector<std::uint32_t> firstReader_;
+    std::vector<std::uint32_t> readers_;
+    /** @brief The parameters in the order the loops read them, and the gradients of the weights. */
+    std::vector<float> packedWeights_;
+    std::vector<float> packedBiases_;
+    std::vector<float> packedGradients_;
+    std::vector<float> channelWeights_;
     std::size_t reservedRows_ = 1;
     /** @brief Rows of the last Forward. */
     std::size_t rows_ = 0;
@@ -1855,9 +1792,159 @@ private:
     std::vector<float> preActivation_;
     std::vector<float> output_;
     std::vector<float> inputGradient_;
-    /** @brief Scratch of BackwardRow: d pre-activation and d padded grids, of one row. */
+    /** @brief Scratch of Backward, per row: d pre-activation in both orders, and d padded grids. */
     std::vector<float> delta_;
+    std::vector<float> packedDelta_;
     std::vector<float> paddedGradient_;
+};
+
+} // namespace detail
+
+/**
+ * @brief Convolution along a line: y[f][p] = activation(b[f] + sum_c sum_k W[f][c][k] x[c][p * stride + k]).
+ * @details The input holds its channels one after the other, `[channels x length]`, e.g. the
+ * ranges of a lidar, then their kinds; the output holds its filters one after the other,
+ * `[filters x output length]`, so that a convolution reads the output of another with
+ * `channels` equal to its `filters`. x is the input between its padding (ConvPadding).
+ */
+class Conv1d final
+{
+public:
+    Conv1d(std::size_t channels, std::size_t length, std::size_t filters, std::size_t kernel, std::size_t stride,
+        ConvPadding padding, Activation activation)
+        : convolution_(Checked(channels, length, filters, kernel, stride, padding), activation)
+    {
+    }
+
+    /** @brief Weights and biases uniform in +/- 1 / sqrt(channels x kernel), the fan-in rule of Dense. */
+    template<typename Engine>
+    void Initialize(Engine& rng)
+    {
+        convolution_.Initialize(rng);
+    }
+
+    /** @brief Values of one input row: channels x length. */
+    std::size_t Inputs() const noexcept { return convolution_.Inputs(); }
+    /** @brief Values of one output row: filters x output length. */
+    std::size_t Outputs() const noexcept { return convolution_.Outputs(); }
+
+    /** @brief Storage for passes of up to `rows` rows (one after construction); forgets the last pass. */
+    void Reserve(std::size_t rows) { convolution_.Reserve(rows); }
+
+    /**
+     * @brief Forward pass on `rows` input rows `[channels x length]`, one after the other.
+     * @return [reserved rows x filters x output length]; the first `rows` rows are those of this pass.
+     */
+    std::vector<float> const& Forward(float const* input, std::size_t rows = 1)
+    {
+        return convolution_.Forward(input, rows);
+    }
+
+    /**
+     * @brief Backward pass of the last Forward: accumulates parameter gradients row after row.
+     * @param outputGradient One gradient row per row of the last Forward.
+     * @return d input, [reserved rows x channels x length].
+     */
+    std::vector<float> const& Backward(float const* outputGradient) { return convolution_.Backward(outputGradient); }
+    void SkipInputGradient() noexcept { convolution_.SkipInputGradient(); }
+
+    /** @brief [filters x channels x kernel] and [filters]. */
+    Parameter& Weights() noexcept { return convolution_.Weights(); }
+    Parameter& Biases() noexcept { return convolution_.Biases(); }
+
+private:
+    static detail::ConvolutionShape Checked(std::size_t channels, std::size_t length, std::size_t filters,
+        std::size_t kernel, std::size_t stride, ConvPadding padding)
+    {
+        if (channels == 0 || length == 0 || filters == 0 || kernel == 0 || stride == 0)
+        {
+            throw std::invalid_argument("PPOKit conv1d: sizes must be positive");
+        }
+        if (kernel > length)
+        {
+            throw std::invalid_argument("PPOKit conv1d: a kernel of " + std::to_string(kernel)
+                + " is longer than the " + std::to_string(length) + " position(s) of each channel");
+        }
+        return {channels, 1, length, filters, 1, kernel, stride, ConvPadding::None, padding};
+    }
+
+    detail::Convolution convolution_;
+};
+
+/**
+ * @brief Convolution over a grid:
+ *        y[f][i][j] = activation(b[f] + sum_c sum_u sum_v W[f][c][u][v] x[c][i * stride + u][j * stride + v]).
+ * @details The input holds its channels one after the other, each one row after row,
+ * `[channels x height x width]`: an image, the last images of a video, or the ranges of a lidar
+ * by elevation layer (rows) and azimuth (columns). The output holds its filters the same way,
+ * `[filters x output height x output width]`, so that a convolution reads the output of another
+ * with `channels` equal to its `filters`. The kernel is square; x is the input between its
+ * padding (GridPadding).
+ */
+class Conv2d final
+{
+public:
+    Conv2d(std::size_t channels, std::size_t height, std::size_t width, std::size_t filters, std::size_t kernel,
+        std::size_t stride, GridPadding padding, Activation activation)
+        : convolution_(Checked(channels, height, width, filters, kernel, stride, padding), activation)
+    {
+    }
+
+    /** @brief Weights and biases uniform in +/- 1 / sqrt(channels x kernel x kernel), the fan-in rule of Dense. */
+    template<typename Engine>
+    void Initialize(Engine& rng)
+    {
+        convolution_.Initialize(rng);
+    }
+
+    /** @brief Values of one input row: channels x height x width. */
+    std::size_t Inputs() const noexcept { return convolution_.Inputs(); }
+    /** @brief Values of one output row: filters x output height x output width. */
+    std::size_t Outputs() const noexcept { return convolution_.Outputs(); }
+
+    /** @brief Storage for passes of up to `rows` rows (one after construction); forgets the last pass. */
+    void Reserve(std::size_t rows) { convolution_.Reserve(rows); }
+
+    /**
+     * @brief Forward pass on `rows` input rows `[channels x height x width]`, one after the other.
+     * @return [reserved rows x filters x output height x output width]; the first `rows` rows are those of this pass.
+     */
+    std::vector<float> const& Forward(float const* input, std::size_t rows = 1)
+    {
+        return convolution_.Forward(input, rows);
+    }
+
+    /**
+     * @brief Backward pass of the last Forward: accumulates parameter gradients row after row.
+     * @param outputGradient One gradient row per row of the last Forward.
+     * @return d input, [reserved rows x channels x height x width].
+     */
+    std::vector<float> const& Backward(float const* outputGradient) { return convolution_.Backward(outputGradient); }
+    void SkipInputGradient() noexcept { convolution_.SkipInputGradient(); }
+
+    /** @brief [filters x channels x kernel x kernel] and [filters]. */
+    Parameter& Weights() noexcept { return convolution_.Weights(); }
+    Parameter& Biases() noexcept { return convolution_.Biases(); }
+
+private:
+    static detail::ConvolutionShape Checked(std::size_t channels, std::size_t height, std::size_t width,
+        std::size_t filters, std::size_t kernel, std::size_t stride, GridPadding padding)
+    {
+        if (channels == 0 || height == 0 || width == 0 || filters == 0 || kernel == 0 || stride == 0)
+        {
+            throw std::invalid_argument("PPOKit conv2d: sizes must be positive");
+        }
+        if (kernel > height || kernel > width)
+        {
+            throw std::invalid_argument("PPOKit conv2d: a kernel of " + std::to_string(kernel) + " x "
+                + std::to_string(kernel) + " is larger than the grid of " + std::to_string(height) + " row(s) x "
+                + std::to_string(width) + " column(s) of each channel");
+        }
+        return {channels, height, width, filters, kernel, kernel, stride, VerticalPadding(padding),
+            HorizontalPadding(padding)};
+    }
+
+    detail::Convolution convolution_;
 };
 
 /**
@@ -1888,12 +1975,7 @@ class Gru final
 {
 public:
     Gru(std::size_t inputs, std::size_t width)
-        : inputs_(inputs), width_(width),
-          inputWeights_(detail::CheckedProduct(detail::CheckedProduct(GateCount, width), inputs)),
-          stateWeights_(detail::CheckedProduct(detail::CheckedProduct(GateCount, width), width)),
-          inputBiases_(detail::CheckedProduct(GateCount, width)), stateBiases_(detail::CheckedProduct(GateCount, width)),
-          inputTerms_(inputs, GateCount * width), stateTerms_(width, GateCount * width),
-          total_(width), dReset_(width), dUpdate_(width), dCandidate_(width), dStateCandidate_(width), carried_(width)
+        : inputs_(inputs), width_(width), gates_(inputs, width, detail::CheckedProduct(GateCount, width))
     {
         if (inputs == 0 || width == 0)
         {
@@ -1908,7 +1990,7 @@ public:
     {
         float const bound = 1.F / std::sqrt(static_cast<float>(width_));
         std::uniform_real_distribution<float> uniform(-bound, bound);
-        for (Parameter* const parameter : {&inputWeights_, &stateWeights_, &inputBiases_, &stateBiases_})
+        for (Parameter* const parameter : {&gates_.inputWeights, &gates_.stateWeights, &gates_.inputBiases, &gates_.stateBiases})
         {
             for (float& value : parameter->value)
             {
@@ -1933,7 +2015,10 @@ public:
         stateCandidate_.assign(rows * width_, 0.F);
         output_.assign(rows * width_, 0.F);
         inputGradient_.assign(rows * inputs_, 0.F);
+        carried_.assign(rows * width_, 0.F);
         continues_.assign(rows, 0);
+        starts_.reserve(rows + 1);
+        gates_.Reserve(rows);
     }
 
     /**
@@ -1958,27 +2043,33 @@ public:
         }
         lastInput_ = input;
         rows_ = rows;
-        inputTerms_.Begin(inputWeights_, rows);
-        stateTerms_.Begin(stateWeights_, rows);
         for (std::size_t row = 0; row < rows; ++row)
         {
-            float* const previous = &previous_[row * width_];
-            bool const continues = states != nullptr && states[row] == nullptr;
-            continues_[row] = continues ? 1 : 0;
-            if (continues)
-            {
-                std::copy_n(&output_[(row - 1) * width_], width_, previous);
-            }
-            else if (states != nullptr)
-            {
-                std::copy_n(states[row] + stateOffset, width_, previous);
-            }
-            else
-            {
-                std::fill_n(previous, width_, 0.F);
-            }
-            ForwardRow(input + row * inputs_, row);
+            continues_[row] = states != nullptr && states[row] == nullptr ? 1 : 0;
         }
+        detail::FindSequences(continues_, rows, starts_);
+        // Threads share the sequences: the rows of one depend on one another.
+        Parallel* const threads = rows > 1 ? ParallelFor(gates_.Work(rows)) : nullptr;
+        gates_.Begin(input, rows, threads);
+        detail::Share(threads, starts_.size() - 1, [=](std::size_t first, std::size_t last) noexcept {
+            for (std::size_t row = starts_[first]; row < starts_[last]; ++row)
+            {
+                float* const previous = &previous_[row * width_];
+                if (continues_[row] != 0)
+                {
+                    std::copy_n(&output_[(row - 1) * width_], width_, previous);
+                }
+                else if (states != nullptr)
+                {
+                    std::copy_n(states[row] + stateOffset, width_, previous);
+                }
+                else
+                {
+                    std::fill_n(previous, width_, 0.F);
+                }
+                ForwardRow(row);
+            }
+        });
         return output_;
     }
 
@@ -1990,28 +2081,28 @@ public:
      */
     std::vector<float> const& Backward(float const* outputGradient)
     {
-        std::size_t first = 0;
-        while (first < rows_)
-        {
-            std::size_t last = first + 1;
-            while (last < rows_ && continues_[last] != 0)
+        Parallel* const threads = rows_ > 1 ? ParallelFor(gates_.Work(rows_)) : nullptr;
+        detail::Share(threads, starts_.size() - 1, [this, outputGradient](std::size_t first, std::size_t last) noexcept {
+            for (std::size_t sequence = first; sequence < last; ++sequence)
             {
-                ++last;
+                BackwardSequence(outputGradient, starts_[sequence], starts_[sequence + 1]);
             }
-            BackwardSequence(outputGradient, first, last);
-            first = last;
-        }
+        });
+        gates_.Accumulate(rows_, threads);
         return inputGradient_;
     }
 
+    /** @brief Backward leaves d input at zero from now on: nobody reads it (Graph::SkipInputGradients). */
+    void SkipInputGradient() noexcept { skipInputGradient_ = true; }
+
     /** @brief [3 x width x inputs]: the rows of the reset gate, then the update gate, then the candidate. */
-    Parameter& InputWeights() noexcept { return inputWeights_; }
+    Parameter& InputWeights() noexcept { return gates_.inputWeights; }
     /** @brief [3 x width x width], in the same gate order. */
-    Parameter& StateWeights() noexcept { return stateWeights_; }
+    Parameter& StateWeights() noexcept { return gates_.stateWeights; }
     /** @brief [3 x width]: the biases added to the input terms. */
-    Parameter& InputBiases() noexcept { return inputBiases_; }
+    Parameter& InputBiases() noexcept { return gates_.inputBiases; }
     /** @brief [3 x width]: the biases added to the state terms. */
-    Parameter& StateBiases() noexcept { return stateBiases_; }
+    Parameter& StateBiases() noexcept { return gates_.stateBiases; }
 
 private:
     /** @brief The reset gate, the update gate and the candidate. */
@@ -2020,11 +2111,11 @@ private:
     static float Sigmoid(float x) noexcept { return 1.F / (1.F + std::exp(-x)); }
 
     /** @brief The gates and the next state of one row, from its input and the state stored in previous_. */
-    void ForwardRow(float const* input, std::size_t row) noexcept
+    void ForwardRow(std::size_t row) noexcept
     {
         float const* const previous = &previous_[row * width_];
-        float const* const inputTerms = inputTerms_.Of(inputWeights_, inputBiases_, input);
-        float const* const stateTerms = stateTerms_.Of(stateWeights_, stateBiases_, previous);
+        float const* const inputTerms = gates_.InputTerms(row);
+        float const* const stateTerms = gates_.StateTerms(row, previous);
         for (std::size_t unit = 0; unit < width_; ++unit)
         {
             std::size_t const at = row * width_ + unit;
@@ -2040,101 +2131,51 @@ private:
         }
     }
 
-    /** @brief Backward pass of the rows `first .. last` of one sequence, from its last row to its first. */
+    /**
+     * @brief Backward pass of the rows `first .. last` of one sequence, from its last row to its
+     *        first: writes d input and keeps the gradient of every gate term for GateLayer::Accumulate.
+     */
     void BackwardSequence(float const* outputGradient, std::size_t first, std::size_t last) noexcept
     {
-        std::fill(carried_.begin(), carried_.end(), 0.F);
+        // The gradient of the state a row started from, for the row before it; of the row in progress.
+        float* const carried = &carried_[first * width_];
+        std::fill_n(carried, width_, 0.F);
         for (std::size_t row = last; row-- > first;)
         {
-            // The state of a row is the output of the row before it: its gradient adds to that output's.
+            std::size_t const slot = first + (last - 1 - row);
+            float const* const previous = &previous_[row * width_];
+            float* const inputDeltas = gates_.InputDeltas(slot);
+            float* const stateDeltas = gates_.StateDeltas(slot);
             for (std::size_t unit = 0; unit < width_; ++unit)
             {
-                total_[unit] = outputGradient[row * width_ + unit] + carried_[unit];
+                std::size_t const at = row * width_ + unit;
+                float const reset = reset_[at];
+                float const update = update_[at];
+                float const candidate = candidate_[at];
+                // The state of a row is the output of the row before it: its gradient adds to that output's.
+                float const total = outputGradient[at] + carried[unit];
+                // h' = (1 - z) n + z h, n = tanh(a), a = ... + r q, q the state term of the candidate.
+                float const dCandidate = total * (1.F - update) * (1.F - candidate * candidate);
+                float const dReset = dCandidate * stateCandidate_[at] * reset * (1.F - reset);
+                float const dUpdate = total * (previous[unit] - candidate) * update * (1.F - update);
+                inputDeltas[unit] = dReset;
+                stateDeltas[unit] = dReset;
+                inputDeltas[width_ + unit] = dUpdate;
+                stateDeltas[width_ + unit] = dUpdate;
+                inputDeltas[2 * width_ + unit] = dCandidate;
+                stateDeltas[2 * width_ + unit] = dCandidate * reset;
+                carried[unit] = total * update;
             }
-            BackwardRow(row);
-        }
-    }
-
-    /**
-     * @brief Backward pass of one row from total_, the gradient of its next state: accumulates
-     *        the parameter gradients, writes d input, and leaves in carried_ the gradient of
-     *        the state the row started from.
-     */
-    void BackwardRow(std::size_t row) noexcept
-    {
-        float const* const input = lastInput_ + row * inputs_;
-        float const* const previous = &previous_[row * width_];
-        for (std::size_t unit = 0; unit < width_; ++unit)
-        {
-            std::size_t const at = row * width_ + unit;
-            float const reset = reset_[at];
-            float const update = update_[at];
-            float const candidate = candidate_[at];
-            // h' = (1 - z) n + z h, n = tanh(a), a = ... + r q, q the state term of the candidate.
-            float const dCandidate = total_[unit] * (1.F - update) * (1.F - candidate * candidate);
-            dCandidate_[unit] = dCandidate;
-            dStateCandidate_[unit] = dCandidate * reset;
-            dReset_[unit] = dCandidate * stateCandidate_[at] * reset * (1.F - reset);
-            dUpdate_[unit] = total_[unit] * (previous[unit] - candidate) * update * (1.F - update);
-            carried_[unit] = total_[unit] * update;
-        }
-        AccumulateGate(dReset_.data(), dReset_.data(), 0, input, previous);
-        AccumulateGate(dUpdate_.data(), dUpdate_.data(), width_, input, previous);
-        AccumulateGate(dCandidate_.data(), dStateCandidate_.data(), 2 * width_, input, previous);
-        float* const inputGradient = &inputGradient_[row * inputs_];
-        std::fill_n(inputGradient, inputs_, 0.F);
-        SendBack(inputWeights_, inputs_, dCandidate_.data(), inputGradient);
-        SendBack(stateWeights_, width_, dStateCandidate_.data(), carried_.data());
-    }
-
-    /**
-     * @brief Parameter gradients of one gate for the current row.
-     * @param inputDelta Gradient of the gate's input term, one value per unit.
-     * @param stateDelta Gradient of its state term (the same, except for the candidate).
-     * @param offset First output of the gate in the tensors: 0, width or 2 x width.
-     */
-    void AccumulateGate(float const* inputDelta, float const* stateDelta, std::size_t offset, float const* input,
-        float const* previous) noexcept
-    {
-        for (std::size_t unit = 0; unit < width_; ++unit)
-        {
-            std::size_t const out = offset + unit;
-            inputBiases_.gradient[out] += inputDelta[unit];
-            stateBiases_.gradient[out] += stateDelta[unit];
-            float* const inputRow = &inputWeights_.gradient[out * inputs_];
-            for (std::size_t in = 0; in < inputs_; ++in)
-            {
-                inputRow[in] += inputDelta[unit] * input[in];
-            }
-            float* const stateRow = &stateWeights_.gradient[out * width_];
-            for (std::size_t in = 0; in < width_; ++in)
-            {
-                stateRow[in] += stateDelta[unit] * previous[in];
-            }
-        }
-    }
-
-    /**
-     * @brief Adds to `gradient` (`width` values) what the three gates send back through
-     *        `weights`: the input weights for d input, the state weights for d state.
-     * @param candidateDelta Gradient of the candidate's term read through `weights`.
-     */
-    void SendBack(Parameter const& weights, std::size_t width, float const* candidateDelta,
-        float* gradient) const noexcept
-    {
-        float const* const deltas[GateCount] = {dReset_.data(), dUpdate_.data(), candidateDelta};
-        for (std::size_t gate = 0; gate < GateCount; ++gate)
-        {
-            detail::AddScaledRows(&weights.value[gate * width_ * width], deltas[gate], width_, width, gradient);
+            gates_.Send(slot, lastInput_ + row * inputs_, previous,
+                skipInputGradient_ ? nullptr : &inputGradient_[row * inputs_], carried);
         }
     }
 
     std::size_t inputs_;
     std::size_t width_;
-    Parameter inputWeights_;
-    Parameter stateWeights_;
-    Parameter inputBiases_;
-    Parameter stateBiases_;
+    /** @brief The weights and biases, and the sums they make. */
+    detail::GateLayer gates_;
+    bool skipInputGradient_ = false;
     std::size_t reservedRows_ = 1;
     /** @brief Rows of the last Forward. */
     std::size_t rows_ = 0;
@@ -2150,16 +2191,9 @@ private:
     std::vector<float> inputGradient_;
     /** @brief 1 for a row that continued the row before it. */
     std::vector<std::uint8_t> continues_;
-    /** @brief Scratch of ForwardRow: what each gate receives from the input and from the state. */
-    detail::GateTerms inputTerms_;
-    detail::GateTerms stateTerms_;
-    /** @brief Scratch of BackwardRow, one value per unit: d next state and d of each gate term. */
-    std::vector<float> total_;
-    std::vector<float> dReset_;
-    std::vector<float> dUpdate_;
-    std::vector<float> dCandidate_;
-    std::vector<float> dStateCandidate_;
-    /** @brief Gradient of the state the row being differentiated started from, for the row before it. */
+    /** @brief First row of every sequence of the last Forward, then its rows. */
+    std::vector<std::size_t> starts_;
+    /** @brief Scratch of BackwardSequence, in the first row of each sequence. */
     std::vector<float> carried_;
 };
 

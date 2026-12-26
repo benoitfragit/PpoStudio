@@ -132,6 +132,12 @@ public:
      */
     virtual float const* NextState(std::size_t /*row*/) const noexcept { return nullptr; }
 
+    /**
+     * @brief Nobody reads the gradient of input `port`: Backward may leave its buffer alone.
+     * @details For a node that spends time on it; the default computes it all the same.
+     */
+    virtual void SkipInputGradient(std::size_t /*port*/) noexcept {}
+
     /** @brief Random initial parameters; nodes without parameters do nothing. */
     virtual void Initialize(std::mt19937& /*rng*/) {}
     /** @brief Appends the parameter tensors of this node, in a stable order. */
@@ -199,6 +205,7 @@ public:
     {
         detail::Accumulate(inputGradients[0], dense_.Backward(outputGradient), rows * dense_.Inputs());
     }
+    void SkipInputGradient(std::size_t /*port*/) noexcept override { dense_.SkipInputGradient(); }
     void Initialize(std::mt19937& rng) override { dense_.Initialize(rng); }
     void CollectParameters(std::vector<Parameter*>& parameters) override
     {
@@ -262,6 +269,7 @@ public:
             inputGradients[0][index] += gradient[index];
         }
     }
+    void SkipInputGradient(std::size_t /*port*/) noexcept override { layers_.front().SkipInputGradient(); }
     void Initialize(std::mt19937& rng) override
     {
         for (Dense& layer : layers_)
@@ -551,6 +559,7 @@ public:
     {
         detail::Accumulate(inputGradients[0], encoder_.Backward(outputGradient), rows * capacity_ * features_);
     }
+    void SkipInputGradient(std::size_t /*port*/) noexcept override { encoder_.Layer().SkipInputGradient(); }
     void Initialize(std::mt19937& rng) override { encoder_.Initialize(rng); }
     void CollectParameters(std::vector<Parameter*>& parameters) override
     {
@@ -708,6 +717,7 @@ public:
     {
         detail::Accumulate(inputGradients[0], conv_.Backward(outputGradient), rows * conv_.Inputs());
     }
+    void SkipInputGradient(std::size_t /*port*/) noexcept override { conv_.SkipInputGradient(); }
     void Initialize(std::mt19937& rng) override { conv_.Initialize(rng); }
     void CollectParameters(std::vector<Parameter*>& parameters) override
     {
@@ -773,6 +783,7 @@ public:
     {
         detail::Accumulate(inputGradients[0], conv_.Backward(outputGradient), rows * conv_.Inputs());
     }
+    void SkipInputGradient(std::size_t /*port*/) noexcept override { conv_.SkipInputGradient(); }
     void Initialize(std::mt19937& rng) override { conv_.Initialize(rng); }
     void CollectParameters(std::vector<Parameter*>& parameters) override
     {
@@ -830,6 +841,7 @@ public:
     {
         detail::Accumulate(inputGradients[0], gru_.Backward(outputGradient), rows * gru_.Inputs());
     }
+    void SkipInputGradient(std::size_t /*port*/) noexcept override { gru_.SkipInputGradient(); }
     void Initialize(std::mt19937& rng) override { gru_.Initialize(rng); }
     void CollectParameters(std::vector<Parameter*>& parameters) override
     {
@@ -1382,7 +1394,39 @@ public:
         }
         for (auto entry = nodes_.rbegin(); entry != nodes_.rend(); ++entry)
         {
+            if (entry->skipped)
+            {
+                continue;
+            }
             entry->node->Backward(entry->outputGradient.data(), entry->inputGradients.data(), rows_);
+        }
+    }
+
+    /**
+     * @brief From now on Backward computes the parameter gradients only: a learner that never reads
+     *        the gradient of a graph input calls it once, when its graph is complete.
+     * @details The nodes with no parameter at or before them are left out, and those that read them
+     * no longer compute that part (Node::SkipInputGradient). OutputGradient of such a node is then
+     * meaningless. The parameter gradients are the same bits.
+     */
+    void SkipInputGradients()
+    {
+        for (Entry& entry : nodes_)
+        {
+            std::vector<Parameter*> parameters;
+            entry.node->CollectParameters(parameters);
+            entry.skipped = parameters.empty();
+            for (NodeId const source : entry.sources)
+            {
+                entry.skipped = entry.skipped && nodes_[source].skipped;
+            }
+            for (std::size_t port = 0; port < entry.sources.size(); ++port)
+            {
+                if (!entry.skipped && nodes_[entry.sources[port]].skipped)
+                {
+                    entry.node->SkipInputGradient(port);
+                }
+            }
         }
     }
 
@@ -1435,6 +1479,8 @@ private:
         std::size_t outputSize = 0;
         std::vector<float> outputGradient;
         Signal output;
+        /** @brief Backward leaves this node out (SkipInputGradients). */
+        bool skipped = false;
     };
 
     NodeId Append(std::string name, std::unique_ptr<Node> node, std::vector<NodeId> const& sources)

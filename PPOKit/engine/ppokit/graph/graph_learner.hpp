@@ -588,6 +588,9 @@ public:
             rows = std::max(rows, sequenceLength_);
         }
         ForgetKeptValues();
+        // An update reads the gradients of the parameters only.
+        actor_.SkipInputGradients();
+        critic_.SkipInputGradients();
         actor_.Reserve(rows);
         critic_.Reserve(rows);
         actorInputs_.Reserve(rows);
