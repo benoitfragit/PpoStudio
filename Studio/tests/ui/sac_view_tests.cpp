@@ -92,6 +92,39 @@ void MapsAndRefusals(std::filesystem::path const& folder)
         "an unknown action changes nothing");
 }
 
+/** After a change of the actions, the compiled environment is out of date until it is built again or the change undone. */
+void OutdatedEnvironment(std::filesystem::path const& folder)
+{
+    CopyCart(folder);
+    schema::Project const project = schema::LoadProject(folder);
+    std::filesystem::path const library = schema::LocalLibraryFiles(project, project.environmentLibrary).back();
+    std::filesystem::path const network = schema::LocalLibraryFiles(project, project.networkLibrary).back();
+    for (std::filesystem::path const& file : {library, network}) std::ofstream(file, std::ios::binary) << "built";
+    studio::ProjectWindow window(folder, {});
+    window.Show(Section::Training);
+    std::string page;
+    auto const said = [&] {
+        Frame(window);
+        Frame(window, &page);
+        return page.find(studio::ProjectWindow::OutdatedSummary) != std::string::npos;
+    };
+    Check(!window.EnvironmentOutdated() && !said() && page.find("These values work together.") != std::string::npos,
+        "nothing to build at first: " + page);
+    Check(window.ChangeActionMap({"push"}, "none") && window.EnvironmentOutdated() && said(), "the page says to build it again: " + page);
+    Check(page.find("Copy the command") != std::string::npos && page.find("These values work together.") == std::string::npos,
+        "with the command, and without saying that all is well: " + page);
+    bool command = false;
+    for (auto const& issue : window.Issues()) command = command || issue.command == "cmake --build build --config Release";
+    Check(command, "the command is that of the guides");
+    Check(window.UndoActionMap() && !window.EnvironmentOutdated() && !said(), "undone: nothing to build");
+    Check(window.ChangeActionMap({"push"}, "none") && window.ChangeActionMap({"push"}, "clip") && !window.EnvironmentOutdated(),
+        "changed there and back: nothing to build");
+    Check(window.ChangeActionMap({"push"}, "none") && window.EnvironmentOutdated(), "changed again");
+    std::filesystem::last_write_time(library, std::filesystem::last_write_time(library) + std::chrono::seconds(5));
+    Check(!window.EnvironmentOutdated() && !said(), "built again: the line goes away");
+    Check(window.UndoActionMap() && window.EnvironmentOutdated(), "an undo after the build asks for another one");
+}
+
 void RepairsForSac(std::filesystem::path const& folder)
 {
     CopyCart(folder);
@@ -147,6 +180,7 @@ int main()
     {
         std::filesystem::path const root = std::filesystem::temp_directory_path() / "ppokit_sac_view_tests";
         MapsAndRefusals(root / "cart");
+        OutdatedEnvironment(root / "outdated");
         if (sacKnown) RepairsForSac(root / "sac");
         std::filesystem::remove_all(root);
     }

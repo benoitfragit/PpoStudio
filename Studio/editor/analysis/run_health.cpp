@@ -854,7 +854,8 @@ std::optional<LearningQuestion> SacCriticQuestion(runtime::RunLog const& log)
         LearningFigure figure;
         figure.metric = name;
         figure.text = ShortFigure(values);
-        if (bound && std::string_view(name) == "action_value_mean")
+        // The bound helps when the values come near it; far above them it would only flatten their curve.
+        if (bound && std::string_view(name) == "action_value_mean" && std::abs(values.back()) > 0.25 * bound->reachable)
         {
             figure.reference = bound->reachable;
             figure.referenceLabel = "rewards allow";

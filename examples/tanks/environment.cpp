@@ -4,7 +4,7 @@
  * @file environment.cpp
  * @brief The quadruple-tank plant: two pumps fill four tanks, the agent holds the two lower levels on their set points.
  * @details task.json declares the same values in the same order; plant.hpp holds the physics. One decision every
- * 5 s, 400 decisions per episode. Everything random comes from the seed, and none of it depends on the actions.
+ * 15 s, 132 decisions per episode. Everything random comes from the seed, and none of it depends on the actions.
  */
 #include "tanks_layout.hpp"
 #include "plant.hpp"

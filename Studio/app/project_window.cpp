@@ -2020,6 +2020,13 @@ std::vector<ProjectWindow::SectionIssue> ProjectWindow::Issues() const
     {
         issues.push_back({Section::Training, {std::move(problem.summary), std::move(problem.detail)}, false, problem.fix, true});
     }
+    if (EnvironmentOutdated())
+    {
+        std::string command = RebuildCommand();
+        issues.push_back({Section::Training, {OutdatedSummary, "The actions changed in task.json, but the compiled "
+            "environment still uses the old ones. Build it again: open a terminal in the folder of the project and run\n\n"
+            + command + "\n\nThis line goes away once it is built."}, false, editor::ReadinessFix::None, true, command});
+    }
     // The problem of a page the project does not have is said on the Task page.
     for (SectionIssue& issue : issues)
     {
@@ -2223,6 +2230,16 @@ bool ProjectWindow::CanLaunch(schema::ProjectCommand command) const
     return schema::CommandArguments(project_, command).has_value() && !ConfigurationLocked() && !viewerStopAt_ && !taken;
 }
 
+std::string ProjectWindow::UnreadyText() const
+{
+    std::string text;
+    for (SectionIssue const& issue : frameIssues_)
+    {
+        if (issue.readiness) text += "\n- " + issue.problem.summary;
+    }
+    return text.empty() ? text : "Before training, on the Training page:" + text;
+}
+
 void ProjectWindow::DrawLaunchActions()
 {
     // The checkpoint changes on disk (a run from a terminal) and the launch settings in their
@@ -2243,8 +2260,9 @@ void ProjectWindow::DrawLaunchActions()
         // A project not built yet starts nothing, a project not trained yet has nothing to evaluate
         // or to play: the buttons are dimmed and say what to do.
         std::string const nothing = offered && !notBuilt_ ? NothingToRun(button.command) : std::string();
-        bool const enabled = CanLaunch(button.command) && !notBuilt_ && nothing.empty();
         bool const primary = button.command == schema::ProjectCommand::Train;
+        std::string const unready = primary ? UnreadyText() : std::string();
+        bool const enabled = CanLaunch(button.command) && !notBuilt_ && nothing.empty() && unready.empty();
         std::string help = offered ? CommandHelp(button.command) : "project.json has no such command.";
         if (offered && notBuilt_)
         {
@@ -2253,6 +2271,10 @@ void ProjectWindow::DrawLaunchActions()
         else if (!nothing.empty())
         {
             help = nothing;
+        }
+        else if (primary && !unready.empty())
+        {
+            help = unready;
         }
         else if (primary && dashboard_ && dashboard_->TrainsElsewhere())
         {
@@ -2878,6 +2900,11 @@ void ProjectWindow::DrawSectionIssues()
                 if (ImGui::SmallButton("Fix")) Repair(issue.fix);
                 ImGui::EndDisabled();
             }
+            if (!issue.command.empty())
+            {
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Copy the command")) ImGui::SetClipboardText(issue.command.c_str());
+            }
             ImGui::PopID();
             any = true;
         }
@@ -3135,6 +3162,7 @@ void ProjectWindow::DrawTraining()
 {
     if (training_)
     {
+        training_->SetReady(UnreadyText().empty());
         TuneContext context = TuneState();
         std::vector<std::string> const console = tuneRunning_
             ? ConsoleSince(trialRunning_ ? TrialCommandWord : TuneCommandWord) : std::vector<std::string>();
@@ -3205,9 +3233,9 @@ std::vector<editor::ReadinessProblem> ProjectWindow::ProblemsOfAlgorithm() const
 bool ProjectWindow::RefuseUnreadyAlgorithm()
 {
     std::vector<editor::ReadinessProblem> const problems = ProblemsOfAlgorithm();
-    if (problems.empty()) return false;
+    if (problems.empty() && !EnvironmentOutdated()) return false;
     Show(Section::Training);
-    Report("Nothing was started: " + problems.front().summary, true);
+    Report("Nothing was started: " + (problems.empty() ? std::string(OutdatedSummary) : problems.front().summary), true);
     return true;
 }
 
@@ -3257,15 +3285,61 @@ void ProjectWindow::TakeTask()
     overviewReadAt_.reset();
 }
 
+std::filesystem::path ProjectWindow::CompiledEnvironment() const
+{
+    if (project_.environmentLibrary.empty()) return {};
+    std::filesystem::path library = schema::FindLibrary(project_, project_.environmentLibrary, programs_);
+    // A Python file reads task.json when it starts: there is nothing to build.
+    return library.extension() == ".py" ? std::filesystem::path() : library;
+}
+
+void ProjectWindow::NoteCompiledContract()
+{
+    std::filesystem::path const library = CompiledEnvironment();
+    if (library.empty() || !task_) return;
+    std::error_code error;
+    std::filesystem::file_time_type const builtAt = std::filesystem::last_write_time(library, error);
+    // Changed twice without a build between: the library still has the first contract.
+    if (error || compiledAt_ == builtAt) return;
+    compiledAt_ = builtAt;
+    compiledContract_ = schema::SemanticHash(*task_);
+}
+
+bool ProjectWindow::EnvironmentOutdated() const
+{
+    if (!compiledAt_ || !task_ || schema::SemanticHash(*task_) == compiledContract_) return false;
+    std::filesystem::path const library = CompiledEnvironment();
+    std::error_code error;
+    return !library.empty() && std::filesystem::last_write_time(library, error) == *compiledAt_ && !error;
+}
+
+std::string ProjectWindow::RebuildCommand() const
+{
+    std::filesystem::path folder = CompiledEnvironment().parent_path();
+    while (!folder.empty() && folder != folder.parent_path())
+    {
+        std::error_code error;
+        if (std::filesystem::exists(folder / "CMakeCache.txt", error))
+        {
+            std::filesystem::path const relative = folder.lexically_relative(project_.root);
+            bool const inside = !relative.empty() && *relative.begin() != "..";
+            return "cmake --build \"" + (inside ? relative : folder).generic_u8string() + "\" --config Release";
+        }
+        folder = folder.parent_path();
+    }
+    return "cmake --build build --config Release";
+}
+
 bool ProjectWindow::ChangeActionMap(std::vector<std::string> const& groups, std::string const& map)
 {
-    if (Running())
+    if (ConfigurationLocked())
     {
         Report("Stop the running process before changing the task contract.", true);
         return false;
     }
     try
     {
+        NoteCompiledContract();
         std::string before = editor::SaveActionMap(project_, groups, map);
         TakeTask();
         if (before == TaskText()) return true;
@@ -3277,7 +3351,8 @@ bool ProjectWindow::ChangeActionMap(std::vector<std::string> const& groups, std:
         Report(std::string("task.json was not changed: ") + error.what(), true);
         return false;
     }
-    Report("task.json saved: actions mapped with " + map + ". Rebuild the environment library before training.", false);
+    Report("task.json saved: actions mapped with " + map + "."
+        + (EnvironmentOutdated() ? " Now build the environment again: the Training page gives the command." : ""), false);
     return true;
 }
 
@@ -3288,9 +3363,10 @@ bool ProjectWindow::CanUndoActionMap() const
 
 bool ProjectWindow::UndoActionMap()
 {
-    if (Running() || !CanUndoActionMap()) return false;
+    if (ConfigurationLocked() || !CanUndoActionMap()) return false;
     try
     {
+        NoteCompiledContract();
         if (!editor::UndoTaskChange(project_, actionMapBefore_, actionMapAfter_))
         {
             Report("task.json changed since: nothing was undone.", true);
@@ -3311,7 +3387,7 @@ bool ProjectWindow::UndoActionMap()
 void ProjectWindow::DrawActionMapUndo()
 {
     if (!CanUndoActionMap()) return;
-    ImGui::BeginDisabled(Running());
+    ImGui::BeginDisabled(ConfigurationLocked());
     if (ImGui::TextLink("Undo the change of task.json###undo-action-map")) (void)UndoActionMap();
     ImGui::EndDisabled();
 }
@@ -3337,7 +3413,7 @@ void ProjectWindow::DrawActionMapConfirmation()
     std::vector<std::filesystem::path> const models = editor::ModelsBoundToTask(project_);
     if (models.empty())
     {
-        ImGui::BulletText("No saved model is affected.");
+        ImGui::BulletText("This project has no saved model yet: nothing is lost.");
     }
     else
     {
@@ -3349,7 +3425,9 @@ void ProjectWindow::DrawActionMapConfirmation()
         }
         ImGui::Unindent();
     }
-    ImGui::BulletText("task.json is written now; the environment library must be rebuilt.");
+    ImGui::BulletText("%s", CompiledEnvironment().empty() ? "task.json is written now."
+                                                          : "task.json is written now. The environment must then be built "
+                                                            "again: Studio gives the command.");
     ImGui::Separator();
     if (ImGui::Button("Change"))
     {
@@ -3986,7 +4064,7 @@ void ProjectWindow::DrawActionKindConfirmation()
     std::vector<std::filesystem::path> const models = editor::ModelsBoundToTask(project_);
     if (models.empty())
     {
-        ImGui::BulletText("No saved model is affected.");
+        ImGui::BulletText("This project has no saved model yet: nothing is lost.");
     }
     else
     {

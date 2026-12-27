@@ -370,7 +370,7 @@ void TrainSettingsView::DrawVerdict()
             warned = true;
         }
     }
-    if (warned) return;
+    if (warned || !ready_) return;
     StatusLine(editor::Health::Good, "These values work together.");
     // What they add up to is for who asks.
     std::string together;
@@ -656,8 +656,9 @@ void TrainSettingsView::DrawAlgorithm()
 {
     std::vector<editor::AlgorithmEntry> const& others = editor::AlgorithmCatalog();
     editor::AlgorithmEntry const* const current = document_.Algorithm();
-    std::string help = "PPO suits every kind of action and network.\n";
-    for (editor::AlgorithmEntry const& entry : others) help += std::string(entry.purpose) + "\n";
+    std::string help = "PPO: works with every kind of action and network, and with teams (it then becomes MAPPO). When in doubt, start "
+                       "here.\n\n";
+    for (editor::AlgorithmEntry const& entry : others) help += std::string(entry.purpose) + "\n\n";
     help += "A trained model does not pass from one to another: start a new training after a change.\ntraining.json key: algorithm";
     ImGui::PushID("algorithm");
     SettingLabel("Learning algorithm", help.c_str());
@@ -689,8 +690,8 @@ void TrainSettingsView::DrawAlgorithm()
 void TrainSettingsView::DrawOwnSettings(editor::AlgorithmEntry const& algorithm)
 {
     std::string const warning = algorithm.check(document_.OwnValues());
-    StatusLine(warning.empty() ? editor::Health::Good : editor::Health::Watch,
-        warning.empty() ? "These values work together." : warning.c_str());
+    if (!warning.empty()) StatusLine(editor::Health::Watch, warning.c_str());
+    else if (ready_) StatusLine(editor::Health::Good, "These values work together.");
     if (BeginSettings("main"))
     {
         DrawAlgorithm();

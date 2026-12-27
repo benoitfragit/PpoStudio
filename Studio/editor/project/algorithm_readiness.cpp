@@ -212,7 +212,8 @@ std::vector<ReadinessProblem> ReadinessProblems(AlgorithmEntry const* algorithm,
         if (network != nullptr && CriticReadsAction(*network))
         {
             problems.push_back({ReadinessFix::NoCriticAction, "PPO cannot use a critic that reads the action.",
-                "Only SAC has one. Its input leaves the critic; Ctrl+Z on the Network page brings it back."});
+                "The critic is the network that scores. With PPO it scores the situation alone; with SAC, the situation "
+                "and the action.\n\nFix removes the action from its inputs. Ctrl+Z on the Network page brings it back."});
         }
         return problems;
     }
@@ -240,6 +241,15 @@ std::vector<ReadinessProblem> ReadinessProblems(AlgorithmEntry const* algorithm,
     }
     if (!sac) return problems;
 
+    if (network != nullptr
+        && std::any_of(network->At(Network::Critic).nodes.begin(), network->At(Network::Critic).nodes.end(),
+            [](EditorNode const& node) { return node.parameters.contains("share"); }))
+    {
+        problems.push_back({ReadinessFix::None, "SAC cannot train a critic that shares blocks with the actor.",
+            "SAC trains the network that acts (actor) and those that score (critics) apart. On the Network page, "
+            "replace the shared block of the critic by a block of its own, or choose PPO."});
+    }
+
     std::string groups;
     for (schema::ActionGroup const& group : task.actions)
     {
@@ -248,7 +258,9 @@ std::vector<ReadinessProblem> ReadinessProblems(AlgorithmEntry const* algorithm,
     if (!groups.empty())
     {
         problems.push_back({ReadinessFix::TanhActions, "Actions must be mapped with \"tanh\": " + groups + ".",
-            "task.json: \"map\": \"tanh\" squashes the command into its bounds. The models saved before no longer load."});
+            "SAC needs to know how far each action can go. \"tanh\" bends any value the network gives into the bounds of "
+            "the action, smoothly, so that SAC still learns near them.\n\nFix writes \"map\": \"tanh\" in task.json, "
+            "after asking you. Models trained before the change no longer load."});
     }
     if (network == nullptr) return problems;
     auto const& actor = network->At(Network::Actor).nodes;
@@ -256,14 +268,18 @@ std::vector<ReadinessProblem> ReadinessProblems(AlgorithmEntry const* algorithm,
             [](EditorNode const& node) { return node.type == "gaussian_head" && Text(node, "log_std") != "state"; }))
     {
         problems.push_back({ReadinessFix::StateLogStd, "The action head must compute its spread from the state.",
-            "Gaussian head, \"log_std\": \"state\"."});
+            "The spread is how far the agent strays from its best action to try others. SAC learns when to try and "
+            "when to be precise, so the network must choose the spread in each situation.\n\nFix sets \"log_std\": "
+            "\"state\" on the Gaussian head."});
     }
     if (!CriticReadsAction(*network))
     {
         std::string const refusal = CriticActionRefusal(*network);
         problems.push_back({refusal.empty() ? ReadinessFix::CriticAction : ReadinessFix::None,
             "The critic must also read the action.",
-            refusal.empty() ? "An Input block reading \"action\" joins the critic's first block." : refusal});
+            std::string("The critic is the network that scores. SAC asks it: how good is this action in this situation? "
+                        "So it must see the action too.\n\n")
+                + (refusal.empty() ? "Fix adds an Input block reading \"action\" before the critic's first block." : refusal)});
     }
     return problems;
 }

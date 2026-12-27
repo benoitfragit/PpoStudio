@@ -83,6 +83,8 @@ public:
         editor::ReadinessFix fix = editor::ReadinessFix::None;
         /** @brief True for a problem of the algorithm: one line, the detail behind "?". */
         bool readiness = false;
+        /** @brief The command that solves it in a terminal, offered to copy; empty without one. */
+        std::string command{};
     };
 
     /** @brief What is asked before leaving a project with unsaved changes. */
@@ -215,6 +217,8 @@ public:
     static constexpr char NotBuiltStatus[] = "Not built yet: see the Overview.";
     /** @brief The tooltip of Train, Evaluate and Play while the project is not built yet. */
     static constexpr char NotBuiltTooltip[] = "Not built yet.";
+    /** @brief What the Training page says while EnvironmentOutdated(). */
+    static constexpr char OutdatedSummary[] = "The environment must be built again.";
     /** @brief Whether ppokit-viewer runs (a run's viewer or a replay viewer). */
     bool ViewerRunning() noexcept { return viewer_.Running(); }
     /** @brief Asks the program to save and stop after its current update. */
@@ -247,6 +251,11 @@ public:
     bool ChangeActionMap(std::vector<std::string> const& groups, std::string const& map);
     /** @brief Whether the last change of an action map can be undone: task.json still holds what it wrote. */
     bool CanUndoActionMap() const;
+    /**
+     * @brief Whether the compiled environment still has the actions task.json had before a change made here.
+     * @details Until its library is built again, or the change is undone: a training would refuse to start.
+     */
+    bool EnvironmentOutdated() const;
     bool UndoActionMap();
     /**
      * @brief What the "Fix" button of a problem does. A change of the network stays unsaved on the Network page,
@@ -360,6 +369,12 @@ private:
     std::string const& TaskText() const;
     /** @brief Takes task.json as the studio just wrote it, without forgetting any page. */
     void TakeTask();
+    /** @brief The compiled library of the environment; empty for a Python file or before the first build. */
+    std::filesystem::path CompiledEnvironment() const;
+    /** @brief Remembers the contract the environment was compiled with, before task.json changes. */
+    void NoteCompiledContract();
+    /** @brief The command that builds the environment again, with the folder it was built in when it is known. */
+    std::string RebuildCommand() const;
     /** @brief Asks before changing the "map" of actions: the saved models no longer load. */
     void AskActionMap(std::vector<std::string> groups, std::string map);
     void DrawActionMapConfirmation();
@@ -376,6 +391,8 @@ private:
     /** @brief Width DrawRunState takes for `text`. */
     float RunStateWidth(std::string const& text) const;
     /** @brief Train (the only filled button), Evaluate, Play and the launch settings. */
+    /** @brief What keeps the algorithm from training, one line per problem; empty when nothing does. */
+    std::string UnreadyText() const;
     void DrawLaunchActions();
     /** @brief Width of DrawLaunchActions. */
     float LaunchActionsWidth() const;
@@ -868,6 +885,9 @@ private:
     /** @brief task.json before and after the last change of an action map; empty when there is none to undo. */
     std::string actionMapBefore_;
     std::string actionMapAfter_;
+    /** @brief The contract the environment was compiled with, and when; unset while nothing was changed here. */
+    std::uint64_t compiledContract_ = 0;
+    std::optional<std::filesystem::file_time_type> compiledAt_;
 };
 
 } // namespace ppokit::studio

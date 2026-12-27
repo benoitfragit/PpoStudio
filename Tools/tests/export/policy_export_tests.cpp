@@ -603,7 +603,8 @@ constexpr char GruNetworks[] = R"({
 constexpr char SquashTask[] = R"({
   "schema": "ppokit.task/1", "name": "squash", "namespace": "ppokit::tests::squash_task",
   "observation": { "state": { "fields": ["signal", "target"] } },
-  "actions": { "valve": { "head": "gaussian", "names": ["inlet", "outlet"], "bounds": [0.25, 7.5], "map": "tanh" },
+  "actions": { "valve": { "head": "gaussian", "names": ["inlet", "outlet"], "bounds": [0.25, 7.5], "map": "tanh",
+                          "active": { "outlet": { "when": "target", "above": 0.0 } } },
                "move":  { "head": "gaussian", "names": ["position"], "bounds": [-1, 1], "map": "clip" } },
   "rewards": { "Tracking": { "label": "Distance to the target" }, "Switch": { "label": "Correct switch decision" } }
 })";
@@ -631,8 +632,10 @@ void CommandsOfATanh(bool compiler)
     Check(Contains(header, "tanhf(value)") && Contains(header, "squash_priv_squash(")
             && Contains(header, "a continuous value, brought between 0.25 and 7.5 by a tanh"),
         "squash: the header holds the tanh and says so");
-    // A refused decision: the middle of the bounds, what a value of 0 gives.
-    Check(Contains(header, "3.875f, 3.875f, 0.0f"), "squash: the neutral action is the middle of the bounds");
+    // Inactive: the middle of the bounds, what a value of 0 gives in training. Refused: 0 or the bound nearest to it.
+    Check(Contains(header, "chosen[1U] = 3.875f;") && !Contains(header, "chosen[0U] = 3.875f;"),
+        "squash: only the component that can be inactive starts from the middle of the bounds");
+    Check(Contains(header, "{0.25f, 0.25f, 0.0f}"), "squash: a refused decision never plays half power");
 }
 
 void RecurrentPolicyWithAGru(bool compiler)
@@ -822,6 +825,7 @@ void WrongObservationsAreRefused(bool compiler)
     // Finite values so large that the network overflows.
     std::vector<float> const calm(24 + 40, 0.5F);
     std::vector<float> const huge(calm.size(), std::numeric_limits<float>::max());
+    BothRefuse("a tanh that receives no number", "squash", "0.25f, 0.25f, 0.0f", {0.5F, 0.5F}, {std::nanf(""), 0.5F}, BadInput);
     BothRefuse("a network that overflows", "grids", "0.0f, 0.0f", calm, huge, BadOutput);
 }
 

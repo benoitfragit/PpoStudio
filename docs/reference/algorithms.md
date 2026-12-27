@@ -88,6 +88,10 @@ minibatch: until then the updates count, and their metrics are 0. One gradient s
 is the usual ratio. A gradient step costs much more than a step of most simulators: count on it for the time of a training, and use
 `--threads` with wide networks.
 
+The default settings are those of [CleanRL](https://github.com/vwxyzjn/cleanrl/blob/master/cleanrl/sac_continuous_action.py) where it differs from
+Stable-Baselines3: `critic_learning_rate` 1e-3 (3e-4 in Stable-Baselines3) and `random_steps` 5000 (100). Two are ours: the steps come
+in blocks of 256, followed by 256 gradient steps, where both references alternate one and one, and the starting temperature.
+
 `initial_temperature` starts at 0.1, not at 1 as in the paper and in Stable-Baselines3. The entropy paid at the start stays in the
 action values long after the temperature has fallen. With small rewards they can then exceed what the best ending pays: the agent
 prefers to go on rather than to finish. On the cart example, 3 trainings out of 3 lost what they had learned for a while with 1,

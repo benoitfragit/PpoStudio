@@ -105,6 +105,8 @@ public:
     {
         return algorithm < refusals_.size() ? refusals_[algorithm] : std::string();
     }
+    /** @brief False while the frame lists what keeps the algorithm from training: the page then says nothing is fine. */
+    void SetReady(bool ready) noexcept { ready_ = ready; }
     /** @brief The setting marked by Focus, until another page is shown or it is changed. */
     std::optional<core::PpoParameter> Focused() const noexcept { return focused_; }
     /** @brief Shows or hides the advanced settings, as a click on their link would. */
@@ -159,6 +161,7 @@ private:
     std::string status_;
     bool statusIsError_ = false;
     bool editingAllowed_ = true;
+    bool ready_ = true;
     bool separateTeamNetworks_ = false;
     /** @brief Whether the settings rarely needed are shown. */
     bool advancedShown_ = false;

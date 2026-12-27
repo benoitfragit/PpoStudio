@@ -1038,6 +1038,7 @@ void SeparateGradientsAreTheSameBits()
         std::vector<float> states(Rows * 4), actions(Rows * 3), slopes(Rows);
         for (std::vector<float>* const values : {&states, &actions, &slopes})
             for (float& value : *values) value = normal(rng);
+        std::vector<float> others(slopes.rbegin(), slopes.rend());
         std::vector<Signal> const inputs{{states.data(), nullptr}, {actions.data(), nullptr}};
         auto const gradients = [&] {
             std::vector<float> all;
@@ -1063,6 +1064,8 @@ void SeparateGradientsAreTheSameBits()
             run([&] { graph.BackwardToInputs(slopes.data()); });
             Check(same(graph.OutputGradient(action), wanted), "separate gradients: the input");
             Check(same(gradients(), std::vector<float>(parameters.size(), 0.F)), "separate gradients: no parameter with the input");
+            // Other slopes in between: a gradient left aside between two layers would otherwise still hold the right values.
+            run([&] { graph.Backward(others.data()); });
             run([&] { graph.BackwardToParameters(slopes.data()); });
             Check(same(gradients(), parameters), "separate gradients: the parameters");
         }

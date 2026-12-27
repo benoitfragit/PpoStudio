@@ -1284,18 +1284,35 @@ private:
         return detail::PolicyFloatLiteral(detail::ClipBound(group.upperBound), "a bound of action '" + group.name + "'");
     }
 
-    /** @brief The action of an inactive component and of a refused decision: 0, the bound nearest to it, or the middle with a tanh. */
-    std::string NeutralLiteral(std::size_t axis) const
+    /** @brief The action of an inactive component, as in training: 0 or the bound nearest to it, the middle with a tanh. */
+    std::string InactiveLiteral(std::size_t axis) const
     {
         if (schema::ActionGroup const* const mapped = detail::TanhGroup(*model_.task, axis))
         {
             return detail::PolicyFloatLiteral(schema::TanhCommand(0.F, static_cast<float>(mapped->lowerBound),
-                static_cast<float>(mapped->upperBound)), "a neutral action");
+                static_cast<float>(mapped->upperBound)), "an inactive action");
         }
-        schema::ActionGroup const* const group = detail::ClippedGroup(*model_.task, axis);
+        return NeutralLiteral(axis);
+    }
+
+    /**
+     * @brief The action of a refused decision: 0, or the bound nearest to it.
+     * @details Never the middle of a tanh: a pump would run at half power because a sensor failed.
+     */
+    std::string NeutralLiteral(std::size_t axis) const
+    {
+        schema::ActionGroup const* group = detail::TanhGroup(*model_.task, axis);
+        if (group == nullptr) group = detail::ClippedGroup(*model_.task, axis);
         return group == nullptr ? "0.0f"
                                 : detail::PolicyFloatLiteral(std::clamp(0.F, detail::ClipBound(group->lowerBound),
                                                    detail::ClipBound(group->upperBound)), "a neutral action");
+    }
+
+    /** @brief Whether every component that can be inactive then has the action of a refused decision: all but those of a tanh. */
+    bool InactiveIsNeutral() const
+    {
+        return std::all_of(activities_.begin(), activities_.end(),
+            [&](auto const& entry) { return InactiveLiteral(entry.first) == NeutralLiteral(entry.first); });
     }
 
     /** @brief The lines of `statement`, for the component `axis` under its activity rule. */
@@ -1607,7 +1624,7 @@ private:
                     << "  (" << FamilyOf(axis, group);
                 if (activities_.count(axis) != 0)
                 {
-                    out << "; " << NeutralLiteral(axis) << " unless " << ActiveCondition(axis);
+                    out << "; " << InactiveLiteral(axis) << " unless " << ActiveCondition(axis);
                 }
                 out << ")\n";
             }
@@ -1777,7 +1794,8 @@ private:
         {
             WriteNormalization(out);
         }
-        out << "/* The action of a refused decision, and of a component that is not active. */\n"
+        out << (InactiveIsNeutral() ? "/* The action of a refused decision, and of a component that is not active. */\n"
+                                    : "/* The action of a refused decision: 0, or the bound nearest to it. */\n")
             << "static const float " << Name("neutral") << "[" << model_.task->actionSize << "] = {";
         for (std::size_t axis = 0; axis < model_.task->actionSize; ++axis)
         {
@@ -1810,6 +1828,13 @@ private:
             out << Indent << "float memory[" << upper_ << "_MEMORY_SIZE];\n";
         }
         out << locals_.str() << Indent << "(void)memcpy(chosen, " << Name("neutral") << ", " << actionBytes << ");\n";
+        for (auto const& [axis, activity] : activities_)
+        {
+            if (InactiveLiteral(axis) != NeutralLiteral(axis))
+            {
+                out << Indent << "chosen[" << Count(axis) << "] = " << InactiveLiteral(axis) << ";\n";
+            }
+        }
         if (memorySize_ != 0)
         {
             out << Indent << "(void)memcpy(memory, state->memory, " << memoryBytes << ");\n";

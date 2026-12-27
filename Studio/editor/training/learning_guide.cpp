@@ -252,19 +252,21 @@ std::vector<GuideBox> ReplayPipeline(AlgorithmEntry const& algorithm, std::vecto
         "The new steps join a replay memory that keeps the last " + whole("replay_steps") + ". The agent learns from "
         "each step many times, not once: it needs fewer steps than PPO, and more computation for each."});
     std::string const drawn = "Each of the " + whole("gradient_steps") + " optimizer steps draws " + whole("minibatch")
-        + " past steps at random. ";
+        + " past steps at random: a minibatch. ";
     std::string const ahead = "the reward received plus what the next situation is worth, times gamma ("
         + Number(number("gamma")) + ")";
     if (sac)
     {
         boxes.push_back({"Update the critics", whole("gradient_steps") + " steps of " + whole("minibatch"),
-            drawn + "Two critics learn what an action is worth in a situation: " + ahead + ". The lower of the two "
-            "answers is kept, so that a lucky guess does not mislead the policy. Slow copies of the critics give the "
-            "worth of the next situation, which keeps the target steady."});
-        boxes.push_back({"Update the policy", "reward and entropy",
-            "The policy (the actor) moves its actions towards those the critics judge better, and is paid to stay a "
-            "little random: its entropy. The temperature sets the price of this randomness. It is learned too: high "
-            "while the policy explores too little, low once it is random enough."});
+            drawn + "The critics are two networks that score: how good is this action in this situation? The goal of "
+            "the score is " + ahead + ". The lower of the two scores is kept, so that one lucky guess misleads "
+            "nobody. The worth of the next situation comes from slow copies of the critics: the goal then stays "
+            "steady."});
+        boxes.push_back({"Update the policy", "reward and curiosity",
+            "The policy is the behaviour of the agent; the network that plays it is called the actor. It moves towards the actions the "
+            "critics score better, and it is paid a little for trying different ones. How random its actions are is "
+            "called entropy; what it is paid for that is the temperature. SAC adjusts the temperature by itself: up "
+            "when the agent always does the same thing, down when it tries enough."});
     }
     else
     {
@@ -274,7 +276,7 @@ std::vector<GuideBox> ReplayPipeline(AlgorithmEntry const& algorithm, std::vecto
     }
     boxes.push_back({"Repeat", "the memory stays",
         "The next steps are played with the updated " + std::string(sac ? "policy" : "network") + ". The old ones are "
-        "kept, whatever policy played them: the learning is off-policy. One update is one point on the curves of "
+        "kept, even those an older version of the agent played (this is called off-policy). One update is one point on the curves of "
         "Progress. " + ReplaySentence(algorithm, values)});
     return boxes;
 }

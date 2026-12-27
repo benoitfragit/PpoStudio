@@ -383,6 +383,11 @@ void UpdateFollowsTheFormulas(Trial const& trial)
     double criticLosses = 0.0;
     double actorLosses = 0.0;
     double entropies = 0.0;
+    double values = 0.0;
+    double squaredErrors = 0.0;
+    double actorNorms = 0.0;
+    double criticNorms = 0.0;
+    Numbers goals;
     for (std::size_t round = 0; round < trial.gradientSteps; ++round)
     {
         std::vector<Step const*> steps;
@@ -428,13 +433,25 @@ void UpdateFollowsTheFormulas(Trial const& trial)
             Numbers gradient = Gradient(parameters, loss);
             double const scale = trial.maximumNorm > 0.0 ? std::min(1.0, trial.maximumNorm / (Norm(gradient) + 1e-6)) : 1.0;
             for (double& value : gradient) value *= scale;
+            double const norm = Norm(gradient) / scale;
             adam.Step(parameters, gradient, rate);
+            return norm;
         };
+        for (std::size_t row = 0; row < trial.minibatch; ++row)
+        {
+            goals.push_back(worth[row]);
+            for (std::size_t const at : {std::size_t{0}, critics.size() / 2})
+            {
+                double const value = ValueOf(critics, at, steps[row]->seen, steps[row]->action);
+                values += value;
+                squaredErrors += (value - worth[row]) * (value - worth[row]);
+            }
+        }
         if (trial.automatic) temperatureAdam.Step(logTemperature, {-(meanLogProbability - 0.5 * Actions)}, criticRate);
         criticLosses += criticLoss(critics);
-        descend(critics, criticLoss, criticAdam, criticRate);
+        criticNorms += descend(critics, criticLoss, criticAdam, criticRate);
         actorLosses += actorLoss(actor);
-        descend(actor, actorLoss, actorAdam, actorRate);
+        actorNorms += descend(actor, actorLoss, actorAdam, actorRate);
         for (std::size_t index = 0; index < targets.size(); ++index)
             targets[index] = (1.0 - targetRate) * targets[index] + targetRate * critics[index];
     }
@@ -448,6 +465,15 @@ void UpdateFollowsTheFormulas(Trial const& trial)
     close(statistics.valueLoss, criticLosses / rounds, "the loss of the critics");
     close(statistics.policyLoss, actorLosses / rounds, "the loss of the actor");
     close(statistics.entropy, entropies / rounds, "the entropy");
+    double const answers = 2.0 * static_cast<double>(goals.size());
+    double goal = 0.0;
+    for (double const one : goals) goal += one / static_cast<double>(goals.size());
+    double variance = 0.0;
+    for (double const one : goals) variance += (one - goal) * (one - goal) / static_cast<double>(goals.size());
+    close(statistics.valueMean, values / answers, "the mean action value");
+    close(statistics.explainedVariance, 1.0 - squaredErrors / answers / variance, "the explained variance");
+    close(statistics.actorGradientNorm, actorNorms / rounds, "the gradient norm of the actor, before its limit");
+    close(statistics.criticGradientNorm, criticNorms / rounds, "the gradient norm of the critics, before its limit");
     close(statistics.entropyCoefficient, trial.automatic ? std::exp(logTemperature[0]) : 0.7, "the temperature");
     // A step of Adam moves by about its rate: 1 % of that tells any other formula.
     double const actorDistance = Distance(Flat(learner.Actor()), actor);
@@ -456,6 +482,31 @@ void UpdateFollowsTheFormulas(Trial const& trial)
     Check(actorDistance < 0.01 * actorRate, name + ": the actor: " + std::to_string(actorDistance / actorRate) + " of its rate");
     Check(criticDistance < 0.01 * criticRate, name + ": the critics: " + std::to_string(criticDistance / criticRate) + " of their rate");
     Check(targetDistance < 0.01 * criticRate, name + ": the targets: " + std::to_string(targetDistance / criticRate) + " of the rate");
+}
+
+/** A full memory forgets its oldest step: each slot keeps the action, the reward and the states of one step. */
+void FullMemoryKeepsWholeSteps()
+{
+    constexpr std::size_t Capacity = 3;
+    ppokit::algorithms::ReplayMemory memory(Capacity, 1, 1, 2);
+    for (int step = 0; step < 8; ++step)
+    {
+        float const number = static_cast<float>(step);
+        float const following = number + 1.F;
+        std::array<float, 2> const action{10.F * number, 10.F * number + 1.F};
+        memory.Add(0, &number, action.data(), 100.F * number, &following);
+    }
+    std::vector<int> kept;
+    for (std::size_t slot = 0; slot < memory.Size(); ++slot)
+    {
+        float const number = *memory.Observation(slot);
+        kept.push_back(static_cast<int>(number));
+        Check(memory.Values(slot)[0] == 10.F * number && memory.Values(slot)[1] == 10.F * number + 1.F
+                && memory.Reward(slot) == 100.F * number && *memory.Following(slot) == number + 1.F,
+            "a full memory: the step of slot " + std::to_string(slot) + " is whole");
+    }
+    std::sort(kept.begin(), kept.end());
+    Check(kept == std::vector<int>{5, 6, 7}, "a full memory keeps the last steps");
 }
 
 // --- Learning, files -----------------------------------------------------------------------------
@@ -759,6 +810,11 @@ void Refusals()
                  R"(["in", "memory"], ["memory", "head"])"), PlainCritic, ""}, "memory", "a network with a memory");
     refuses({OneAction, actor, PlainCritic, "", "sac", R"(, "normalize": "running")"}, "\"running\"", "statistics that move");
 
+    // The reason that nothing can repair comes first: "tanh" would not make this action learnable.
+    Project partial(R"("push": {"head": "gaussian", "names": ["force"]})", actor, PlainCritic, "");
+    partial.task.activities.push_back({"force", 0, 0, schema::ActivityTest::Above, 0.0});
+    refuses(partial, "active only in some states", "an action that is off in some states");
+
     Project const project(OneAction, actor, PlainCritic, R"("rollout_steps": 2)");
     SacAlgorithm learner(project.Setup());
     Observation const seen{1.F, 0.F};
@@ -831,6 +887,7 @@ int main(int count, char** arguments)
             UpdateFollowsTheFormulas({6, 6, 2, true, 0.0, -30.0});
             // More rows than a pass of the networks.
             UpdateFollowsTheFormulas({7, 300, 2, true, 0.0, 0.1});
+            FullMemoryKeepsWholeSteps();
             LearnsAndResumes(folder);
             DamagedFiles(folder);
             FailedUpdateIsUndone(folder);

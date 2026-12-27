@@ -86,7 +86,8 @@ std::string RefuseDqn(schema::TaskSchema const& task)
     if (!shared.empty()) return shared;
     bool const one = task.actions.size() == 1 && task.actions.front().head == schema::ActionHead::Categorical
         && task.actions.front().Size() == 1;
-    return one ? std::string() : "DQN learns one choice in a list: the task needs one categorical action and nothing else.";
+    return one ? std::string() : "DQN learns one choice in a list, such as left or right: the task needs one categorical action and nothing "
+                                 "else.";
 }
 
 std::string RefuseSac(schema::TaskSchema const& task)
@@ -97,8 +98,13 @@ std::string RefuseSac(schema::TaskSchema const& task)
     {
         if (group.head != schema::ActionHead::Gaussian)
         {
-            return "SAC learns continuous actions only; '" + group.name + "' is not one.";
+            return "SAC learns continuous actions only (an amount, such as a speed); '" + group.name + "' is a choice. "
+                   "Choose PPO.";
         }
+    }
+    if (!task.activities.empty())
+    {
+        return "SAC cannot learn an action that is off in some situations (\"active\" in task.json). Choose PPO.";
     }
     return {};
 }
@@ -121,15 +127,16 @@ std::vector<AlgorithmEntry> const& AlgorithmCatalog()
 {
     static std::vector<AlgorithmEntry> const entries{
         {"dqn", "DQN",
-            "DQN learns from a memory of past steps: it needs fewer steps of a slow environment, for one agent that makes one "
-            "choice in a list (a categorical action), without gru or lstm.",
+            "DQN: one agent that picks one choice in a list, such as left, right or stay. It learns many times from each "
+            "step it remembers, which helps when the environment is slow. No network with a memory (gru, lstm).",
             core::DqnParameterSpecs.data(), core::DqnParameterCount, &DqnParameterHelp,
             {At(DqnParameter::LearningRate), At(DqnParameter::Gamma), At(DqnParameter::RolloutSteps),
                 At(DqnParameter::GradientSteps), At(DqnParameter::ReplaySteps), At(DqnParameter::ExplorationUpdates)},
             &CheckDqn, &RefuseDqn},
         {"sac", "SAC",
-            "SAC learns continuous actions from a memory of past steps: it needs fewer steps of a slow environment than "
-            "PPO, for one agent, without gru or lstm.",
+            "SAC: one agent that sets amounts, such as a speed or the opening of a valve. It learns many times from each "
+            "step it remembers, which helps when the environment is slow; when steps cost nothing, PPO may end better. "
+            "No network with a memory (gru, lstm).",
             core::SacParameterSpecs.data(), core::SacParameterCount, &SacParameterHelp,
             {At(SacParameter::LearningRate), At(SacParameter::Gamma), At(SacParameter::RolloutSteps),
                 At(SacParameter::GradientSteps), At(SacParameter::ReplaySteps), At(SacParameter::RandomSteps)},

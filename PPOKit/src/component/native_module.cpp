@@ -168,7 +168,7 @@ void RequireNativeTaskContract(void* module, std::filesystem::path const& path, 
     }
     if (query() != expected)
     {
-        Fail(path.string(), "compiled task contract differs from task.json");
+        Fail(path.string(), "compiled task contract differs from task.json: build it again (cmake --build build)");
     }
 }
 

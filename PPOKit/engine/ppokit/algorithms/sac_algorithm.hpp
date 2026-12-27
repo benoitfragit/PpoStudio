@@ -317,6 +317,12 @@ private:
     /** @brief `setup`, once its task and its critic are of those SAC learns. */
     static AlgorithmSetup const& Learnable(AlgorithmSetup const& setup)
     {
+        // First what no change of the project repairs.
+        if (!setup.task.activities.empty())
+        {
+            throw std::invalid_argument("SAC does not learn actions that are active only in some states (task.json "
+                                        "\"active\"): use PPO");
+        }
         for (schema::ActionGroup const& group : setup.task.actions)
         {
             if (group.head != schema::ActionHead::Gaussian)
@@ -340,11 +346,6 @@ private:
 
     void RequireNetworks(graph::PolicyLayout const& layout) const
     {
-        if (!layout.heads.activities.empty())
-        {
-            throw std::invalid_argument("SAC does not learn actions that are active only in some states (task.json "
-                                        "\"active\"): use PPO");
-        }
         if (!layout.sharedBlocks.empty())
         {
             throw std::invalid_argument("network.json: \"share\": SAC trains its actor and its critics apart: remove it, or use PPO");

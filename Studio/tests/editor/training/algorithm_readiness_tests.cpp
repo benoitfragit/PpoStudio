@@ -102,6 +102,9 @@ void Refusals()
     schema::TaskSchema team = choice;
     team.maximumAgents = 2;
     Check(Contains(Entry("dqn").refusal(team), "one agent"), "DQN refuses a team");
+    schema::TaskSchema partial = Task(ContinuousTask);
+    partial.activities.emplace_back();
+    Check(Contains(Entry("sac").refusal(partial), "off in some situations"), "SAC refuses an action that is not always active");
     schema::TaskSchema running = Task(ContinuousTask);
     running.observation.groups.front().normalization.mode = core::ObservationNormalization::Running;
     Check(Contains(Entry("sac").refusal(running), "running"), "SAC refuses running normalization");
