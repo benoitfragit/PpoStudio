@@ -176,26 +176,52 @@ core::PpoParameterValues ReadPpoSection(Json const& section, ErrorReporter const
     return values;
 }
 
-/** @brief The "dqn" object, read as the "ppo" one. */
-core::DqnSettings ReadDqnSection(Json const& section, ErrorReporter const& errors)
+/**
+ * @brief The section of an algorithm with a catalog of its own ("dqn", "sac"), read as the "ppo" one.
+ * @tparam Parameter Its parameters, in the order of `specs`.
+ */
+template<typename Parameter, typename Settings, typename Specs>
+Settings ReadOwnSection(char const* key, char const* title, Specs const& specs, Json const& section,
+    ErrorReporter const& errors)
 {
-    RequireObject(section, "dqn", errors);
-    core::DqnSettings values;
+    RequireObject(section, key, errors);
+    Settings values;
     for (auto const& [name, value] : section.items())
     {
-        std::string const path = detail::ChildPath("dqn", name);
+        std::string const path = detail::ChildPath(key, name);
         std::size_t index = 0;
-        while (index < core::DqnParameterCount && name != core::DqnParameterSpecs[index].name) ++index;
-        if (index == core::DqnParameterCount)
+        while (index < specs.size() && name != specs[index].name) ++index;
+        if (index == specs.size())
         {
-            errors.Fail(path, UnknownParameterMessage("DQN", core::DqnParameterSpecs, name));
+            errors.Fail(path, UnknownParameterMessage(title, specs, name));
         }
-        values.Set(static_cast<core::DqnParameter>(index),
-            ReadParameter(core::DqnParameterSpecs[index], value, path, errors));
+        values.Set(static_cast<Parameter>(index), ReadParameter(specs[index], value, path, errors));
     }
-    RequireSharedRollout("dqn", values.Whole(core::DqnParameter::RolloutSteps),
-        values.Whole(core::DqnParameter::Environments), errors);
+    RequireSharedRollout(key, values.Whole(Parameter::RolloutSteps), values.Whole(Parameter::Environments), errors);
     return values;
+}
+
+core::SacSettings ReadSacSection(Json const& section, ErrorReporter const& errors)
+{
+    auto const values =
+        ReadOwnSection<core::SacParameter, core::SacSettings>("sac", "SAC", core::SacParameterSpecs, section, errors);
+    std::size_t const memory = values.Whole(core::SacParameter::ReplaySteps);
+    std::size_t const minibatch = values.Whole(core::SacParameter::Minibatch);
+    if (memory < minibatch)
+    {
+        errors.Fail("sac.replay_steps", "a replay memory of " + std::to_string(memory) + " steps never holds a minibatch of "
+                + std::to_string(minibatch) + ": the training would never learn");
+    }
+    return values;
+}
+
+/** @brief The parameters of an algorithm that does not learn are refused: nothing would read them. */
+void RequireRead(bool read, char const* key, ErrorReporter const& errors)
+{
+    if (!read)
+    {
+        errors.Fail(key, std::string("these parameters are read only with \"algorithm\": \"") + key + "\"");
+    }
 }
 
 /** @brief The "algorithm" key: one of the names that exist. */
@@ -296,7 +322,7 @@ TrainingPlan ParseTrainingPlan(std::string_view text, std::string_view sourceNam
         errors.Fail("curriculum", "a curriculum is not declared in this file: its stages go in the curriculum file "
             "of the project (project.json \"externalCurriculum\": \"curriculum.json\")");
     }
-    RequireKnownKeys(root, {"schema", "algorithm", "ppo", "dqn", "optimizer", "probes"}, "", errors);
+    RequireKnownKeys(root, {"schema", "algorithm", "ppo", "dqn", "sac", "optimizer", "probes"}, "", errors);
     RequireTrainingSchema(root, errors);
     TrainingPlan plan;
     if (root.contains("algorithm"))
@@ -305,11 +331,14 @@ TrainingPlan ParseTrainingPlan(std::string_view text, std::string_view sourceNam
     }
     if (root.contains("dqn"))
     {
-        plan.dqn = ReadDqnSection(root.at("dqn"), errors);
-        if (!plan.Dqn())
-        {
-            errors.Fail("dqn", "these parameters are read only with \"algorithm\": \"dqn\"");
-        }
+        plan.dqn = ReadOwnSection<core::DqnParameter, core::DqnSettings>(
+            "dqn", "DQN", core::DqnParameterSpecs, root.at("dqn"), errors);
+        RequireRead(plan.Dqn(), "dqn", errors);
+    }
+    if (root.contains("sac"))
+    {
+        plan.sac = ReadSacSection(root.at("sac"), errors);
+        RequireRead(plan.Sac(), "sac", errors);
     }
     if (root.contains("ppo"))
     {

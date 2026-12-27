@@ -257,7 +257,12 @@ PPOKIT_NETWORK_EXPORT void ppokit_network_info(PpokitNetworkInfo* info);
  */
 PPOKIT_NETWORK_EXPORT PpokitPolicy* ppokit_policy_open(const char* project, const char* policyFile, char* error,
     size_t errorSize);
-/** @brief Writes actionSize values: the mean when `deterministic`, else a sample. */
+/**
+ * @brief Writes actionSize values: the mean when `deterministic`, else a sample.
+ * @details The values of the network, before any "map" of task.json. With "map": "tanh" the caller turns
+ * them into commands within the bounds, low + (high - low) * (tanh(value) + 1) / 2, as
+ * ppokit/schema/action_commands.hpp does for ppokit-run and Studio.
+ */
 PPOKIT_NETWORK_EXPORT int ppokit_policy_act(PpokitPolicy* policy, const float* observation, float* action,
     int deterministic);
 /**
@@ -289,7 +294,8 @@ PPOKIT_NETWORK_EXPORT uint32_t ppokit_learner_environments(const PpokitLearner* 
  * @param learner The learner.
  * @param environment Environment the observation comes from (below ppokit_learner_environments).
  * @param observation The observation (observationSize values).
- * @param action Receives the sampled action (actionSize values).
+ * @param action Receives the sampled action (actionSize values), before any "map", as ppokit_policy_act: what
+ *        the caller gives back to the learner is this value, what it gives to the environment is the command.
  * @param logProbability Receives its log-probability.
  * @param value Receives the critic value of the observation.
  */

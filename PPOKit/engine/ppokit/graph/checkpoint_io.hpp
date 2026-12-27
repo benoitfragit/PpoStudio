@@ -67,6 +67,15 @@ inline void WriteMoments(std::ostream& out, char const* label, Tensors const& mo
 /** @brief The section after the actor in a training checkpoint of DQN; PPO and MAPPO write "critic" there. */
 inline constexpr char const* DqnTargetLabel = "dqn_target";
 
+/** @brief The section after the actor in a training checkpoint of SAC. */
+inline constexpr char const* SacCriticLabel = "sac_critic1";
+
+/** @brief Whether `label` is what follows the actor in the training checkpoint of some algorithm. */
+inline bool StartsLearner(std::string const& label)
+{
+    return label == "critic" || label == DqnTargetLabel || label == SacCriticLabel;
+}
+
 /** @brief Reads the label of the next section and checks it. */
 inline void RequireLabel(std::istream& in, char const* label, std::string const& source)
 {
@@ -74,7 +83,7 @@ inline void RequireLabel(std::istream& in, char const* label, std::string const&
     if (!(in >> found) || found != label)
     {
         std::string const expected = label;
-        if ((found == DqnTargetLabel && expected == "critic") || (found == "critic" && expected == DqnTargetLabel))
+        if (StartsLearner(found) && StartsLearner(expected))
         {
             throw std::runtime_error(source + ": another algorithm (\"algorithm\" in training.json) trained this "
                 + "checkpoint, and cannot be continued by this one: start again with --fresh, or put the former one back");

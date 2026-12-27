@@ -16,6 +16,8 @@
 #include "ppokit/editor/run_compare.hpp"
 #include "ppokit/editor/run_assistant.hpp"
 
+#include "sac_journal.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -65,9 +67,9 @@ constexpr double BarHeight = 28.0;
 constexpr double Percent = 100.0;
 constexpr double SecondsPerMinute = 60.0;
 
-/** @brief The statistics of PPO and of DQN charted, in display order (the KL falls back to max_approx_kl). */
+/** @brief The statistics of PPO, DQN and SAC charted, in display order (the KL falls back to max_approx_kl). */
 constexpr char const* ChartedMetrics[] = {"approx_kl", "clip_fraction", "entropy", "explained_variance", "value_loss",
-    "action_value_mean", "exploration"};
+    "action_value_mean", "exploration", "temperature", "actor_loss", "critic_loss"};
 constexpr char const* KlFallback = "max_approx_kl";
 
 /** @brief The parts of the time of an update, as the `timing` block names them. */
@@ -284,7 +286,10 @@ std::string HeaderSection(runtime::RunLog const& log, RunReportOptions const& op
     html += Fact("Episodes ended", std::to_string(episodes));
     html += "</dl>";
     html += "<p class=\"muted\">";
-    html += NamedValue(last.ppo, DqnOnlyMetric)
+    html += IsSacJournal(log)
+        ? "A SAC run alternates two phases: it collects steps of the environment into its replay memory, then teaches the "
+          "actor and two critics from steps drawn in that memory."
+        : NamedValue(last.ppo, DqnOnlyMetric)
         ? "A DQN run alternates two phases: it collects steps of the environment into its replay memory, then teaches the "
           "network from steps drawn in that memory."
         : "A PPO run alternates two phases: it collects steps of the environment with the current "
@@ -360,7 +365,7 @@ std::string VerdictSection(RunSummary const& summary, std::vector<HealthCard> co
 
 std::string CriticInvestigation(runtime::RunLog const& log, std::vector<HealthCard> const& cards)
 {
-    auto const* probe = RecentCriticProbe(log, cards);
+    auto const* probe = IsSacJournal(log) ? nullptr : RecentCriticProbe(log, cards);
     if (!probe) return {};
     auto const remarks = CheckProbes(log, "critic");
     if (remarks.empty())

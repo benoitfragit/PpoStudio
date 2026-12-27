@@ -10,7 +10,8 @@ How a learning algorithm plugs into PPOStudio, and what all of them share.
 |---|---|
 | The two interfaces, `SingleAgentAlgorithm` and `TeamAlgorithm` | [algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/algorithm.hpp) |
 | The table of the algorithms | [registry.hpp](../../PPOKit/engine/ppokit/algorithms/registry.hpp) |
-| PPO, MAPPO and DQN | [ppo_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/ppo_algorithm.hpp), [mappo_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/mappo_algorithm.hpp), [dqn_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/dqn_algorithm.hpp) |
+| PPO, MAPPO, DQN and SAC | [ppo_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/ppo_algorithm.hpp), [mappo_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/mappo_algorithm.hpp), [dqn_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/dqn_algorithm.hpp), [sac_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/sac_algorithm.hpp) |
+| The replay memory of DQN and SAC | [replay_memory.hpp](../../PPOKit/engine/ppokit/algorithms/replay_memory.hpp) |
 | The blocks of `network.json`, their gradients, and Adam | [graph](../../PPOKit/engine/ppokit/graph) |
 
 The command line and the library for a host program collect steps and call `Update` through these interfaces. They know the
@@ -27,7 +28,7 @@ algorithm only to name its settings and its metrics. Whatever the algorithm, a p
 4. Give its metrics their names in the journal ([run_log.cpp](../../PPOKit/src/runtime/run_log.cpp)) and their help in Studio
    ([ppo_help.cpp](../../Studio/editor/training/ppo_help.cpp)).
 5. Test one update against the formulas of its paper, computed apart in double precision, as
-   [dqn_tests.cpp](../../PPOKit/tests/graph/dqn_tests.cpp) does; then a resumed training, a failed update and the refusals.
+   [dqn_tests.cpp](../../PPOKit/tests/graph/dqn_tests.cpp) and [sac_tests.cpp](../../PPOKit/tests/graph/sac_tests.cpp) do; then a resumed training, a failed update and the refusals.
 
 An algorithm that is absent from `training.json` changes nothing: a file without `"algorithm"` trains with PPO, or MAPPO for a team.
 
@@ -54,6 +55,67 @@ The replay memory is not written in the checkpoints: a resumed training fills it
 a training that was never stopped. Observations are shared between consecutive steps, but large pictures still
 need memory: `replay_steps` x the size of an observation x 4 bytes. The memory holds weighted rewards: after a change of a reward weight
 during a training, DQN still learns from the old weights until these steps have left the memory. PPO and MAPPO switch at once.
+
+## SAC
+
+One agent, continuous actions (`gaussian` heads only), no memory block and no running normalisation of the observations. SAC learns
+to be rewarded and to stay as random as it can: the *entropy* of the policy measures the second, the *temperature* sets its weight.
+The formulas are those of [Haarnoja et al., 2018](https://arxiv.org/abs/1812.05905), with the conventions of
+[Stable-Baselines3 2.9.2](https://github.com/DLR-RM/stable-baselines3/blob/v2.9.2/stable_baselines3/sac/sac.py): two critics, two targets that
+follow them slowly, and a temperature learned to hold a target entropy.
+
+It asks three things of a project, and says which one is missing:
+
+- in `task.json`, `"map": "tanh"` for every action ([below](#the-tanh-map));
+- in `network.json`, a critic that reads the action: `{"type": "input", "from": "action"}`, or `"action.<group>"` for one group. Draw one
+  critic: SAC builds the second one and the two targets from it. The critic reads the actions between -1 and 1, whatever their bounds;
+- in `network.json`, `"log_std": "state"` in the `gaussian_head`, with `"log_std_min": -20` and `"log_std_max": 2`, the bounds of Stable-Baselines3.
+
+A gradient step, in this order, on `minibatch` steps drawn from the replay memory:
+
+| What moves | What it descends | Rate |
+|---|---|---|
+| Temperature alpha (its logarithm) | -mean(log alpha x (log p(a\|s) + H)), H = `entropy_per_action` x number of actions | `critic_learning_rate` |
+| Critics Q1 and Q2, together | 1/2 (mean (Q1 - y)^2 + mean (Q2 - y)^2), y = r + `gamma` (min(T1, T2)(s', a') - alpha log p(a'\|s')) | `critic_learning_rate` |
+| Actor | mean(alpha log p(a\|s) - min(Q1, Q2)(s, a)), with the critics just updated | `learning_rate` |
+| Targets T1 and T2 | T = (1 - `target_rate`) T + `target_rate` Q | |
+
+The alpha of the last three rows is the one before its own step. After a step that ends its episode (`terminated`), y = r; a step cut by a time limit
+(`truncated`) counts what would have followed. `"temperature": "fixed"` keeps alpha at `initial_temperature`.
+
+The first `random_steps` steps play uniform actions. No gradient step runs before the memory holds `random_steps` steps and a whole
+minibatch: until then the updates count, and their metrics are 0. One gradient step per step collected (`gradient_steps` = `rollout_steps`, the default)
+is the usual ratio. A gradient step costs much more than a step of most simulators: count on it for the time of a training, and use
+`--threads` with wide networks.
+
+The default settings are those of [CleanRL](https://github.com/vwxyzjn/cleanrl/blob/master/cleanrl/sac_continuous_action.py) where it differs from
+Stable-Baselines3: `critic_learning_rate` 1e-3 (3e-4 in Stable-Baselines3) and `random_steps` 5000 (100). Two are ours: the steps come
+in blocks of 256, followed by 256 gradient steps, where both references alternate one and one, and the starting temperature.
+
+`initial_temperature` starts at 0.1, not at 1 as in the paper and in Stable-Baselines3. The entropy paid at the start stays in the
+action values long after the temperature has fallen. With small rewards they can then exceed what the best ending pays: the agent
+prefers to go on rather than to finish. On the cart example, 3 trainings out of 3 lost what they had learned for a while with 1,
+and none with 0.1. Pendulum-v1 gives the same score with both (10 trainings each, 20,000 steps: -158.5 with 1, -158.3 with 0.1).
+
+As for DQN, the replay memory is not in the checkpoints: a resumed training plays its policy, not random actions, until the memory is filled again.
+The training checkpoint holds the actor, both critics, both targets, the temperature and the state of the three optimizers; a policy file holds the actor.
+
+## The tanh map
+
+`"map"` in `task.json` says how the value a policy gives becomes the command of the environment, for a group of continuous actions:
+
+| `"map"` | Command | Recorded and learned from |
+|---|---|---|
+| `"clip"` (default) | the value, clipped to `"bounds"` | the value |
+| `"none"` | the value | the value |
+| `"tanh"` | lower + (upper - lower) x (tanh(value) + 1) / 2 | the value |
+
+With `"tanh"` a value of 0 is the middle of the bounds, and no value goes beyond them. The program that steps the environment does the computation
+([action_commands.hpp](../../PPOKit/engine/ppokit/schema/action_commands.hpp)): an environment, in C++ or in Python, receives the
+command and changes nothing. The library for a host program and the exported C code give the command too. The X-ray shows the value, on the scale of the mean and of the deviation.
+
+SAC needs this map, because its formulas count the tanh. PPO and MAPPO accept it too. Changing the map changes the
+meaning of the actions: a checkpoint trained with another one is refused.
 
 ## The processor
 

@@ -129,8 +129,8 @@ BlockInfo const* FindBlock(std::string_view typeName);
 
 /**
  * @brief Input groups a node of `network` may read, e.g. "observation.own".
- * @details The actor reads observation groups only; the critic also reads critic groups;
- * the observers also read world groups, the actions and the reward channels.
+ * @details The actor reads observation groups only; the critic also reads critic groups and,
+ * for SAC, the continuous actions; the observers also read world groups, the actions and the reward channels.
  */
 std::vector<std::string> InputChoices(schema::TaskSchema const& task, Network network);
 

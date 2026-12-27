@@ -56,7 +56,8 @@
  * that is not finite, a value of an embedding that is not the number of a category, a mask that
  * allows no category (`_BAD_INPUT`), a head output that is not finite (`_BAD_OUTPUT`). The action
  * is then neutral and the memory unchanged. A continuous action of a group with `"map": "clip"` is
- * clipped to its bounds, as the environment and ppokit::host::Agent clip it.
+ * clipped to its bounds, as the environment and ppokit::host::Agent clip it; with `"map": "tanh"` it is the
+ * command the environment receives (ppokit/schema/action_commands.hpp).
  *
  * Embedded targets: the code follows MISRA C:2012 with the deviations of PolicyExportDeviations,
  * checked by the tests with the MISRA addon of cppcheck, which does not cover every rule. An export

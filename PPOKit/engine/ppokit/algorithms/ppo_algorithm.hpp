@@ -11,6 +11,8 @@
 #include "ppokit/runtime/rollout.hpp"
 
 #include <algorithm>
+#include <stdexcept>
+#include <string>
 
 namespace ppokit::algorithms {
 
@@ -18,7 +20,7 @@ class PpoAlgorithm final : public SingleAgentAlgorithm
 {
 public:
     explicit PpoAlgorithm(AlgorithmSetup const& setup)
-        : learner_(schema::BuildGraph(setup.graphs.actor), schema::BuildGraph(setup.graphs.critic),
+        : learner_(schema::BuildGraph(setup.graphs.actor), schema::BuildGraph(StateCritic(setup)),
               schema::MakePolicyLayout(setup.graphs, setup.task), setup.plan.Settings(), setup.task.observation.size,
               setup.task.actionSize),
           buffer_(setup.plan.RolloutSteps(), setup.task.observation.size, setup.task.actionSize, setup.plan.Environments())
@@ -104,6 +106,19 @@ public:
     }
 
 private:
+    /** @brief The critic, refused when it values an action: PPO needs the value of the state alone. */
+    static schema::BlockNetworkSpec const& StateCritic(AlgorithmSetup const& setup)
+    {
+        std::string const input = schema::ActionInputOf(setup.graphs.critic);
+        if (!input.empty())
+        {
+            throw std::invalid_argument("network.json: critic.nodes." + input + ".from: \"action\" is for the critic of "
+                "SAC. PPO needs a critic that values the state alone: remove this input, or set \"algorithm\": \"sac\" in "
+                "training.json");
+        }
+        return setup.graphs.critic;
+    }
+
     graph::GraphLearnerCore learner_;
     runtime::DynamicRolloutBuffer buffer_;
     /** @brief The step being appended, allocated once. */

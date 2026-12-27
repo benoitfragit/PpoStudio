@@ -20,7 +20,8 @@ import reference
 from engine import Install
 
 FIXTURE = pathlib.Path(__file__).resolve().parent.parent / "fixtures" / "team_graph"
-# Rounding in single precision leaves about 2e-6. The smallest mistake put on purpose moves the result by about 1e-2.
+# Rounding in single precision leaves about 2e-6, and up to 1e-5 for the targets of SAC. The smallest mistake put on purpose moves
+# the result by about 1e-2.
 SAME, SEEN = 1e-4, 5e-3
 # What the memory of a training may gain, in kilobytes: the system gives it by pages, and not in one go.
 GROWTH = 1024

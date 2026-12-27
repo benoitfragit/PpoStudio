@@ -30,6 +30,11 @@ KERNEL_INLINE Vector Subtract(Vector left, Vector right) noexcept { return _mm25
 KERNEL_INLINE Vector Multiply(Vector left, Vector right) noexcept { return _mm256_mul_ps(left, right); }
 KERNEL_INLINE Vector Divide(Vector left, Vector right) noexcept { return _mm256_div_ps(left, right); }
 KERNEL_INLINE Vector SquareRoot(Vector value) noexcept { return _mm256_sqrt_ps(value); }
+/** `value` in the lanes where `test` is positive, 0 in the others. */
+KERNEL_INLINE Vector WherePositive(Vector test, Vector value) noexcept
+{
+    return _mm256_and_ps(_mm256_cmp_ps(test, Zero(), _CMP_GT_OQ), value);
+}
 /** x - x is 0 for a finite x and a NaN otherwise. */
 KERNEL_INLINE Vector Faults(Vector value) noexcept { return _mm256_sub_ps(value, value); }
 KERNEL_INLINE bool Unusable(Vector const& first, Vector const& second, Vector const& a, Vector const& b,

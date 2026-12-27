@@ -280,6 +280,36 @@ void Adam(kernels::Table const& loops, kernels::Level level, std::mt19937& rng)
     }
 }
 
+void Rectifiers(kernels::Table const& loops, kernels::Level level, std::mt19937& rng)
+{
+    float const infinity = std::numeric_limits<float>::infinity();
+    for (std::size_t const count : {1, 3, 4, 8, 15, 16, 17, 50})
+    {
+        std::vector<float> values = Draw(count, rng);
+        std::vector<float> slopes = Draw(count, rng);
+        std::vector<float> const special{0.F, -0.F, infinity, -infinity, std::numeric_limits<float>::denorm_min()};
+        for (std::size_t at = 0; at < std::min(count, special.size()); ++at) values[at] = special[at];
+        slopes.back() = -infinity;
+        std::vector<float> outputs(count);
+        std::vector<float> gradients(count);
+        std::vector<float> expectedOutputs(count);
+        std::vector<float> expectedGradients(count);
+        for (std::size_t at = 0; at < count; ++at)
+        {
+            expectedOutputs[at] = values[at] > 0.F ? values[at] : 0.F;
+            expectedGradients[at] = slopes[at] * (values[at] > 0.F ? 1.F : 0.F);
+        }
+        loops.rectify(values.data(), count, outputs.data());
+        loops.rectifyGradient(values.data(), slopes.data(), count, gradients.data());
+        Check(Same(expectedOutputs, outputs), "rectify", level, count, 0, 0);
+        // An infinite gradient times 0 is a NaN: the update it stops is the same.
+        Check(Same(expectedGradients, gradients), "rectifyGradient", level, count, 0, 0);
+        float const undefined = std::numeric_limits<float>::quiet_NaN();
+        loops.rectify(&undefined, 1, outputs.data());
+        Check(outputs[0] == 0.F && !std::signbit(outputs[0]), "rectify (not a number)", level, 1, 0, 0);
+    }
+}
+
 } // namespace
 
 int main()
@@ -298,6 +328,7 @@ int main()
         Sums(*loops, level, rng);
         Convolutions(*loops, level, rng);
         Adam(*loops, level, rng);
+        Rectifiers(*loops, level, rng);
     }
     std::cout << levels << " level(s) compared, " << failures << " failure(s)\n";
     return failures == 0 && kernels::At(kernels::Widest()) != nullptr ? 0 : 1;

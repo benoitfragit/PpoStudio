@@ -12,6 +12,7 @@
 #include "ppokit/runtime/writer_lock.hpp"
 #include "ppokit/schema/project.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -463,6 +464,50 @@ void TestBounds()
     Check(reached, "the tried actions reach the bounds");
 }
 
+/** @brief SAC in a program: it receives commands between the bounds, learns, and plays what it learned. */
+void TestSacCommands()
+{
+    std::string const task = R"({"schema": "ppokit.task/1", "name": "side", "namespace": "side",
+ "observation": {"game": {"fields": ["target"]}},
+ "actions": {"move": {"head": "gaussian", "names": ["push"], "map": "tanh", "bounds": [2, 6]}},
+ "rewards": {"Right": {"weight": 1.0}, "Wrong": {"weight": -1.0}}})";
+    std::string const network = R"({"schema": "ppokit.graph/2",
+ "actor": {"nodes": {"in": {"type": "input", "from": "observation.game"}, "trunk": )" + Dense + R"(,
+   "move": {"type": "gaussian_head", "log_std": "state", "log_std_min": -20, "log_std_max": 2}},
+   "edges": [["in", "trunk"], ["trunk", "move"]]},
+ "critic": {"nodes": {"in": {"type": "input", "from": "observation.game"}, "act": {"type": "input", "from": "action"},
+   "all": {"type": "concat"}, "trunk": {"type": "mlp", "layers": 2, "width": 32, "activation": "relu"}, "value": {"type": "value"}},
+   "edges": [["in", "all.in1"], ["act", "all.in2"], ["all", "trunk"], ["trunk", "value"]]}})";
+    ProjectFolder const folder("ppokit-host-sac", network, task, R"({"schema": "ppokit.train/1", "algorithm": "sac", "probes": {"every": 5},
+ "sac": {"rollout_steps": 32, "gradient_steps": 32, "minibatch": 32, "random_steps": 100, "learning_rate": 0.003,
+   "critic_learning_rate": 0.003}})");
+    host::AgentOptions options = folder.Options();
+    options.updates = 40;
+    // The command that pays is 5 for a target of 1, 3 for -1.
+    auto const turn = [](host::Agent& agent, float target) {
+        float push = 0.F;
+        agent.Act(&target, &push);
+        Check(push >= 2.F && push <= 6.F, "a command is within its bounds");
+        double const rewards[2] = {0.0, std::pow(push - (4.0 + target), 2)};
+        agent.Learn(rewards, host::StepEnd::Terminated, &target);
+        return std::fabs(push - (4.0 + target));
+    };
+    {
+        host::Agent agent(options);
+        for (int step = 0; agent.Learning(); ++step) (void)turn(agent, step % 2 == 0 ? 1.F : -1.F);
+    }
+    runtime::RunLog const log = runtime::LoadRunLog(folder.Project().Journal());
+    auto const& metrics = log.updates.back().ppo;
+    auto const has = [&](char const* name) {
+        return std::any_of(metrics.begin(), metrics.end(), [&](auto const& metric) { return metric.first == name; });
+    };
+    Check(has("temperature") && has("entropy") && has("actor_loss") && has("critic_loss") && has("action_value_mean"),
+        "the journal names the metrics of SAC");
+    options.learn = false;
+    host::Agent player(options);
+    Check(turn(player, 1.F) < 0.4 && turn(player, -1.F) < 0.4, "the saved policy plays the commands that pay");
+}
+
 void TestMisuse()
 {
     ProjectFolder const folder("ppokit-host-misuse");
@@ -523,6 +568,7 @@ int main()
         TestCurriculumIsKeptPaused();
         TestLocaleOfTheProgram();
         TestBounds();
+        TestSacCommands();
         TestMisuse();
         std::cout << "PPOKitHostAgentTests: OK\n";
         return 0;

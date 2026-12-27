@@ -125,6 +125,7 @@
 #include "ppokit/runtime/writer_lock.hpp"
 #include "ppokit/runtime/publication.hpp"
 #include "ppokit/runtime/weight_request.hpp"
+#include "ppokit/schema/action_commands.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/schema/policy_reference.hpp"
@@ -837,15 +838,22 @@ struct StepSignals final
     std::vector<double> channels;
     /** @brief The channels in float, as the observers read them. */
     std::vector<float> channelValues;
+    /** @brief What the environment receives instead of `action` with "map": "tanh" (Commands). */
+    schema::ActionCommands mapping;
+    std::vector<float> commands;
 
-    explicit StepSignals(PpokitEnvironmentInfo const& info)
+    StepSignals(PpokitEnvironmentInfo const& info, schema::TaskSchema const& task)
         : agents(info.agentCapacity), channelCount(info.rewardChannels),
           current(agents * info.observationSize), currentAvailable(agents),
           observation(agents * info.observationSize), available(agents), world(agents * info.worldSize),
           action(agents * info.actionSize), rewards(agents), channels(agents * info.rewardChannels),
-          channelValues(agents * info.rewardChannels)
+          channelValues(agents * info.rewardChannels), mapping(task)
     {
+        if (mapping.Needed()) commands.reserve(action.size());
     }
+
+    /** @brief The actions as the environment and the observers receive them. */
+    float const* Commands() { return mapping.Of(action.data(), agents, commands); }
 
     float* World() noexcept { return world.empty() ? nullptr : world.data(); }
 
@@ -862,7 +870,7 @@ struct StepSignals final
      */
     runtime::StepEnd Step(environment::Environment& environment, runtime::ObserverSet& observers)
     {
-        auto const end = environment.Step(action.data(), observation.data(), available.data(), World(), rewards.data(),
+        auto const end = environment.Step(Commands(), observation.data(), available.data(), World(), rewards.data(),
             channels.data());
         observers.Notify(Observed());
         if (!runtime::EndsEpisode(end))
@@ -896,7 +904,7 @@ struct StepSignals final
     }
 
     /** @brief The step as the observers see it. */
-    runtime::ObservedStep Observed() noexcept
+    runtime::ObservedStep Observed()
     {
         std::transform(channels.begin(), channels.end(), channelValues.begin(),
             [](double value) { return static_cast<float>(value); });
@@ -904,7 +912,7 @@ struct StepSignals final
         step.agents = agents;
         step.observation = observation.data();
         step.world = world.empty() ? nullptr : world.data();
-        step.actions = action.data();
+        step.actions = Commands();
         step.rewards = channelValues.data();
         return step;
     }
@@ -1023,7 +1031,7 @@ void AppendTimes(runtime::NamedValues& metrics, CollectionTimes const& times)
 }
 
 /** @brief A single agent's update, in the journal's names. */
-runtime::NamedValues Metrics(PpokitUpdateStatistics const& statistics, bool dqn)
+runtime::NamedValues Metrics(PpokitUpdateStatistics const& statistics, schema::TrainingPlan const& plan)
 {
     core::UpdateStatistics converted;
     converted.updates = statistics.updates;
@@ -1043,7 +1051,7 @@ runtime::NamedValues Metrics(PpokitUpdateStatistics const& statistics, bool dqn)
     converted.valueMean = statistics.valueMean;
     converted.valueDeviation = statistics.valueDeviation;
     converted.normalizationKl = statistics.normalizationKl;
-    return dqn ? runtime::DqnMetrics(converted) : runtime::PpoMetrics(converted);
+    return runtime::UpdateMetrics(plan, converted);
 }
 
 /** @brief A team learner's update, in the journal's names (those of an in-process team learner). */
@@ -1324,7 +1332,7 @@ std::uint64_t ResumedSeed(std::uint64_t seed, std::uint64_t update) noexcept
 struct TrainedEnvironment final
 {
     TrainedEnvironment(RunSetup const& setup, std::uint64_t seed)
-        : environment(setup.environment, setup.project.root, seed), signals(setup.environment->Info()),
+        : environment(setup.environment, setup.project.root, seed), signals(setup.environment->Info(), setup.task),
           acted(setup.environment->Info().agentCapacity, 0),
           shaping(PotentialChannels(setup.task), setup.environment->Info().agentCapacity, setup.settings.gamma)
     {
@@ -1589,7 +1597,7 @@ public:
             {
                 for (auto const& entry : environments_)
                 {
-                    environment::AskStep(entry->environment, entry->signals.action.data());
+                    environment::AskStep(entry->environment, entry->signals.Commands());
                 }
             }
             RunOnEach(&StepOne);
@@ -1633,7 +1641,7 @@ private:
         TrainingEnvironments& self = *static_cast<TrainingEnvironments*>(context);
         TrainedEnvironment& entry = *self.environments_[index];
         StepSignals& signals = entry.signals;
-        entry.end = entry.environment.Step(signals.action.data(), signals.observation.data(), signals.available.data(),
+        entry.end = entry.environment.Step(signals.Commands(), signals.observation.data(), signals.available.data(),
             signals.World(), signals.rewards.data(), signals.channels.data());
         bool const waits = self.observed_ == AllWait || index == self.observed_;
         if (!waits && !runtime::EndsEpisode(entry.end))
@@ -1875,7 +1883,7 @@ eval::EvaluationReport RunCampaign(RunSetup const& setup, eval::EvaluationSuite 
     eval::EvaluationReport report;
     report.suite = suite.name;
     if (curriculum) report.curriculum = eval::CurriculumStage{curriculum->index, curriculum->name};
-    StepSignals signals(setup.environment->Info());
+    StepSignals signals(setup.environment->Info(), setup.task);
     std::vector<double> metrics(setup.task.metrics.size());
     auto const total = static_cast<std::uint32_t>(suite.Episodes());
     std::uint32_t index = 0;
@@ -2205,8 +2213,9 @@ public:
 class SingleTrainee final : public Trainee
 {
 public:
-    SingleTrainee(RunSetupNetwork const& network, fs::path const& project, std::uint32_t probeEvery, bool dqn)
-        : learner_(network, project), probeEvery_(probeEvery), dqn_(dqn),
+    SingleTrainee(RunSetupNetwork const& network, fs::path const& project, std::uint32_t probeEvery,
+        schema::TrainingPlan const& plan)
+        : learner_(network, project), probeEvery_(probeEvery), plan_(plan),
           undoesFailedUpdates_(network::UndoesFailedUpdates(network->Info().backend)),
           logProbabilities_(learner_.Environments()), values_(learner_.Environments()),
           nextValues_(learner_.Environments()), observations_(learner_.Environments()),
@@ -2268,7 +2277,7 @@ public:
     }
     runtime::NamedValues UpdateMetrics(PpokitUpdateStatistics const& statistics) const override
     {
-        return Metrics(statistics, dqn_);
+        return Metrics(statistics, plan_);
     }
     std::vector<runtime::ProbeRecord> UpdateProbes(std::uint64_t update) const override
     {
@@ -2343,7 +2352,8 @@ private:
 
     network::Learner learner_;
     std::uint32_t const probeEvery_;
-    bool const dqn_;
+    /** @brief Names the metrics of its algorithm. */
+    schema::TrainingPlan const plan_;
     /** @brief The backend undoes a failed update (network::UndoesFailedUpdates). */
     bool undoesFailedUpdates_ = false;
     /** @brief What the learner decided for each environment, kept until its step is recorded. */
@@ -2516,7 +2526,7 @@ std::unique_ptr<Trainee> CreateTrainee(RunSetup const& setup, std::uint32_t prob
     {
         return std::make_unique<TeamTrainee>(network, project, setup.rolloutSteps);
     }
-    return std::make_unique<SingleTrainee>(network, project, probeEvery, setup.plan.Dqn());
+    return std::make_unique<SingleTrainee>(network, project, probeEvery, setup.plan);
 }
 
 /**
@@ -4020,7 +4030,7 @@ int Play(RunSetup const& setup, Options const& options, ipc::Worker* control)
     (void)EffectiveWeights(environment, setup.task.rewards.size(), selected.weights);
     runtime::ObserverSet observers(
         setup.task, setup.graphs.observers, setup.environment->Info().agentCapacity, setup.settings.seed);
-    StepSignals signals(setup.environment->Info());
+    StepSignals signals(setup.environment->Info(), setup.task);
     double returnSum = 0.0;
     std::size_t played = 0;
     while (played < episodes)
@@ -4629,7 +4639,7 @@ BenchLatency TimeDecisions(Actor& actor, StepSignals& signals, std::vector<Bench
  * @brief bench: a fixed measure of the project's speed (collection, update, inference).
  * @details A new learner with the seed of training.json collects and updates `--updates`
  * times as train does (same loop, same threads, the curriculum's first stage when the project
- * runs one), without observers, journal, evaluation nor save; then the policy it reached is
+ * runs one; an algorithm that fills a replay memory first does so before, untimed), without observers, journal, evaluation nor save; then the policy it reached is
  * saved once and timed through the network library's policy, as play calls it. `setup` is a
  * copy of the project (ProjectCopy): nothing is written into the project itself. Every
  * figure is the median over the updates, so that one slow update (another program on the
@@ -4669,7 +4679,10 @@ int Bench(RunSetup const& setup, Options const& options, fs::path const& source)
     std::uint64_t steps = 0;
     std::uint64_t rows = 0;
     std::uint64_t collected = 0;
-    for (std::uint64_t made = 0; made < updates; ++made)
+    // An update that waits for the replay memory computes nothing: its speed would say nothing.
+    std::uint64_t const filling = setup.plan.UpdatesBeforeLearning();
+    if (filling != 0) std::cout << "First, untimed: " << filling << " updates that fill the replay memory.\n";
+    for (std::uint64_t made = 0; made < filling + updates; ++made)
     {
         // Ctrl+C ends the bench here; main removes its copy of the project.
         if (tools::StopSignals::Requested()) throw RunStopped{};
@@ -4720,6 +4733,7 @@ int Bench(RunSetup const& setup, Options const& options, fs::path const& source)
         auto const updateStarted = Clock::now();
         PpokitUpdateStatistics const statistics = trainee->Update();
         updateTime += Clock::now() - updateStarted;
+        if (made < filling) continue;
         std::uint64_t const updateRows = team ? (statistics.learnableRows != 0 ? statistics.learnableRows : agentSteps)
                                               : updateSteps;
         double const collectionSeconds = seconds(decideTime) + seconds(environmentTime) + seconds(recordTime);
@@ -4740,7 +4754,7 @@ int Bench(RunSetup const& setup, Options const& options, fs::path const& source)
     std::unique_ptr<Actor> actor;
     if (team) actor = std::make_unique<TeamActor>(setup.network, project.root, policyFile);
     else actor = std::make_unique<SingleActor>(setup.network, project.root, policyFile);
-    StepSignals signals(setup.environment->Info());
+    StepSignals signals(setup.environment->Info(), setup.task);
     std::vector<std::uint8_t> one(agents, 0);
     one[0] = 1;
     BenchLatency const single = TimeDecisions(*actor, signals, states, one);

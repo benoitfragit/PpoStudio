@@ -14,8 +14,8 @@
  * @endcode
  *
  * "algorithm" names what learns: "ppo" (one agent) and "mappo" (a team) read the "ppo" section,
- * "dqn" reads a "dqn" section (ppokit/core/dqn_settings.hpp). Without it, PPO or MAPPO, as the
- * task has one agent or several.
+ * "dqn" reads a "dqn" section (ppokit/core/dqn_settings.hpp), "sac" a "sac" section
+ * (ppokit/core/sac_settings.hpp). Without it, PPO or MAPPO, as the task has one agent or several.
  *
  * A PPO parameter the file does not set takes its default (ppokit/core/ppo_parameters.hpp
  * lists them all). Probes (ppokit/graph/probes.hpp) measure the network blocks every `every`
@@ -26,6 +26,7 @@
 
 #include "ppokit/core/dqn_settings.hpp"
 #include "ppokit/core/ppo_parameters.hpp"
+#include "ppokit/core/sac_settings.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
 #include <cstddef>
@@ -47,6 +48,8 @@ struct TrainingPlan final
     core::PpoParameterValues ppo;
     /** @brief DQN parameters: the file's values, defaults for the others. */
     core::DqnSettings dqn;
+    /** @brief SAC parameters: the file's values, defaults for the others. */
+    core::SacSettings sac;
     /** @brief Updates between two probed updates; 0 when the probes are off. */
     std::size_t probeEvery = 0;
 
@@ -58,17 +61,34 @@ struct TrainingPlan final
 
     // What the collection of the steps needs, whatever the algorithm.
     bool Dqn() const noexcept { return algorithm == "dqn"; }
+    bool Sac() const noexcept { return algorithm == "sac"; }
+    /**
+     * @brief Learns from a memory of past steps (DQN, SAC), with settings and metrics of its own. PPO and
+     *        MAPPO do not: they learn from the last steps, with a critic that values the state alone.
+     */
+    bool Replays() const noexcept { return Dqn() || Sac(); }
+    /** @brief The section of the file that holds the parameters and the seed. */
+    char const* Section() const noexcept { return Dqn() ? "dqn" : Sac() ? "sac" : "ppo"; }
     /** @brief Environment steps collected per update, all environments together. */
     std::size_t RolloutSteps() const noexcept
     {
-        return Dqn() ? dqn.Whole(core::DqnParameter::RolloutSteps) : ppo.RolloutSteps();
+        return Dqn() ? dqn.Whole(core::DqnParameter::RolloutSteps)
+            : Sac()  ? sac.Whole(core::SacParameter::RolloutSteps)
+                     : ppo.RolloutSteps();
     }
     std::size_t Environments() const noexcept
     {
-        return Dqn() ? dqn.Whole(core::DqnParameter::Environments) : ppo.Environments();
+        return Dqn() ? dqn.Whole(core::DqnParameter::Environments)
+            : Sac()  ? sac.Whole(core::SacParameter::Environments)
+                     : ppo.Environments();
+    }
+    /** @brief Updates of a new training that only fill the replay memory: they teach nothing. */
+    std::size_t UpdatesBeforeLearning() const noexcept
+    {
+        return Sac() ? (sac.StepsBeforeLearning() - 1) / RolloutSteps() : 0;
     }
     std::size_t SequenceLength() const noexcept { return ppo.SequenceLength(); }
-    /** @brief The PPO settings; with DQN, its discount, seed and optimizer among PPO's defaults. */
+    /** @brief The PPO settings; with DQN or SAC, its discount, seed and optimizer among PPO's defaults. */
     core::PpoSettings Settings() const noexcept
     {
         core::PpoSettings settings = ppo.Settings();
@@ -77,12 +97,17 @@ struct TrainingPlan final
             settings.gamma = dqn[core::DqnParameter::Gamma];
             settings.seed = static_cast<decltype(settings.seed)>(dqn[core::DqnParameter::Seed]);
         }
+        if (Sac())
+        {
+            settings.gamma = sac[core::SacParameter::Gamma];
+            settings.seed = static_cast<decltype(settings.seed)>(sac[core::SacParameter::Seed]);
+        }
         return settings;
     }
 };
 
 /** @brief The names "algorithm" accepts. */
-inline constexpr char const* TrainingAlgorithms[] = {"ppo", "mappo", "dqn"};
+inline constexpr char const* TrainingAlgorithms[] = {"ppo", "mappo", "dqn", "sac"};
 
 /** @brief Whether update `update` (counted from 1) is probed with probes every `every` updates. */
 constexpr bool ProbesDue(std::size_t every, std::uint64_t update) noexcept

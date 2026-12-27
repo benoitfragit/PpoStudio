@@ -223,7 +223,8 @@ Json Describe(schema::TaskSchema const& task)
     {
         actions.push_back({{"name", group.name}, {"head", schema::ActionHeadName(group.head)}, {"size", group.Size()},
             {"categories", group.categories}, {"bounds", {group.lowerBound, group.upperBound}},
-            {"clip", group.mapping == schema::ActionMapping::Clip}});
+            // The bounds of "tanh" are those of the game too: its commands arrive within them.
+            {"clip", group.mapping != schema::ActionMapping::None}});
     }
     std::string fields;
     for (schema::ObservationGroup const& group : task.observation.groups)

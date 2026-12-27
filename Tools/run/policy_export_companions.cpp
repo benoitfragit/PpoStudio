@@ -7,6 +7,7 @@
 #include "policy_export_companions.hpp"
 
 #include "ppokit/heads/action_distribution.hpp"
+#include "ppokit/schema/action_commands.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -181,7 +182,7 @@ std::vector<float> DrawObservations(PolicyExportModel const& model, std::vector<
     return observations;
 }
 
-/** @brief The clipped actions of the training library, or nothing when it refuses an observation. */
+/** @brief The actions of the training library, clipped or mapped as task.json says, or nothing when it refuses an observation. */
 std::optional<std::vector<float>> Play(PolicyExportModel const& model, Decide const& decide,
     std::vector<float> const& observations)
 {
@@ -203,6 +204,11 @@ std::optional<std::vector<float>> Play(PolicyExportModel const& model, Decide co
                 {
                     action[axis] = std::clamp(action[axis], detail::ClipBound(group->lowerBound),
                         detail::ClipBound(group->upperBound));
+                }
+                else if (schema::ActionGroup const* const mapped = detail::TanhGroup(*model.task, axis))
+                {
+                    action[axis] = schema::TanhCommand(action[axis], static_cast<float>(mapped->lowerBound),
+                        static_cast<float>(mapped->upperBound));
                 }
             }
         }

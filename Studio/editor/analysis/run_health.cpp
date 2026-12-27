@@ -10,6 +10,8 @@
 
 #include "ppokit/editor/number_text.hpp"
 
+#include "sac_journal.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <charconv>
@@ -370,9 +372,16 @@ void DescribeCriticFit(double explained, Health& health, std::string& message)
     }
 }
 
-/** @brief Whether the journal is of DQN, which trains no critic: its value statistics are those of the action values. */
+/**
+ * @brief Whether the journal is of DQN, which trains no critic, or of SAC, whose critics judge actions from a
+ * replay memory: the verdicts on the critic of PPO do not apply to either.
+ */
 bool TrainsNoCritic(runtime::RunLog const& log)
 {
+    if (IsSacJournal(log))
+    {
+        return true;
+    }
     if (log.updates.empty())
     {
         return false;
@@ -408,6 +417,10 @@ std::optional<HealthCard> ExplainedVarianceCard(runtime::RunLog const& log)
 
 std::optional<HealthCard> PolicyChangeCard(runtime::RunLog const& log)
 {
+    if (IsSacJournal(log))
+    {
+        return std::nullopt;
+    }
     // Owned learners journal the mean KL, Flight its largest minibatch KL.
     std::string name = "approx_kl";
     std::vector<double> values = Metric(log, name);
@@ -454,6 +467,10 @@ std::optional<HealthCard> PolicyChangeCard(runtime::RunLog const& log)
 
 std::optional<HealthCard> ClipCard(runtime::RunLog const& log)
 {
+    if (IsSacJournal(log))
+    {
+        return std::nullopt;
+    }
     std::vector<double> const values = Metric(log, "clip_fraction");
     std::optional<double> const recent = WindowMean(values, 0, HealthWindow);
     if (!recent)
@@ -519,6 +536,10 @@ std::pair<std::size_t, std::size_t> UpdatesWithSkips(std::vector<double> const& 
 
 std::optional<HealthCard> SkipCard(runtime::RunLog const& log)
 {
+    if (IsSacJournal(log))
+    {
+        return std::nullopt;
+    }
     std::vector<double> const values = Metric(log, "actor_kl_skips");
     if (values.empty())
     {
@@ -556,6 +577,89 @@ std::optional<HealthCard> SkipCard(runtime::RunLog const& log)
     {
         card.health = Health::Good;
         card.message = "No actor step skipped by the KL guard in the last update.";
+    }
+    return card;
+}
+
+/** @brief Whether the run learns its temperature (SAC, "temperature": "automatic"). */
+bool LearnsTemperature(runtime::RunLog const& log)
+{
+    return Value(log.header.settings, "temperature").value_or(1.0) != 0.0;
+}
+
+/** @brief A learned temperature held at one end over the whole recent window; 0 when it is not. */
+int TemperatureExtreme(runtime::RunLog const& log)
+{
+    std::vector<double> const values = Metric(log, "temperature");
+    if (!LearnsTemperature(log) || values.size() < HealthWindow)
+    {
+        return 0;
+    }
+    auto const recent = std::minmax_element(values.end() - static_cast<std::ptrdiff_t>(HealthWindow), values.end());
+    // 0 is not a temperature (it is exp of its logarithm): a learner that has not stepped yet says nothing.
+    if (*recent.first > 0.0 && *recent.second <= VanishedTemperature) return -1;
+    return *recent.first >= OverwhelmingTemperature ? 1 : 0;
+}
+
+std::optional<HealthCard> TemperatureCard(runtime::RunLog const& log)
+{
+    std::vector<double> const values = Metric(log, "temperature");
+    if (!IsSacJournal(log) || values.empty())
+    {
+        return std::nullopt;
+    }
+    HealthCard card;
+    card.title = "Temperature";
+    card.metric = "temperature";
+    card.value = Format(values.back());
+    if (RejectNonFinite(card, values.back()))
+    {
+        return card;
+    }
+    card.trend = TrendOf(values);
+    int const extreme = TemperatureExtreme(log);
+    card.health = extreme == 0 ? Health::Good : Health::Watch;
+    card.message = extreme < 0
+        ? "Held near zero: the agent no longer explores. Raise entropy_per_action if the return stalls."
+        : extreme > 0 ? "Very large: the entropy outweighs the rewards. Check entropy_per_action and the reward scale."
+        : LearnsTemperature(log) ? "Learned: it weighs exploration against the reward."
+                                 : "Fixed by the settings.";
+    return card;
+}
+
+std::optional<HealthCard> ActionValueCard(runtime::RunLog const& log)
+{
+    std::vector<double> const values = Metric(log, "action_value_mean");
+    std::optional<double> const recent = WindowMean(values, 0, HealthWindow);
+    if (!IsSacJournal(log) || !recent)
+    {
+        return std::nullopt;
+    }
+    HealthCard card;
+    card.title = "Action values";
+    card.metric = "action_value_mean";
+    card.value = Format(*recent);
+    if (RejectNonFinite(card, *recent))
+    {
+        return card;
+    }
+    card.trend = TrendOf(values);
+    std::optional<ValueBound> const bound = ActionValueBound(log);
+    if (!bound)
+    {
+        card.health = Health::Unknown;
+        card.message = "The journal has no reward statistics to compare them with.";
+    }
+    else if (BeyondTheRewards(*recent, *bound))
+    {
+        card.health = card.trend == Trend::Up ? Health::Problem : Health::Watch;
+        card.message = "Far above what the rewards can add up to (about " + Format(bound->reachable)
+            + "): the critics diverge. Lower critic_learning_rate or target_rate.";
+    }
+    else
+    {
+        card.health = Health::Good;
+        card.message = "Within what the rewards can add up to.";
     }
     return card;
 }
@@ -636,6 +740,10 @@ std::optional<HealthCard> NonFiniteCard(runtime::RunLog const& log)
 /** @brief A card when the value loss grew explosively over the last updates, from a level that meant something. */
 std::optional<HealthCard> ExplodingValueLossCard(runtime::RunLog const& log)
 {
+    if (IsSacJournal(log))
+    {
+        return std::nullopt;
+    }
     std::vector<double> const values = Metric(log, "value_loss");
     std::optional<double> const recent = WindowMean(values, 0, HealthWindow);
     std::optional<double> const earlier = WindowMean(values, TrendDistance, HealthWindow);
@@ -685,8 +793,85 @@ void SayDiverged(LearningQuestion& question)
     question.setting = "actor_learning_rate";
 }
 
+/** @brief A value and its trend in one word: two figures of SAC stand side by side. */
+std::string ShortFigure(std::vector<double> const& values)
+{
+    if (!std::isfinite(values.back())) return NotANumber;
+    Trend const trend = TrendOf(values);
+    char const* const word = trend == Trend::Up ? " \xC2\xB7 rising" : trend == Trend::Down ? " \xC2\xB7 falling"
+        : trend == Trend::Flat ? " \xC2\xB7 steady" : "";
+    return Format(values.back()) + word;
+}
+
+/** @brief The exploration of SAC: its temperature, and the entropy it holds. */
+std::optional<LearningQuestion> SacExplorationQuestion(runtime::RunLog const& log)
+{
+    std::optional<HealthCard> const card = TemperatureCard(log);
+    std::vector<double> const temperatures = Metric(log, "temperature");
+    std::vector<double> const entropies = Metric(log, "entropy");
+    if (!card || entropies.empty())
+    {
+        return std::nullopt;
+    }
+    LearningQuestion question;
+    question.question = "Is it still exploring?";
+    question.technical = "temperature, entropy";
+    question.health = card->health;
+    question.verdict = card->message;
+    for (auto const& [name, values] : {std::pair{"temperature", &temperatures}, std::pair{"entropy", &entropies}})
+    {
+        LearningFigure figure;
+        figure.metric = name;
+        figure.text = ShortFigure(*values);
+        question.figures.push_back(std::move(figure));
+    }
+    if (card->health == Health::Problem)
+    {
+        SayDiverged(question);
+        question.setting = "learning_rate";
+    }
+    return question;
+}
+
+/** @brief The critics of SAC: their loss, and whether their action values stay within reach of the rewards. */
+std::optional<LearningQuestion> SacCriticQuestion(runtime::RunLog const& log)
+{
+    std::optional<HealthCard> const card = ActionValueCard(log);
+    if (!card)
+    {
+        return std::nullopt;
+    }
+    LearningQuestion question;
+    question.question = "Do the critics stay within reach of the rewards?";
+    question.technical = "critic loss, mean action value";
+    question.health = card->health;
+    question.verdict = card->message;
+    std::optional<ValueBound> const bound = ActionValueBound(log);
+    for (char const* name : {"critic_loss", "action_value_mean"})
+    {
+        std::vector<double> const values = Metric(log, name);
+        if (values.empty()) continue;
+        LearningFigure figure;
+        figure.metric = name;
+        figure.text = ShortFigure(values);
+        // The bound helps when the values come near it; far above them it would only flatten their curve.
+        if (bound && std::string_view(name) == "action_value_mean" && std::abs(values.back()) > 0.25 * bound->reachable)
+        {
+            figure.reference = bound->reachable;
+            figure.referenceLabel = "rewards allow";
+        }
+        question.figures.push_back(std::move(figure));
+    }
+    if (card->health != Health::Good && card->health != Health::Unknown) question.setting = "critic_learning_rate";
+    return question;
+}
+
 std::optional<LearningQuestion> PaceQuestion(runtime::RunLog const& log)
 {
+    if (IsSacJournal(log))
+    {
+        return std::nullopt;
+    }
     std::string klName = "approx_kl";
     std::vector<double> klValues = Metric(log, klName);
     if (klValues.empty())
@@ -838,6 +1023,10 @@ bool ComparableWindows(runtime::RunLog const& log)
 
 std::optional<LearningQuestion> ExplorationQuestion(runtime::RunLog const& log)
 {
+    if (IsSacJournal(log))
+    {
+        return SacExplorationQuestion(log);
+    }
     std::vector<double> const values = Metric(log, "entropy");
     std::optional<double> const entropy = WindowMean(values, 0, HealthWindow);
     if (!entropy)
@@ -911,6 +1100,10 @@ std::optional<LearningQuestion> ExplorationQuestion(runtime::RunLog const& log)
 
 std::optional<LearningQuestion> CriticQuestion(runtime::RunLog const& log)
 {
+    if (IsSacJournal(log))
+    {
+        return SacCriticQuestion(log);
+    }
     if (TrainsNoCritic(log))
     {
         return std::nullopt;
@@ -991,7 +1184,8 @@ std::vector<HealthCard> RunHealth(runtime::RunLog const& log)
         return cards;
     }
     cards.push_back(ReturnCard(log));
-    for (auto const& card : {ExplainedVarianceCard(log), PolicyChangeCard(log), ClipCard(log), SkipCard(log)})
+    for (auto const& card : {ExplainedVarianceCard(log), PolicyChangeCard(log), ClipCard(log), SkipCard(log),
+             TemperatureCard(log), ActionValueCard(log)})
     {
         if (card)
         {

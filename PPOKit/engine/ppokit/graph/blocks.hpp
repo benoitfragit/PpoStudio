@@ -543,6 +543,14 @@ inline float ActivationSlope(Activation activation, float preActivation, float o
     return 1.F;
 }
 
+/** @brief The gradients a Backward computes: a learner that reads one kind only saves the time of the other. */
+enum class Gradients : std::uint8_t
+{
+    All,
+    Parameters,
+    Inputs,
+};
+
 /**
  * @brief Fully connected layer y = activation(W x + b), W of shape [outputs x inputs].
  * @details Also the per-entity transform of EntityEncoder, which calls the row-level
@@ -646,10 +654,16 @@ public:
         detail::Share(threads, rows_, [this, outputGradient](std::size_t first, std::size_t last) noexcept {
             BackwardInputs(outputGradient, first, last);
         });
-        detail::Share(threads, outputs_,
-            [this](std::size_t first, std::size_t last) noexcept { AccumulateGradients(first, last); });
+        if (selected_ != Gradients::Inputs)
+        {
+            detail::Share(threads, outputs_,
+                [this](std::size_t first, std::size_t last) noexcept { AccumulateGradients(first, last); });
+        }
         return inputGradient_;
     }
+
+    /** @brief What the next Backward calls compute; what is left out keeps its former values. */
+    void SelectGradients(Gradients gradients) noexcept { selected_ = gradients; }
 
     /** @brief Backward leaves d input at zero from now on: nobody reads it (Graph::SkipInputGradients). */
     void SkipInputGradient() noexcept { skipInputGradient_ = true; }
@@ -733,16 +747,14 @@ private:
     /** @brief d pre-activation (delta_) and d input of the rows `first .. last`. */
     void BackwardInputs(float const* outputGradient, std::size_t first, std::size_t last) noexcept
     {
-        if (!skipInputGradient_)
+        bool const inputs = !skipInputGradient_ && selected_ != Gradients::Parameters;
+        if (inputs)
         {
             std::fill_n(&inputGradient_[first * inputs_], (last - first) * inputs_, 0.F);
         }
-        ForPresent(first, last, [this, outputGradient](std::size_t from, std::size_t to) noexcept {
-            for (std::size_t index = from * outputs_; index < to * outputs_; ++index)
-            {
-                delta_[index] = outputGradient[index] * ActivationSlope(activation_, preActivation_[index], output_[index]);
-            }
-            if (!skipInputGradient_)
+        ForPresent(first, last, [this, outputGradient, inputs](std::size_t from, std::size_t to) noexcept {
+            Differentiate(outputGradient, from * outputs_, to * outputs_);
+            if (inputs)
             {
                 kernels::Active().addProduct(&delta_[from * outputs_], outputs_, 1, to - from, weights_.value.data(),
                     outputs_, inputs_, &inputGradient_[from * inputs_]);
@@ -769,8 +781,27 @@ private:
             [&](std::size_t from, std::size_t to) noexcept { body(first + from, first + to); });
     }
 
+    /** @brief delta_ of the values `first .. last` of the pass. */
+    void Differentiate(float const* outputGradient, std::size_t first, std::size_t last) noexcept
+    {
+        if (activation_ == Activation::Relu)
+        {
+            kernels::Active().rectifyGradient(&preActivation_[first], outputGradient + first, last - first, &delta_[first]);
+            return;
+        }
+        for (std::size_t index = first; index < last; ++index)
+        {
+            delta_[index] = outputGradient[index] * ActivationSlope(activation_, preActivation_[index], output_[index]);
+        }
+    }
+
     void ActivateRow(float const* preActivation, float* output) const noexcept
     {
+        if (activation_ == Activation::Relu)
+        {
+            kernels::Active().rectify(preActivation, outputs_, output);
+            return;
+        }
         for (std::size_t out = 0; out < outputs_; ++out)
         {
             output[out] = Activate(activation_, preActivation[out]);
@@ -784,6 +815,7 @@ private:
     Parameter biases_;
     detail::Projection projection_;
     bool skipInputGradient_ = false;
+    Gradients selected_ = Gradients::All;
     std::size_t reservedRows_ = 1;
     /** @brief Rows of the last Forward. */
     std::size_t rows_ = 0;

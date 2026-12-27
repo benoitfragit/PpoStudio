@@ -336,7 +336,7 @@ void Refusals()
     auto const plan = [](std::string const& text) {
         return schema::ParseTrainingPlan("{\"schema\": \"ppokit.train/1\"" + text + "}", "training.json");
     };
-    Refuses([&] { (void)plan(R"(, "algorithm": "sac")"); }, "algorithm: expected one of \"ppo\", \"mappo\", \"dqn\"", "an unknown algorithm");
+    Refuses([&] { (void)plan(R"(, "algorithm": "sarsa")"); }, "algorithm: expected one of \"ppo\", \"mappo\", \"dqn\", \"sac\"", "an unknown algorithm");
     Refuses([&] { (void)plan(R"(, "algorithm": "dqn", "dqn": {"learning_rat": 1})"); }, "did you mean 'learning_rate'?", "a typo");
     Refuses([&] { (void)plan(R"(, "dqn": {"gamma": 0.5})"); }, "\"algorithm\": \"dqn\"", "parameters nothing reads");
     Refuses([&] { (void)plan(R"(, "algorithm": "dqn", "dqn": {"rollout_steps": 10, "environments": 3})"); },

@@ -7,6 +7,7 @@
 #include "ppokit/editor/run_compare.hpp"
 
 #include "learning_plateau.hpp"
+#include "sac_journal.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -231,7 +232,8 @@ void PlateauLeads(runtime::RunLog const& log, runtime::UpdateRecord const* first
             + " at each of the 15 updates, mean " + Show(WindowMean(first, "explained_variance"))
             + ". Test: vary only the critic rate, both up and down, in paired restarts, and check the scale of the "
               "returns. An unchanged score with a better fit weakens this lead.");
-    if (auto const narrowed = Narrowed(log); !narrowed.empty())
+    // The entropy of SAC is held by its temperature: an entropy bonus is no setting of it.
+    if (auto const narrowed = IsSacJournal(log) ? std::string() : Narrowed(log); !narrowed.empty())
         findings.push_back("Narrow action distribution may limit exploration." + evidence + narrowed
             + " A run that succeeds narrows too. Test: restart from the same checkpoint with a higher entropy "
               "coefficient or minimum deviation, on paired seeds. No gain on held-out seeds weakens this lead.");
@@ -322,7 +324,7 @@ std::vector<std::string> LearningAssistant(runtime::RunLog const& log, std::vect
     std::vector<std::string> findings;
     if (falling || stalled)
     {
-        if (auto const* probe = RecentCriticProbe(log, cards))
+        if (auto const* probe = IsSacJournal(log) ? nullptr : RecentCriticProbe(log, cards))
         {
             double fit = 0;
             for (std::size_t i = 0; i < HealthWindow; ++i) fit += *Sample(recent[i].ppo, "explained_variance");
@@ -359,7 +361,7 @@ std::vector<std::string> LearningAssistant(runtime::RunLog const& log, std::vect
                 + Show(minClip) + ". Test: lower only the actor rate in paired restarts. Look for lower KL "
                   "and recovery on held-out seeds. Check advantage outliers if neither improves.");
     }
-    bool collapse = std::any_of(questions.begin(), questions.end(), [](auto const& q) {
+    bool collapse = !IsSacJournal(log) && std::any_of(questions.begin(), questions.end(), [](auto const& q) {
         return q.technical == "entropy" && q.health == Health::Watch;
     });
     // MAPPO journals zero for categorical-only policies. Differential entropy has no zero floor.

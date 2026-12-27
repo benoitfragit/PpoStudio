@@ -47,7 +47,8 @@
  * @endcode
  *
  * "when" names a feature of the observation; "above" (feature > value) or "at_most"
- * (feature <= value) gives the test. An inactive component is not drawn (its action is 0)
+ * (feature <= value) gives the test. An inactive component is not drawn (the network
+ * gives 0: the environment receives 0, or the middle of the bounds with "map": "tanh")
  * and takes no part in the likelihood, the KL, the entropy or the gradients.
  *
  * The head of a group is its distribution: "gaussian" (a continuous value), "bernoulli"
@@ -193,6 +194,11 @@ enum class ActionMapping : std::uint8_t
     Clip,
     /** @brief The sample is applied as is. */
     None,
+    /**
+     * @brief The program that steps the environment gives it lower + (upper - lower) * (tanh(sample) + 1) / 2:
+     *        always within the bounds. The learner keeps the sample.
+     */
+    Tanh,
 };
 
 /**

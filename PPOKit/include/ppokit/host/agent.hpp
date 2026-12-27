@@ -99,7 +99,7 @@ public:
      *        learns, the best known action otherwise.
      * @param observation ObservationSize() values.
      * @param action Receives ActionSize() values. A continuous action is within its "bounds"
-     *        when task.json says `"map": "clip"`; a yes/no action is 0 or 1; a choice is its number.
+     *        when task.json says `"map": "clip"` or `"tanh"`; a yes/no action is 0 or 1; a choice is its number.
      * @throws std::logic_error when the previous action, still being learned, had no Learn.
      * @throws std::invalid_argument for an observation that is not finite.
      */

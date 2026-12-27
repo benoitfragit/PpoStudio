@@ -126,6 +126,13 @@ NamedValues PpoMetrics(core::UpdateStatistics const& statistics);
 NamedValues PpoMetrics(TeamUpdateStatistics const& statistics);
 /** @brief Names of the DQN statistics: PPO's where they mean the same, and those of its own. */
 NamedValues DqnMetrics(core::UpdateStatistics const& statistics);
+/**
+ * @brief Names of the SAC statistics: those of DQN where they mean the same, and those of its own.
+ * @details The losses are 0 for an update that only filled the replay memory.
+ */
+NamedValues SacMetrics(core::UpdateStatistics const& statistics);
+/** @brief The statistics of the algorithm the plan names, for one agent. */
+NamedValues UpdateMetrics(schema::TrainingPlan const& plan, core::UpdateStatistics const& statistics);
 /** @brief A team update's optimizer diagnostics, under the names a single agent's update uses. */
 NamedValues OptimizerMetrics(double actorGradientNorm, double criticGradientNorm, double actorLearningRate,
     double criticLearningRate);

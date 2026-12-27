@@ -12,6 +12,7 @@
 #include "ppokit/algorithms/dqn_algorithm.hpp"
 #include "ppokit/algorithms/mappo_algorithm.hpp"
 #include "ppokit/algorithms/ppo_algorithm.hpp"
+#include "ppokit/algorithms/sac_algorithm.hpp"
 
 #include <memory>
 #include <stdexcept>
@@ -37,6 +38,7 @@ std::unique_ptr<Interface> Make(AlgorithmSetup const& setup)
 inline constexpr Entry<SingleAgentAlgorithm> SingleAgent[] = {
     {"ppo", &Make<SingleAgentAlgorithm, PpoAlgorithm>},
     {"dqn", &Make<SingleAgentAlgorithm, DqnAlgorithm>},
+    {"sac", &Make<SingleAgentAlgorithm, SacAlgorithm>},
 };
 
 inline constexpr Entry<TeamAlgorithm> Team[] = {

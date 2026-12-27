@@ -1,0 +1,25 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "tanks",
+  "namespace": "tanks",
+  "observation": {
+    "plant": { "fields": ["level1", "level2", "level3", "level4", "setpoint1", "setpoint2", "error1", "error2", "integral1", "integral2", "command1", "command2"] }
+  },
+  "actions": {
+    "pumps": { "head": "gaussian", "names": ["pump1", "pump2"], "bounds": [-1, 1], "map": "tanh" }
+  },
+  "rewards": {
+    "Tracking": { "label": "Lower levels away from their set points", "weight": 1.0 },
+    "Smoothness": { "label": "Pump voltages that jump", "weight": 0.05 },
+    "Overflow": { "label": "Tanks that spill", "weight": 1.0 }
+  },
+  "metrics": {
+    "level_error_cm": { "kind": "number", "label": "Mean level error of tanks 1 and 2", "unit": "cm" },
+    "overflows": { "kind": "number", "label": "Overflows" },
+    "pump_energy_wh": { "kind": "number", "label": "Pump energy", "unit": "Wh" }
+  },
+  "world": {
+    "plant": { "fields": ["step", "h1", "h2", "h3", "h4", "m1", "m2", "m3", "m4", "sp1", "sp2", "v1", "v2", "gain1", "gain2", "spill1", "spill2", "spill3", "spill4", "overflows", "energy", "error_cm", "spare1", "spare2"] },
+    "history": { "size": 532 }
+  }
+}

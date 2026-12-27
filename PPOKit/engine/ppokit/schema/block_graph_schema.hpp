@@ -67,7 +67,10 @@
  *   }
  * @endcode
  *
- * They change neither the networks, nor the actions, nor the artifact identity.
+ * The critic of SAC values an action in a state: an input node of the critic then reads the action, whole
+ * ("from": "action") or one group of it ("action.<group>"). PPO refuses such a critic, and so does a team.
+ *
+ * Observers change neither the networks, nor the actions, nor the artifact identity.
  */
 #pragma once
 
@@ -151,8 +154,15 @@ struct InputSource final
 {
     /** @brief True for a group of the critic input, false for the observation. */
     bool critic = false;
-    /** @brief Index of the group in its InputLayout. */
+    /** @brief Index of the group in its InputLayout, or in the actions of the task (WholeAction: all of them). */
     std::size_t group = 0;
+    /**
+     * @brief The critic reads the action it values ("action", "action.<group>"): each component as the
+     *        algorithm scales it, tanh(sample) for SAC, the only one that has such a critic.
+     */
+    bool action = false;
+
+    static constexpr std::size_t WholeAction = static_cast<std::size_t>(-1);
 };
 
 /** @brief Parameters of a convolution block (conv1d, conv2d). */
@@ -387,6 +397,9 @@ std::vector<graph::InputSlice> MakeInputSlices(BlockNetworkSpec const& network, 
  */
 std::vector<graph::InputSlice> MakeCriticInputSlices(BlockNetworkSpec const& network, TaskSchema const& task);
 
+/** @brief Name of an input block of the critic that reads the action; empty when there is none. */
+std::string ActionInputOf(BlockNetworkSpec const& critic);
+
 /**
  * @brief Action component of each actor head output, from the action groups of task.json.
  * @details Gaussian, Bernoulli and categorical components in task.json order within their
@@ -399,6 +412,7 @@ heads::ActionHeads MakeActionHeads(TaskSchema const& task);
  * @brief Where the graphs read the observation and write the actions, for a graph learner.
  * @details Each input block becomes a slice of the observation (sets with their mask
  * feature); each head output becomes an action index, in task.json order.
+ * An input of the critic that reads the action becomes a slice after the observation (InputSlice::action).
  * @throws SchemaError when a network reads a critic group: a learner that stores one
  *         observation per step cannot feed it (a centralized critic needs the hosted mode).
  */

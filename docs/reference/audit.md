@@ -9,9 +9,9 @@ It adds to the tests, which look at the parts of PPOStudio from the inside.
 
 | Name in `quality.json` | What must be true |
 |---|---|
-| `reference:Stable-Baselines3` | from the same weights and the same steps, PPO and DQN move the weights as the unmodified code of [Stable-Baselines3](https://github.com/DLR-RM/stable-baselines3) does |
-| `reference:PyTorch` | the same for what it does not offer: each network block, the memories, double targets, the squared loss and MAPPO, against formulas written apart with the layers, derivatives and Adam of PyTorch |
-| `mistakes` | four known mistakes, put on purpose in the reference, are seen: a comparison that cannot fail proves nothing |
+| `reference:Stable-Baselines3` | from the same weights and the same steps, PPO, DQN and SAC move the weights as the unmodified code of [Stable-Baselines3](https://github.com/DLR-RM/stable-baselines3) does |
+| `reference:PyTorch` | the same for what it does not offer: each network block, the memories, double targets, the squared loss, the options of SAC and MAPPO, against formulas written apart with the layers, derivatives and Adam of PyTorch |
+| `mistakes` | eight known mistakes, four of them in SAC, put on purpose in the reference, are seen: a comparison that cannot fail proves nothing |
 | `export` | the exported C file compiles without a warning and takes the same decisions as the network |
 | `reproducibility` | the same seed gives the same model to the last bit, with any number of threads, with or without AVX |
 | `altered_model` | `train`, `eval`, `play` and `export` refuse a model changed after its save |
@@ -20,7 +20,12 @@ It adds to the tests, which look at the parts of PPOStudio from the inside.
 | `memory` | a long training does not take more and more memory |
 
 The distance to a reference is the gap between the two sets of weights after an update, divided by the length of that update. Rounding
-leaves about 2e-6; the limit is 1e-4, and the smallest of the four mistakes gives 1e-2.
+leaves about 2e-6, and up to 1e-5 for the targets of SAC, which move little; the limit is 1e-4, and the smallest of the mistakes gives
+1e-2.
+
+SAC draws the steps it learns from and the noise of its actions while it learns. The generator saved in the training file gives the
+same draws to both references. In Stable-Baselines3, only its two sources of random numbers are replaced: none of its formulas is.
+Its two networks of values, their two targets and the temperature are compared as well as the policy.
 
 ## What it does not say
 
@@ -40,6 +45,9 @@ audit/bin/python tests/audit/audit.py "$HOME/ppostudio"
 The folder is an unpacked SDK package for Linux, or the prefix of `cmake --install`. It takes about a minute and a half, and needs a C
 compiler. The CI runs `--short` on each pull request ([ci.yml](../../.github/workflows/ci.yml)), and all of it before a publication
 ([packages.yml](../../.github/workflows/packages.yml)).
+
+`audit/bin/python tests/audit/reference.py` needs no package. It compares the two references of SAC with each other: they must agree,
+and differ once one of them holds a mistake.
 
 | File | Role |
 |---|---|

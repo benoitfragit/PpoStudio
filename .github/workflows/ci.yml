@@ -389,6 +389,18 @@ jobs:
             "$bin/ppokit-run" export --project "$game" --output "$game/conveyor.h"
             cc -std=c99 -O2 "$game/conveyor_test.c" -o "$game/conveyor_test" -lm
             "$game/conveyor_test"
+            # The four tanks (SAC): the whole training takes about two minutes, and must beat the tuned PID controller on 200
+            # episodes never seen. Then the policy, with its tanh, in C.
+            game="$work/tanks"
+            cp -r "$RUNNER_TEMP/ppostudio/share/PPOStudio/examples/tanks" "$game"
+            cmake -S "$game" -B "$game/build" -DCMAKE_BUILD_TYPE=$CONFIGURATION -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/ppostudio"
+            cmake --build "$game/build" --config $CONFIGURATION
+            "$bin/ppokit-run" train --project "$game" --updates 100
+            "$bin/ppokit-run" eval --project "$game" --suite tanks_confirmation --best
+            "$bin/ppokit-run" bench --project "$game" --updates 5 --threads 1 | tee -a "$GITHUB_STEP_SUMMARY"
+            "$bin/ppokit-run" export --project "$game" --output "$game/tanks.h"
+            cc -std=c99 -O2 "$game/tanks_test.c" -o "$game/tanks_test" -lm
+            "$game/tanks_test"
           fi
           # tutorials/python-games.md: a game in Python, installed with pip as the guide says. One bird learns; two
           # birds, slower, learn on Linux only.
@@ -470,17 +482,17 @@ jobs:
             audit_suite pong_validation 32  # 8 other seeds x 4 episodes
           fi
 
-      # The learner against published scores: the two shortest games of the public benchmark, four trainings each, whose seeds
+      # The learner against published scores: the three shortest games of the public benchmark, four trainings each, whose seeds
       # are fixed. It fails when a mean is below its reference. The seven games are played on the packages of each version, by
       # the workflow of the website.
-      - name: Play CartPole and Acrobot against the scores of CleanRL (Linux)
+      - name: Play CartPole, Acrobot and Pendulum against published scores (Linux)
         if: runner.os == 'Linux' && env.CONFIGURATION == 'Release'
         # bash with pipefail: tee must not hide a failure.
         shell: bash
         run: |
           "$RUNNER_TEMP/python/bin/python" -m pip install --quiet -r build-website/benchmarks/requirements.txt
           "$RUNNER_TEMP/python/bin/python" build-website/benchmarks/run.py --sdk "$RUNNER_TEMP/ppostudio" \
-            --games CartPole-v1 Acrobot-v1 --seeds 4 | tee -a "$GITHUB_STEP_SUMMARY"
+            --games CartPole-v1 Acrobot-v1 "Pendulum-v1 SAC" --seeds 4 | tee -a "$GITHUB_STEP_SUMMARY"
 
       # A manual validation handoff only: reuse the existing install and Pong replay.
       - name: Stage the Windows Pong Viewer validation bundle

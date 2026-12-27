@@ -330,6 +330,35 @@ def meet(place):
         self.run_it("train", "--updates", "1")
         self.assertEqual(json.loads((self.project / "seen.json").read_text()), [10.0, 20.0])
 
+    def test_sac_plays_the_range_of_the_game(self):
+        """The game receives commands, as with PPO: the tanh is applied before it."""
+        self.write("task.json", dict(TASK, actions={"move": {"head": "gaussian", "names": ["push"], "bounds": [-1, 1],
+                                                             "map": "tanh"}}))
+        graphs = network("gaussian_head")
+        graphs["actor"]["nodes"]["move"].update(log_std="state", log_std_min=-20, log_std_max=2)
+        graphs["critic"] = {"nodes": {"in": {"type": "input", "from": "observation.walker"}, "push": {"type": "input", "from": "action"},
+                                      "all": {"type": "concat"}, "trunk": MLP, "value": {"type": "value"}},
+                            "edges": [["in", "all.in1"], ["push", "all.in2"], ["all", "trunk"], ["trunk", "value"]]}
+        self.write("network.json", graphs)
+        self.write("training.json", {"schema": "ppokit.train/1", "algorithm": "sac", "sac": {
+            "rollout_steps": 256, "environments": 2, "random_steps": 200, "minibatch": 32, "gradient_steps": 8, "seed": 3}})
+        self.game(LINE, ("action_space = Discrete(2)", "action_space = Box(10.0, 20.0, 1)\n    seen = set()"),
+                  ("        assert action in (0, 1) and type(action) is int\n        self.place += self.pace if action == 1 "
+                   "else -self.pace\n",
+                   "        assert action.shape == (1,) and 10.0 <= action[0] <= 20.0, action\n"
+                   "        self.seen.add(float(action[0]))\n        self.place += 0.01\n"),
+                  ("    def close(self):\n        pass",
+                   "    def close(self):\n        open('seen.json', 'w').write(str([min(self.seen), max(self.seen)]))"))
+        self.run_it("train", "--updates", "2", "--threads", "1")
+        lowest, highest = json.loads((self.project / "seen.json").read_text())
+        self.assertTrue(10.0 <= lowest < 11.0 and 19.0 < highest <= 20.0, (lowest, highest))
+        update = [event for event in self.journal() if event.get("event") == "update"][-1]
+        self.assertIn("temperature", json.dumps(update))
+        first = self.digest("checkpoints/latest.ppokit")
+        self.run_it("train", "--updates", "2", "--threads", "2", "--fresh")
+        self.assertEqual(first, self.digest("checkpoints/latest.ppokit"))
+        self.run_it("eval", "--suite", "line_check")
+
     def test_several_rewards_have_their_names(self):
         self.write("task.json", dict(TASK, rewards={"Goal": {}, "Effort": {"weight": 0.5}}))
         self.refuses("2 rewards", 'info["rewards"]')

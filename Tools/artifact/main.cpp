@@ -12,6 +12,7 @@
  * than the PPOKit graphs are read by their own library alone: only their header is compared,
  * and the answer says so.
  */
+#include "ppokit/algorithms/registry.hpp"
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/graph/graph_learner.hpp"
 #include "ppokit/graph/team_graph_learner.hpp"
@@ -19,6 +20,7 @@
 #include "ppokit/schema/project.hpp"
 #include "ppokit/component/native_module.hpp"
 
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <string>
@@ -58,6 +60,19 @@ int Inspect(std::filesystem::path const& path)
 /** @brief Engine of the checkpoints this program can load: the PPOKit graphs, for one agent and for a team. */
 constexpr char GraphBackend[] = "graph";
 
+/** @brief The algorithm of a training of one agent, from the section after the actor in its checkpoint. */
+char const* AlgorithmOf(std::filesystem::path const& path)
+{
+    std::ifstream in(path, std::ios::binary);
+    for (std::string line; std::getline(in, line);)
+    {
+        std::string const label = line.substr(0, line.find(' '));
+        if (label == ppokit::graph::checkpoint::DqnTargetLabel) return "dqn";
+        if (label == ppokit::graph::checkpoint::SacCriticLabel) return "sac";
+    }
+    return "ppo";
+}
+
 /**
  * @brief Loads the whole checkpoint into the learner that would resume or play it.
  * @throws std::runtime_error for a damaged file, with the message of the learner.
@@ -77,6 +92,14 @@ void Load(std::filesystem::path const& path, ppokit::artifacts::ArtifactKind kin
     {
         ppokit::graph::TeamGraphLearner learner(task, graphs, settings, 1);
         load(learner);
+        return;
+    }
+    std::string const algorithm = kind == ppokit::artifacts::ArtifactKind::Training ? AlgorithmOf(path) : "ppo";
+    if (algorithm != "ppo")
+    {
+        auto const plan = ppokit::schema::ParseTrainingPlan(
+            R"({"schema": "ppokit.train/1", "algorithm": ")" + algorithm + "\"}", "training.json");
+        ppokit::algorithms::MakeSingleAgent({task, graphs, plan})->LoadTraining(path, identity);
         return;
     }
     ppokit::graph::GraphLearnerCore learner(ppokit::schema::BuildGraph(graphs.actor),

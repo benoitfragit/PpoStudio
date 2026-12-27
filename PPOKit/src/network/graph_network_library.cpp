@@ -121,6 +121,7 @@ void SetSeed(ppokit::schema::TrainingPlan& plan, std::uint64_t seed)
     auto const value = static_cast<double>(static_cast<std::uint32_t>(seed));
     plan.ppo.Set(ppokit::core::PpoParameter::Seed, value);
     plan.dqn.Set(ppokit::core::DqnParameter::Seed, value);
+    plan.sac.Set(ppokit::core::SacParameter::Seed, value);
 }
 
 void CopyError(std::string const& message, char* error, std::size_t errorSize) noexcept

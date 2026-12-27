@@ -236,6 +236,10 @@ void WriteActionGroup(CodeWriter& code, ActionGroup const& group)
     if (gaussian)
     {
         members.insert({"LowerBound", "UpperBound", "Clipped"});
+        if (group.mapping == ActionMapping::Tanh)
+        {
+            members.insert("Tanh");
+        }
     }
     if (group.head == ActionHead::Categorical)
     {
@@ -252,6 +256,11 @@ void WriteActionGroup(CodeWriter& code, ActionGroup const& group)
         bool const clipped = group.mapping == ActionMapping::Clip;
         code.Line("/** @brief True when the sample is clipped to the bounds before use. */");
         code.Line(std::string("static constexpr bool Clipped = ") + (clipped ? "true" : "false") + ";");
+        if (group.mapping == ActionMapping::Tanh)
+        {
+            code.Line("/** @brief The environment receives the command of \"map\": \"tanh\", already within the bounds. */");
+            code.Line("static constexpr bool Tanh = true;");
+        }
     }
     if (group.head == ActionHead::Categorical)
     {

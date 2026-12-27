@@ -272,6 +272,35 @@ void SemanticChanges()
     check(task);
 }
 
+/** @brief "map": "tanh": read, told apart from the others, and generated; the others keep their hash and their header. */
+void TanhMapping()
+{
+    auto const read = [](std::string const& map) {
+        return ParseTaskSchema(MinimalTask(R"({"own": {"size": 3}})", R"({"move": {"head": "gaussian", "size": 2, "bounds": [0, 4], "map": ")" + map + "\"}}"),
+            "task.json");
+    };
+    auto const clip = read("clip");
+    auto const none = read("none");
+    auto const tanh = read("tanh");
+    Check(tanh.actions[0].mapping == ppokit::schema::ActionMapping::Tanh && tanh.actions[0].upperBound == 4.0, "\"tanh\" is read");
+    Check(ppokit::schema::ShapeHash(tanh) == ppokit::schema::ShapeHash(clip), "the map is not a shape");
+    // The hashes version 2.3.0 gave: the checkpoints trained then still load.
+    Check(ppokit::schema::SemanticHash(clip) == 13145877246021727680ULL, "the hash of \"clip\" is unchanged");
+    Check(ppokit::schema::SemanticHash(none) == 4033307532380467185ULL, "the hash of \"none\" is unchanged");
+    Check(ppokit::schema::SemanticHash(tanh) != ppokit::schema::SemanticHash(clip)
+            && ppokit::schema::SemanticHash(tanh) != ppokit::schema::SemanticHash(none),
+        "a policy trained with another map is refused");
+    auto const header = [](auto const& schema) { return ppokit::schema::GenerateTaskLayoutHeader(schema, "task.json"); };
+    Check(header(tanh).find("Tanh = true;") != std::string::npos && header(tanh).find("Clipped = false;") != std::string::npos,
+        "the generated layout says that the command is a tanh");
+    Check(header(clip).find("Tanh") == std::string::npos && header(none).find("Tanh") == std::string::npos,
+        "and nothing more than before for the others");
+    ExpectError(MinimalTask(R"({"own": {"size": 3}})", R"({"move": {"head": "gaussian", "size": 2, "map": "sigmoid"}})"),
+        "actions.move.map: expected \"clip\", \"none\" or \"tanh\"", "an unknown map");
+    ExpectError(MinimalTask(R"({"own": {"size": 3}})", R"({"move": {"head": "gaussian", "size": 2, "map": "tanh", "bounds": [-3e38, 3e38]}})"),
+        "actions.move.bounds", "bounds whose distance is infinite in single precision");
+}
+
 int main()
 {
     ReadsEpisodeMetrics();
@@ -279,6 +308,7 @@ int main()
     ReportsFaultyKeys();
     ShapeHashTracksShapesOnly();
     SemanticChanges();
+    TanhMapping();
     GeneratesReadableHeader();
     RefusesNamesOutsideCpp();
     LocatesFaultyJson();

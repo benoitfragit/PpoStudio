@@ -735,6 +735,38 @@ void Memory(schema::TaskSchema const& blue)
         blue, "a set on a memory", "actor.nodes.memory.in: expects a vector, node 'seen' gives set[10 x 12]");
 }
 
+/** @brief The critic of SAC reads the action, whole or by group; nothing else does. */
+void ActionOfTheCritic(schema::TaskSchema const& blue)
+{
+    auto const task = [](std::string const& agents) {
+        return schema::ParseTaskSchema(R"({"schema": "ppokit.task/1", "name": "arm", "observation": {"seen": {"size": 5}},
+            "actions": {"arm": {"head": "gaussian", "size": 3}, "hand": {"head": "gaussian", "size": 2}}, "rewards": {"Right": {}})"
+                + agents + "}", "task.json");
+    };
+    schema::TaskSchema const alone = task("");
+    auto const text = [](std::string const& actorFrom, std::string const& criticFrom) {
+        return R"({"schema": "ppokit.graph/2", "actor": {"nodes": {"in": {"type": "input", "from": ")" + actorFrom
+            + R"("}, "head": {"type": "gaussian_head"}}, "edges": [["in", "head"]]}, "critic": {"nodes": {
+                "act": {"type": "input", "from": ")" + criticFrom + R"("}, "in": {"type": "input", "from": "observation.seen"},
+                "all": {"type": "concat"}, "value": {"type": "value"}},
+                "edges": [["in", "all.in1"], ["act", "all.in2"], ["all", "value"]]}})";
+    };
+    BlockGraphSchema const whole = schema::ParseBlockGraph(text("observation.seen", "action"), "network.json", alone);
+    BlockGraphSchema const hand = schema::ParseBlockGraph(text("observation.seen", "action.hand"), "network.json", alone);
+    BlockGraphSchema const state = schema::ParseBlockGraph(text("observation.seen", "observation.seen"), "network.json", alone);
+    Check(schema::ActionInputOf(whole.critic) == "act" && schema::ActionInputOf(state.critic).empty(), "the input that reads the action");
+    auto const slices = [&](BlockGraphSchema const& graphs) { return schema::MakePolicyLayout(graphs, alone).criticInputs; };
+    Check(slices(whole)[0].action && slices(whole)[0].offset == 5 && slices(whole)[0].shape == graph::Shape::Vector(5)
+            && slices(hand)[0].offset == 8 && slices(hand)[0].shape == graph::Shape::Vector(2) && !slices(hand)[1].action,
+        "the action follows the observation");
+    Check(schema::MakePolicyLayout(whole, alone).CriticReadsAction() && !schema::MakePolicyLayout(state, alone).CriticReadsAction(),
+        "the layout says whether the critic reads the action");
+    ExpectError(text("action", "action"), alone, "an actor that reads its action", "actor.nodes.in.from: the actor chooses the action");
+    ExpectError(text("observation.seen", "action.leg"), alone, "an unknown group", "critic.nodes.act.from: no group 'leg' in actions (groups: arm, hand)");
+    ExpectError(text("observation.seen", "action"), task(R"(, "agents": {"min": 1, "max": 3})"), "a team", "critic.nodes.act.from: \"action\": the critic of a team");
+    (void)blue;
+}
+
 int main()
 {
     try
@@ -752,6 +784,7 @@ int main()
         Convolution(blue);
         GridConvolution(blue);
         Memory(blue);
+        ActionOfTheCritic(blue);
     }
     catch (std::exception const& error)
     {

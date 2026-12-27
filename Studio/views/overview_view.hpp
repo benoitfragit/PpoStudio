@@ -68,6 +68,8 @@ struct OverviewGuide final
     std::vector<editor::GuideBox> pipeline;
     /** @brief One update in one sentence with the project's numbers; empty when they are unknown. */
     std::string updateSentence;
+    /** @brief Name of the algorithm ("PPO"). */
+    std::string algorithm;
     /** @brief Where the numbers come from ("Numbers from training.json."); empty for none. */
     std::string source;
     /** @brief Agents of a team (MAPPO) project; 0 for a single agent. */
@@ -139,6 +141,9 @@ struct OverviewState final
  * @param source Where the numbers come from, said under the boxes; empty for nothing.
  */
 OverviewGuide GuideOf(editor::LearningNumbers const& numbers, std::size_t teamAgents, std::string source);
+
+/** @brief The guide of an algorithm with a replay memory (DQN, SAC), whose settings are `values`. */
+OverviewGuide GuideOf(editor::AlgorithmEntry const& algorithm, std::vector<double> const& values, std::string source);
 
 /**
  * @brief When a file was written, for a reader: "today 06:10", "yesterday 18:42", else the

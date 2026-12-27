@@ -1,0 +1,15 @@
+{
+  "schema": "ppokit.train/1",
+  "algorithm": "sac",
+  "sac": {
+    "environments": 32,
+    "rollout_steps": 1600,
+    "gradient_steps": 400,
+    "random_steps": 3200,
+    "replay_steps": 200000,
+    "learning_rate": 0.001,
+    "gamma": 0.95,
+    "target_rate": 0.02,
+    "seed": 1
+  }
+}

@@ -13,6 +13,7 @@
 #include "view_layout.hpp"
 
 #include "ppokit/core/dqn_settings.hpp"
+#include "ppokit/core/sac_settings.hpp"
 #include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/ppo_help.hpp"
 #include "ppokit/editor/run_health.hpp"
@@ -1387,19 +1388,25 @@ void TrainingDashboardView::DrawSettings()
     {
         return;
     }
-    // Only DQN has a replay memory: its settings have their own names of choices and help.
+    // DQN and SAC learn from a replay memory, and SAC alone starts with random steps: their settings have their
+    // own names of choices and help.
     auto const& settings = log_->header.settings;
-    std::string_view const replay = core::SpecOf(core::DqnParameter::ReplaySteps).name;
-    bool const dqn = std::any_of(settings.begin(), settings.end(), [&](auto const& setting) { return setting.first == replay; });
-    core::PpoParameterSpec const* const specs = dqn ? core::DqnParameterSpecs.data() : core::PpoParameterSpecs.data();
-    std::size_t const count = dqn ? core::DqnParameterCount : core::PpoParameterCount;
+    auto const has = [&settings](std::string_view name) {
+        return std::any_of(settings.begin(), settings.end(), [&](auto const& setting) { return setting.first == name; });
+    };
+    bool const sac = has(core::SpecOf(core::SacParameter::RandomSteps).name);
+    bool const dqn = !sac && has(core::SpecOf(core::DqnParameter::ReplaySteps).name);
+    bool const own = sac || dqn;
+    core::PpoParameterSpec const* const specs = sac ? core::SacParameterSpecs.data()
+        : dqn ? core::DqnParameterSpecs.data() : core::PpoParameterSpecs.data();
+    std::size_t const count = sac ? core::SacParameterCount : dqn ? core::DqnParameterCount : core::PpoParameterCount;
     for (auto const& setting : settings)
     {
         std::string const& name = setting.first;
         double const value = setting.second;
         auto const* const spec = std::find_if(specs, specs + count, [&](auto const& one) { return name == one.name; });
-        editor::HelpEntry const* const help = dqn && spec != specs + count
-            ? &editor::DqnParameterHelp()[static_cast<std::size_t>(spec - specs)]
+        editor::HelpEntry const* const help = own && spec != specs + count
+            ? &(sac ? editor::SacParameterHelp() : editor::DqnParameterHelp())[static_cast<std::size_t>(spec - specs)]
             : editor::FindHelp(name);
         ImGui::PushID(name.c_str());
         BeginSettingRow(help != nullptr ? help->title : name.c_str());

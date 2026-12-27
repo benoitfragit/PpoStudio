@@ -18,6 +18,7 @@
 #pragma once
 
 #include "ppokit/algorithms/algorithm.hpp"
+#include "ppokit/algorithms/replay_memory.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/core/dqn_settings.hpp"
 #include "ppokit/core/observation_normalizer.hpp"
@@ -31,7 +32,6 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
-#include <limits>
 #include <locale>
 #include <random>
 #include <stdexcept>
@@ -40,114 +40,6 @@
 #include <vector>
 
 namespace ppokit::algorithms {
-
-/**
- * @brief The last steps collected, the oldest replaced first.
- * @details The observation after a step is most often the one the next step starts from: it is
- * kept once for both, which halves the memory a project with images needs.
- */
-class ReplayMemory final
-{
-public:
-    ReplayMemory(std::size_t capacity, std::size_t observationSize, std::size_t environments)
-        : capacity_(capacity), observationSize_(observationSize), last_(environments, None)
-    {
-    }
-
-    std::size_t Size() const noexcept { return steps_.size(); }
-    /** @brief Observations held in memory. */
-    std::size_t Frames() const noexcept { return frames_.size() - free_.size(); }
-
-    /** @param next Observation after the step; null when the step terminated its episode. */
-    void Add(std::size_t environment, float const* observation, std::size_t action, float reward, float const* next)
-    {
-        Step step;
-        step.action = static_cast<std::uint32_t>(action);
-        step.reward = reward;
-        std::size_t const last = last_[environment];
-        bool const continues = last != None && std::equal(frames_[last].begin(), frames_[last].end(), observation);
-        step.observation = continues ? last : Keep(observation);
-        ++users_[step.observation];
-        if (next != nullptr)
-        {
-            step.following = Keep(next);
-            ++users_[step.following];
-            ++users_[step.following];
-        }
-        if (last != None) Release(last);
-        last_[environment] = step.following;
-        if (Size() < capacity_)
-        {
-            steps_.push_back(step);
-            return;
-        }
-        std::swap(steps_[oldest_], step);
-        oldest_ = (oldest_ + 1) % capacity_;
-        Release(step.observation);
-        if (step.following != None) Release(step.following);
-    }
-
-    void Clear() noexcept
-    {
-        steps_.clear();
-        frames_.clear();
-        users_.clear();
-        free_.clear();
-        std::fill(last_.begin(), last_.end(), None);
-        oldest_ = 0;
-    }
-
-    float const* Observation(std::size_t step) const noexcept { return frames_[steps_[step].observation].data(); }
-    /** @brief The observation after the step; null when the step terminated its episode. */
-    float const* Following(std::size_t step) const noexcept
-    {
-        std::size_t const frame = steps_[step].following;
-        return frame != None ? frames_[frame].data() : nullptr;
-    }
-    std::size_t Action(std::size_t step) const noexcept { return steps_[step].action; }
-    float Reward(std::size_t step) const noexcept { return steps_[step].reward; }
-
-private:
-    static constexpr std::size_t None = std::numeric_limits<std::size_t>::max();
-
-    struct Step final
-    {
-        std::size_t observation = None;
-        std::size_t following = None;
-        std::uint32_t action = 0;
-        float reward = 0.F;
-    };
-
-    std::size_t Keep(float const* observation)
-    {
-        if (free_.empty())
-        {
-            frames_.emplace_back(observation, observation + observationSize_);
-            users_.push_back(0);
-            return frames_.size() - 1;
-        }
-        std::size_t const frame = free_.back();
-        free_.pop_back();
-        std::copy_n(observation, observationSize_, frames_[frame].begin());
-        return frame;
-    }
-
-    void Release(std::size_t frame)
-    {
-        if (--users_[frame] == 0) free_.push_back(frame);
-    }
-
-    std::size_t capacity_;
-    std::size_t observationSize_;
-    std::size_t oldest_ = 0;
-    std::vector<Step> steps_;
-    std::vector<std::vector<float>> frames_;
-    /** @brief Per frame: the steps that read it, and the environment it is the last observation of. */
-    std::vector<std::uint8_t> users_;
-    std::vector<std::size_t> free_;
-    /** @brief Per environment: the observation after its last step. */
-    std::vector<std::size_t> last_;
-};
 
 class DqnAlgorithm final : public SingleAgentAlgorithm
 {
@@ -158,13 +50,13 @@ public:
     {
     }
 
-    std::size_t Environments() const noexcept override { return pending_.size(); }
+    std::size_t Environments() const noexcept override { return collection_.Environments(); }
 
     void Decide(float const* observation, float* action, double& logProbability, double& value,
         std::size_t environment) override
     {
-        RequireEnvironment(environment);
-        float const* const row = Checked(observation);
+        collection_.RequireEnvironment(environment);
+        float const* const row = collection_.Checked(observation);
         DecideRows(&row, &action, &logProbability, &value, 1);
     }
 
@@ -174,14 +66,14 @@ public:
         for (std::size_t first = 0; first < Environments(); first += BatchRows)
         {
             std::size_t const rows = std::min(BatchRows, Environments() - first);
-            for (std::size_t row = 0; row < rows; ++row) Checked(observations[first + row]);
+            for (std::size_t row = 0; row < rows; ++row) collection_.Checked(observations[first + row]);
             DecideRows(observations + first, actions + first, logProbabilities + first, values + first, rows);
         }
     }
 
     void Best(float const* observation, float* action) override
     {
-        float const* const row = Checked(observation);
+        float const* const row = collection_.Checked(observation);
         Bind(online_, onlineInputs_, &row, 1);
         BindActions(QValues(online_, 0), observation);
         distribution_.Mode(action);
@@ -190,10 +82,7 @@ public:
     /** @brief Keeps the observation for the step's Append. The value is not needed: 0. */
     double Value(float const* observation, std::size_t environment) override
     {
-        RequireEnvironment(environment);
-        Checked(observation);
-        std::copy_n(observation, observationSize_, pending_[environment].observation.begin());
-        pending_[environment].known = true;
+        collection_.Follow(observation, environment);
         return 0.0;
     }
 
@@ -205,24 +94,13 @@ public:
 
     void Append(AlgorithmStep const& step, std::size_t environment) override
     {
-        RequireEnvironment(environment);
-        if (Full()) throw std::logic_error("PPOKit DQN: the collected steps wait for an update");
-        bool const terminated = step.end == runtime::StepEnd::Terminated;
-        Following& following = pending_[environment];
-        if (!terminated && !following.known)
-            throw std::logic_error("PPOKit DQN: a step that does not terminate needs Value on the observation after it");
-        float const reward = static_cast<float>(step.reward);
-        if (!std::isfinite(reward)) throw std::invalid_argument("PPOKit DQN: non-finite reward");
         float const chosen = step.action[0];
         if (!(chosen >= 0.F) || chosen >= static_cast<float>(actions_))
             throw std::invalid_argument("PPOKit DQN: the action is not one of the task");
-        replay_.Add(environment, Checked(step.observation), static_cast<std::size_t>(chosen), reward,
-            terminated ? nullptr : following.observation.data());
-        following.known = false;
-        ++collected_;
+        collection_.Append(step, step.action, environment);
     }
 
-    std::size_t Collected() const noexcept override { return collected_; }
+    std::size_t Collected() const noexcept override { return collection_.Collected(); }
     std::size_t StepsPerUpdate() const noexcept override { return settings_.Whole(core::DqnParameter::RolloutSteps); }
 
     /** @brief gradient_steps minibatches drawn from the replay memory. */
@@ -250,7 +128,7 @@ public:
         statistics.entropyCoefficient = settings_.Exploration(updates_);
         statistics.actorLearningRate = settings_[core::DqnParameter::LearningRate];
         statistics.updates = ++updates_;
-        collected_ = 0;
+        collection_.Restart();
         randomAtLastUpdate_ = random_;
         updateFailed_ = false;
         return statistics;
@@ -259,10 +137,7 @@ public:
     std::uint64_t Updates() const noexcept override { return updates_; }
     bool UpdateFailed() const noexcept override { return updateFailed_; }
     bool Recurrent() const noexcept override { return false; }
-    void StartEpisodes() override
-    {
-        for (Following& following : pending_) following.known = false;
-    }
+    void StartEpisodes() override { collection_.StartEpisodes(); }
 
     void SaveTraining(std::filesystem::path const& file, artifacts::ArtifactIdentity const& identity) override
     {
@@ -300,9 +175,7 @@ public:
         gradientSteps_ = steps;
         updates_ = header.updates;
         updateFailed_ = false;
-        replay_.Clear();
-        collected_ = 0;
-        StartEpisodes();
+        collection_.Clear();
     }
 
     void SetParallel(graph::Parallel* threads) noexcept override { parallel_ = threads; }
@@ -313,7 +186,7 @@ public:
     /** @brief Outputs of the Q network for one observation, for tests: one value per action. */
     float const* Q(float const* observation)
     {
-        float const* const row = Checked(observation);
+        float const* const row = collection_.Checked(observation);
         Bind(online_, onlineInputs_, &row, 1);
         return QValues(online_, 0);
     }
@@ -321,13 +194,6 @@ public:
 private:
     /** @brief Rows sent through a graph at once: the result does not depend on it. */
     static constexpr std::size_t BatchRows = graph::GraphLearnerCore::DefaultBatchRows;
-
-    /** @brief What the last step of an environment led to, until its Append. */
-    struct Following final
-    {
-        std::vector<float> observation;
-        bool known = false;
-    };
 
     DqnAlgorithm(AlgorithmSetup const& setup, graph::PolicyLayout layout)
         : settings_(setup.plan.dqn), observationSize_(setup.task.observation.size),
@@ -339,12 +205,11 @@ private:
           random_(static_cast<std::uint32_t>(settings_.Whole(core::DqnParameter::Seed))),
           onlineParameters_(online_.Parameters()), targetParameters_(target_.Parameters()),
           optimizer_(onlineParameters_, graph::AdamFor(setup.plan.Settings(), settings_[core::DqnParameter::LearningRate])),
-          replay_(settings_.Whole(core::DqnParameter::ReplaySteps), observationSize_,
-              settings_.Whole(core::DqnParameter::Environments)),
-          pending_(settings_.Whole(core::DqnParameter::Environments))
+          collection_("DQN", settings_.Whole(core::DqnParameter::RolloutSteps), settings_.Whole(core::DqnParameter::ReplaySteps),
+              observationSize_, settings_.Whole(core::DqnParameter::Environments)),
+          replay_(collection_.Memory())
     {
         RequireChoices();
-        for (Following& following : pending_) following.observation.assign(observationSize_, 0.F);
         online_.Initialize(random_);
         CopyOnlineToTarget();
         randomAtLastUpdate_ = random_;
@@ -374,20 +239,6 @@ private:
             throw std::invalid_argument("DQN does not learn with \"normalize\": \"running\": its replay memory would mix "
                                         "observations of different scales. Give fixed scales in task.json, or use PPO");
         }
-    }
-
-    void RequireEnvironment(std::size_t environment) const
-    {
-        if (environment >= pending_.size())
-            throw std::out_of_range("PPOKit DQN: environment " + std::to_string(environment) + " of "
-                + std::to_string(pending_.size()));
-    }
-
-    float const* Checked(float const* observation) const
-    {
-        if (!std::all_of(observation, observation + observationSize_, [](float value) { return std::isfinite(value); }))
-            throw std::invalid_argument("PPOKit DQN: non-finite observation");
-        return observation;
     }
 
     /** @brief Forward pass of `network` over `count` observations. */
@@ -606,9 +457,8 @@ private:
     graph::Adam optimizer_;
     graph::Adam::UpdateBackup backup_;
     std::vector<std::vector<float>> targetBackup_;
-    ReplayMemory replay_;
-    std::vector<Following> pending_;
-    std::size_t collected_ = 0;
+    ReplayCollection collection_;
+    ReplayMemory const& replay_;
     std::uint64_t gradientSteps_ = 0;
     std::uint64_t updates_ = 0;
     bool updateFailed_ = false;

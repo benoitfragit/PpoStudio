@@ -504,7 +504,41 @@ ConvolutionSpec ReadConvolution(Json const& node, bool grid, std::string const& 
     return convolution;
 }
 
-/** @brief Resolves "observation.<group>" or "critic.<group>" against the task. */
+/** @brief The action of the task, or one group of it ("action.<group>"), read by the critic. */
+InputSource ReadActionSource(std::string const& from, std::string const& fromPath, TaskSchema const& task, bool actor,
+    ErrorReporter const& errors)
+{
+    if (actor)
+    {
+        errors.Fail(fromPath, "the actor chooses the action: only the critic of SAC reads it");
+    }
+    if (task.maximumAgents > 1)
+    {
+        errors.Fail(fromPath, "\"" + from + "\": the critic of a team (MAPPO) values the state alone, not the action: read a "
+                              "group of \"critic\" in task.json instead");
+    }
+    InputSource source;
+    source.action = true;
+    source.group = InputSource::WholeAction;
+    if (from == "action")
+    {
+        return source;
+    }
+    std::string const groupName = from.substr(from.find('.') + 1);
+    std::string known;
+    for (std::size_t group = 0; group < task.actions.size(); ++group)
+    {
+        if (task.actions[group].name == groupName)
+        {
+            source.group = group;
+            return source;
+        }
+        known += (known.empty() ? "" : ", ") + task.actions[group].name;
+    }
+    errors.Fail(fromPath, "no group '" + groupName + "' in actions (groups: " + known + ")");
+}
+
+/** @brief Resolves "observation.<group>", "critic.<group>" or, for a critic, "action" against the task. */
 InputSource ReadInputSource(Json const& node, std::string const& path, TaskSchema const& task, bool actor,
     ErrorReporter const& errors)
 {
@@ -517,6 +551,10 @@ InputSource ReadInputSource(Json const& node, std::string const& path, TaskSchem
     std::size_t const dot = from.find('.');
     std::string const layoutName = from.substr(0, dot);
     std::string const groupName = dot == std::string::npos ? std::string() : from.substr(dot + 1);
+    if (layoutName == "action")
+    {
+        return ReadActionSource(from, fromPath, task, actor, errors);
+    }
     InputSource source;
     source.critic = layoutName == "critic";
     if (layoutName != "observation" && !source.critic)
@@ -550,6 +588,11 @@ InputSource ReadInputSource(Json const& node, std::string const& path, TaskSchem
 
 graph::Shape InputShape(InputSource const& source, TaskSchema const& task)
 {
+    if (source.action)
+    {
+        return graph::Shape::Vector(
+            source.group == InputSource::WholeAction ? task.actionSize : task.actions[source.group].Size());
+    }
     ObservationGroup const& group =
         source.critic ? task.critic->groups[source.group] : task.observation.groups[source.group];
     if (group.isSet)
@@ -1082,6 +1125,11 @@ void RequireCategoryInputs(std::vector<BlockSpec> const& blocks, TaskSchema cons
                 errors.Fail(path, "an embedding reads category numbers (whole numbers from 0) from an input of "
                                   "task.json, directly or through select and concat blocks; node '" + source.name
                         + "' is a " + BlockTypeName(source.type) + " block, whose output is not a category number");
+            }
+            if (source.source.action)
+            {
+                errors.Fail(path, "an embedding reads category numbers (whole numbers from 0) from an input of task.json; node '"
+                        + source.name + "' reads the action, and nothing would be learned from it through an embedding");
             }
             InputLayout const& layout = source.source.critic ? *task.critic : task.observation;
             ObservationGroup const& group = layout.groups[source.source.group];
@@ -1922,7 +1970,9 @@ std::string Canonical(BlockSpec const& block)
     }
     if (block.type == BlockType::Input)
     {
-        text += "|" + std::to_string(block.source.critic) + ":" + std::to_string(block.source.group);
+        text += block.source.action
+            ? "|action:" + (block.source.group == InputSource::WholeAction ? "all" : std::to_string(block.source.group))
+            : "|" + std::to_string(block.source.critic) + ":" + std::to_string(block.source.group);
     }
     text += "|" + std::to_string(block.componentHash);
     // Written only when used, so the networks without them keep their identity.
@@ -2190,6 +2240,17 @@ std::vector<graph::InputSlice> SlicesFrom(BlockNetworkSpec const& network, std::
     {
         auto const block = std::find_if(network.blocks.begin(), network.blocks.end(),
             [&name](BlockSpec const& candidate) { return candidate.name == name; });
+        if (block->source.action && !fromCritic)
+        {
+            // After the observation, in the row of a learner whose critic values an action.
+            graph::InputSlice slice;
+            slice.offset = task.observation.size
+                + (block->source.group == InputSource::WholeAction ? 0 : task.actions[block->source.group].offset);
+            slice.shape = block->output;
+            slice.action = true;
+            slices.push_back(slice);
+            continue;
+        }
         if (block->source.critic != fromCritic)
         {
             throw SchemaError(std::string(networkName) + " input '" + name
@@ -2251,6 +2312,15 @@ heads::ActionHeads MakeActionHeads(TaskSchema const& task)
         actionHeads.activities.push_back(rule);
     }
     return actionHeads;
+}
+
+std::string ActionInputOf(BlockNetworkSpec const& critic)
+{
+    for (BlockSpec const& block : critic.blocks)
+    {
+        if (block.type == BlockType::Input && block.source.action) return block.name;
+    }
+    return {};
 }
 
 graph::PolicyLayout MakePolicyLayout(BlockGraphSchema const& graphs, TaskSchema const& task)

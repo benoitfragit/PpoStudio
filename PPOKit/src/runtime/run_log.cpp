@@ -329,6 +329,21 @@ NamedValues DqnMetrics(core::UpdateStatistics const& statistics)
         {"exploration", statistics.entropyCoefficient}};
 }
 
+NamedValues SacMetrics(core::UpdateStatistics const& statistics)
+{
+    return {{"critic_loss", statistics.valueLoss}, {"actor_loss", statistics.policyLoss},
+        {"entropy", statistics.entropy}, {"temperature", statistics.entropyCoefficient},
+        {"explained_variance", statistics.explainedVariance}, {"actor_gradient_norm", statistics.actorGradientNorm},
+        {"critic_gradient_norm", statistics.criticGradientNorm},
+        {"effective_actor_learning_rate", statistics.actorLearningRate},
+        {"effective_critic_learning_rate", statistics.criticLearningRate}, {"action_value_mean", statistics.valueMean}};
+}
+
+NamedValues UpdateMetrics(schema::TrainingPlan const& plan, core::UpdateStatistics const& statistics)
+{
+    return plan.Dqn() ? DqnMetrics(statistics) : plan.Sac() ? SacMetrics(statistics) : PpoMetrics(statistics);
+}
+
 NamedValues OptimizerMetrics(double actorGradientNorm, double criticGradientNorm, double actorLearningRate,
     double criticLearningRate)
 {
@@ -360,8 +375,19 @@ NamedValues PpoSettingsValues(core::PpoSettings const& settings)
 
 NamedValues SettingsValues(schema::TrainingPlan const& plan)
 {
-    if (!plan.Dqn()) return PpoSettingsValues(plan.Settings());
     NamedValues values;
+    if (plan.Sac())
+    {
+        for (std::size_t index = 0; index < core::SacParameterCount; ++index)
+        {
+            auto const parameter = static_cast<core::SacParameter>(index);
+            // As for PPO, the runner writes the number of environments when there are several.
+            if (parameter == core::SacParameter::Environments) continue;
+            values.emplace_back(core::SacParameterSpecs[index].name, plan.sac[parameter]);
+        }
+        return values;
+    }
+    if (!plan.Dqn()) return PpoSettingsValues(plan.Settings());
     for (std::size_t index = 0; index < core::DqnParameterCount; ++index)
     {
         // As for PPO, the runner writes the number of environments when there are several.

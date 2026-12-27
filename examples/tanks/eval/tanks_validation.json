@@ -1,0 +1,12 @@
+{
+  "schema": "ppokit.eval/1",
+  "suite": "tanks_validation",
+  "seeds": { "first": 5001, "count": 4 },
+  "episodes": 10,
+  "policy": "deterministic",
+  "during_training": { "every_updates": 10 },
+  "best": [
+    { "metric": "level_error_cm.mean", "prefer": "lower" },
+    { "metric": "overflows.mean", "prefer": "lower" }
+  ]
+}

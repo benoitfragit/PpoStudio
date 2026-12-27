@@ -31,6 +31,11 @@ struct InputSlice final
     graph::Shape shape;
     /** @brief For a set: feature that holds the presence flag of each entity (> 0.5 means present). */
     std::optional<std::size_t> maskFeature;
+    /**
+     * @brief True when the slice is of the action a critic values: `offset` then counts from the start of
+     *        the observation, which the action follows.
+     */
+    bool action = false;
 };
 
 /** @brief State in which an action component is active (ppokit/heads/action_distribution.hpp). */
@@ -48,7 +53,7 @@ struct PolicyLayout final
 {
     /** @brief Actor inputs, in graph input order. */
     std::vector<InputSlice> actorInputs;
-    /** @brief Critic inputs, in graph input order, read from the same observation. */
+    /** @brief Critic inputs, in graph input order, read from the same observation, and the action after it for SAC. */
     std::vector<InputSlice> criticInputs;
     /**
      * @brief Action component of each output of the actor heads: the Gaussian head, then
@@ -62,6 +67,16 @@ struct PolicyLayout final
      *        empty: the raw observation, as before.
      */
     core::ObservationNormalizationSpec observationNormalization;
+
+    /** @brief True when the critic values an action in a state, not a state alone. */
+    bool CriticReadsAction() const noexcept
+    {
+        for (InputSlice const& slice : criticInputs)
+        {
+            if (slice.action) return true;
+        }
+        return false;
+    }
 };
 
 /**

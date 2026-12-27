@@ -35,6 +35,9 @@ std::vector<HelpEntry> const& PpoParameterHelp();
 /** @brief Parameters of DQN, in the order of core::DqnParameter. FindHelp does not search them: PPO uses the same names. */
 std::vector<HelpEntry> const& DqnParameterHelp();
 
+/** @brief Parameters of SAC, in the order of core::SacParameter; not searched by FindHelp either. */
+std::vector<HelpEntry> const& SacParameterHelp();
+
 /** @brief Training metrics written by the learners, in the order of the dashboard. */
 std::vector<HelpEntry> const& PpoMetricHelp();
 

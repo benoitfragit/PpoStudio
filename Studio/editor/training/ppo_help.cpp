@@ -173,7 +173,8 @@ std::vector<HelpEntry> const& DqnParameterHelp()
 {
     static std::vector<HelpEntry> const entries{
         {"gamma", "Discount factor (gamma)",
-            "Weight of future rewards: a reward k steps ahead counts gamma^k.",
+            "Weight of future rewards. At 0.99, a reward 100 steps later counts for about a third; at 0.95, for almost "
+            "nothing.",
             "0.95 to 0.999; less when an action is paid within a few steps.",
             "Too low: the agent ignores delayed outcomes. Too high: slower and less stable learning."},
         {"rollout_steps", "Steps per update",
@@ -242,6 +243,84 @@ std::vector<HelpEntry> const& DqnParameterHelp()
     return entries;
 }
 
+std::vector<HelpEntry> const& SacParameterHelp()
+{
+    static std::vector<HelpEntry> const entries{
+        {"gamma", "Discount factor (gamma)",
+            "Weight of future rewards. At 0.99, a reward 100 steps later counts for about a third; at 0.95, for almost "
+            "nothing.",
+            "0.99; 0.95 when an action is paid within a few steps.",
+            "Too low: the agent ignores delayed outcomes. Too high: slower and less stable learning."},
+        {"rollout_steps", "Steps per update",
+            "Environment steps collected and stored in the replay memory before each update.",
+            "1 (learn after every step) to 1024.",
+            "Fewer steps with the same optimizer steps reuse each observation more often."},
+        {"environments", "Environments",
+            "Copies of the environment stepped together, each with its own seed and episodes. They share the steps "
+            "of an update equally.",
+            "1 to 16.",
+            "More environments fill the replay memory with more varied episodes."},
+        {"replay_steps", "Replay memory",
+            "Number of past steps kept to learn from; the oldest leave first. It is not written in checkpoints: a "
+            "resumed training fills it again.",
+            "100,000 to 1,000,000.",
+            "Too small: the agent forgets rare situations. Lower it if the PC runs short of memory."},
+        {"random_steps", "Random steps at the start",
+            "Steps played with random actions before the agent chooses its own and learning starts: the curves of Learning "
+            "stay flat until then.",
+            "1,000 to 10,000.",
+            "More gives a wider first memory; an evaluation never plays random actions."},
+        {"minibatch", "Minibatch size",
+            "How many remembered steps the networks learn from at once. They are drawn at random in the replay memory.",
+            "64 to 512.",
+            "Larger is steadier but slower."},
+        {"gradient_steps", "Optimizer steps per update",
+            "How many times the networks are corrected after each collection, each time on a new "
+            "small random batch of past steps (a minibatch).",
+            "As many as the steps per update.",
+            "More learns faster from the same data and costs time; too many can make the scores of the critics "
+            "grow far too large."},
+        {"learning_rate", "Learning rate",
+            "Size of each correction of the actor, the network that acts.",
+            "1e-4 to 1e-3.",
+            "Too high: the behaviour jumps around. Too low: flat curves."},
+        {"critic_learning_rate", "Critic learning rate",
+            "Size of each correction of the two critics, the networks that score actions, and of the temperature.",
+            "1e-3; often a little above the learning rate of the actor.",
+            "Too high: the scores of the critics grow far too large."},
+        {"target_rate", "Target network rate",
+            "The critics learn to match a goal computed by slow copies of themselves, so that the goal does not move "
+            "at every step. This is the share of the way they follow at each optimizer step, for example half a percent.",
+            "0.005.",
+            "Lower it when the scores of the critics grow far too large; raise it when learning is steady but slow."},
+        {"max_gradient_norm", "Gradient norm limit",
+            "Cap on the size of one correction of a network; a larger one is scaled down to it. 0 turns it off.",
+            "0 (off).",
+            "Set 1 to 10 if the critic loss spikes."},
+        {"temperature", "Temperature",
+            "How much the agent is paid for trying different actions (its entropy: how random its actions are) next "
+            "to the reward. Automatic: SAC learns it. Fixed: it keeps the initial value.",
+            "automatic.",
+            "Fixed only to compare, or when the learned value settles at an extreme."},
+        {"initial_temperature", "Initial temperature",
+            "Value of the temperature at the start; the value kept when it is fixed.",
+            "0.1 (the papers start at 1).",
+            "Lower it when rewards are small: a high start inflates the scores of the critics, and the return can "
+            "drop for a while as they come down."},
+        {"entropy_per_action", "Target entropy per action",
+            "How random the learned temperature keeps the actions, for each action. Negative values are "
+            "normal: the lower, the more precise.",
+            "-1.",
+            "Raise it for more exploration, lower it for more precise actions."},
+        {"seed", "Seed",
+            "Fixes weights, exploration and the draws of the replay memory: two runs with the same seed and "
+            "settings are identical.",
+            "Any integer.",
+            "Compare settings over several seeds: one seed proves nothing."},
+    };
+    return entries;
+}
+
 std::vector<HelpEntry> const& PpoMetricHelp()
 {
     static std::vector<HelpEntry> const entries{
@@ -255,7 +334,7 @@ std::vector<HelpEntry> const& PpoMetricHelp()
             "If it grows steadily, the critic cannot follow: check the reward scale or lower the critic learning "
             "rate."},
         {"entropy", "Entropy",
-            "Width of the action distribution, summed over action components.",
+            "Width of the action distribution, summed over action components (SAC: measured on the actions it takes).",
             "Decreases slowly as the policy becomes confident.",
             "Check legal actions and sampled actions before changing the entropy bonus."},
         {"approx_kl", "Approximate KL",
@@ -295,10 +374,26 @@ std::vector<HelpEntry> const& PpoMetricHelp()
             "Share of the actions drawn at random during the collection of the update.",
             "Goes from initial_exploration to final_exploration.",
             "The training return includes these random actions: judge the agent by its evaluations."},
-        {"action_value_mean", "Mean action value (DQN)",
-            "Mean of the return the network expects for the actions it learned from.",
+        {"action_value_mean", "Mean action value",
+            "Score the networks give on average to the actions they learned from: the rewards they expect from there on.",
             "Rises, then settles near the discounted return really obtained.",
-            "Growing without limit: set loss to squared, lower the learning rate or raise target_every."},
+            "Growing without limit: lower the learning rate (DQN: set loss to squared or raise target_every; SAC: "
+            "lower target_rate)."},
+        {"temperature", "Temperature",
+            "How much the agent is paid for trying different actions, next to the reward. Learned: it falls when the "
+            "actions are already random enough.",
+            "Falls from its initial value, then settles.",
+            "Stuck near zero: the agent tries nothing new. Very large: trying things pays more than the rewards."},
+        {"actor_loss", "Actor loss",
+            "What the actor, the network that acts, tries to lower: the opposite of the critics' score, plus the price "
+            "of acting too predictably.",
+            "Falls as the expected return rises; its sign alone means little.",
+            "Use it to spot divergence. Judge learning by the returns."},
+        {"critic_loss", "Critic loss",
+            "How far the scores of the two critics are from their goal: the reward received plus the worth of what "
+            "follows (half the mean squared error).",
+            "Follows the scale of the rewards.",
+            "Growing steadily with the mean action value: the critics diverge; lower the critic learning rate."},
         {"max_approx_kl", "Largest approximate KL",
             "Largest approximate KL of the minibatches of the update.",
             "Below the target KL.",
