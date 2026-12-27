@@ -378,6 +378,15 @@ jobs:
           cmake --build "$game/build" --config $CONFIGURATION
           "$bin/ppokit-run" train --project "$game" --updates 80
           "$bin/ppokit-run" eval --project "$game" --suite storm_confirmation --best
+          # The booster of tutorials/catch-a-booster.md: it builds alone, and one network learns the whole flight in 300 updates.
+          if [ "$CONFIGURATION" = "Release" ]; then
+            game="$work/booster"
+            cp -r "$RUNNER_TEMP/ppostudio/share/PPOStudio/examples/booster" "$game"
+            cmake -S "$game" -B "$game/build" -DCMAKE_BUILD_TYPE=$CONFIGURATION -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/ppostudio"
+            cmake --build "$game/build" --config $CONFIGURATION
+            "$bin/ppokit-run" train --project "$game" --updates 300
+            "$bin/ppokit-run" eval --project "$game" --suite booster_confirmation --best
+          fi
           # The line that sorts parts from a video (convolutions and DQN): it builds alone, trains and is exported in C. Its
           # 60 updates take several minutes: a few are enough here, on Linux and in Release only.
           if [ "$RUNNER_OS" != "Windows" ] && [ "$CONFIGURATION" = "Release" ]; then
