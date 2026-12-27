@@ -413,7 +413,7 @@ std::vector<HelpEntry> const& PpoMetricHelp()
             "Share of the actions drawn at random during the collection of the update.",
             "Goes from initial_exploration to final_exploration.",
             "The training return includes these random actions: judge the agent by its evaluations."},
-        {"agreement", "Agreement with the teacher",
+        {"agreement", "Agreement",
             "On the episodes kept aside, how close the decisions of the copy are to those of its teacher. 1: always the same. 0: no "
             "better than always giving its average command. For a choice, the share of equal choices.",
             "Above 0.9; what matters in the end is the score on the tests.",
@@ -422,7 +422,7 @@ std::vector<HelpEntry> const& PpoMetricHelp()
             "Mean distance between the copy and its teacher on the decisions it learns from.",
             "Falls, then flattens.",
             "If it stays high, the network is too small, or the agent does not see what its teacher sees."},
-        {"validation_loss", "Loss on the episodes kept aside",
+        {"validation_loss", "Loss kept aside",
             "The same distance on episodes the copy did not learn from.",
             "Falls with the other, and stays close to it.",
             "Rising while the other falls: the copy learns its episodes by heart. Record more of them, or stop earlier."},

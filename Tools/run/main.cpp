@@ -100,6 +100,7 @@
 #include "stop_request.hpp"
 #include "xray_probe.hpp"
 #include "ppokit/editor/curriculum_document.hpp"
+#include "ppokit/editor/imitation_progress.hpp"
 #include "ppokit/editor/run_training_state.hpp"
 #include "ppokit/editor/trained_agents.hpp"
 #include "ppokit/artifacts/artifact.hpp"
@@ -3279,7 +3280,7 @@ void ScoreTeacher(RunSetup const& setup, ipc::Worker* control)
     {
         if (suite.everyUpdates == 0 || ScoresTeacher(ReportPath(setup, asked, suite.name), digest, suite)) continue;
         asked.suite = suite.name;
-        std::cout << "The score to reach, that of the teacher:\n";
+        std::cout << "The teacher plays the test first: its score is the one to reach.\n";
         (void)Evaluate(setup, asked, control);
     }
 }
@@ -3728,8 +3729,13 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         // A run that ends with its curriculum has no last update to count to.
         std::cout << "update " << updates << (options.untilCurriculum ? std::string() : "/" + std::to_string(target));
         if (setup.plan.Imitates())
-            std::cout << "  loss " << statistics.policyLoss << "  on the episodes kept aside " << statistics.valueLoss
-                      << "  agreement " << 100.0 * statistics.explainedVariance << " %" << std::endl;
+        {
+            std::cout << "  loss " << statistics.policyLoss;
+            // Without episodes kept aside both are measured on those learned from: no second loss to read.
+            if (setup.plan.imitation[core::ImitationParameter::ValidationEvery] != 0.0)
+                std::cout << "  on the episodes kept aside " << statistics.valueLoss;
+            std::cout << "  agreement " << 100.0 * statistics.explainedVariance << " %" << std::endl;
+        }
         else std::cout << "  episodes " << rewards.episodes << "  mean return "
                   << rewards.episodeReturnMean << "  explained variance " << statistics.explainedVariance
                   << std::endl;
@@ -3815,6 +3821,12 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             std::cout << "The selected curriculum stage passed at update " << updates << "." << std::endl;
             break;
         }
+    }
+    if (!nothingLeft && setup.plan.Imitates())
+    {
+        std::optional<editor::CopyScore> const score =
+            editor::ScoreOfCopy(runtime::LoadRunLog(project.Journal()), project.Evaluations(), project.Checkpoints());
+        if (score) std::cout << score->Sentence() << " (" << score->metric << " on '" << score->suite << "')\n";
     }
     if (!nothingLeft)
         std::cout << "Done. " << project.LatestCheckpoint().string() << " resumes training, "
@@ -4124,8 +4136,9 @@ std::unique_ptr<Actor> OpenSelectedPolicy(RunSetup const& setup, Options const& 
 {
     if (options.teacher)
     {
+        // Not a "Model" line: no trained model is loaded.
         selected = TeacherOf(setup);
-        AnnounceModel(setup, selected);
+        std::cout << "Teacher of " << selected.file.filename().u8string() << '\n';
         return std::make_unique<TeacherActor>();
     }
     std::unique_ptr<Actor> actor;
