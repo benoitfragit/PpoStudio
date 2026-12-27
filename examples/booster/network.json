@@ -1,0 +1,33 @@
+{
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "position": { "type": "input", "from": "observation.position" },
+      "speed": { "type": "input", "from": "observation.speed" },
+      "body": { "type": "input", "from": "observation.body" },
+      "features": { "type": "concat" },
+      "trunk": { "type": "mlp", "layers": 2, "width": 64, "activation": "relu" },
+      "commands": { "type": "categorical_head" }
+    },
+    "edges": [ ["position", "features.in1"], ["speed", "features.in2"], ["body", "features.in3"], ["features", "trunk"], ["trunk", "commands"] ]
+  },
+  "critic": {
+    "nodes": {
+      "position": { "type": "input", "from": "observation.position" },
+      "speed": { "type": "input", "from": "observation.speed" },
+      "body": { "type": "input", "from": "observation.body" },
+      "features": { "type": "concat" },
+      "trunk": { "type": "mlp", "layers": 2, "width": 64, "activation": "relu" },
+      "value": { "type": "value" }
+    },
+    "edges": [ ["position", "features.in1"], ["speed", "features.in2"], ["body", "features.in3"], ["features", "trunk"], ["trunk", "value"] ]
+  },
+  "components": ["booster_visualiser"],
+  "observers": {
+    "nodes": {
+      "flight": { "type": "input", "from": "world.flight" },
+      "watch": { "type": "component:booster_watch@1", "config": { "port": 47000, "rate": 60 } }
+    },
+    "edges": [ ["flight", "watch.flight"] ]
+  }
+}

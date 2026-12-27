@@ -1,0 +1,31 @@
+{
+  "schema": "ppokit.curriculum/1",
+  "id": "booster-start",
+  "block_updates": 1,
+  "stages": [
+    {
+      "name": "arms",
+      "payload": { "start": "arms" },
+      "promotion": { "source": "episode", "metric": "caught", "window": 100, "threshold": 0.8 }
+    },
+    {
+      "name": "turn",
+      "payload": { "start": "turn" },
+      "rehearsal_weights": { "arms": 1, "turn": 3 },
+      "promotion": { "source": "episode", "metric": "caught", "window": 100, "threshold": 0.8 }
+    },
+    {
+      "name": "flip",
+      "payload": { "start": "flip" },
+      "rehearsal_weights": { "arms": 1, "turn": 1, "flip": 4 },
+      "promotion": { "source": "episode", "metric": "caught", "window": 100, "threshold": 0.8 }
+    },
+    {
+      "name": "fall",
+      "payload": { "start": "fall" },
+      "rehearsal_weights": { "arms": 1, "flip": 1, "fall": 4 },
+      "auto_advance": false,
+      "promotion": { "source": "evaluation", "suite": "booster_validation", "metric": "caught.rate", "threshold": 0.98 }
+    }
+  ]
+}

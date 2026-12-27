@@ -1,0 +1,31 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "booster",
+  "namespace": "booster",
+  "observation": {
+    "position": { "fields": ["side", "height"] },
+    "speed": { "fields": ["side_speed", "vertical_speed"] },
+    "body": { "fields": ["tilt", "tilt_rate", "thrust", "fuel"] }
+  },
+  "actions": {
+    "engine": { "head": "categorical", "names": ["engine"], "categories": 3 },
+    "steer": { "head": "categorical", "names": ["steer"], "categories": 3 }
+  },
+  "rewards": {
+    "Catch": { "label": "Caught by the arms", "weight": 1.0 },
+    "Miss": { "label": "Missed, harder is worse", "weight": 1.0 },
+    "Path": { "label": "Close to a good approach", "weight": 1.0 }
+  },
+  "metrics": {
+    "caught": { "kind": "flag", "label": "Caught by the arms" },
+    "side_error": { "kind": "number", "label": "Distance to the middle of the arms", "unit": "m" },
+    "contact_speed": { "kind": "number", "label": "Speed at the arms", "unit": "m/s" },
+    "fuel_left": { "kind": "number", "label": "Fuel left", "unit": "%" }
+  },
+  "world": {
+    "flight": { "fields": ["side", "height", "side_speed", "vertical_speed", "tilt", "tilt_rate", "thrust", "wind", "end", "time", "fuel"] }
+  },
+  "scenario": {
+    "start": { "type": "enum", "values": ["arms", "turn", "flip", "fall"], "default": "fall" }
+  }
+}

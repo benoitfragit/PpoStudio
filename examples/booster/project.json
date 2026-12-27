@@ -1,0 +1,14 @@
+{
+  "schema": "ppokit.project/1",
+  "name": "booster",
+  "controlProtocol": "udp/1",
+  "program": {
+    "executable": "ppokit-run",
+    "train": ["train", "--project", "{project}", "--updates", "300", "--history-every", "10"],
+    "evaluate": ["eval", "--project", "{project}"],
+    "inference": ["play", "--project", "{project}"]
+  },
+  "libraries": { "environment": "booster_environment", "network": "ppokit_graph_network" },
+  "externalCurriculum": "curriculum.json",
+  "externalCurriculumProgress": "checkpoints/curriculum-status.json"
+}
