@@ -27,6 +27,7 @@ enum class DqnParameter : std::size_t
     LearningRate,
     TargetEvery,
     DoubleTargets,
+    Loss,
     MaxGradientNorm,
     InitialExploration,
     FinalExploration,
@@ -40,6 +41,16 @@ inline constexpr std::size_t DqnParameterCount = static_cast<std::size_t>(DqnPar
 /** @brief double_targets, off then on. */
 inline constexpr char const* DoubleTargetsChoices[] = {"off", "on"};
 
+/** @brief loss, in core::DqnLoss order. */
+inline constexpr char const* DqnLossChoices[] = {"huber", "squared"};
+
+/** @brief What an error of the network costs: the same up to 1; beyond, Huber grows straight and squared as its square. */
+enum class DqnLoss : std::size_t
+{
+    Huber,
+    Squared
+};
+
 /** @brief The catalog, in DqnParameter order. */
 inline constexpr std::array<PpoParameterSpec, DqnParameterCount> DqnParameterSpecs{{
     {"gamma", "Returns", 0.0, 1.0, 0.99, false, false},
@@ -51,6 +62,7 @@ inline constexpr std::array<PpoParameterSpec, DqnParameterCount> DqnParameterSpe
     {"learning_rate", "Step size", 1e-7, 1e-1, 1e-3, false, true},
     {"target_every", "Critic", 1.0, 10000000.0, 500.0, true, false},
     {"double_targets", "Critic", 0.0, 1.0, 1.0, true, false, DoubleTargetsChoices, 2},
+    {"loss", "Critic", 0.0, 1.0, 0.0, true, false, DqnLossChoices, 2},
     {"max_gradient_norm", "Step size", 0.0, 100.0, 10.0, false, false},
     {"initial_exploration", "Exploration", 0.0, 1.0, 1.0, false, false},
     {"final_exploration", "Exploration", 0.0, 1.0, 0.05, false, false},
@@ -79,6 +91,8 @@ public:
     {
         values_[static_cast<std::size_t>(parameter)] = Constrain(SpecOf(parameter), value);
     }
+
+    DqnLoss Loss() const noexcept { return static_cast<DqnLoss>(Whole(DqnParameter::Loss)); }
 
     /**
      * @brief Share of the actions drawn at random during the collection that follows `updates`

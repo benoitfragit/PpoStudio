@@ -36,7 +36,19 @@ An algorithm that is absent from `training.json` changes nothing: a file without
 One agent, one choice in a list (one `categorical` head), no memory block (`gru`, `lstm`) and no running normalisation of the
 observations. The outputs of the head are the values of the actions. The targets are those of
 [Mnih et al., 2015](https://doi.org/10.1038/nature14236), or of Double DQN
-([van Hasselt et al., 2016](https://arxiv.org/abs/1509.06461), the default), with the Huber loss.
+([van Hasselt et al., 2016](https://arxiv.org/abs/1509.06461), the default).
+
+`"loss"` says what an error of the network costs. Up to an error of 1, both choices are the same: half its square.
+
+- `"huber"`, the default: beyond 1, the cost grows straight, so the gradient no longer grows with the error.
+- `"squared"`: always half the square. The gradient follows the error, until `max_gradient_norm` (10 by default, 0 for no limit)
+  scales it down.
+
+Try `"squared"` when the metric `action_value_mean` grows without limit and the return stays low.
+This is what happens on CartPole-v1 with the settings of [CleanRL](https://docs.cleanrl.dev/rl-algorithms/dqn/), which
+uses the squared loss (without the half: twice our loss and gradient, which Adam almost cancels when `max_gradient_norm` is 0). Mean return of the last 100 training episodes after 500,000 steps, 10 trainings each: 9.6 with `"huber"`, 492.5 with
+`"squared"`, 488.7 published. With settings close to the defaults of PPOStudio, for 200,000 steps, we found no
+difference between the two (257 and 263, with a deviation near 90): the default stays `"huber"`.
 
 The replay memory is not written in the checkpoints: a resumed training fills it again before it learns as before, so it does not give the numbers of
 a training that was never stopped. Observations are shared between consecutive steps, but large pictures still

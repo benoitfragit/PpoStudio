@@ -12,6 +12,7 @@
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/core/dqn_settings.hpp"
 #include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/ppo_help.hpp"
 #include "ppokit/editor/run_health.hpp"
@@ -32,6 +33,7 @@
 #include <cmath>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -1385,9 +1387,20 @@ void TrainingDashboardView::DrawSettings()
     {
         return;
     }
-    for (auto const& [name, value] : log_->header.settings)
+    // Only DQN has a replay memory: its settings have their own names of choices and help.
+    auto const& settings = log_->header.settings;
+    std::string_view const replay = core::SpecOf(core::DqnParameter::ReplaySteps).name;
+    bool const dqn = std::any_of(settings.begin(), settings.end(), [&](auto const& setting) { return setting.first == replay; });
+    core::PpoParameterSpec const* const specs = dqn ? core::DqnParameterSpecs.data() : core::PpoParameterSpecs.data();
+    std::size_t const count = dqn ? core::DqnParameterCount : core::PpoParameterCount;
+    for (auto const& setting : settings)
     {
-        editor::HelpEntry const* const help = editor::FindHelp(name);
+        std::string const& name = setting.first;
+        double const value = setting.second;
+        auto const* const spec = std::find_if(specs, specs + count, [&](auto const& one) { return name == one.name; });
+        editor::HelpEntry const* const help = dqn && spec != specs + count
+            ? &editor::DqnParameterHelp()[static_cast<std::size_t>(spec - specs)]
+            : editor::FindHelp(name);
         ImGui::PushID(name.c_str());
         BeginSettingRow(help != nullptr ? help->title : name.c_str());
         if (help != nullptr)
@@ -1397,8 +1410,9 @@ void TrainingDashboardView::DrawSettings()
         SettingExplanation(help != nullptr ? help->what : nullptr);
         char text[32];
         std::snprintf(text, sizeof(text), "%g", value);
+        char const* const choice = spec != specs + count ? core::ChoiceName(*spec, value) : nullptr;
         ImGui::AlignTextToFramePadding();
-        MonoText(text, ImGui::GetStyleColorVec4(ImGuiCol_Text));
+        MonoText(choice != nullptr ? choice : text, ImGui::GetStyleColorVec4(ImGuiCol_Text));
         SettingState(SettingMark::None);
         ImGui::PopID();
     }

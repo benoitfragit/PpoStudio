@@ -407,15 +407,19 @@ def meet(place):
             "rollout_steps": 128, "environments": 2, "gradient_steps": 8, "seed": 3}})
         self.run_it("train", "--updates", "2", "--fresh")
         self.assertIn("exploration", self.journal()[-1]["ppo"])
+        # Rewards of 5: errors above 1, where the two losses differ.
+        self.write("task.json", dict(TASK, rewards={"Goal": {"weight": 5.0}}))
+        self.assertNotIn("loss", self.journal()[0]["settings"], "the Huber loss keeps the journals of 2.2")
         with tempfile.TemporaryDirectory() as folder:
             spec = pathlib.Path(folder) / "rates.json"
             spec.write_text(json.dumps({
                 "schema": "ppokit.sweep/1", "updates": 1, "seeds": [1, 2], "suite": "line_check",
-                "settings": [{"name": "base"}, {"name": "fast", "dqn": {"learning_rate": 0.01}}]}), encoding="utf-8")
+                "settings": [{"name": "base"}, {"name": "fast", "dqn": {"learning_rate": 0.01}},
+                             {"name": "squared", "dqn": {"loss": "squared"}}]}), encoding="utf-8")
             self.run_it("sweep", "--spec", str(spec))
             trained = {re.sub(rb'"(created|seed)":("[^"]*"|\d+)', b"", policy.read_bytes())
                        for policy in (pathlib.Path(folder) / "rates.sweep").glob("*/project/checkpoints/policy.ppokit")}
-            self.assertEqual(len(trained), 4, "a seed or a setting changed nothing")
+            self.assertEqual(len(trained), 6, "a seed or a setting changed nothing")
         self.assertIn("trains with DQN", self.run_it("tune", "--budget-updates", "16", code=1))
 
     def test_a_copy_of_the_project_keeps_its_python(self):

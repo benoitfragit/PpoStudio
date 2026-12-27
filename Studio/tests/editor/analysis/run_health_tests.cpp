@@ -229,6 +229,11 @@ void CurriculumIsNamedOnlyWhenTheRunHasOne(runtime::RunLog const& plateau)
     Check(Message(falling, "Episode return") == fall, "a fall without curriculum: " + Message(falling, "Episode return"));
     Check(Message(exploding, "Numerical stability").find("the rewards changed scale (a weight change) or the critic is diverging")
             != std::string::npos, "an exploding value loss without curriculum: " + Message(exploding, "Numerical stability"));
+    runtime::RunLog dqn = exploding;
+    for (runtime::UpdateRecord& update : dqn.updates) update.ppo.emplace_back("exploration", 0.05);
+    Check(Message(dqn, "Numerical stability").find("set loss to squared") != std::string::npos
+            && Message(dqn, "Numerical stability").find("critic") == std::string::npos,
+        "the advice for DQN names its own settings: " + Message(dqn, "Numerical stability"));
 
     // The same journals of a run that trains the stage 'trio', reached at update 21.
     auto const staged = [](runtime::RunLog log) {

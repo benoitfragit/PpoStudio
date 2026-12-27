@@ -366,8 +366,10 @@ NamedValues SettingsValues(schema::TrainingPlan const& plan)
     {
         // As for PPO, the runner writes the number of environments when there are several.
         auto const parameter = static_cast<core::DqnParameter>(index);
-        if (parameter != core::DqnParameter::Environments)
-            values.emplace_back(core::DqnParameterSpecs[index].name, plan.dqn[parameter]);
+        if (parameter == core::DqnParameter::Environments) continue;
+        // Added after 2.2: a training that does not use it keeps the journal it had.
+        if (parameter == core::DqnParameter::Loss && plan.dqn.Loss() == core::DqnLoss::Huber) continue;
+        values.emplace_back(core::DqnParameterSpecs[index].name, plan.dqn[parameter]);
     }
     return values;
 }

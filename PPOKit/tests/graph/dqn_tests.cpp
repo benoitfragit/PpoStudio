@@ -99,12 +99,14 @@ void OneStepFollowsThePapers()
     std::mt19937 rng(7);
     std::normal_distribution<float> normal;
     bool targetsDiffer = false;
+    bool beyondOne = false;
     for (int trial = 0; trial < 60; ++trial)
     {
         bool const twice = trial % 2 == 0;
+        bool const squared = trial % 4 >= 2;
         Project const project(Choice, Linear, std::string(R"("gamma": 0.9, "rollout_steps": 1, "replay_steps": 1, "minibatch": 1,
             "gradient_steps": 1, "learning_rate": 0.1, "target_every": 1000, "max_gradient_norm": 0, "double_targets": ")")
-                + (twice ? "on" : "off") + R"(", "seed": )" + std::to_string(trial + 1));
+                + (twice ? "on" : "off") + R"(", )" + (squared ? R"("loss": "squared", )" : "") + R"("seed": )" + std::to_string(trial + 1));
         DqnAlgorithm learner(project.Setup());
         // The first update moves the network away from its target, which stays the first network.
         Observation const seen{normal(rng), normal(rng)};
@@ -121,8 +123,9 @@ void OneStepFollowsThePapers()
             targetsDiffer = targetsDiffer || (!terminated && Largest(online) != Largest(frozen));
             double const target = static_cast<float>(reward) + (terminated ? 0.0 : 0.9 * frozen[best]);
             double const error = before[static_cast<std::size_t>(action)] - target;
-            double const loss = std::abs(error) <= 1.0 ? 0.5 * error * error : std::abs(error) - 0.5;
-            double const slope = std::clamp(error, -1.0, 1.0);
+            double const loss = squared || std::abs(error) <= 1.0 ? 0.5 * error * error : std::abs(error) - 0.5;
+            double const slope = squared ? error : std::clamp(error, -1.0, 1.0);
+            beyondOne = beyondOne || (squared && std::abs(error) > 1.5);
             double const norm = std::abs(slope) * std::sqrt(1.0 + seen[0] * seen[0] + seen[1] * seen[1]);
 
             AlgorithmStep step;
@@ -147,6 +150,7 @@ void OneStepFollowsThePapers()
         }
     }
     Check(targetsDiffer, "the trials tell double targets from the others");
+    Check(beyondOne, "and the squared loss from the Huber loss");
 }
 
 /** Two environments, more steps than the memory holds: the last ones are there, each with what followed it. */
