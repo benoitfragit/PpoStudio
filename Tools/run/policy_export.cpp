@@ -17,6 +17,7 @@
 #include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/graph/graph_learner.hpp"
 #include "ppokit/graph/team_graph_learner.hpp"
+#include "ppokit/schema/action_commands.hpp"
 
 #include <algorithm>
 #include <cfloat>
@@ -566,6 +567,14 @@ static float @p_priv_clip(float value, float low, float high)
         /* within the bounds */
     }
     return clipped;
+}
+
+)";
+
+constexpr char SquashHelper[] = R"(/* The command between the bounds of task.json: low + (high - low) (tanh(value) + 1) / 2. */
+static float @p_priv_squash(float value, float low, float high)
+{
+    return @p_priv_clip(low + ((high - low) * (0.5f * (tanhf(value) + 1.0f))), low, high);
 }
 
 )";
@@ -1275,9 +1284,14 @@ private:
         return detail::PolicyFloatLiteral(detail::ClipBound(group.upperBound), "a bound of action '" + group.name + "'");
     }
 
-    /** @brief The action of an inactive component and of a refused decision: 0, or the bound nearest to it. */
+    /** @brief The action of an inactive component and of a refused decision: 0, the bound nearest to it, or the middle with a tanh. */
     std::string NeutralLiteral(std::size_t axis) const
     {
+        if (schema::ActionGroup const* const mapped = detail::TanhGroup(*model_.task, axis))
+        {
+            return detail::PolicyFloatLiteral(schema::TanhCommand(0.F, static_cast<float>(mapped->lowerBound),
+                static_cast<float>(mapped->upperBound)), "a neutral action");
+        }
         schema::ActionGroup const* const group = detail::ClippedGroup(*model_.task, axis);
         return group == nullptr ? "0.0f"
                                 : detail::PolicyFloatLiteral(std::clamp(0.F, detail::ClipBound(group->lowerBound),
@@ -1358,6 +1372,13 @@ private:
             {
                 usesClip_ = true;
                 value = Name("clip") + "(" + value + ", " + LowerBound(*group) + ", " + UpperBound(*group) + ")";
+            }
+            else if (schema::ActionGroup const* const mapped = detail::TanhGroup(*model_.task, axis))
+            {
+                usesClip_ = true;
+                usesSquash_ = true;
+                ++squashed_;
+                value = Name("squash") + "(" + value + ", " + LowerBound(*mapped) + ", " + UpperBound(*mapped) + ")";
             }
             WhenActive(axis, {ActionOf(axis) + " = " + value + ";"});
         }
@@ -1460,6 +1481,13 @@ private:
         cost_.stateBytes = std::max<std::size_t>(memorySize_, 1) * FloatBytes;
         cost_.stackBytes += (memorySize_ + model_.task->actionSize) * FloatBytes;
         cost_.constantBytes += model_.task->actionSize * FloatBytes;
+        if (squashed_ != 0)
+        {
+            cost_.blocks.push_back({"'commands' (tanh)", 0, {}});
+            Operations().functions["tanhf"] += squashed_;
+            Operations().additions += 3 * squashed_;
+            Operations().multiplications += 2 * squashed_;
+        }
         if (!Normalized())
         {
             return;
@@ -1554,6 +1582,12 @@ private:
             }
         }
         std::ostringstream text;
+        if (group.mapping == schema::ActionMapping::Tanh)
+        {
+            text << "a continuous value, brought between " << group.lowerBound << " and " << group.upperBound
+                 << " by a tanh as in the training";
+            return text.str();
+        }
         bool const clipped = group.mapping == schema::ActionMapping::Clip;
         text << "a continuous value, " << (clipped ? "clipped to " : "not clipped; its bounds are ") << group.lowerBound
              << " .. " << group.upperBound << (clipped ? " as in the environment" : "");
@@ -1642,6 +1676,7 @@ private:
         helpers += usesLayerNorm_ ? LayerNormHelper : "";
         helpers += usesEmbedding_ ? EmbeddingHelper : "";
         helpers += usesClip_ ? ClipHelper : "";
+        helpers += usesSquash_ ? SquashHelper : "";
         helpers += usesGru_ || usesLstm_ ? RecurrentHelper : "";
         helpers += usesGru_ ? GruHelper : "";
         helpers += usesLstm_ ? LstmHelper : "";
@@ -1815,6 +1850,9 @@ private:
     bool usesLstm_ = false;
     bool usesMode_ = false;
     bool usesClip_ = false;
+    bool usesSquash_ = false;
+    /** @brief Components of the action that go through a tanh. */
+    std::size_t squashed_ = 0;
     bool usesConvolution_ = false;
     bool usesPool2d_ = false;
     bool usesPresence_ = false;
@@ -2013,6 +2051,18 @@ schema::ActionGroup const* detail::ClippedGroup(schema::TaskSchema const& task, 
             bool const clipped =
                 group.head == schema::ActionHead::Gaussian && group.mapping == schema::ActionMapping::Clip;
             return clipped ? &group : nullptr;
+        }
+    }
+    return nullptr;
+}
+
+schema::ActionGroup const* detail::TanhGroup(schema::TaskSchema const& task, std::size_t axis) noexcept
+{
+    for (schema::ActionGroup const& group : task.actions)
+    {
+        if (axis >= group.offset && axis < group.offset + group.Size())
+        {
+            return group.head == schema::ActionHead::Gaussian && group.mapping == schema::ActionMapping::Tanh ? &group : nullptr;
         }
     }
     return nullptr;

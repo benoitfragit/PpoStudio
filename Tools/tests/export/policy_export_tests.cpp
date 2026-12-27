@@ -29,6 +29,7 @@
 #include "ppokit/network/network_library.hpp"
 #include "ppokit/runtime/rollout.hpp"
 #include "ppokit/component/native_module.hpp"
+#include "ppokit/schema/action_commands.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/task_schema.hpp"
 #include "ppokit/schema/train_schema.hpp"
@@ -325,9 +326,11 @@ std::vector<float> PlayCompiled(std::string const& name, fs::path const& folder,
     return ran ? ReadFloats(folder / "actions.bin") : std::vector<float>{};
 }
 
-/** @brief Actions of the library as the environment applies them: clipped where task.json says so. */
+/** @brief Actions of the library as the environment receives them: clipped, or the command of a tanh, as task.json says. */
 void ClipAsTheEnvironment(schema::TaskSchema const& task, std::vector<float>& actions)
 {
+    schema::ActionCommands const commands(task);
+    for (std::size_t row = 0; row < actions.size(); row += task.actionSize) commands.Apply(&actions[row]);
     for (schema::ActionGroup const& group : task.actions)
     {
         if (group.head != schema::ActionHead::Gaussian || group.mapping != schema::ActionMapping::Clip)
@@ -596,6 +599,41 @@ constexpr char GruNetworks[] = R"({
     "edges": [ ["state", "middle"], ["middle", "value"] ]
   }
 })";
+
+constexpr char SquashTask[] = R"({
+  "schema": "ppokit.task/1", "name": "squash", "namespace": "ppokit::tests::squash_task",
+  "observation": { "state": { "fields": ["signal", "target"] } },
+  "actions": { "valve": { "head": "gaussian", "names": ["inlet", "outlet"], "bounds": [0.25, 7.5], "map": "tanh" },
+               "move":  { "head": "gaussian", "names": ["position"], "bounds": [-1, 1], "map": "clip" } },
+  "rewards": { "Tracking": { "label": "Distance to the target" }, "Switch": { "label": "Correct switch decision" } }
+})";
+
+constexpr char SquashNetworks[] = R"({
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "state": { "type": "input", "from": "observation.state" },
+      "seen":  { "type": "mlp", "layers": 2, "width": 8, "activation": "relu" },
+      "act":   { "type": "gaussian_head", "log_std": "state", "log_std_min": -20, "log_std_max": 2 }
+    },
+    "edges": [ ["state", "seen"], ["seen", "act"] ]
+  },
+  "critic": {
+    "nodes": { "state": { "type": "input", "from": "observation.state" }, "value": { "type": "value" } },
+    "edges": [ ["state", "value"] ]
+  }
+})";
+
+/** @brief "map": "tanh": the header returns the command, not the value the policy gives. */
+void CommandsOfATanh(bool compiler)
+{
+    std::string const header = ProveSingle("squash", WriteProject("squash_project", SquashTask, SquashNetworks), "squash", AsDrawn, compiler);
+    Check(Contains(header, "tanhf(value)") && Contains(header, "squash_priv_squash(")
+            && Contains(header, "a continuous value, brought between 0.25 and 7.5 by a tanh"),
+        "squash: the header holds the tanh and says so");
+    // A refused decision: the middle of the bounds, what a value of 0 gives.
+    Check(Contains(header, "3.875f, 3.875f, 0.0f"), "squash: the neutral action is the middle of the bounds");
+}
 
 void RecurrentPolicyWithAGru(bool compiler)
 {
@@ -1122,6 +1160,7 @@ int main()
         GaussianPolicyOfReach(compiler);
         CategoricalPolicyOfPong(compiler);
         RecurrentPolicyWithAGru(compiler);
+        CommandsOfATanh(compiler);
         EveryExportedBlock(compiler);
         ConvolutionsAndPooling(compiler);
         SetsAndAttention(compiler);

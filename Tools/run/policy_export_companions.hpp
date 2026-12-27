@@ -55,5 +55,7 @@ std::string InComment(std::string text);
 float ClipBound(double bound) noexcept;
 /** @brief The group of the component `axis` when the environment clips it to its bounds, else null. */
 schema::ActionGroup const* ClippedGroup(schema::TaskSchema const& task, std::size_t axis) noexcept;
+/** @brief The group of the component `axis` when its command is a tanh between its bounds; null otherwise. */
+schema::ActionGroup const* TanhGroup(schema::TaskSchema const& task, std::size_t axis) noexcept;
 
 } // namespace ppokit::tools::detail
