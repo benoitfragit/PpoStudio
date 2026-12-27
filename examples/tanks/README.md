@@ -57,9 +57,9 @@ Learning from scratch is one way. When a controller already does the job, the AI
 same. It takes seconds instead of minutes, and no reward. The environment holds the PID of the table below as its *teacher* (`Teacher` in `environment.cpp`).
 
 In Studio: open this folder, go to **Training**, choose **Imitation** as the learning algorithm, press **Record the teacher**, then **Train**. The
-curve shows the score of the copy, with that of the PID as a line. The settings of SAC are replaced: work on a copy of this folder to keep them.
+curve shows the score of the copy, with that of the PID as a line. The settings of SAC wait in `demonstrations/former.training.json`.
 
-From a terminal, put `{ "schema": "ppokit.train/1", "algorithm": "imitation" }` in `training.json` (keep the old file: it holds the settings of SAC), then:
+From a terminal, first keep the settings of SAC, `cp training.json sac.json`, then put `{ "schema": "ppokit.train/1", "algorithm": "imitation" }` in `training.json`, and:
 
 ```sh
 ppokit-run demonstrate --project . --episodes 100
@@ -90,6 +90,33 @@ The more it is shown, the closer it gets; with 100 episodes it stays about 4 % b
 
 It can copy the PID because it sees nearly all that the PID uses, first of all the running integral of each error: without it, a copy could not correct
 the wear of the pumps. The PID also uses how fast each level moves, which the agent does not see. That is a likely reason for the last few percent.
+
+## Then do better than the PID
+
+A copy stops at the level of its teacher. But it is a good place to start from: SAC can go on from it, and learn from the recorded episodes too, as if it had
+lived them.
+
+In Studio: once the copy is trained, **Training > Improve the copy**, then **Train**. From a terminal:
+
+```sh
+ppokit-run improve --project . --settings sac.json
+ppokit-run train --project . --fresh --updates 100 --history-every 10
+ppokit-run eval --project . --suite tanks_confirmation --best
+```
+
+What the copy brings, over five trainings of 160,000 decisions each, tested every 16,000. The 13,200 recorded decisions of the PID are not counted:
+
+| SAC starts from | Decisions to reach 0.88 cm on the validation suite, median | Level error on the confirmation suite (cm) | From one training to another |
+|---|---|---|---|
+| nothing | 80,000 | 0.861 | 0.842 to 0.894 |
+| **the copy, with the demonstrations** | **32,000** | **0.846** | 0.822 to 0.862 |
+| the copy alone | 48,000 | 0.876 | 0.861 to 0.888 |
+| the demonstrations alone | 48,000 | 0.855 | 0.844 to 0.867 |
+
+- **It learns faster.** Each of the five trainings reached 0.88 cm sooner than the one of the same seed that started from nothing.
+- **It does not clearly end better.** 0.846 against 0.861 is less than the difference between two trainings: five are too few to tell.
+- **Keep the demonstrations.** From the copy alone, SAC forgets part of what it copied during its first updates.
+- **PPO gains less.** From a copy it starts better, but after 160,000 decisions it was no better than from nothing (0.914 cm against 0.896, five trainings each).
 
 ## Results
 

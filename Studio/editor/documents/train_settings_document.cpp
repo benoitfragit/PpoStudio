@@ -7,6 +7,7 @@
 #include "ppokit/editor/train_settings_document.hpp"
 
 #include "ppokit/artifacts/atomic_file.hpp"
+#include "ppokit/demonstrations/demonstrations.hpp"
 #include "ppokit/schema/train_schema.hpp"
 
 #include <cmath>
@@ -280,7 +281,14 @@ void TrainSettingsDocument::Restore(State const& state)
 void TrainSettingsDocument::Save(std::filesystem::path const& path)
 {
     // Use the same validation as the learner, including relationships between PPO settings.
-    schema::ParseTrainingPlan(text_, path.filename().string());
+    if (schema::ParseTrainingPlan(text_, path.filename().string()).Imitates() && !savedText_.empty()
+        && !schema::ParseTrainingPlan(savedText_, path.filename().string()).Imitates())
+    {
+        std::filesystem::path const former = path.parent_path() / demonstrations::FormerTrainingFile;
+        std::filesystem::create_directories(former.parent_path());
+        artifacts::WriteFileAtomically(
+            former, [this](std::ostream& out) { out << savedText_; }, artifacts::AtomicWriteOptions{}, "former training.json");
+    }
     artifacts::WriteFileAtomically(
         path, [this](std::ostream& out) { out << text_; }, artifacts::AtomicWriteOptions{}, "PPOKit train.json");
     savedText_ = text_;

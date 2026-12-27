@@ -324,6 +324,34 @@ void EditsDqn()
     Check(document.Algorithm() == &dqn && !document.OwnIsSet(at(DqnParameter::Gamma)), "Reset to defaults keeps the algorithm");
 }
 
+void KeepsTheSettingsOfBeforeACopy()
+{
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit-former-settings";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    std::filesystem::path const former = folder / "demonstrations" / "former.training.json";
+    auto const algorithm = [](std::string_view name) {
+        for (ppokit::editor::AlgorithmEntry const& entry : ppokit::editor::AlgorithmCatalog())
+            if (name == entry.name) return &entry;
+        throw std::runtime_error("no such algorithm");
+    };
+    auto document = TrainSettingsDocument::Open(R"({ "schema": "ppokit.train/1", "algorithm": "sac", "sac": { "gamma": 0.95 } })", "training.json");
+    document.Save(folder / "training.json");
+    Check(!std::filesystem::exists(former), "a save that copies no teacher keeps nothing aside");
+    document.UseAlgorithm(algorithm("imitation"));
+    document.Save(folder / "training.json");
+    auto const read = [&former] {
+        std::ifstream in(former);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    Check(Contains(read(), "0.95") && Contains(read(), "\"sac\""), "the settings of SAC wait for the training after the copy");
+    std::string const kept = read();
+    document.SetOwn(0, algorithm("imitation")->specs[0].defaultValue);
+    document.Save(folder / "training.json");
+    Check(read() == kept, "another save of the imitation leaves them");
+    std::filesystem::remove_all(folder);
+}
+
 } // namespace
 
 int main()
@@ -339,6 +367,7 @@ int main()
         ExplainsTheValues();
         SharesTheRolloutBetweenEnvironments();
         EditsDqn();
+        KeepsTheSettingsOfBeforeACopy();
     }
     catch (std::exception const& error)
     {

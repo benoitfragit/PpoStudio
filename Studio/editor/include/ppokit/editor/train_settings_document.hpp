@@ -88,6 +88,8 @@ public:
     std::string const& Text() const noexcept { return text_; }
     /**
      * @brief Validates and writes Text() to `path` atomically; the document is then clean.
+     * @details When the project turns to imitation, the settings it had are first kept beside the demonstrations
+     * (demonstrations::FormerTrainingFile): the training that improves the copy takes them back.
      * @throws schema::SchemaError if the training parser refuses the settings.
      */
     void Save(std::filesystem::path const& path);

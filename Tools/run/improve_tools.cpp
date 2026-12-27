@@ -45,6 +45,15 @@ std::string FileWithoutRewards(schema::Project const& project, schema::TaskSchem
     return "";
 }
 
+/** @brief The settings the project had before it copied a teacher, when they are for this algorithm; else empty. */
+std::string FormerSettings(schema::Project const& project, std::string const& algorithm)
+{
+    fs::path const file = project.root / demonstrations::FormerTrainingFile;
+    if (!fs::exists(file)) return "";
+    std::string text = ReadFile(file);
+    return schema::ParseTrainingPlan(text, file.filename().string()).AlgorithmFor(false) == algorithm ? text : "";
+}
+
 } // namespace
 
 PreparedImprovement::PreparedImprovement(schema::Project const& project, schema::TaskSchema const& task,
@@ -85,14 +94,19 @@ PreparedImprovement::PreparedImprovement(schema::Project const& project, schema:
                 + algorithm_ + "\"");
         }
         written = Json::parse(text);
-        written["algorithm"] = algorithm_;
+        settings_ = request.settings.string();
+    }
+    else if (std::string const former = FormerSettings(project, algorithm_); !former.empty())
+    {
+        written = Json::parse(former);
+        settings_ = demonstrations::FormerTrainingFile;
     }
     else
     {
-        defaults_ = true;
         for (char const* const key : {"ppo", "optimizer", "probes"})
             if (copied.contains(key)) written[key] = copied.at(key);
     }
+    written["algorithm"] = algorithm_;
     Json improve = {{"policy", CopyPolicyFile}};
     if (algorithm_ == "sac")
     {
@@ -163,7 +177,8 @@ void PreparedImprovement::Describe(std::ostream& stream) const
     stream << ".\n";
     if (demonstrations_) stream << "It also learns from the demonstrations, as if it had lived them.\n";
     if (!withoutDemonstrations_.empty()) stream << "It does not learn from the demonstrations: " << withoutDemonstrations_ << ".\n";
-    if (defaults_)
+    if (!settings_.empty()) stream << "Its settings are those of " << settings_ << ".\n";
+    else
     {
         stream << "Its settings are the defaults of " << (algorithm_ == "sac" ? "SAC" : "PPO")
                << ". If you have better ones for this project in a file, give it with --settings FILE.\n";

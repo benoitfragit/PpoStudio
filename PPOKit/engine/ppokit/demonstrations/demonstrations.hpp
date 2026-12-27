@@ -35,6 +35,8 @@ namespace ppokit::demonstrations {
 
 /** @brief The folder of a project that holds its demonstrations. */
 inline constexpr char const* FolderName = "demonstrations";
+/** @brief The training.json the project had before it copied a teacher: Studio keeps it, and the training after the copy takes it. */
+inline constexpr char const* FormerTrainingFile = "demonstrations/former.training.json";
 /** @brief The column that numbers the episodes. */
 inline constexpr char const* EpisodeColumn = "episode";
 /** @brief The columns of what a decision was worth. */

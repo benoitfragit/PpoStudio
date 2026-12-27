@@ -344,7 +344,7 @@ struct OptionScope final
 constexpr OptionScope OptionScopes[] = {
     {"--project", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | TransferCommand | BenchCommand
             | DemonstrateCommand | ImproveCommand},
-    {"--control", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | DemonstrateCommand},
+    {"--control", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | DemonstrateCommand | ImproveCommand},
     {"--updates", TrainCommand | BenchCommand},
     {"--threads", TrainCommand | BenchCommand},
     {"--until-update", TrainCommand},

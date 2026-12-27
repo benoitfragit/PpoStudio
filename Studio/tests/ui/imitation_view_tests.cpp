@@ -115,6 +115,30 @@ void FromNothingToTrain(std::filesystem::path const& folder)
     Check(repairs == 0, "without a repair that would not help");
 }
 
+/** @brief The page of a training that goes on from a copy says so, and what it starts from. */
+void GoesOnFromTheCopy(std::filesystem::path const& folder)
+{
+    CopyCart(folder);
+    std::ofstream(folder / "training.json", std::ios::binary)
+        << R"({ "schema": "ppokit.train/1", "algorithm": "ppo", "improve": { "policy": "demonstrations/copy.ppokit" } })";
+    std::string page;
+    {
+        studio::ProjectWindow window(folder, {});
+        window.Show(Section::Training);
+        Frame(window);
+        Frame(window, &page);
+        Check(Contains(page, "Starting point") && Contains(page, "The agent starts from the copy.") && Contains(page, "Start from zero instead"),
+            "the page says where the agent starts: " + page);
+        Check(!Contains(page, "Improve the copy") && !Contains(page, "learns from the demonstrations"), "and nothing that is not so");
+    }
+    std::ofstream(folder / "training.json", std::ios::binary) << R"({ "schema": "ppokit.train/1" })";
+    studio::ProjectWindow window(folder, {});
+    window.Show(Section::Training);
+    Frame(window);
+    Frame(window, &page);
+    Check(!Contains(page, "Starting point"), "a training from zero does not speak of a copy");
+}
+
 } // namespace
 
 int main()
@@ -135,6 +159,7 @@ int main()
     {
         std::filesystem::path const root = std::filesystem::temp_directory_path() / "ppokit_imitation_view_tests";
         FromNothingToTrain(root / "cart");
+        GoesOnFromTheCopy(root / "improve");
         std::filesystem::remove_all(root);
     }
     catch (std::exception const& error)

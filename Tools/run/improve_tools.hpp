@@ -28,7 +28,7 @@ struct ImproveRequest final
     std::filesystem::path policy;
     /** @brief "ppo" or "sac"; empty: the one the networks of the project are made for. */
     std::string algorithm;
-    /** @brief A training.json whose settings the training takes; empty: the defaults of the algorithm. */
+    /** @brief A training.json whose settings the training takes; empty: demonstrations::FormerTrainingFile, else the defaults. */
     std::filesystem::path settings;
 };
 
@@ -68,7 +68,8 @@ private:
     /** @brief The demonstrations are remembered; else why not, when they could have been. */
     bool demonstrations_ = false;
     std::string withoutDemonstrations_;
-    bool defaults_ = false;
+    /** @brief Where the settings come from, when they are not the defaults of the algorithm. */
+    std::string settings_;
     bool kept_ = false;
 };
 

@@ -179,7 +179,7 @@ void OptionsBelongToTheirCommands()
         {"train --episodes 5", "--episodes applies only to play, timeline and demonstrate"},
         {"train --realtime", "--realtime applies only to play"},
         {"timeline --curriculum-stage no_such_stage", "--curriculum-stage applies only to train, eval and play"},
-        {"timeline --best", "--best applies only to eval, play and demonstrate"},
+        {"timeline --best", "--best applies only to eval, play, demonstrate and improve"},
         {"bench --suite s", "--suite applies only to eval, play and timeline"},
         {"bench --curriculum-stage s", "--curriculum-stage applies only to train, eval and play"},
         {"transfer --from f --updates 5", "--updates applies only to train and bench"},
@@ -749,6 +749,52 @@ void WriteText(fs::path const& path, std::string const& text)
 }
 
 /** @brief From a teacher to its copy, by the commands: recording, training, scores, and what must be left alone. */
+void ImprovesACopy(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "improve", 100.0);
+    std::string const at = " --project \"" + project.string() + "\"";
+    Json const copying{{"schema", "ppokit.train/1"}, {"algorithm", "imitation"}, {"imitation", {{"gradient_steps", 20}, {"minibatch", 32}}}};
+    WriteJson(project / "training.json", copying);
+    WriteSuite(project, "validation", ">= 0", 2);
+    std::string const before = ReadText(project / "training.json");
+    fs::path const folder = project / "demonstrations";
+    Check(Run("demonstrate --episodes 10" + at).code == 0 && Run("train --updates 2 --fresh" + at).code == 0, "a copy is made");
+
+    // A choice that cannot train the project changes nothing.
+    Outcome const refused = Run("improve --algorithm sac" + at);
+    Check(refused.code == 1 && ReadText(project / "training.json") == before && !fs::exists(folder / "copy.ppokit")
+            && !fs::exists(folder / "copy.training.json"),
+        "SAC refuses this network, and the project is as it was: " + refused.output);
+    WriteJson(root / "sac.json", Json{{"schema", "ppokit.train/1"}, {"algorithm", "sac"}});
+    Outcome const other = Run("improve --settings \"" + (root / "sac.json").string() + "\"" + at);
+    Check(other.code == 1 && Contains(other.output, "settings of \"sac\"") && ReadText(project / "training.json") == before,
+        "nor do the settings of another algorithm: " + other.output);
+
+    // Studio starts it with its control channel, as every command it runs.
+    Outcome const watched = Run("improve --control 1/none" + at);
+    Check(watched.code != 2 && !Contains(watched.output, "applies only to"), "the option of Studio is taken: " + watched.output);
+    Check(ReadText(project / "training.json") == before, "a Studio that does not answer changes nothing");
+
+    // The settings of before the copy, when they are for this algorithm.
+    WriteJson(folder / "former.training.json", Json{{"schema", "ppokit.train/1"}, {"ppo", {{"gamma", 0.9}}}});
+    Outcome const prepared = Run("improve" + at);
+    Json const written = ReadJson(project / "training.json");
+    Check(prepared.code == 0 && Contains(prepared.output, "with PPO") && Contains(prepared.output, "--fresh"),
+        "PPO goes on, as the network says: " + prepared.output);
+    Check(written.at("algorithm") == "ppo" && written.at("improve") == Json{{"policy", "demonstrations/copy.ppokit"}}
+            && written.at("ppo").at("gamma") == 0.9 && Contains(prepared.output, "former.training.json")
+            && ReadText(folder / "copy.training.json") == before,
+        "training.json starts from the copy, whose settings are kept: " + written.dump());
+    Outcome const twice = Run("improve" + at);
+    Check(twice.code == 1 && Contains(twice.output, "already goes on from a copy"), "once is enough: " + twice.output);
+
+    Outcome const trained = Run("train --updates 2 --fresh" + at);
+    Check(trained.code == 0 && Contains(trained.output, "The teacher plays the test first"),
+        "the agent is trained, and compared with the teacher: " + trained.output);
+    Check(Contains(ReadText(project / "checkpoints" / "metrics.jsonl"), "\"improve_critic_updates\":5"), "the journal says where it started");
+    Check(Run("train --updates 1" + at).code == 0, "and resumes");
+}
+
 void CopiesATeacher(fs::path const& root)
 {
     fs::path const project = MakeProject(root / "imitation", 100.0);
@@ -6339,6 +6385,7 @@ int main()
         PlayAndEvalAtAStage(root);
         EvaluationReplay(root);
         CopiesATeacher(root);
+        ImprovesACopy(root);
         OneEnvironmentIsUnchanged(root);
         SeveralEnvironmentsThreads(root);
         SeveralEnvironmentsResume(root);
