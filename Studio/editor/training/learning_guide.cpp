@@ -572,6 +572,10 @@ LearnerKind LearnerOf(runtime::RunLog const& log)
         {
             return LearnerKind::Team;
         }
+        if (name == "agreement")
+        {
+            return LearnerKind::Copy;
+        }
         if (name == "action_value_mean")
         {
             return LearnerKind::Replay;
@@ -602,6 +606,11 @@ std::string SpeedHint(TimeShares const& shares, LearnerKind learner)
         {
             return "The update takes " + amount + ", as usual with a replay memory: fewer optimizer steps per update "
                    "or a smaller network make it faster. More collection threads would not help.";
+        }
+        if (learner == LearnerKind::Copy)
+        {
+            return "The update takes " + amount + ", as it should: nothing is played while the agent copies its teacher. "
+                   "A smaller network or fewer corrections per update make it faster.";
         }
         return "The PPO update takes " + amount + ": fewer epochs or larger minibatches make it faster, a smaller "
                "network too. More collection threads would not help.";

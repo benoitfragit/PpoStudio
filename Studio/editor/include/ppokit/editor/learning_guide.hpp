@@ -215,6 +215,8 @@ enum class LearnerKind
     Team,
     /** @brief DQN or SAC: an update makes a chosen number of gradient steps on a replay memory. */
     Replay,
+    /** @brief Imitation: it learns from files and steps no environment. */
+    Copy,
 };
 
 /**
