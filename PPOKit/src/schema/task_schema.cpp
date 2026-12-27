@@ -563,9 +563,21 @@ ActionGroup ReadActionGroup(std::string const& name, Json const& value, InputLay
         {
             group.mapping = ActionMapping::None;
         }
+        else if (mapping == "tanh")
+        {
+            group.mapping = ActionMapping::Tanh;
+            // The commands are computed in float, as the actions are given.
+            auto const largest = static_cast<double>(std::numeric_limits<float>::max());
+            if (std::max({std::abs(group.lowerBound), std::abs(group.upperBound), group.upperBound - group.lowerBound}) > largest
+                || !(static_cast<float>(group.lowerBound) < static_cast<float>(group.upperBound)))
+            {
+                errors.Fail(path + ".bounds", "\"map\": \"tanh\" needs bounds that differ, and whose distance is finite, "
+                                              "in single precision");
+            }
+        }
         else
         {
-            errors.Fail(path + ".map", "expected \"clip\" or \"none\"");
+            errors.Fail(path + ".map", "expected \"clip\", \"none\" or \"tanh\"");
         }
     }
     return group;
@@ -1037,8 +1049,10 @@ std::uint64_t SemanticHash(TaskSchema const& schema)
     }
     for (auto const& group : schema.actions)
     {
-        fields.push_back(Json::array({group.mapping == ActionMapping::Clip, group.lowerBound, group.upperBound,
-            group.onZero}));
+        // "clip" and "none" keep the true and false they always had.
+        Json const mapping =
+            group.mapping == ActionMapping::Tanh ? Json("tanh") : Json(group.mapping == ActionMapping::Clip);
+        fields.push_back(Json::array({mapping, group.lowerBound, group.upperBound, group.onZero}));
         if (group.maskOffset)
         {
             // Which observation values forbid categories is part of the decision contract.

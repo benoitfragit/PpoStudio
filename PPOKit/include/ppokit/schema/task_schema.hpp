@@ -193,6 +193,11 @@ enum class ActionMapping : std::uint8_t
     Clip,
     /** @brief The sample is applied as is. */
     None,
+    /**
+     * @brief The program that steps the environment gives it lower + (upper - lower) * (tanh(sample) + 1) / 2:
+     *        always within the bounds. The learner keeps the sample.
+     */
+    Tanh,
 };
 
 /**
