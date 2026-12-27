@@ -523,13 +523,17 @@ private:
         double norm = 0.0;
     };
 
-    /** @brief Huber loss of the action taken: squared up to an error of 1, straight beyond. */
+    /**
+     * @brief Loss of the action taken: half the square of its error. With the Huber loss, straight
+     *        beyond an error of 1: the gradient no longer grows with the error.
+     */
     void AccumulateGradients(std::size_t first, std::size_t count, bool probed, Totals& totals)
     {
         for (std::size_t row = 0; row < count; ++row) nextRows_[row] = replay_.Observation(batch_[first + row]);
         Bind(online_, onlineInputs_, nextRows_.data(), count);
         if (probed && probes_ != nullptr) probes_->ObserveForward();
         std::fill(gradient_.begin(), gradient_.end(), 0.F);
+        bool const squared = settings_.Loss() == core::DqnLoss::Squared;
         for (std::size_t row = 0; row < count; ++row)
         {
             std::size_t const action = replay_.Action(batch_[first + row]);
@@ -537,13 +541,13 @@ private:
             double const target = targets_[first + row];
             double const error = value - target;
             double const size = std::abs(error);
-            totals.loss += size <= 1.0 ? 0.5 * error * error : size - 0.5;
+            totals.loss += squared || size <= 1.0 ? 0.5 * error * error : size - 0.5;
             totals.value += value;
             totals.target += target;
             totals.targetSquares += target * target;
             totals.errorSquares += error * error;
-            gradient_[row * actions_ + action] =
-                static_cast<float>(std::clamp(error, -1.0, 1.0) / static_cast<double>(batch_.size()));
+            double const slope = squared ? error : std::clamp(error, -1.0, 1.0);
+            gradient_[row * actions_ + action] = static_cast<float>(slope / static_cast<double>(batch_.size()));
         }
         online_.Backward(gradient_.data());
     }

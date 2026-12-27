@@ -287,8 +287,10 @@ void EditsDqn()
     Check(document.Algorithm() == &dqn && document.OwnValue(at(DqnParameter::Gamma)) == 0.5 && document.OwnIsSet(at(DqnParameter::Gamma))
             && !document.OwnIsSet(at(DqnParameter::Seed)) && !document.Dirty(), "a DQN file is read, and unchanged when opened");
     document.SetOwn(at(DqnParameter::DoubleTargets), 0.0);
+    document.SetOwn(at(DqnParameter::Loss), 1.0);
     document.SetOwn(at(DqnParameter::ReplaySteps), 30000.0);
-    Check(Contains(document.Text(), "\"double_targets\": \"off\"") && Contains(document.Text(), "\"replay_steps\": 30000")
+    Check(Contains(document.Text(), "\"double_targets\": \"off\"") && Contains(document.Text(), "\"loss\": \"squared\"")
+            && Contains(document.Text(), "\"replay_steps\": 30000")
             && Contains(document.Text(), "\"algorithm\": \"dqn\"") && Contains(document.Text(), "0.9"),
         "DQN parameters are written as training reads them, beside those of PPO");
     ppokit::schema::ParseTrainingPlan(document.Text(), "train.json");

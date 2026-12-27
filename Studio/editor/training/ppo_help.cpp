@@ -211,6 +211,11 @@ std::vector<HelpEntry> const& DqnParameterHelp()
             "are too optimistic.",
             "On, in most problems.",
             "Turn it off only to compare with the original DQN."},
+        {"loss", "Error measure (loss)",
+            "What an error of the network costs. huber: beyond an error of 1, a larger error does not push harder. squared: "
+            "the larger the error, the harder the push.",
+            "huber, or squared when the action values run away.",
+            "huber: in some games the action values grow without limit. squared: one huge reward can upset the learning."},
         {"max_gradient_norm", "Gradient norm limit",
             "Largest global norm of the gradients of one optimizer step; a larger one is scaled down to it. 0 turns "
             "it off.",
@@ -293,7 +298,7 @@ std::vector<HelpEntry> const& PpoMetricHelp()
         {"action_value_mean", "Mean action value (DQN)",
             "Mean of the return the network expects for the actions it learned from.",
             "Rises, then settles near the discounted return really obtained.",
-            "Growing without limit: lower the learning rate or raise target_every."},
+            "Growing without limit: set loss to squared, lower the learning rate or raise target_every."},
         {"max_approx_kl", "Largest approximate KL",
             "Largest approximate KL of the minibatches of the update.",
             "Below the target KL.",
