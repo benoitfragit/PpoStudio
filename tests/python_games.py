@@ -407,6 +407,8 @@ def meet(place):
             "rollout_steps": 128, "environments": 2, "gradient_steps": 8, "seed": 3}})
         self.run_it("train", "--updates", "2", "--fresh")
         self.assertIn("exploration", self.journal()[-1]["ppo"])
+        # Rewards of 5: errors above 1, where the two losses differ.
+        self.write("task.json", dict(TASK, rewards={"Goal": {"weight": 5.0}}))
         self.assertNotIn("loss", self.journal()[0]["settings"], "the Huber loss keeps the journals of 2.2")
         with tempfile.TemporaryDirectory() as folder:
             spec = pathlib.Path(folder) / "rates.json"

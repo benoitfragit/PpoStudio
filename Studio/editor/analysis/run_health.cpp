@@ -652,8 +652,11 @@ std::optional<HealthCard> ExplodingValueLossCard(runtime::RunLog const& log)
     card.health = Health::Watch;
     card.message = "The value loss grew more than a thousandfold in " + TrendSpan() + ": the rewards changed scale ("
         + (StageChanged(log) ? "the curriculum changed stage, " : "")
-        + "a weight change) or the critic is diverging. If the return falls too, lower the critic learning rate or "
-          "turn value normalization on.";
+        + (TrainsNoCritic(log)
+                ? "a weight change) or the action values run away. If the return falls too, set loss to squared, lower the "
+                  "learning rate or raise target_every."
+                : "a weight change) or the critic is diverging. If the return falls too, lower the critic learning rate or "
+                  "turn value normalization on.");
     return card;
 }
 

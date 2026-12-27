@@ -19,6 +19,7 @@
 #include "ppokit/runtime/writer_lock.hpp"
 #include "ppokit/runtime/weight_request.hpp"
 #include "ppokit/schema/project.hpp"
+#include "ppokit/schema/train_schema.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -687,6 +688,22 @@ int Run()
         std::string const settings = TabText(view, Tab::Settings);
         Check(Has(settings, "Read only: as at the start of this run.") && Has(settings, "Discount factor (gamma)"),
             "Settings: the run's hyper-parameters, read only: " + settings);
+        {
+            std::filesystem::path const dqnPath = std::filesystem::temp_directory_path() / "ppokit_dashboard_dqn_tests.jsonl";
+            std::filesystem::remove(dqnPath);
+            {
+                runtime::RunHeader dqn;
+                dqn.task = "choice";
+                dqn.settings = runtime::SettingsValues(ppokit::schema::ParseTrainingPlan(
+                    R"({"schema": "ppokit.train/1", "algorithm": "dqn", "dqn": {"loss": "squared"}})", "training.json"));
+                runtime::RunLogWriter const journal(dqnPath, dqn);
+            }
+            studio::TrainingDashboardView replay(dqnPath);
+            std::string const shown = TabText(replay, Tab::Settings);
+            Check(Has(shown, "Error measure (loss)") && Has(shown, "squared") && Has(shown, "Double DQN"),
+                "the settings of DQN have their titles, and its choices their names: " + shown);
+            std::filesystem::remove(dqnPath);
+        }
         view.SelectTab(Tab::Rewards);
         Frame(view);
     }
