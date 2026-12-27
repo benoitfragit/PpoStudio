@@ -1,0 +1,28 @@
+{
+  "schema": "ppokit.graph/2",
+  "components": ["tanks_visualiser"],
+  "actor": {
+    "nodes": {
+      "plant": { "type": "input", "from": "observation.plant" },
+      "trunk": { "type": "mlp", "layers": 2, "width": 64, "activation": "tanh" },
+      "pumps": { "type": "gaussian_head", "log_std": "state", "log_std_min": -4, "log_std_max": 0 }
+    },
+    "edges": [ ["plant", "trunk"], ["trunk", "pumps"] ]
+  },
+  "critic": {
+    "nodes": {
+      "plant": { "type": "input", "from": "observation.plant" },
+      "trunk": { "type": "mlp", "layers": 2, "width": 64, "activation": "tanh" },
+      "value": { "type": "value" }
+    },
+    "edges": [ ["plant", "trunk"], ["trunk", "value"] ]
+  },
+  "observers": {
+    "nodes": {
+      "plant":   { "type": "input", "from": "world.plant" },
+      "history": { "type": "input", "from": "world.history" },
+      "watch":   { "type": "component:tanks_watch@1", "config": { "port": 47000, "rate": 30 } }
+    },
+    "edges": [ ["plant", "watch.plant"], ["history", "watch.history"] ]
+  }
+}

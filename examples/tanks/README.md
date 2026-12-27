@@ -1,0 +1,107 @@
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->
+# tanks
+
+The quadruple-tank process, a classic bench for process control. Two pumps fill four tanks. Each pump sends a fifth of its water
+into one lower tank and the rest into the upper tank of the other side, which drains into the lower tank below it. The AI sets
+both pump voltages to hold the levels of the two lower tanks on set points that change.
+
+It is hard because most of a pump's water reaches the other side, and late: the process is "non-minimum phase", so a level first
+moves the wrong way. The plant also has what a real one has: noisy level transmitters, new set points during the episode, and
+pumps that are already a little worn and keep wearing.
+
+This is a simplified simulation, not a digital twin of any installation.
+
+In this folder, with PPOStudio installed in `$HOME/ppostudio`:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/ppostudio"
+cmake --build build --config Release
+ppokit-run train --project . --updates 260 --history-every 20
+ppokit-run eval --project . --suite tanks_confirmation --best
+./build/pi_controller .
+```
+
+The last command tunes the classical controllers and scores them on the same 200 episodes (about two minutes). With a
+multi-configuration generator (Visual Studio) it is `build\Release\pi_controller.exe`.
+
+| File | Contents |
+|---|---|
+| `plant.hpp` | the constants and the physics, shared by the game and its picture |
+| `environment.cpp` | the pumps, the transmitters, the set points, the wear and the rewards |
+| `visualiser.cpp` | what you see in the viewer |
+| `pi_controller.cpp` | the PI and PID controllers the AI is compared with |
+| `network.json` | the actor and the critic |
+
+## The process
+
+With `h` the four levels in metres and `v` the two voltages (equations of the `four_tank` model of
+[PC-Gym](https://arxiv.org/abs/2410.22093), MIT licence, after K. H. Johansson, *The quadruple-tank process*, 2000; no code
+of PC-Gym is used):
+
+```
+A dh1/dt = -a1 sqrt(2 g h1) + a3 sqrt(2 g h3) + g1 k1 v1
+A dh2/dt = -a2 sqrt(2 g h2) + a4 sqrt(2 g h4) + g2 k2 v2
+A dh3/dt = -a3 sqrt(2 g h3) + (1 - g2) k2 v2
+A dh4/dt = -a4 sqrt(2 g h4) + (1 - g1) k1 v1
+```
+
+`A` = 1 m², `a1..a4` = 0.0035, 0.0030, 0.0020, 0.0025 m², `k1` = 0.00085, `k2` = 0.00095 m³/s/V, `g1` = `g2` = 0.2,
+`g` = 9.81 m/s². A worn pump delivers `health x k v`.
+
+## The choices, and why
+
+| Choice | Value | Reason |
+|---|---|---|
+| Voltage | 0 to 10 V | At rest the lower levels then reach 36 cm and 43 cm. The action -1..1 maps to it, so that the first, untrained action is the middle. |
+| Tank height | 60 cm | At rest at 10 V tank 3 would reach 74 cm: a pump left at full power spills. |
+| Set points | levels at rest under 3 to 8 V (tank 1: 3 to 23 cm, tank 2: 4 to 27 cm) | Always reachable, even by pumps at 80 % health (8 V / 0.8 = 10 V). |
+| Decision period | 5 s | The tank time constants `(A/a) sqrt(2h/g)` are 50 to 90 s at 15 cm; the inverse response (right half plane zero near 0.037 rad/s) lasts about 27 s. |
+| Integration | RK4, 1 s | Far below the fastest time constant, also for a nearly empty tank. |
+| Episode | 400 decisions, 2000 s, four pairs of set points | A new pair about every 500 s (give or take 100 s): time enough to settle and hold. |
+| Sensor noise | 3 mm standard deviation on the four levels | 0.5 % of the span. |
+| Pump health | starts in 88 to 100 %, then only falls, by up to 6 % an episode | The controller does not see it. |
+| Pump energy | 370 W at 10 V, growing as the cube of the voltage | An assumption (pump affinity law), used for the metric only. |
+
+Everything random comes from the seed, and none of it depends on the actions. An evaluation episode depends only on the suite's
+seed and its place in the suite, so the AI and the classical controllers meet exactly the same episodes.
+
+The agent sees twelve values: the four measured levels, the two set points, the two errors, their running integrals (without
+which it could not correct the wear) and the two present voltages. It is rewarded for a small mean error of the two lower
+levels, and pays a little for voltages that jump and for tanks that spill.
+
+The metrics are the mean error of the two lower levels in centimetres (true levels, over the whole episode, transients
+included), the number of overflows and the pump energy.
+
+## The opponent
+
+Two loops, one per pump. The relative gain of (pump 1, tank 1) is `1 / (1 - (1-g1)(1-g2)/(g1 g2))` = -0.067: negative, so
+pump 1 holds tank 2 and pump 2 holds tank 1. Both loops have anti-windup (back-calculation), a set-point weight and a filter
+on the measurement. Three variants are searched in turn (3000 random draws, then a pattern search) on 64 episodes of seeds
+101 to 108, which are used neither for validation nor for confirmation: PI, PI with a share of static decoupling feedforward
+(the voltages that would hold the set points at rest, from the plant's model), and PID with the same.
+
+## Results
+
+On the confirmation suite (200 episodes, seeds 9001 to 9008), Linux, x86-64:
+
+| Controller | Level error (cm) | Overflows | Pump energy (Wh) |
+|---|---|---|---|
+| PI | 1.012 | 0 | 112.8 |
+| PI with feedforward | 1.011 | 0 | 112.8 |
+| **PID with feedforward** | **0.939** | 0 | 116.0 |
+| PPO, seed 1 | 0.806 | 0 | 129.4 |
+| PPO, seed 2 | 0.816 | 0 | 125.4 |
+| PPO, seed 3 | 0.828 | 0 | 145.2 |
+
+PPO here is 260 updates (3.3 million decisions, about three minutes on two cores), the policy kept being the best one of the
+validation suite. Against the PID, episode by episode, it is 0.11 to 0.13 cm lower (95 % interval about ±0.01 cm) and better in
+193 to 198 episodes of 200. It spends more pump energy, which no reward asks it to save.
+
+What these figures do not show:
+
+- PPO reads the four levels and the integrals; the loops of the PID read only their own lower level. A multivariable
+  controller (LQG, model predictive control) was not tried and could well do better than both loops, or than PPO.
+- Three training seeds, one plant, one set of disturbances. Nothing here says how the policy behaves on a plant whose
+  constants differ from these.
+- Set points are not announced in advance to any controller.

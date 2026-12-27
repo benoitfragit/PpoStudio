@@ -1,0 +1,16 @@
+{
+  "schema": "ppokit.train/1",
+  "ppo": {
+    "rollout_steps": 12800,
+    "environments": 32,
+    "minibatch": 256,
+    "epochs": 8,
+    "actor_learning_rate": 0.001,
+    "critic_learning_rate": 0.002,
+    "gamma": 0.98,
+    "lambda": 0.95,
+    "entropy_coefficient": 0.002,
+    "target_kl": 0.02,
+    "seed": 1
+  }
+}
