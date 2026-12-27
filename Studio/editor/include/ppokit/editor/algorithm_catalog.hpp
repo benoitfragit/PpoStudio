@@ -10,6 +10,7 @@
 
 #include "ppokit/core/ppo_parameter_specs.hpp"
 #include "ppokit/editor/ppo_help.hpp"
+#include "ppokit/schema/task_schema.hpp"
 
 #include <cstddef>
 #include <string>
@@ -34,6 +35,8 @@ struct AlgorithmEntry final
     std::vector<std::size_t> main;
     /** @brief What is wrong with the values together, in plain language; empty when they work together. */
     std::string (*check)(std::vector<double> const& values);
+    /** @brief Why this algorithm cannot learn `task`, in one short sentence; empty when it can. */
+    std::string (*refusal)(schema::TaskSchema const& task);
 };
 
 /** @brief The algorithms, in the order of the list. PPO is not one of them: its settings are core::PpoParameterValues. */

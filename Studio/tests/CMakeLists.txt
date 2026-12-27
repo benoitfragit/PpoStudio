@@ -108,3 +108,16 @@ add_test(NAME PPOKitRunAssistantTests COMMAND PPOKitRunAssistantTests)
 add_executable(PPOKitSeedComparisonTests editor/analysis/seed_comparison_tests.cpp)
 target_link_libraries(PPOKitSeedComparisonTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitSeedComparisonTests COMMAND PPOKitSeedComparisonTests)
+
+# SAC: its place in the list of algorithms, what a project lacks for it and the repairs; its journal.
+add_executable(PPOKitAlgorithmReadinessTests editor/training/algorithm_readiness_tests.cpp)
+target_link_libraries(PPOKitAlgorithmReadinessTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitAlgorithmReadinessTests COMMAND PPOKitAlgorithmReadinessTests)
+add_executable(PPOKitSacRunTests editor/analysis/sac_run_tests.cpp)
+target_link_libraries(PPOKitSacRunTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitSacRunTests COMMAND PPOKitSacRunTests)
+# What the Studio writes for SAC, read back by the parsers of ppokit-run.
+add_executable(PPOKitSacDocumentTests editor/documents/sac_document_tests.cpp)
+target_link_libraries(PPOKitSacDocumentTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitSacDocumentTests COMMAND PPOKitSacDocumentTests)
+set_tests_properties(PPOKitSacDocumentTests PROPERTIES SKIP_RETURN_CODE 77)

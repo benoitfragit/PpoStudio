@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ppokit::editor {
@@ -65,6 +66,35 @@ std::string WithActionKind(std::string const& taskText, std::string const& sourc
  *         the file is then unchanged.
  */
 void SaveActionKind(schema::Project const& project, std::string const& group, ActionKind const& kind);
+
+/** @brief "map" of a continuous action group of task.json, "clip" when absent. */
+std::string ActionMapOf(std::string_view taskText, std::string const& group);
+
+/**
+ * @brief The text of task.json with the "map" of continuous action groups changed, checked by the parser of
+ * ppokit-run.
+ * @param taskText Current text of task.json.
+ * @param source File name quoted in error messages.
+ * @param groups Names of continuous groups.
+ * @param map "clip", "tanh" or "none".
+ * @return The text unchanged when every group already has this map.
+ * @throws std::runtime_error for an unknown or not continuous group, or naming what the task parser refuses.
+ */
+std::string WithActionMap(std::string const& taskText, std::string const& source, std::vector<std::string> const& groups,
+    std::string const& map);
+
+/**
+ * @brief Changes the "map" of continuous action groups in the task.json of `project` (atomically).
+ * @return The text the file held, to put it back.
+ * @throws std::runtime_error as WithActionMap; the file is then unchanged.
+ */
+std::string SaveActionMap(schema::Project const& project, std::vector<std::string> const& groups, std::string const& map);
+
+/**
+ * @brief Puts `before` back in task.json, when the file still holds what `SaveActionMap` wrote over it.
+ * @return False, without writing, when the file was changed since.
+ */
+bool UndoTaskChange(schema::Project const& project, std::string const& before, std::string const& after);
 
 /**
  * @brief The saved models of `project` that a change of its task contract makes unusable:

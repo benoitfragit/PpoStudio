@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/train_settings_view.cpp
- * @brief Drawing of the PPO and DQN parameter editor of train.json.
+ * @brief Drawing of the PPO, DQN and SAC parameter editor of train.json.
  */
 #include "train_settings_view.hpp"
 
@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <exception>
 #include <iomanip>
 #include <optional>
@@ -114,7 +115,8 @@ bool UsedWith(PpoParameter parameter, core::PpoParameterValues const& values) no
 /** @brief Sizes that are usually powers of two get halve/double buttons. */
 bool IsSize(core::PpoParameterSpec const& spec) noexcept
 {
-    constexpr std::array<std::string_view, 4> Sizes{"rollout_steps", "minibatch", "replay_steps", "gradient_steps"};
+    constexpr std::array<std::string_view, 5> Sizes{
+        "rollout_steps", "minibatch", "replay_steps", "gradient_steps", "random_steps"};
     return std::find(Sizes.begin(), Sizes.end(), spec.name) != Sizes.end();
 }
 
@@ -275,6 +277,31 @@ void TrainSettingsView::Focus(core::PpoParameter parameter)
     {
         advancedShown_ = true;
     }
+}
+
+void TrainSettingsView::Focus(std::string const& setting)
+{
+    editor::AlgorithmEntry const* const algorithm = document_.Algorithm();
+    if (algorithm == nullptr)
+    {
+        if (std::optional<PpoParameter> const parameter = core::FindPpoParameter(setting)) Focus(*parameter);
+        return;
+    }
+    for (std::size_t index = 0; index < algorithm->count; ++index)
+    {
+        if (setting != algorithm->specs[index].name) continue;
+        focusedOwn_ = index;
+        scrollToFocused_ = true;
+        focusedRowY_.reset();
+        advancedShown_ = advancedShown_
+            || std::find(algorithm->main.begin(), algorithm->main.end(), index) == algorithm->main.end();
+    }
+}
+
+void TrainSettingsView::SetTask(schema::TaskSchema const& task)
+{
+    refusals_.clear();
+    for (editor::AlgorithmEntry const& entry : editor::AlgorithmCatalog()) refusals_.push_back(entry.refusal(task));
 }
 
 std::string TrainSettingsView::HeaderNote() const
@@ -527,7 +554,11 @@ namespace {
 /** @brief A number typed, halved or doubled; true when it changed. */
 bool DrawFactorField(double& value, float width, char const* format)
 {
-    ImGui::SetNextItemWidth(width - ImGui::GetFontSize() * FactorButtonsInEms);
+    // A long number, a replay memory of a million steps, widens its field rather than being cut.
+    std::array<char, 32> text{};
+    std::snprintf(text.data(), text.size(), format, value);
+    float const needed = ImGui::CalcTextSize(text.data()).x + ImGui::GetStyle().FramePadding.x * 2.F;
+    ImGui::SetNextItemWidth(std::max(width - ImGui::GetFontSize() * FactorButtonsInEms, needed));
     bool changed = NumberField("##value", value, format);
     ImGui::SameLine();
     if (ImGui::SmallButton("/2"))
@@ -634,9 +665,17 @@ void TrainSettingsView::DrawAlgorithm()
     if (ImGui::BeginCombo("##value", current != nullptr ? current->label : "PPO"))
     {
         if (ImGui::Selectable("PPO", current == nullptr)) document_.UseAlgorithm(nullptr);
-        for (editor::AlgorithmEntry const& entry : others)
+        for (std::size_t index = 0; index < others.size(); ++index)
         {
+            editor::AlgorithmEntry const& entry = others[index];
+            std::string const refusal = Refusal(index);
+            ImGui::BeginDisabled(!refusal.empty() && current != &entry);
             if (ImGui::Selectable(entry.label, current == &entry)) document_.UseAlgorithm(&entry);
+            ImGui::EndDisabled();
+            if (!refusal.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            {
+                ImGui::SetTooltip("%s", refusal.c_str());
+            }
         }
         ImGui::EndCombo();
     }
@@ -681,7 +720,9 @@ void TrainSettingsView::DrawOwnRow(editor::AlgorithmEntry const& algorithm, std:
     editor::HelpEntry const& help = algorithm.help()[index];
     std::string const footer = Footer(spec, GestureHint(spec));
     ImGui::PushID(spec.name);
-    BeginSettingRow(help.title, false);
+    bool const focused = focusedOwn_ == index;
+    BeginSettingRow(help.title, focused);
+    if (focused && scrollToFocused_) focusedRowY_ = ImGui::GetItemRectMin().y;
     HelpTooltip(help, footer);
     HelpMark(nullptr);
     HelpTooltip(help, footer);
@@ -690,6 +731,7 @@ void TrainSettingsView::DrawOwnRow(editor::AlgorithmEntry const& algorithm, std:
     if (DrawValue(spec, value))
     {
         document_.SetOwn(index, value, ImGui::IsItemActive() && !ImGui::IsItemActivated());
+        if (focused) focusedOwn_.reset();
     }
     bool const changed = document_.OwnIsSet(index) && document_.OwnValue(index) != spec.defaultValue;
     char const* const choice = core::ChoiceName(spec, spec.defaultValue);

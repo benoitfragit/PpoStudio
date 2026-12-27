@@ -494,6 +494,17 @@ std::vector<std::string> InputChoices(schema::TaskSchema const& task, Network ne
             choices.push_back("critic." + group.name);
         }
     }
+    // The critic of SAC judges an action: the whole vector, or one of its continuous groups.
+    if (network == Network::Critic)
+    {
+        std::vector<std::string> continuous;
+        for (schema::ActionGroup const& group : task.actions)
+        {
+            if (group.head == schema::ActionHead::Gaussian) continuous.push_back("action." + group.name);
+        }
+        if (continuous.size() == task.actions.size() && !continuous.empty()) choices.push_back("action");
+        choices.insert(choices.end(), continuous.begin(), continuous.end());
+    }
     if (network == Network::Observers)
     {
         if (task.world)

@@ -27,6 +27,12 @@ add_test(NAME PPOKitStudioSettingsTests COMMAND PPOKitStudioSettingsTests)
 add_executable(PPOKitStudioTuneTests tune_panel_tests.cpp)
 target_link_libraries(PPOKitStudioTuneTests PRIVATE ppokit_studio_view)
 add_test(NAME PPOKitStudioTuneTests COMMAND PPOKitStudioTuneTests)
+# SAC in the window: refusals, the action map and the repairs, on a copy of the cart example.
+add_executable(PPOKitStudioSacTests sac_view_tests.cpp)
+target_link_libraries(PPOKitStudioSacTests PRIVATE ppokit_studio_view)
+target_compile_definitions(PPOKitStudioSacTests PRIVATE PPOKIT_CART_PROJECT="${PROJECT_SOURCE_DIR}/examples/cart")
+add_test(NAME PPOKitStudioSacTests COMMAND PPOKitStudioSacTests)
+set_tests_properties(PPOKitStudioSacTests PROPERTIES SKIP_RETURN_CODE 77)
 # The project window and its overview run headless on a copy of the reach project.
 add_executable(PPOKitStudioProjectTests project_window_tests.cpp)
 target_link_libraries(PPOKitStudioProjectTests PRIVATE ppokit_studio_view nlohmann_json::nlohmann_json)
