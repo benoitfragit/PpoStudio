@@ -3,7 +3,7 @@
 [Documentation](README.md) › Architecture
 
 How PPOStudio is built, where each program starts, and what happens between a click on **Train** and a trained agent. It describes
-the sources of version 2.3.0, as they are.
+the sources of version 2.3.1, as they are.
 
 **In four sentences.** One program, `ppokit-run`, trains every project; Studio only starts it and reads what it writes.
 A game and the networks are two libraries, which `ppokit-run` loads through C interfaces. The networks, their gradients, Adam, PPO,

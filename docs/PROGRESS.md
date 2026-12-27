@@ -1,6 +1,6 @@
 # PPOStudio: current state
 
-Version 2.3.0. This file says, in a few lines, what works today and what is known not to.
+Version 2.3.1. This file says, in a few lines, what works today and what is known not to.
 The user documentation is on [the website](https://benoitfragit.github.io/ppostudio-production/manual.html).
 
 ## What is in place

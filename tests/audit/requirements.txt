@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# The references of the audit, at fixed versions: a difference then comes from PPOStudio.
+gymnasium==1.4.0
+numpy==2.5.5
+stable-baselines3==2.9.2
+torch==2.16.0

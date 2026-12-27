@@ -3162,13 +3162,6 @@ void PrintNextSteps(RunSetup const& setup, Options const& options)
               << std::endl;
 }
 
-/** @brief The files a training run owns: whoever holds their writer lock holds the run of the project. */
-std::vector<fs::path> TrainingOutputs(schema::Project const& project)
-{
-    return {project.Checkpoints() / "generation.json", project.LatestCheckpoint(), project.TrainingPolicy(),
-        project.Journal()};
-}
-
 /** @brief Takes the writer lock: at once, or once an eval or a play has finished the interrupted save it holds it for. */
 runtime::WriterLock HoldTraining(schema::Project const& project)
 {
@@ -3179,7 +3172,7 @@ runtime::WriterLock HoldTraining(schema::Project const& project)
     {
         try
         {
-            return runtime::WriterLock(TrainingOutputs(project));
+            return runtime::WriterLock(tools::TrainingOutputs(project));
         }
         catch (runtime::WriterLockHeld const&)
         {
@@ -3986,7 +3979,7 @@ std::unique_ptr<Actor> OpenSelectedPolicy(RunSetup const& setup, Options const& 
     try
     {
         bool const published = !options.best && (options.model.empty() || options.model == "LATEST");
-        if (published) runtime::ReadPublished(setup.project, TrainingOutputs(setup.project), open);
+        if (published) runtime::ReadPublished(setup.project, tools::TrainingOutputs(setup.project), open);
         else open();
     }
     catch (...)
@@ -4419,7 +4412,7 @@ std::unique_ptr<runtime::WriterLock> HoldHistory(schema::Project const& project)
 {
     try
     {
-        return std::make_unique<runtime::WriterLock>(TrainingOutputs(project));
+        return std::make_unique<runtime::WriterLock>(tools::TrainingOutputs(project));
     }
     catch (std::exception const& held)
     {

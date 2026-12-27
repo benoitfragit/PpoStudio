@@ -62,6 +62,9 @@ void RequireBuilt(schema::Project const& project);
  */
 void WriteText(std::filesystem::path const& path, std::string const& text, char const* what);
 
+/** @brief The files a training run owns: whoever holds their writer lock holds the run of the project. */
+std::vector<std::filesystem::path> TrainingOutputs(schema::Project const& project);
+
 /** @brief ". Available: a, b", the names of `suites` for a message, or that there is none. */
 std::string AvailableSuites(std::vector<eval::EvaluationSuite> const& suites);
 

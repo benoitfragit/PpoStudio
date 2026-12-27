@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # The packages people download: runtime and SDK, for Windows and Linux, 64 and 32 bits, Release and Debug.
 #
-# A tag v<major>.<minor>.<patch> builds the sixteen archives, uses each one on a machine that never had the sources, then
-# puts them in a release of ppostudio-production and in the catalog of the website, which offers that version only.
+# A tag v<major>.<minor>.<patch> builds the sixteen archives, uses each one on a machine that never had the sources, audits
+# the SDK (tests/audit), then puts them in a release of ppostudio-production and in the catalog of the website, which offers
+# that version only, with the results of its audit. When one of these fails, nothing is published.
 # The secret PPOSTUDIO_PRODUCTION_TOKEN allows it: a fine-grained token, "Contents: read and write" on ppostudio-production
 # alone. A pull request that changes the packaging, or "Run workflow", does the same without publishing: the archives stay
 # in the run for a few days.
@@ -208,8 +209,43 @@ jobs:
       - shell: bash
         run: python packaging/try_package.py packages/*.zip
 
+  # The quality of the very package that people download: docs/reference/audit.md.
+  audit:
+    needs: linux
+    name: Audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            tests/audit
+            tests/fixtures/team_graph
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-linux-x64-Release
+          path: packages
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      # PyTorch without its libraries for graphics cards, which weigh gigabytes.
+      - run: pip install --quiet --extra-index-url https://download.pytorch.org/whl/cpu -r tests/audit/requirements.txt
+      - name: Audit the SDK
+        run: |
+          mkdir sdk
+          tar -xzf packages/ppostudio-sdk-*-linux-x64-release.tar.gz -C sdk --strip-components=1
+          version=$(sed -n 's/^project(PPOStudio VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          python tests/audit/audit.py sdk --version "$version" --out quality.json
+      # Beside the packages, which the last job takes together.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-quality
+          path: quality.json
+          retention-days: 14
+          if-no-files-found: error
+
   publish:
-    needs: [try-linux, try-windows]
+    needs: [try-linux, try-windows, audit]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -219,7 +255,7 @@ jobs:
           pattern: packages-*
           path: packages
           merge-multiple: true
-      - name: The sixteen packages are there
+      - name: The sixteen packages are there, with their audit
         run: python3 packaging/publish.py packages --check
       - name: Give them to the website
         if: github.event_name == 'push'

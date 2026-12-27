@@ -6050,6 +6050,24 @@ void ExportHeader(fs::path const& root)
         "export: an output is required, the model is BEST or LATEST, and one selection is given");
     Outcome const badName = Run("export --name Reach-1" + at + to);
     Check(badName.code == 1 && Contains(badName.output, "C identifier"), "export: a prefix is a C identifier: " + badName.output);
+
+    // A weight changed after the save: refused as by play and eval, whichever way the policy is chosen.
+    fs::path const policy = project / "checkpoints" / "policy.ppokit";
+    std::string altered = Snapshot(policy.parent_path()).at("policy.ppokit");
+    std::size_t const digit = altered.find_last_of("0123456789");
+    altered[digit] = altered[digit] == '1' ? '2' : '1';
+    std::ofstream(policy, std::ios::binary) << altered;
+    for (std::string const selection : {"", " --model LATEST", " --policy checkpoints/policy.ppokit"})
+    {
+        fs::path const never = root / "export-out" / "altered.h";
+        Outcome const mismatch = Run("export" + selection + at + " --output \"" + never.string() + "\"");
+        Check(mismatch.code == 1 && Contains(mismatch.output, "generation digest mismatch") && !fs::exists(never),
+            "export: a policy changed after its save is refused," + selection + ": " + mismatch.output);
+    }
+    fs::path const copy = root / "copied.ppokit";
+    fs::copy_file(policy, copy);
+    Check(Run("export --policy \"" + copy.string() + "\"" + at + to).code == 0,
+        "export: a file that no training published has nothing to be compared with");
 }
 
 int main()

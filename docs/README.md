@@ -8,6 +8,7 @@ These pages are for those who change PPOStudio. The user documentation is on [th
 | how to build it, and the options | [Build from the sources](install.md) |
 | where things are in the sources | [Repository layout](reference/repository.md) |
 | how to add a learning algorithm, and how the processor is used | [Algorithms and computation](reference/algorithms.md) |
+| what is checked before a version is published | [The audit](reference/audit.md) |
 | what works today, and the known limits | [Current state](PROGRESS.md) |
 | what changed in each version | [Releases](releases) |
 | how the packages are made and published | [The download packages](../packaging/README.md) |
