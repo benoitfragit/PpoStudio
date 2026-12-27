@@ -765,7 +765,8 @@ void CopiesATeacher(fs::path const& root)
     Outcome const recorded = Run("demonstrate --episodes 10" + at);
     Check(recorded.code == 0 && Contains(recorded.output, "Recorded 10 episodes"), "the teacher is recorded: " + recorded.output);
     Outcome const checked = Run("demonstrations" + at);
-    Check(checked.code == 0 && Contains(checked.output, "10 episodes to learn from") && Contains(checked.output, "observation.target.dx  -"),
+    Check(checked.code == 0 && Contains(checked.output, "10 episodes to learn from") && Contains(checked.output, "observation.target.dx  -")
+            && Contains(checked.output, "action.move.vx  -1 to 1"),
         "the files are described, with the range of each column: " + checked.output);
 
     Outcome const trained = Run("train --updates 4 --fresh" + at);

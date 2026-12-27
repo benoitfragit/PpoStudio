@@ -1205,7 +1205,7 @@ HealthCard AgreementCard(runtime::RunLog const& log)
     else
     {
         card.health = Health::Watch;
-        card.message = "It does not follow its teacher even where it learned from it. The agent may not see everything the teacher "
+        card.message = "Its decisions still differ from those of its teacher. The agent may not see everything the teacher "
                        "uses (Observations of the task), or the network is too small.";
     }
     return card;

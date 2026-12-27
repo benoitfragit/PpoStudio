@@ -137,16 +137,20 @@ int CheckDemonstrations(schema::Project const& project)
               << ":\n";
     PrintDemonstrations(std::cout, lines, task);
     // A file in another unit reads without a fault: its values, side by side with those of the environment, show it.
-    std::cout << "What the agent is shown, from the smallest to the largest value:\n";
+    std::cout << "Each column, from its smallest to its largest value:\n";
     std::vector<std::string> const names = demonstrations::ColumnNames(task);
-    for (std::size_t value = 0; value < task.observation.size; ++value)
+    for (std::size_t value = 0; value < names.size(); ++value)
     {
-        float smallest = lines.Observation(0)[value];
+        auto const read = [&](std::size_t line) {
+            return value < task.observation.size ? lines.Observation(line)[value]
+                                                 : lines.Command(line)[value - task.observation.size];
+        };
+        float smallest = read(0);
         float largest = smallest;
         for (std::size_t line = 1; line < lines.Lines(); ++line)
         {
-            smallest = std::min(smallest, lines.Observation(line)[value]);
-            largest = std::max(largest, lines.Observation(line)[value]);
+            smallest = std::min(smallest, read(line));
+            largest = std::max(largest, read(line));
         }
         std::cout << "  " << names[value] << "  " << smallest << " to " << largest << '\n';
     }

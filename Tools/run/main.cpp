@@ -4491,11 +4491,13 @@ int Demonstrate(RunSetup const& setup, Options const& options, ipc::Worker* cont
     if (setup.task.maximumAgents > 1) throw UsageError("demonstrate records one agent, and this project is a team");
     for (eval::EvaluationSuite const& suite : setup.suites)
     {
-        // A Python game starts episode e of the seed s with s x 1000003 + e (ResetEvaluation): those are refused too.
+        // A Python game starts episode e of the seed s with s x 1000003 + e, folded to 31 bits (PythonSeed): refused too.
+        auto const folded = [](std::uint64_t seed) { return (seed ^ (seed >> 32U)) & 0x7FFFFFFFU; };
         bool const played = std::any_of(suite.seeds.begin(), suite.seeds.end(), [&](std::uint64_t seed) {
-            std::uint64_t const first = seed * 1000003U;
-            return options.demonstrationSeed == seed
-                || (options.demonstrationSeed >= first && options.demonstrationSeed - first < suite.episodesPerSeed);
+            if (options.demonstrationSeed == seed) return true;
+            for (std::uint64_t episode = 0; episode < suite.Episodes(); ++episode)
+                if (folded(options.demonstrationSeed) == folded(seed * 1000003U + episode)) return true;
+            return false;
         });
         if (played)
             throw UsageError("--seed " + std::to_string(options.demonstrationSeed) + " is a seed of the suite '" + suite.name

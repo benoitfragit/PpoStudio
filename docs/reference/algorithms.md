@@ -159,7 +159,7 @@ written 1. A file in centimetres would read without a fault and teach nonsense. 
 
 The order of the columns is free, and columns with other names are ignored and listed. The separator is a comma, a semicolon or a tab;
 with one of the last two, `0,5` is read as 0.5. Do not write a thousands
-separator: `1,234` is then 1.234. Without the column `episode` the whole file is one episode, and nothing can be kept aside to check the copy. Another missing column, an empty cell, a value that is not a number or a command beyond its bounds is refused.
+separator: `1,234` is then 1.234. Without the column `episode` the whole file is one episode. At least two episodes are needed to keep one aside and check the copy. Another missing column, an empty cell, a value that is not a number or a command beyond its bounds is refused.
 
 ## The tanh map
 
