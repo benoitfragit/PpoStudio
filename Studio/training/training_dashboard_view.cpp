@@ -113,7 +113,7 @@ void PlotAccent(editor::Series const& series)
     }
     ImPlot::SetNextLineStyle(PrimaryAccent);
     // A first point alone makes no line: it is marked, or the plot looks empty.
-    PlotCurve(series.label.c_str(), series, ImPlotLineFlags_None, series.values.size() == 1 ? ImPlotMarker_Circle : ImPlotMarker_None);
+    PlotCurve(series.label.c_str(), series, ImPlotLineFlags_SkipNaN, series.values.size() == 1 ? ImPlotMarker_Circle : ImPlotMarker_None);
 }
 
 /**
