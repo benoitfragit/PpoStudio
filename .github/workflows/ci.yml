@@ -483,8 +483,8 @@ jobs:
             audit_suite pong_validation 32  # 8 other seeds x 4 episodes
           fi
 
-      # The learner against published scores: the three shortest games of the public benchmark, four trainings each, whose seeds
-      # are fixed. It fails when a mean is below its reference. The seven games are played on the packages of each version, by
+      # The learner against published scores: the three shortest games of the public benchmark, four trainings each, two for SAC,
+      # which takes longest (this job must end within its 45 minutes). The seeds are fixed. It fails when a mean is below its reference. The seven games are played on the packages of each version, by
       # the workflow of the website.
       - name: Play CartPole, Acrobot and Pendulum against published scores (Linux)
         if: runner.os == 'Linux' && env.CONFIGURATION == 'Release'
@@ -493,7 +493,9 @@ jobs:
         run: |
           "$RUNNER_TEMP/python/bin/python" -m pip install --quiet -r build-website/benchmarks/requirements.txt
           "$RUNNER_TEMP/python/bin/python" build-website/benchmarks/run.py --sdk "$RUNNER_TEMP/ppostudio" \
-            --games CartPole-v1 Acrobot-v1 "Pendulum-v1 SAC" --seeds 4 | tee -a "$GITHUB_STEP_SUMMARY"
+            --games CartPole-v1 Acrobot-v1 --seeds 4 | tee -a "$GITHUB_STEP_SUMMARY"
+          "$RUNNER_TEMP/python/bin/python" build-website/benchmarks/run.py --sdk "$RUNNER_TEMP/ppostudio" \
+            --games "Pendulum-v1 SAC" --seeds 2 | tee -a "$GITHUB_STEP_SUMMARY"
 
       # A manual validation handoff only: reuse the existing install and Pong replay.
       - name: Stage the Windows Pong Viewer validation bundle
