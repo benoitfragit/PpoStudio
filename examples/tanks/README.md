@@ -54,12 +54,12 @@ cc -std=c99 -O2 tanks_test.c -o tanks_test -lm
 ## Copy the PID instead
 
 Learning from scratch is one way. When a controller already does the job, the AI can also **copy** it: it watches the PID work, then does the
-same. It takes seconds instead of minutes, and no reward. The environment holds the PID of the table below as its *teacher* (`Teacher` in `environment.cpp`).
+same. It takes seconds instead of minutes, and it needs no reward to learn. The environment holds the PID of the table below as its *teacher* (`Teacher` in `environment.cpp`).
 
 In Studio: open this folder, go to **Training**, choose **Imitation** as the learning algorithm, press **Record the teacher**, then **Train**. The
 curve shows the score of the copy, with that of the PID as a line. The settings of SAC wait in `demonstrations/former.training.json`.
 
-From a terminal, first keep the settings of SAC, `cp training.json sac.json`, then put `{ "schema": "ppokit.train/1", "algorithm": "imitation" }` in `training.json`, and:
+From a terminal, first keep the settings of SAC, `cp training.json sac.json`. Then replace all of `training.json` with `{ "schema": "ppokit.train/1", "algorithm": "imitation" }`, and:
 
 ```sh
 ppokit-run demonstrate --project . --episodes 100
@@ -68,7 +68,7 @@ ppokit-run eval --project . --suite tanks_confirmation --best
 ppokit-run eval --project . --suite tanks_confirmation --teacher
 ```
 
-`demonstrations/teacher.csv` holds what was recorded, in the scale of the agent. To write such a file from your own controller:
+`demonstrations/teacher.csv` holds what was recorded. You have nothing to do with it here. If one day you write such a file from your own controller, mind the scales:
 
 | Column | Scale |
 |---|---|
@@ -77,7 +77,7 @@ ppokit-run eval --project . --suite tanks_confirmation --teacher
 | `integral1`, `integral2` | sum of the errors x 15 s, in m s, kept between -3 and 3 |
 | `command1`, `command2`, and the actions `pump1`, `pump2` | volts / 5 - 1 |
 
-The two last lines give the level error of the copy, then that of the PID. Five trainings for each number of demonstrations, on the 200 confirmation episodes:
+The last two commands above give the level error of the copy, then that of the PID. Five trainings for each number of demonstrations, on the 200 confirmation episodes:
 
 | Episodes shown | Level error of the copy (cm), PID: 0.935 | From one training to another |
 |---|---|---|
@@ -93,7 +93,7 @@ the wear of the pumps. The PID also uses how fast each level moves, which the ag
 
 ## Then do better than the PID
 
-A copy stops at the level of its teacher. But it is a good place to start from: SAC can go on from it, and learn from the recorded episodes too, as if it had
+A copy does at best about as well as its teacher. But it is a good place to start from: SAC can go on from it, and learn from the recorded episodes too, as if it had
 lived them.
 
 In Studio: once the copy is trained, **Training > Improve the copy**, then **Train**. From a terminal:
@@ -103,6 +103,8 @@ ppokit-run improve --project . --settings sac.json
 ppokit-run train --project . --fresh --updates 100 --history-every 10
 ppokit-run eval --project . --suite tanks_confirmation --best
 ```
+
+The second command takes about two minutes on one core. The last one prints the level error: near 0.85 cm, against 0.935 for the PID.
 
 What the copy brings, over five trainings of 160,000 decisions each, tested every 16,000. The 13,200 recorded decisions of the PID are not counted:
 
@@ -115,7 +117,7 @@ What the copy brings, over five trainings of 160,000 decisions each, tested ever
 
 - **It learns faster.** Each of the five trainings reached 0.88 cm sooner than the one of the same seed that started from nothing.
 - **It does not clearly end better.** 0.846 against 0.861 is less than the difference between two trainings: five are too few to tell.
-- **Keep the demonstrations.** From the copy alone, SAC forgets part of what it copied during its first updates.
+- **The demonstrations matter.** `improve` uses them by itself, so keep the folder. From the copy alone, SAC forgets part of what it copied during its first updates.
 - **PPO gains less.** From a copy it starts better, but after 160,000 decisions it was no better than from nothing (0.914 cm against 0.896, five trainings each).
 
 ## Results

@@ -696,7 +696,7 @@ public:
         if (updates != 0 && Joint())
         {
             throw std::invalid_argument("PPOKit graph learner: the critic shares blocks with the actor (network.json \"share\"), so "
-                                        "it cannot learn alone first: remove the sharing");
+                                        "it cannot learn alone first: remove the sharing, or write \"critic_updates\": 0 in \"improve\" of training.json");
         }
         heldUpdates_ = updates;
     }

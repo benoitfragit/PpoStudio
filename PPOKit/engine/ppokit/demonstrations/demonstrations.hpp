@@ -53,8 +53,10 @@ struct File final
     std::vector<std::string> ignored;
     /** @brief False without a column "episode": its lines are one episode. */
     bool namesEpisodes = true;
-    /** @brief True with the columns "reward" and "end". */
+    /** @brief True with the columns "reward" and "end", and nothing in them that cannot be used. */
     bool tellsRewards = false;
+    /** @brief Why not, to be said after the name of the file; empty when it does. A copy needs neither. */
+    std::string withoutRewards;
 };
 
 /** @brief Consecutive lines, from the start of an episode to its end. */

@@ -338,10 +338,9 @@ private:
         {
             task_ = setup.task;
             demonstrations_.emplace(demonstrations::LoadDemonstrations(setup.project, setup.task));
-            criticSteps_ = improvement.criticUpdates * settings_.Whole(core::SacParameter::GradientSteps);
             Remember();
         }
-        else heldUpdates_ = setup.plan.UpdatesBeforeLearning() + improvement.criticUpdates;
+        criticSteps_ = improvement.criticUpdates * settings_.Whole(core::SacParameter::GradientSteps);
     }
 
     /** @brief The demonstrations, if any, in an empty memory. */
@@ -574,8 +573,9 @@ private:
         if (actorProbes_ != nullptr) actorProbes_->Reset();
         if (criticProbes_ != nullptr) criticProbes_->Reset();
         Totals totals;
-        if (criticOptimizer_.StepCount() == 0) TeachCritics();
-        bool const held = updates_ < heldUpdates_;
+        if (demonstrations_ && criticOptimizer_.StepCount() == 0) TeachCritics();
+        // Counted in steps of the critics, which a checkpoint keeps: a resume fills its memory again, and goes on from there.
+        bool const held = criticOptimizer_.StepCount() < criticSteps_;
         for (std::size_t step = 0; step < steps; ++step)
         {
             Draw();
@@ -922,7 +922,6 @@ private:
     schema::TaskSchema task_;
     std::optional<demonstrations::Demonstrations> demonstrations_;
     std::size_t criticSteps_ = 0;
-    std::uint64_t heldUpdates_ = 0;
     bool updateFailed_ = false;
     graph::Parallel* parallel_ = nullptr;
     graph::GraphProbes* actorProbes_ = nullptr;

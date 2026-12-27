@@ -775,13 +775,26 @@ void ImprovesACopy(fs::path const& root)
     Check(watched.code != 2 && !Contains(watched.output, "applies only to"), "the option of Studio is taken: " + watched.output);
     Check(ReadText(project / "training.json") == before, "a Studio that does not answer changes nothing");
 
+    // What the recording counted, and what the training would pay.
+    Json paid = ReadJson(project / "task.json").at("rewards");
+    Json weights = Json::object();
+    for (auto const& [name, channel] : paid.items()) weights[name] = 3.5;
+    WriteJson(root / "weights.json", weights);
+    std::string const weighted = " --reward-weights \"" + (root / "weights.json").string() + "\"";
+    Check(Run("demonstrate --episodes 10 --name weighted" + weighted + at).code == 0, "a recording with other weights");
+    for (auto const& [name, weight] : ReadJson(folder / "weighted.json").at("reward_weights").items())
+        Check(weight == 3.5, "which it says: " + name);
+    fs::remove(folder / "weighted.csv");
+    fs::remove(folder / "weighted.json");
+
     // The settings of before the copy, when they are for this algorithm.
-    WriteJson(folder / "former.training.json", Json{{"schema", "ppokit.train/1"}, {"ppo", {{"gamma", 0.9}}}});
+    WriteJson(folder / "former.training.json", Json{{"schema", "ppokit.train/1"}, {"ppo", {{"gamma", 0.9}}},
+        {"improve", {{"policy", "elsewhere.ppokit"}, {"deviation", 0.1}, {"critic_updates", 2}}}});
     Outcome const prepared = Run("improve" + at);
     Json const written = ReadJson(project / "training.json");
     Check(prepared.code == 0 && Contains(prepared.output, "with PPO") && Contains(prepared.output, "--fresh"),
         "PPO goes on, as the network says: " + prepared.output);
-    Check(written.at("algorithm") == "ppo" && written.at("improve") == Json{{"policy", "demonstrations/copy.ppokit"}}
+    Check(written.at("algorithm") == "ppo" && written.at("improve") == Json{{"policy", "demonstrations/copy.ppokit"}, {"deviation", 0.1}, {"critic_updates", 2}}
             && written.at("ppo").at("gamma") == 0.9 && Contains(prepared.output, "former.training.json")
             && ReadText(folder / "copy.training.json") == before,
         "training.json starts from the copy, whose settings are kept: " + written.dump());
@@ -791,8 +804,18 @@ void ImprovesACopy(fs::path const& root)
     Outcome const trained = Run("train --updates 2 --fresh" + at);
     Check(trained.code == 0 && Contains(trained.output, "The teacher plays the test first"),
         "the agent is trained, and compared with the teacher: " + trained.output);
-    Check(Contains(ReadText(project / "checkpoints" / "metrics.jsonl"), "\"improve_critic_updates\":5"), "the journal says where it started");
+    Check(Contains(ReadText(project / "checkpoints" / "metrics.jsonl"), "\"improve_critic_updates\":2"), "the journal says where it started");
     Check(Run("train --updates 1" + at).code == 0, "and resumes");
+
+    // Back to the settings of the copy: the last training is not a copy, and must not take its place.
+    std::string const kept = ReadText(folder / "copy.ppokit");
+    fs::copy_file(folder / "copy.training.json", project / "training.json", fs::copy_options::overwrite_existing);
+    Outcome const notACopy = Run("improve" + at);
+    Check(notACopy.code == 1 && Contains(notACopy.output, "did not copy a teacher") && ReadText(folder / "copy.ppokit") == kept
+            && ReadText(project / "training.json") == before,
+        "an agent that is no copy is refused: " + notACopy.output);
+    Check(Run("improve --policy demonstrations/copy.ppokit" + at).code == 0 && ReadText(folder / "copy.ppokit") == kept,
+        "the copy that was kept is taken when it is named");
 }
 
 void CopiesATeacher(fs::path const& root)

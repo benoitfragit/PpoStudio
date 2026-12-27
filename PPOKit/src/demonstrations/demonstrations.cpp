@@ -249,6 +249,7 @@ void Demonstrations::Add(std::string_view text, std::filesystem::path const& pat
         // One without the other says nothing usable.
         if (rewardColumn != NoColumn) file.ignored.emplace_back(RewardColumn);
         if (endColumn != NoColumn) file.ignored.emplace_back(EndColumn);
+        file.withoutRewards = "it has no columns \"reward\" and \"end\", which tell what each decision was worth";
     }
     std::vector<std::string> missing;
     for (std::size_t value = 0; value < names.size(); ++value)
@@ -313,13 +314,19 @@ void Demonstrations::Add(std::string_view text, std::filesystem::path const& pat
         bool end = false;
         if (file.tellsRewards)
         {
+            // A copy does not read them: what is wrong here only says that no training can learn from these rewards.
+            std::string const at = "line " + std::to_string(reader.Number()) + ": ";
             std::optional<float> const told = ReadNumber(cells[rewardColumn], separator != ',');
-            if (!told) refuse("reward: '" + std::string(cells[rewardColumn].substr(0, 40)) + "' is not a number");
             std::optional<float> const over = ReadNumber(cells[endColumn], separator != ',');
-            if (!over || (*over != 0.F && *over != 1.F))
-                refuse("end: '" + std::string(cells[endColumn].substr(0, 40)) + "' must be 1 when this decision ended the game, 0 otherwise");
-            reward = *told;
-            end = *over == 1.F;
+            if (!told) file.withoutRewards = at + "reward: '" + std::string(cells[rewardColumn].substr(0, 40)) + "' is not a number";
+            else if (!over || (*over != 0.F && *over != 1.F))
+            {
+                file.withoutRewards = at + "end: '" + std::string(cells[endColumn].substr(0, 40))
+                    + "' must be 1 when this decision ended the game, 0 otherwise";
+            }
+            file.tellsRewards = file.withoutRewards.empty();
+            reward = told.value_or(0.F);
+            end = over == 1.F;
         }
         std::string_view const episode = episodeColumn == NoColumn ? std::string_view() : cells[episodeColumn];
         if (episodes.empty() || episode != current)
@@ -329,6 +336,12 @@ void Demonstrations::Add(std::string_view text, std::filesystem::path const& pat
                 refuse("episode '" + std::string(episode) + "' was already over: the lines of an episode must follow one another");
             current = episode;
             episodes.push_back({files_.size(), base + observations.size() / observationSize_, 0});
+        }
+        else if (file.tellsRewards && ended.back() != 0)
+        {
+            file.tellsRewards = false;
+            file.withoutRewards = "line " + std::to_string(reader.Number())
+                + ": the line before ended the game (end is 1), and the episode goes on: give each game its own number in the column \"episode\"";
         }
         ++episodes.back().lines;
         observations.insert(observations.end(), observation, observation + observationSize_);

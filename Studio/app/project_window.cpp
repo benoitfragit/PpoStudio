@@ -1091,9 +1091,18 @@ void ProjectWindow::RecordTeacher(std::size_t episodes)
         Report("A teacher is recorded by ppokit-run: this project evaluates with its own program.", true);
         return;
     }
-    recordingTeacher_ = Start(schema::ProjectCommand::Evaluate, {},
-        {"demonstrate", "--project", project_.root.u8string(), "--episodes", std::to_string(episodes)});
+    std::vector<std::string> arguments{"demonstrate", "--project", project_.root.u8string(), "--episodes", std::to_string(episodes)};
+    AddTaskWeights(arguments);
+    recordingTeacher_ = Start(schema::ProjectCommand::Evaluate, {}, arguments);
     if (recordingTeacher_) Report("The teacher plays " + std::to_string(episodes) + " episodes and is recorded.", false);
+}
+
+void ProjectWindow::AddTaskWeights(std::vector<std::string>& arguments)
+{
+    ReadRewardWeights();
+    if (!task_) return;
+    if (std::optional<std::filesystem::path> const file = editor::WriteRewardWeightsForTraining(project_, *task_, true))
+        arguments.insert(arguments.end(), {"--reward-weights", file->u8string()});
 }
 
 bool ProjectWindow::HasCopy() const
@@ -1105,12 +1114,17 @@ bool ProjectWindow::HasCopy() const
 
 void ProjectWindow::ImproveCopy()
 {
-    if (std::filesystem::path(schema::CommandExecutable(project_, schema::ProjectCommand::Train)).stem() != "ppokit-run")
+    // Train goes on from the copy, and Evaluate is the command that prepares it.
+    for (schema::ProjectCommand const command : {schema::ProjectCommand::Train, schema::ProjectCommand::Evaluate})
     {
-        Report("A copy is improved by ppokit-run: this project trains with its own program.", true);
+        if (std::filesystem::path(schema::CommandExecutable(project_, command)).stem() == "ppokit-run") continue;
+        Report("A copy is improved by ppokit-run: this project trains or evaluates with its own program.", true);
         return;
     }
-    improving_ = Start(schema::ProjectCommand::Evaluate, {}, {"improve", "--project", project_.root.u8string()});
+    std::vector<std::string> arguments{"improve", "--project", project_.root.u8string()};
+    AddTaskWeights(arguments);
+    improving_ = Start(schema::ProjectCommand::Evaluate, {}, arguments);
+    if (improving_) Report("Preparing the training that goes on from the copy.", false);
 }
 
 bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& suite, std::vector<std::string> const& instead)
@@ -2726,7 +2740,8 @@ void ProjectWindow::ReportEnd(std::string const& what, int code)
     {
         Report("The teacher is recorded: Train copies it.", false);
     }
-    else if (improving_ && !userStopped_ && code == 0)
+    // Asked to stop too late, it is ready all the same.
+    else if (improving_ && code == 0)
     {
         Report("Ready: Train goes on from the copy.", false);
     }

@@ -188,7 +188,7 @@ struct EngineAgent final
             policy->LoadPolicy(project.Policy(), identity);
             return;
         }
-        learner = algorithms::MakeSingleAgent({task, graphs, plan});
+        learner = algorithms::MakeSingleAgent({task, graphs, plan, project.root});
         ledger.SetDiscount(plan.Settings().gamma);
         if (plan.probeEvery != 0)
         {

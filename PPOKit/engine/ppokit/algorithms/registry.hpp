@@ -72,6 +72,8 @@ inline std::unique_ptr<SingleAgentAlgorithm> MakeSingleAgent(AlgorithmSetup cons
 /** @throws std::invalid_argument when the plan names an algorithm that does not learn a team, or cannot learn this task. */
 inline std::unique_ptr<TeamAlgorithm> MakeTeam(AlgorithmSetup const& setup)
 {
+    // Without "algorithm" the file does not say that the project is a team: ParseTrainingPlan could not refuse it.
+    if (setup.plan.improvement.Asked()) throw std::invalid_argument("training.json: improve: a team does not go on from a copy: remove this section");
     return detail::Find(detail::Team, setup, true);
 }
 

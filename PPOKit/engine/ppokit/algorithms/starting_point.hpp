@@ -35,13 +35,17 @@ inline std::filesystem::path StartingPolicy(AlgorithmSetup const& setup)
 }
 
 /**
- * @brief Gives every state the same deviation: the one of "improve", a share of half the range of each command.
+ * @brief Gives every state the same deviation: the one of "improve", a share of half the range of each command, within the
+ *        limits the training keeps it in (beyond those of the head it would have no gradient, and stay there).
  * @param axes The component of the action of each output of `head`.
  */
 inline void ResetDeviations(graph::HeadNode& head, std::vector<std::size_t> const& axes, AlgorithmSetup const& setup)
 {
     bool const byState = head.StateDependentLogStd();
     if (byState) std::fill(head.LogStdLayer()->Weights().value.begin(), head.LogStdLayer()->Weights().value.end(), 0.F);
+    core::PpoSettings const ppo = setup.plan.Settings();
+    double const lowest = byState ? head.LogStdBounds().minimum : ppo.minimumLogStd;
+    double const highest = byState ? head.LogStdBounds().maximum : ppo.maximumLogStd;
     std::vector<float>& logDeviations = byState ? head.LogStdLayer()->Biases().value : head.LogStd().value;
     for (std::size_t output = 0; output < axes.size(); ++output)
     {
@@ -52,7 +56,7 @@ inline void ResetDeviations(graph::HeadNode& head, std::vector<std::size_t> cons
             // The output of a tanh is already a share of the range.
             if (holds && group.mapping == schema::ActionMapping::Clip) scale = 0.5 * (group.upperBound - group.lowerBound);
         }
-        logDeviations[output] = static_cast<float>(std::log(setup.plan.improvement.deviation * scale));
+        logDeviations[output] = static_cast<float>(std::clamp(std::log(setup.plan.improvement.deviation * scale), lowest, highest));
     }
 }
 
@@ -65,12 +69,19 @@ inline void ResetDeviations(graph::HeadNode& head, std::vector<std::size_t> cons
 inline void RememberDemonstrations(demonstrations::Demonstrations const& lines, schema::TaskSchema const& task,
     std::size_t capacity, ReplayMemory& memory)
 {
+    for (schema::RewardChannel const& channel : task.rewards)
+    {
+        if (channel.potential)
+        {
+            throw std::runtime_error("the reward " + channel.name + " is a potential (task.json): a training pays how much it changes, and the "
+                "demonstrations hold its value. Write \"demonstrations\": false in \"improve\" of training.json to start from the copy alone");
+        }
+    }
     for (demonstrations::File const& file : lines.Files())
     {
         if (!file.tellsRewards)
         {
-            throw std::runtime_error(file.path.filename().string() + ": it has no columns \"reward\" and \"end\", which tell what "
-                "each decision was worth. Record it again (ppokit-run demonstrate), add them, or write \"demonstrations\": false "
+            throw std::runtime_error(file.path.filename().string() + ": " + file.withoutRewards + ". Record it again (ppokit-run demonstrate), correct it, or write \"demonstrations\": false "
                 "in \"improve\" of training.json to start from the copy alone");
         }
     }

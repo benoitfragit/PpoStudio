@@ -9,6 +9,7 @@
 #include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/schema/task_schema.hpp"
+#include "ppokit/schema/train_schema.hpp"
 
 #include <filesystem>
 #include <iosfwd>
@@ -33,7 +34,9 @@ struct ImproveRequest final
 };
 
 /**
- * @brief Puts the copy in its place and writes the training.json that goes on from it; undoes both unless Keep is called.
+ * @brief Puts the copy in its place, then, once the caller has checked Plan(), writes the training.json that goes on from it.
+ * @details training.json comes last and at once (Commit): a program killed before leaves the training as it was. Without
+ * Commit the other files are put back.
  */
 class PreparedImprovement final
 {
@@ -45,8 +48,9 @@ public:
     PreparedImprovement(PreparedImprovement const&) = delete;
     PreparedImprovement& operator=(PreparedImprovement const&) = delete;
 
-    void Keep() noexcept { kept_ = true; }
-    std::string const& Algorithm() const noexcept { return algorithm_; }
+    /** @brief What training.json will say. */
+    schema::TrainingPlan const& Plan() const noexcept { return plan_; }
+    void Commit();
     /** @brief What was decided and why, for a terminal. */
     void Describe(std::ostream& stream) const;
 
@@ -63,6 +67,9 @@ private:
     void Undo() noexcept;
 
     std::vector<Former> former_;
+    std::filesystem::path training_;
+    std::string text_;
+    schema::TrainingPlan plan_;
     std::string algorithm_;
     std::string reason_;
     /** @brief The demonstrations are remembered; else why not, when they could have been. */

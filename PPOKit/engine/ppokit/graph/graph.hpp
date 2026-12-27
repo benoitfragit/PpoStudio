@@ -1036,6 +1036,8 @@ public:
     Parameter& LogStd() noexcept { return logStd_; }
     /** @brief Dense layer of a state-dependent log-std (null otherwise). */
     Dense* LogStdLayer() noexcept { return logStdDense_.get(); }
+    /** @brief The limits of a log-std that depends on the state. */
+    LogStdSettings const& LogStdBounds() const noexcept { return logStdSettings_; }
     /**
      * @brief Log-std of every component for row `row` of the last Forward: computed from that
      *        row, or learned and the same for every row (Gaussian head).

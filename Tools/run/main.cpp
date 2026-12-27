@@ -357,7 +357,7 @@ constexpr OptionScope OptionScopes[] = {
     {"--probe-every", TrainCommand},
     {"--history-every", TrainCommand},
     {"--history-keep", TrainCommand},
-    {"--reward-weights", TrainCommand},
+    {"--reward-weights", TrainCommand | DemonstrateCommand | ImproveCommand},
     {"--curriculum", TrainCommand},
     {"--no-curriculum", TrainCommand},
     {"--until-curriculum", TrainCommand},
@@ -686,12 +686,12 @@ void PrintUsage(std::ostream& stream)
               "                 [--curriculum-stage NAME] [--replay [--xray]] [--teacher]\n"
               "ppokit-run play  --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE]\n"
               "                 [--realtime [--step-seconds S]] [--curriculum-stage NAME] [--teacher]\n"
-              "ppokit-run demonstrate --project DIR [--episodes N] [--seed S] [--name NAME] [--best | --model ROLE | --policy FILE]\n"
-              "ppokit-run improve --project DIR [--algorithm sac|ppo] [--settings FILE] [--best | --policy FILE]\n"
+              "ppokit-run demonstrate --project DIR [--episodes N] [--seed S] [--name NAME] [--best | --model ROLE | --policy FILE] [--reward-weights FILE]\n"
+              "ppokit-run improve --project DIR [--algorithm sac|ppo] [--settings FILE] [--best | --policy FILE] [--reward-weights FILE]\n"
               "ppokit-run timeline --project DIR [--suite NAME] [--episodes E] [--xray]\n"
               "ppokit-run transfer --project DIR --from FILE\n"
               "ppokit-run bench --project DIR [--updates N] [--threads auto|N] [--json FILE]\n"
-              "train, eval, play, timeline, demonstrate: [--control PORT/SESSION] from the Studio\n";
+              "train, eval, play, timeline, demonstrate, improve: [--control PORT/SESSION] from the Studio\n";
     tools::PrintToolUsage(stream);
 }
 
@@ -3347,7 +3347,7 @@ void ScoreTeacher(RunSetup const& setup, bool resume, ipc::Worker* control)
         {
             std::error_code ignored;
             fs::remove(report, ignored);
-            std::cerr << "The teacher could not play the test, so the copy has no score to be compared with: " << failure.what() << '\n';
+            std::cerr << "The teacher could not play the test, so there is no score to compare the agent with: " << failure.what() << '\n';
         }
     }
 }
@@ -4537,6 +4537,10 @@ int Demonstrate(RunSetup const& setup, Options const& options, ipc::Worker* cont
     environment.SetLearning(false);
     if (selected.state) environment.RestoreTrainingState(DecodeTrainingState(*selected.state).environment);
     if (selected.stage) environment.ApplyCurriculumStage(selected.stage->name, selected.stage->payload);
+    std::vector<double> requestedWeights;
+    if (!options.rewardWeights.empty()) requestedWeights = RequestedWeights(setup, environment, {}, options.rewardWeights);
+    // The rewards of the file are counted with them.
+    std::vector<double> const weights = EffectiveWeights(environment, setup.task.rewards.size(), requestedWeights);
     runtime::ObserverSet observers(setup.task, {}, 1, setup.settings.seed);
     StepSignals signals(setup.environment->Info(), setup.task);
     demonstrations::Recorder recorder(setup.task);
@@ -4552,7 +4556,7 @@ int Demonstrate(RunSetup const& setup, Options const& options, ipc::Worker* cont
     returns /= static_cast<double>(episodes);
     tools::SaveRecording(file, recorder, setup.task,
         {source.teacher ? "teacher" : selected.role, selected.digest, options.demonstrationSeed, episodes, returns,
-            EffectiveWeights(environment, setup.task.rewards.size(), {})});
+            weights});
     std::cout << "Recorded " << episodes << (episodes == 1 ? " episode" : " episodes") << ", mean return " << returns << ": "
               << file.string() << '\n';
     tools::PrintDemonstrations(std::cout, demonstrations::LoadDemonstrations(setup.project.root, setup.task), setup.task);
@@ -4561,21 +4565,100 @@ int Demonstrate(RunSetup const& setup, Options const& options, ipc::Worker* cont
     return 0;
 }
 
+/**
+ * @brief A project copied as sweep and tune copy it (tools::CopyProject: without its
+ *        checkpoints, hidden folders and build trees) into a folder of its own, removed at the
+ *        end, also when the command is stopped by a signal (it then ends at a boundary).
+ */
+class ProjectCopy final
+{
+public:
+    explicit ProjectCopy(fs::path const& project)
+    {
+        if (!fs::is_directory(project)) throw std::runtime_error("no project folder at " + project.string());
+        std::random_device entropy;
+        folder_ = fs::temp_directory_path()
+            / ("ppokit-bench-" + std::to_string(entropy()) + "-" + std::to_string(entropy()));
+        fs::create_directories(folder_);
+        try
+        {
+            // The runs of the project stay where they are: the copy starts from nothing.
+            (void)tools::CopyProject(project, folder_);
+        }
+        catch (...)
+        {
+            Remove();
+            throw;
+        }
+    }
+    ~ProjectCopy() { Remove(); }
+    ProjectCopy(ProjectCopy const&) = delete;
+    ProjectCopy& operator=(ProjectCopy const&) = delete;
+
+    fs::path const& Folder() const noexcept { return folder_; }
+
+private:
+    void Remove() noexcept
+    {
+        std::error_code ignored;
+        fs::remove_all(folder_, ignored);
+    }
+
+    fs::path folder_;
+};
+
+/** @brief The policy improve starts from: the one named, else the copy the last training made. */
+fs::path CopyToImprove(RunSetup const& setup, Options const& options)
+{
+    if (!options.policy.empty() || !options.model.empty()) return ChoosePolicy(setup, options, nullptr).file;
+    fs::path const journal = setup.project.Journal();
+    if (!fs::exists(journal)) throw std::runtime_error("there is no copy to improve yet: train one first (ppokit-run train)");
+    if (!editor::IsImitationJournal(runtime::LoadRunLog(journal)))
+    {
+        throw std::runtime_error("the last training did not copy a teacher, so its agent is not a copy: train a copy first (ppokit-run train "
+                                 "--fresh), or name the policy to start from, such as --policy " + std::string(tools::CopyPolicyFile));
+    }
+    SelectedPolicy const chosen = ChoosePolicy(setup, options, nullptr);
+    // The reference model of a project is no copy.
+    return chosen.reference ? setup.project.Policy() : chosen.file;
+}
+
 /** @brief improve: makes the copy of a teacher the start of a training that goes further. */
-int Improve(RunSetup const& setup, Options const& options)
+int Improve(RunSetup const& setup, Options const& options, ipc::Worker* control)
 {
     if (setup.task.maximumAgents > 1) throw UsageError("improve goes on from the copy of one agent, and this project is a team");
+    tools::StopSignals const signals;
     schema::Project const& project = setup.project;
     runtime::WriterLock const writer = HoldTraining(project);
-    tools::PreparedImprovement prepared(project, setup.task, setup.graphs,
-        {ChoosePolicy(setup, options, nullptr).file, options.improveAlgorithm, options.improveSettings});
-    // The training is made once, as train will make it: what refuses it is said now, and nothing has changed.
-    RunSetup next = setup;
-    next.plan = schema::LoadTrainingPlan(project.Training());
-    (void)CreateTrainee(next);
-    prepared.Keep();
+    tools::ImproveRequest const request{CopyToImprove(setup, options), options.improveAlgorithm, options.improveSettings};
+    tools::PreparedImprovement prepared(project, setup.task, setup.graphs, request);
+    if (prepared.Plan().improvement.demonstrations)
+    {
+        environment::Environment environment(setup.environment, project.root, setup.settings.seed);
+        std::vector<double> requested;
+        if (!options.rewardWeights.empty()) requested = RequestedWeights(setup, environment, {}, options.rewardWeights);
+        tools::CheckDemonstratedWeights(
+            project, setup.task, EffectiveWeights(environment, setup.task.rewards.size(), requested), false);
+    }
+    {
+        // The training is made once, as train will make it, in a copy of the project: what refuses it is said before anything changes.
+        ProjectCopy const trial(project.root);
+        RunSetup next = setup;
+        next.project = schema::LoadProject(trial.Folder());
+        tools::PreparedImprovement tried(next.project, setup.task, setup.graphs, request);
+        tried.Commit();
+        next.plan = tried.Plan();
+        (void)CreateTrainee(next);
+    }
+    if (tools::StopGate<ipc::Worker>(control).Stopping())
+    {
+        std::cout << "Stopped on request: nothing has changed." << std::endl;
+        return 1;
+    }
+    prepared.Commit();
     prepared.Describe(std::cout);
-    std::cout << "Now train it (the copy is archived, not lost):\n  ppokit-run train --project " << project.root.string() << " --fresh\n";
+    std::cout << "Now train it (the copy is archived, not lost):\n  ppokit-run train --project " << tools::QuotedPath(project.root) << " --fresh\n";
+    if (control) control->Finish();
     return 0;
 }
 
@@ -4856,48 +4939,6 @@ double Median(std::vector<double> values)
     std::size_t const middle = values.size() / 2;
     return values.size() % 2 == 1 ? values[middle] : 0.5 * (values[middle - 1] + values[middle]);
 }
-
-/**
- * @brief A project copied as sweep and tune copy it (tools::CopyProject: without its
- *        checkpoints, hidden folders and build trees) into a folder of its own, removed at the
- *        end, also when the bench is stopped by a signal (it then ends at an update boundary).
- */
-class ProjectCopy final
-{
-public:
-    explicit ProjectCopy(fs::path const& project)
-    {
-        if (!fs::is_directory(project)) throw std::runtime_error("no project folder at " + project.string());
-        std::random_device entropy;
-        folder_ = fs::temp_directory_path()
-            / ("ppokit-bench-" + std::to_string(entropy()) + "-" + std::to_string(entropy()));
-        fs::create_directories(folder_);
-        try
-        {
-            // The runs of the project stay where they are: the bench starts from nothing.
-            (void)tools::CopyProject(project, folder_);
-        }
-        catch (...)
-        {
-            Remove();
-            throw;
-        }
-    }
-    ~ProjectCopy() { Remove(); }
-    ProjectCopy(ProjectCopy const&) = delete;
-    ProjectCopy& operator=(ProjectCopy const&) = delete;
-
-    fs::path const& Folder() const noexcept { return folder_; }
-
-private:
-    void Remove() noexcept
-    {
-        std::error_code ignored;
-        fs::remove_all(folder_, ignored);
-    }
-
-    fs::path folder_;
-};
 
 /** @brief What bench prints on standard error when the first stop signal arrives. */
 constexpr char BenchStopNotice[] = "Stopping the bench after this update (Ctrl+C again to kill)...\n";
@@ -5184,7 +5225,7 @@ int main(int argc, char** argv)
             control = std::make_unique<ipc::Worker>(options.controlEndpoint, options.command == "train");
         RunSetup const setup = Prepare(options);
         if (options.command == "transfer") return Transfer(setup, options);
-        if (options.command == "improve") return Improve(setup, options);
+        if (options.command == "improve") return Improve(setup, options, control.get());
         int result = 0;
         try
         {

@@ -104,6 +104,8 @@ void PrintDemonstrations(std::ostream& stream, demonstrations::Demonstrations co
         stream << '\n';
         if (!file.namesEpisodes)
             stream << "    no column 'episode': all its lines are read as one episode. Add that column if it holds several.\n";
+        if (!file.tellsRewards && file.withoutRewards.rfind("line ", 0) == 0)
+            stream << "    a copy can learn from it, but not the training that improves the copy: " << file.withoutRewards << ".\n";
     }
     for (demonstrations::ChoiceShare const& share : demonstrations::CountChoices(lines, task))
     {

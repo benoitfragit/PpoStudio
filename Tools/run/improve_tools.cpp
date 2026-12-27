@@ -36,12 +36,16 @@ std::string ReadFile(fs::path const& file)
     return content.str();
 }
 
-/** @brief The first file of demonstrations that does not tell what its decisions were worth; empty when they all do. */
-std::string FileWithoutRewards(schema::Project const& project, schema::TaskSchema const& task)
+/** @brief Why the demonstrations cannot be the memories of a training; empty when they can. */
+std::string NotRemembered(schema::Project const& project, schema::TaskSchema const& task)
 {
+    if (demonstrations::DemonstrationFiles(project.root).empty()) return "there is none in the project";
+    for (schema::RewardChannel const& channel : task.rewards)
+        if (channel.potential) return "the reward " + channel.name + " is a potential, which a recording does not hold as a training pays it";
     auto const lines = demonstrations::LoadDemonstrations(project.root, task);
     for (demonstrations::File const& file : lines.Files())
-        if (!file.tellsRewards) return file.path.filename().string();
+        if (!file.tellsRewards)
+            return file.path.filename().string() + ": " + file.withoutRewards + " (ppokit-run demonstrate writes what is needed)";
     return "";
 }
 
@@ -58,6 +62,7 @@ std::string FormerSettings(schema::Project const& project, std::string const& al
 
 PreparedImprovement::PreparedImprovement(schema::Project const& project, schema::TaskSchema const& task,
     schema::BlockGraphSchema const& graphs, ImproveRequest const& request)
+    : training_(project.Training())
 {
     std::string const current = fs::exists(project.Training()) ? ReadFile(project.Training()) : "";
     schema::TrainingPlan const plan =
@@ -107,18 +112,19 @@ PreparedImprovement::PreparedImprovement(schema::Project const& project, schema:
             if (copied.contains(key)) written[key] = copied.at(key);
     }
     written["algorithm"] = algorithm_;
-    Json improve = {{"policy", CopyPolicyFile}};
+    // How far to try and how long the critic learns alone are settings too: they are kept.
+    Json improve = written.contains("improve") ? written.at("improve") : Json::object();
+    improve["policy"] = CopyPolicyFile;
+    improve.erase("demonstrations");
     if (algorithm_ == "sac")
     {
-        if (demonstrations::DemonstrationFiles(project.root).empty()) withoutDemonstrations_ = "there is none in the project";
-        else if (std::string const file = FileWithoutRewards(project, task); !file.empty())
-            withoutDemonstrations_ = file + " does not tell the reward of each decision (record it again with ppokit-run demonstrate)";
+        withoutDemonstrations_ = NotRemembered(project, task);
         demonstrations_ = withoutDemonstrations_.empty();
         if (demonstrations_) improve["demonstrations"] = true;
     }
     written["improve"] = std::move(improve);
-    std::string const text = written.dump(2) + "\n";
-    (void)schema::ParseTrainingPlan(text, project.Training().filename().string());
+    text_ = written.dump(2) + "\n";
+    plan_ = schema::ParseTrainingPlan(text_, project.Training().filename().string());
 
     std::string const policy = ReadFile(request.policy);
     try
@@ -126,7 +132,6 @@ PreparedImprovement::PreparedImprovement(schema::Project const& project, schema:
         fs::create_directories(project.root / demonstrations::FolderName);
         Write(project.root / CopyPolicyFile, policy);
         Write(project.root / CopyTrainingFile, current);
-        Write(project.Training(), text);
     }
     catch (...)
     {
@@ -138,6 +143,12 @@ PreparedImprovement::PreparedImprovement(schema::Project const& project, schema:
 PreparedImprovement::~PreparedImprovement()
 {
     if (!kept_) Undo();
+}
+
+void PreparedImprovement::Commit()
+{
+    Write(training_, text_);
+    kept_ = true;
 }
 
 void PreparedImprovement::Write(fs::path const& file, std::string const& content)

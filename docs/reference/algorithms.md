@@ -182,13 +182,14 @@ In Studio: **Training > Improve the copy**, then **Train**. The first command ch
 
 It chooses SAC when the critic of `network.json` reads the action, PPO otherwise (`--algorithm` to decide yourself), with the default settings of that algorithm,
 or those of the file given with `--settings`. When you chose Imitation in Studio, the settings of before were kept in `demonstrations/former.training.json`: they are
-taken back if they are for that algorithm. Nothing is written if the project cannot be trained that way: the reason is said instead.
+taken back if they are for that algorithm. A `deviation` and a `critic_updates` already in those settings are kept. It takes the BEST of the last training if that one
+copied a teacher; `--policy FILE` (from the folder of the project) names another start. Nothing is written if the project cannot be trained that way: the reason is said instead.
 
 | `"improve"` | Default | What it does |
 |---|---|---|
 | `"policy"` | none | the policy file whose actor is the first one. Same `task.json` and `network.json` as this project |
 | `"demonstrations"` | `false` | SAC only: the demonstrations are the first steps of the replay memory, as if the agent had lived them |
-| `"deviation"` | 0.2 | how far it tries around the decisions of the copy, as a share of half the range of a command |
+| `"deviation"` | 0.2 | how far it tries around the decisions of the copy, as a share of half the range of a command (kept within the limits `network.json` or `ppo` give the log-std) |
 | `"critic_updates"` | 5 | the critic learns alone first, for that many updates |
 
 **Why the critic first.** The copy knows what to do, but the critic, which judges the decisions, knows nothing yet. An actor led by it would lose at once what it
@@ -201,8 +202,9 @@ often none. The mean stays that of the copy, the deviation becomes the same in e
 **What the demonstrations bring.** Their share of the minibatches falls by itself as the agent plays: all of it at first, then less and less. Keeping them
 at half of each minibatch, as [Ball et al., 2023](https://arxiv.org/abs/2302.02948) do, started as fast on the four tanks but ended worse. They need the columns `reward` and `end`, which `demonstrate` writes: a file without them is refused, with what to do. The last decision of an episode that a time limit cut is left out: the file does not say what followed. `replay_steps` must hold all of them.
 
-The rewards in the file were counted with the weights of `task.json` or of the environment on that day. A new training with other weights is refused: record the teacher again. (For
-your own files nothing is known of the weights: that check is yours.) A resumed training puts the demonstrations back in the memory, so keep the folder.
+The rewards in the file were counted with the weights of the environment, or those of `--reward-weights`; Studio gives those of `task.json`, to the recording as to the training. Other weights are
+refused before anything changes: record the teacher again. (For your own files nothing is known of the weights: that check is yours.) A reward declared `"potential": true` is paid
+otherwise by a training than it is recorded: with one, SAC starts from the copy alone. An `end` of 1 must be on the last line of its episode. A resumed training puts the demonstrations back in the memory, so keep the folder.
 
 PPO never learns from what another did, so it takes the copy alone. On the four tanks it started better that way, but ended no better than from nothing; SAC with the
 demonstrations learned faster ([the figures](../../examples/tanks/README.md#then-do-better-than-the-pid)). Prefer SAC when both are possible. Critics that share blocks with the actor (`"share"`) cannot learn first: set `"critic_updates": 0`, or

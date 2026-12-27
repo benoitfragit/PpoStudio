@@ -755,6 +755,27 @@ void ImprovedTrainingResumes(fs::path const& folder)
     first.SaveTraining(folder / "again", identity);
     Check(Bytes(folder / "two") == Bytes(folder / "again"), "a training from a copy resumes with its demonstrations, and them alone");
     Check(Bytes(folder / "one") != Bytes(folder / "two"), "and learns");
+
+    // From the copy alone: the critics learn alone for two updates that learn, a resume and its empty memory included.
+    std::string const filling = R"("rollout_steps": 16, "environments": 1, "random_steps": 40, "gradient_steps": 4, "minibatch": 8)";
+    Project const alone(TwoGroups, nodes, GroupCritic, filling, "sac", "", R"("policy": "copy.ppokit", "critic_updates": 2)", folder);
+    auto const updatesHeld = [&](int resumeAt) {
+        auto learner = std::make_unique<SacAlgorithm>(alone.Setup());
+        Numbers const copied = Flat(learner->Actor());
+        for (int update = 1; update <= 20; ++update)
+        {
+            play(*learner, std::mt19937(static_cast<std::uint32_t>(update)));
+            if (Flat(learner->Actor()) != copied) return update;
+            if (update != resumeAt) continue;
+            learner->SaveTraining(folder / "early", identity);
+            learner = std::make_unique<SacAlgorithm>(alone.Setup());
+            learner->LoadTraining(folder / "early", identity);
+        }
+        return 0;
+    };
+    Check(updatesHeld(0) == 5, "two updates fill the memory, two teach the critics, the fifth moves the actor");
+    Check(updatesHeld(2) == 7, "a resume while the memory fills: it fills again, then two for the critics");
+    Check(updatesHeld(3) == 7, "a resume after one update of the critics: one is left");
 }
 
 void RefusedStarts(fs::path const& folder)
@@ -776,6 +797,31 @@ void RefusedStarts(fs::path const& folder)
     many << header << ",reward,end\n";
     for (int line = 0; line < 9; ++line) many << "1,0,0,0,0,0,1,0\n";
     many.close();
+    auto const refusedLines = [&](std::string const& text, std::string const& reason, std::string const& what) {
+        std::ofstream(folder / "demonstrations" / "mine.csv", std::ios::binary) << header << ",reward,end\n" << text;
+        Refuses(start(R"("demonstrations": true)"), reason, what);
+        Project const copying(TwoGroups, nodes, GroupCritic, "", "sac", "", "", folder);
+        Check(ppokit::demonstrations::LoadDemonstrations(folder, copying.task).Lines() == 3, what + ": a copy still reads them");
+    };
+    refusedLines("1,0,0,0,0,0,1,0\n1,0,0,0,0,0,1,1\n1,0,0,0,0,0,1,0\n", "line 4: the line before ended the game", "a game that goes on after its end");
+    refusedLines("1,0,0,0,0,0,1,0\n1,0,0,0,0,0,1,no\n2,0,0,0,0,0,1,0\n", "line 3: end: 'no'", "an end that is neither 0 nor 1");
+    refusedLines("1,0,0,0,0,0,,0\n1,0,0,0,0,0,1,0\n2,0,0,0,0,0,1,0\n", "line 2: reward: ''", "a reward that is missing");
+    Project shaped(TwoGroups, nodes, GroupCritic, "", "sac", "", R"("demonstrations": true)", folder);
+    shaped.task.rewards[0].potential = true;
+    Refuses([&] { SacAlgorithm const learner(shaped.Setup()); }, "Right is a potential", "rewards that a training pays otherwise");
+    Refuses([&] { (void)ppokit::algorithms::MakeTeam(Project(TwoGroups, nodes, GroupCritic, "", "ppo", "", R"("policy": "a")", folder).Setup()); },
+        "a team does not go on from a copy", "a team");
+
+    // The deviation asked is beyond the limits of the head: at the limit, it can still learn.
+    std::string const narrow = Actor(Trunk(Hidden) + R"("head": {"type": "gaussian_head", "log_std": "state", "log_std_min": -1, "log_std_max": 2})");
+    (void)WriteCopy(Project(TwoGroups, narrow, GroupCritic, "", "sac", "", "", folder));
+    Numbers const limited = Flat(SacAlgorithm(Project(TwoGroups, narrow, GroupCritic, "", "sac", "", R"("policy": "copy.ppokit")", folder).Setup()).Actor());
+    Check(limited.back() == -1.0, "a deviation of 0.2 stops at the limit of the head: " + std::to_string(limited.back()));
+
+    std::ofstream again(folder / "demonstrations" / "mine.csv", std::ios::binary);
+    again << header << ",reward,end\n";
+    for (int line = 0; line < 9; ++line) again << "1,0,0,0,0,0,1,0\n";
+    again.close();
     Refuses(start(R"("demonstrations": true)", R"("replay_steps": 8, "minibatch": 2)"), "raise it", "a memory too small for them");
     start(R"("demonstrations": true)")();
     for (auto const& [improve, reason] : {std::pair<std::string, std::string>{"", ""}, {R"("demonstrations": false)", "set \"policy\""},
