@@ -42,6 +42,8 @@ struct File final
     std::size_t lines = 0;
     /** @brief Columns that task.json does not name: they were not read. */
     std::vector<std::string> ignored;
+    /** @brief False without a column "episode": its lines are one episode. */
+    bool namesEpisodes = true;
 };
 
 /** @brief Consecutive lines, from the start of an episode to its end. */

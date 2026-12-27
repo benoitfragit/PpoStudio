@@ -39,6 +39,7 @@
 #include <array>
 #include <cmath>
 #include <fstream>
+#include <limits>
 #include <locale>
 #include <random>
 #include <stdexcept>
@@ -280,8 +281,12 @@ private:
             std::vector<std::size_t>& share = aside[episode] != 0 ? spared : learned_;
             for (std::size_t line = 0; line < lines.lines; ++line) share.push_back(lines.first + line);
         }
-        std::size_t const stride = (spared.size() + MeasuredLines - 1) / MeasuredLines;
-        for (std::size_t line = 0; line < spared.size(); line += stride) kept_.push_back(spared[line]);
+        auto const spread = [](std::vector<std::size_t> const& from, std::vector<std::size_t>& into) {
+            std::size_t const stride = (from.size() + MeasuredLines - 1) / MeasuredLines;
+            for (std::size_t line = 0; line < from.size(); line += stride) into.push_back(from[line]);
+        };
+        if (spared.empty()) spread(learned_, measured_);
+        else spread(spared, kept_);
         if (learned_.empty())
             throw std::invalid_argument("training.json: imitation.validation_every keeps every demonstration aside: none is left to learn from");
     }
@@ -471,11 +476,16 @@ private:
         }
     };
 
-    /** @brief The policy, playing its best action, on the lines kept aside (all the lines without any). */
+    /**
+     * @brief The policy, playing its best action, on the lines kept aside.
+     * @details Without any, on some of the lines learned from: the agreement then checks nothing new, and there is no
+     * validation loss (not a number).
+     */
     void Measure(core::UpdateStatistics& statistics)
     {
-        std::vector<std::size_t> const& lines = kept_.empty() ? learned_ : kept_;
-        std::size_t const count = std::min(lines.size(), MeasuredLines);
+        bool const checked = !kept_.empty();
+        std::vector<std::size_t> const& lines = checked ? kept_ : measured_;
+        std::size_t const count = lines.size();
         std::fill(agreement_.begin(), agreement_.end(), Agreement{});
         double loss = 0.0;
         for (std::size_t first = 0; first < count; first += PassRows)
@@ -504,6 +514,7 @@ private:
         statistics.explainedVariance = components > 0.0 ? total / components : 0.0;
         if (!std::isfinite(statistics.valueLoss))
             throw std::runtime_error("PPOKit imitation: the update diverged (the validation loss is not finite)");
+        if (!checked) statistics.valueLoss = std::numeric_limits<double>::quiet_NaN();
     }
 
     /** @brief The loss of the line bound to the distribution. */
@@ -592,6 +603,8 @@ private:
     /** @brief Lines of the episodes learned from, and those measured of the episodes kept aside. */
     std::vector<std::size_t> learned_;
     std::vector<std::size_t> kept_;
+    /** @brief Without episodes kept aside: the lines learned from that are measured. */
+    std::vector<std::size_t> measured_;
     std::uint64_t updates_ = 0;
     bool updateFailed_ = false;
     graph::Parallel* parallel_ = nullptr;

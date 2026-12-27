@@ -101,6 +101,7 @@
 #include "xray_probe.hpp"
 #include "ppokit/editor/curriculum_document.hpp"
 #include "ppokit/editor/imitation_progress.hpp"
+#include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/run_training_state.hpp"
 #include "ppokit/editor/trained_agents.hpp"
 #include "ppokit/artifacts/artifact.hpp"
@@ -616,6 +617,8 @@ Options ParseOptions(int argc, char** argv)
     auto const selections = static_cast<int>(options.best) + !options.policy.empty() + !options.model.empty();
     if (selections > 1) throw UsageError("select one of --best, --policy and --model");
     if (options.teacher && selections != 0) throw UsageError("--teacher plays the teacher: give no --best, --policy or --model");
+    if (options.teacher && !options.evaluationState.empty())
+        throw UsageError("--environment-state goes with a trained agent: a teacher plays from a new game");
     if (options.teacher && options.xray) throw UsageError("--xray shows the decisions of a network, and a teacher has none");
     if (options.model == "BEST") options.best = true;
     if (options.command == "transfer" && options.from.empty())
@@ -1005,7 +1008,23 @@ private:
 class TeacherActor final : public Actor
 {
 public:
-    void Act(StepSignals& signals) override { environment_->Teacher(signals.action.data()); }
+    explicit TeacherActor(schema::TaskSchema const& task) : task_(task) {}
+
+    void Act(StepSignals& signals) override
+    {
+        environment_->Teacher(signals.action.data());
+        // The game receives what a policy could send, which is also what a recording holds.
+        for (schema::ActionGroup const& group : task_.actions)
+        {
+            if (group.head != schema::ActionHead::Gaussian || group.mapping == schema::ActionMapping::None) continue;
+            for (std::size_t axis = group.offset; axis < group.offset + group.Size(); ++axis)
+            {
+                float& command = signals.action[axis];
+                if (std::isfinite(command))
+                    command = std::clamp(command, static_cast<float>(group.lowerBound), static_cast<float>(group.upperBound));
+            }
+        }
+    }
     void StartEpisode() override {}
     void Enter(environment::Environment& environment, StepSignals& signals) override
     {
@@ -1014,6 +1033,7 @@ public:
     }
 
 private:
+    schema::TaskSchema const& task_;
     environment::Environment* environment_ = nullptr;
 };
 
@@ -3252,36 +3272,63 @@ void AnnounceImitation(RunSetup const& setup, Options const& options)
     std::cout << "Learning from " << aside.size() - static_cast<std::size_t>(kept) << " demonstrated episodes, " << kept
               << " more kept aside to check the copy:\n";
     tools::PrintDemonstrations(std::cout, lines, setup.task);
+    if (kept == 0)
+        std::cout << "Nothing is kept aside: the agreement below is measured on what the agent learns from. Only the tests, where it "
+                     "plays, will say what the copy is worth. Record several episodes to have a check.\n";
 }
 
 int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control);
 fs::path ReportPath(RunSetup const& setup, Options const& options, std::string const& suite);
 
-/** @brief Whether `report` says what the present teacher gets on the present suite. */
-bool ScoresTeacher(fs::path const& report, std::string const& teacher, eval::EvaluationSuite const& suite)
+/** @brief Whether `report` says what the present teacher gets on the present suite, in the game as it is trained. */
+bool ScoresTeacher(RunSetup const& setup, fs::path const& report, std::string const& teacher, eval::EvaluationSuite const& suite)
 {
     std::ifstream in(report, std::ios::binary);
     auto const read = in ? nlohmann::json::parse(in, nullptr, false) : nlohmann::json();
+    auto const scenario = setup.project.SettingsFile();
     return read.is_object() && read.value("policy_sha256", std::string()) == teacher
-        && read.value("evaluation_suite_sha256", std::string()) == eval::SuiteSha256(suite);
+        && read.value("evaluation_suite_sha256", std::string()) == eval::SuiteSha256(suite)
+        && !read.contains("curriculum")
+        && read.value("scenario_sha256", std::string()) == (scenario ? artifacts::Sha256OfFile(*scenario) : std::string());
 }
 
 /**
  * @brief Plays the teacher, when the environment has one, on the suites that follow the training: the score its copy is
- *        compared with. A report that still holds is kept.
+ *        compared with.
+ * @details A resumed training keeps a report that still holds; a new one always plays the teacher, since a game may read
+ * files this program does not know. A teacher that fails stops nothing: the agent learns from the files.
  */
-void ScoreTeacher(RunSetup const& setup, ipc::Worker* control)
+void ScoreTeacher(RunSetup const& setup, bool resume, ipc::Worker* control)
 {
-    if (!setup.environment->HasTeacher()) return;
+    if (!setup.environment->HasTeacher())
+    {
+        // The score of a teacher that is gone is no longer one to reach.
+        Options former;
+        former.teacher = true;
+        std::error_code ignored;
+        for (eval::EvaluationSuite const& suite : setup.suites) fs::remove(ReportPath(setup, former, suite.name), ignored);
+        return;
+    }
     std::string const digest = artifacts::Sha256OfFile(setup.environment->Path());
     Options asked;
     asked.teacher = true;
     for (eval::EvaluationSuite const& suite : setup.suites)
     {
-        if (suite.everyUpdates == 0 || ScoresTeacher(ReportPath(setup, asked, suite.name), digest, suite)) continue;
+        if (suite.everyUpdates == 0) continue;
+        fs::path const report = ReportPath(setup, asked, suite.name);
+        if (resume && ScoresTeacher(setup, report, digest, suite)) continue;
         asked.suite = suite.name;
         std::cout << "The teacher plays the test first: its score is the one to reach.\n";
-        (void)Evaluate(setup, asked, control);
+        try
+        {
+            (void)Evaluate(setup, asked, control);
+        }
+        catch (std::exception const& failure)
+        {
+            std::error_code ignored;
+            fs::remove(report, ignored);
+            std::cerr << "The teacher could not play the test, so the copy has no score to be compared with: " << failure.what() << '\n';
+        }
     }
 }
 
@@ -3509,6 +3556,8 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     // The environment the observers watch: the first, until the Studio chooses another.
     std::size_t observed = 0;
     if (control) control->SetObservableEnvironments(static_cast<std::uint32_t>(environments.Count()));
+    // Before the files of the former run move: a stop during this test leaves the project as it is.
+    if (setup.plan.Imitates()) ScoreTeacher(setup, resume, control);
     // Everything that can refuse the run has accepted it: a run that does not resume now takes
     // the place of the former one, which is put back if the journal cannot be opened.
     FormerRunArchive formerRun(setup);
@@ -3548,8 +3597,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     if (history.every != 0 && !resume) SnapshotHistory(*trainee, checkpoints, boundary, history);
     auto const start = std::chrono::steady_clock::now();
     auto curriculumStageStarted = start;
-    if (setup.plan.Imitates()) ScoreTeacher(setup, control);
-    else
+    if (!setup.plan.Imitates())
     {
         std::cout << "Training environment seed " << environmentSeed << ", checkpoint every " << saveEvery << ".\n";
         AnnounceCollection(setup, environments);
@@ -3732,7 +3780,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         {
             std::cout << "  loss " << statistics.policyLoss;
             // Without episodes kept aside both are measured on those learned from: no second loss to read.
-            if (setup.plan.imitation[core::ImitationParameter::ValidationEvery] != 0.0)
+            if (!std::isnan(statistics.valueLoss))
                 std::cout << "  on the episodes kept aside " << statistics.valueLoss;
             std::cout << "  agreement " << 100.0 * statistics.explainedVariance << " %" << std::endl;
         }
@@ -3826,6 +3874,8 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     {
         std::optional<editor::CopyScore> const score =
             editor::ScoreOfCopy(runtime::LoadRunLog(project.Journal()), project.Evaluations(), project.Checkpoints());
+        std::vector<editor::HealthCard> const cards = editor::RunHealth(runtime::LoadRunLog(project.Journal()));
+        if (!cards.empty() && cards.front().health == editor::Health::Watch) std::cout << cards.front().message << '\n';
         if (score) std::cout << score->Sentence() << " (" << score->metric << " on '" << score->suite << "')\n";
     }
     if (!nothingLeft)
@@ -4139,7 +4189,7 @@ std::unique_ptr<Actor> OpenSelectedPolicy(RunSetup const& setup, Options const& 
         // Not a "Model" line: no trained model is loaded.
         selected = TeacherOf(setup);
         std::cout << "Teacher of " << selected.file.filename().u8string() << '\n';
-        return std::make_unique<TeacherActor>();
+        return std::make_unique<TeacherActor>(setup.task);
     }
     std::unique_ptr<Actor> actor;
     auto const open = [&] {
@@ -4291,6 +4341,7 @@ tools::XrayProbeSetup XrayProbeSetupFor(RunSetup const& setup, fs::path const& p
     probe.settings = setup.settings;
     probe.sequenceLength = setup.sequenceLength;
     probe.trainsCritic = setup.plan.TrainsCritic();
+    probe.imitates = setup.plan.Imitates();
     probe.policyFile = policyFile;
     probe.trainingFile = tools::TrainingArtifactFor(setup.project, policyFile);
     return probe;
@@ -4440,7 +4491,13 @@ int Demonstrate(RunSetup const& setup, Options const& options, ipc::Worker* cont
     if (setup.task.maximumAgents > 1) throw UsageError("demonstrate records one agent, and this project is a team");
     for (eval::EvaluationSuite const& suite : setup.suites)
     {
-        if (std::find(suite.seeds.begin(), suite.seeds.end(), options.demonstrationSeed) != suite.seeds.end())
+        // A Python game starts episode e of the seed s with s x 1000003 + e (ResetEvaluation): those are refused too.
+        bool const played = std::any_of(suite.seeds.begin(), suite.seeds.end(), [&](std::uint64_t seed) {
+            std::uint64_t const first = seed * 1000003U;
+            return options.demonstrationSeed == seed
+                || (options.demonstrationSeed >= first && options.demonstrationSeed - first < suite.episodesPerSeed);
+        });
+        if (played)
             throw UsageError("--seed " + std::to_string(options.demonstrationSeed) + " is a seed of the suite '" + suite.name
                 + "': the agent would be scored on episodes it was shown");
     }

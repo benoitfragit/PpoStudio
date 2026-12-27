@@ -630,8 +630,8 @@ void RefusedLines()
     Check(project.Read(names + good).Lines() == 1, "a good line");
     refuses("", "empty", "nothing");
     refuses(names, "no line", "names alone");
-    refuses(good + good, "must name the columns", "no names");
-    refuses("episode,observation.seen.x\n1,2\n", "missing: observation.seen.y", "a missing column");
+    refuses(good + good, "missing from its first line, which names them", "no names");
+    refuses("episode,observation.seen.x\n1,2\n", "names them: observation.seen.y", "a missing column");
     refuses(names.substr(0, names.size() - 1) + ",episode\n" + good, "twice", "a column twice");
     refuses(names + good + "1,0,0,1,1,0,1,2,1\n", "line 3: 9 cells", "a short line");
     refuses(names + "1,0,zero,1,1,0,1,2,1,0\n", "observation.seen.y: 'zero' is not a number", "a word");

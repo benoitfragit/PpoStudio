@@ -45,9 +45,17 @@ fs::path RecordingPath(schema::Project const& project, std::string const& name)
     return project.root / demonstrations::FolderName / (name + ".csv");
 }
 
+/** @brief Whether the file beside `file` is one that SaveRecording wrote. */
+static bool HasOrigin(fs::path const& file)
+{
+    std::ifstream in(OriginFile(file), std::ios::binary);
+    auto const about = in ? nlohmann::json::parse(in, nullptr, false) : nlohmann::json();
+    return about.is_object() && about.value("schema", nlohmann::json()) == RecordingSchema;
+}
+
 void RequireRecording(fs::path const& file)
 {
-    if (fs::exists(file) && !fs::exists(OriginFile(file)))
+    if ((fs::exists(file) || fs::exists(OriginFile(file))) && !HasOrigin(file))
     {
         throw std::runtime_error(file.string() + " was not recorded by ppokit-run, so it is not replaced: give another "
                                                  "--name, or move it");
@@ -63,12 +71,18 @@ void SaveRecording(fs::path const& file, demonstrations::Recorder const& lines, 
     nlohmann::ordered_json const about = {{"schema", RecordingSchema}, {"task", task.name}, {"task_hash", contract.str()},
         {"source", origin.source}, {"source_sha256", origin.sha256}, {"seed", origin.seed}, {"episodes", origin.episodes},
         {"lines", lines.Lines()}, {"mean_return", origin.meanReturn}, {"created", artifacts::UtcNow()}};
-    // The origin first: a file of lines alone would be taken for one of the user's.
-    artifacts::WriteFileAtomically(
-        OriginFile(file), [&](std::ostream& out) { out << about.dump(2) << '\n'; }, artifacts::AtomicWriteOptions{},
-        "origin of the demonstrations");
+    auto const writeOrigin = [&] {
+        artifacts::WriteFileAtomically(
+            OriginFile(file), [&](std::ostream& out) { out << about.dump(2) << '\n'; }, artifacts::AtomicWriteOptions{},
+            "origin of the demonstrations");
+    };
+    // A file of lines alone would be taken for one of the user's: the first time, the origin comes first. Later it
+    // changes last, so that lines that could not be written keep the origin they have.
+    bool const first = !fs::exists(file);
+    if (first) writeOrigin();
     artifacts::WriteFileAtomically(
         file, [&](std::ostream& out) { out << lines.Text(); }, artifacts::AtomicWriteOptions{}, "demonstrations");
+    if (!first) writeOrigin();
 }
 
 void PrintDemonstrations(std::ostream& stream, demonstrations::Demonstrations const& lines, schema::TaskSchema const& task)
@@ -84,6 +98,8 @@ void PrintDemonstrations(std::ostream& stream, demonstrations::Demonstrations co
             stream << ')';
         }
         stream << '\n';
+        if (!file.namesEpisodes)
+            stream << "    no column 'episode': all its lines are read as one episode. Add that column if it holds several.\n";
     }
     for (demonstrations::ChoiceShare const& share : demonstrations::CountChoices(lines, task))
     {
@@ -120,6 +136,20 @@ int CheckDemonstrations(schema::Project const& project)
     std::cout << Counted(lines.Episodes().size(), "episode", "episodes") << " to learn from, " << Counted(lines.Lines(), "decision", "decisions")
               << ":\n";
     PrintDemonstrations(std::cout, lines, task);
+    // A file in another unit reads without a fault: its values, side by side with those of the environment, show it.
+    std::cout << "What the agent is shown, from the smallest to the largest value:\n";
+    std::vector<std::string> const names = demonstrations::ColumnNames(task);
+    for (std::size_t value = 0; value < task.observation.size; ++value)
+    {
+        float smallest = lines.Observation(0)[value];
+        float largest = smallest;
+        for (std::size_t line = 1; line < lines.Lines(); ++line)
+        {
+            smallest = std::min(smallest, lines.Observation(line)[value]);
+            largest = std::max(largest, lines.Observation(line)[value]);
+        }
+        std::cout << "  " << names[value] << "  " << smallest << " to " << largest << '\n';
+    }
     return 0;
 }
 

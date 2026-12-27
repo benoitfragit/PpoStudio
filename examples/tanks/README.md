@@ -57,7 +57,7 @@ Learning from scratch is one way. When a controller already does the job, the AI
 same. It takes seconds instead of minutes, and no reward. The environment holds the PID of the table below as its *teacher* (`Teacher` in `environment.cpp`).
 
 In Studio: open this folder, go to **Training**, choose **Imitation** as the learning algorithm, press **Record the teacher**, then **Train**. The
-curve shows the score of the copy, with that of the PID as a line.
+curve shows the score of the copy, with that of the PID as a line. The settings of SAC are replaced: work on a copy of this folder to keep them.
 
 From a terminal, put `{ "schema": "ppokit.train/1", "algorithm": "imitation" }` in `training.json` (keep the old file: it holds the settings of SAC), then:
 
@@ -67,6 +67,15 @@ ppokit-run train --project . --fresh --updates 100
 ppokit-run eval --project . --suite tanks_confirmation --best
 ppokit-run eval --project . --suite tanks_confirmation --teacher
 ```
+
+`demonstrations/teacher.csv` holds what was recorded, in the scale of the agent. To write such a file from your own controller:
+
+| Column | Scale |
+|---|---|
+| `level1` to `level4`, `setpoint1`, `setpoint2` | (level in cm - 15) / 15 |
+| `error1`, `error2` | (set point - level, in cm) / 5, kept between -3 and 3 |
+| `integral1`, `integral2` | sum of the errors x 15 s, in m s, kept between -3 and 3 |
+| `command1`, `command2`, and the actions `pump1`, `pump2` | volts / 5 - 1 |
 
 The two last lines give the level error of the copy, then that of the PID. Five trainings for each number of demonstrations, on the 200 confirmation episodes:
 

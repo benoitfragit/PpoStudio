@@ -124,11 +124,12 @@ are almost the same. The copy does not learn from them, it is compared with its 
 |---|---|
 | `agreement` | 1: always what the teacher did. 0: no better than always giving its average command (for a choice: never the same) |
 | `imitation_loss` | the loss on the decisions learned from |
-| `validation_loss` | the same loss on the episodes kept aside. When it rises while the other falls, the copy learns by heart |
+| `validation_loss` | the same loss on the episodes kept aside; absent when none is. When it rises while the other falls, the copy learns by heart |
 
 The agreement is not the score. A copy makes small mistakes, which bring it to situations its teacher never showed, where it makes larger
 ones ([Ross et al., 2011](https://arxiv.org/abs/1011.0686)). Only the tests (`eval/`) make it play: they choose the BEST, and `train` plays the teacher
-on the same episodes first, so that both scores can be compared.
+on the same episodes first (the suites that follow a training), so that both scores can be compared. The best of many tests is a little flattered: compare the two on a
+suite that did not choose it.
 
 What to do when the copy is not good enough:
 
@@ -152,8 +153,13 @@ wrong, with the line.
 | `observation.<group>.<field>` | what the agent sees, in the unit the environment gives it. `observation.<group>[<i>]` for a group without field names |
 | `action.<group>.<name>` | what the teacher does, in the unit of the environment; for a choice, its number from 0 |
 
+**Use the scale of the environment, not that of your instruments.** An environment often brings its values near -1 to 1: a level of 30 cm may be
+written 1. A file in centimetres would read without a fault and teach nonsense. To know the names and the scale, record one episode of the environment, open
+`demonstrations/teacher.csv`, and write your file like it. Then `ppokit-run demonstrations` lists the smallest and largest value of every column: look for one that stands out.
+
 The order of the columns is free, and columns with other names are ignored and listed. The separator is a comma, a semicolon or a tab;
-with one of the last two, `0,5` is read as 0.5. A missing column, an empty cell, a value that is not a number or a command beyond its bounds is refused.
+with one of the last two, `0,5` is read as 0.5. Do not write a thousands
+separator: `1,234` is then 1.234. Without the column `episode` the whole file is one episode, and nothing can be kept aside to check the copy. Another missing column, an empty cell, a value that is not a number or a command beyond its bounds is refused.
 
 ## The tanh map
 

@@ -237,12 +237,13 @@ void Demonstrations::Add(std::string_view text, std::filesystem::path const& pat
             valueOf[column] = match->second;
         }
     }
+    file.namesEpisodes = episodeColumn != NoColumn;
     std::vector<std::string> missing;
     for (std::size_t value = 0; value < names.size(); ++value)
         if (found[value] == 0) missing.push_back(names[value]);
     if (!missing.empty())
     {
-        throw std::runtime_error(source + ": its first line must name the columns; missing: " + List(missing, 6)
+        throw std::runtime_error(source + ": these columns are missing from its first line, which names them: " + List(missing, 6)
             + (file.ignored.empty() ? "" : " (not known: " + List(file.ignored, 6) + ")"));
     }
 
@@ -323,7 +324,11 @@ std::vector<std::filesystem::path> DemonstrationFiles(std::filesystem::path cons
     if (!std::filesystem::is_directory(folder)) return files;
     for (auto const& entry : std::filesystem::directory_iterator(folder))
     {
-        if (entry.is_regular_file() && entry.path().extension() == ".csv") files.push_back(entry.path());
+        // Some machines write .CSV.
+        std::string extension = entry.path().extension().string();
+        std::transform(extension.begin(), extension.end(), extension.begin(),
+            [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+        if (entry.is_regular_file() && extension == ".csv") files.push_back(entry.path());
     }
     std::sort(files.begin(), files.end());
     return files;

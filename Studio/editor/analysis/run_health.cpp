@@ -12,6 +12,7 @@
 
 #include "sac_journal.hpp"
 
+#include "ppokit/core/imitation_settings.hpp"
 #include "ppokit/editor/imitation_progress.hpp"
 
 #include <algorithm>
@@ -1162,6 +1163,8 @@ constexpr char const* AgreementMetric = "agreement";
 constexpr double GoodAgreement = 0.9;
 /** @brief The loss on the episodes kept aside, against the other, from which the copy is said to learn by heart. */
 constexpr double ByHeart = 2.0;
+/** @brief The same for the likelihood loss, as a difference. */
+constexpr double ByHeartNats = 1.0;
 
 /** @brief Whether the copy follows its teacher where it did not learn, and what to do when it does not. */
 HealthCard AgreementCard(runtime::RunLog const& log)
@@ -1174,14 +1177,19 @@ HealthCard AgreementCard(runtime::RunLog const& log)
     card.value = Format(recent);
     if (RejectNonFinite(card, recent)) return card;
     card.trend = TrendOf(agreements);
-    bool const checked = Value(log.header.settings, "validation_every").value_or(1.0) != 0.0;
+    // Without an episode kept aside there is no such loss, and the agreement was measured on what it learned from.
+    bool const checked = Value(log.updates.back().ppo, "validation_loss").has_value();
     double const learned = WindowMean(Metric(log, "imitation_loss"), 0, HealthWindow).value_or(0.0);
     double const kept = WindowMean(Metric(log, "validation_loss"), 0, HealthWindow).value_or(0.0);
+    // The likelihood loss can be negative: there a gap says it, one nat for a command e times less likely.
+    bool const likelihood = Value(log.header.settings, "loss").value_or(0.0) == static_cast<double>(core::ImitationLoss::Likelihood);
+    bool const byHeart = checked && (likelihood ? kept - learned > ByHeartNats : learned > 0.0 && kept > ByHeart * learned);
     if (recent >= GoodAgreement)
     {
-        card.health = Health::Good;
+        card.health = checked ? Health::Good : Health::Watch;
         card.message = checked ? "It decides like its teacher, also on episodes it did not learn from."
-                               : "It decides like its teacher on the episodes it learned from. No other was kept aside to check.";
+                               : "It follows its teacher on the episodes it learned from. No other was kept aside to check: "
+                                 "record several episodes.";
     }
     else if (log.updates.size() < HealthWindow + TrendDistance || card.trend == Trend::Up)
     {
@@ -1189,7 +1197,7 @@ HealthCard AgreementCard(runtime::RunLog const& log)
         card.tooEarly = true;
         card.message = "It still comes closer to its teacher.";
     }
-    else if (checked && learned > 0.0 && kept > ByHeart * learned)
+    else if (byHeart)
     {
         card.health = Health::Watch;
         card.message = "It follows its teacher on the episodes it learned from, less on the others: record more demonstrations.";

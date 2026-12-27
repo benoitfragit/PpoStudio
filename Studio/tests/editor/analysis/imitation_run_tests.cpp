@@ -155,6 +155,15 @@ void OneQuestion()
     auto const byHeart = editor::LearningQuestions(Journal(40, 0.6, 0.01, 0.2)).front();
     Check(byHeart.health == editor::Health::Watch && Contains(byHeart.verdict, "more demonstrations"),
         "much better on what it learned from: record more: " + byHeart.verdict);
+    runtime::RunLog likelihood = Journal(40, 0.6, -2.4, -0.5);
+    likelihood.header.settings.emplace_back("loss", static_cast<double>(core::ImitationLoss::Likelihood));
+    Check(Contains(editor::LearningQuestions(likelihood).front().verdict, "more demonstrations"),
+        "the same with the likelihood loss, below zero");
+    runtime::RunLog alone = Journal(40, 0.99, 0.01, 0.01);
+    for (runtime::UpdateRecord& update : alone.updates) update.ppo.erase(update.ppo.begin() + 1);
+    editor::HealthCard const unchecked = editor::RunHealth(alone).front();
+    Check(unchecked.health == editor::Health::Watch && Contains(unchecked.message, "record several episodes"),
+        "nothing kept aside: the copy is not said to be good: " + unchecked.message);
     auto const blind = editor::LearningQuestions(Journal(40, 0.6, 0.2, 0.21)).front();
     Check(blind.health == editor::Health::Watch && Contains(blind.verdict, "may not see everything"),
         "bad on both: the agent may not see what its teacher uses: " + blind.verdict);

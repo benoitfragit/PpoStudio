@@ -341,9 +341,11 @@ NamedValues SacMetrics(core::UpdateStatistics const& statistics)
 
 NamedValues ImitationMetrics(core::UpdateStatistics const& statistics)
 {
-    return {{"imitation_loss", statistics.policyLoss}, {"validation_loss", statistics.valueLoss},
-        {"agreement", statistics.explainedVariance}, {"actor_gradient_norm", statistics.actorGradientNorm},
-        {"effective_actor_learning_rate", statistics.actorLearningRate}};
+    NamedValues metrics{{"imitation_loss", statistics.policyLoss}, {"agreement", statistics.explainedVariance},
+        {"actor_gradient_norm", statistics.actorGradientNorm}, {"effective_actor_learning_rate", statistics.actorLearningRate}};
+    // Not a number: no episode was kept aside, so there is nothing to say of unseen ones.
+    if (!std::isnan(statistics.valueLoss)) metrics.insert(metrics.begin() + 1, {"validation_loss", statistics.valueLoss});
+    return metrics;
 }
 
 NamedValues UpdateMetrics(schema::TrainingPlan const& plan, core::UpdateStatistics const& statistics)
