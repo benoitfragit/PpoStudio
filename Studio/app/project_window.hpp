@@ -208,11 +208,11 @@ public:
     /** @brief Whether a replay viewer waits for the previous viewer to exit before it starts. */
     bool ReplayViewerPending() const noexcept { return pendingReplay_.has_value(); }
     /**
-     * @brief Whether one of the libraries of the project is not built yet. Until it is, Train,
+     * @brief Whether one of the libraries `command` needs is not built yet: none, for a program of its own. Until it is, Train,
      *        Evaluate, Play, Build timeline and the search of settings start nothing and say
      *        NotBuiltStatus in Status(); the Overview links to the README.md that says how.
      */
-    bool NotBuilt() const { return !MissingLibraries().empty(); }
+    bool NotBuilt(schema::ProjectCommand command = schema::ProjectCommand::Train) const { return !MissingLibraries(command).empty(); }
     /** @brief What Status() says when a launch is refused because the project is not built yet. */
     static constexpr char NotBuiltStatus[] = "Not built yet: see the Overview.";
     /** @brief The tooltip of Train, Evaluate and Play while the project is not built yet. */
@@ -379,6 +379,10 @@ private:
     std::string const& TaskText() const;
     /** @brief Takes task.json as the studio just wrote it, without forgetting any page. */
     void TakeTask();
+    /** @brief task.json changed outside while other changes wait to be saved: takes it when the network still fits it. */
+    bool TakeTaskChangedOutside();
+    /** @brief The algorithm of the training checkpoint; empty: none, or not known. */
+    std::string AlgorithmToContinue();
     /** @brief The compiled library of the environment; empty for a Python file or before the first build. */
     std::filesystem::path CompiledEnvironment() const;
     /** @brief Remembers the contract the environment was compiled with, before task.json changes. */
@@ -580,6 +584,8 @@ private:
      * @return True when the curriculum is used: its stages are then drawn under the switch.
      */
     bool DrawCurriculumSwitch();
+    /** @brief Switches the curriculum of the project on or off, and says what the next Train does. */
+    void SwitchCurriculum(bool enabled);
     void DrawEvaluation();
     void DrawTask();
     /** @brief "The agent sees": the groups of the observation, their size and what they hold. */
@@ -690,9 +696,9 @@ private:
      * @brief Libraries of a project trained by ppokit-run that are not found: the environment
      *        and network of project.json, the components of network.json.
      */
-    std::vector<std::string> MissingLibraries() const;
+    std::vector<std::string> MissingLibraries(schema::ProjectCommand command) const;
     /** @brief Says NotBuiltStatus and returns true when libraries are missing. */
-    bool RefuseWithoutLibraries();
+    bool RefuseWithoutLibraries(schema::ProjectCommand command = schema::ProjectCommand::Train);
     /**
      * @brief Refuses what would save or run a network that does not validate: shows the Network
      *        page, says so ("<refused> and nothing was saved: ...") and returns true. Nothing is written.
@@ -867,6 +873,14 @@ private:
     std::string trainStart_;
     /** @brief Whether NotBuilt() had something to say when trainStart_ was last read: the launch buttons are then dimmed. */
     bool notBuilt_ = false;
+    /** @brief The same for Evaluate and for Play, which may have a program of their own. */
+    bool evaluationNotBuilt_ = false;
+    bool playNotBuilt_ = false;
+    /** @brief The algorithm of the agent the next Train would continue; empty: none, or not known. */
+    std::string continuedAlgorithm_;
+    /** @brief The algorithm of the training checkpoint, and the file it was read from. */
+    std::string checkpointAlgorithm_;
+    std::optional<std::filesystem::file_time_type> checkpointRead_;
     /** @brief When trainStart_ was last read from the disk; it is read again after TrainStartPeriod. */
     std::optional<std::chrono::steady_clock::time_point> trainStartReadAt_;
     /** @brief task.json as it was when task_ was read. */

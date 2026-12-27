@@ -46,7 +46,12 @@ void CheckWeights(std::vector<double> const& weights)
 Json Read(fs::path const& path)
 {
     std::ifstream input(path, std::ios::binary);
-    auto result = Json::parse(input);
+    auto result = Json::parse(input, nullptr, false);
+    if (result.is_discarded())
+    {
+        throw std::runtime_error(path.string() + " is damaged: it no longer reads as JSON. The saved agent cannot be checked: "
+            "put this file back from a copy, or move the folder " + path.parent_path().string() + " aside and train again");
+    }
     if (result.at("schema") != Schema)
         throw std::runtime_error("invalid publication manifest at " + path.string());
     CheckWeights(result.at("reward_weights").get<std::vector<double>>());

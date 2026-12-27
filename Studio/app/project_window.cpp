@@ -439,7 +439,8 @@ std::size_t EnvironmentsOf(editor::TrainSettingsDocument const& settings)
                 return static_cast<std::size_t>(settings.OwnValue(index));
         }
     }
-    return settings.Values().Environments();
+    // An algorithm without that setting plays one environment, whatever the "ppo" section kept in the file says.
+    return settings.Algorithm() != nullptr ? std::size_t{1} : settings.Values().Environments();
 }
 
 } // namespace
@@ -578,11 +579,16 @@ bool ProjectWindow::DropPagesOfChangedFiles()
         }
     }
     if (ReadChangedProject()) return true;
-    if (task_ && editor::TextsOnDisk({project_.Task()}) != taskOnDisk_ && !Unsaved() && !SameTaskOnDisk())
+    if (task_ && editor::TextsOnDisk({project_.Task()}) != taskOnDisk_ && !scenario_.Dirty() && !SameTaskOnDisk())
     {
         // Every page holds the task it was built for.
-        ForgetPages();
-        return true;
+        if (!Unsaved())
+        {
+            ForgetPages();
+            return true;
+        }
+        // Changes wait to be saved: they stay, and the pages that judge the task judge the new one.
+        dropped = TakeTaskChangedOutside() || dropped;
     }
     if (training_ && !training_->Dirty() && training_->ChangedOnDisk())
     {
@@ -804,9 +810,12 @@ void ProjectWindow::RefreshTrainStart()
     ReadRewardWeights();
     bool const wasNotBuilt = notBuilt_;
     notBuilt_ = NotBuilt();
+    evaluationNotBuilt_ = NotBuilt(schema::ProjectCommand::Evaluate);
+    playNotBuilt_ = NotBuilt(schema::ProjectCommand::Inference);
     bool const wasOutdated = std::exchange(environmentOutdated_, EnvironmentOutdated());
     if (wasOutdated && !environmentOutdated_ && CanUndoActionMap())
         Report("The environment is built with the new actions.", false);
+    if (wasNotBuilt && !notBuilt_ && status_ == NotBuiltStatus) Report({}, false);
     if (wasNotBuilt && !notBuilt_ && network_)
     {
         // Built in a terminal meanwhile: the libraries the network names are there now.
@@ -836,6 +845,7 @@ void ProjectWindow::RefreshTrainStart()
     // Every stage passed and a Train that would continue: it has nothing left to train, and no caption promises a resume.
     curriculumCompleted_ = TrainContinuesCurriculum()
         && editor::ResumeOfCurriculum(project_).kind == editor::CurriculumResume::Kind::Completed;
+    continuedAlgorithm_ = start == editor::TrainStart::Fresh ? std::string() : AlgorithmToContinue();
     trainStart_ = editor::DescribeTrainStart(editor::ReadTrainCheckpoint(project_.LatestCheckpoint()), start,
         curriculumCompleted_);
     if (!waitingWeights_.empty()) trainStart_ += (trainStart_.empty() ? "" : "\n") + waitingWeights_;
@@ -1164,7 +1174,7 @@ bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& sui
         Report(MissingProgramText(executable), true);
         return false;
     }
-    if (RefuseWithoutLibraries() || RefuseBrokenNetwork("Nothing was started")
+    if (RefuseWithoutLibraries(command) || RefuseBrokenNetwork("Nothing was started")
         || (command == schema::ProjectCommand::Train && RefuseUnreadyAlgorithm()))
     {
         return false;
@@ -1222,7 +1232,8 @@ bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& sui
             }
             curriculumNote = *note;
         }
-        if (program.stem() == "ppokit-run") VerifyLaunchCompatibility(command, launchArguments);
+        // The teacher plays without any policy: an old one, of another network, does not matter.
+        if (program.stem() == "ppokit-run" && launchArguments.front() != "demonstrate") VerifyLaunchCompatibility(command, launchArguments);
         publicCommand = editor::QuoteCommandLine(program, launchArguments);
         std::unique_ptr<ipc::Supervisor> session;
         if (program.stem() == "ppokit-run" || project_.controlProtocol == "udp/1")
@@ -1872,12 +1883,26 @@ OverviewFigure ProjectWindow::BestOfProject(std::optional<runtime::EvaluationRec
     return NoBestFigure(bestSuites, lastEvaluation);
 }
 
-std::vector<std::string> ProjectWindow::MissingLibraries() const
+std::string ProjectWindow::AlgorithmToContinue()
+{
+    std::error_code error;
+    auto const written = std::filesystem::last_write_time(project_.LatestCheckpoint(), error);
+    if (error) return {};
+    // A checkpoint is read once: it may hold a large network.
+    if (checkpointRead_ != written)
+    {
+        checkpointRead_ = written;
+        checkpointAlgorithm_ = editor::AlgorithmOfCheckpoint(project_.LatestCheckpoint());
+    }
+    return checkpointAlgorithm_;
+}
+
+std::vector<std::string> ProjectWindow::MissingLibraries(schema::ProjectCommand command) const
 {
     std::vector<std::string> missing;
-    if (!TrainsWithRunner())
+    if (std::filesystem::path(schema::CommandExecutable(project_, command)).stem() != "ppokit-run")
     {
-        // A project run by its own program finds its libraries itself.
+        // A command with a program of its own: it finds its libraries itself.
         return missing;
     }
     for (std::string const& name : {project_.environmentLibrary, project_.networkLibrary})
@@ -1901,9 +1926,9 @@ std::vector<std::string> ProjectWindow::MissingLibraries() const
     return missing;
 }
 
-bool ProjectWindow::RefuseWithoutLibraries()
+bool ProjectWindow::RefuseWithoutLibraries(schema::ProjectCommand command)
 {
-    if (!NotBuilt())
+    if (!NotBuilt(command))
     {
         return false;
     }
@@ -2335,12 +2360,14 @@ void ProjectWindow::DrawLaunchActions()
         bool const offered = schema::CommandArguments(project_, button.command).has_value();
         // A project not built yet starts nothing, a project not trained yet has nothing to evaluate
         // or to play: the buttons are dimmed and say what to do.
-        std::string const nothing = offered && !notBuilt_ ? NothingToRun(button.command) : std::string();
+        bool const notBuilt = button.command == schema::ProjectCommand::Train ? notBuilt_
+            : button.command == schema::ProjectCommand::Evaluate ? evaluationNotBuilt_ : playNotBuilt_;
+        std::string const nothing = offered && !notBuilt ? NothingToRun(button.command) : std::string();
         bool const primary = button.command == schema::ProjectCommand::Train;
         std::string const unready = primary ? UnreadyText() : std::string();
-        bool const enabled = CanLaunch(button.command) && !notBuilt_ && nothing.empty() && unready.empty();
+        bool const enabled = CanLaunch(button.command) && !notBuilt && nothing.empty() && unready.empty();
         std::string help = offered ? CommandHelp(button.command) : "project.json has no such command.";
-        if (offered && notBuilt_)
+        if (offered && notBuilt)
         {
             help = NotBuiltTooltip;
         }
@@ -2981,9 +3008,12 @@ void ProjectWindow::DrawSectionIssues()
             if (issue.fix != editor::ReadinessFix::None)
             {
                 ImGui::SameLine();
-                ImGui::BeginDisabled(ConfigurationLocked());
-                if (ImGui::SmallButton(issue.fix == editor::ReadinessFix::RecordTeacher ? "Record the teacher" : "Fix")) Repair(issue.fix);
+                bool const records = issue.fix == editor::ReadinessFix::RecordTeacher;
+                ImGui::BeginDisabled(ConfigurationLocked() || (records && evaluationNotBuilt_));
+                if (ImGui::SmallButton(records ? "Record the teacher"
+                            : issue.fix == editor::ReadinessFix::StartFresh ? "Start from scratch" : "Fix")) Repair(issue.fix);
                 ImGui::EndDisabled();
+                if (records && evaluationNotBuilt_) ItemTooltip(NotBuiltTooltip);
             }
             if (!issue.command.empty())
             {
@@ -3210,32 +3240,34 @@ void ProjectWindow::DrawCurriculum()
     EndViewColumn();
 }
 
+void ProjectWindow::SwitchCurriculum(bool enabled)
+{
+    try
+    {
+        bool const upToDate = editor::TextsOnDisk({project_.Manifest()}) == projectOnDisk_;
+        schema::SetCurriculumEnabled(project_, enabled);
+        if (upToDate) projectOnDisk_ = editor::TextsOnDisk({project_.Manifest()});
+        // Switched on, Train finds the progress kept meanwhile: where it continues is said at once.
+        Report(enabled ? editor::CurriculumSwitchedOnText(TrainContinuesCurriculum() ? editor::ResumeOfCurriculum(project_)
+                                                                                     : editor::CurriculumResume{})
+                       : "Curriculum switched off: Train runs standard training. The stages are kept.",
+            false);
+        // Said of the curriculum as it is now: the line goes with the next change of its file.
+        if (enabled) curriculumSaid_ = CurriculumSaid::SwitchedOn;
+        trainStartReadAt_.reset();
+    }
+    catch (std::exception const& error)
+    {
+        Report(std::string("The curriculum switch was not saved: ") + error.what(), true);
+    }
+}
+
 bool ProjectWindow::DrawCurriculumSwitch()
 {
     bool enabled = project_.curriculumEnabled;
     bool const running = Running();
     ImGui::BeginDisabled(running);
-    if (ImGui::Checkbox("Use a curriculum", &enabled))
-    {
-        try
-        {
-            bool const upToDate = editor::TextsOnDisk({project_.Manifest()}) == projectOnDisk_;
-            schema::SetCurriculumEnabled(project_, enabled);
-            if (upToDate) projectOnDisk_ = editor::TextsOnDisk({project_.Manifest()});
-            // Switched on, Train finds the progress kept meanwhile: where it continues is said at once.
-            Report(enabled ? editor::CurriculumSwitchedOnText(TrainContinuesCurriculum() ? editor::ResumeOfCurriculum(project_)
-                                                                                         : editor::CurriculumResume{})
-                           : "Curriculum switched off: Train runs standard training. The stages are kept.",
-                false);
-            // Said of the curriculum as it is now: the line goes with the next change of its file.
-            if (enabled) curriculumSaid_ = CurriculumSaid::SwitchedOn;
-            trainStartReadAt_.reset();
-        }
-        catch (std::exception const& error)
-        {
-            Report(std::string("The curriculum switch was not saved: ") + error.what(), true);
-        }
-    }
+    if (ImGui::Checkbox("Use a curriculum", &enabled)) SwitchCurriculum(enabled);
     ImGui::EndDisabled();
     if (running) ItemTooltip("Stop the running program to change this.");
     else ItemTooltip("On: Train follows the stages below, from easy to hard.\n"
@@ -3257,7 +3289,8 @@ void ProjectWindow::DrawTraining()
             ? ConsoleSince(trialRunning_ ? TrialCommandWord : TuneCommandWord) : std::vector<std::string>();
         context.console = tuneRunning_ ? &console : nullptr;
         training_->SetDemonstrations({DemonstrationsNow(), recordingTeacher_,
-            ConfigurationLocked() ? "A program is running: the teacher can be recorded when it has ended." : std::string(),
+            ConfigurationLocked() ? "A program is running: the teacher can be recorded when it has ended."
+                : evaluationNotBuilt_ ? std::string(NotBuiltTooltip) : std::string(),
             HasCopy()});
         std::optional<TuneAction> const asked = training_->Draw(context);
         if (std::optional<std::size_t> const episodes = training_->Demonstrations().TakeRequest()) RecordTeacher(*episodes);
@@ -3321,7 +3354,14 @@ std::vector<editor::ReadinessProblem> ProjectWindow::ProblemsOfAlgorithm() const
     if (!task_ || !training_) return {};
     // A network compiled into its program is neither judged nor repaired here.
     editor::GraphDocument const* const network = network_ && project_.networkEditable ? &network_->Document() : nullptr;
-    return editor::ReadinessProblems(training_->Document().Algorithm(), *task_, TaskText(), network, DemonstrationsNow());
+    editor::AlgorithmEntry const* const algorithm = training_->Document().Algorithm();
+    std::vector<editor::ReadinessProblem> problems =
+        editor::ReadinessProblems(algorithm, *task_, TaskText(), network, DemonstrationsNow());
+    if (!TrainsWithRunner()) return problems;
+    for (editor::ReadinessProblem& problem : editor::LaunchProblems(algorithm,
+             {!project_.externalCurriculum.empty() && project_.curriculumEnabled && project_.RunsCommonCurriculum(), continuedAlgorithm_}))
+        problems.push_back(std::move(problem));
+    return problems;
 }
 
 editor::DemonstrationSummary const* ProjectWindow::DemonstrationsNow() const
@@ -3365,6 +3405,18 @@ void ProjectWindow::Repair(editor::ReadinessFix fix)
         RecordTeacher(training_ ? training_->Demonstrations().Episodes() : std::size_t{DemonstrationPanel::DefaultEpisodes});
         return;
     }
+    if (fix == editor::ReadinessFix::CurriculumOff)
+    {
+        SwitchCurriculum(false);
+        return;
+    }
+    if (fix == editor::ReadinessFix::StartFresh)
+    {
+        launchSettings_.start = LaunchSettings::Start::Fresh;
+        RefreshTrainStart();
+        Report("The next Train starts from scratch. The former agent will be archived.", false);
+        return;
+    }
     if (fix == editor::ReadinessFix::TanhActions)
     {
         std::vector<std::string> groups;
@@ -3403,6 +3455,27 @@ void ProjectWindow::TakeTask()
     if (network_) network_->SetTask(*task_);
     if (training_) training_->SetTask(*task_);
     overviewReadAt_.reset();
+}
+
+bool ProjectWindow::TakeTaskChangedOutside()
+{
+    schema::TaskSchema changed;
+    try
+    {
+        changed = schema::LoadTaskSchema(project_.Task());
+    }
+    catch (std::exception const&)
+    {
+        return false; // Being edited: read again once it is written.
+    }
+    // Only the way the actions are written may differ: with other observations or actions the network is another one.
+    if (changed.observation.size != task_->observation.size || changed.actionSize != task_->actionSize
+        || changed.maximumAgents != task_->maximumAgents)
+    {
+        return false;
+    }
+    TakeTask();
+    return true;
 }
 
 std::filesystem::path ProjectWindow::CompiledEnvironment() const

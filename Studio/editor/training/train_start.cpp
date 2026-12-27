@@ -7,10 +7,13 @@
 #include "ppokit/editor/train_start.hpp"
 
 #include "ppokit/artifacts/artifact.hpp"
+#include "ppokit/graph/checkpoint_io.hpp"
 
 #include <algorithm>
 #include <charconv>
 #include <exception>
+#include <fstream>
+#include <limits>
 #include <system_error>
 
 namespace ppokit::editor {
@@ -58,6 +61,24 @@ std::optional<TrainCheckpoint> ReadTrainCheckpoint(std::filesystem::path const& 
         // A checkpoint of another format, or one being replaced: it exists, that is all we know.
         return TrainCheckpoint{};
     }
+}
+
+std::string AlgorithmOfCheckpoint(std::filesystem::path const& file)
+{
+    std::ifstream in(file, std::ios::binary);
+    // The header, then "actor N" and its N lines, then what the algorithm keeps for itself, named first.
+    std::string line;
+    if (!std::getline(in, line) || !artifacts::IsArtifactHeaderLine(line)) return {};
+    std::string label;
+    std::size_t tensors = 0;
+    if (!(in >> label >> tensors) || label != "actor") return {};
+    in.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+    for (std::size_t tensor = 0; tensor < tensors && in; ++tensor) in.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+    if (!(in >> label)) return {};
+    if (label == graph::checkpoint::DqnTargetLabel) return "dqn";
+    if (label == graph::checkpoint::SacCriticLabel) return "sac";
+    if (label == graph::checkpoint::ImitationAdamLabel) return "imitation";
+    return graph::checkpoint::StartsLearner(label) ? "ppo" : "";
 }
 
 std::string DescribeTrainStart(std::optional<TrainCheckpoint> const& checkpoint, TrainStart start, bool curriculumCompleted)

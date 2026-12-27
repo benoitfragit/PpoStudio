@@ -668,6 +668,26 @@ void LearnsAndResumes(fs::path const& folder)
     Check(worst < 0.12, "it learns the action that pays: " + std::to_string(worst) + " away");
     Check(learner.Temperature() < 0.5, "and its temperature goes down");
 
+    // Sessions too short to play random_steps: each one is a resume, whose memory starts empty.
+    std::string const played = folder / "short.ppokit";
+    {
+        SacAlgorithm const first(project.Setup());
+        Numbers const before = Flat(const_cast<SacAlgorithm&>(first).Actor());
+        for (int session = 0; session < 3; ++session)
+        {
+            SacAlgorithm next(project.Setup());
+            if (session != 0) next.LoadTraining(played, identity);
+            for (int update = 0; update < 2; ++update)
+            {
+                Collect(next, world);
+                bool const learned = next.Update().valueLoss != 0.0;
+                Check(learned == (session != 0), "short sessions: only the first one waits for random_steps");
+            }
+            next.SaveTraining(played, identity);
+            if (session == 2) Check(Flat(next.Actor()) != before, "short sessions learn");
+        }
+    }
+
     learner.SaveTraining(folder / "a.ppokit", identity);
     learner.SavePolicy(folder / "policy.ppokit", identity);
     SacAlgorithm resumed(project.Setup());
@@ -690,7 +710,7 @@ void LearnsAndResumes(fs::path const& folder)
     {
         Collect(resumed, world);
         Collect(again, other);
-        Check((resumed.Update().valueLoss == 0.0) == (update < 3), "and fills its memory before it learns");
+        Check(resumed.Update().valueLoss != 0.0, "and learns again from the first minibatch");
         (void)again.Update();
     }
     resumed.SaveTraining(folder / "b.ppokit", identity);
@@ -774,7 +794,7 @@ void ImprovedTrainingResumes(fs::path const& folder)
         return 0;
     };
     Check(updatesHeld(0) == 5, "two updates fill the memory, two teach the critics, the fifth moves the actor");
-    Check(updatesHeld(2) == 7, "a resume while the memory fills: it fills again, then two for the critics");
+    Check(updatesHeld(2) == 5, "a resume while the memory fills waits for a minibatch alone, then two for the critics");
     // Four times more steps per update after a resume: an actor that learns goes on.
     std::string slower = filling;
     slower.replace(slower.find("\"gradient_steps\": 4"), 19, "\"gradient_steps\": 1");
@@ -786,7 +806,7 @@ void ImprovedTrainingResumes(fs::path const& folder)
     Numbers const learned = Flat(faster.Actor());
     for (int update = 6; update <= 8; ++update) play(faster, std::mt19937(static_cast<std::uint32_t>(update)));
     Check(Flat(faster.Actor()) != learned, "an actor that has started to learn is not held again");
-    Check(updatesHeld(3) == 7, "a resume after one update of the critics: one is left");
+    Check(updatesHeld(3) == 5, "a resume after one update of the critics: one is left");
 }
 
 void RefusedStarts(fs::path const& folder)

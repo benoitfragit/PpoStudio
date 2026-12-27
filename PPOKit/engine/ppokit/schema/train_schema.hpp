@@ -113,10 +113,14 @@ struct TrainingPlan final
             : Imitates() ? 1
                          : ppo.Environments();
     }
-    /** @brief Updates of a new training that only fill the replay memory: they teach nothing. */
-    std::size_t UpdatesBeforeLearning() const noexcept
+    /**
+     * @brief Updates that only fill the replay memory: they teach nothing.
+     * @param resumed Of a session that goes on with a training: it waits for a minibatch alone.
+     */
+    std::size_t UpdatesBeforeLearning(bool resumed = false) const noexcept
     {
-        return Sac() && !improvement.demonstrations ? (sac.StepsBeforeLearning() - 1) / RolloutSteps() : 0;
+        if (!Sac() || improvement.demonstrations) return 0;
+        return ((resumed ? sac.Whole(core::SacParameter::Minibatch) : sac.StepsBeforeLearning()) - 1) / RolloutSteps();
     }
     std::size_t SequenceLength() const noexcept { return ppo.SequenceLength(); }
     /** @brief The PPO settings; with another algorithm, its discount, seed and optimizer among PPO's defaults. */

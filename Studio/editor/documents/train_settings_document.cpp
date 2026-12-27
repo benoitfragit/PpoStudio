@@ -99,7 +99,36 @@ TrainSettingsDocument TrainSettingsDocument::Load(std::filesystem::path const& p
     }
     std::ifstream stream(path, std::ios::binary);
     std::string const text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
-    return Open(text, path.filename().string());
+    TrainSettingsDocument document = Open(text, path.filename().string());
+    document.RecallOthers(path);
+    return document;
+}
+
+std::filesystem::path FormerSettingsFile(std::filesystem::path const& training, std::string const& algorithm)
+{
+    return training.parent_path() / (training.stem().u8string() + "." + algorithm + training.extension().u8string());
+}
+
+/** @brief The settings the algorithms not chosen had when they were left. A file that no longer reads is left alone. */
+void TrainSettingsDocument::RecallOthers(std::filesystem::path const& path)
+{
+    for (std::size_t index = 0; index < AlgorithmCatalog().size(); ++index)
+    {
+        AlgorithmEntry const& entry = AlgorithmCatalog()[index];
+        std::filesystem::path const file = FormerSettingsFile(path, entry.name);
+        std::error_code unknown;
+        if (own_.algorithm == &entry || !std::filesystem::is_regular_file(file, unknown)) continue;
+        try
+        {
+            std::ifstream stream(file, std::ios::binary);
+            TrainSettingsDocument const former =
+                Open(std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()), file.filename().string());
+            if (former.own_.algorithm == &entry) own_.all[index] = former.own_.all[index];
+        }
+        catch (std::exception const&)
+        {
+        }
+    }
 }
 
 void TrainSettingsDocument::Set(PpoParameter parameter, double value, bool continuing)
@@ -288,6 +317,17 @@ void TrainSettingsDocument::Save(std::filesystem::path const& path)
         std::filesystem::create_directories(former.parent_path());
         artifacts::WriteFileAtomically(
             former, [this](std::ostream& out) { out << savedText_; }, artifacts::AtomicWriteOptions{}, "former training.json");
+    }
+    // A file with the settings of two algorithms is refused by training: those left are kept beside it, for the day they
+    // are chosen again.
+    if (!savedText_.empty())
+    {
+        std::string const left = schema::ParseTrainingPlan(savedText_, path.filename().string()).Section();
+        if (left != "ppo" && left != schema::ParseTrainingPlan(text_, path.filename().string()).Section())
+        {
+            artifacts::WriteFileAtomically(FormerSettingsFile(path, left), [this](std::ostream& out) { out << savedText_; },
+                artifacts::AtomicWriteOptions{}, "settings of the algorithm left");
+        }
     }
     artifacts::WriteFileAtomically(
         path, [this](std::ostream& out) { out << text_; }, artifacts::AtomicWriteOptions{}, "PPOKit train.json");

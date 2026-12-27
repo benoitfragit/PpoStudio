@@ -335,7 +335,9 @@ HealthCard ReturnCard(runtime::RunLog const& log)
         card.health = Health::Watch;
         card.message = "Falling over the last " + TrendSpan() + ": "
             + (StageChanged(log) ? "the curriculum changed stage (now '" + card.stage + "'), " : "")
-            + "a weight change, or updates that are too large (see the policy change).";
+            + "a weight change, or updates that are too large"
+            // Only the learners that measure it have that card.
+            + (JournalValue(log.updates.back().ppo, "approx_kl") ? " (see the policy change)." : ".");
         break;
     case Trend::Unknown:
         card.health = Health::Unknown;
@@ -1261,6 +1263,14 @@ std::string TitlesWith(std::vector<HealthCard> const& cards, Health health)
     return titles;
 }
 
+/** @brief A SAC training that still fills its replay memory: its last update made no gradient step. */
+bool FillsItsMemory(runtime::RunLog const& log)
+{
+    if (!IsSacJournal(log)) return false;
+    auto const& last = log.updates.back().ppo;
+    return JournalValue(last, "critic_loss") == 0.0 && JournalValue(last, "action_value_mean") == 0.0;
+}
+
 } // namespace
 
 std::vector<HealthCard> RunHealth(runtime::RunLog const& log)
@@ -1278,6 +1288,15 @@ std::vector<HealthCard> RunHealth(runtime::RunLog const& log)
         return cards;
     }
     cards.push_back(ReturnCard(log));
+    if (FillsItsMemory(log))
+    {
+        // Whatever the return does, nothing has been learned: a trend would be chance.
+        cards.front().health = Health::Unknown;
+        cards.front().trend = Trend::Unknown;
+        cards.front().tooEarly = true;
+        cards.front().message = "The agent does not learn yet: it plays to fill its replay memory.";
+        return cards;
+    }
     for (auto const& card : {ExplainedVarianceCard(log), PolicyChangeCard(log), ClipCard(log), SkipCard(log),
              TemperatureCard(log), ActionValueCard(log)})
     {
@@ -1588,8 +1607,7 @@ RunSummary SummariseEndedRun(std::vector<HealthCard> const& cards, runtime::RunL
     }
     else if (cards.front().metric == AgreementMetric)
     {
-        summary.sentence = shortfall + ", though the copy decides like its teacher: see whether the teacher reaches it "
-                                       "(ppokit-run eval --teacher).";
+        summary.sentence = shortfall + ", though the copy decides like its teacher: the teacher itself may not reach it.";
     }
     else if (cards.front().trend == Trend::Up)
     {

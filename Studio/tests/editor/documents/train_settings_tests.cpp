@@ -349,6 +349,23 @@ void KeepsTheSettingsOfBeforeACopy()
     document.SetOwn(0, algorithm("imitation")->specs[0].defaultValue);
     document.Save(folder / "training.json");
     Check(read() == kept, "another save of the imitation leaves them");
+    document.SetOwn(0, algorithm("imitation")->specs[0].maximum);
+    document.Save(folder / "training.json");
+
+    // From one algorithm to another and back, the file closed in between: each finds its settings again.
+    auto const gamma = static_cast<std::size_t>(ppokit::core::SacParameter::Gamma);
+    auto again = TrainSettingsDocument::Load(folder / "training.json");
+    Check(again.Text() == document.Text(), "the settings kept aside are not in training.json");
+    again.UseAlgorithm(algorithm("sac"));
+    Check(again.OwnValue(gamma) == 0.95 && again.OwnIsSet(gamma), "SAC finds the settings it had before the copy");
+    again.Save(folder / "training.json");
+    again = TrainSettingsDocument::Load(folder / "training.json");
+    again.UseAlgorithm(algorithm("imitation"));
+    Check(again.OwnValue(0) == algorithm("imitation")->specs[0].maximum, "and so does the copy");
+    std::ofstream(folder / "training.imitation.json") << "{ damaged";
+    again = TrainSettingsDocument::Load(folder / "training.json");
+    again.UseAlgorithm(algorithm("imitation"));
+    Check(!again.OwnIsSet(0), "a damaged file of former settings gives the defaults, not an error");
     std::filesystem::remove_all(folder);
 }
 

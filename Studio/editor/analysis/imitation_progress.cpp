@@ -21,6 +21,8 @@ using Json = nlohmann::json;
 
 constexpr int ScoreDigits = 4;
 constexpr double Percent = 100.0;
+/** @brief Beyond, a gap in % is no longer worth its digits. */
+constexpr double MostPercent = 1000.0;
 /** @brief A gap to the teacher under this share of its score is said to be none. */
 constexpr double SameScore = 0.005;
 
@@ -155,16 +157,27 @@ std::optional<CopyScore> ScoreOfCopy(runtime::RunLog const& log, std::filesystem
     return score;
 }
 
+namespace {
+
+/** @brief "4.2 %", "770 %", "more than 1000 %": never a power of ten. */
+std::string ShareText(double percent)
+{
+    if (percent > MostPercent) return "more than " + GeneralText(MostPercent, 4) + " %";
+    return (percent < 10.0 ? GeneralText(percent, 2) : std::to_string(std::lround(percent))) + " %";
+}
+
+} // namespace
+
 std::string CopyScore::Sentence() const
 {
     std::string const who = improves ? "The agent" : "The copy";
     std::string text = (improves ? "Best agent: " : "Best copy: ") + GeneralText(best, ScoreDigits);
-    if (!teacher) return text + ". The teacher was not played on this test: ppokit-run eval --teacher.";
+    if (!teacher) return text + ". The teacher was not played on this test.";
     text += ". Teacher: " + GeneralText(*teacher, ScoreDigits) + ". ";
     double const ahead = lowerIsBetter ? *teacher - best : best - *teacher;
     double const share = *teacher != 0.0 ? std::abs(ahead / *teacher) : 0.0;
     if (ahead == 0.0 || (*teacher != 0.0 && share < SameScore)) return text + who + " is as good as its teacher.";
-    std::string const gap = *teacher != 0.0 ? " by " + GeneralText(Percent * share, 2) + " %" : std::string();
+    std::string const gap = *teacher != 0.0 ? " by " + ShareText(Percent * share) : std::string();
     return text + who + (ahead > 0.0 ? " is ahead" : " is behind") + gap + ".";
 }
 

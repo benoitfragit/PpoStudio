@@ -397,6 +397,29 @@ std::string Bytes(fs::path const& file)
     return text.substr(text.find('\n') + 1);
 }
 
+/** What a teacher may answer is checked before the game plays it. */
+void AnswersOfATeacher()
+{
+    std::string const text = R"({"schema": "ppokit.task/1", "name": "gears", "namespace": "gears",
+ "observation": {"road": {"fields": ["left"]}},
+ "actions": {"wheel": {"head": "gaussian", "names": ["turn"], "map": "clip", "bounds": [-1, 1]},
+   "gear": {"head": "categorical", "names": ["gear"], "categories": 3}},
+ "rewards": {"Right": {"weight": 1.0}}})";
+    schema::TaskSchema const task = schema::ParseTaskSchema(text, "task.json");
+    float const seen = 0.F;
+    auto const answer = [&](float turn, float gear) {
+        return [&, turn, gear] {
+            std::vector<float> command(task.actionSize);
+            for (schema::ActionGroup const& group : task.actions) command[group.offset] = group.name == "gear" ? gear : turn;
+            demonstrations::RequirePlayable(task, &seen, command.data());
+        };
+    };
+    answer(20.F, 2.F)();
+    Refuses(answer(0.F, 7.F), "gives 7 for action.gear.gear: the choices are the whole numbers from 0 to 2", "a choice that does not exist");
+    Refuses(answer(0.F, 1.5F), "whole numbers", "half a choice");
+    Refuses(answer(std::numeric_limits<float>::quiet_NaN(), 0.F), "not a finite number", "a command that is no number");
+}
+
 /** A teacher that pushes 5 + 4 x, a rule the network can hold. */
 std::string PushLines(Project const& project, std::size_t episodes)
 {
@@ -788,6 +811,7 @@ int main(int count, char** arguments)
             UpdateFollowsTheFormulas({5, 8, 3, true, true, 0.05});
             // More rows than a pass of the network.
             UpdateFollowsTheFormulas({6, 300, 2, false, true, 0.0});
+            AnswersOfATeacher();
             LearnsAndResumes(folder);
             FailedUpdateIsUndone(folder);
             NothingIsAllocated();

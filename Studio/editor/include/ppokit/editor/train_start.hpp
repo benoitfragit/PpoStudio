@@ -43,6 +43,12 @@ struct TrainCheckpoint final
     std::optional<std::uint64_t> update;
 };
 
+/**
+ * @brief The algorithm that trained a checkpoint, as training.json names it: "ppo" (MAPPO included), "dqn", "sac" or "imitation".
+ * @return Empty for a file that does not say it: another format, or one being replaced.
+ */
+std::string AlgorithmOfCheckpoint(std::filesystem::path const& file);
+
 /** @brief The start the arguments of a train command ask for (`--fresh` wins over `--resume`, as in ppokit-run). */
 TrainStart TrainStartOf(std::vector<std::string> const& arguments);
 

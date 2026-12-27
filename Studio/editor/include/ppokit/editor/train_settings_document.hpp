@@ -62,7 +62,7 @@ public:
     void Reset(core::PpoParameter parameter);
     /** @brief The algorithm the file names when it has settings of its own; null for PPO and MAPPO. */
     AlgorithmEntry const* Algorithm() const noexcept { return own_.algorithm; }
-    /** @brief Chooses an entry of AlgorithmCatalog, or null for PPO. The settings of the others wait until the file is closed. */
+    /** @brief Chooses an entry of AlgorithmCatalog, or null for PPO. The settings of the others wait, in FormerSettingsFile once saved. */
     void UseAlgorithm(AlgorithmEntry const* algorithm);
     /** @brief The settings of Algorithm(), by their position in its catalog: as those of PPO above. */
     double OwnValue(std::size_t index) const { return Own().values.at(index); }
@@ -89,7 +89,8 @@ public:
     /**
      * @brief Validates and writes Text() to `path` atomically; the document is then clean.
      * @details When the project turns to imitation, the settings it had are first kept beside the demonstrations
-     * (demonstrations::FormerTrainingFile): the training that improves the copy takes them back.
+     * (demonstrations::FormerTrainingFile): the training that improves the copy takes them back. When it leaves an
+     * algorithm with settings of its own, the file is kept as FormerSettingsFile: Load takes them back.
      * @throws schema::SchemaError if the training parser refuses the settings.
      */
     void Save(std::filesystem::path const& path);
@@ -127,6 +128,7 @@ private:
     void Remember();
     void Restore(State const& state);
     void ReadOwn();
+    void RecallOthers(std::filesystem::path const& path);
     /** @brief The "improve" section as the algorithm chosen reads it; null when it reads none. */
     nlohmann::ordered_json Improvement() const;
     /** @brief Rebuilds text_ from the kept sections and the current values. */
@@ -143,6 +145,9 @@ private:
     std::vector<State> undo_;
     std::vector<State> redo_;
 };
+
+/** @brief Where the settings of an algorithm left are kept, beside training.json: "training.sac.json". */
+std::filesystem::path FormerSettingsFile(std::filesystem::path const& training, std::string const& algorithm);
 
 /** @brief How much a remark matters. */
 enum class AdviceLevel : std::uint8_t

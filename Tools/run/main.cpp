@@ -1031,6 +1031,8 @@ public:
     void Act(StepSignals& signals) override
     {
         environment_->Teacher(signals.action.data());
+        // Said here, before the game plays it and before a recording replaces a good one.
+        demonstrations::RequirePlayable(task_, signals.current.data(), signals.action.data());
         // The game receives what a policy could send, which is also what a recording holds.
         for (schema::ActionGroup const& group : task_.actions)
         {
@@ -3414,6 +3416,12 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         std::cout << "Resuming from " << project.LatestCheckpoint().string() << " at update " << trainee->Updates()
                   << ".\n";
     }
+    if (std::size_t const filling = setup.plan.UpdatesBeforeLearning(resume); filling != 0)
+    {
+        std::cout << (filling == 1 ? "The first update of this session only fills" : "The first " + std::to_string(filling)
+                + " updates of this session only fill")
+                  << " the replay memory: the agent plays and learns nothing yet.\n";
+    }
     auto const startUpdate = trainee->Updates();
     fs::path curriculumFile = options.curriculum;
     if (!curriculumFile.empty() && curriculumFile.is_relative()) curriculumFile = project.root / curriculumFile;
@@ -4646,8 +4654,7 @@ void ReportTimelineValues(TimelineValueNotes const& notes, std::size_t snapshots
         if (note == tools::XrayOtherGenerationNote)
         {
             std::cout << "X-ray: " << count << " of " << snapshots << " snapshots have no critic value V(s): the "
-                      << "history keeps the actor of each snapshot, and only the newest update's critic is kept "
-                      << "(in the training checkpoint)." << std::endl;
+                      << "history keeps their actor alone." << std::endl;
         }
         else
         {
@@ -5194,6 +5201,11 @@ int main(int argc, char** argv)
             // Without a command, the same text is the answer to a mistake.
             PrintUsage(argc > 1 ? std::cout : std::cerr);
             return argc > 1 ? 0 : 2;
+        }
+        if (first == "--version")
+        {
+            std::cout << "ppokit-run " PPOSTUDIO_VERSION "\n";
+            return 0;
         }
         if (tools::IsTool(argc, argv))
         {

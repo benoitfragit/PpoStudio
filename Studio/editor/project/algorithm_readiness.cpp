@@ -202,6 +202,29 @@ void RemoveCriticAction(GraphDocument& network)
     });
 }
 
+std::vector<ReadinessProblem> LaunchProblems(AlgorithmEntry const* algorithm, NextTraining const& next)
+{
+    std::vector<ReadinessProblem> problems;
+    if (next.curriculum && CopiesATeacher(algorithm))
+    {
+        problems.push_back({ReadinessFix::CurriculumOff, "A copy learns from recordings, not from the stages of a curriculum.",
+            "The stages only change what is played, and nothing is played here.\n\nFix switches the curriculum off. Its stages are "
+            "kept: switch it on again on the Curriculum page."});
+    }
+    std::string const chosen = algorithm == nullptr ? "ppo" : algorithm->name;
+    if (!next.continues.empty() && next.continues != chosen)
+    {
+        std::string former = "PPO";
+        for (AlgorithmEntry const& entry : AlgorithmCatalog())
+            if (next.continues == entry.name) former = entry.label;
+        std::string const label = algorithm == nullptr ? "PPO" : algorithm->label;
+        problems.push_back({ReadinessFix::StartFresh, "The agent was trained with " + former + ": " + label + " cannot continue it.",
+            "Each algorithm keeps its own notes beside the agent, and cannot read those of another.\n\nStart from scratch makes the "
+            "next Train begin a new agent. The former one is archived, not lost. To continue it, choose " + former + " again."});
+    }
+    return problems;
+}
+
 std::vector<ReadinessProblem> ReadinessProblems(AlgorithmEntry const* algorithm, schema::TaskSchema const& task,
     std::string_view taskText, GraphDocument const* network, DemonstrationSummary const* shown)
 {

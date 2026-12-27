@@ -45,6 +45,14 @@ fs::path RecordingPath(schema::Project const& project, std::string const& name)
     return project.root / demonstrations::FolderName / (name + ".csv");
 }
 
+/** @brief The contract of `task`, as a recording keeps it. */
+static std::string TaskHash(schema::TaskSchema const& task)
+{
+    std::ostringstream contract;
+    contract << std::hex << std::setw(16) << std::setfill('0') << schema::SemanticHash(task);
+    return contract.str();
+}
+
 /** @brief Whether the file beside `file` is one that SaveRecording wrote. */
 static bool HasOrigin(fs::path const& file)
 {
@@ -66,12 +74,10 @@ void SaveRecording(fs::path const& file, demonstrations::Recorder const& lines, 
     RecordingOrigin const& origin)
 {
     fs::create_directories(file.parent_path());
-    std::ostringstream contract;
-    contract << std::hex << std::setw(16) << std::setfill('0') << schema::SemanticHash(task);
     nlohmann::ordered_json weights = nlohmann::ordered_json::object();
     for (std::size_t channel = 0; channel < origin.rewardWeights.size(); ++channel)
         weights[task.rewards[channel].name] = origin.rewardWeights[channel];
-    nlohmann::ordered_json const about = {{"schema", RecordingSchema}, {"task", task.name}, {"task_hash", contract.str()},
+    nlohmann::ordered_json const about = {{"schema", RecordingSchema}, {"task", task.name}, {"task_hash", TaskHash(task)},
         {"source", origin.source}, {"source_sha256", origin.sha256}, {"seed", origin.seed}, {"episodes", origin.episodes},
         {"lines", lines.Lines()}, {"mean_return", origin.meanReturn}, {"reward_weights", weights},
         {"created", artifacts::UtcNow()}};
@@ -89,6 +95,14 @@ void SaveRecording(fs::path const& file, demonstrations::Recorder const& lines, 
     if (!first) writeOrigin();
 }
 
+/** @brief Whether the origin of a recording says that task.json was another one then. */
+static bool RecordedWithAnotherTask(fs::path const& file, schema::TaskSchema const& task)
+{
+    std::ifstream in(OriginFile(file), std::ios::binary);
+    auto const about = in ? nlohmann::json::parse(in, nullptr, false) : nlohmann::json();
+    return about.is_object() && about.contains("task_hash") && about["task_hash"] != TaskHash(task);
+}
+
 void PrintDemonstrations(std::ostream& stream, demonstrations::Demonstrations const& lines, schema::TaskSchema const& task)
 {
     for (demonstrations::File const& file : lines.Files())
@@ -102,6 +116,8 @@ void PrintDemonstrations(std::ostream& stream, demonstrations::Demonstrations co
             stream << ')';
         }
         stream << '\n';
+        if (RecordedWithAnotherTask(file.path, task))
+            stream << "    recorded before task.json changed: if the change touches what the agent sees or commands, record it again.\n";
         if (!file.namesEpisodes)
             stream << "    no column 'episode': all its lines are read as one episode. Add that column if it holds several.\n";
         if (!file.tellsRewards && file.withoutRewards.rfind("line ", 0) == 0)

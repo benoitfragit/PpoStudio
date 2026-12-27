@@ -445,7 +445,7 @@ endif()
 
 constexpr char ReadmeMd[] = R"(# @NAME@
 
-A PPOKit project created by `ppokit-new @NAME@` (or "New project" in the studio). It
+A PPOStudio project created by `ppokit-new @NAME@` (or "New project" in the studio). It
 already trains: a point in a plane moves to a target. Change it into your own task.
 
 ## Build it once

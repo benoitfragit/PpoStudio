@@ -52,12 +52,18 @@ std::string CheckSac(std::vector<double> const& values)
     double const steps = values[At(SacParameter::RolloutSteps)];
     double const memory = values[At(SacParameter::ReplaySteps)];
     double const random = values[At(SacParameter::RandomSteps)];
+    double const minibatch = values[At(SacParameter::Minibatch)];
     std::string const unequal = UnequalShare(steps, values[At(SacParameter::Environments)]);
     if (!unequal.empty()) return unequal;
     if (memory < steps)
     {
         return "The replay memory (" + Shown(memory) + " steps) is smaller than the steps of an update (" + Shown(steps)
             + "): the first ones are forgotten before they teach anything.";
+    }
+    if (minibatch > memory)
+    {
+        return "The replay memory (" + Shown(memory) + " steps) never holds a minibatch (" + Shown(minibatch)
+            + "): the training would never learn. Raise the first or lower the second.";
     }
     if (random > memory)
     {

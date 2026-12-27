@@ -142,6 +142,14 @@ std::vector<ChoiceShare> CountChoices(Demonstrations const& demonstrations, sche
 /** @brief Whether each component of the action counts for `observation` (task.json "active"). */
 void ReadActive(schema::TaskSchema const& task, float const* observation, std::vector<std::uint8_t>& active);
 
+/**
+ * @brief Refuses a command of a teacher that no policy could give: not a finite number, or not one of the choices.
+ * @details Components that do not count for `observation` are left out, and a bounded command is brought within its bounds
+ * by its caller: neither is a fault.
+ * @throws std::runtime_error naming the action, its value and what is expected.
+ */
+void RequirePlayable(schema::TaskSchema const& task, float const* observation, float const* command);
+
 /** @brief Writes a file of demonstrations: exactly the values given, to the last bit. */
 class Recorder final
 {

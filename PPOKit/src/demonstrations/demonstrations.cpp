@@ -444,6 +444,25 @@ std::vector<ChoiceShare> CountChoices(Demonstrations const& demonstrations, sche
     return shares;
 }
 
+void RequirePlayable(schema::TaskSchema const& task, float const* observation, float const* command)
+{
+    std::vector<std::uint8_t> active;
+    ReadActive(task, observation, active);
+    for (schema::ActionGroup const& group : task.actions)
+    {
+        for (std::size_t component = 0; component < group.Size(); ++component)
+        {
+            float const value = command[group.offset + component];
+            if (active[group.offset + component] == 0) continue;
+            std::string const reason = !std::isfinite(value) ? "it is not a finite number"
+                : Bounded(group) ? std::string() : Refusal(group, component, value, observation);
+            if (!reason.empty())
+                throw std::runtime_error("the teacher gives " + Shown(value) + " for action." + group.name + "."
+                    + group.componentNames[component] + ": " + reason);
+        }
+    }
+}
+
 Recorder::Recorder(schema::TaskSchema const& task) : task_(task), text_(HeaderLine(task) + "," + RewardColumn + "," + EndColumn + "\n") {}
 
 void Recorder::Add(float const* observation, float const* command, float reward, bool ended)

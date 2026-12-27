@@ -238,6 +238,11 @@ int main(int argc, char** argv)
 {
     try
     {
+        if (argc == 2 && std::string(argv[1]) == "--version")
+        {
+            std::cout << "ppokit-viewer " PPOSTUDIO_VERSION "\n";
+            return 0;
+        }
         ViewerOptions const options = ppokit::viewer::ParseViewerOptions(ArgumentsOf(argc, argv));
         if (options.help)
         {

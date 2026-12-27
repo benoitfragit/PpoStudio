@@ -3027,6 +3027,90 @@ void NothingToPlayBeforeTraining(std::filesystem::path const& folder, std::vecto
     Check(window.NothingToRun(Command::Evaluate).empty(), "LATEST is there after a training");
 }
 
+/** @brief What the choice of another algorithm asks before Train, and what an old agent does not stop. */
+void AnotherAlgorithm(std::filesystem::path const& into)
+{
+    using Fix = editor::ReadinessFix;
+    std::filesystem::path const folder = CopyReach(into);
+    auto const fixes = [](studio::ProjectWindow const& window) {
+        std::vector<Fix> found;
+        for (auto const& issue : window.Issues())
+            if (issue.readiness) found.push_back(issue.fix);
+        return found;
+    };
+    auto const has = [&](studio::ProjectWindow const& window, Fix fix) {
+        std::vector<Fix> const found = fixes(window);
+        return std::find(found.begin(), found.end(), fix) != found.end();
+    };
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    Frame(window);
+    Check(window.Launch(schema::ProjectCommand::Train), "PPO trains first: " + window.Status());
+    WaitForProgram(window);
+    Check(fixes(window).empty(), "and goes on with its own agent");
+
+    for (editor::AlgorithmEntry const& entry : editor::AlgorithmCatalog())
+        if (editor::CopiesATeacher(&entry)) window.Training()->Document().UseAlgorithm(&entry);
+    Check(has(window, Fix::RecordTeacher) && has(window, Fix::CurriculumOff) && has(window, Fix::StartFresh),
+        "a copy needs demonstrations, no curriculum, and an agent of its own");
+    Check(!window.Launch(schema::ProjectCommand::Train) && !window.Running(), "Train says it before it starts anything");
+
+    window.Repair(Fix::CurriculumOff);
+    Check(!has(window, Fix::CurriculumOff) && !schema::LoadProject(folder).curriculumEnabled, "Fix switches the curriculum off");
+    window.Repair(Fix::StartFresh);
+    Check(!has(window, Fix::StartFresh) && window.Launching().start == studio::LaunchSettings::Start::Fresh,
+        "Start from scratch is the choice of the launch settings: " + window.Status());
+
+    // The agent PPO left was made by another network: the teacher needs none.
+    nlohmann::ordered_json network = ReadOrderedJson(folder / "network.json");
+    for (auto& node : network.at("actor").at("nodes"))
+        if (node.contains("width")) node["width"] = 24;
+    WriteOrderedJson(folder / "network.json", network);
+    Check(window.SaveAll(), "the choice is saved: " + window.Status());
+    studio::ProjectWindow reopened(folder, {RunnerProgram()});
+    Frame(reopened);
+    Check(!reopened.Launch(schema::ProjectCommand::Evaluate), "Evaluate refuses the old agent: " + reopened.Status());
+    reopened.Repair(Fix::RecordTeacher);
+    Check(reopened.Running(), "the teacher is recorded all the same: " + reopened.Status());
+    WaitForProgram(reopened);
+    // This environment has none to play: ppokit-run says so, which means that it was reached.
+    Check(ConsoleHas(reopened, "this environment has no teacher"), "ppokit-run was asked: " + ConsoleText(reopened));
+}
+
+/** @brief Play has a program of its own: a library that Train misses does not stop it. */
+void PlayWithoutTheLibrariesOfTrain(std::filesystem::path const& into)
+{
+    using Command = schema::ProjectCommand;
+    std::filesystem::path const folder = CopyReach(into);
+    schema::Project project = schema::LoadProject(folder);
+    project.environmentLibrary = "not_built_environment";
+    project.program.inference = schema::ProjectCommandLine{"my_game", {"play"}};
+    schema::SaveProject(project);
+    studio::ProjectWindow const window(folder, {RunnerProgram()});
+    Check(window.NotBuilt(Command::Train) && window.NotBuilt(Command::Evaluate) && !window.NotBuilt(Command::Inference),
+        "each command waits for the libraries it needs");
+}
+
+/** @brief task.json changed in another editor while a choice waits to be saved: the choice stays, the advice is new. */
+void TaskChangedWhileUnsaved(std::filesystem::path const& into)
+{
+    std::filesystem::path const folder = CopyReach(into);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    Frame(window);
+    for (editor::AlgorithmEntry const& entry : editor::AlgorithmCatalog())
+        if (std::string_view(entry.name) == "sac") window.Training()->Document().UseAlgorithm(&entry);
+    auto const asksTanh = [&] {
+        auto const issues = window.Issues();
+        return std::any_of(issues.begin(), issues.end(),
+            [](auto const& issue) { return issue.fix == editor::ReadinessFix::TanhActions; });
+    };
+    nlohmann::ordered_json task = ReadOrderedJson(folder / "task.json");
+    bool const already = !asksTanh();
+    for (auto& action : task.at("actions")) action["map"] = already ? "clip" : "tanh";
+    WriteOrderedJson(folder / "task.json", task);
+    Check(PollUntil(window, [&] { return asksTanh() == already; }, std::chrono::seconds(5)) && window.Unsaved(),
+        "the page judges the task as it is now, and keeps the choice not saved yet");
+}
+
 /**
  * @brief A program that fails says why in the status line, in plain words and with what to do:
  *        the last sentence ppokit-run signed, without the folder of the project nor the name of an exception.
@@ -3982,6 +4066,9 @@ int Run()
     StopTraining(folder, programs);
     GoalOfTheTraining(root / "goal", programs);
     NothingToPlayBeforeTraining(root / "never_trained", programs);
+    AnotherAlgorithm(root / "another_algorithm");
+    PlayWithoutTheLibrariesOfTrain(root / "own_player");
+    TaskChangedWhileUnsaved(root / "task_changed");
     FailuresInPlainWords(root / "failures", programs);
     RepairedFileIsReadAgain(root / "read_again");
     FilesChangedInAnotherEditor(root / "other_editor");

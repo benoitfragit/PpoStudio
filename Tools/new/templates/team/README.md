@@ -1,6 +1,6 @@
 # @NAME@
 
-A PPOKit project created by `ppokit-new @NAME@ --template team` (or the "Team" card of
+A PPOStudio project created by `ppokit-new @NAME@ --template team` (or the "Team" card of
 "New project" in the studio). It teaches **MAPPO, teamwork**: three agents in a square
 arena must cover three targets, one agent on each. It already trains, and you can watch
 the team learn to share the targets.

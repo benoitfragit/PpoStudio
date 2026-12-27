@@ -127,12 +127,12 @@ public:
     std::size_t Collected() const noexcept override { return collection_.Collected(); }
     std::size_t StepsPerUpdate() const noexcept override { return settings_.Whole(core::SacParameter::RolloutSteps); }
 
-    /** @brief gradient_steps minibatches of the replay memory; none until it holds SacSettings::StepsBeforeLearning steps. */
+    /** @brief gradient_steps minibatches of the replay memory; none until it holds the steps this session waits for. */
     core::UpdateStatistics Update() override
     {
         if (!Full()) throw std::invalid_argument("PPOKit SAC: an update requires every step of its collection");
         core::UpdateStatistics statistics;
-        if (collection_.Memory().Size() >= settings_.StepsBeforeLearning())
+        if (collection_.Memory().Size() >= stepsBeforeLearning_)
         {
             LearnOrRestore(statistics);
         }
@@ -202,7 +202,10 @@ public:
         updateFailed_ = false;
         collection_.Clear();
         Remember();
+        // What is played from here comes from the policy: a minibatch is enough to go on. Waiting for
+        // random_steps again would make short sessions, each one a resume, learn nothing at all.
         decided_ = settings_.Whole(core::SacParameter::RandomSteps);
+        stepsBeforeLearning_ = settings_.Whole(core::SacParameter::Minibatch);
     }
 
     void SetParallel(graph::Parallel* threads) noexcept override { parallel_ = threads; }
@@ -918,6 +921,8 @@ private:
     ReplayCollection collection_;
     /** @brief Actions drawn uniformly so far: random_steps of them start a training. */
     std::size_t decided_ = 0;
+    /** @brief Steps the replay memory holds before the first gradient step of this session. */
+    std::size_t stepsBeforeLearning_ = settings_.StepsBeforeLearning();
     std::uint64_t updates_ = 0;
     /** @brief "improve": its demonstrations with their task, the gradient steps of TeachCritics, and the updates that leave the actor. */
     schema::TaskSchema task_;

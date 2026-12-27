@@ -64,8 +64,8 @@ def readme(product, system, arch, config, version):
     start = "Double-click bin\\ppokit-studio.exe" if windows else "./bin/ppokit-studio"
     more = "IN A TERMINAL\n  " + ("bin\\ppokit-run --help" if windows else "./bin/ppokit-run --help") + "\n"
     if sdk:
-        new = "bin\\ppokit-new my_game" if windows else "./bin/ppokit-new my_game"
-        more += f"\nYOUR OWN GAME IN C++\n  {new}\n  It writes a game that already learns, and prints the lines that build and train it.\n"
+        new = ("bin\\ppokit-new my_game --into ..\\agents" if windows else "./bin/ppokit-new my_game --into ../agents")
+        more += f"\nYOUR OWN GAME IN C++\n  {new}\n  It writes a game that already learns in the folder agents, beside this one, and prints the lines that build and train it.\n"
     folders = ["  bin/      the programs", "  share/    the examples and the licences"]
     if sdk:
         folders.insert(1, "  include/, lib/    the C++ headers, the libraries and the CMake package")

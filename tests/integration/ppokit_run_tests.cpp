@@ -874,6 +874,25 @@ void CopiesATeacher(fs::path const& root)
         "a teacher that fails stops nothing, and no score is shown for it: " + ill.output);
     fs::remove(project / "fail-teacher.fixture");
 
+    // A teacher that answers what is no command replaces no good recording.
+    std::string const recording = ReadText(folder / "teacher.csv");
+    WriteText(project / "nan-teacher.fixture", "");
+    Outcome const wrong = Run("demonstrate --episodes 2" + at);
+    Check(wrong.code == 1 && Contains(wrong.output, "the teacher gives nan for action.move") && ReadText(folder / "teacher.csv") == recording,
+        "an impossible answer is said, and the recording there was stays: " + wrong.output);
+    Check(Run("eval --teacher" + at).code == 1, "nor is it scored");
+    fs::remove(project / "nan-teacher.fixture");
+
+    // Recorded before task.json changed: said, not refused.
+    Json origin = ReadJson(folder / "teacher.json");
+    std::string const contract = origin.at("task_hash");
+    Check(!Contains(Run("demonstrations" + at).output, "recorded before task.json changed"), "nothing changed: nothing is said");
+    origin["task_hash"] = "0000000000000000";
+    WriteJson(folder / "teacher.json", origin);
+    Check(Contains(Run("demonstrations" + at).output, "recorded before task.json changed"), "a recording of another task.json is told");
+    origin["task_hash"] = contract;
+    WriteJson(folder / "teacher.json", origin);
+
     // What the user wrote is never replaced.
     WriteText(folder / "expert.json", "{\"notes\": \"mine\"}");
     Outcome const kept = Run("demonstrate --episodes 1 --name expert" + at);
@@ -1560,6 +1579,10 @@ void RunState(fs::path const& root)
     damaged.erase("reward_weights");
     WriteJson(project / "checkpoints/generation.json", damaged);
     Check(Run("train --resume --updates 1" + at).code != 0, "a native generation with missing weights is refused");
+    WriteText(project / "checkpoints/generation.json", "{ cut");
+    Outcome const cut = Run("train --resume --updates 1" + at);
+    Check(cut.code != 0 && Contains(cut.output, "generation.json is damaged") && !Contains(cut.output, "parse_error"),
+        "a damaged generation is named, with what to do: " + cut.output);
     WriteJson(project / "checkpoints/generation.json", generation);
 
     // A checkpoint and states of different runs are refused, not mixed.
@@ -4311,7 +4334,7 @@ void DecisionXray(fs::path const& root)
     Check(plainTimeline.code == 0 && !fs::exists(folder / "00000004.xray"), "timeline without --xray writes no X-ray");
     std::map<std::string, std::string> const plainFiles = Fingerprint(folder);
     Outcome const timeline = Run("timeline --suite smoke --episodes 2 --xray" + at);
-    std::string const once = "X-ray: 2 of 3 snapshots have no critic value V(s): the history keeps the actor";
+    std::string const once = "X-ray: 2 of 3 snapshots have no critic value V(s): the history keeps their actor alone";
     Check(timeline.code == 0 && Contains(timeline.output, once) && !Contains(timeline.output, "X-ray without value")
             && timeline.output.find(once) == timeline.output.rfind(once),
         "timeline --xray plays every snapshot and says once that the older ones have no critic value: "
