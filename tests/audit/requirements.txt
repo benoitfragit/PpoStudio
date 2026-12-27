@@ -1,7 +1,12 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # The references of the audit, at fixed versions: a difference then comes from PPOStudio.
+# `imitation` asks for an older Stable-Baselines3 than ours, and for tools that its behavioural cloning does not use. It comes after
+# these, alone: pip install --no-deps imitation==1.0.1
+datasets==5.2.0
 gymnasium==1.4.0
 numpy==2.5.5
+rich==15.0.0
 stable-baselines3==2.9.2
 torch==2.16.0
+tqdm==4.70.2

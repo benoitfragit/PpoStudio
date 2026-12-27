@@ -12,6 +12,10 @@ add_executable(PPOKitSacTests graph/sac_tests.cpp)
 target_link_libraries(PPOKitSacTests PRIVATE PPOKit::Schema PPOKit::Core PPOKit::Artifacts Threads::Threads)
 add_test(NAME PPOKitSacTests COMMAND PPOKitSacTests)
 
+add_executable(PPOKitImitationTests graph/imitation_tests.cpp)
+target_link_libraries(PPOKitImitationTests PRIVATE PPOKit::Schema PPOKit::Core PPOKit::Artifacts Threads::Threads)
+add_test(NAME PPOKitImitationTests COMMAND PPOKitImitationTests)
+
 add_executable(PPOKitGraphBlocksTests graph/graph_blocks_tests.cpp)
 target_link_libraries(PPOKitGraphBlocksTests PRIVATE PPOKit::Core Threads::Threads)
 add_test(NAME PPOKitGraphBlocksTests COMMAND PPOKitGraphBlocksTests)

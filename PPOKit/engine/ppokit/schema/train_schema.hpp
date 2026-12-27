@@ -72,6 +72,8 @@ struct TrainingPlan final
      *        MAPPO do not: they learn from the last steps, with a critic that values the state alone.
      */
     bool Replays() const noexcept { return Dqn() || Sac(); }
+    /** @brief Trains the critic of network.json: DQN has none, and a copy needs no value. */
+    bool TrainsCritic() const noexcept { return !Dqn() && !Imitates(); }
     /** @brief The section of the file that holds the parameters and the seed. */
     char const* Section() const noexcept { return Dqn() ? "dqn" : Sac() ? "sac" : Imitates() ? "imitation" : "ppo"; }
     /** @brief Environment steps collected per update, all environments together. */

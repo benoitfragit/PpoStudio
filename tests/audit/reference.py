@@ -3,7 +3,7 @@
 """One training update of PPOStudio, compared with known implementations.
 
 PPOStudio and a reference start from the same weights and learn from the same steps. The reference is the unmodified code of
-Stable-Baselines3 for PPO, DQN and SAC. What it does not offer, and MAPPO, use the formulas written here, with the layers,
+Stable-Baselines3 for PPO, DQN and SAC, and of its companion `imitation` for the copy of a teacher. What they do not offer, and MAPPO, use the formulas written here, with the layers,
 the derivatives and the Adam of PyTorch in double precision. The figure is the distance between the two sets of weights
 after the update, divided by the length of the update: 1e-6 says that both moved the same way to one part in a million.
 
@@ -13,6 +13,7 @@ A comparison that cannot fail proves nothing: `wrong_variants` puts known mistak
 """
 
 import ctypes
+import csv
 import json
 import math
 import subprocess
@@ -788,6 +789,136 @@ def references_of_sac():
     return found
 
 
+# Imitation -------------------------------------------------------------------------------------------------------------
+
+LINES, EPISODE = 105, 7
+IMITATION = {"learning_rate": 0.003, "minibatch": 32, "gradient_steps": 5, "loss": "squared", "seed": 4}
+MAPPED = {"push": {"head": "gaussian", "names": ["a", "b"], "bounds": [-2, 3], "map": "tanh"}}
+SLIDE = {"push": {"head": "gaussian", "names": ["a", "b"], "bounds": [0, 10], "map": "clip"}}
+IMITATION_BASELINES = {
+    "imitation, commands": case({"size": 5}, SLIDE, PERCEPTRON, perceptron, 16, loss="likelihood"),
+    "imitation, a list of choices": case({"size": 5}, MOVE, PERCEPTRON, perceptron, 16, loss="likelihood"),
+}
+IMITATION_CASES = {
+    "squared loss, three kinds of actions": case({"size": 5}, {**MAPPED, **FIRE, **MOVE}, PERCEPTRON, perceptron, 16),
+    "squared loss, clipped commands": case({"size": 5}, SLIDE, PERCEPTRON, perceptron, 16, max_gradient_norm=0.05),
+    "likelihood, three kinds of actions": case({"size": 5}, {**MAPPED, **FIRE, **MOVE}, PERCEPTRON, perceptron, 16, loss="likelihood"),
+}
+IMITATION_MISTAKES = ("the action of the next line", "the bounds of the commands forgotten", "an episode kept aside is learned from",
+                      "a choice that weighs double")
+
+
+def write_demonstrations(folder, chosen):
+    """Lines of random numbers, in the text file that a teacher would leave: given back as PPOStudio must read them."""
+    random = np.random.default_rng(6)
+    observations = np.array([random_observation(chosen, random) for _ in range(LINES)])
+    columns = []
+    for action in chosen.actions.values():
+        for _ in action["names"]:
+            if action["head"] == "gaussian":
+                low, high = action["bounds"]
+                # Some are on the bounds, where the likelihood of tanh would be infinite.
+                columns.append((low + (high - low) * random.random(LINES) * 1.1).clip(low, high))
+            else:
+                columns.append(random.integers(0, action.get("categories", 2), LINES).astype(float))
+    commands = np.array(columns, np.float32).T
+    (folder / "demonstrations").mkdir()
+    with open(folder / "demonstrations" / "teacher.csv", "w", newline="", encoding="utf-8") as file:
+        rows = csv.writer(file)
+        rows.writerow(["episode", *(f"observation.x[{index}]" for index in range(chosen.size)),
+                       *(f"action.{name}.{component}" for name, action in chosen.actions.items() for component in action["names"])])
+        for line in range(LINES):
+            rows.writerow([line // EPISODE, *map(repr, map(float, observations[line])), *map(repr, map(float, commands[line]))])
+    return observations, commands
+
+
+class OwnImitation:
+    """The two losses of the copy, as imitation_algorithm.hpp states them, with the derivatives and the Adam of PyTorch."""
+
+    def __init__(self, chosen, settings, mistake=None):
+        self.actions, self.settings, self.mistake = chosen.actions, settings, mistake
+        self.actor = Network(chosen.trunk(), Heads(chosen.width, chosen.actions))
+        self.parameters = list(self.actor.parameters())
+        self.optimizer = adam(self.actor, settings["learning_rate"])
+
+    def loss(self, observations, commands):
+        features, total, column = self.actor.trunk(observations), 0.0, 0
+        for name, action in self.actions.items():
+            layer, width = getattr(self.actor.head, name), len(action["names"])
+            output, chosen = layer(features), commands[:, column:column + width]
+            column += width
+            if action["head"] != "gaussian":
+                law = torch.distributions.Bernoulli(logits=output) if action["head"] == "bernoulli" \
+                    else torch.distributions.Categorical(logits=output[:, None])
+                total = total - law.log_prob(chosen).sum(1) * (2 if self.mistake == IMITATION_MISTAKES[3] else 1)
+                continue
+            low, high = (-1, 1) if self.mistake == IMITATION_MISTAKES[1] else action["bounds"]
+            wanted, mapped = (chosen - low) / (high - low) * 2 - 1, action["map"] == "tanh"
+            if self.settings["loss"] == "squared":
+                played = torch.tanh(output) if mapped else (output - low) / (high - low) * 2 - 1
+                total = total + ((played - wanted) ** 2).sum(1)
+            else:
+                latent = torch.atanh(wanted.clamp(1e-6 - 1, 1 - 1e-6)) if mapped else chosen
+                total = total - torch.distributions.Normal(output, layer.log_deviation.exp()).log_prob(latent).sum(1)
+        return total.mean()
+
+    def train(self, batches):
+        for observations, commands in batches:
+            descend(self.actor, self.optimizer, self.loss(observations, commands), self.settings.get("max_gradient_norm", 0))
+
+
+class BaselineImitation:
+    """The behavioural cloning of the package `imitation`, on a policy of Stable-Baselines3: its loss, its loop, its optimizer."""
+
+    def __init__(self, chosen, settings, mistake=None):
+        import gymnasium
+        from imitation.algorithms import bc
+        from imitation.util.logger import HierarchicalLogger
+        from stable_baselines3.common.logger import Logger
+        from stable_baselines3.common.policies import ActorCriticPolicy
+
+        if mistake or settings["loss"] != "likelihood":
+            raise ValueError("the package has the loss of the likelihood, and no mistake of ours")
+        self.discrete = chosen.actions is MOVE
+        seen = gymnasium.spaces.Box(-np.inf, np.inf, (chosen.size,), np.float32)
+        done = gymnasium.spaces.Discrete(3) if self.discrete else gymnasium.spaces.Box(0, 10, (2,), np.float32)
+        policy = ActorCriticPolicy(seen, done, lambda _: settings["learning_rate"], net_arch={"pi": [16, 16], "vf": [16, 16]})
+        self.model = bc.BC(observation_space=seen, action_space=done, rng=np.random.default_rng(0), policy=policy,
+                           batch_size=settings["minibatch"], ent_weight=0.0, l2_weight=0.0, device="cpu",
+                           optimizer_kwargs={"lr": settings["learning_rate"], "eps": 1e-8},
+                           custom_logger=HierarchicalLogger(Logger(None, []), []))
+        deviation = [] if self.discrete else [policy.log_std]
+        self.parameters = [*policy.mlp_extractor.policy_net.parameters(), *policy.action_net.parameters(), *deviation]
+
+    def train(self, batches):
+        self.model.set_demonstrations([{"obs": seen, "acts": done[:, 0] if self.discrete else done} for seen, done in batches])
+        self.model.train(n_epochs=1, progress_bar=False, log_interval=10 ** 9)
+
+
+def imitation(install, folder, chosen, reference=OwnImitation, mistake=None):
+    """The largest distance over UPDATES updates of the actor, whose lines are drawn by the generator that PPOStudio saves."""
+    settings = {**IMITATION, **chosen.settings}
+    observations, commands = write_demonstrations(write_project(folder, chosen, "imitation", settings), chosen)
+    if mistake == IMITATION_MISTAKES[0]:
+        commands = np.roll(commands, -1, 0)
+    # One episode in five is kept aside.
+    learned = [line for line in range(LINES) if line // EPISODE % 5 != 4 or mistake == IMITATION_MISTAKES[2]]
+    learner, copy = Learner(install, folder), reference(chosen, settings, mistake)
+    network = types.SimpleNamespace(parameters=lambda: copy.parameters)
+    saved, worst = learner.save(), 0.0
+    for _ in range(UPDATES):
+        loaded(network, saved.networks["actor"])
+        draws, batches = Draws(saved), []
+        for _ in range(settings["gradient_steps"]):
+            lines = [learned[draws.below(len(learned))] for _ in range(settings["minibatch"])]
+            batches.append([torch.as_tensor(values[lines]).to(torch.get_default_dtype()) for values in (observations, commands)])
+        copy.train(batches)
+        learner.update()
+        before, saved = saved, learner.save()
+        worst = max(worst, distance(saved.networks["actor"], weights(network), before.networks["actor"]))
+    return worst
+
+
 # MAPPO -----------------------------------------------------------------------------------------------------------------
 
 AGENTS, TEAM_STEPS, EMBEDDING = 3, 32, 4
@@ -933,6 +1064,8 @@ def comparisons(install, work, fixture):
     baseline = {name: baseline_ppo(install, work / f"baseline-{index}", chosen)
                 for index, (name, chosen) in enumerate(BASELINE_CASES.items())}
     baseline["DQN"] = dqn(install, work / "baseline-dqn", baseline=True)
+    for index, (name, chosen) in enumerate(IMITATION_BASELINES.items()):
+        baseline[name] = imitation(install, work / f"baseline-imitation-{index}", chosen, BaselineImitation)
     torch.set_default_dtype(torch.float64)
     baseline["SAC"] = sac(install, work / "baseline-sac", SAC_BASELINE, BaselineSac)
     formulas = {f"PPO: {name}": ppo(install, work / f"ppo-{index}", chosen) for index, (name, chosen) in enumerate(CASES.items())}
@@ -942,6 +1075,8 @@ def comparisons(install, work, fixture):
             formulas[name] = dqn(install, work / f"dqn-{loss}-{double}", loss, double)
     for index, (name, chosen) in enumerate(SAC_CASES.items()):
         formulas[f"SAC: {name}"] = sac(install, work / f"sac-{index}", chosen)
+    for index, (name, chosen) in enumerate(IMITATION_CASES.items()):
+        formulas[f"imitation: {name}"] = imitation(install, work / f"imitation-{index}", chosen)
     formulas["MAPPO: a team that loses agents"] = mappo(install, work / "mappo", fixture)
     return {"Stable-Baselines3": baseline, "PyTorch": formulas}
 
@@ -955,6 +1090,9 @@ def wrong_variants(install, work, fixture):
     chosen = SAC_CASES["learned temperature, two learning rates"]
     for index, mistake in enumerate(SAC_MISTAKES):
         found[f"SAC: {mistake}"] = sac(install, work / f"wrong-sac-{index}", chosen, mistake=mistake)
+    chosen = IMITATION_CASES["squared loss, three kinds of actions"]
+    for index, mistake in enumerate(IMITATION_MISTAKES):
+        found[f"imitation: {mistake}"] = imitation(install, work / f"wrong-imitation-{index}", chosen, mistake=mistake)
     mistake = "lost agents weigh on the advantages"
     return {**found, mistake: mappo(install, work / "wrong-mappo", fixture, mistake)}
 

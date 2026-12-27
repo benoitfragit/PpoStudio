@@ -427,6 +427,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/audit"
           "$RUNNER_TEMP/audit/bin/pip" install --quiet --extra-index-url https://download.pytorch.org/whl/cpu \
             -r tests/audit/requirements.txt
+          "$RUNNER_TEMP/audit/bin/pip" install --quiet --no-deps imitation==1.0.1
           "$RUNNER_TEMP/audit/bin/python" tests/audit/audit.py "$RUNNER_TEMP/ppostudio" --short
 
       # Validate the installed Pong project with the build registry unavailable.

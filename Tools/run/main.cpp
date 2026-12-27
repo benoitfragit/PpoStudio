@@ -4247,7 +4247,7 @@ tools::XrayProbeSetup XrayProbeSetupFor(RunSetup const& setup, fs::path const& p
     probe.graphs = &setup.graphs;
     probe.settings = setup.settings;
     probe.sequenceLength = setup.sequenceLength;
-    probe.trainsCritic = !setup.plan.Dqn();
+    probe.trainsCritic = setup.plan.TrainsCritic();
     probe.policyFile = policyFile;
     probe.trainingFile = tools::TrainingArtifactFor(setup.project, policyFile);
     return probe;

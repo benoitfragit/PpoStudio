@@ -9,9 +9,9 @@ It adds to the tests, which look at the parts of PPOStudio from the inside.
 
 | Name in `quality.json` | What must be true |
 |---|---|
-| `reference:Stable-Baselines3` | from the same weights and the same steps, PPO, DQN and SAC move the weights as the unmodified code of [Stable-Baselines3](https://github.com/DLR-RM/stable-baselines3) does |
-| `reference:PyTorch` | the same for what it does not offer: each network block, the memories, double targets, the squared loss, the options of SAC and MAPPO, against formulas written apart with the layers, derivatives and Adam of PyTorch |
-| `mistakes` | eight known mistakes, four of them in SAC, put on purpose in the reference, are seen: a comparison that cannot fail proves nothing |
+| `reference:Stable-Baselines3` | from the same weights and the same steps, PPO, DQN and SAC move the weights as the unmodified code of [Stable-Baselines3](https://github.com/DLR-RM/stable-baselines3) does, and the copy of a teacher as the behavioural cloning of its companion [imitation](https://github.com/HumanCompatibleAI/imitation) |
+| `reference:PyTorch` | the same for what it does not offer: each network block, the memories, double targets, the squared loss, the options of SAC, both losses of the copy of a teacher and MAPPO, against formulas written apart with the layers, derivatives and Adam of PyTorch |
+| `mistakes` | twelve known mistakes, four of them in SAC and four in the copy of a teacher, put on purpose in the reference, are seen: a comparison that cannot fail proves nothing |
 | `export` | the exported C file compiles without a warning and takes the same decisions as the network |
 | `reproducibility` | the same seed gives the same model to the last bit, with any number of threads, with or without AVX |
 | `altered_model` | `train`, `eval`, `play` and `export` refuse a model changed after its save |
@@ -27,6 +27,9 @@ SAC draws the steps it learns from and the noise of its actions while it learns.
 same draws to both references. In Stable-Baselines3, only its two sources of random numbers are replaced: none of its formulas is.
 Its two networks of values, their two targets and the temperature are compared as well as the policy.
 
+For the copy of a teacher, both read the same file of demonstrations: a comparison also covers its reading, the bounds of the commands and the
+episodes kept aside. The lines of each minibatch come from the saved generator.
+
 ## What it does not say
 
 - It audits the 64-bit Release package for Linux. The others are used by [try_package.py](../../packaging/try_package.py), not audited.
@@ -39,6 +42,7 @@ Its two networks of values, their two targets and the temperature are compared a
 
 ```sh
 python3 -m venv audit && audit/bin/pip install -r tests/audit/requirements.txt
+audit/bin/pip install --no-deps imitation==1.0.1
 audit/bin/python tests/audit/audit.py "$HOME/ppostudio"
 ```
 

@@ -81,7 +81,7 @@ class Checkpoint:
 
 
 class Learner:
-    """One agent: PPO, DQN or SAC."""
+    """One agent: PPO, DQN, SAC or imitation."""
 
     create = "ppokit_graph_learner_create"
     prefix = "ppokit_learner_"

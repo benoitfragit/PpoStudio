@@ -167,7 +167,7 @@ void FlagsWithoutValueEndTheCommandLine()
 void OptionsBelongToTheirCommands()
 {
     std::vector<std::pair<std::string, std::string>> const refused{
-        {"eval --episodes 500", "--episodes applies only to play and timeline"},
+        {"eval --episodes 500", "--episodes applies only to play, timeline and demonstrate"},
         {"eval --realtime", "--realtime applies only to play"},
         {"eval --step-seconds 0.1", "--step-seconds applies only to play"},
         {"eval --updates 5", "--updates applies only to train and bench"},
@@ -176,10 +176,10 @@ void OptionsBelongToTheirCommands()
         {"play --evaluate-every 5", "--evaluate-every applies only to train"},
         {"play --until-passed s", "--until-passed applies only to train"},
         {"train --suite s", "--suite applies only to eval, play and timeline"},
-        {"train --episodes 5", "--episodes applies only to play and timeline"},
+        {"train --episodes 5", "--episodes applies only to play, timeline and demonstrate"},
         {"train --realtime", "--realtime applies only to play"},
         {"timeline --curriculum-stage no_such_stage", "--curriculum-stage applies only to train, eval and play"},
-        {"timeline --best", "--best applies only to eval and play"},
+        {"timeline --best", "--best applies only to eval, play and demonstrate"},
         {"bench --suite s", "--suite applies only to eval, play and timeline"},
         {"bench --curriculum-stage s", "--curriculum-stage applies only to train, eval and play"},
         {"transfer --from f --updates 5", "--updates applies only to train and bench"},

@@ -69,6 +69,7 @@ char const* AlgorithmOf(std::filesystem::path const& path)
         std::string const label = line.substr(0, line.find(' '));
         if (label == ppokit::graph::checkpoint::DqnTargetLabel) return "dqn";
         if (label == ppokit::graph::checkpoint::SacCriticLabel) return "sac";
+        if (label == ppokit::graph::checkpoint::ImitationAdamLabel) return "imitation";
     }
     return "ppo";
 }
@@ -99,6 +100,13 @@ void Load(std::filesystem::path const& path, ppokit::artifacts::ArtifactKind kin
     {
         auto const plan = ppokit::schema::ParseTrainingPlan(
             R"({"schema": "ppokit.train/1", "algorithm": ")" + algorithm + "\"}", "training.json");
+        if (plan.Imitates())
+        {
+            // Without the demonstrations of the project, which this command does not ask for: it learns nothing.
+            ppokit::demonstrations::Demonstrations const none(task.observation.size, task.actionSize);
+            ppokit::algorithms::ImitationAlgorithm({task, graphs, plan}, none).LoadTraining(path, identity);
+            return;
+        }
         ppokit::algorithms::MakeSingleAgent({task, graphs, plan})->LoadTraining(path, identity);
         return;
     }

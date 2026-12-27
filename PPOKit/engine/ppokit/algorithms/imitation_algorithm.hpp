@@ -62,6 +62,7 @@ public:
     {
     }
 
+    /** @param lines Without any, the learner opens files and plays, and refuses to update. */
     ImitationAlgorithm(AlgorithmSetup const& setup, demonstrations::Demonstrations lines)
         : ImitationAlgorithm(setup, std::move(lines), schema::MakePolicyLayout(setup.graphs, setup.task))
     {
@@ -102,6 +103,7 @@ public:
 
     core::UpdateStatistics Update() override
     {
+        if (learned_.empty()) throw std::logic_error("PPOKit imitation: it was given no demonstration to learn from");
         graph::ParallelScope const threads(parallel_);
         core::UpdateStatistics statistics;
         backup_.Capture(optimizer_);
@@ -214,7 +216,7 @@ private:
         LocateHeads();
         ReadContinuous(setup.task);
         ShareLines();
-        if (normalizer_.Running())
+        if (normalizer_.Running() && !learned_.empty())
         {
             for (std::size_t const line : learned_) normalizer_.Observe(lines_.Observation(line));
             normalizer_.Publish();
@@ -268,6 +270,7 @@ private:
 
     void ShareLines()
     {
+        if (lines_.Lines() == 0) return;
         std::vector<std::uint8_t> const aside =
             demonstrations::KeptAside(lines_, settings_.Whole(core::ImitationParameter::ValidationEvery));
         std::vector<std::size_t> spared;

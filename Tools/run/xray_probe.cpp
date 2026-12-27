@@ -44,7 +44,7 @@ constexpr std::size_t ShadowTeamSteps = 1;
 
 constexpr char NoTrainingArtifact[] =
     "no training artifact was given: a policy artifact holds the actor alone";
-constexpr char NoCritic[] = "DQN trains no critic: the action values are the outputs of the actor";
+constexpr char NoCritic[] = "this algorithm trains no critic (DQN reads the values of its actions on the actor, imitation needs none)";
 constexpr char CriticOfActions[] =
     "SAC trains critics that value an action in a state: there is no value of the state alone";
 constexpr char CriticWithMemory[] =
