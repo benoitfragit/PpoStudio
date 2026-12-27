@@ -143,13 +143,13 @@ private:
             double const v2 = Uniform(LowestRest, HighestRest);
             auto const rest = plant::Rest(v1, v2);
             setPoints_[target] = {rest[0], rest[1]};
-            // A new target every 500 s, give or take 100 s.
-            changes_[target] = target == 0 ? 0 : 100 * target - 20 + static_cast<int>(Uniform(0.0, 41.0));
+            // A new target every 495 s, give or take about 100 s.
+            changes_[target] = target == 0 ? 0 : 33 * target - 7 + static_cast<int>(Uniform(0.0, 14.0));
         }
         for (int pump = 0; pump < 2; ++pump)
         {
             gain_[pump] = Uniform(0.88, 1.0);
-            wear_[pump] = Uniform(0.0, 1.0e-4);             // per decision: up to 6 % over an episode
+            wear_[pump] = Uniform(0.0, 3.0e-4);             // per decision: up to 6 % over an episode
         }
         integral_ = {0.0, 0.0};
         errorSum_ = 0.0;

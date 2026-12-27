@@ -25,9 +25,9 @@ constexpr double TankHeight = 0.6;                                  // m, above 
 constexpr double MaximumVoltage = 10.0;
 constexpr double PumpWatts = 370.0;                                 // electric power of a pump at full voltage (assumed)
 constexpr double Substep = 1.0;                                     // s, integration step (RK4)
-constexpr int Substeps = 5;
+constexpr int Substeps = 15;
 constexpr double DecisionSeconds = Substep * Substeps;              // s
-constexpr int EpisodeSteps = 400;                                   // 2000 s
+constexpr int EpisodeSteps = 132;                                   // 1980 s
 
 using Levels = std::array<double, 4>;
 

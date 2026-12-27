@@ -1904,8 +1904,13 @@ OverviewGuide ProjectWindow::GuideOfProject(runtime::RunLog const& log) const
     }
     if (training_)
     {
-        return GuideOf(editor::NumbersOf(training_->Document().Values()), teamAgents,
-            "Numbers from training.json: the settings of the next training.");
+        constexpr char const* Source = "Numbers from training.json: the settings of the next training.";
+        editor::TrainSettingsDocument const& document = training_->Document();
+        if (editor::AlgorithmEntry const* const algorithm = document.Algorithm(); algorithm != nullptr && teamAgents == 0)
+        {
+            return GuideOf(*algorithm, document.OwnValues(), Source);
+        }
+        return GuideOf(editor::NumbersOf(document.Values()), teamAgents, Source);
     }
     return GuideOf(editor::NumbersOf(log), teamAgents, "Numbers from the journal of the last training.");
 }

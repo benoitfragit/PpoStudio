@@ -4,18 +4,20 @@
   "actor": {
     "nodes": {
       "plant": { "type": "input", "from": "observation.plant" },
-      "trunk": { "type": "mlp", "layers": 2, "width": 64, "activation": "tanh" },
-      "pumps": { "type": "gaussian_head", "log_std": "state", "log_std_min": -4, "log_std_max": 0 }
+      "trunk": { "type": "mlp", "layers": 2, "width": 128, "activation": "relu" },
+      "pumps": { "type": "gaussian_head", "log_std": "state", "log_std_min": -20, "log_std_max": 2 }
     },
     "edges": [ ["plant", "trunk"], ["trunk", "pumps"] ]
   },
   "critic": {
     "nodes": {
       "plant": { "type": "input", "from": "observation.plant" },
-      "trunk": { "type": "mlp", "layers": 2, "width": 64, "activation": "tanh" },
+      "pumps": { "type": "input", "from": "action.pumps" },
+      "both":  { "type": "concat" },
+      "trunk": { "type": "mlp", "layers": 2, "width": 128, "activation": "relu" },
       "value": { "type": "value" }
     },
-    "edges": [ ["plant", "trunk"], ["trunk", "value"] ]
+    "edges": [ ["plant", "both.in1"], ["pumps", "both.in2"], ["both", "trunk"], ["trunk", "value"] ]
   },
   "observers": {
     "nodes": {

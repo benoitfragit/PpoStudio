@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <string_view>
 
 namespace ppokit::editor {
 namespace {
@@ -214,7 +215,78 @@ GuideBox RepeatBox(LearningNumbers const& numbers, bool team)
     return box;
 }
 
+/** @brief A setting of an algorithm of the catalog, by its name in training.json. */
+double OwnSetting(AlgorithmEntry const& algorithm, std::vector<double> const& values, std::string_view wanted)
+{
+    for (std::size_t index = 0; index < algorithm.count; ++index)
+    {
+        if (wanted == algorithm.specs[index].name)
+        {
+            return values.at(index);
+        }
+    }
+    return 0.0;
+}
+
+bool TrainsAPolicyApart(AlgorithmEntry const& algorithm)
+{
+    return std::string_view(algorithm.name) == "sac";
+}
+
 } // namespace
+
+std::vector<GuideBox> ReplayPipeline(AlgorithmEntry const& algorithm, std::vector<double> const& values)
+{
+    auto const number = [&](std::string_view name) { return OwnSetting(algorithm, values, name); };
+    auto const whole = [&](std::string_view name) { return Whole(static_cast<std::size_t>(number(name))); };
+    bool const sac = TrainsAPolicyApart(algorithm);
+    LearningNumbers collected;
+    collected.rolloutSteps = static_cast<std::size_t>(number("rollout_steps"));
+    collected.environments = static_cast<std::size_t>(number("environments"));
+    std::vector<GuideBox> boxes{CollectBox(collected, false)};
+    if (sac && number("random_steps") >= 1.0)
+    {
+        boxes[0].explanation += " The first " + whole("random_steps") + " steps of a training are played at random.";
+    }
+    boxes.push_back({"Remember", whole("replay_steps") + " steps",
+        "The new steps join a replay memory that keeps the last " + whole("replay_steps") + ". The agent learns from "
+        "each step many times, not once: it needs fewer steps than PPO, and more computation for each."});
+    std::string const drawn = "Each of the " + whole("gradient_steps") + " optimizer steps draws " + whole("minibatch")
+        + " past steps at random. ";
+    std::string const ahead = "the reward received plus what the next situation is worth, times gamma ("
+        + Number(number("gamma")) + ")";
+    if (sac)
+    {
+        boxes.push_back({"Update the critics", whole("gradient_steps") + " steps of " + whole("minibatch"),
+            drawn + "Two critics learn what an action is worth in a situation: " + ahead + ". The lower of the two "
+            "answers is kept, so that a lucky guess does not mislead the policy. Slow copies of the critics give the "
+            "worth of the next situation, which keeps the target steady."});
+        boxes.push_back({"Update the policy", "reward and entropy",
+            "The policy (the actor) moves its actions towards those the critics judge better, and is paid to stay a "
+            "little random: its entropy. The temperature sets the price of this randomness. It is learned too: high "
+            "while the policy explores too little, low once it is random enough."});
+    }
+    else
+    {
+        boxes.push_back({"Update the values", whole("gradient_steps") + " steps of " + whole("minibatch"),
+            drawn + "The network learns what each choice is worth: " + ahead + ". An older copy of the network gives "
+            "the worth of the next situation, which keeps the target steady. The policy is the choice worth the most."});
+    }
+    boxes.push_back({"Repeat", "the memory stays",
+        "The next steps are played with the updated " + std::string(sac ? "policy" : "network") + ". The old ones are "
+        "kept, whatever policy played them: the learning is off-policy. One update is one point on the curves of "
+        "Progress. " + ReplaySentence(algorithm, values)});
+    return boxes;
+}
+
+std::string ReplaySentence(AlgorithmEntry const& algorithm, std::vector<double> const& values)
+{
+    auto const whole = [&](std::string_view name) {
+        return Whole(static_cast<std::size_t>(OwnSetting(algorithm, values, name)));
+    };
+    return "Each update collects " + whole("rollout_steps") + " steps, then makes " + whole("gradient_steps")
+        + " optimizer steps on " + whole("minibatch") + " past steps each.";
+}
 
 LearningNumbers NumbersOf(core::PpoParameterValues const& values)
 {
@@ -467,6 +539,10 @@ LearnerKind LearnerOf(runtime::RunLog const& log)
         {
             return LearnerKind::Team;
         }
+        if (name == "action_value_mean")
+        {
+            return LearnerKind::Replay;
+        }
     }
     return LearnerKind::SingleAgent;
 }
@@ -489,6 +565,11 @@ std::string SpeedHint(TimeShares const& shares, LearnerKind learner)
                "settings, --threads) together with Environments in Training, if the environment allows parallel "
                "instances.";
     case TimePart::Update:
+        if (learner == LearnerKind::Replay)
+        {
+            return "The update takes " + amount + ", as usual with a replay memory: fewer optimizer steps per update "
+                   "or a smaller network make it faster. More collection threads would not help.";
+        }
         return "The PPO update takes " + amount + ": fewer epochs or larger minibatches make it faster, a smaller "
                "network too. More collection threads would not help.";
     case TimePart::Decide:
@@ -500,7 +581,7 @@ std::string SpeedHint(TimeShares const& shares, LearnerKind learner)
             return "Recording the steps takes " + amount + ". The team (MAPPO) learner optimizes there, at the last "
                    "step of the rollout: fewer epochs or larger minibatches help, as for an update.";
         }
-        if (learner == LearnerKind::SingleAgent)
+        if (learner == LearnerKind::SingleAgent || learner == LearnerKind::Replay)
         {
             return "Recording the steps takes " + amount + ": the observations are very large.";
         }

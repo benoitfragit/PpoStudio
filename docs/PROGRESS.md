@@ -1,6 +1,6 @@
 # PPOStudio: current state
 
-Version 2.3.1. This file says, in a few lines, what works today and what is known not to.
+Version 2.4.0. This file says, in a few lines, what works today and what is known not to.
 The user documentation is on [the website](https://benoitfragit.github.io/ppostudio-production/manual.html).
 
 ## What is in place
@@ -18,10 +18,11 @@ The user documentation is on [the website](https://benoitfragit.github.io/ppostu
 - **Algorithms.** PPO for a single agent (Gaussian, Bernoulli and categorical heads, GAE,
   clipped surrogate, KL guard, value normalization) and MAPPO for teams (shared actor,
   centralized critic built from the `team_critic` section, masked sets of agents). DQN for a single agent with one
-  list of choices: it replays its past steps. Each algorithm is a brick with a common interface; see
+  list of choices and SAC for a single agent with continuous actions: both replay their past steps. Each algorithm is a brick with a common interface; see
   [Algorithms](reference/algorithms.md).
 - **Images.** Convolutions run on the vector instructions of the processor, for training as for playing. `examples/conveyor`
   sorts parts from a video.
+- **Process control.** `examples/tanks` holds the levels of four tanks with two pumps, beside a tuned PID controller.
 - **Networks as graphs.** Dense, entity encoder, masked attention, set attention, pooling,
   conv1d, conv2d, pool2d, embedding, GRU, LSTM and native components, described in
   `network.json` and edited in the Studio. See [Network blocks](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/blocks).

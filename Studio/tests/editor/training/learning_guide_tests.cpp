@@ -107,6 +107,37 @@ void PipelineQuotesTheProject()
         "unknown values are not quoted; a target KL of 0 is not mentioned");
 }
 
+void AlgorithmsWithAMemory()
+{
+    std::vector<std::string> titles;
+    for (editor::AlgorithmEntry const& algorithm : editor::AlgorithmCatalog())
+    {
+        std::vector<double> values;
+        for (std::size_t index = 0; index < algorithm.count; ++index) values.push_back(algorithm.specs[index].defaultValue);
+        std::vector<editor::GuideBox> const boxes = editor::ReplayPipeline(algorithm, values);
+        std::string all = editor::ReplaySentence(algorithm, values);
+        for (editor::GuideBox const& box : boxes) all += " " + box.title + " " + box.caption + " " + box.explanation;
+        Check(boxes.front().title == "Collect experience" && boxes[1].title == "Remember" && boxes.back().title == "Repeat"
+                && !Has(all, "clip") && !Has(all, "GAE") && !Has(all, "epoch"),
+            std::string(algorithm.name) + " is explained by its memory, not with the words of PPO: " + all);
+        titles.push_back(boxes[2].title + "/" + boxes[3].title);
+        if (std::string(algorithm.name) == "sac")
+            Check(Has(all, "Each update collects 256 steps, then makes 256 optimizer steps on 256 past steps each.")
+                    && Has(all, "The first 5000 steps of a training are played at random") && Has(all, "temperature"),
+                "SAC quotes its own numbers: " + all);
+    }
+    Check(titles == std::vector<std::string>{"Update the values/Repeat", "Update the critics/Update the policy"},
+        "DQN learns values, SAC critics then a policy");
+
+    runtime::RunLog log;
+    log.updates.emplace_back();
+    log.updates.back().ppo = {{"critic_loss", 0.1}, {"action_value_mean", 2.0}};
+    std::optional<editor::TimeShares> const update = editor::TimeSharesOf(Timed(2, 0.5, 1.0, 0.5, 2.0, 8.0, 200.0));
+    std::string const hint = editor::SpeedHint(*update, editor::LearnerOf(log));
+    Check(Has(hint, "fewer optimizer steps") && !Has(hint, "PPO") && !Has(hint, "epochs"),
+        "a slow update of DQN or SAC is not blamed on the epochs of PPO: " + hint);
+}
+
 void TeamProjects()
 {
     nlohmann::ordered_json const section = {{"features", "trunk"}};
@@ -193,6 +224,7 @@ void WhereTheTimeGoes()
 int main()
 {
     PipelineQuotesTheProject();
+    AlgorithmsWithAMemory();
     TeamProjects();
     WhereTheTimeGoes();
     if (failures != 0)

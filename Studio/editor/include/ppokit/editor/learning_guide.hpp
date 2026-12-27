@@ -26,6 +26,7 @@
 #pragma once
 
 #include "ppokit/core/ppo_parameters.hpp"
+#include "ppokit/editor/algorithm_catalog.hpp"
 #include "ppokit/editor/ppo_help.hpp"
 #include "ppokit/editor/run_series.hpp"
 #include "ppokit/runtime/run_log.hpp"
@@ -97,6 +98,17 @@ bool IsTeamProject(std::size_t maximumAgents, bool criticInput, nlohmann::ordere
  * @return Five boxes.
  */
 std::vector<GuideBox> LearningPipeline(LearningNumbers const& numbers, bool team);
+
+/**
+ * @brief The steps of one update of an algorithm with a replay memory, DQN or SAC, in order: collect experience,
+ *        remember it, update the networks that judge, then the policy (SAC), repeat.
+ * @param algorithm An entry of AlgorithmCatalog.
+ * @param values Its settings, in the order of its `specs`.
+ */
+std::vector<GuideBox> ReplayPipeline(AlgorithmEntry const& algorithm, std::vector<double> const& values);
+
+/** @brief One update of such an algorithm in one sentence, with the project's numbers. */
+std::string ReplaySentence(AlgorithmEntry const& algorithm, std::vector<double> const& values);
 
 /**
  * @brief One sentence that sums an update up with the project's numbers ("Each update collects
@@ -200,9 +212,14 @@ enum class LearnerKind
     SingleAgent,
     /** @brief A team (MAPPO) learner, which optimizes while it records the last step. */
     Team,
+    /** @brief DQN or SAC: an update makes a chosen number of gradient steps on a replay memory. */
+    Replay,
 };
 
-/** @brief The learner of a journal: a team update journals its learnable rows ("learnable_rows"). */
+/**
+ * @brief The learner of a journal: a team update journals its learnable rows ("learnable_rows"), one with a replay
+ *        memory its mean action value ("action_value_mean").
+ */
 LearnerKind LearnerOf(runtime::RunLog const& log);
 
 /**

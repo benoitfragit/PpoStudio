@@ -431,7 +431,7 @@ void DrawGuide(OverviewGuide const& guide, OverviewState& state)
     {
         return;
     }
-    SectionHeader("How it learns", guide.teamAgents > 0 ? "one update of MAPPO" : "one update of PPO");
+    SectionHeader("How it learns", ("one update of " + guide.algorithm).c_str());
     if (!guide.updateSentence.empty())
     {
         MutedWrapped(guide.updateSentence.c_str());
@@ -463,9 +463,8 @@ void DrawGuideLink(OverviewGuide const& guide, OverviewState& state)
     {
         state.guideShown = !state.guideShown;
     }
-    ItemTooltip(guide.teamAgents > 0 ? "The steps of one update of MAPPO, with the numbers of this project, and how a "
-                                       "team shares one policy."
-                                     : "The steps of one update of PPO, with the numbers of this project.");
+    ItemTooltip(("The steps of one update of " + guide.algorithm + ", with the numbers of this project"
+        + (guide.teamAgents > 0 ? ", and how a team shares one policy." : ".")).c_str());
     if (state.guideShown)
     {
         DrawGuide(guide, state);
@@ -716,6 +715,7 @@ std::optional<OverviewCurriculum> CurriculumLine(Json const& status)
 OverviewGuide GuideOf(editor::LearningNumbers const& numbers, std::size_t teamAgents, std::string source)
 {
     OverviewGuide guide;
+    guide.algorithm = teamAgents > 0 ? "MAPPO" : "PPO";
     guide.pipeline = editor::LearningPipeline(numbers, teamAgents > 0);
     guide.updateSentence = editor::UpdateSentence(numbers, teamAgents > 0);
     guide.source = std::move(source);
@@ -725,6 +725,16 @@ OverviewGuide GuideOf(editor::LearningNumbers const& numbers, std::size_t teamAg
         guide.team = editor::TeamDiagram(teamAgents);
         guide.teamSummary = editor::TeamSummary(teamAgents);
     }
+    return guide;
+}
+
+OverviewGuide GuideOf(editor::AlgorithmEntry const& algorithm, std::vector<double> const& values, std::string source)
+{
+    OverviewGuide guide;
+    guide.algorithm = algorithm.label;
+    guide.pipeline = editor::ReplayPipeline(algorithm, values);
+    guide.updateSentence = editor::ReplaySentence(algorithm, values);
+    guide.source = std::move(source);
     return guide;
 }
 

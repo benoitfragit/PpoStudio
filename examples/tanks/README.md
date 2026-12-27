@@ -12,17 +12,20 @@ pumps that are already a little worn and keep wearing.
 
 This is a simplified simulation, not a digital twin of any installation.
 
+It is the example of the SAC algorithm (`"algorithm": "sac"` in `training.json`). SAC suits this kind of plant: the commands are
+continuous, and a real plant gives few decisions. One every 15 seconds makes 5,760 a day. SAC learns from each of them many times.
+
 In this folder, with PPOStudio installed in `$HOME/ppostudio`:
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/ppostudio"
 cmake --build build --config Release
-ppokit-run train --project . --updates 260 --history-every 20
+ppokit-run train --project . --updates 100 --history-every 10
 ppokit-run eval --project . --suite tanks_confirmation --best
 ./build/pi_controller .
 ```
 
-The last command tunes the classical controllers and scores them on the same 200 episodes (about two minutes). With a
+The training takes about two minutes on one core. The last command tunes the classical controllers and scores them on the same 200 episodes (about one minute). With a
 multi-configuration generator (Visual Studio) it is `build\Release\pi_controller.exe`.
 
 | File | Contents |
@@ -31,7 +34,16 @@ multi-configuration generator (Visual Studio) it is `build\Release\pi_controller
 | `environment.cpp` | the pumps, the transmitters, the set points, the wear and the rewards |
 | `visualiser.cpp` | what you see in the viewer |
 | `pi_controller.cpp` | the PI and PID controllers the AI is compared with |
-| `network.json` | the actor and the critic |
+| `network.json` | the actor, and the critic, which also reads the two commands |
+| `training.json` | the settings of SAC |
+
+Then the trained controller as C code for a small computer, checked against the network:
+
+```sh
+ppokit-run export --project . --output tanks.h
+cc -std=c99 -O2 tanks_test.c -o tanks_test -lm
+./tanks_test
+```
 
 ## The process
 
@@ -56,9 +68,9 @@ A dh4/dt = -a4 sqrt(2 g h4) + (1 - g1) k1 v1
 | Voltage | 0 to 10 V | At rest the lower levels then reach 36 cm and 43 cm. The action -1..1 maps to it, so that the first, untrained action is the middle. |
 | Tank height | 60 cm | At rest at 10 V tank 3 would reach 74 cm: a pump left at full power spills. |
 | Set points | levels at rest under 3 to 8 V (tank 1: 3 to 23 cm, tank 2: 4 to 27 cm) | Always reachable, even by pumps at 80 % health (8 V / 0.8 = 10 V). |
-| Decision period | 5 s | The tank time constants `(A/a) sqrt(2h/g)` are 50 to 90 s at 15 cm; the inverse response (right half plane zero near 0.037 rad/s) lasts about 27 s. |
+| Decision period | 15 s | The tank time constants `(A/a) sqrt(2h/g)` are 50 to 90 s at 15 cm; the inverse response (right half plane zero near 0.037 rad/s) lasts about 27 s. Every 5 s, one decision changes too little for a critic that values single actions: SAC then learned no better than PPO. |
 | Integration | RK4, 1 s | Far below the fastest time constant, also for a nearly empty tank. |
-| Episode | 400 decisions, 2000 s, four pairs of set points | A new pair about every 500 s (give or take 100 s): time enough to settle and hold. |
+| Episode | 132 decisions, 1980 s, four pairs of set points | A new pair about every 495 s (give or take 100 s): time enough to settle and hold. |
 | Sensor noise | 3 mm standard deviation on the four levels | 0.5 % of the span. |
 | Pump health | starts in 88 to 100 %, then only falls, by up to 6 % an episode | The controller does not see it. |
 | Pump energy | 370 W at 10 V, growing as the cube of the voltage | An assumption (pump affinity law), used for the metric only. |
@@ -83,25 +95,29 @@ on the measurement. Three variants are searched in turn (3000 random draws, then
 
 ## Results
 
-On the confirmation suite (200 episodes, seeds 9001 to 9008), Linux, x86-64:
+On the confirmation suite (200 episodes, seeds 9001 to 9008), Linux, x86-64. The AIs are five trainings each, with seeds 1 to 5,
+160,000 decisions a training. The model kept is the best one of the validation suite.
 
-| Controller | Level error (cm) | Overflows | Pump energy (Wh) |
-|---|---|---|---|
-| PI | 1.012 | 0 | 112.8 |
-| PI with feedforward | 1.011 | 0 | 112.8 |
-| **PID with feedforward** | **0.939** | 0 | 116.0 |
-| PPO, seed 1 | 0.806 | 0 | 129.4 |
-| PPO, seed 2 | 0.816 | 0 | 125.4 |
-| PPO, seed 3 | 0.828 | 0 | 145.2 |
+| Controller | Level error (cm) | From one training to another | Overflows | Pump energy (Wh) |
+|---|---|---|---|---|
+| **SAC** | **0.861** | 0.842 to 0.894 | 0 | 115.5 to 117.5 |
+| PPO | 0.903 | 0.889 to 0.917 | 0 | 119.0 to 135.3 |
+| PID with feedforward | 0.935 | | 0 | 113.5 |
+| PI with feedforward | 0.990 | | 0 | 111.5 |
+| PI | 0.996 | | 0 | 111.6 |
 
-PPO here is 260 updates (3.3 million decisions, about three minutes on two cores), the policy kept being the best one of the
-validation suite. Against the PID, episode by episode, it is 0.11 to 0.13 cm lower (95 % interval about ±0.01 cm) and better in
-193 to 198 episodes of 200. It spends more pump energy, which no reward asks it to save.
+Episode by episode, each of the five SAC trainings is better than the PID on average, by 0.04 to 0.09 cm (95 % interval: about
+0.012 cm), in 130 to 175 episodes of 200. The gate of `eval/tanks_confirmation.json`, 0.93 cm, asks to beat the PID.
 
 What these figures do not show:
 
-- PPO reads the four levels and the integrals; the loops of the PID read only their own lower level. A multivariable
-  controller (LQG, model predictive control) was not tried and could well do better than both loops, or than PPO.
-- Three training seeds, one plant, one set of disturbances. Nothing here says how the policy behaves on a plant whose
-  constants differ from these.
+- The gain is real but small, and SAC spends a little more pump energy, which no reward asks it to save.
+- The AIs read the four levels and the integrals; each loop of the PID reads only its own lower level. A multivariable
+  controller (LQG, model predictive control) was not tried and could well do better than all of them.
+- A PID can run faster than one decision every 15 s. Tuned the same way with one every 5 s, it made 0.939 cm: no better.
+- When decisions cost nothing, as in this simulation, PPO can play twenty times more of them: with 3.3 million, one every
+  5 s, it reached 0.81 to 0.83 cm. SAC is for plants where decisions are slow or dear.
+- The PPO of this table has the same actor inputs, a critic without the action, 64 units a layer, 3,200 decisions an update, 8
+  epochs and minibatches of 64. The settings of both were chosen on the validation suite, and more tries went to those of SAC.
+- One plant, one set of disturbances. Nothing here says how the policy behaves on a plant whose constants differ from these.
 - Set points are not announced in advance to any controller.

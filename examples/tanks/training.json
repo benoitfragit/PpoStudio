@@ -1,16 +1,15 @@
 {
   "schema": "ppokit.train/1",
-  "ppo": {
-    "rollout_steps": 12800,
+  "algorithm": "sac",
+  "sac": {
     "environments": 32,
-    "minibatch": 256,
-    "epochs": 8,
-    "actor_learning_rate": 0.001,
-    "critic_learning_rate": 0.002,
-    "gamma": 0.98,
-    "lambda": 0.95,
-    "entropy_coefficient": 0.002,
-    "target_kl": 0.02,
+    "rollout_steps": 1600,
+    "gradient_steps": 400,
+    "random_steps": 3200,
+    "replay_steps": 200000,
+    "learning_rate": 0.001,
+    "gamma": 0.95,
+    "target_rate": 0.02,
     "seed": 1
   }
 }

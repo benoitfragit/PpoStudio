@@ -299,8 +299,9 @@ std::vector<HelpEntry> const& SacParameterHelp()
             "Fixed only to compare, or when the learned value settles at an extreme."},
         {"initial_temperature", "Initial temperature",
             "Value of the temperature at the start; the value kept when it is fixed.",
-            "0.1 to 1.",
-            "Lower it when rewards are small and the agent stays random."},
+            "0.1 (the papers start at 1).",
+            "Lower it when rewards are small: a high start inflates the action values, and the return can drop for "
+            "a while as they come down."},
         {"entropy_per_action", "Target entropy per action",
             "Entropy the learned temperature aims for, per action component.",
             "-1.",

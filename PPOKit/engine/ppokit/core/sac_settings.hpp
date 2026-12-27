@@ -63,7 +63,7 @@ inline constexpr std::array<PpoParameterSpec, SacParameterCount> SacParameterSpe
     {"target_rate", "Critic", 1e-6, 1.0, 0.005, false, true},
     {"max_gradient_norm", "Step size", 0.0, 100.0, 0.0, false, false},
     {"temperature", "Exploration", 0.0, 1.0, 1.0, true, false, SacTemperatureChoices, 2},
-    {"initial_temperature", "Exploration", 1e-6, 100.0, 1.0, false, true},
+    {"initial_temperature", "Exploration", 1e-6, 100.0, 0.1, false, true},
     {"entropy_per_action", "Exploration", -10.0, 2.0, -1.0, false, false},
     {"seed", "Reproducibility", 0.0, 4294967295.0, 1.0, true, false},
 }};

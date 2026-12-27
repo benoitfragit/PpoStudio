@@ -88,6 +88,11 @@ minibatch: until then the updates count, and their metrics are 0. One gradient s
 is the usual ratio. A gradient step costs much more than a step of most simulators: count on it for the time of a training, and use
 `--threads` with wide networks.
 
+`initial_temperature` starts at 0.1, not at 1 as in the paper and in Stable-Baselines3. The entropy paid at the start stays in the
+action values long after the temperature has fallen. With small rewards they can then exceed what the best ending pays: the agent
+prefers to go on rather than to finish. On the cart example, 3 trainings out of 3 lost what they had learned for a while with 1,
+and none with 0.1. Pendulum-v1 gives the same score with both (10 trainings each, 20,000 steps: -158.5 with 1, -158.3 with 0.1).
+
 As for DQN, the replay memory is not in the checkpoints: a resumed training plays its policy, not random actions, until the memory is filled again.
 The training checkpoint holds the actor, both critics, both targets, the temperature and the state of the three optimizers; a policy file holds the actor.
 

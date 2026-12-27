@@ -4,7 +4,7 @@
   "controlProtocol": "udp/1",
   "program": {
     "executable": "ppokit-run",
-    "train": ["train", "--project", "{project}", "--updates", "260", "--history-every", "20"],
+    "train": ["train", "--project", "{project}", "--updates", "100", "--history-every", "10"],
     "evaluate": ["eval", "--project", "{project}"],
     "inference": ["play", "--project", "{project}", "--realtime", "--step-seconds", "0.1"]
   },
