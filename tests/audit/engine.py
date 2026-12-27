@@ -59,7 +59,7 @@ class Install:
 class Checkpoint:
     """The numbers of a training file: the parameters of each network, and the state of the generator. Sections come in any order."""
 
-    NETWORKS = ("actor", "critic", "dqn_target", "sac_critic_1", "sac_critic_2", "sac_target_1", "sac_target_2", "sac_temperature")
+    NETWORKS = ("actor", "critic", "dqn_target", "sac_critic1", "sac_critic2", "sac_target1", "sac_target2", "sac_log_temperature")
 
     def __init__(self, file):
         lines = pathlib.Path(file).read_text().split("\n")

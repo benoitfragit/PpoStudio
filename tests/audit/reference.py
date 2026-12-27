@@ -523,7 +523,7 @@ def sac_case(actions, critic, critic_graph, log_deviations=(-20, 2), **settings)
     return chosen
 
 
-SAC_PARTS = ("actor", "sac_critic_1", "sac_critic_2", "sac_target_1", "sac_target_2", "sac_temperature")
+SAC_PARTS = ("actor", "sac_critic1", "sac_critic2", "sac_target1", "sac_target2", "sac_log_temperature")
 SAC_BASELINE = sac_case(SQUASHED, ActionCritic, SIDE_BY_SIDE, learning_rate=0.003, critic_learning_rate=0.003)
 SAC_CASES = {
     "learned temperature, two learning rates": sac_case(SQUASHED, ActionCritic, SIDE_BY_SIDE),
@@ -726,9 +726,9 @@ def compare_sac(learner, chosen, settings, reference):
     """The largest distance over the updates, for each part of SAC."""
     random, saved, worst = np.random.default_rng(2), learner.save(), dict.fromkeys(SAC_PARTS, 0.0)
     start = saved.networks
-    if abs(start["sac_temperature"][0][0] - math.log(settings["initial_temperature"])) > 1e-6:
+    if abs(start["sac_log_temperature"][0][0] - math.log(settings["initial_temperature"])) > 1e-6:
         raise RuntimeError("SAC did not start from its initial temperature")
-    if any((a != b).any() for number in "12" for a, b in zip(start[f"sac_critic_{number}"], start[f"sac_target_{number}"], strict=True)):
+    if any((a != b).any() for number in "12" for a, b in zip(start[f"sac_critic{number}"], start[f"sac_target{number}"], strict=True)):
         raise RuntimeError("the targets of SAC did not start as copies of its critics")
     actor, steps = SacActor(chosen).double(), 0
     observation = random_observation(chosen, random)
@@ -760,7 +760,7 @@ def compare_sac(learner, chosen, settings, reference):
         before, saved = saved, learner.save()
         for name, network in reference.parts.items():
             theirs = weights(network)
-            if name == "sac_temperature" and settings["temperature"] == "fixed":
+            if name == "sac_log_temperature" and settings["temperature"] == "fixed":
                 # It has no length to divide by: it must not move at all.
                 gap = float(saved.networks[name][0][0] != theirs[0][0])
             else:
