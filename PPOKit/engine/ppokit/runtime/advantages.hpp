@@ -14,12 +14,27 @@
 #include <cmath>
 #include <cstddef>
 #include <stdexcept>
+#include <type_traits>
 
 namespace ppokit::runtime {
 
 /** @brief Small constant that keeps normalization and explained variance finite. */
 template<typename Scalar>
 constexpr Scalar AdvantageEpsilon = Scalar(1e-8);
+
+/**
+ * @brief Largest error, in units of the normalized result, for which a sum made in the
+ *        scalar of the rows is kept.
+ * @details The sums of a rollout in float lose digits when the values are far from zero and
+ * differ by little: their mean can then lie outside them, which turns the sign of an
+ * advantage. Both functions below therefore make the same sums in double too, and take
+ * these when the two disagree by more than this. Ordinary rollouts agree far more closely:
+ * they keep the arithmetic, and so the bits, of the models trained before this check. A kept
+ * advantage is off by at most this much, plus this share of itself: only one that close to
+ * zero can have another sign. Above some four million rows a sum in float stops growing, and
+ * the one in double is always taken.
+ */
+inline constexpr double KeptSumError = 1e-3;
 
 /**
  * @brief Shifts and scales the advantages of learnable rows to zero mean and unit variance.
@@ -64,7 +79,34 @@ std::size_t NormalizeLearnableAdvantages(Row* rows, std::size_t count)
     }
     Scalar const scale = Scalar(1) /
         std::sqrt(variance / static_cast<Scalar>(learnable) + AdvantageEpsilon<Scalar>);
-    if (std::isfinite(mean) && std::isfinite(variance) && std::isfinite(scale))
+    bool const finite = std::isfinite(mean) && std::isfinite(variance) && std::isfinite(scale);
+    if constexpr (!std::is_same_v<Scalar, double>)
+    {
+        // In double no sum of floats overflows: this also takes the values too large for the scalar.
+        double preciseMean = 0;
+        for (std::size_t index = 0; index < count; ++index)
+            if (rows[index].learnable) preciseMean += static_cast<double>(rows[index].advantage);
+        preciseMean /= static_cast<double>(learnable);
+        double preciseVariance = 0;
+        for (std::size_t index = 0; index < count; ++index)
+        {
+            if (!rows[index].learnable) continue;
+            double const centered = static_cast<double>(rows[index].advantage) - preciseMean;
+            preciseVariance += centered * centered;
+        }
+        double const preciseScale =
+            1.0 / std::sqrt(preciseVariance / static_cast<double>(learnable) + AdvantageEpsilon<double>);
+        if (!finite || std::abs(static_cast<double>(mean) - preciseMean) * preciseScale > KeptSumError
+            || std::abs(static_cast<double>(scale) / preciseScale - 1.0) > KeptSumError)
+        {
+            for (std::size_t index = 0; index < count; ++index)
+                if (rows[index].learnable)
+                    rows[index].advantage = static_cast<Scalar>(
+                        (static_cast<double>(rows[index].advantage) - preciseMean) * preciseScale);
+            return learnable;
+        }
+    }
+    if (finite)
     {
         // Preserve the historical arithmetic exactly on the nominal finite path.
         for (std::size_t index = 0; index < count; ++index)
@@ -111,6 +153,46 @@ std::size_t NormalizeLearnableAdvantages(Row* rows, std::size_t count)
     return learnable;
 }
 
+/** @brief ExplainedVarianceOver with every sum made in `Sum`. */
+template<typename Sum, typename RowAt>
+Sum ExplainedVarianceIn(std::size_t count, RowAt const& rowAt) noexcept
+{
+    if (count == 0)
+    {
+        return Sum(0);
+    }
+    Sum const inverse = Sum(1) / static_cast<Sum>(count);
+    Sum targetMean{};
+    Sum residualMean{};
+    for (std::size_t index = 0; index < count; ++index)
+    {
+        auto const& row = rowAt(index);
+        Sum const target = static_cast<Sum>(row.valueTarget);
+        targetMean += target;
+        residualMean += target - static_cast<Sum>(row.value);
+    }
+    targetMean *= inverse;
+    residualMean *= inverse;
+    Sum targetVariance{};
+    Sum residualVariance{};
+    for (std::size_t index = 0; index < count; ++index)
+    {
+        auto const& row = rowAt(index);
+        Sum const target = static_cast<Sum>(row.valueTarget) - targetMean;
+        Sum const residual = static_cast<Sum>(row.valueTarget) - static_cast<Sum>(row.value) - residualMean;
+        targetVariance += target * target;
+        residualVariance += residual * residual;
+    }
+    targetVariance *= inverse;
+    residualVariance *= inverse;
+    if (targetVariance <= AdvantageEpsilon<Sum>)
+    {
+        return Sum(0);
+    }
+    Sum const explained = Sum(1) - residualVariance / targetVariance;
+    return std::isfinite(explained) ? explained : Sum(0);
+}
+
 /**
  * @brief Fraction of the variance of the value targets that the critic explains, over the
  *        rows `rowAt(0)` to `rowAt(count - 1)`, in that order.
@@ -122,39 +204,17 @@ std::size_t NormalizeLearnableAdvantages(Row* rows, std::size_t count)
 template<typename Scalar, typename RowAt>
 Scalar ExplainedVarianceOver(std::size_t count, RowAt const& rowAt) noexcept
 {
-    if (count == 0)
+    Scalar const explained = ExplainedVarianceIn<Scalar>(count, rowAt);
+    if constexpr (!std::is_same_v<Scalar, double>)
     {
-        return Scalar(0);
+        double const precise = ExplainedVarianceIn<double>(count, rowAt);
+        if (std::abs(static_cast<double>(explained) - precise) > KeptSumError * std::max(1.0, std::abs(precise)))
+        {
+            Scalar const rounded = static_cast<Scalar>(precise);
+            return std::isfinite(rounded) ? rounded : Scalar(0);
+        }
     }
-    Scalar const inverse = Scalar(1) / static_cast<Scalar>(count);
-    Scalar targetMean{};
-    Scalar residualMean{};
-    for (std::size_t index = 0; index < count; ++index)
-    {
-        auto const& row = rowAt(index);
-        targetMean += row.valueTarget;
-        residualMean += row.valueTarget - row.value;
-    }
-    targetMean *= inverse;
-    residualMean *= inverse;
-    Scalar targetVariance{};
-    Scalar residualVariance{};
-    for (std::size_t index = 0; index < count; ++index)
-    {
-        auto const& row = rowAt(index);
-        Scalar const target = row.valueTarget - targetMean;
-        Scalar const residual = row.valueTarget - row.value - residualMean;
-        targetVariance += target * target;
-        residualVariance += residual * residual;
-    }
-    targetVariance *= inverse;
-    residualVariance *= inverse;
-    if (targetVariance <= AdvantageEpsilon<Scalar>)
-    {
-        return Scalar(0);
-    }
-    Scalar const explained = Scalar(1) - residualVariance / targetVariance;
-    return std::isfinite(explained) ? explained : Scalar(0);
+    return explained;
 }
 
 /** @brief ExplainedVarianceOver the `count` contiguous rows starting at `rows`. */

@@ -36,6 +36,10 @@ enum class ReadinessFix : std::uint8_t
     NoCriticAction,
     /** @brief The teacher of the environment plays and is recorded: demonstrations to learn from (ppokit-run demonstrate). */
     RecordTeacher,
+    /** @brief The curriculum of the project is switched off: its stages are kept. */
+    CurriculumOff,
+    /** @brief The next Train starts from scratch: the former run is archived. */
+    StartFresh,
 };
 
 /** @brief One thing to change before training. */
@@ -57,6 +61,18 @@ struct ReadinessProblem final
  */
 std::vector<ReadinessProblem> ReadinessProblems(AlgorithmEntry const* algorithm, schema::TaskSchema const& task,
     std::string_view taskText, GraphDocument const* network, DemonstrationSummary const* shown = nullptr);
+
+/** @brief How the next Train starts, for LaunchProblems. */
+struct NextTraining final
+{
+    /** @brief The curriculum of the project is on. */
+    bool curriculum = false;
+    /** @brief The agent it would continue was trained by this algorithm (AlgorithmOfCheckpoint); empty: none, or not known. */
+    std::string continues;
+};
+
+/** @brief What would make the next Train of `algorithm` (null: PPO or MAPPO) stop at once, whatever the task and the network. */
+std::vector<ReadinessProblem> LaunchProblems(AlgorithmEntry const* algorithm, NextTraining const& next);
 
 /** @brief Every Gaussian head of the actor computes its log-std from the state, in one undo step. */
 void UseStateLogStd(GraphDocument& network);

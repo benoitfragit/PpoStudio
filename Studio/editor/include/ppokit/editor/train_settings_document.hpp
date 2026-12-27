@@ -43,6 +43,12 @@ public:
     core::PpoParameterValues const& Values() const noexcept { return values_; }
     /** @brief Whether the file sets this parameter (otherwise it takes its default). */
     bool IsSet(core::PpoParameter parameter) const noexcept { return set_[Index(parameter)]; }
+    /** @brief Whether the training goes on from a copy (training.json "improve"). */
+    bool Improves() const { return !Improvement().is_null(); }
+    /** @brief Whether SAC also learns from the demonstrations. */
+    bool RemembersDemonstrations() const { return Improves() && Improvement().contains("demonstrations"); }
+    /** @brief Back to a training from zero: removes the "improve" section. */
+    void StartFromZero();
     /** @brief Changes since the last Open or Save. */
     bool Dirty() const noexcept { return text_ != savedText_; }
 
@@ -56,7 +62,7 @@ public:
     void Reset(core::PpoParameter parameter);
     /** @brief The algorithm the file names when it has settings of its own; null for PPO and MAPPO. */
     AlgorithmEntry const* Algorithm() const noexcept { return own_.algorithm; }
-    /** @brief Chooses an entry of AlgorithmCatalog, or null for PPO. The settings of the others wait until the file is closed. */
+    /** @brief Chooses an entry of AlgorithmCatalog, or null for PPO. The settings of the others wait, in FormerSettingsFile once saved. */
     void UseAlgorithm(AlgorithmEntry const* algorithm);
     /** @brief The settings of Algorithm(), by their position in its catalog: as those of PPO above. */
     double OwnValue(std::size_t index) const { return Own().values.at(index); }
@@ -82,7 +88,11 @@ public:
     std::string const& Text() const noexcept { return text_; }
     /**
      * @brief Validates and writes Text() to `path` atomically; the document is then clean.
+     * @details When the project turns to imitation, the settings it had are first kept beside the demonstrations
+     * (demonstrations::FormerTrainingFile): the training that improves the copy takes them back. The settings of
+     * the algorithms not chosen, when they changed, go into FormerSettingsFile: Load takes them back.
      * @throws schema::SchemaError if the training parser refuses the settings.
+     * @throws std::runtime_error if settings are to go into a FormerSettingsFile that cannot be read: it is not replaced.
      */
     void Save(std::filesystem::path const& path);
 
@@ -97,6 +107,8 @@ private:
     {
         AlgorithmEntry const* algorithm = nullptr;
         std::vector<Settings> all;
+        /** @brief The "improve" section as the file gave it; null without one. PPO and SAC alone read it. */
+        nlohmann::ordered_json improve;
         OwnSettings();
         std::size_t Position() const;
     };
@@ -117,6 +129,12 @@ private:
     void Remember();
     void Restore(State const& state);
     void ReadOwn();
+    void RecallOthers(std::filesystem::path const& path);
+    /** @brief The settings of `entry` that a FormerSettingsFile holds. @throws std::runtime_error naming a file that cannot be read. */
+    static OwnSettings ReadFormer(std::filesystem::path const& file, AlgorithmEntry const& entry);
+    bool OtherChanged(AlgorithmEntry const& entry, std::filesystem::path const& file) const;
+    /** @brief The "improve" section as the algorithm chosen reads it; null when it reads none. */
+    nlohmann::ordered_json Improvement() const;
     /** @brief Rebuilds text_ from the kept sections and the current values. */
     void Render();
 
@@ -126,11 +144,16 @@ private:
     std::array<bool, core::PpoParameterCount> set_{};
     std::size_t probeEvery_ = 0;
     OwnSettings own_;
+    /** @brief The same as the files hold them: at the last Load or Save. */
+    OwnSettings kept_;
     std::string text_;
     std::string savedText_;
     std::vector<State> undo_;
     std::vector<State> redo_;
 };
+
+/** @brief Where the settings of an algorithm left are kept, beside training.json: "training.sac.json". */
+std::filesystem::path FormerSettingsFile(std::filesystem::path const& training, std::string const& algorithm);
 
 /** @brief How much a remark matters. */
 enum class AdviceLevel : std::uint8_t

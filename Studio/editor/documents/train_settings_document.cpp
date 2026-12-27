@@ -7,8 +7,10 @@
 #include "ppokit/editor/train_settings_document.hpp"
 
 #include "ppokit/artifacts/atomic_file.hpp"
+#include "ppokit/demonstrations/demonstrations.hpp"
 #include "ppokit/schema/train_schema.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
@@ -87,6 +89,7 @@ TrainSettingsDocument TrainSettingsDocument::Open(std::string_view text, std::st
     }
     document.Render();
     document.savedText_ = text.empty() ? std::string() : document.text_;
+    document.kept_ = document.own_;
     return document;
 }
 
@@ -98,7 +101,89 @@ TrainSettingsDocument TrainSettingsDocument::Load(std::filesystem::path const& p
     }
     std::ifstream stream(path, std::ios::binary);
     std::string const text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
-    return Open(text, path.filename().string());
+    TrainSettingsDocument document = Open(text, path.filename().string());
+    document.RecallOthers(path);
+    return document;
+}
+
+std::filesystem::path FormerSettingsFile(std::filesystem::path const& training, std::string const& algorithm)
+{
+    return training.parent_path() / (training.stem().u8string() + "." + algorithm + training.extension().u8string());
+}
+
+TrainSettingsDocument::OwnSettings TrainSettingsDocument::ReadFormer(std::filesystem::path const& file, AlgorithmEntry const& entry)
+{
+    std::ifstream stream(file, std::ios::binary);
+    TrainSettingsDocument former;
+    former.others_ = Json::parse(std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()), nullptr, false);
+    Json const& root = former.others_;
+    bool readable = root.is_object() && root.contains("algorithm") && root.at("algorithm") == entry.name;
+    // Settings that do not work together are read: they were left so, and are corrected once their algorithm is chosen.
+    Json const section = readable && root.contains(entry.name) ? root.at(entry.name) : Json::object();
+    readable = readable && section.is_object();
+    for (auto const& item : section.items())
+    {
+        auto const* const spec = std::find_if(entry.specs, entry.specs + entry.count,
+            [&item](core::PpoParameterSpec const& known) { return item.key() == known.name; });
+        if (!readable || spec == entry.specs + entry.count) { readable = false; break; }
+        Json const& value = item.value();
+        readable = value.is_string()
+            ? std::any_of(spec->choices, spec->choices + spec->choiceCount, [&value](char const* choice) { return value == choice; })
+            : value.is_number() && core::Constrain(*spec, value.get<double>()) == value.get<double>();
+    }
+    if (readable && root.contains("improve"))
+    {
+        Json const& improve = root.at("improve");
+        readable = improve.is_object() && (!improve.contains("demonstrations") || improve.at("demonstrations").is_boolean());
+    }
+    if (!readable)
+    {
+        throw std::runtime_error(file.string() + ": the settings of " + entry.name
+            + " kept in this file cannot be read. Correct the file or delete it, then save again");
+    }
+    former.ReadOwn();
+    return former.own_;
+}
+
+/** @brief The settings the algorithms not chosen had when they were left. A file that no longer reads is left alone. */
+void TrainSettingsDocument::RecallOthers(std::filesystem::path const& path)
+{
+    for (std::size_t index = 0; index < AlgorithmCatalog().size(); ++index)
+    {
+        AlgorithmEntry const& entry = AlgorithmCatalog()[index];
+        std::filesystem::path const file = FormerSettingsFile(path, entry.name);
+        std::error_code unknown;
+        if (own_.algorithm == &entry || !std::filesystem::is_regular_file(file, unknown)) continue;
+        try
+        {
+            OwnSettings const former = ReadFormer(file, entry);
+            own_.all[index] = former.all[index];
+            // PPO writes its own start, but for the demonstrations; without one, it starts from zero. The others write none.
+            if (former.improve.is_null()) continue;
+            if (own_.algorithm != nullptr) own_.improve = former.improve;
+            else if (!own_.improve.is_null() && former.improve.contains("demonstrations"))
+                own_.improve["demonstrations"] = former.improve.at("demonstrations");
+        }
+        catch (std::exception const&)
+        {
+            // Save refuses to replace it.
+        }
+    }
+    kept_ = own_;
+}
+
+/** @brief Whether the settings of an algorithm not chosen are to be written: a file that another window wrote is not undone. */
+bool TrainSettingsDocument::OtherChanged(AlgorithmEntry const& entry, std::filesystem::path const& file) const
+{
+    std::size_t const index = static_cast<std::size_t>(&entry - AlgorithmCatalog().data());
+    Settings const& now = own_.all[index];
+    Settings const& before = kept_.all[index];
+    // SAC alone keeps a start that the algorithm chosen does not write.
+    bool const start = std::string_view(entry.name) == "sac" && own_.improve != Improvement();
+    bool const left = kept_.algorithm == &entry;
+    if (!left && now.set == before.set && now.values == before.values && !(start && own_.improve != kept_.improve)) return false;
+    std::error_code unknown;
+    return start || std::any_of(now.set.begin(), now.set.end(), [](bool set) { return set; }) || std::filesystem::exists(file, unknown);
 }
 
 void TrainSettingsDocument::Set(PpoParameter parameter, double value, bool continuing)
@@ -139,6 +224,11 @@ std::size_t TrainSettingsDocument::OwnSettings::Position() const
 /** @brief Takes the algorithm and its section out of the kept keys. The file is valid. */
 void TrainSettingsDocument::ReadOwn()
 {
+    if (others_.contains("improve"))
+    {
+        own_.improve = others_.at("improve");
+        others_.erase("improve");
+    }
     std::string const name = others_.value("algorithm", "");
     for (AlgorithmEntry const& entry : AlgorithmCatalog())
     {
@@ -161,6 +251,23 @@ void TrainSettingsDocument::ReadOwn()
         others_.erase("algorithm");
         others_.erase(entry.name);
     }
+}
+
+nlohmann::ordered_json TrainSettingsDocument::Improvement() const
+{
+    bool const sac = own_.algorithm != nullptr && std::string_view(own_.algorithm->name) == "sac";
+    if (own_.improve.is_null() || (own_.algorithm != nullptr && !sac)) return nullptr;
+    Json improve = own_.improve;
+    // PPO learns from what it has just played alone.
+    if (!sac || !improve.value("demonstrations", false)) improve.erase("demonstrations");
+    return improve.contains("policy") || improve.contains("demonstrations") ? improve : Json(nullptr);
+}
+
+void TrainSettingsDocument::StartFromZero()
+{
+    Remember();
+    own_.improve = nullptr;
+    Render();
 }
 
 void TrainSettingsDocument::UseAlgorithm(AlgorithmEntry const* algorithm)
@@ -258,10 +365,31 @@ void TrainSettingsDocument::Restore(State const& state)
 void TrainSettingsDocument::Save(std::filesystem::path const& path)
 {
     // Use the same validation as the learner, including relationships between PPO settings.
-    schema::ParseTrainingPlan(text_, path.filename().string());
+    if (schema::ParseTrainingPlan(text_, path.filename().string()).Imitates() && !savedText_.empty()
+        && !schema::ParseTrainingPlan(savedText_, path.filename().string()).Imitates())
+    {
+        std::filesystem::path const former = path.parent_path() / demonstrations::FormerTrainingFile;
+        std::filesystem::create_directories(former.parent_path());
+        artifacts::WriteFileAtomically(
+            former, [this](std::ostream& out) { out << savedText_; }, artifacts::AtomicWriteOptions{}, "former training.json");
+    }
+    // A file with the settings of two algorithms is refused by training: those of the others are kept beside it, for the
+    // day they are chosen again.
+    for (AlgorithmEntry const& entry : AlgorithmCatalog())
+    {
+        std::filesystem::path const file = FormerSettingsFile(path, entry.name);
+        if (own_.algorithm == &entry || !OtherChanged(entry, file)) continue;
+        if (std::filesystem::exists(file)) (void)ReadFormer(file, entry); // What cannot be read is not replaced.
+        TrainSettingsDocument other = *this;
+        other.own_.algorithm = &entry;
+        other.Render();
+        artifacts::WriteFileAtomically(
+            file, [&other](std::ostream& out) { out << other.text_; }, artifacts::AtomicWriteOptions{}, "settings of another algorithm");
+    }
     artifacts::WriteFileAtomically(
         path, [this](std::ostream& out) { out << text_; }, artifacts::AtomicWriteOptions{}, "PPOKit train.json");
     savedText_ = text_;
+    kept_ = own_;
 }
 
 void TrainSettingsDocument::Render()
@@ -297,6 +425,7 @@ void TrainSettingsDocument::Render()
     {
         root["probes"] = Json{{"every", probeEvery_}};
     }
+    if (Json improve = Improvement(); !improve.is_null()) root["improve"] = std::move(improve);
     for (auto const& item : others_.items())
     {
         // The name the file gave ("ppo") waits while another algorithm is chosen.

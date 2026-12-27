@@ -24,11 +24,18 @@
  *
  * As with DQN the replay memory is not saved: a resumed training fills it again before it learns, exploring with
  * its policy.
+ *
+ * A training may go on from a copy of a teacher (training.json "improve", schema::Improvement): the actor of the copy
+ * plays instead of the random actions, and the demonstrations are the first steps of the replay memory, put back by a
+ * resume. The critics, which know nothing yet, learn alone first: critic_updates x gradient_steps gradient steps on the
+ * demonstrations, just before the first ones above; without demonstrations, the updates up to critic_updates leave the
+ * actor and alpha as they are.
  */
 #pragma once
 
 #include "ppokit/algorithms/algorithm.hpp"
 #include "ppokit/algorithms/replay_memory.hpp"
+#include "ppokit/algorithms/starting_point.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/core/observation_normalizer.hpp"
 #include "ppokit/core/sac_settings.hpp"
@@ -120,12 +127,12 @@ public:
     std::size_t Collected() const noexcept override { return collection_.Collected(); }
     std::size_t StepsPerUpdate() const noexcept override { return settings_.Whole(core::SacParameter::RolloutSteps); }
 
-    /** @brief gradient_steps minibatches of the replay memory; none until it holds SacSettings::StepsBeforeLearning steps. */
+    /** @brief gradient_steps minibatches of the replay memory; none until it holds the steps this session waits for. */
     core::UpdateStatistics Update() override
     {
         if (!Full()) throw std::invalid_argument("PPOKit SAC: an update requires every step of its collection");
         core::UpdateStatistics statistics;
-        if (collection_.Memory().Size() >= settings_.StepsBeforeLearning())
+        if (collection_.Memory().Size() >= stepsBeforeLearning_)
         {
             LearnOrRestore(statistics);
         }
@@ -194,7 +201,11 @@ public:
         updates_ = header.updates;
         updateFailed_ = false;
         collection_.Clear();
+        Remember();
+        // What is played from here comes from the policy: a minibatch is enough to go on. Waiting for
+        // random_steps again would make short sessions, each one a resume, learn nothing at all.
         decided_ = settings_.Whole(core::SacParameter::RandomSteps);
+        stepsBeforeLearning_ = settings_.Whole(core::SacParameter::Minibatch);
     }
 
     void SetParallel(graph::Parallel* threads) noexcept override { parallel_ = threads; }
@@ -218,6 +229,8 @@ public:
     graph::Graph& Actor() noexcept { return actor_; }
     graph::Graph& Critic(std::size_t critic) noexcept { return critics_[critic].graph; }
     graph::Graph& Target(std::size_t critic) noexcept { return targets_[critic].graph; }
+    /** @brief For tests: the steps it can learn from now. */
+    std::size_t Remembered() const noexcept { return collection_.Memory().Size(); }
 
 private:
     /**
@@ -301,6 +314,43 @@ private:
         meanGradient_.assign(PassRows * actions_, 0.F);
         for (std::size_t row = 0; row < PassRows; ++row) stateRows_[row] = StateRow(row);
         for (std::vector<float>& lowest : values_) lowest.assign(PassRows, 0.F);
+        StartFrom(setup);
+    }
+
+    /** @brief Takes what "improve" gives. A training that resumes then reads its own networks over the copy. */
+    void StartFrom(AlgorithmSetup const& setup)
+    {
+        schema::Improvement const& improvement = setup.plan.improvement;
+        if (!improvement.Asked()) return;
+        if (!improvement.policy.empty())
+        {
+            std::filesystem::path const file = StartingPolicy(setup);
+            std::string const source = file.filename().string();
+            std::ifstream in(file, std::ios::binary);
+            if (!in) throw std::runtime_error(source + ": cannot open the policy");
+            in.imbue(std::locale::classic());
+            (void)artifacts::ReadCompatibleHeader(in, schema::ArtifactIdentityOf(setup.task, setup.graphs), source, false);
+            graph::checkpoint::Apply(
+                graph::checkpoint::ReadTensors(in, "actor", graph::checkpoint::SizesOf(actorParameters_), source), actorParameters_);
+            std::vector<std::size_t> axes(actions_);
+            for (std::size_t component = 0; component < actions_; ++component) axes[componentOf_[component]] = component;
+            ResetDeviations(*head_, axes, setup);
+            decided_ = settings_.Whole(core::SacParameter::RandomSteps);
+        }
+        if (improvement.demonstrations)
+        {
+            task_ = setup.task;
+            demonstrations_.emplace(demonstrations::LoadDemonstrations(setup.project, setup.task));
+            Remember();
+        }
+        criticSteps_ = improvement.criticUpdates * settings_.Whole(core::SacParameter::GradientSteps);
+    }
+
+    /** @brief The demonstrations, if any, in an empty memory. */
+    void Remember()
+    {
+        if (!demonstrations_) return;
+        RememberDemonstrations(*demonstrations_, task_, settings_.Whole(core::SacParameter::ReplaySteps), collection_.Memory());
     }
 
     static graph::AdamSettings AdamAt(AlgorithmSetup const& setup, core::SacParameter rate)
@@ -526,6 +576,10 @@ private:
         if (actorProbes_ != nullptr) actorProbes_->Reset();
         if (criticProbes_ != nullptr) criticProbes_->Reset();
         Totals totals;
+        if (demonstrations_ && criticOptimizer_.StepCount() == 0) TeachCritics();
+        // Counted in steps of the critics, which a checkpoint keeps: a resume fills its memory again, and goes on from there.
+        // An actor that has started to learn never stops, even when the settings change.
+        bool const held = actorOptimizer_.StepCount() == 0 && criticOptimizer_.StepCount() < criticSteps_;
         for (std::size_t step = 0; step < steps; ++step)
         {
             Draw();
@@ -533,10 +587,11 @@ private:
             // The order of the two draws does not change them: the pass of the actor on the states comes last, for StepActor.
             ReadTargets(temperature);
             SampleActions();
-            StepTemperature();
+            if (!held) StepTemperature();
             bool const last = step + 1 == steps;
             StepCritics(last ? criticProbes_ : nullptr, totals);
-            StepActor(temperature, last ? actorProbes_ : nullptr, totals);
+            if (held) CountPolicy(totals);
+            else StepActor(temperature, last ? actorProbes_ : nullptr, totals);
             FollowCritics();
             if (!std::isfinite(totals.criticLoss) || !std::isfinite(totals.actorLoss))
                 throw std::runtime_error("PPOKit SAC: the update diverged (a loss is not finite)");
@@ -552,6 +607,27 @@ private:
         double const mean = totals.target / samples;
         double const variance = totals.targetSquares / samples - mean * mean;
         statistics.explainedVariance = variance > 0.0 ? 1.0 - 0.5 * totals.errorSquares / samples / variance : 0.0;
+    }
+
+    /** @brief The critics alone, on the demonstrations and what was played so far: what the policy they start from is worth. */
+    void TeachCritics()
+    {
+        Totals ignored;
+        for (std::size_t step = 0; step < criticSteps_; ++step)
+        {
+            Draw();
+            ReadTargets(Temperature());
+            // StepCritics reads the rows of this pass.
+            SampleActions();
+            StepCritics(nullptr, ignored);
+            FollowCritics();
+        }
+    }
+
+    /** @brief How much the policy explores, in an update that does not change it. */
+    void CountPolicy(Totals& totals) const noexcept
+    {
+        for (double const logProbability : samples_.logProbability) totals.logProbability += logProbability;
     }
 
     /** @brief The steps of the minibatch and all its noise, in the documented order. */
@@ -845,7 +921,13 @@ private:
     ReplayCollection collection_;
     /** @brief Actions drawn uniformly so far: random_steps of them start a training. */
     std::size_t decided_ = 0;
+    /** @brief Steps the replay memory holds before the first gradient step of this session. */
+    std::size_t stepsBeforeLearning_ = settings_.StepsBeforeLearning();
     std::uint64_t updates_ = 0;
+    /** @brief "improve": its demonstrations with their task, the gradient steps of TeachCritics, and the updates that leave the actor. */
+    schema::TaskSchema task_;
+    std::optional<demonstrations::Demonstrations> demonstrations_;
+    std::size_t criticSteps_ = 0;
     bool updateFailed_ = false;
     graph::Parallel* parallel_ = nullptr;
     graph::GraphProbes* actorProbes_ = nullptr;

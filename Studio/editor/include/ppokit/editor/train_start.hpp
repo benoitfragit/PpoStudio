@@ -43,6 +43,12 @@ struct TrainCheckpoint final
     std::optional<std::uint64_t> update;
 };
 
+/**
+ * @brief The algorithm that trained a checkpoint, as training.json names it: "ppo" (MAPPO included), "dqn", "sac" or "imitation".
+ * @return Empty for a file that does not say it: another format, or one being replaced.
+ */
+std::string AlgorithmOfCheckpoint(std::filesystem::path const& file);
+
 /** @brief The start the arguments of a train command ask for (`--fresh` wins over `--resume`, as in ppokit-run). */
 TrainStart TrainStartOf(std::vector<std::string> const& arguments);
 
@@ -57,9 +63,10 @@ std::optional<TrainCheckpoint> ReadTrainCheckpoint(std::filesystem::path const& 
  * @brief One sentence or two: the checkpoint, then what Train does with it.
  * @param curriculumCompleted The checkpoint passed every stage of the curriculum the next Train
  *        would continue: nothing is left to train, so no resume is promised.
+ * @param improves The training starts from a copy (training.json "improve").
  */
 std::string DescribeTrainStart(std::optional<TrainCheckpoint> const& checkpoint, TrainStart start,
-    bool curriculumCompleted = false);
+    bool curriculumCompleted = false, bool improves = false);
 
 /**
  * @brief The update a train command trains up to (`--until-update N`); nothing when it trains

@@ -347,7 +347,7 @@ private:
         statistics.policyLoss += -surrogate.objective - settings_.entropyCoefficient * entropy;
         statistics.entropy += entropy;
         statistics.approximateKl += core::ApproximateKl(surrogate.logRatio);
-        minibatchSampledKl_ += core::SampledKl(surrogate.logRatio) / minibatchSize;
+        minibatchSampledKl_ += core::SampledKl(surrogate.guardLogRatio) / minibatchSize;
         statistics.clipFraction += surrogate.outsideClipRange ? 1.0 : 0.0;
     }
 
@@ -360,11 +360,13 @@ private:
             criticProbes_->ObserveForward(networks_->critic, SingleSample);
         }
         double const error = rlt::get(networks_->valueOutput, 0, 0) - row.valueTarget;
-        if (!std::isfinite(error))
+        // The network takes a float: a finite double can overflow it.
+        float const derivative = static_cast<float>(2.0 * error / minibatchSize);
+        if (!std::isfinite(error) || !std::isfinite(derivative))
         {
             throw std::runtime_error("PPOKit learner: non-finite value error");
         }
-        rlt::set(networks_->valueDerivative, 0, 0, static_cast<float>(2.0 * error / minibatchSize));
+        rlt::set(networks_->valueDerivative, 0, 0, derivative);
         rlt::backward(device_, networks_->critic, networks_->input, networks_->valueDerivative,
             networks_->criticBuffer);
         statistics.valueLoss += error * error;

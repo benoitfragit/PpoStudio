@@ -324,6 +324,128 @@ void EditsDqn()
     Check(document.Algorithm() == &dqn && !document.OwnIsSet(at(DqnParameter::Gamma)), "Reset to defaults keeps the algorithm");
 }
 
+void KeepsTheSettingsOfBeforeACopy()
+{
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit-former-settings";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    std::filesystem::path const former = folder / "demonstrations" / "former.training.json";
+    auto const algorithm = [](std::string_view name) {
+        for (ppokit::editor::AlgorithmEntry const& entry : ppokit::editor::AlgorithmCatalog())
+            if (name == entry.name) return &entry;
+        throw std::runtime_error("no such algorithm");
+    };
+    auto document = TrainSettingsDocument::Open(R"({ "schema": "ppokit.train/1", "algorithm": "sac", "sac": { "gamma": 0.95 } })", "training.json");
+    document.Save(folder / "training.json");
+    Check(!std::filesystem::exists(former), "a save that copies no teacher keeps nothing aside");
+    document.UseAlgorithm(algorithm("imitation"));
+    document.Save(folder / "training.json");
+    auto const read = [&former] {
+        std::ifstream in(former);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    Check(Contains(read(), "0.95") && Contains(read(), "\"sac\""), "the settings of SAC wait for the training after the copy");
+    std::string const kept = read();
+    document.SetOwn(0, algorithm("imitation")->specs[0].defaultValue);
+    document.Save(folder / "training.json");
+    Check(read() == kept, "another save of the imitation leaves them");
+    document.SetOwn(0, algorithm("imitation")->specs[0].maximum);
+    document.Save(folder / "training.json");
+
+    // From one algorithm to another and back, the file closed in between: each finds its settings again.
+    auto const gamma = static_cast<std::size_t>(ppokit::core::SacParameter::Gamma);
+    auto again = TrainSettingsDocument::Load(folder / "training.json");
+    Check(again.Text() == document.Text(), "the settings kept aside are not in training.json");
+    again.UseAlgorithm(algorithm("sac"));
+    Check(again.OwnValue(gamma) == 0.95 && again.OwnIsSet(gamma), "SAC finds the settings it had before the copy");
+    again.Save(folder / "training.json");
+    again = TrainSettingsDocument::Load(folder / "training.json");
+    again.UseAlgorithm(algorithm("imitation"));
+    Check(again.OwnValue(0) == algorithm("imitation")->specs[0].maximum, "and so does the copy");
+    // Changed, then left before any save: kept too.
+    again = TrainSettingsDocument::Load(folder / "training.json");
+    again.SetOwn(gamma, 0.8);
+    again.UseAlgorithm(nullptr);
+    again.Save(folder / "training.json");
+    again = TrainSettingsDocument::Load(folder / "training.json");
+    again.UseAlgorithm(algorithm("sac"));
+    Check(again.OwnValue(gamma) == 0.8, "the last value set is kept, saved or not");
+    std::ofstream(folder / "training.imitation.json") << "{ damaged";
+    again = TrainSettingsDocument::Load(folder / "training.json");
+    again.UseAlgorithm(algorithm("imitation"));
+    Check(!again.OwnIsSet(0), "a damaged file of former settings gives the defaults, not an error");
+    auto const text = [&folder](char const* name) {
+        std::ifstream in(folder / name);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    again.UseAlgorithm(nullptr);
+    again.Set(PpoParameter::Gamma, 0.91);
+    again.Save(folder / "training.json");
+    Check(text("training.imitation.json") == "{ damaged", "a save that does not need the damaged file leaves it as it is");
+    again.UseAlgorithm(algorithm("imitation"));
+    again.SetOwn(0, algorithm("imitation")->specs[0].maximum);
+    again.UseAlgorithm(nullptr);
+    std::string const before = text("training.json");
+    std::string refusal;
+    try { again.Save(folder / "training.json"); }
+    catch (std::exception const& error) { refusal = error.what(); }
+    Check(Contains(refusal, "training.imitation.json") && Contains(refusal, "Correct the file or delete it")
+            && text("training.imitation.json") == "{ damaged" && text("training.json") == before,
+        "a damaged file is named, never replaced");
+    std::filesystem::remove(folder / "training.imitation.json");
+
+    // Settings that do not work together, left so: found again, to be corrected.
+    auto const minibatch = static_cast<std::size_t>(ppokit::core::SacParameter::Minibatch);
+    again.UseAlgorithm(algorithm("sac"));
+    again.SetOwn(minibatch, 1024.0);
+    again.SetOwn(static_cast<std::size_t>(ppokit::core::SacParameter::ReplaySteps), 1000.0);
+    again.UseAlgorithm(nullptr);
+    again.Save(folder / "training.json");
+    again = TrainSettingsDocument::Load(folder / "training.json");
+    again.Set(PpoParameter::Gamma, 0.92);
+    again.Save(folder / "training.json");
+    again = TrainSettingsDocument::Load(folder / "training.json");
+    again.UseAlgorithm(algorithm("sac"));
+    Check(again.OwnValue(minibatch) == 1024.0 && again.OwnValue(gamma) == 0.8, "settings that do not work together are not lost");
+    again.UseAlgorithm(nullptr);
+
+    // Two windows on one project: a save writes what its window changed.
+    auto other = TrainSettingsDocument::Load(folder / "training.json");
+    other.UseAlgorithm(algorithm("sac"));
+    other.SetOwn(gamma, 0.7);
+    other.UseAlgorithm(nullptr);
+    other.Save(folder / "training.json");
+    std::string const written = text("training.sac.json");
+    again.Set(PpoParameter::Gamma, 0.93);
+    again.Save(folder / "training.json");
+    Check(Contains(written, "0.7") && text("training.sac.json") == written, "the settings another window kept are left alone");
+
+    // The start from a copy comes back with SAC, and not to a PPO that starts from zero.
+    std::string const improves =
+        R"({"schema":"ppokit.train/1","algorithm":"sac","improve":{"policy":"demonstrations/copy.ppokit","demonstrations":true,"deviation":0.1}})";
+    for (std::string const name : {"ppo", "dqn", "imitation"})
+    {
+        std::filesystem::remove(folder / "training.sac.json");
+        std::ofstream(folder / "training.json") << improves;
+        again = TrainSettingsDocument::Load(folder / "training.json");
+        std::string const start = again.Text();
+        again.UseAlgorithm(name == "ppo" ? nullptr : algorithm(name));
+        again.Save(folder / "training.json");
+        again = TrainSettingsDocument::Load(folder / "training.json");
+        Check(!again.Dirty() && again.RemembersDemonstrations() == false, name + " does not read what SAC alone uses");
+        again.UseAlgorithm(algorithm("sac"));
+        Check(nlohmann::json::parse(again.Text()) == nlohmann::json::parse(start), "SAC still starts from the copy after " + name + ": " + again.Text());
+    }
+    again.UseAlgorithm(nullptr);
+    again.StartFromZero();
+    again.Save(folder / "training.json");
+    again = TrainSettingsDocument::Load(folder / "training.json");
+    Check(!again.Improves(), "a start from zero stays one");
+    again.UseAlgorithm(algorithm("sac"));
+    Check(!again.Improves(), "with SAC too");
+    std::filesystem::remove_all(folder);
+}
+
 } // namespace
 
 int main()
@@ -339,6 +461,7 @@ int main()
         ExplainsTheValues();
         SharesTheRolloutBetweenEnvironments();
         EditsDqn();
+        KeepsTheSettingsOfBeforeACopy();
     }
     catch (std::exception const& error)
     {

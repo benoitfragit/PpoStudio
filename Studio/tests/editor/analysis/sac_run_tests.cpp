@@ -89,6 +89,33 @@ void Healthy()
         "two questions: exploration and the critics");
 }
 
+void StillFillingItsMemory()
+{
+    auto log = Journal(30, 0.1, 0.0);
+    for (runtime::UpdateRecord& update : log.updates)
+        for (auto& [name, value] : update.ppo)
+            if (name == "critic_loss") value = 0.0;
+    auto const cards = editor::RunHealth(log);
+    auto const summary = editor::SummariseRun(cards);
+    Check(editor::LearningQuestions(log).empty(), "and there is nothing to judge yet");
+    Check(cards.size() == 1 && cards.front().tooEarly && summary.health == editor::Health::Unknown
+            && Contains(summary.headline, "Too early") && Contains(summary.sentence, "does not learn yet"),
+        "a rising return before any gradient step is not a healthy learning: " + summary.headline + " " + summary.sentence);
+}
+
+void FallingWithoutThePolicyCard()
+{
+    auto log = Journal(60, 0.1, 0.1);
+    for (runtime::UpdateRecord& update : log.updates)
+    {
+        update.rewards.episodeReturnMean = -static_cast<double>(update.update);
+        update.ppo = {{"temperature", 0.1}, {"critic_loss", 0.1}, {"action_value_mean", 0.1}};
+    }
+    auto const cards = editor::RunHealth(log);
+    Check(Contains(cards.front().message, "Falling") && !Contains(cards.front().message, "policy change"),
+        "no card is named that SAC does not have: " + cards.front().message);
+}
+
 void Problems()
 {
     auto const gone = editor::RunHealth(Journal(30, 1e-5, 0.1));
@@ -135,6 +162,8 @@ void AssistantAndReport()
 int main()
 {
     Healthy();
+    StillFillingItsMemory();
+    FallingWithoutThePolicyCard();
     Problems();
     AssistantAndReport();
     return failures == 0 ? 0 : 1;

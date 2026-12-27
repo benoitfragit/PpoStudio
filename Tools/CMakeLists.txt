@@ -30,6 +30,7 @@ target_link_libraries(ppokit-codegen PRIVATE ppokit_engine PPOKit::Schema PPOKit
 
 add_executable(ppokit-new new/main.cpp)
 target_link_libraries(ppokit-new PRIVATE PPOKit::Scaffold)
+target_compile_definitions(ppokit-new PRIVATE PPOSTUDIO_VERSION="${PROJECT_VERSION}")
 
 # Decision X-ray: ppokit.xray/1 files (PPOKit/engine/ppokit/view/xray.hpp, header-only + nlohmann_json), the host-side
 # shadow of a played policy (run/xray_probe.*) and the viewer's panel model (Viewer/xray/xray_panel.cpp).
@@ -43,10 +44,11 @@ target_link_libraries(ppokit_xray_probe PUBLIC PPOKit::Schema PPOKit::Core PPOKi
     PPOKit::Editor nlohmann_json::nlohmann_json)
 
 # ppokit-run: trains, evaluates and plays a project from its environment and network DLLs.
-add_executable(ppokit-run run/main.cpp run/demonstration_tools.cpp run/ppokit_run_tools.cpp run/reward_probe.cpp run/stop_request.cpp)
+add_executable(ppokit-run run/main.cpp run/demonstration_tools.cpp run/improve_tools.cpp run/ppokit_run_tools.cpp run/reward_probe.cpp run/stop_request.cpp)
 ppokit_use_utf8_paths(ppokit-artifact ppokit-codegen ppokit-new ppokit-run)
 target_link_libraries(ppokit-run PRIVATE nlohmann_json::nlohmann_json PPOKit::Network PPOKit::Live PPOKit::Training PPOKit::Schema
     PPOKit::Editor PPOKit::XrayProbe PPOKit::PolicyExport PPOKit::Scaffold)
-target_compile_definitions(ppokit-run PRIVATE PPOKIT_PROGRAM_REGISTRY="${PPOSTUDIO_PROGRAM_REGISTRY}")
+target_compile_definitions(ppokit-run PRIVATE PPOKIT_PROGRAM_REGISTRY="${PPOSTUDIO_PROGRAM_REGISTRY}"
+    PPOSTUDIO_VERSION="${PROJECT_VERSION}")
 ppokit_register_program(ppokit-run)
 add_dependencies(ppokit-run ppokit_graph_network)

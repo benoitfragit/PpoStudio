@@ -70,10 +70,10 @@ void TargetKlUsesLearnableRows()
         double valueChange;
         double approximateKl;
     };
-    auto const run = [](bool secondLearnable, double sampledKl) {
+    auto const run = [](bool secondLearnable, double sampledKl, double reward = 1.5, std::size_t rows = 2) {
         PpoSettings settings;
         settings.seed = 7;
-        settings.minibatch = 2;
+        settings.minibatch = rows;
         settings.epochs = 1;
         settings.targetKl = 0.04;
         settings.actorLearningRate = settings.criticLearningRate = 0.01;
@@ -83,16 +83,16 @@ void TargetKlUsesLearnableRows()
         observation[0] = 0.25F;
         double const beforeLogStd = learner.LogStd(0);
         double const beforeValue = learner.Value(observation);
-        Learner::Buffer buffer(2);
-        for (std::size_t index = 0; index < 2; ++index)
+        Learner::Buffer buffer(rows);
+        for (std::size_t index = 0; index < rows; ++index)
         {
             auto const decision = learner.Decide(observation);
             Learner::Buffer::Row row;
             row.observation = observation;
             row.action = decision.action;
-            row.logProbability = decision.logProbability + sampledKl;
+            row.logProbability = decision.logProbability + (index < 2 ? sampledKl : 0.0);
             row.value = decision.value;
-            row.reward = 1.5;
+            row.reward = reward;
             row.end = ppokit::runtime::StepEnd::Terminated;
             row.learnable = index == 0 || secondLearnable;
             buffer.Append(row);
@@ -112,6 +112,12 @@ void TargetKlUsesLearnableRows()
     Check(below.skips == 0 && below.logStdChange > 0.0, "target KL: a masked minibatch below the limit still steps");
     Check(dense.valueChange > 0.0 && dense.valueChange == masked.valueChange && dense.valueChange == below.valueChange,
         "target KL: the critic still steps on both physical rows regardless of the actor gate");
+    // Two actions of 1024 left far behind, 80.9: the bound of the ratio, 20, must not bring the mean under the limit.
+    Check(run(true, 80.892928, 1.5, 1024).skips == 1, "target KL: the guard reads the whole distance");
+    bool refused = false;
+    try { (void)run(true, 0.0, 1e39); }
+    catch (std::runtime_error const& error) { refused = std::string(error.what()).find("non-finite value error") != std::string::npos; }
+    Check(refused, "a value gradient that overflows a float is refused");
     double const expectedApproximate = std::expm1(-0.10) + 0.10;
     auto const matchesApproximate = [expectedApproximate](double measured) {
         return std::isfinite(measured) && std::abs(measured - expectedApproximate) < 1e-8;

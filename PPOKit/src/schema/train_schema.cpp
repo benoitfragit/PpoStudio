@@ -245,6 +245,49 @@ void RequireRead(bool read, char const* key, ErrorReporter const& errors)
     }
 }
 
+/** @brief The "improve" object, for the `algorithm` that reads it. */
+Improvement ReadImprovement(Json const& section, std::string const& algorithm, ErrorReporter const& errors)
+{
+    RequireObject(section, "improve", errors);
+    RequireKnownKeys(section, {"policy", "demonstrations", "deviation", "critic_updates"}, "improve", errors);
+    if (algorithm != "ppo" && algorithm != "sac")
+        errors.Fail("improve", "\"" + algorithm + "\" does not go on from a copy: use \"ppo\" or \"sac\"");
+    Improvement improvement;
+    if (section.contains("policy"))
+    {
+        Json const& policy = section.at("policy");
+        if (!policy.is_string() || policy.get<std::string>().empty())
+            errors.Fail("improve.policy", "expected the name of a policy file of the project");
+        improvement.policy = policy.get<std::string>();
+    }
+    if (section.contains("demonstrations"))
+    {
+        if (!section.at("demonstrations").is_boolean()) errors.Fail("improve.demonstrations", "expected true or false");
+        improvement.demonstrations = section.at("demonstrations").get<bool>();
+        if (improvement.demonstrations && algorithm != "sac")
+        {
+            errors.Fail("improve.demonstrations", "PPO learns from what it has just played, never from what another did: "
+                                                  "remove this line, or use \"sac\"");
+        }
+    }
+    if (!improvement.Asked())
+        errors.Fail("improve", "set \"policy\": the copy to start from" + std::string(algorithm == "sac" ? ", or \"demonstrations\": true" : ""));
+    if (section.contains("deviation"))
+    {
+        improvement.deviation = RequireFiniteNumber(section.at("deviation"), "improve.deviation", errors);
+        if (improvement.deviation < 1e-3 || improvement.deviation > 1.0)
+            errors.Fail("improve.deviation", Shown(improvement.deviation) + " is outside [0.001, 1]");
+    }
+    if (section.contains("critic_updates"))
+    {
+        double const updates = RequireFiniteNumber(section.at("critic_updates"), "improve.critic_updates", errors);
+        if (updates < 0.0 || updates > 1000000.0 || std::floor(updates) != updates)
+            errors.Fail("improve.critic_updates", "expected a whole number from 0 to 1000000, got " + Shown(updates));
+        improvement.criticUpdates = static_cast<std::size_t>(updates);
+    }
+    return improvement;
+}
+
 /** @brief The "algorithm" key: one of the names that exist. */
 std::string ReadAlgorithm(Json const& value, ErrorReporter const& errors)
 {
@@ -343,7 +386,7 @@ TrainingPlan ParseTrainingPlan(std::string_view text, std::string_view sourceNam
         errors.Fail("curriculum", "a curriculum is not declared in this file: its stages go in the curriculum file "
             "of the project (project.json \"externalCurriculum\": \"curriculum.json\")");
     }
-    RequireKnownKeys(root, {"schema", "algorithm", "ppo", "dqn", "sac", "imitation", "optimizer", "probes"}, "", errors);
+    RequireKnownKeys(root, {"schema", "algorithm", "ppo", "dqn", "sac", "imitation", "improve", "optimizer", "probes"}, "", errors);
     RequireTrainingSchema(root, errors);
     TrainingPlan plan;
     if (root.contains("algorithm"))
@@ -369,6 +412,10 @@ TrainingPlan ParseTrainingPlan(std::string_view text, std::string_view sourceNam
     if (root.contains("ppo"))
     {
         plan.ppo = ReadPpoSection(root.at("ppo"), errors);
+    }
+    if (root.contains("improve"))
+    {
+        plan.improvement = ReadImprovement(root.at("improve"), plan.AlgorithmFor(false), errors);
     }
     if (root.contains("optimizer"))
     {

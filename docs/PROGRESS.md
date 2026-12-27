@@ -19,7 +19,7 @@ The user documentation is on [the website](https://benoitfragit.github.io/ppostu
   clipped surrogate, KL guard, value normalization) and MAPPO for teams (shared actor,
   centralized critic built from the `team_critic` section, masked sets of agents). DQN for a single agent with one
   list of choices and SAC for a single agent with continuous actions: both replay their past steps. Imitation copies a teacher from recorded episodes, without a reward: a
-  controller of the environment, a trained agent or CSV files. Each algorithm is a brick with a common interface; see
+  controller of the environment, a trained agent or CSV files; SAC or PPO can then go on from the copy to do better. Each algorithm is a brick with a common interface; see
   [Algorithms](reference/algorithms.md).
 - **Images.** Convolutions run on the vector instructions of the processor, for training as for playing. `examples/conveyor`
   sorts parts from a video.

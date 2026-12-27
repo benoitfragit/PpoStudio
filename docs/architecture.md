@@ -302,6 +302,7 @@ flowchart TB
 | SAC learner | [sac_algorithm.hpp](../PPOKit/engine/ppokit/algorithms/sac_algorithm.hpp) | one agent: two critics and their targets, the learned temperature, update |
 | Imitation learner | [imitation_algorithm.hpp](../PPOKit/engine/ppokit/algorithms/imitation_algorithm.hpp) | one agent: corrections towards the teacher, episodes kept aside |
 | Demonstrations | [demonstrations.hpp](../PPOKit/engine/ppokit/demonstrations/demonstrations.hpp) | the CSV files of `demonstrations/`: read, checked, written |
+| Start from a copy | [starting_point.hpp](../PPOKit/engine/ppokit/algorithms/starting_point.hpp) | what SAC and PPO share to go on from a policy: its weights, its deviation, the demonstrations as first memories |
 | Replay memory | [replay_memory.hpp](../PPOKit/engine/ppokit/algorithms/replay_memory.hpp) | the past steps DQN and SAC learn from again |
 | Algorithms | [algorithm.hpp](../PPOKit/engine/ppokit/algorithms/algorithm.hpp), [registry.hpp](../PPOKit/engine/ppokit/algorithms/registry.hpp) | what `training.json` calls `algorithm`: the interface and the table of names |
 | Update | [ppo_update_engine.hpp](../PPOKit/engine/ppokit/runtime/ppo_update_engine.hpp) | the order of the samples and of the epochs, for PPO and MAPPO |

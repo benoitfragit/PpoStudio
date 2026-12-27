@@ -188,7 +188,12 @@ struct EngineAgent final
             policy->LoadPolicy(project.Policy(), identity);
             return;
         }
-        learner = algorithms::MakeSingleAgent({task, graphs, plan});
+        if (plan.Imitates())
+        {
+            throw std::invalid_argument(project.Training().string() + ": \"algorithm\": \"imitation\" learns from recordings, "
+                "not from what your program plays: train it with ppokit-run train, then open the agent without AgentOptions::learn");
+        }
+        learner = algorithms::MakeSingleAgent({task, graphs, plan, project.root});
         ledger.SetDiscount(plan.Settings().gamma);
         if (plan.probeEvery != 0)
         {

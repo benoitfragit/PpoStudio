@@ -203,6 +203,10 @@ void BesideTheTeacher(fs::path const& root)
     Check(Contains(score->Sentence(), "ahead by 10 %"), "lower is better: the copy is ahead: " + score->Sentence());
     score->best = 1.1;
     Check(Contains(score->Sentence(), "behind by 10 %"), "then behind: " + score->Sentence());
+    score->best = 8.7;
+    Check(Contains(score->Sentence(), "behind by 770 %"), "a large gap has no power of ten: " + score->Sentence());
+    score->best = 1.042;
+    Check(Contains(score->Sentence(), "behind by 4.2 %"), "a small one keeps a decimal: " + score->Sentence());
     score->best = 1.001;
     Check(Contains(score->Sentence(), "as good as"), "a gap too small to matter: " + score->Sentence());
 }

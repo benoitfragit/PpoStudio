@@ -413,6 +413,57 @@ void PpoLearnerTrainsSavesAndReloads()
         "PPO: a model trained on raw observations is refused by a task that now normalizes");
 }
 
+/** @brief A critic that has not learned yet has not moved: its new scale alone must not clip its values. */
+void ValueClippingReadsTheScaleOfTheCollection()
+{
+    core::PpoSettings settings;
+    settings.criticLearningRate = 1e-7;
+    settings.minibatch = 8;
+    settings.epochs = 1;
+    settings.valueNormalization = core::ValueNormalization::Running;
+    settings.valueClip = 0.2;
+
+    schema::TaskSchema const task = CorridorTask("none");
+    CorridorLearner learner = Corridor(task, settings);
+    CorridorLearner::Buffer buffer(64);
+    for (double const reward : {100.0, 300.0})
+    {
+        buffer.Clear();
+        while (!buffer.Full())
+        {
+            CorridorLearner::Buffer::Row row;
+            row.observation[0] = static_cast<float>(buffer.Size()) / 64.F;
+            auto const decision = learner.Decide(row.observation);
+            row.action = decision.action;
+            row.logProbability = decision.logProbability;
+            row.value = decision.value;
+            row.reward = reward + static_cast<double>(buffer.Size() % 2);
+            row.end = ppokit::runtime::StepEnd::Terminated;
+            buffer.Append(row);
+        }
+        Check(learner.Update(buffer).valueClipFraction == 0.0, "PPO: a critic that did not move is not clipped");
+    }
+
+    fs::path const fixture = PPOKIT_TEAM_GRAPH_PROJECT;
+    schema::TaskSchema const teamTask = schema::LoadTaskSchema(fixture / "task.json");
+    ppokit::graph::TeamGraphLearner team(teamTask, schema::LoadBlockGraph(fixture / "network.json", teamTask), settings, 16);
+    std::array<float, 6> observations{};
+    std::array<std::uint8_t, 3> const available{1, 1, 1};
+    std::array<float, 3> actions{};
+    int updates = 0;
+    for (std::size_t step = 0; step < 32; ++step)
+    {
+        for (std::size_t input = 0; input < observations.size(); ++input) observations[input] = static_cast<float>((step + input) % 5) / 5.F;
+        team.Act(observations.data(), available.data(), actions.data(), false);
+        double const reward = (step < 16 ? 100.0 : 300.0) + static_cast<double>(step % 2);
+        std::array<double, 3> const rewards{reward, reward, reward};
+        if (!team.Observe(observations.data(), available.data(), rewards.data(), ppokit::runtime::StepEnd::Terminated)) continue;
+        ++updates;
+        Check(team.LastUpdate().valueClipFraction == 0.F, "MAPPO: a critic that did not move is not clipped");
+    }
+    Check(updates == 2, "MAPPO: two updates");
+}
+
 void TeamLearnerTrainsSavesAndReloads()
 {
     fs::path const fixture = PPOKIT_TEAM_GRAPH_PROJECT;
@@ -851,6 +902,7 @@ int main()
     ObservationNormalizerTransforms();
     TaskSchemaReadsNormalize();
     PpoLearnerTrainsSavesAndReloads();
+    ValueClippingReadsTheScaleOfTheCollection();
     TeamLearnerTrainsSavesAndReloads();
     TooLargeRewardsFailTheUpdate();
     OrthogonalInitializationOnlyWhereAsked();

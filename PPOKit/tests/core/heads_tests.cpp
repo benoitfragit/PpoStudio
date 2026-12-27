@@ -167,6 +167,18 @@ void SurrogateRegions()
     auto const neutral = EvaluateClippedSurrogate(std::log(1.7), 0.0, 0.0, Clip);
     Check(neutral.objective == 0.0 && neutral.logProbabilityGradient == 0.0, "zero advantage is neutral");
     // The log-ratio is bounded before exp, so extreme likelihoods stay finite.
+    // One action of 512 left far behind (log r = -80.9): bounded at -20 the guard would see 0.039, under 0.06.
+    auto const farBehind = EvaluateClippedSurrogate(-80.892928, 0.0, 1.0, Clip);
+    Check(farBehind.logRatio == -20.0 && std::abs(ppokit::core::SampledKl(farBehind.guardLogRatio) / 512 - 0.157994) < 1e-6,
+        "the KL guard reads the log ratio without its lower bound");
+    Check(!ppokit::core::ActorStepAllowed(ppokit::core::SampledKl(farBehind.guardLogRatio) / 512, 0.04),
+        "the step that forgets one action is refused");
+    double const infinite = std::numeric_limits<double>::infinity();
+    Check(!ppokit::core::ActorStepAllowed(
+              ppokit::core::SampledKl(EvaluateClippedSurrogate(-infinite, 0.0, 1.0, Clip).guardLogRatio), 0.04),
+        "an action that became impossible refuses the step");
+    Check(EvaluateClippedSurrogate(5000.0, 0.0, 1.0, Clip).guardLogRatio == 20.0,
+        "one action far more likely cannot hide the others");
     auto const extreme = EvaluateClippedSurrogate(5000.0F, -5000.0F, 1.0F, 0.2F);
     Check(extreme.logRatio == 20.0F && std::isfinite(extreme.ratio), "bounded log-ratio in single precision");
 }

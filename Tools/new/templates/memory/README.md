@@ -1,6 +1,6 @@
 # @NAME@
 
-A PPOKit project created by `ppokit-new @NAME@ --template memory` (or the "Memory" card of
+A PPOStudio project created by `ppokit-new @NAME@ --template memory` (or the "Memory" card of
 "New project" in the studio). It teaches **PPO with memory**: a lamp lit at the first step
 only tells which door to take at the end of a corridor. It already trains, and you can
 watch the runner stop guessing.

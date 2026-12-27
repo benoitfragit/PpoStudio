@@ -506,6 +506,19 @@ void TestSacCommands()
     options.learn = false;
     host::Agent player(options);
     Check(turn(player, 1.F) < 0.4 && turn(player, -1.F) < 0.4, "the saved policy plays the commands that pay");
+
+    // A copy is made from recordings: a program that plays has nothing to teach it.
+    ProjectFolder const copy("ppokit-host-imitation", network, task, R"({"schema": "ppokit.train/1", "algorithm": "imitation"})");
+    try
+    {
+        host::Agent const agent(copy.Options());
+        Check(false, "imitation is refused when the agent opens to learn");
+    }
+    catch (std::exception const& error)
+    {
+        Check(std::string(error.what()).find("ppokit-run train") != std::string::npos,
+            (std::string("and the command that trains it is named: ") + error.what()).c_str());
+    }
 }
 
 void TestMisuse()

@@ -7,10 +7,13 @@
 #include "ppokit/editor/train_start.hpp"
 
 #include "ppokit/artifacts/artifact.hpp"
+#include "ppokit/graph/checkpoint_io.hpp"
 
 #include <algorithm>
 #include <charconv>
 #include <exception>
+#include <fstream>
+#include <limits>
 #include <system_error>
 
 namespace ppokit::editor {
@@ -60,7 +63,28 @@ std::optional<TrainCheckpoint> ReadTrainCheckpoint(std::filesystem::path const& 
     }
 }
 
-std::string DescribeTrainStart(std::optional<TrainCheckpoint> const& checkpoint, TrainStart start, bool curriculumCompleted)
+std::string AlgorithmOfCheckpoint(std::filesystem::path const& file)
+{
+    std::ifstream in(file, std::ios::binary);
+    // The header, then "actor N" and its N lines, then what the algorithm keeps for itself, named first.
+    std::string line;
+    if (!std::getline(in, line) || !artifacts::IsArtifactHeaderLine(line)) return {};
+    std::string label;
+    std::size_t tensors = 0;
+    if (!(in >> label >> tensors) || label != "actor") return {};
+    in.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+    for (std::size_t tensor = 0; tensor < tensors && in; ++tensor) in.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+    if (!(in >> label)) return {};
+    // With "normalize": "running", the statistics of the observations come between the two.
+    if (label == "observation_statistics")
+        while (in >> label && !graph::checkpoint::StartsLearner(label)) {}
+    if (label == graph::checkpoint::DqnTargetLabel) return "dqn";
+    if (label == graph::checkpoint::SacCriticLabel) return "sac";
+    if (label == graph::checkpoint::ImitationAdamLabel) return "imitation";
+    return graph::checkpoint::StartsLearner(label) ? "ppo" : "";
+}
+
+std::string DescribeTrainStart(std::optional<TrainCheckpoint> const& checkpoint, TrainStart start, bool curriculumCompleted, bool improves)
 {
     if (!checkpoint)
     {
@@ -76,7 +100,7 @@ std::string DescribeTrainStart(std::optional<TrainCheckpoint> const& checkpoint,
     switch (start)
     {
     case TrainStart::Fresh:
-        return found + " Train starts from scratch and archives that run.";
+        return found + (improves ? " Train starts from the copy and archives that run." : " Train starts from scratch and archives that run.");
     case TrainStart::Resume:
         return found + " Train resumes from it.";
     case TrainStart::Default:

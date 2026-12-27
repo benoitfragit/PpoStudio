@@ -85,8 +85,29 @@ void Catalog()
     set(core::SacParameter::ReplaySteps, 100.0);
     Check(Contains(sac.check(values), "replay memory (100"), "a memory smaller than the steps is said");
     set(core::SacParameter::ReplaySteps, 1000.0);
+    set(core::SacParameter::Minibatch, 1024.0);
+    Check(Contains(sac.check(values), "never holds a minibatch"), "a memory without room for a minibatch is said, as Save refuses it");
+    set(core::SacParameter::Minibatch, 256.0);
     set(core::SacParameter::RandomSteps, 2000.0);
     Check(Contains(sac.check(values), "random steps"), "more random steps than the memory holds are said");
+}
+
+void TheNextTraining()
+{
+    auto const fixes = [](editor::AlgorithmEntry const* algorithm, editor::NextTraining const& next) {
+        std::vector<editor::ReadinessFix> found;
+        for (editor::ReadinessProblem const& problem : editor::LaunchProblems(algorithm, next)) found.push_back(problem.fix);
+        return found;
+    };
+    using Fix = editor::ReadinessFix;
+    Check(fixes(&Entry("imitation"), {true, ""}) == std::vector<Fix>{Fix::CurriculumOff}, "a copy does not follow a curriculum");
+    Check(fixes(&Entry("sac"), {true, "sac"}).empty() && fixes(nullptr, {true, "ppo"}).empty() && fixes(nullptr, {false, ""}).empty(),
+        "what goes on with its own agent has no problem");
+    Check(fixes(&Entry("sac"), {false, "imitation"}) == std::vector<Fix>{Fix::StartFresh}
+            && fixes(nullptr, {false, "sac"}) == std::vector<Fix>{Fix::StartFresh},
+        "the agent of another algorithm cannot be continued");
+    Check(Contains(editor::LaunchProblems(nullptr, {false, "sac"}).front().summary, "trained with SAC: PPO cannot continue it"),
+        "and both are named: " + editor::LaunchProblems(nullptr, {false, "sac"}).front().summary);
 }
 
 void Refusals()
@@ -244,6 +265,7 @@ int main()
     {
         Catalog();
         Refusals();
+        TheNextTraining();
         RepairsTheNetwork();
         Problems();
         Maps();

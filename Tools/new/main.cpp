@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file tools/ppokit_new.cpp
- * @brief ppokit-new: creates a PPOKit project that already trains, to start from.
+ * @brief ppokit-new: creates a PPOStudio project that already trains, to start from.
  * @details
  * @verbatim
  *   ppokit-new <name> [--into DIR] [--template NAME] [--curriculum]
@@ -26,8 +26,8 @@ namespace {
 void PrintUsage(std::ostream& stream)
 {
     stream << "Usage: ppokit-new <name> [--into DIR] [--template NAME] [--curriculum]\n"
-              "       ppokit-new --list-templates\n"
-              "Creates DIR/<name>/ (DIR defaults to the current folder): a PPOKit project that\n"
+              "       ppokit-new --list-templates | --version\n"
+              "Creates DIR/<name>/ (DIR defaults to the current folder): a PPOStudio project that\n"
               "already trains, to be changed into your own task. <name> uses lowercase letters,\n"
               "digits and '_', and starts with a letter (e.g. lander, patrol_2d).\n"
               "--template chooses the starting project (reach by default); --list-templates\n"
@@ -81,6 +81,11 @@ int main(int argc, char** argv)
     {
         PrintUsage(argc < 2 ? std::cerr : std::cout);
         return argc < 2 ? 2 : 0;
+    }
+    if (std::string(argv[1]) == "--version")
+    {
+        std::cout << "ppokit-new " PPOSTUDIO_VERSION "\n";
+        return 0;
     }
     if (std::string(argv[1]) == "--list-templates")
     {

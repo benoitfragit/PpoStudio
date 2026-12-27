@@ -99,8 +99,13 @@ struct Project final
               + training + "}}", "training.json"))
     {
     }
+    /** The same task and networks, for a training that goes on from a copy in `where`. */
+    Project(Project const& copied, std::string const& improving, fs::path where)
+        : task(copied.task), graphs(copied.graphs), plan(schema::ParseTrainingPlan(improving, "training.json")), folder(std::move(where))
+    {
+    }
 
-    ppokit::algorithms::AlgorithmSetup Setup() const { return {task, graphs, plan}; }
+    ppokit::algorithms::AlgorithmSetup Setup() const { return {task, graphs, plan, folder}; }
     Demonstrations Read(std::string const& text) const
     {
         Demonstrations lines(task.observation.size, task.actionSize);
@@ -111,6 +116,7 @@ struct Project final
     schema::TaskSchema task;
     schema::BlockGraphSchema graphs;
     schema::TrainingPlan plan;
+    fs::path folder;
 };
 
 std::string EveryHead(bool stateDeviation)
@@ -296,7 +302,7 @@ std::string Written(Project const& project, std::vector<Line> const& lines, std:
     for (std::size_t index = 0; index < lines.size(); ++index)
     {
         if (index % length == 0) recorder.StartEpisode();
-        recorder.Add(lines[index].seen.data(), lines[index].command.data());
+        recorder.Add(lines[index].seen.data(), lines[index].command.data(), 0.5F * static_cast<float>(index), index + 1 == lines.size());
     }
     return recorder.Text();
 }
@@ -391,6 +397,29 @@ std::string Bytes(fs::path const& file)
     return text.substr(text.find('\n') + 1);
 }
 
+/** What a teacher may answer is checked before the game plays it. */
+void AnswersOfATeacher()
+{
+    std::string const text = R"({"schema": "ppokit.task/1", "name": "gears", "namespace": "gears",
+ "observation": {"road": {"fields": ["left"]}},
+ "actions": {"wheel": {"head": "gaussian", "names": ["turn"], "map": "clip", "bounds": [-1, 1]},
+   "gear": {"head": "categorical", "names": ["gear"], "categories": 3}},
+ "rewards": {"Right": {"weight": 1.0}}})";
+    schema::TaskSchema const task = schema::ParseTaskSchema(text, "task.json");
+    float const seen = 0.F;
+    auto const answer = [&](float turn, float gear) {
+        return [&, turn, gear] {
+            std::vector<float> command(task.actionSize);
+            for (schema::ActionGroup const& group : task.actions) command[group.offset] = group.name == "gear" ? gear : turn;
+            demonstrations::RequirePlayable(task, &seen, command.data());
+        };
+    };
+    answer(20.F, 2.F)();
+    Refuses(answer(0.F, 7.F), "gives 7 for action.gear.gear: the choices are the whole numbers from 0 to 2", "a choice that does not exist");
+    Refuses(answer(0.F, 1.5F), "whole numbers", "half a choice");
+    Refuses(answer(std::numeric_limits<float>::quiet_NaN(), 0.F), "not a finite number", "a command that is no number");
+}
+
 /** A teacher that pushes 5 + 4 x, a rule the network can hold. */
 std::string PushLines(Project const& project, std::size_t episodes)
 {
@@ -402,7 +431,7 @@ std::string PushLines(Project const& project, std::size_t episodes)
         if (line % 20 == 0) recorder.StartEpisode();
         std::vector<float> const seen{draw(world), draw(world), 0.F, 0.F, 0.F};
         float const push = 5.F + 4.F * seen[0];
-        recorder.Add(seen.data(), &push);
+        recorder.Add(seen.data(), &push, 0.F, false);
     }
     return recorder.Text();
 }
@@ -561,6 +590,75 @@ std::string FingerprintAt(std::string const& program, std::string const& level)
     return answer;
 }
 
+/** PPO from a copy: its actor and its scales, a deviation set in the unit of each command, and the critic alone first. */
+void PpoGoesOnFromACopy(fs::path const& folder)
+{
+    using ppokit::algorithms::AlgorithmStep;
+    using ppokit::algorithms::MakeSingleAgent;
+    for (bool const stateDeviation : {false, true})
+    {
+        std::string const name = stateDeviation ? "a deviation for each state" : "one deviation";
+        Project const copied(EveryAction, EveryHead(stateDeviation), R"("seed": 3, "loss": "likelihood")", Hidden, R"(, "normalize": "running")");
+        ImitationAlgorithm copy(copied.Setup(), copied.Read(Written(copied, DrawLines(70, 3), 7)));
+        (void)copy.Update();
+        auto const identity = schema::ArtifactIdentityOf(copied.task, copied.graphs);
+        copy.SavePolicy(folder / "copy.ppokit", identity);
+        Project const project(copied, R"({"schema": "ppokit.train/1", "ppo": {"rollout_steps": 32, "minibatch": 16, "epochs": 2},
+            "improve": {"policy": "copy.ppokit", "deviation": 0.1, "critic_updates": 1}})", folder);
+        auto const learner = MakeSingleAgent(project.Setup());
+        std::mt19937 world(9);
+        std::normal_distribution<float> draw;
+        std::vector<float> seen{0.2F, 0.4F, 1.F, 1.F, 1.F};
+        auto const decides = [&](ppokit::algorithms::SingleAgentAlgorithm& one) {
+            std::vector<float> action(Actions);
+            one.Best(seen.data(), action.data());
+            return action;
+        };
+        std::vector<float> const start = decides(copy);
+        Check(decides(*learner) == start, name + ": PPO starts with the decisions of the copy");
+        // The spread of what it tries: 0.1 of the output of a tanh, 0.1 of half of 0..10.
+        std::array<double, 2> squares{};
+        constexpr int Draws = 4000;
+        for (int count = 0; count < Draws; ++count)
+        {
+            std::vector<float> action(Actions);
+            double unused = 0.0;
+            learner->Decide(seen.data(), action.data(), unused, unused, 0);
+            for (std::size_t axis = 0; axis < 2; ++axis) squares[axis] += std::pow(action[axis] - start[axis], 2) / Draws;
+        }
+        Check(std::abs(std::sqrt(squares[0]) - 0.1) < 0.01 && std::abs(std::sqrt(squares[1]) - 0.5) < 0.05,
+            name + ": it tries " + std::to_string(std::sqrt(squares[0])) + " and " + std::to_string(std::sqrt(squares[1])) + " around them");
+        double const before = learner->Value(seen.data(), 0);
+        for (int update = 0; update < 2; ++update)
+        {
+            while (!learner->Full())
+            {
+                std::vector<float> const observation{0.3F * draw(world), draw(world), 1.F, 1.F, 1.F};
+                std::vector<float> action(Actions);
+                AlgorithmStep step;
+                learner->Decide(observation.data(), action.data(), step.logProbability, step.value, 0);
+                step.observation = observation.data();
+                step.action = action.data();
+                step.reward = 1.0 - action[2];
+                step.end = ppokit::runtime::StepEnd::Terminated;
+                learner->Append(step, 0);
+            }
+            (void)learner->Update();
+            learner->SavePolicy(folder / ("ppo" + std::to_string(update)), identity);
+        }
+        auto const actorOf = [&](char const* file) {
+            // The scales go on with what is played: the weights alone are compared.
+            std::string const bytes = Bytes(folder / file);
+            return bytes.substr(0, bytes.find("observation_statistics"));
+        };
+        Check(learner->Value(seen.data(), 0) != before, name + ": the critic learns");
+        Check(actorOf("ppo0") != actorOf("ppo1"), name + ": the actor moves after the updates of the critic alone");
+        auto const fresh = MakeSingleAgent(project.Setup());
+        fresh->SavePolicy(folder / "start", identity);
+        Check(actorOf("ppo0") == actorOf("start"), name + ": and not before");
+    }
+}
+
 void SameBits(fs::path const& folder, std::string const& program)
 {
     std::string const alone = Trained(folder, 1);
@@ -651,7 +749,7 @@ void RefusedLines()
     demonstrations::Recorder recorder(project.task);
     std::vector<float> const seen{0.F, std::numeric_limits<float>::quiet_NaN(), 1.F, 1.F, 1.F};
     std::vector<float> const command(Actions, 0.F);
-    Refuses([&] { recorder.Add(seen.data(), command.data()); }, "not a finite number", "a teacher that sees nothing");
+    Refuses([&] { recorder.Add(seen.data(), command.data(), 0.F, false); }, "not a finite number", "a teacher that sees nothing");
 }
 
 void Refusals(fs::path const& folder)
@@ -713,9 +811,11 @@ int main(int count, char** arguments)
             UpdateFollowsTheFormulas({5, 8, 3, true, true, 0.05});
             // More rows than a pass of the network.
             UpdateFollowsTheFormulas({6, 300, 2, false, true, 0.0});
+            AnswersOfATeacher();
             LearnsAndResumes(folder);
             FailedUpdateIsUndone(folder);
             NothingIsAllocated();
+            PpoGoesOnFromACopy(folder);
             SameBits(folder, arguments[0]);
             FilesOfASpreadsheet();
             RefusedLines();

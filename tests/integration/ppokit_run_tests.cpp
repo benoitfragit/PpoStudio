@@ -179,7 +179,7 @@ void OptionsBelongToTheirCommands()
         {"train --episodes 5", "--episodes applies only to play, timeline and demonstrate"},
         {"train --realtime", "--realtime applies only to play"},
         {"timeline --curriculum-stage no_such_stage", "--curriculum-stage applies only to train, eval and play"},
-        {"timeline --best", "--best applies only to eval, play and demonstrate"},
+        {"timeline --best", "--best applies only to eval, play, demonstrate and improve"},
         {"bench --suite s", "--suite applies only to eval, play and timeline"},
         {"bench --curriculum-stage s", "--curriculum-stage applies only to train, eval and play"},
         {"transfer --from f --updates 5", "--updates applies only to train and bench"},
@@ -749,6 +749,98 @@ void WriteText(fs::path const& path, std::string const& text)
 }
 
 /** @brief From a teacher to its copy, by the commands: recording, training, scores, and what must be left alone. */
+void ImprovesACopy(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "improve", 100.0);
+    std::string const at = " --project \"" + project.string() + "\"";
+    Json const copying{{"schema", "ppokit.train/1"}, {"algorithm", "imitation"}, {"imitation", {{"gradient_steps", 20}, {"minibatch", 32}}}};
+    WriteJson(project / "training.json", copying);
+    WriteSuite(project, "validation", ">= 0", 2);
+    std::string const before = ReadText(project / "training.json");
+    fs::path const folder = project / "demonstrations";
+    Check(Run("demonstrate --episodes 10" + at).code == 0 && Run("train --updates 2 --fresh" + at).code == 0, "a copy is made");
+
+    // A choice that cannot train the project changes nothing.
+    Outcome const refused = Run("improve --algorithm sac" + at);
+    Check(refused.code == 1 && ReadText(project / "training.json") == before && !fs::exists(folder / "copy.ppokit")
+            && !fs::exists(folder / "copy.training.json"),
+        "SAC refuses this network, and the project is as it was: " + refused.output);
+    WriteJson(root / "sac.json", Json{{"schema", "ppokit.train/1"}, {"algorithm", "sac"}});
+    Outcome const other = Run("improve --settings \"" + (root / "sac.json").string() + "\"" + at);
+    Check(other.code == 1 && Contains(other.output, "settings of \"sac\"") && ReadText(project / "training.json") == before,
+        "nor do the settings of another algorithm: " + other.output);
+
+    // Studio starts it with its control channel, as every command it runs.
+    Outcome const watched = Run("improve --control 1/none" + at);
+    Check(watched.code != 2 && !Contains(watched.output, "applies only to"), "the option of Studio is taken: " + watched.output);
+    Check(ReadText(project / "training.json") == before, "a Studio that does not answer changes nothing");
+
+    // What the recording counted, and what the training would pay.
+    Json paid = ReadJson(project / "task.json").at("rewards");
+    Json weights = Json::object();
+    for (auto const& [name, channel] : paid.items()) weights[name] = 3.5;
+    WriteJson(root / "weights.json", weights);
+    std::string const weighted = " --reward-weights \"" + (root / "weights.json").string() + "\"";
+    Check(Run("demonstrate --episodes 10 --name weighted" + weighted + at).code == 0, "a recording with other weights");
+    for (auto const& [name, weight] : ReadJson(folder / "weighted.json").at("reward_weights").items())
+        Check(weight == 3.5, "which it says: " + name);
+    fs::remove(folder / "weighted.csv");
+    fs::remove(folder / "weighted.json");
+
+    // The settings need not name the policy that improve is about to put in its place.
+    WriteJson(root / "ppo.json", Json{{"schema", "ppokit.train/1"}, {"algorithm", "ppo"}, {"improve", {{"deviation", 0.3}}}});
+    Outcome const given = Run("improve --settings \"" + (root / "ppo.json").string() + "\"" + weighted + at);
+    Check(given.code == 0 && ReadJson(project / "training.json").at("improve").at("deviation") == 0.3
+            && Contains(given.output, "--fresh --reward-weights"),
+        "the settings of a file, and the command to go on with: " + given.output);
+    WriteJson(project / "training.json", Json::parse(before));
+    Check(ReadText(project / "training.json") == before, "the settings of the copy again");
+
+    // Settings that Studio kept when the project left this algorithm for another one, before it turned to imitation.
+    WriteJson(project / "training.ppo.json", Json{{"schema", "ppokit.train/1"}, {"algorithm", "ppo"}, {"ppo", {{"gamma", 0.8}}}});
+    Outcome const recalled = Run("improve" + at);
+    Check(recalled.code == 0 && Contains(recalled.output, "training.ppo.json")
+            && ReadJson(project / "training.json").at("ppo").at("gamma") == 0.8,
+        "the settings left in Studio are found again: " + recalled.output);
+    Check(ReadText(project / "training.imitation.json") == before, "and those of the copy wait for Studio");
+    WriteText(project / "training.json", before);
+    WriteText(project / "training.ppo.json", "{ damaged");
+    Outcome const damaged = Run("improve" + at);
+    Check(damaged.code == 1 && Contains(damaged.output, "training.ppo.json: this file of former settings is not valid JSON")
+            && ReadText(project / "training.json") == before, "a damaged file is named: " + damaged.output);
+    fs::remove(project / "training.ppo.json");
+
+    // The settings of before the copy, when they are for this algorithm.
+    WriteJson(folder / "former.training.json", Json{{"schema", "ppokit.train/1"}, {"ppo", {{"gamma", 0.9}}},
+        {"improve", {{"policy", "elsewhere.ppokit"}, {"deviation", 0.1}, {"critic_updates", 2}}}});
+    Outcome const prepared = Run("improve" + at);
+    Json const written = ReadJson(project / "training.json");
+    Check(prepared.code == 0 && Contains(prepared.output, "with PPO") && Contains(prepared.output, "--fresh"),
+        "PPO goes on, as the network says: " + prepared.output);
+    Check(written.at("algorithm") == "ppo" && written.at("improve") == Json{{"policy", "demonstrations/copy.ppokit"}, {"deviation", 0.1}, {"critic_updates", 2}}
+            && written.at("ppo").at("gamma") == 0.9 && Contains(prepared.output, "former.training.json")
+            && ReadText(folder / "copy.training.json") == before,
+        "training.json starts from the copy, whose settings are kept: " + written.dump());
+    Outcome const twice = Run("improve" + at);
+    Check(twice.code == 1 && Contains(twice.output, "already goes on from a copy"), "once is enough: " + twice.output);
+
+    Outcome const trained = Run("train --updates 2 --fresh" + at);
+    Check(trained.code == 0 && Contains(trained.output, "The teacher plays the test first"),
+        "the agent is trained, and compared with the teacher: " + trained.output);
+    Check(Contains(ReadText(project / "checkpoints" / "metrics.jsonl"), "\"improve_critic_updates\":2"), "the journal says where it started");
+    Check(Run("train --updates 1" + at).code == 0, "and resumes");
+
+    // Back to the settings of the copy: the last training is not a copy, and must not take its place.
+    std::string const kept = ReadText(folder / "copy.ppokit");
+    fs::copy_file(folder / "copy.training.json", project / "training.json", fs::copy_options::overwrite_existing);
+    Outcome const notACopy = Run("improve" + at);
+    Check(notACopy.code == 1 && Contains(notACopy.output, "did not copy a teacher") && ReadText(folder / "copy.ppokit") == kept
+            && ReadText(project / "training.json") == before,
+        "an agent that is no copy is refused: " + notACopy.output);
+    Check(Run("improve --policy demonstrations/copy.ppokit" + at).code == 0 && ReadText(folder / "copy.ppokit") == kept,
+        "the copy that was kept is taken when it is named");
+}
+
 void CopiesATeacher(fs::path const& root)
 {
     fs::path const project = MakeProject(root / "imitation", 100.0);
@@ -795,6 +887,25 @@ void CopiesATeacher(fs::path const& root)
     Check(ill.code == 0 && Contains(ill.output, "the teacher is ill") && !fs::exists(report) && !Contains(ill.output, "Teacher: "),
         "a teacher that fails stops nothing, and no score is shown for it: " + ill.output);
     fs::remove(project / "fail-teacher.fixture");
+
+    // A teacher that answers what is no command replaces no good recording.
+    std::string const recording = ReadText(folder / "teacher.csv");
+    WriteText(project / "nan-teacher.fixture", "");
+    Outcome const wrong = Run("demonstrate --episodes 2" + at);
+    Check(wrong.code == 1 && Contains(wrong.output, "the teacher gives nan for action.move") && ReadText(folder / "teacher.csv") == recording,
+        "an impossible answer is said, and the recording there was stays: " + wrong.output);
+    Check(Run("eval --teacher" + at).code == 1, "nor is it scored");
+    fs::remove(project / "nan-teacher.fixture");
+
+    // Recorded before task.json changed: said, not refused.
+    Json origin = ReadJson(folder / "teacher.json");
+    std::string const contract = origin.at("task_hash");
+    Check(!Contains(Run("demonstrations" + at).output, "recorded before task.json changed"), "nothing changed: nothing is said");
+    origin["task_hash"] = "0000000000000000";
+    WriteJson(folder / "teacher.json", origin);
+    Check(Contains(Run("demonstrations" + at).output, "recorded before task.json changed"), "a recording of another task.json is told");
+    origin["task_hash"] = contract;
+    WriteJson(folder / "teacher.json", origin);
 
     // What the user wrote is never replaced.
     WriteText(folder / "expert.json", "{\"notes\": \"mine\"}");
@@ -1482,6 +1593,10 @@ void RunState(fs::path const& root)
     damaged.erase("reward_weights");
     WriteJson(project / "checkpoints/generation.json", damaged);
     Check(Run("train --resume --updates 1" + at).code != 0, "a native generation with missing weights is refused");
+    WriteText(project / "checkpoints/generation.json", "{ cut");
+    Outcome const cut = Run("train --resume --updates 1" + at);
+    Check(cut.code != 0 && Contains(cut.output, "generation.json is damaged") && !Contains(cut.output, "parse_error"),
+        "a damaged generation is named, with what to do: " + cut.output);
     WriteJson(project / "checkpoints/generation.json", generation);
 
     // A checkpoint and states of different runs are refused, not mixed.
@@ -4233,7 +4348,7 @@ void DecisionXray(fs::path const& root)
     Check(plainTimeline.code == 0 && !fs::exists(folder / "00000004.xray"), "timeline without --xray writes no X-ray");
     std::map<std::string, std::string> const plainFiles = Fingerprint(folder);
     Outcome const timeline = Run("timeline --suite smoke --episodes 2 --xray" + at);
-    std::string const once = "X-ray: 2 of 3 snapshots have no critic value V(s): the history keeps the actor";
+    std::string const once = "X-ray: 2 of 3 snapshots have no critic value V(s): the history keeps their actor alone";
     Check(timeline.code == 0 && Contains(timeline.output, once) && !Contains(timeline.output, "X-ray without value")
             && timeline.output.find(once) == timeline.output.rfind(once),
         "timeline --xray plays every snapshot and says once that the older ones have no critic value: "
@@ -6339,6 +6454,7 @@ int main()
         PlayAndEvalAtAStage(root);
         EvaluationReplay(root);
         CopiesATeacher(root);
+        ImprovesACopy(root);
         OneEnvironmentIsUnchanged(root);
         SeveralEnvironmentsThreads(root);
         SeveralEnvironmentsResume(root);

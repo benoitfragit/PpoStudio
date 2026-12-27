@@ -212,6 +212,7 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
             }
             EndSettings();
         }
+        if (document_.Improves()) DrawImprovement();
         ImGui::Spacing();
         if (document_.Algorithm() == nullptr && AdvancedSettingsLink(AdvancedCount(), advancedShown_) && BeginSettings("advanced"))
         {
@@ -692,6 +693,22 @@ void TrainSettingsView::DrawAlgorithm()
         document_.UseAlgorithm(nullptr);
     }
     ImGui::PopID();
+}
+
+void TrainSettingsView::DrawImprovement()
+{
+    ImGui::Spacing();
+    SectionHeader("Starting point", "the copy of the teacher");
+    StatusLine(editor::Health::Good, document_.RemembersDemonstrations()
+            ? "The agent starts from the copy, and learns from the demonstrations as if it had lived them."
+            : "The agent starts from the copy.");
+    HelpMark("The copy already does about as well as its teacher. From there the agent tries small changes and keeps those that "
+             "bring more reward: this is how it can pass its teacher.\n\n"
+             "First its critic, the network that judges decisions, learns alone what the copy is worth. The start is therefore "
+             "calm: the score should not fall much below that of the copy.\n\n"
+             "The copy is in demonstrations/copy.ppokit.\ntraining.json key: improve");
+    if (ImGui::TextLink("Start from zero instead")) document_.StartFromZero();
+    ItemTooltip("The next new training forgets the copy and learns everything by itself. Undo brings it back.");
 }
 
 void TrainSettingsView::DrawOwnSettings(editor::AlgorithmEntry const& algorithm)

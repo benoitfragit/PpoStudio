@@ -687,6 +687,23 @@ public:
         return header;
     }
 
+    /**
+     * @brief The actor learns nothing before update `updates` is made: the critic learns alone until then.
+     * @throws std::invalid_argument when both networks share blocks: they learn together.
+     */
+    void HoldActor(std::uint64_t updates)
+    {
+        if (updates != 0 && Joint())
+        {
+            throw std::invalid_argument("PPOKit graph learner: the critic shares blocks with the actor (network.json \"share\"), so "
+                                        "it cannot learn alone first: remove the sharing, or write \"critic_updates\": 0 in \"improve\" of training.json");
+        }
+        heldUpdates_ = updates;
+    }
+    /** @brief The Gaussian head of the actor; null without one. */
+    HeadNode* GaussianHead() noexcept { return gaussianHead_; }
+    heads::ActionHeads const& Heads() const noexcept { return distribution_.Heads(); }
+
     /** @brief Updates made, including those of a loaded training state. */
     std::uint64_t Updates() const noexcept { return updates_; }
     /**
@@ -1154,7 +1171,7 @@ private:
             return actorSamples;
         }
         // Without any learnable row the actor has no gradient: stepping would only apply momentum.
-        if (actorAllowed && actorSamples != 0)
+        if (actorAllowed && actorSamples != 0 && !ActorHeld())
         {
             actorSteps_.Add(ClipGradients(*actorOptimizer_));
             actorOptimizer_->Step();
@@ -1164,6 +1181,8 @@ private:
         criticOptimizer_->Step();
         return actorSamples;
     }
+
+    bool ActorHeld() const noexcept { return updates_ < heldUpdates_; }
 
     /** @brief Rows of a minibatch that train the actor. */
     template<typename Buffer>
@@ -1283,7 +1302,7 @@ private:
         statistics.policyLoss += -surrogate.objective - entropyCoefficient_ * entropy;
         statistics.entropy += entropy;
         statistics.approximateKl += core::ApproximateKl(surrogate.logRatio);
-        minibatchSampledKl_ += core::SampledKl(surrogate.logRatio) / actorSamples;
+        minibatchSampledKl_ += core::SampledKl(surrogate.guardLogRatio) / actorSamples;
         statistics.clipFraction += surrogate.outsideClipRange ? 1.0 : 0.0;
     }
 
@@ -1354,13 +1373,14 @@ private:
             auto const& transition = buffer[batchIndices_[row]];
             // The output, the target and the collection value, all in the critic's scale.
             core::ValueError<double> const error = core::EvaluateValueError(RequireFiniteValue(values[row]),
-                valueNormalizer_.Normalize(transition.valueTarget), valueNormalizer_.Normalize(transition.value),
+                valueNormalizer_.Normalize(transition.valueTarget), collectionScale_.Normalize(transition.value),
                 settings_.valueClip);
-            if (!std::isfinite(error.error))
+            // The network takes a float: a finite double can overflow it.
+            valueGradient_[row] = static_cast<float>(weight * error.gradient / minibatchSize);
+            if (!std::isfinite(error.error) || !std::isfinite(valueGradient_[row]))
             {
                 throw std::runtime_error("PPOKit graph learner: non-finite value error");
             }
-            valueGradient_[row] = static_cast<float>(weight * error.gradient / minibatchSize);
             statistics.valueLoss += error.loss;
             clippedValues_ += error.clipped ? 1 : 0;
         }
@@ -1621,6 +1641,7 @@ private:
         {
             return;
         }
+        collectionScale_ = valueNormalizer_;
         for (std::size_t row = 0; row < buffer.Size(); ++row)
         {
             valueNormalizer_.Observe(buffer[row].valueTarget);
@@ -1763,11 +1784,12 @@ private:
 
     /**
      * @brief The KL-adaptive schedule: the rate of the next update from this update's mean KL
-     *        (an update without actor sample keeps the rate).
+     *        (an update without actor sample, or that did not move the actor, keeps the rate).
      */
     void AdaptActorLearningRate(core::UpdateStatistics const& statistics, runtime::PpoSampleCounts counts)
     {
-        if (settings_.learningRateSchedule != core::LearningRateSchedule::KlAdaptive || counts.actor == 0)
+        if (settings_.learningRateSchedule != core::LearningRateSchedule::KlAdaptive || counts.actor == 0
+            || updates_ <= heldUpdates_)
         {
             return;
         }
@@ -2114,6 +2136,8 @@ private:
     std::size_t bernoulliOutput_ = 0;
     std::size_t categoricalOutput_ = 0;
     std::unique_ptr<Adam> actorOptimizer_;
+    /** @brief HoldActor. */
+    std::uint64_t heldUpdates_ = 0;
     std::unique_ptr<Adam> criticOptimizer_;
     /** @brief With shared blocks: (actor parameter, critic copy) pairs and the one optimizer. */
     std::vector<std::pair<Parameter*, Parameter*>> ties_;
@@ -2193,6 +2217,8 @@ private:
     std::size_t sequenceRowsTrained_ = 0;
     /** @brief Statistics of the critic's targets (training.json "value_normalization"). */
     core::ValueNormalizer valueNormalizer_;
+    /** @brief The scale the critic had when it gave the values of the rollout: value_clip measures its move from them. */
+    core::ValueNormalizer collectionScale_;
     /** @brief Actor learning rate in force (actor_learning_rate, or the KL-adaptive schedule's). */
     double actorLearningRate_;
     /** @brief Entropy coefficient of the update in progress (entropy_schedule). */

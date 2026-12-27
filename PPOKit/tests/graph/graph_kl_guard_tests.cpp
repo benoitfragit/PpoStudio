@@ -40,7 +40,7 @@ public:
     std::filesystem::path const path;
 };
 
-Learner ScalarLearner(bool shared)
+Learner ScalarLearner(bool shared, std::size_t minibatch = 1)
 {
     auto const makeGraph = [](graph::HeadKind kind) {
         graph::Graph result;
@@ -57,7 +57,7 @@ Learner ScalarLearner(bool shared)
     if (shared) layout.sharedBlocks = {{"trunk", "trunk"}};
 
     ppokit::core::PpoSettings settings;
-    settings.minibatch = 1;
+    settings.minibatch = minibatch;
     settings.epochs = 1;
     settings.seed = 7;
     settings.targetKl = 0.04;
@@ -67,7 +67,7 @@ Learner ScalarLearner(bool shared)
     return Learner(makeGraph(graph::HeadKind::Gaussian), makeGraph(graph::HeadKind::Value), layout, settings);
 }
 
-ppokit::core::UpdateStatistics OneMinibatch(Learner& learner, double oldLogProbabilityOffset)
+ppokit::core::UpdateStatistics OneMinibatch(Learner& learner, double oldLogProbabilityOffset, double advantage = 1.0)
 {
     Learner::Buffer::Row row;
     row.observation = {0.25F};
@@ -75,7 +75,7 @@ ppokit::core::UpdateStatistics OneMinibatch(Learner& learner, double oldLogProba
     row.action = decision.action;
     row.logProbability = decision.logProbability + oldLogProbabilityOffset;
     row.value = decision.value;
-    row.reward = row.value + 1.0;
+    row.reward = row.value + advantage;
     row.end = ppokit::runtime::StepEnd::Terminated;
     Learner::Buffer buffer(1);
     buffer.Append(row);
@@ -166,6 +166,29 @@ void Rejection(bool shared, std::filesystem::path const& folder)
                 && !BitsEqual(before.criticAdam.second, after.criticAdam.second),
             "a separate critic still advances its weights, age and moments");
     }
+
+    // One action of 512 left far behind, 80.9: the bound of the ratio, 20, must not bring the mean under the limit of 0.06.
+    auto far = ScalarLearner(shared, 512);
+    Learner::Buffer many(512);
+    for (std::size_t index = 0; index < 512; ++index)
+    {
+        Learner::Buffer::Row row;
+        row.observation = {0.25F};
+        auto const decision = far.Decide(row.observation);
+        row.action = decision.action;
+        row.logProbability = decision.logProbability + (index == 0 ? 80.892928 : 0.0);
+        row.value = decision.value;
+        row.reward = row.value + 1.0;
+        row.end = ppokit::runtime::StepEnd::Terminated;
+        many.Append(row);
+    }
+    Require(far.Update(many).actorKlSkips == 1, "the guard reads the whole distance");
+    // A target the network cannot take in float: refused before it sees an infinite gradient.
+    auto diverged = ScalarLearner(shared);
+    bool refused = false;
+    try { (void)OneMinibatch(diverged, 0.0, 1e39); }
+    catch (std::exception const& error) { refused = std::string(error.what()).find("non-finite value error") != std::string::npos; }
+    Require(refused, "a value gradient that overflows a float is refused");
     std::cout << (shared ? "joint" : "separate") << ": 1 skipped minibatch; sampled=0.10, approximate="
               << skipped.approximateKl << '\n';
 }

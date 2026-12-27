@@ -5,7 +5,9 @@
  * @brief KL estimates of a PPO minibatch and the guard that skips an actor step.
  * @details Two estimates of KL(old || new) per sample, from the log ratio
  * log r = log pi_new(a|s) - log pi_old(a|s):
- * - sampled: -log r, unbiased but noisy, can be slightly negative;
+ * - sampled: -log r, noisy, can be slightly negative. log r is not bounded below (a sample
+ *   whose action became very unlikely counts in full) and at most +20 above
+ *   (ClippedSurrogate::guardLogRatio);
  * - approximate: r - 1 - log r, always non-negative (log r bounded to +/-20), computed as
  *   expm1(log r) - log r so that r close to 1 does not cancel. In double it keeps five
  *   digits down to |log r| of 1e-10, well below what a float log-probability resolves; in

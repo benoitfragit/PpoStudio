@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -173,6 +174,11 @@ public:
     {
         if (std::filesystem::exists(project_ / "fail-teacher.fixture"))
             throw std::runtime_error("the teacher is ill (fail-teacher.fixture)");
+        if (std::filesystem::exists(project_ / "nan-teacher.fixture"))
+        {
+            for (std::size_t axis = 0; axis < toTarget_.size(); ++axis) action[axis] = std::numeric_limits<float>::quiet_NaN();
+            return;
+        }
         for (std::size_t axis = 0; axis < toTarget_.size(); ++axis) action[axis] = 20.F * toTarget_[axis];
     }
 #endif

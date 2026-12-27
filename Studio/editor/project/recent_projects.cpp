@@ -96,7 +96,8 @@ std::vector<std::filesystem::path> LoadRecentProjects(std::filesystem::path cons
     for (std::filesystem::path const& folder : ReadLines(file))
     {
         std::error_code error;
-        if (std::filesystem::is_directory(folder, error) && existing.size() < MaximumRecentProjects)
+        // A project may be opened by its file, when a folder holds several.
+        if ((std::filesystem::is_directory(folder, error) || std::filesystem::is_regular_file(folder, error)) && existing.size() < MaximumRecentProjects)
         {
             existing.push_back(folder);
         }
@@ -108,7 +109,10 @@ void RememberProject(std::filesystem::path const& file, std::filesystem::path co
 {
     try
     {
-        std::filesystem::path const remembered = Normal(folder);
+        std::filesystem::path remembered = Normal(folder);
+        // project.json is what opening its folder reads: one project, one entry.
+        if (remembered.filename() == "project.json" && !std::filesystem::is_directory(remembered))
+            remembered = remembered.parent_path();
         std::vector<std::filesystem::path> folders{remembered};
         for (std::filesystem::path const& other : ReadLines(file))
         {

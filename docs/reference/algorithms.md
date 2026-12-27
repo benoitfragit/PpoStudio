@@ -12,6 +12,7 @@ How a learning algorithm plugs into PPOStudio, and what all of them share.
 | The table of the algorithms | [registry.hpp](../../PPOKit/engine/ppokit/algorithms/registry.hpp) |
 | PPO, MAPPO, DQN, SAC and imitation | [ppo_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/ppo_algorithm.hpp), [mappo_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/mappo_algorithm.hpp), [dqn_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/dqn_algorithm.hpp), [sac_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/sac_algorithm.hpp), [imitation_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/imitation_algorithm.hpp) |
 | The replay memory of DQN and SAC | [replay_memory.hpp](../../PPOKit/engine/ppokit/algorithms/replay_memory.hpp) |
+| A training that goes on from a copy | [starting_point.hpp](../../PPOKit/engine/ppokit/algorithms/starting_point.hpp) |
 | The files imitation learns from | [demonstrations.hpp](../../PPOKit/engine/ppokit/demonstrations/demonstrations.hpp) |
 | The blocks of `network.json`, their gradients, and Adam | [graph](../../PPOKit/engine/ppokit/graph) |
 
@@ -32,6 +33,11 @@ algorithm only to name its settings and its metrics, and, for imitation, to open
    [dqn_tests.cpp](../../PPOKit/tests/graph/dqn_tests.cpp) , [sac_tests.cpp](../../PPOKit/tests/graph/sac_tests.cpp) and [imitation_tests.cpp](../../PPOKit/tests/graph/imitation_tests.cpp) do; then a resumed training, a failed update and the refusals.
 
 An algorithm that is absent from `training.json` changes nothing: a file without `"algorithm"` trains with PPO, or MAPPO for a team.
+
+`training.json` holds the settings of the algorithm it names, and those of PPO. When Studio saves another choice, the file it replaces is kept beside
+it, as `training.sac.json` for SAC: choose SAC again, and its settings are back. `ppokit-run improve` reads them too. Studio does not replace a file it cannot read: it names it, to correct or delete.
+
+An agent goes on only with the algorithm that trained it. Another algorithm starts a new agent, and the former one is archived.
 
 ## DQN
 
@@ -98,17 +104,21 @@ action values long after the temperature has fallen. With small rewards they can
 prefers to go on rather than to finish. On the cart example, 3 trainings out of 3 lost what they had learned for a while with 1,
 and none with 0.1. Pendulum-v1 gives the same score with both (10 trainings each, 20,000 steps: -158.5 with 1, -158.3 with 0.1).
 
-As for DQN, the replay memory is not in the checkpoints: a resumed training plays its policy, not random actions, until the memory is filled again.
+As for DQN, the replay memory is not in the checkpoints. A resumed training plays its policy, not random actions, and learns again as soon as
+its memory holds a minibatch: short sessions learn too. `ppokit-run train` says how many updates only fill the memory. One long training
+is still better than many short ones, which each start from an empty memory: on the tanks example, sessions of 5 updates end near 0.99 cm where
+one training of 80 updates ends near 0.84 cm (mean of the last tests, 5 seeds).
 The training checkpoint holds the actor, both critics, both targets, the temperature and the state of the three optimizers; a policy file holds the actor.
 
 ## Imitation
 
 The agent copies a *teacher*: a controller that already does the job, a rule, a person. This is supervised learning (*behavioural
 cloning*): the right answer is known for each situation, so no reward is needed and nothing is played while it learns. One agent, any
-action, no memory block (`gru`, `lstm`).
+action, no memory block (`gru`, `lstm`). It is trained by `ppokit-run` or Studio: a host program that learns while it plays
+(`host::Agent`) refuses it, and can play the copy afterwards.
 
 Choose it when somebody or something already does the job well enough, and what you want is the same behaviour in a network: to
-replace a slow or closed program, to get C code, or to look at what it does. A copy does not aim at being better than its teacher.
+replace a slow or closed program, to get C code, or to look at what it does. A copy does not aim at being better than its teacher: [Improve a copy](#improve-a-copy) does.
 
 An update makes `gradient_steps` corrections, each on `minibatch` decisions drawn at random among those learned from:
 
@@ -152,6 +162,7 @@ wrong, with the line.
 | `episode` | a number that changes when an episode starts |
 | `observation.<group>.<field>` | what the agent sees, in the unit the environment gives it. `observation.<group>[<i>]` for a group without field names |
 | `action.<group>.<name>` | what the teacher does, in the unit of the environment; for a choice, its number from 0 |
+| `reward`, `end` | only to [improve the copy](#improve-a-copy) with SAC: the total reward this decision brought, and 1 if it ended the game, 0 otherwise (also 0 when a time limit cut the game). `demonstrate` writes both |
 
 **Use the scale of the environment, not that of your instruments.** An environment often brings its values near -1 to 1: a level of 30 cm may be
 written 1. A file in centimetres would read without a fault and teach nonsense. To know the names and the scale, record one episode of the environment, open
@@ -160,6 +171,56 @@ written 1. A file in centimetres would read without a fault and teach nonsense. 
 The order of the columns is free, and columns with other names are ignored and listed. The separator is a comma, a semicolon or a tab;
 with one of the last two, `0,5` is read as 0.5. Do not write a thousands
 separator: `1,234` is then 1.234. Without the column `episode` the whole file is one episode. At least two episodes are needed to keep one aside and check the copy. Another missing column, an empty cell, a value that is not a number or a command beyond its bounds is refused.
+
+## Improve a copy
+
+A copy does at best about as well as its teacher. A second training can start from it and learn by itself, with the rewards, to do better:
+
+```sh
+ppokit-run improve --project .
+ppokit-run train --project . --fresh
+```
+
+In Studio: **Training > Improve the copy**, then **Train**. The first command changes three files, and trains nothing:
+
+| File | What becomes of it |
+|---|---|
+| `demonstrations/copy.ppokit` | the BEST of the copy (or the one named by `--policy`), from which the training starts |
+| `demonstrations/copy.training.json` | the settings of the copy. Put them back in `training.json` to copy again |
+| `training.json` | the new algorithm and a section `improve` |
+
+It chooses SAC when the critic of `network.json` reads the action, PPO otherwise (`--algorithm` to decide yourself), with the default settings of that algorithm,
+or those of the file given with `--settings`. When you left that algorithm in Studio, its settings were kept (`training.sac.json`, or
+`demonstrations/former.training.json`): they are taken back. What the section `improve` of those settings says is kept, but for `policy`: a `deviation`, a `critic_updates`, or
+`"demonstrations": false` for the copy alone. It takes the BEST of the last training if that one
+copied a teacher; `--policy FILE` (from the folder of the project) names another start. Nothing is written if the project cannot be trained that way: the reason is said instead.
+
+| `"improve"` | Default | What it does |
+|---|---|---|
+| `"policy"` | none | the policy file whose actor is the first one. Same `task.json` and `network.json` as this project |
+| `"demonstrations"` | `false` | SAC only: the demonstrations are the first steps of the replay memory, as if the agent had lived them |
+| `"deviation"` | 0.2 | how far it tries around the decisions of the copy, as a share of half the range of a command (kept within the limits `network.json` or `ppo` give the log-std) |
+| `"critic_updates"` | 5 | the critic learns alone first, for that many updates |
+
+**Why the critic first.** The copy knows what to do, but the critic, which judges the decisions, knows nothing yet. An actor led by it would lose at once what it
+copied. With SAC and demonstrations, the critics make `critic_updates` x `gradient_steps` gradient steps on them just before the first update that learns: nothing is
+played for that. Otherwise the first `critic_updates` updates that learn leave the actor (and the temperature of SAC) as they are.
+
+**Why the deviation is set again.** With the `"squared"` loss a copy never learns how much to vary; with `"likelihood"` it learns that of its teacher,
+often none. The mean stays that of the copy, the deviation becomes the same in every state, and the training changes it from there.
+
+**What the demonstrations bring.** Their share of the minibatches falls by itself as the agent plays: all of it at first, then less and less. Keeping them
+at half of each minibatch, as [Ball et al., 2023](https://arxiv.org/abs/2302.02948) do, started as fast on the four tanks but ended worse. They need the columns `reward` and `end`, which `demonstrate` writes: a file without them is refused, with what to do. The last decision of an episode that a time limit cut is left out: the file does not say what followed. `replay_steps` must hold all of them.
+
+The rewards in the file were counted with the weights of the environment, or those of `--reward-weights`; Studio gives those of `task.json`, to the recording as to the training. Other weights are
+refused before anything changes: record the teacher again. (For your own files nothing is known of the weights: that check is yours.) A reward declared `"potential": true` is paid
+otherwise by a training than it is recorded: with one, SAC starts from the copy alone. An `end` of 1 must be on the last line of its episode. A resumed training puts the demonstrations back in the memory, so keep the folder.
+
+PPO never learns from what another did, so it takes the copy alone. On the four tanks it started better that way, but ended no better than from nothing; SAC with the
+demonstrations learned faster ([the figures](../../examples/tanks/README.md#then-do-better-than-the-pid)). Prefer SAC when both are possible. Critics that share blocks with the actor (`"share"`) cannot learn first: set `"critic_updates": 0`, or
+remove the sharing. DQN does not start from a copy: its network gives the value of each choice, a copy only which one to take. Teams are not supported yet.
+
+`train` plays the teacher on the tests first, and the page **Progress** of Studio shows its score beside that of the agent.
 
 ## The tanh map
 

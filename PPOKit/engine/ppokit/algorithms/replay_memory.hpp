@@ -160,6 +160,8 @@ public:
     }
 
     ReplayMemory const& Memory() const noexcept { return memory_; }
+    /** @brief For steps lived elsewhere, before the first Append. */
+    ReplayMemory& Memory() noexcept { return memory_; }
     std::size_t Environments() const noexcept { return pending_.size(); }
     std::size_t Collected() const noexcept { return collected_; }
 

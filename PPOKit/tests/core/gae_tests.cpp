@@ -16,6 +16,9 @@
 #include <iostream>
 #include <limits>
 #include <random>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -24,7 +27,7 @@ using ppokit::core::TemporalDifference;
 
 int failures = 0;
 
-void Check(bool condition, char const* description)
+void Check(bool condition, std::string const& description)
 {
     if (!condition)
     {
@@ -105,6 +108,90 @@ void ExtremeAdvantageNormalization()
     Check(refused, "a non-finite observation is refused before GAE");
 }
 
+struct FloatRow final
+{
+    using ScalarType = float;
+    float advantage{};
+    float value{};
+    float valueTarget{};
+    bool learnable = true;
+};
+
+/** @brief Values that differ by little, far from zero: a sum in float loses more than their difference. */
+void NearlyConstantAdvantages()
+{
+    for (auto const& [low, high] : {std::pair<float, float>{10.1F, 10.1F}, {10.1F, 10.1002F}, {-10.1002F, -10.1F}})
+    {
+        std::vector<FloatRow> rows(2048);
+        for (std::size_t row = 0; row < rows.size(); ++row) rows[row].advantage = row % 2 == 0 ? low : high;
+        // A row that no agent played, far from the others: left out of the sums, and left as it is.
+        rows.push_back({-5000.F, 0.F, 0.F, false});
+        Check(ppokit::runtime::NormalizeLearnableAdvantages(rows.data(), rows.size()) == 2048, "every learnable row is counted");
+        double const half = 0.5 * (static_cast<double>(high) - low);
+        double const expected = half / std::sqrt(half * half + 1e-8);
+        Check(std::abs(rows[0].advantage + expected) < 1e-4 && std::abs(rows[1].advantage - expected) < 1e-4,
+            "advantages of " + std::to_string(low) + " and " + std::to_string(high) + ": " + std::to_string(rows[0].advantage) + " and "
+                + std::to_string(rows[1].advantage) + ", expected -/+ " + std::to_string(expected));
+        Check(rows.back().advantage == -5000.F, "a row that is not learnable keeps its advantage");
+    }
+}
+
+/** @brief Values whose sum overflows a float, close to each other; and the same rows in another order. */
+void LargeAndShuffledAdvantages()
+{
+    std::vector<FloatRow> rows(2048);
+    for (std::size_t row = 0; row < rows.size(); ++row) rows[row].advantage = row % 2 == 0 ? 10.1e24F : 10.1002e24F;
+    (void)ppokit::runtime::NormalizeLearnableAdvantages(rows.data(), rows.size());
+    Check(std::abs(rows[0].advantage + 1.F) < 1e-3F && std::abs(rows[1].advantage - 1.F) < 1e-3F,
+        "large advantages: " + std::to_string(rows[0].advantage) + " and " + std::to_string(rows[1].advantage));
+
+    std::mt19937 generator(11);
+    std::normal_distribution<float> draw(700.F, 1.F);
+    for (FloatRow& row : rows) row.advantage = draw(generator);
+    std::vector<FloatRow> reversed(rows.rbegin(), rows.rend());
+    (void)ppokit::runtime::NormalizeLearnableAdvantages(rows.data(), rows.size());
+    (void)ppokit::runtime::NormalizeLearnableAdvantages(reversed.data(), reversed.size());
+    double worst = 0;
+    for (std::size_t row = 0; row < rows.size(); ++row)
+        worst = std::max(worst, std::abs(static_cast<double>(rows[row].advantage) - reversed[rows.size() - 1 - row].advantage));
+    Check(worst < 1e-2, "the order of the rows hardly matters: " + std::to_string(worst));
+}
+
+/** @brief Ordinary advantages keep, bit for bit, the arithmetic that trained the models of before. */
+void OrdinaryAdvantagesKeepTheirBits()
+{
+    std::mt19937 generator(5);
+    for (float const center : {0.F, 0.5F, -3.F})
+    {
+        std::normal_distribution<float> draw(center, 1.F);
+        std::vector<FloatRow> rows(4096);
+        std::vector<float> expected(rows.size());
+        float mean = 0.F;
+        for (FloatRow& row : rows) mean += row.advantage = draw(generator);
+        mean /= static_cast<float>(rows.size());
+        float variance = 0.F;
+        for (FloatRow const& row : rows) variance += (row.advantage - mean) * (row.advantage - mean);
+        float const scale = 1.F / std::sqrt(variance / static_cast<float>(rows.size()) + 1e-8F);
+        for (std::size_t row = 0; row < rows.size(); ++row) expected[row] = (rows[row].advantage - mean) * scale;
+        (void)ppokit::runtime::NormalizeLearnableAdvantages(rows.data(), rows.size());
+        bool same = true;
+        for (std::size_t row = 0; row < rows.size(); ++row) same = same && rows[row].advantage == expected[row];
+        Check(same, "the same bits as before around " + std::to_string(center));
+    }
+}
+
+void ConstantTargetsExplainNothing()
+{
+    std::vector<FloatRow> rows(2048);
+    for (std::size_t row = 0; row < rows.size(); ++row)
+    {
+        rows[row].valueTarget = 10.1F;
+        rows[row].value = static_cast<float>(row % 2);
+    }
+    float const explained = ppokit::runtime::ExplainedVarianceOf(rows.data(), rows.size());
+    Check(explained == 0.F, "targets that do not vary: nothing to explain, not " + std::to_string(explained));
+}
+
 template<typename Scalar, typename Reference>
 void MatchesReferenceBitForBit(Reference reference, char const* description)
 {
@@ -149,6 +236,10 @@ int main()
 {
     EpisodeEndSemantics();
     ExtremeAdvantageNormalization();
+    LargeAndShuffledAdvantages();
+        NearlyConstantAdvantages();
+    OrdinaryAdvantagesKeepTheirBits();
+    ConstantTargetsExplainNothing();
     MatchesReferenceBitForBit<float>(BlueReference, "GaeStep<float> reproduces the BlueDefense formula bit for bit");
     MatchesReferenceBitForBit<double>(FlightReference, "GaeStep<double> reproduces the FlightControl3D formula bit for bit");
     if (failures != 0)

@@ -9,6 +9,7 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 
@@ -45,6 +46,18 @@ int main()
     auto recent = editor::LoadRecentProjects(file);
     Check(recent.size() == 3 && recent[0].filename() == "a" && recent[1].filename() == "c",
         "the last opened comes first, and a folder is listed once");
+
+    // Opened by its file, as an example or a project of several manifests is.
+    std::ofstream(root / "b" / "project.json") << "{}";
+    std::ofstream(root / "b" / "other.json") << "{}";
+    editor::RememberProject(file, root / "b" / "project.json");
+    recent = editor::LoadRecentProjects(file);
+    Check(recent.size() == 3 && recent[0].filename() == "b", "project.json is its folder, listed once");
+    editor::RememberProject(file, root / "b" / "other.json");
+    recent = editor::LoadRecentProjects(file);
+    Check(recent.size() == 4 && recent[0].filename() == "other.json" && recent[1].filename() == "b", "another manifest is another project");
+    editor::ForgetProject(file, root / "b" / "other.json");
+    editor::RememberProject(file, root / "a");
 
     std::filesystem::remove_all(root / "c");
     recent = editor::LoadRecentProjects(file);
