@@ -10,6 +10,7 @@
 
 #include "ppokit/environment/environment_library.hpp"
 #include "ppokit/runtime/curriculum.hpp"
+#include "ppokit/schema/action_commands.hpp"
 #include "ppokit/schema/network_schema.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
@@ -89,7 +90,13 @@ void Allow(schema::TaskSchema const& task, std::mt19937_64& random, float const*
                     }
                 }
             }
-            if (!Active(task, group.offset + component, observation)) value = 0.F;
+            if (!Active(task, group.offset + component, observation))
+            {
+                // What the environment receives when the policy leaves the component out.
+                value = group.mapping == schema::ActionMapping::Tanh
+                    ? schema::TanhCommand(0.F, static_cast<float>(group.lowerBound), static_cast<float>(group.upperBound))
+                    : 0.F;
+            }
         }
     }
 }

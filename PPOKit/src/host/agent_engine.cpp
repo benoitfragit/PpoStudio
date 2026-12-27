@@ -19,6 +19,7 @@
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/runtime/run_state.hpp"
 #include "ppokit/runtime/writer_lock.hpp"
+#include "ppokit/schema/action_commands.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/schema/task_schema.hpp"
@@ -170,7 +171,7 @@ struct EngineAgent final
     explicit EngineAgent(AgentOptions const& given)
         : options(given), project(OpenProject(given.project)), task(LoadTask(project)),
           graphs(schema::LoadBlockGraph(project.Network(), task)), plan(LoadPlan(project)),
-          identity(schema::ArtifactIdentityOf(task, graphs)), ledger(DefaultWeights(task), 1)
+          identity(schema::ArtifactIdentityOf(task, graphs)), commands(task), ledger(DefaultWeights(task), 1)
     {
         observed.resize(task.observation.size);
         tried.resize(task.actionSize);
@@ -312,6 +313,7 @@ struct EngineAgent final
             std::copy(tried.begin(), tried.end(), action);
             acted = Acted::Tried;
         }
+        commands.Apply(action);
         for (schema::ActionGroup const& group : task.actions)
         {
             if (group.head != schema::ActionHead::Gaussian || group.mapping != schema::ActionMapping::Clip)
@@ -450,7 +452,7 @@ struct EngineAgent final
         runtime::UpdateRecord record;
         record.update = learner->Updates();
         record.elapsedSeconds = Seconds(ended - started);
-        record.ppo = plan.Dqn() ? runtime::DqnMetrics(statistics) : runtime::PpoMetrics(statistics);
+        record.ppo = runtime::UpdateMetrics(plan, statistics);
         record.rewards = ledger.Summarize();
         double const total = Seconds(ended - collectionStarted);
         record.timing = {{"collection_seconds", Seconds(begun - collectionStarted)},
@@ -595,6 +597,7 @@ struct EngineAgent final
     schema::BlockGraphSchema graphs;
     schema::TrainingPlan plan;
     artifacts::ArtifactIdentity identity;
+    schema::ActionCommands commands;
     /** @brief One of the two: what learns (AgentOptions::learn), or the saved agent that plays. */
     std::unique_ptr<SingleAgentAlgorithm> learner;
     std::optional<Learner> policy;

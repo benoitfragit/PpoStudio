@@ -18,6 +18,8 @@
  *   value, reward, channels[R], criticInput[K]
  * @endverbatim
  *
+ * `action` is what the policy gives, on the scale of gaussMean: before "clip" and before "tanh" (task.json "map").
+ *
  * Every record has the same size (agents is the header's agent_capacity), so record i is read
  * with one seek. An episode of n steps holds n decision records (steps 0 .. n-1) followed by
  * one terminal record (step n, XrayTerminalRow set in `end`): the state the episode ended in,

@@ -45,6 +45,8 @@ constexpr std::size_t ShadowTeamSteps = 1;
 constexpr char NoTrainingArtifact[] =
     "no training artifact was given: a policy artifact holds the actor alone";
 constexpr char NoCritic[] = "DQN trains no critic: the action values are the outputs of the actor";
+constexpr char CriticOfActions[] =
+    "SAC trains critics that value an action in a state: there is no value of the state alone";
 constexpr char CriticWithMemory[] =
     "the critic has a memory (gru): its value is not computed by X-ray version 1";
 constexpr char TeamWithMemory[] =
@@ -121,7 +123,10 @@ public:
     }
 
     bool Recurrent() const noexcept override { return learner_.Recurrent(); }
-    char const* ValueLimit() const noexcept override { return criticMemory_ ? CriticWithMemory : nullptr; }
+    char const* ValueLimit() const noexcept override
+    {
+        return learner_.CriticReadsAction() ? CriticOfActions : criticMemory_ ? CriticWithMemory : nullptr;
+    }
     bool FillsCriticInput() const noexcept override { return false; }
 
     artifacts::ArtifactHeader LoadTraining(

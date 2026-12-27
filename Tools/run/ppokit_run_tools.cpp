@@ -535,7 +535,7 @@ TuneRanking ChooseRanking(eval::EvaluationSuite const& suite, std::string const&
 // ---------------------------------------------------------------------------------------------
 // ppokit-run sweep
 
-/** @brief A named set of overrides: training.json "ppo" (or "dqn") values, or task.json reward weights. */
+/** @brief A named set of overrides: training.json "ppo" (or "dqn", "sac") values, or task.json reward weights. */
 struct Variant final
 {
     std::string name;
@@ -573,7 +573,10 @@ struct SweepSpec final
 /** @brief The section of training.json that holds the settings and the seed of its algorithm. */
 char const* SettingsSection(Json const& training)
 {
-    return training.is_object() && training.contains("algorithm") && training.at("algorithm") == "dqn" ? "dqn" : "ppo";
+    schema::TrainingPlan named;
+    if (training.is_object() && training.contains("algorithm") && training.at("algorithm").is_string())
+        named.algorithm = training.at("algorithm").get<std::string>();
+    return named.Section();
 }
 
 bool IsName(std::string const& name)
@@ -2378,10 +2381,11 @@ struct TuneSubject final
  */
 TuneSubject ReadTuneSubject(schema::Project const& project, TuneOptions const& options)
 {
-    if (schema::LoadTrainingPlan(project.Training()).Dqn())
+    schema::TrainingPlan const plan = schema::LoadTrainingPlan(project.Training());
+    if (plan.Replays())
     {
-        throw std::runtime_error("tune tries settings of PPO and MAPPO, and this project trains with DQN: "
-            "compare its settings with ppokit-run sweep");
+        throw std::runtime_error(std::string("tune tries settings of PPO and MAPPO, and this project trains with ")
+            + (plan.Dqn() ? "DQN" : "SAC") + ": compare its settings with ppokit-run sweep");
     }
     schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
     std::vector<eval::EvaluationSuite> const suites = ProjectSuites(project, task);
