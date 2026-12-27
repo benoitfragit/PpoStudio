@@ -125,6 +125,11 @@ bool IsImitationJournal(runtime::RunLog const& log)
     return Named(log.header.settings, "validation_every").has_value();
 }
 
+bool IsImprovementJournal(runtime::RunLog const& log)
+{
+    return Named(log.header.settings, "improve_policy").has_value();
+}
+
 std::optional<CopyScore> ScoreOfCopy(runtime::RunLog const& log, std::filesystem::path const& evaluations,
     std::filesystem::path const& checkpoints)
 {
@@ -134,7 +139,8 @@ std::optional<CopyScore> ScoreOfCopy(runtime::RunLog const& log, std::filesystem
     score.metric = "mean_return";
     ReadRanking(evaluations, score);
     score.copy.name = score.metric;
-    score.copy.label = "copy";
+    score.improves = IsImprovementJournal(log);
+    score.copy.label = score.improves ? "agent" : "copy";
     for (runtime::EvaluationRecord const& campaign : log.evaluations)
     {
         std::optional<double> const value = campaign.suite == score.suite ? Named(campaign.metrics, score.metric) : std::nullopt;
@@ -151,14 +157,15 @@ std::optional<CopyScore> ScoreOfCopy(runtime::RunLog const& log, std::filesystem
 
 std::string CopyScore::Sentence() const
 {
-    std::string text = "Best copy: " + GeneralText(best, ScoreDigits);
+    std::string const who = improves ? "The agent" : "The copy";
+    std::string text = (improves ? "Best agent: " : "Best copy: ") + GeneralText(best, ScoreDigits);
     if (!teacher) return text + ". The teacher was not played on this test: ppokit-run eval --teacher.";
     text += ". Teacher: " + GeneralText(*teacher, ScoreDigits) + ". ";
     double const ahead = lowerIsBetter ? *teacher - best : best - *teacher;
     double const share = *teacher != 0.0 ? std::abs(ahead / *teacher) : 0.0;
-    if (ahead == 0.0 || (*teacher != 0.0 && share < SameScore)) return text + "The copy is as good as its teacher.";
+    if (ahead == 0.0 || (*teacher != 0.0 && share < SameScore)) return text + who + " is as good as its teacher.";
     std::string const gap = *teacher != 0.0 ? " by " + GeneralText(Percent * share, 2) + " %" : std::string();
-    return text + (ahead > 0.0 ? "The copy is ahead" : "The copy is behind") + gap + ".";
+    return text + who + (ahead > 0.0 ? " is ahead" : " is behind") + gap + ".";
 }
 
 } // namespace ppokit::editor

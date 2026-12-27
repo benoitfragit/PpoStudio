@@ -46,13 +46,18 @@ std::string DemonstrationStamp(std::filesystem::path const& root);
 /** @brief Whether the run copies a teacher: only imitation journals an agreement. */
 bool IsImitationJournal(runtime::RunLog const& log);
 
-/** @brief The score of the copy on the tests that follow its training, beside that of its teacher. */
+/** @brief Whether the run goes on from a copy, to do better than its teacher (training.json "improve"). */
+bool IsImprovementJournal(runtime::RunLog const& log);
+
+/** @brief The score of the copy, or of the agent that improves it, on the tests that follow its training, beside that of the teacher. */
 struct CopyScore final
 {
     std::string suite;
     /** @brief The metric the suite ranks agents by ("level_error_cm.mean"), or the mean return. */
     std::string metric;
     bool lowerIsBetter = false;
+    /** @brief The run goes on from a copy (IsImprovementJournal). */
+    bool improves = false;
     /** @brief One point per campaign. */
     Series copy;
     /** @brief The best of these points. */

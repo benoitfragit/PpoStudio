@@ -142,6 +142,8 @@ private:
     std::vector<core::PpoParameter> ActingSettings(std::vector<core::PpoParameter> const& idle) const;
     /** @brief The list of the algorithms. */
     void DrawAlgorithm();
+    /** @brief The section "Starting point", for a training that goes on from a copy. */
+    void DrawImprovement();
     /** @brief The settings of another algorithm, in place of those of PPO. */
     void DrawOwnSettings(editor::AlgorithmEntry const& algorithm);
     void DrawOwnRow(editor::AlgorithmEntry const& algorithm, std::size_t index);

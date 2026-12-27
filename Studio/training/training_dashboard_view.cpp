@@ -348,7 +348,7 @@ void TrainingDashboardView::RebuildSeries()
     rewardSeries_ = editor::RewardSeries(*log_, view_);
     returnSeries_ = editor::ReturnSeries(*log_);
     copies_ = editor::IsImitationJournal(*log_);
-    copyScore_ = copies_ && project_ ? editor::ScoreOfCopy(*log_, project_->Evaluations(), project_->Checkpoints()) : std::nullopt;
+    copyScore_ = (copies_ || editor::IsImprovementJournal(*log_)) && project_ ? editor::ScoreOfCopy(*log_, project_->Evaluations(), project_->Checkpoints()) : std::nullopt;
     editor::ExtendMetricSeries(*log_, metricSeries_);
     health_ = editor::RunHealth(*log_);
     summary_ = editor::SummariseRun(health_);
@@ -662,6 +662,8 @@ bool TrainingDashboardView::WeightsEditable() const
 
 void TrainingDashboardView::DrawRewards()
 {
+    // The question of a training that goes on from a copy: has it passed the teacher?
+    if (copyScore_) DrawCopy();
     DrawReturn();
     DrawBreakdown();
     ImGui::Spacing();
@@ -699,7 +701,7 @@ void TrainingDashboardView::DrawCopy()
         return;
     }
     editor::CopyScore const& score = *copyScore_;
-    TitleText("The copy and its teacher");
+    TitleText(score.improves ? "The agent and its teacher" : "The copy and its teacher");
     MutedWrapped(score.Sentence().c_str());
     std::string const read = score.metric + " on '" + score.suite + "', " + (score.lowerIsBetter ? "lower" : "higher")
         + " is better. One point per test during the training.";

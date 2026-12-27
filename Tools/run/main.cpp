@@ -15,6 +15,7 @@
  * ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--replay [--xray]]
  * ppokit-run play  --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE] [--realtime [--step-seconds S]]
  * ppokit-run timeline --project DIR [--suite NAME] [--episodes E] [--xray]
+ * ppokit-run improve --project DIR [--algorithm sac|ppo] [--settings FILE] [--best | --policy FILE]
  * ppokit-run transfer --project DIR --from FILE
  * ppokit-run bench --project DIR [--updates N] [--threads auto|N] [--json FILE]
  * @endverbatim
@@ -96,6 +97,7 @@
  * `--until-passed SUITE` whose suite has not passed: exit 3, as when its budget ends.
  */
 #include "demonstration_tools.hpp"
+#include "improve_tools.hpp"
 #include "ppokit_run_tools.hpp"
 #include "stop_request.hpp"
 #include "xray_probe.hpp"
@@ -244,6 +246,9 @@ struct Options final
     std::string curriculumObjectiveLayout;
     /** @brief transfer: the checkpoint of another environment to start from. */
     fs::path from;
+    /** @brief improve: the algorithm that goes on, and a training.json that holds its settings. */
+    std::string improveAlgorithm;
+    fs::path improveSettings;
     /** @brief train: threads that step the environments (--threads N); nothing or 0 for "auto". */
     std::optional<std::size_t> threads;
     /** @brief eval: record the world frames of the campaign's episodes beside its report (--replay). */
@@ -315,6 +320,7 @@ enum CommandSet : unsigned
     TransferCommand = 16U,
     BenchCommand = 32U,
     DemonstrateCommand = 64U,
+    ImproveCommand = 128U,
 };
 
 struct CommandName final
@@ -325,7 +331,7 @@ struct CommandName final
 
 constexpr CommandName Commands[] = {{"train", TrainCommand}, {"eval", EvalCommand}, {"play", PlayCommand},
     {"timeline", TimelineCommand}, {"transfer", TransferCommand}, {"bench", BenchCommand},
-    {"demonstrate", DemonstrateCommand}};
+    {"demonstrate", DemonstrateCommand}, {"improve", ImproveCommand}};
 
 struct OptionScope final
 {
@@ -337,7 +343,7 @@ struct OptionScope final
 /** @brief Every option of ParseOptions and the commands it applies to. */
 constexpr OptionScope OptionScopes[] = {
     {"--project", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | TransferCommand | BenchCommand
-            | DemonstrateCommand},
+            | DemonstrateCommand | ImproveCommand},
     {"--control", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | DemonstrateCommand},
     {"--updates", TrainCommand | BenchCommand},
     {"--threads", TrainCommand | BenchCommand},
@@ -363,9 +369,9 @@ constexpr OptionScope OptionScopes[] = {
     {"--curriculum-no-hostile-zones", TrainCommand},
     {"--curriculum-objective-layout", TrainCommand},
     {"--curriculum-stage", TrainCommand | EvalCommand | PlayCommand},
-    {"--best", EvalCommand | PlayCommand | DemonstrateCommand},
+    {"--best", EvalCommand | PlayCommand | DemonstrateCommand | ImproveCommand},
     {"--model", EvalCommand | PlayCommand | DemonstrateCommand},
-    {"--policy", EvalCommand | PlayCommand | DemonstrateCommand},
+    {"--policy", EvalCommand | PlayCommand | DemonstrateCommand | ImproveCommand},
     {"--teacher", EvalCommand | PlayCommand},
     {"--seed", DemonstrateCommand},
     {"--name", DemonstrateCommand},
@@ -377,6 +383,8 @@ constexpr OptionScope OptionScopes[] = {
     {"--replay", EvalCommand},
     {"--xray", EvalCommand | TimelineCommand},
     {"--from", TransferCommand},
+    {"--algorithm", ImproveCommand},
+    {"--settings", ImproveCommand},
     {"--json", BenchCommand},
 };
 
@@ -587,6 +595,14 @@ Options ParseOptions(int argc, char** argv)
         {
             options.from = argv[++index];
         }
+        else if (argument == "--algorithm")
+        {
+            options.improveAlgorithm = argv[++index];
+        }
+        else if (argument == "--settings")
+        {
+            options.improveSettings = argv[++index];
+        }
         else if (argument == "--threads")
         {
             std::string const value = argv[++index];
@@ -650,6 +666,7 @@ void PrintUsage(std::ostream& stream)
               "  play        run a policy and print what each episode returned\n"
               "  demonstrate record what a teacher, or a trained agent, does: demonstrations to learn from\n"
               "  demonstrations  check the files of demonstrations/, yours included\n"
+              "  improve     go on from the copy of a teacher, to do better than it\n"
               "  timeline    replay what the agent could do at each saved step of its training\n"
               "  report      one HTML page that explains a run: start here when it does not learn\n"
               "  compare     two runs side by side\n"
@@ -670,6 +687,7 @@ void PrintUsage(std::ostream& stream)
               "ppokit-run play  --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE]\n"
               "                 [--realtime [--step-seconds S]] [--curriculum-stage NAME] [--teacher]\n"
               "ppokit-run demonstrate --project DIR [--episodes N] [--seed S] [--name NAME] [--best | --model ROLE | --policy FILE]\n"
+              "ppokit-run improve --project DIR [--algorithm sac|ppo] [--settings FILE] [--best | --policy FILE]\n"
               "ppokit-run timeline --project DIR [--suite NAME] [--episodes E] [--xray]\n"
               "ppokit-run transfer --project DIR --from FILE\n"
               "ppokit-run bench --project DIR [--updates N] [--threads auto|N] [--json FILE]\n"
@@ -3522,6 +3540,8 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         restoredWeights = RequestedWeights(setup, environments.At(0).environment, std::move(restoredWeights), options.rewardWeights);
     auto const weights = EffectiveTrainingWeights(environments, channels, restoredWeights);
 
+    if (setup.plan.improvement.demonstrations) tools::CheckDemonstratedWeights(project, setup.task, weights, resume);
+
     runtime::RunHeader header;
     header.task = setup.task.name;
     for (std::size_t channel = 0; channel < channels; ++channel)
@@ -3559,7 +3579,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     std::size_t observed = 0;
     if (control) control->SetObservableEnvironments(static_cast<std::uint32_t>(environments.Count()));
     // Before the files of the former run move: a stop during this test leaves the project as it is.
-    if (setup.plan.Imitates()) ScoreTeacher(setup, resume, control);
+    if (setup.plan.Imitates() || setup.plan.improvement.Asked()) ScoreTeacher(setup, resume, control);
     // Everything that can refuse the run has accepted it: a run that does not resume now takes
     // the place of the former one, which is put back if the journal cannot be opened.
     FormerRunArchive formerRun(setup);
@@ -4025,7 +4045,7 @@ bool SelectBestIfAny(SelectedPolicy& result, RunSetup const& setup, Options cons
  */
 bool PrefersBest(Options const& options) noexcept
 {
-    return options.command == "play" && !options.best && options.model.empty() && options.policy.empty();
+    return (options.command == "play" || options.command == "improve") && !options.best && options.model.empty() && options.policy.empty();
 }
 
 /**
@@ -4531,12 +4551,31 @@ int Demonstrate(RunSetup const& setup, Options const& options, ipc::Worker* cont
     }
     returns /= static_cast<double>(episodes);
     tools::SaveRecording(file, recorder, setup.task,
-        {source.teacher ? "teacher" : selected.role, selected.digest, options.demonstrationSeed, episodes, returns});
+        {source.teacher ? "teacher" : selected.role, selected.digest, options.demonstrationSeed, episodes, returns,
+            EffectiveWeights(environment, setup.task.rewards.size(), {})});
     std::cout << "Recorded " << episodes << (episodes == 1 ? " episode" : " episodes") << ", mean return " << returns << ": "
               << file.string() << '\n';
     tools::PrintDemonstrations(std::cout, demonstrations::LoadDemonstrations(setup.project.root, setup.task), setup.task);
     if (!setup.plan.Imitates())
         std::cout << "To learn from them, write \"algorithm\": \"imitation\" in training.json, then ppokit-run train.\n";
+    return 0;
+}
+
+/** @brief improve: makes the copy of a teacher the start of a training that goes further. */
+int Improve(RunSetup const& setup, Options const& options)
+{
+    if (setup.task.maximumAgents > 1) throw UsageError("improve goes on from the copy of one agent, and this project is a team");
+    schema::Project const& project = setup.project;
+    runtime::WriterLock const writer = HoldTraining(project);
+    tools::PreparedImprovement prepared(project, setup.task, setup.graphs,
+        {ChoosePolicy(setup, options, nullptr).file, options.improveAlgorithm, options.improveSettings});
+    // The training is made once, as train will make it: what refuses it is said now, and nothing has changed.
+    RunSetup next = setup;
+    next.plan = schema::LoadTrainingPlan(project.Training());
+    (void)CreateTrainee(next);
+    prepared.Keep();
+    prepared.Describe(std::cout);
+    std::cout << "Now train it (the copy is archived, not lost):\n  ppokit-run train --project " << project.root.string() << " --fresh\n";
     return 0;
 }
 
@@ -5145,6 +5184,7 @@ int main(int argc, char** argv)
             control = std::make_unique<ipc::Worker>(options.controlEndpoint, options.command == "train");
         RunSetup const setup = Prepare(options);
         if (options.command == "transfer") return Transfer(setup, options);
+        if (options.command == "improve") return Improve(setup, options);
         int result = 0;
         try
         {

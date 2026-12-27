@@ -1096,6 +1096,23 @@ void ProjectWindow::RecordTeacher(std::size_t episodes)
     if (recordingTeacher_) Report("The teacher plays " + std::to_string(episodes) + " episodes and is recorded.", false);
 }
 
+bool ProjectWindow::HasCopy() const
+{
+    std::error_code unknown;
+    runtime::RunLog const* const log = dashboard_ ? dashboard_->Log() : nullptr;
+    return log != nullptr && editor::IsImitationJournal(*log) && std::filesystem::exists(project_.Policy(), unknown);
+}
+
+void ProjectWindow::ImproveCopy()
+{
+    if (std::filesystem::path(schema::CommandExecutable(project_, schema::ProjectCommand::Train)).stem() != "ppokit-run")
+    {
+        Report("A copy is improved by ppokit-run: this project trains with its own program.", true);
+        return;
+    }
+    improving_ = Start(schema::ProjectCommand::Evaluate, {}, {"improve", "--project", project_.root.u8string()});
+}
+
 bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& suite, std::vector<std::string> const& instead)
 {
     Poll();
@@ -1640,7 +1657,7 @@ void ProjectWindow::Poll()
         console_.Add("< exit code " + std::to_string(code));
         if (*running_ == schema::ProjectCommand::Train) StartOverOnlyOnce();
         std::string const what = timelineRunning_ ? "The timeline build"
-            : (recordingTeacher_ ? "The recording of the teacher" : trialRunning_ ? "The trial" : tuneRunning_ ? "The search of settings" : *running_ == schema::ProjectCommand::Inference ? "Play" : schema::CommandName(*running_));
+            : (recordingTeacher_ ? "The recording of the teacher" : improving_ ? "The preparation of the training" : trialRunning_ ? "The trial" : tuneRunning_ ? "The search of settings" : *running_ == schema::ProjectCommand::Inference ? "Play" : schema::CommandName(*running_));
         ReportEnd(what, code);
         if (escalated_) Report(what + " exceeded its stop timeout and was terminated.", true);
         playWatched_ = false;
@@ -1655,6 +1672,12 @@ void ProjectWindow::Poll()
         if (*running_ == schema::ProjectCommand::Train) dashboard_->TrainingEnded();
         if (std::exchange(recordingXray_, false)) dashboard_->XrayRecorded();
         if (std::exchange(recordingTeacher_, false)) demonstrationsReadAt_.reset();
+        if (std::exchange(improving_, false) && code == 0)
+        {
+            // training.json is another one, and its training a new one.
+            if (training_) training_->Revert();
+            launchSettings_.start = LaunchSettings::Start::Fresh;
+        }
         if (evaluation_ && *running_ != schema::ProjectCommand::Inference && !timelineRunning_ && !tuneRunning_)
         {
             dashboard_->Refresh();
@@ -2703,6 +2726,10 @@ void ProjectWindow::ReportEnd(std::string const& what, int code)
     {
         Report("The teacher is recorded: Train copies it.", false);
     }
+    else if (improving_ && !userStopped_ && code == 0)
+    {
+        Report("Ready: Train goes on from the copy.", false);
+    }
     else if (code == 0)
     {
         Report(userStopped_ ? what + " stopped, as you asked." : training ? TrainingEndText(what, false) : what + " finished.",
@@ -3205,9 +3232,11 @@ void ProjectWindow::DrawTraining()
             ? ConsoleSince(trialRunning_ ? TrialCommandWord : TuneCommandWord) : std::vector<std::string>();
         context.console = tuneRunning_ ? &console : nullptr;
         training_->SetDemonstrations({DemonstrationsNow(), recordingTeacher_,
-            ConfigurationLocked() ? "A program is running: the teacher can be recorded when it has ended." : std::string()});
+            ConfigurationLocked() ? "A program is running: the teacher can be recorded when it has ended." : std::string(),
+            HasCopy()});
         std::optional<TuneAction> const asked = training_->Draw(context);
         if (std::optional<std::size_t> const episodes = training_->Demonstrations().TakeRequest()) RecordTeacher(*episodes);
+        if (training_->Demonstrations().TakeImprove()) ImproveCopy();
         if (asked == std::optional<TuneAction>(TuneAction::Search))
         {
             LaunchTune();

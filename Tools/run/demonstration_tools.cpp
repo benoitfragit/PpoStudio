@@ -68,9 +68,13 @@ void SaveRecording(fs::path const& file, demonstrations::Recorder const& lines, 
     fs::create_directories(file.parent_path());
     std::ostringstream contract;
     contract << std::hex << std::setw(16) << std::setfill('0') << schema::SemanticHash(task);
+    nlohmann::ordered_json weights = nlohmann::ordered_json::object();
+    for (std::size_t channel = 0; channel < origin.rewardWeights.size(); ++channel)
+        weights[task.rewards[channel].name] = origin.rewardWeights[channel];
     nlohmann::ordered_json const about = {{"schema", RecordingSchema}, {"task", task.name}, {"task_hash", contract.str()},
         {"source", origin.source}, {"source_sha256", origin.sha256}, {"seed", origin.seed}, {"episodes", origin.episodes},
-        {"lines", lines.Lines()}, {"mean_return", origin.meanReturn}, {"created", artifacts::UtcNow()}};
+        {"lines", lines.Lines()}, {"mean_return", origin.meanReturn}, {"reward_weights", weights},
+        {"created", artifacts::UtcNow()}};
     auto const writeOrigin = [&] {
         artifacts::WriteFileAtomically(
             OriginFile(file), [&](std::ostream& out) { out << about.dump(2) << '\n'; }, artifacts::AtomicWriteOptions{},

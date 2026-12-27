@@ -385,6 +385,18 @@ NamedValues PpoSettingsValues(core::PpoSettings const& settings)
 
 NamedValues SettingsValues(schema::TrainingPlan const& plan)
 {
+    schema::Improvement const& improvement = plan.improvement;
+    if (improvement.Asked())
+    {
+        schema::TrainingPlan alone = plan;
+        alone.improvement = schema::Improvement{};
+        NamedValues values = SettingsValues(alone);
+        values.emplace_back("improve_policy", improvement.policy.empty() ? 0.0 : 1.0);
+        values.emplace_back("improve_demonstrations", improvement.demonstrations ? 1.0 : 0.0);
+        values.emplace_back("improve_deviation", improvement.deviation);
+        values.emplace_back("improve_critic_updates", static_cast<double>(improvement.criticUpdates));
+        return values;
+    }
     NamedValues values;
     if (plan.Sac())
     {

@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <iosfwd>
 #include <string>
+#include <vector>
 
 namespace ppokit::tools {
 
@@ -27,6 +28,8 @@ struct RecordingOrigin final
     std::uint64_t seed = 0;
     std::uint64_t episodes = 0;
     double meanReturn = 0.0;
+    /** @brief The weight of each reward channel of task.json, in its order: what the column "reward" was counted with. */
+    std::vector<double> rewardWeights;
 };
 
 /** @brief `demonstrations/<name>.csv` of a project. @throws std::runtime_error when `name` is not a plain file name. */

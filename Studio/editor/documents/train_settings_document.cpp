@@ -139,6 +139,11 @@ std::size_t TrainSettingsDocument::OwnSettings::Position() const
 /** @brief Takes the algorithm and its section out of the kept keys. The file is valid. */
 void TrainSettingsDocument::ReadOwn()
 {
+    if (others_.contains("improve"))
+    {
+        own_.improve = others_.at("improve");
+        others_.erase("improve");
+    }
     std::string const name = others_.value("algorithm", "");
     for (AlgorithmEntry const& entry : AlgorithmCatalog())
     {
@@ -161,6 +166,23 @@ void TrainSettingsDocument::ReadOwn()
         others_.erase("algorithm");
         others_.erase(entry.name);
     }
+}
+
+nlohmann::ordered_json TrainSettingsDocument::Improvement() const
+{
+    bool const sac = own_.algorithm != nullptr && std::string_view(own_.algorithm->name) == "sac";
+    if (own_.improve.is_null() || (own_.algorithm != nullptr && !sac)) return nullptr;
+    Json improve = own_.improve;
+    // PPO learns from what it has just played alone.
+    if (!sac || !improve.value("demonstrations", false)) improve.erase("demonstrations");
+    return improve.contains("policy") || improve.contains("demonstrations") ? improve : Json(nullptr);
+}
+
+void TrainSettingsDocument::StartFromZero()
+{
+    Remember();
+    own_.improve = nullptr;
+    Render();
 }
 
 void TrainSettingsDocument::UseAlgorithm(AlgorithmEntry const* algorithm)
@@ -297,6 +319,7 @@ void TrainSettingsDocument::Render()
     {
         root["probes"] = Json{{"every", probeEvery_}};
     }
+    if (Json improve = Improvement(); !improve.is_null()) root["improve"] = std::move(improve);
     for (auto const& item : others_.items())
     {
         // The name the file gave ("ppo") waits while another algorithm is chosen.

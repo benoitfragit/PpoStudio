@@ -25,6 +25,10 @@ constexpr char const* RecordHelp =
     "The teacher of the environment plays that many episodes, each from another start. What it sees and does is written in "
     "the folder demonstrations, in place of its previous recording. The files you put there yourself are kept.\n\n"
     "More episodes show more situations: a copy that is not good enough usually needs more of them.";
+constexpr char const* ImproveHelp =
+    "Prepares the next training; you then press Train. The learning algorithm becomes SAC or PPO, whichever the network of the "
+    "project is made for, and starts from the best copy.\n\n"
+    "Nothing is lost: the copy and its settings are kept in the folder demonstrations, its run in the archive.";
 constexpr char const* FilesHelp =
     "Every .csv file of the folder demonstrations is learned from: recordings of the teacher, and your own, such as the "
     "log of a machine. One line per decision, with the columns the agent observes and the commands of the teacher.";
@@ -90,6 +94,14 @@ void DemonstrationPanel::Draw(DemonstrationContext const& context)
     button_ = {(ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) / 2.F,
         (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) / 2.F};
     ItemTooltip(context.blocked.empty() ? RecordHelp : context.blocked.c_str());
+    if (!context.copied) return;
+    ImGui::Spacing();
+    SectionHeader("Go further", "do better than the teacher");
+    MutedWrapped("A copy does at best about as well as its teacher. From there the agent can learn by itself, with the rewards, and pass it.");
+    ImGui::BeginDisabled(!context.blocked.empty());
+    if (ImGui::Button("Improve the copy")) improve_ = true;
+    ImGui::EndDisabled();
+    ItemTooltip(context.blocked.empty() ? ImproveHelp : context.blocked.c_str());
 }
 
 std::optional<std::size_t> DemonstrationPanel::TakeRequest()

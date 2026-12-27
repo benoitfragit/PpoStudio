@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace ppokit::studio {
 
@@ -26,6 +27,8 @@ struct DemonstrationContext final
     bool recording = false;
     /** @brief Why recording cannot start now; empty when it can. */
     std::string blocked;
+    /** @brief True once a copy is trained: it can be improved. */
+    bool copied = false;
 };
 
 class DemonstrationPanel final
@@ -37,6 +40,8 @@ public:
     void Draw(DemonstrationContext const& context);
     /** @brief The number of episodes to record, once after a click on the button. */
     std::optional<std::size_t> TakeRequest();
+    /** @brief True once after a click on "Improve the copy". */
+    bool TakeImprove() { return std::exchange(improve_, false); }
     /** @brief Episodes written in the field. */
     std::size_t Episodes() const noexcept { return static_cast<std::size_t>(episodes_); }
     /** @brief Middle of the button drawn last, in screen coordinates. */
@@ -45,6 +50,7 @@ public:
 private:
     int episodes_ = DefaultEpisodes;
     bool asked_ = false;
+    bool improve_ = false;
     ImVec2 button_{0.F, 0.F};
 };
 

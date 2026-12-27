@@ -369,6 +369,10 @@ private:
     editor::DemonstrationSummary const* DemonstrationsNow() const;
     /** @brief Runs `ppokit-run demonstrate`: the teacher of the environment plays and is recorded. */
     void RecordTeacher(std::size_t episodes);
+    /** @brief Runs `ppokit-run improve`: the next training goes on from the copy. */
+    void ImproveCopy();
+    /** @brief Whether the last run of the project trained a copy. */
+    bool HasCopy() const;
     /** @brief The text of task.json as last read. */
     std::string const& TaskText() const;
     /** @brief Takes task.json as the studio just wrote it, without forgetting any page. */
@@ -846,6 +850,8 @@ private:
     bool recordingXray_ = false;
     /** @brief The evaluation that runs is the teacher being recorded (RecordTeacher). */
     bool recordingTeacher_ = false;
+    /** @brief The program that runs prepares the improvement of the copy (ImproveCopy). */
+    bool improving_ = false;
     /** @brief The demonstrations as last read, and what they were read from (DemonstrationsNow). */
     mutable editor::DemonstrationSummary demonstrations_;
     mutable std::string demonstrationsReadFrom_;

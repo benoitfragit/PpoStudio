@@ -226,6 +226,8 @@ public:
     graph::Graph& Actor() noexcept { return actor_; }
     graph::Graph& Critic(std::size_t critic) noexcept { return critics_[critic].graph; }
     graph::Graph& Target(std::size_t critic) noexcept { return targets_[critic].graph; }
+    /** @brief For tests: the steps it can learn from now. */
+    std::size_t Remembered() const noexcept { return collection_.Memory().Size(); }
 
 private:
     /**

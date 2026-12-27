@@ -43,6 +43,12 @@ public:
     core::PpoParameterValues const& Values() const noexcept { return values_; }
     /** @brief Whether the file sets this parameter (otherwise it takes its default). */
     bool IsSet(core::PpoParameter parameter) const noexcept { return set_[Index(parameter)]; }
+    /** @brief Whether the training goes on from a copy (training.json "improve"). */
+    bool Improves() const { return !Improvement().is_null(); }
+    /** @brief Whether SAC also learns from the demonstrations. */
+    bool RemembersDemonstrations() const { return Improves() && Improvement().contains("demonstrations"); }
+    /** @brief Back to a training from zero: removes the "improve" section. */
+    void StartFromZero();
     /** @brief Changes since the last Open or Save. */
     bool Dirty() const noexcept { return text_ != savedText_; }
 
@@ -97,6 +103,8 @@ private:
     {
         AlgorithmEntry const* algorithm = nullptr;
         std::vector<Settings> all;
+        /** @brief The "improve" section as the file gave it; null without one. PPO and SAC alone read it. */
+        nlohmann::ordered_json improve;
         OwnSettings();
         std::size_t Position() const;
     };
@@ -117,6 +125,8 @@ private:
     void Remember();
     void Restore(State const& state);
     void ReadOwn();
+    /** @brief The "improve" section as the algorithm chosen reads it; null when it reads none. */
+    nlohmann::ordered_json Improvement() const;
     /** @brief Rebuilds text_ from the kept sections and the current values. */
     void Render();
 

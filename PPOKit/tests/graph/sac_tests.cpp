@@ -105,22 +105,25 @@ std::string Actor(std::string const& nodes, std::string const& edges = R"(["in",
 struct Project final
 {
     Project(std::string const& actions, std::string const& actor, std::string const& critic, std::string const& training,
-        std::string const& algorithm = "sac", std::string const& normalize = "")
+        std::string const& algorithm = "sac", std::string const& normalize = "", std::string const& improve = "",
+        fs::path project = {})
         : task(schema::ParseTaskSchema(R"({"schema": "ppokit.task/1", "name": "moves", "namespace": "moves",
               "observation": {"seen": {"size": 2)" + normalize + R"(}}, "actions": {)" + actions
               + R"(}, "rewards": {"Right": {"label": "Right", "weight": 1.0}}})", "task.json")),
           graphs(schema::ParseBlockGraph(R"({"schema": "ppokit.graph/2", "actor": {)" + actor + R"(}, "critic": {)" + critic + "}}",
               "network.json", task)),
           plan(schema::ParseTrainingPlan(R"({"schema": "ppokit.train/1", "algorithm": ")" + algorithm + "\", \""
-              + algorithm + "\": {" + training + "}}", "training.json"))
+              + algorithm + "\": {" + training + "}" + (improve.empty() ? "" : ", \"improve\": {" + improve + "}") + "}", "training.json")),
+          folder(std::move(project))
     {
     }
 
-    ppokit::algorithms::AlgorithmSetup Setup() const { return {task, graphs, plan}; }
+    ppokit::algorithms::AlgorithmSetup Setup() const { return {task, graphs, plan, folder}; }
 
     schema::TaskSchema task;
     schema::BlockGraphSchema graphs;
     schema::TrainingPlan plan;
+    fs::path folder;
 };
 
 // --- The reference: the formulas, in double ------------------------------------------------------
@@ -275,6 +278,16 @@ struct Step final
     StepEnd end;
 };
 
+/** What the training starts from. */
+enum class Start
+{
+    Zero,
+    /** A copy whose actor is held for this update: the critics learn alone. */
+    HeldCopy,
+    /** A copy and demonstrations: the critics learn on them first, then everything learns. */
+    CopyAndDemonstrations
+};
+
 struct Trial final
 {
     int seed;
@@ -284,14 +297,59 @@ struct Trial final
     double maximumNorm;
     /** Set to the bias of the log deviation of the first component: beyond 2, the clamp holds it. */
     double logStdBias;
+    Start start = Start::Zero;
 };
+
+constexpr double Deviation = 0.3;
+
+/** The parameters of the actor of a copy, once its deviation is set again: the last layer gives log(0.3) in every state. */
+Numbers WriteCopy(Project const& project)
+{
+    SacAlgorithm copy(project.Setup());
+    copy.SavePolicy(project.folder / "copy.ppokit", schema::ArtifactIdentityOf(project.task, project.graphs));
+    Numbers actor = Flat(copy.Actor());
+    std::size_t const biases = actor.size() - Actions;
+    for (std::size_t index = biases - Actions * Hidden; index < biases; ++index) actor[index] = 0.0;
+    for (std::size_t index = biases; index < actor.size(); ++index) actor[index] = static_cast<float>(std::log(Deviation));
+    return actor;
+}
+
+/** Three episodes of three decisions; the second ends the game. The steps a memory can hold of them: 2, 3 and 2. */
+std::vector<Step> WriteDemonstrations(Project const& project, std::mt19937& world)
+{
+    std::normal_distribution<float> draw;
+    ppokit::demonstrations::Recorder recorder(project.task);
+    std::vector<Step> steps;
+    for (int episode = 0; episode < 3; ++episode)
+    {
+        recorder.StartEpisode();
+        std::array<Observation, 4> seen{};
+        for (Observation& one : seen) one = {draw(world), draw(world)};
+        for (std::size_t line = 0; line < 3; ++line)
+        {
+            bool const ended = episode == 1 && line == 2;
+            Action const command{2.F + 4.F * std::tanh(draw(world)), 2.F + 4.F * std::tanh(draw(world)), std::tanh(draw(world))};
+            float const reward = draw(world);
+            recorder.Add(seen[line].data(), command.data(), reward, ended);
+            if (line == 2 && !ended) continue;
+            steps.push_back({seen[line], {(command[0] - 2.0) / 4.0, (command[1] - 2.0) / 4.0, command[2]}, reward, seen[line + 1],
+                ended ? StepEnd::Terminated : StepEnd::Running});
+        }
+    }
+    fs::create_directories(project.folder / "demonstrations");
+    std::ofstream(project.folder / "demonstrations" / "teacher.csv", std::ios::binary) << recorder.Text();
+    return steps;
+}
 
 /**
  * One update of several gradient steps, from the documented random numbers alone: every network, target and the
  * temperature end where the formulas say.
  */
-void UpdateFollowsTheFormulas(Trial const& trial)
+void UpdateFollowsTheFormulas(Trial const& trial, fs::path const& folder)
 {
+    bool const held = trial.start == Start::HeldCopy;
+    bool const remembers = trial.start == Start::CopyAndDemonstrations;
+    std::size_t const teaching = remembers ? 2 * trial.gradientSteps : 0;
     // As many as a minibatch: before that an update teaches nothing.
     std::size_t const collected = std::max<std::size_t>(24, trial.minibatch);
     constexpr std::size_t Random = 9;
@@ -306,7 +364,18 @@ void UpdateFollowsTheFormulas(Trial const& trial)
              << R"(, "learning_rate": 0.003, "critic_learning_rate": 0.01, "target_rate": 0.3, "initial_temperature": 0.7,
                 "entropy_per_action": -0.5, "max_gradient_norm": )" << trial.maximumNorm << R"(, "temperature": ")"
              << (trial.automatic ? "automatic" : "fixed") << R"(", "seed": )" << trial.seed;
-    Project const project(TwoGroups, Actor(Trunk(Hidden) + StateHead), GroupCritic, training.str());
+    std::string const nodes = Actor(Trunk(Hidden) + StateHead);
+    std::mt19937 world(static_cast<std::uint32_t>(trial.seed + 100));
+    std::vector<Step> memory;
+    Numbers copied;
+    if (trial.start != Start::Zero) copied = WriteCopy(Project(TwoGroups, nodes, GroupCritic, R"("seed": 77)", "sac", "", "", folder));
+    if (remembers) memory = WriteDemonstrations(Project(TwoGroups, nodes, GroupCritic, "", "sac", "", "", folder), world);
+    std::size_t const remembered = memory.size();
+    Check(remembered == (remembers ? 7U : 0U), name + ": what is remembered of the demonstrations");
+    Project const project(TwoGroups, nodes, GroupCritic, training.str(), "sac", "",
+        trial.start == Start::Zero ? ""
+            : std::string(R"("policy": "copy.ppokit", "deviation": 0.3, "critic_updates": )") + (held ? "1" : R"(2, "demonstrations": true)"),
+        folder);
     SacAlgorithm learner(project.Setup());
 
     // The generator: the actor, then the first critic, then the second.
@@ -314,14 +383,14 @@ void UpdateFollowsTheFormulas(Trial const& trial)
     ppokit::graph::Graph actorGraph = schema::BuildGraph(project.graphs.actor);
     ppokit::graph::Graph criticGraph = schema::BuildGraph(project.graphs.critic);
     actorGraph.Initialize(generator);
-    Check(Flat(actorGraph) == Flat(learner.Actor()), name + ": the actor is drawn first");
+    Check((trial.start == Start::Zero ? Flat(actorGraph) : copied) == Flat(learner.Actor()), name + ": the actor is drawn first, or that of the copy");
     for (std::size_t critic = 0; critic < 2; ++critic)
     {
         criticGraph.Initialize(generator);
         Check(Flat(criticGraph) == Flat(learner.Critic(critic)) && Flat(criticGraph) == Flat(learner.Target(critic)),
             name + ": then the critics, and their targets are copies");
     }
-    learner.Actor().Parameters().back()->value[0] = static_cast<float>(trial.logStdBias);
+    if (trial.start == Start::Zero) learner.Actor().Parameters().back()->value[0] = static_cast<float>(trial.logStdBias);
     auto const uniform = [&] { return ppokit::heads::UnitUniform<double>(generator); };
     auto const normal = [&] {
         double const first = uniform();
@@ -334,9 +403,7 @@ void UpdateFollowsTheFormulas(Trial const& trial)
     Numbers targets = critics;
 
     // The collection.
-    std::mt19937 world(static_cast<std::uint32_t>(trial.seed + 100));
     std::normal_distribution<float> draw;
-    std::vector<Step> memory;
     while (!learner.Full())
     {
         std::array<Observation, 2> const seen{Observation{draw(world), draw(world)}, Observation{draw(world), draw(world)}};
@@ -351,12 +418,12 @@ void UpdateFollowsTheFormulas(Trial const& trial)
             step.seen = seen[environment];
             step.next = {draw(world), draw(world)};
             step.reward = draw(world);
-            std::size_t const number = memory.size();
+            std::size_t const number = memory.size() - remembered;
             step.end = number % 4 == 1 ? StepEnd::Terminated : number % 4 == 2 ? StepEnd::Truncated : StepEnd::Running;
             Policy const policy = PolicyOf(actor, step.seen);
             for (std::size_t axis = 0; axis < Actions; ++axis)
             {
-                double const expected = number < Random ? std::atanh(2.0 * uniform() - 1.0)
+                double const expected = trial.start == Start::Zero && number < Random ? std::atanh(2.0 * uniform() - 1.0)
                                                         : policy.mean[axis] + std::exp(policy.logStd[axis]) * normal();
                 Check(std::abs(latent[environment][axis] - expected) < 1e-5 * (1.0 + std::abs(expected)),
                     name + ": the action of step " + std::to_string(number));
@@ -372,7 +439,7 @@ void UpdateFollowsTheFormulas(Trial const& trial)
             memory.push_back(step);
         }
     }
-    Check(memory.size() == collected, name + ": the steps of an update");
+    Check(memory.size() == remembered + collected, name + ": the steps of an update");
 
     // The update.
     Numbers logTemperature{std::log(0.7)};
@@ -388,8 +455,10 @@ void UpdateFollowsTheFormulas(Trial const& trial)
     double actorNorms = 0.0;
     double criticNorms = 0.0;
     Numbers goals;
-    for (std::size_t round = 0; round < trial.gradientSteps; ++round)
+    for (std::size_t round = 0; round < teaching + trial.gradientSteps; ++round)
     {
+        // The critics alone: nothing of these steps is reported.
+        bool const teaches = round < teaching;
         std::vector<Step const*> steps;
         for (std::size_t row = 0; row < trial.minibatch; ++row)
             steps.push_back(&memory[static_cast<std::size_t>(uniform() * static_cast<double>(memory.size()))]);
@@ -409,7 +478,7 @@ void UpdateFollowsTheFormulas(Trial const& trial)
             Drawn const next = Draw(actor, steps[row]->next, &nextNoise[row * Actions]);
             worth.back() += gamma * (Lowest(targets, steps[row]->next, next.action) - alpha * next.logProbability);
         }
-        entropies -= meanLogProbability;
+        if (!teaches) entropies -= meanLogProbability;
         auto const criticLoss = [&](Numbers const& parameters) {
             double loss = 0.0;
             for (std::size_t row = 0; row < trial.minibatch; ++row)
@@ -437,6 +506,16 @@ void UpdateFollowsTheFormulas(Trial const& trial)
             adam.Step(parameters, gradient, rate);
             return norm;
         };
+        auto const follow = [&] {
+            for (std::size_t index = 0; index < targets.size(); ++index)
+                targets[index] = (1.0 - targetRate) * targets[index] + targetRate * critics[index];
+        };
+        if (teaches)
+        {
+            descend(critics, criticLoss, criticAdam, criticRate);
+            follow();
+            continue;
+        }
         for (std::size_t row = 0; row < trial.minibatch; ++row)
         {
             goals.push_back(worth[row]);
@@ -447,13 +526,15 @@ void UpdateFollowsTheFormulas(Trial const& trial)
                 squaredErrors += (value - worth[row]) * (value - worth[row]);
             }
         }
-        if (trial.automatic) temperatureAdam.Step(logTemperature, {-(meanLogProbability - 0.5 * Actions)}, criticRate);
+        if (trial.automatic && !held) temperatureAdam.Step(logTemperature, {-(meanLogProbability - 0.5 * Actions)}, criticRate);
         criticLosses += criticLoss(critics);
         criticNorms += descend(critics, criticLoss, criticAdam, criticRate);
-        actorLosses += actorLoss(actor);
-        actorNorms += descend(actor, actorLoss, actorAdam, actorRate);
-        for (std::size_t index = 0; index < targets.size(); ++index)
-            targets[index] = (1.0 - targetRate) * targets[index] + targetRate * critics[index];
+        if (!held)
+        {
+            actorLosses += actorLoss(actor);
+            actorNorms += descend(actor, actorLoss, actorAdam, actorRate);
+        }
+        follow();
     }
 
     auto const statistics = learner.Update();
@@ -632,6 +713,89 @@ void LearnsAndResumes(fs::path const& folder)
 }
 
 /** A file cut anywhere, or with a number that is none, is refused and changes nothing. */
+/** A training that goes on from a copy: its files say everything, but the memory, where the demonstrations come back. */
+void ImprovedTrainingResumes(fs::path const& folder)
+{
+    fs::create_directories(folder);
+    std::string const settings = R"("rollout_steps": 16, "environments": 1, "random_steps": 0, "gradient_steps": 4, "minibatch": 8)";
+    std::string const nodes = Actor(Trunk(Hidden) + StateHead);
+    std::mt19937 world(5);
+    (void)WriteCopy(Project(TwoGroups, nodes, GroupCritic, "", "sac", "", "", folder));
+    (void)WriteDemonstrations(Project(TwoGroups, nodes, GroupCritic, "", "sac", "", "", folder), world);
+    Project const project(TwoGroups, nodes, GroupCritic, settings, "sac", "", R"("policy": "copy.ppokit", "demonstrations": true)", folder);
+    auto const identity = schema::ArtifactIdentityOf(project.task, project.graphs);
+    auto const play = [](SingleAgentAlgorithm& learner, std::mt19937 game) {
+        std::normal_distribution<float> draw;
+        while (!learner.Full())
+        {
+            Observation const seen{draw(game), draw(game)};
+            Action latent{};
+            double unused = 0.0;
+            learner.Decide(seen.data(), latent.data(), unused, unused, 0);
+            AlgorithmStep step;
+            step.observation = seen.data();
+            step.action = latent.data();
+            step.end = StepEnd::Terminated;
+            step.reward = draw(game);
+            learner.Append(step, 0);
+        }
+        (void)learner.Update();
+    };
+    SacAlgorithm first(project.Setup());
+    play(first, std::mt19937(1));
+    first.SaveTraining(folder / "one", identity);
+    // The same file, continued twice, and once over a learner that already played: the same training.
+    SacAlgorithm second(project.Setup());
+    second.LoadTraining(folder / "one", identity);
+    play(second, std::mt19937(2));
+    second.SaveTraining(folder / "two", identity);
+    first.LoadTraining(folder / "one", identity);
+    Check(first.Remembered() == 7, "a resume forgets what was played and remembers the demonstrations again");
+    play(first, std::mt19937(2));
+    first.SaveTraining(folder / "again", identity);
+    Check(Bytes(folder / "two") == Bytes(folder / "again"), "a training from a copy resumes with its demonstrations, and them alone");
+    Check(Bytes(folder / "one") != Bytes(folder / "two"), "and learns");
+}
+
+void RefusedStarts(fs::path const& folder)
+{
+    fs::create_directories(folder / "demonstrations");
+    std::string const nodes = Actor(Trunk(Hidden) + StateHead);
+    auto const start = [&](std::string const& improve, std::string const& settings = "") {
+        return [=] { SacAlgorithm const learner(Project(TwoGroups, nodes, GroupCritic, settings, "sac", "", improve, folder).Setup()); };
+    };
+    Refuses(start(R"("policy": "copy.ppokit")"), "ppokit-run improve puts the copy there", "a copy that is not there");
+    Project const other(TwoGroups, Actor(Trunk(Hidden + 1) + StateHead), GroupCritic, "", "sac", "", "", folder);
+    SacAlgorithm(other.Setup()).SavePolicy(folder / "copy.ppokit", schema::ArtifactIdentityOf(other.task, other.graphs));
+    Refuses(start(R"("policy": "copy.ppokit")"), "copy.ppokit", "the copy of another network");
+    Refuses(start(R"("demonstrations": true)"), "no demonstration to learn from", "no demonstration");
+    std::string const header = ppokit::demonstrations::HeaderLine(other.task);
+    std::ofstream(folder / "demonstrations" / "mine.csv", std::ios::binary) << header << "\n1,0,0,0,0,0\n1,0,0,0,0,0\n";
+    Refuses(start(R"("demonstrations": true)"), "no columns \"reward\" and \"end\"", "demonstrations without rewards");
+    std::ofstream many(folder / "demonstrations" / "mine.csv", std::ios::binary);
+    many << header << ",reward,end\n";
+    for (int line = 0; line < 9; ++line) many << "1,0,0,0,0,0,1,0\n";
+    many.close();
+    Refuses(start(R"("demonstrations": true)", R"("replay_steps": 8, "minibatch": 2)"), "raise it", "a memory too small for them");
+    start(R"("demonstrations": true)")();
+    for (auto const& [improve, reason] : {std::pair<std::string, std::string>{"", ""}, {R"("demonstrations": false)", "set \"policy\""},
+             {R"("policy": "")", "expected the name"}, {R"("policy": "a", "deviation": 0)", "is outside"},
+             {R"("policy": "a", "critic_updates": 1.5)", "whole number"}, {R"("policy": "a", "polices": 1)", "polices"}})
+    {
+        if (improve.empty()) continue;
+        Refuses(start(improve), reason, "improve {" + improve + "}");
+    }
+    Refuses([&] { (void)schema::ParseTrainingPlan(R"({"schema": "ppokit.train/1", "improve": {"policy": "a", "demonstrations": true}})", "t"); },
+        "PPO learns from what it has just played", "PPO with demonstrations");
+    for (char const* const algorithm : {"dqn", "imitation", "mappo"})
+    {
+        Refuses([&] {
+            (void)schema::ParseTrainingPlan(
+                std::string(R"({"schema": "ppokit.train/1", "algorithm": ")") + algorithm + R"(", "improve": {"policy": "a"}})", "t");
+        }, "does not go on from a copy", algorithm);
+    }
+}
+
 void DamagedFiles(fs::path const& folder)
 {
     Project const project = Pushes(R"("rollout_steps": 16, "random_steps": 0, "gradient_steps": 2, "minibatch": 16)");
@@ -878,15 +1042,20 @@ int main(int count, char** arguments)
         }
         else
         {
-            UpdateFollowsTheFormulas({1, 6, 1, true, 0.0, 0.1});
-            UpdateFollowsTheFormulas({2, 6, 4, true, 0.0, 0.1});
-            UpdateFollowsTheFormulas({3, 6, 4, false, 0.0, 0.1});
-            UpdateFollowsTheFormulas({4, 6, 3, true, 0.05, 0.1});
+            UpdateFollowsTheFormulas({1, 6, 1, true, 0.0, 0.1}, folder);
+            UpdateFollowsTheFormulas({2, 6, 4, true, 0.0, 0.1}, folder);
+            UpdateFollowsTheFormulas({3, 6, 4, false, 0.0, 0.1}, folder);
+            UpdateFollowsTheFormulas({4, 6, 3, true, 0.05, 0.1}, folder);
             // The clamp, apart: the deviation is exp(2), and its weights receive nothing from the first component.
-            UpdateFollowsTheFormulas({5, 6, 2, true, 0.0, 5.0});
-            UpdateFollowsTheFormulas({6, 6, 2, true, 0.0, -30.0});
+            UpdateFollowsTheFormulas({5, 6, 2, true, 0.0, 5.0}, folder);
+            UpdateFollowsTheFormulas({6, 6, 2, true, 0.0, -30.0}, folder);
             // More rows than a pass of the networks.
-            UpdateFollowsTheFormulas({7, 300, 2, true, 0.0, 0.1});
+            UpdateFollowsTheFormulas({7, 300, 2, true, 0.0, 0.1}, folder);
+            UpdateFollowsTheFormulas({8, 6, 2, true, 0.0, 0.0, Start::HeldCopy}, folder / "held");
+            UpdateFollowsTheFormulas({9, 6, 2, true, 0.05, 0.0, Start::CopyAndDemonstrations}, folder / "copy");
+            UpdateFollowsTheFormulas({10, 300, 1, false, 0.0, 0.0, Start::CopyAndDemonstrations}, folder / "large");
+            ImprovedTrainingResumes(folder / "resumed");
+            RefusedStarts(folder / "refused");
             FullMemoryKeepsWholeSteps();
             LearnsAndResumes(folder);
             DamagedFiles(folder);

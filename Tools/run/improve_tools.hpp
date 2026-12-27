@@ -1,0 +1,83 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+/**
+ * @file improve_tools.hpp
+ * @brief From a copy to a training that improves it: the training.json written, and what it replaced, kept.
+ */
+#pragma once
+
+#include "ppokit/schema/block_graph_schema.hpp"
+#include "ppokit/schema/project.hpp"
+#include "ppokit/schema/task_schema.hpp"
+
+#include <filesystem>
+#include <iosfwd>
+#include <string>
+#include <vector>
+
+namespace ppokit::tools {
+
+/** @brief Where `ppokit-run improve` puts the copy, and the training.json that made it: beside the demonstrations. */
+inline constexpr char const* CopyPolicyFile = "demonstrations/copy.ppokit";
+inline constexpr char const* CopyTrainingFile = "demonstrations/copy.training.json";
+
+/** @brief What `ppokit-run improve` was asked. */
+struct ImproveRequest final
+{
+    /** @brief The policy to start from. */
+    std::filesystem::path policy;
+    /** @brief "ppo" or "sac"; empty: the one the networks of the project are made for. */
+    std::string algorithm;
+    /** @brief A training.json whose settings the training takes; empty: the defaults of the algorithm. */
+    std::filesystem::path settings;
+};
+
+/**
+ * @brief Puts the copy in its place and writes the training.json that goes on from it; undoes both unless Keep is called.
+ */
+class PreparedImprovement final
+{
+public:
+    /** @throws std::runtime_error with what to do; the project is then as it was. */
+    PreparedImprovement(schema::Project const& project, schema::TaskSchema const& task, schema::BlockGraphSchema const& graphs,
+        ImproveRequest const& request);
+    ~PreparedImprovement();
+    PreparedImprovement(PreparedImprovement const&) = delete;
+    PreparedImprovement& operator=(PreparedImprovement const&) = delete;
+
+    void Keep() noexcept { kept_ = true; }
+    std::string const& Algorithm() const noexcept { return algorithm_; }
+    /** @brief What was decided and why, for a terminal. */
+    void Describe(std::ostream& stream) const;
+
+private:
+    /** @brief A file as it was. */
+    struct Former final
+    {
+        std::filesystem::path file;
+        bool existed = false;
+        std::string content;
+    };
+
+    void Write(std::filesystem::path const& file, std::string const& content);
+    void Undo() noexcept;
+
+    std::vector<Former> former_;
+    std::string algorithm_;
+    std::string reason_;
+    /** @brief The demonstrations are remembered; else why not, when they could have been. */
+    bool demonstrations_ = false;
+    std::string withoutDemonstrations_;
+    bool defaults_ = false;
+    bool kept_ = false;
+};
+
+/**
+ * @brief Refuses demonstrations whose rewards were counted with other weights than `weights`, those the training starts with.
+ * @details Only for a recording of ppokit-run, which keeps the weights beside it: nothing is known of another file.
+ * @param resumed Warns instead: weights may change during a training.
+ */
+void CheckDemonstratedWeights(schema::Project const& project, schema::TaskSchema const& task, std::vector<double> const& weights,
+    bool resumed);
+
+} // namespace ppokit::tools
