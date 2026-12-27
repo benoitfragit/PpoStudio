@@ -575,7 +575,8 @@ private:
         Totals totals;
         if (demonstrations_ && criticOptimizer_.StepCount() == 0) TeachCritics();
         // Counted in steps of the critics, which a checkpoint keeps: a resume fills its memory again, and goes on from there.
-        bool const held = criticOptimizer_.StepCount() < criticSteps_;
+        // An actor that has started to learn never stops, even when the settings change.
+        bool const held = actorOptimizer_.StepCount() == 0 && criticOptimizer_.StepCount() < criticSteps_;
         for (std::size_t step = 0; step < steps; ++step)
         {
             Draw();

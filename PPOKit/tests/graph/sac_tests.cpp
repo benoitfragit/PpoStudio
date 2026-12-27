@@ -775,6 +775,17 @@ void ImprovedTrainingResumes(fs::path const& folder)
     };
     Check(updatesHeld(0) == 5, "two updates fill the memory, two teach the critics, the fifth moves the actor");
     Check(updatesHeld(2) == 7, "a resume while the memory fills: it fills again, then two for the critics");
+    // Four times more steps per update after a resume: an actor that learns goes on.
+    std::string slower = filling;
+    slower.replace(slower.find("\"gradient_steps\": 4"), 19, "\"gradient_steps\": 1");
+    SacAlgorithm started(Project(TwoGroups, nodes, GroupCritic, slower, "sac", "", R"("policy": "copy.ppokit", "critic_updates": 2)", folder).Setup());
+    for (int update = 1; update <= 5; ++update) play(started, std::mt19937(static_cast<std::uint32_t>(update)));
+    started.SaveTraining(folder / "early", identity);
+    SacAlgorithm faster(alone.Setup());
+    faster.LoadTraining(folder / "early", identity);
+    Numbers const learned = Flat(faster.Actor());
+    for (int update = 6; update <= 8; ++update) play(faster, std::mt19937(static_cast<std::uint32_t>(update)));
+    Check(Flat(faster.Actor()) != learned, "an actor that has started to learn is not held again");
     Check(updatesHeld(3) == 7, "a resume after one update of the critics: one is left");
 }
 

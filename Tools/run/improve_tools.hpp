@@ -34,9 +34,9 @@ struct ImproveRequest final
 };
 
 /**
- * @brief Puts the copy in its place, then, once the caller has checked Plan(), writes the training.json that goes on from it.
- * @details training.json comes last and at once (Commit): a program killed before leaves the training as it was. Without
- * Commit the other files are put back.
+ * @brief Puts the copy in its place, then (WriteTraining) the training.json that goes on from it; puts everything back unless Keep is called.
+ * @details The learner reads its files, and those of the blocks of network.json, in the folder of the project: it can be tried
+ * only once training.json is there.
  */
 class PreparedImprovement final
 {
@@ -50,7 +50,8 @@ public:
 
     /** @brief What training.json will say. */
     schema::TrainingPlan const& Plan() const noexcept { return plan_; }
-    void Commit();
+    void WriteTraining();
+    void Keep() noexcept { kept_ = true; }
     /** @brief What was decided and why, for a terminal. */
     void Describe(std::ostream& stream) const;
 

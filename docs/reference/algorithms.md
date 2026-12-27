@@ -182,7 +182,8 @@ In Studio: **Training > Improve the copy**, then **Train**. The first command ch
 
 It chooses SAC when the critic of `network.json` reads the action, PPO otherwise (`--algorithm` to decide yourself), with the default settings of that algorithm,
 or those of the file given with `--settings`. When you chose Imitation in Studio, the settings of before were kept in `demonstrations/former.training.json`: they are
-taken back if they are for that algorithm. A `deviation` and a `critic_updates` already in those settings are kept. It takes the BEST of the last training if that one
+taken back if they are for that algorithm. What the section `improve` of those settings says is kept, but for `policy`: a `deviation`, a `critic_updates`, or
+`"demonstrations": false` for the copy alone. It takes the BEST of the last training if that one
 copied a teacher; `--policy FILE` (from the folder of the project) names another start. Nothing is written if the project cannot be trained that way: the reason is said instead.
 
 | `"improve"` | Default | What it does |

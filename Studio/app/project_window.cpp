@@ -1092,24 +1092,33 @@ void ProjectWindow::RecordTeacher(std::size_t episodes)
         return;
     }
     std::vector<std::string> arguments{"demonstrate", "--project", project_.root.u8string(), "--episodes", std::to_string(episodes)};
-    AddTaskWeights(arguments);
+    if (!AddTaskWeights(arguments)) return;
     recordingTeacher_ = Start(schema::ProjectCommand::Evaluate, {}, arguments);
     if (recordingTeacher_) Report("The teacher plays " + std::to_string(episodes) + " episodes and is recorded.", false);
 }
 
-void ProjectWindow::AddTaskWeights(std::vector<std::string>& arguments)
+bool ProjectWindow::AddTaskWeights(std::vector<std::string>& arguments)
 {
-    ReadRewardWeights();
-    if (!task_) return;
-    if (std::optional<std::filesystem::path> const file = editor::WriteRewardWeightsForTraining(project_, *task_, true))
-        arguments.insert(arguments.end(), {"--reward-weights", file->u8string()});
+    try
+    {
+        ReadRewardWeights();
+        if (!task_) return true;
+        if (std::optional<std::filesystem::path> const file = editor::WriteRewardWeightsForTraining(project_, *task_, true))
+            arguments.insert(arguments.end(), {"--reward-weights", file->u8string()});
+        return true;
+    }
+    catch (std::exception const& error)
+    {
+        Report(std::string("Nothing was started: ") + error.what(), true);
+        return false;
+    }
 }
 
 bool ProjectWindow::HasCopy() const
 {
     std::error_code unknown;
     runtime::RunLog const* const log = dashboard_ ? dashboard_->Log() : nullptr;
-    return log != nullptr && editor::IsImitationJournal(*log) && std::filesystem::exists(project_.Policy(), unknown);
+    return log != nullptr && editor::IsImitationJournal(*log) && std::filesystem::exists(project_.TrainingPolicy(), unknown);
 }
 
 void ProjectWindow::ImproveCopy()
@@ -1122,7 +1131,7 @@ void ProjectWindow::ImproveCopy()
         return;
     }
     std::vector<std::string> arguments{"improve", "--project", project_.root.u8string()};
-    AddTaskWeights(arguments);
+    if (!AddTaskWeights(arguments)) return;
     improving_ = Start(schema::ProjectCommand::Evaluate, {}, arguments);
     if (improving_) Report("Preparing the training that goes on from the copy.", false);
 }
@@ -1647,7 +1656,8 @@ void ProjectWindow::Poll()
         if (running_) OpenViewer(true);
     }
     StopUnwatchedPlay();
-    auto const timeout = running_ == schema::ProjectCommand::Train
+    // "improve" puts the files back when it is stopped: it is given the time to.
+    auto const timeout = running_ == schema::ProjectCommand::Train || improving_
         ? std::chrono::seconds(launchSettings_.stopTimeoutSeconds) : InteractiveStopTimeout;
     if (stopRequested_ && control_ && control_->LastState() == ipc::State::Saving && !savingAt_)
     {

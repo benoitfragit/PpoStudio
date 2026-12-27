@@ -49,6 +49,15 @@ std::string NotRemembered(schema::Project const& project, schema::TaskSchema con
     return "";
 }
 
+/** @brief The same settings, with the policy that "improve" needs and that is still to be put in its place. */
+std::string WithPolicy(std::string const& text)
+{
+    Json settings = Json::parse(text, nullptr, false);
+    if (!settings.is_object() || !settings.contains("improve") || !settings.at("improve").is_object()) return text;
+    settings["improve"]["policy"] = CopyPolicyFile;
+    return settings.dump();
+}
+
 /** @brief The settings the project had before it copied a teacher, when they are for this algorithm; else empty. */
 std::string FormerSettings(schema::Project const& project, std::string const& algorithm)
 {
@@ -91,7 +100,7 @@ PreparedImprovement::PreparedImprovement(schema::Project const& project, schema:
     Json const copied = Json::parse(current);
     if (!request.settings.empty())
     {
-        std::string const text = ReadFile(request.settings);
+        std::string const text = WithPolicy(ReadFile(request.settings));
         schema::TrainingPlan const given = schema::ParseTrainingPlan(text, request.settings.filename().string());
         if (given.AlgorithmFor(false) != algorithm_)
         {
@@ -115,10 +124,11 @@ PreparedImprovement::PreparedImprovement(schema::Project const& project, schema:
     // How far to try and how long the critic learns alone are settings too: they are kept.
     Json improve = written.contains("improve") ? written.at("improve") : Json::object();
     improve["policy"] = CopyPolicyFile;
+    bool const wanted = !improve.contains("demonstrations") || improve.at("demonstrations") != false;
     improve.erase("demonstrations");
     if (algorithm_ == "sac")
     {
-        withoutDemonstrations_ = NotRemembered(project, task);
+        withoutDemonstrations_ = wanted ? NotRemembered(project, task) : "the settings say \"demonstrations\": false";
         demonstrations_ = withoutDemonstrations_.empty();
         if (demonstrations_) improve["demonstrations"] = true;
     }
@@ -145,10 +155,9 @@ PreparedImprovement::~PreparedImprovement()
     if (!kept_) Undo();
 }
 
-void PreparedImprovement::Commit()
+void PreparedImprovement::WriteTraining()
 {
     Write(training_, text_);
-    kept_ = true;
 }
 
 void PreparedImprovement::Write(fs::path const& file, std::string const& content)
@@ -215,7 +224,8 @@ void CheckDemonstratedWeights(schema::Project const& project, schema::TaskSchema
             text << file.filename().string() << ": its rewards were counted with a weight of " << was << " for " << name
                  << ", and this training gives it " << weights[channel];
             if (!resumed)
-                throw std::runtime_error(text.str() + ": the agent would learn from two different goals. Record the teacher again (ppokit-run demonstrate)");
+                throw std::runtime_error(text.str() + ": the agent would learn from two different goals. Record the teacher again with the weights of the training (ppokit-run demonstrate, "
+                    "with --reward-weights FILE if the training has it)");
             std::cerr << text.str() << ". Record the teacher again before the next new training.\n";
             break;
         }

@@ -371,8 +371,8 @@ private:
     void RecordTeacher(std::size_t episodes);
     /** @brief Runs `ppokit-run improve`: the next training goes on from the copy. */
     void ImproveCopy();
-    /** @brief Adds `--reward-weights` with those of task.json, which the next new training is given too. */
-    void AddTaskWeights(std::vector<std::string>& arguments);
+    /** @brief Adds `--reward-weights` with those of task.json, which the next new training is given too; false, and said, when it cannot. */
+    bool AddTaskWeights(std::vector<std::string>& arguments);
     /** @brief Whether the last run of the project trained a copy. */
     bool HasCopy() const;
     /** @brief The text of task.json as last read. */

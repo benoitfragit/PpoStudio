@@ -787,6 +787,15 @@ void ImprovesACopy(fs::path const& root)
     fs::remove(folder / "weighted.csv");
     fs::remove(folder / "weighted.json");
 
+    // The settings need not name the policy that improve is about to put in its place.
+    WriteJson(root / "ppo.json", Json{{"schema", "ppokit.train/1"}, {"algorithm", "ppo"}, {"improve", {{"deviation", 0.3}}}});
+    Outcome const given = Run("improve --settings \"" + (root / "ppo.json").string() + "\"" + weighted + at);
+    Check(given.code == 0 && ReadJson(project / "training.json").at("improve").at("deviation") == 0.3
+            && Contains(given.output, "--fresh --reward-weights"),
+        "the settings of a file, and the command to go on with: " + given.output);
+    WriteJson(project / "training.json", Json::parse(before));
+    Check(ReadText(project / "training.json") == before, "the settings of the copy again");
+
     // The settings of before the copy, when they are for this algorithm.
     WriteJson(folder / "former.training.json", Json{{"schema", "ppokit.train/1"}, {"ppo", {{"gamma", 0.9}}},
         {"improve", {{"policy", "elsewhere.ppokit"}, {"deviation", 0.1}, {"critic_updates", 2}}}});
