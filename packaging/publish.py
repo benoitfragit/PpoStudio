@@ -3,9 +3,10 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Gives the sixteen packages of a version to the website: python3 packaging/publish.py DIR [--check]
 
-1. checks that DIR holds the sixteen archives and that each is the file of its catalog entry;
+1. checks that DIR holds the sixteen archives, that each is the file of its catalog entry, and that the audit passed;
 2. creates the release v<version> of ppostudio-production with them (a draft until every file is there);
-3. replaces site/releases.json there: the site then offers this version, and no older one.
+3. replaces site/quality.json, the results of the audit, then site/releases.json there: the site then offers this version,
+   and no older one.
 
 It needs the GitHub CLI, with GH_TOKEN allowed to write the contents of ppostudio-production. After a failure, "Re-run
 failed jobs" finishes the work with the same archives: a published release is never changed. --check stops after 1.
@@ -23,6 +24,7 @@ from package import SOURCES, version_of_the_sources
 
 REPOSITORY = "benoitfragit/ppostudio-production"
 CATALOG = f"repos/{REPOSITORY}/contents/site/releases.json"
+QUALITY = f"repos/{REPOSITORY}/contents/site/quality.json"
 
 
 def gh(*arguments, given=None, may_fail=False):
@@ -47,6 +49,18 @@ def packages_in(folder, version):
             raise SystemExit(f"{file.name} is not the file of its entry: nothing is published")
         entries.append(entry)
     return entries
+
+
+def audit_in(folder, version):
+    """The results of the audit of these packages, as the site shows them."""
+    file = folder / "quality.json"
+    if not file.is_file():
+        raise SystemExit("quality.json is missing, the packages were not audited: nothing is published")
+    text = file.read_text(encoding="utf-8")
+    result = json.loads(text)
+    if result["version"] != version or not result["passed"]:
+        raise SystemExit(f"quality.json is not the audit passed by {version}: nothing is published")
+    return text
 
 
 def refuse_older(version):
@@ -91,16 +105,24 @@ def numbers(version):
     return [int(number) for number in version.split(".")]
 
 
+def replace(address, text, message):
+    """Puts a file of the site; False when it holds that already."""
+    current = gh("api", address, may_fail=True)
+    change = {"message": message, "content": base64.b64encode(text.encode()).decode()}
+    if current:
+        current = json.loads(current)
+        if base64.b64decode(current["content"]).decode("utf-8") == text:
+            return False
+        change["sha"] = current["sha"]
+    gh("api", "-X", "PUT", address, "--input", "-", given=json.dumps(change))
+    return True
+
+
 def publish_catalog(version, entries):
     lines = ",\n".join(f"  {json.dumps(entry)}" for entry in entries)
     catalog = f'{{"schema": 2, "packages": [\n{lines}\n]}}\n'
-    current = json.loads(gh("api", CATALOG))
-    if base64.b64decode(current["content"]).decode("utf-8") == catalog:
-        print("the site already offers this version")
-        return
-    change = {"message": f"Offer PPOStudio {version}", "content": base64.b64encode(catalog.encode()).decode(), "sha": current["sha"]}
-    gh("api", "-X", "PUT", CATALOG, "--input", "-", given=json.dumps(change))
-    print("the catalog of the site is replaced")
+    replaced = replace(CATALOG, catalog, f"Offer PPOStudio {version}")
+    print("the catalog of the site is replaced" if replaced else "the site already offers this version")
 
 
 def main():
@@ -110,10 +132,12 @@ def main():
     arguments = parser.parse_args()
     version = version_of_the_sources()
     entries = packages_in(arguments.folder, version)
-    print(f"the {len(entries)} packages of {version} are complete")
+    quality = audit_in(arguments.folder, version)
+    print(f"the {len(entries)} packages of {version} are complete, and passed the audit")
     if not arguments.check:
         refuse_older(version)
         publish_release(arguments.folder, version, entries)
+        replace(QUALITY, quality, f"Show the audit of PPOStudio {version}")
         publish_catalog(version, entries)
 
 

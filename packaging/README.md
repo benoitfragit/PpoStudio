@@ -9,8 +9,9 @@ the **SDK** (the runtime, plus what a game in C++ needs), for Windows and Linux,
 1. Put the version in `CMakeLists.txt` and its notes in `docs/releases/<version>.md`, and merge.
 2. Push the tag `v<version>` on `main`.
 
-The workflow builds the archives, uses each one on a machine without the sources, puts them in a release of
-`ppostudio-production`, then replaces the catalog of the website. It needs the secret `PPOSTUDIO_PRODUCTION_TOKEN`: a fine-grained
+The workflow builds the archives, uses each one on a machine without the sources, [audits](../docs/reference/audit.md) the SDK, puts
+them in a release of `ppostudio-production`, then replaces the results of the audit and the catalog on the website. When a check
+fails, nothing is published. It needs the secret `PPOSTUDIO_PRODUCTION_TOKEN`: a fine-grained
 token with *Contents: read and write* on `ppostudio-production` alone. When it expires, the first job says so.
 
 *Settings > Releases > Enable release immutability* of `ppostudio-production`, turned on before the tag, locks the files of each new
@@ -29,6 +30,7 @@ which a version already published refuses.
 | [sbom.py](sbom.py) | writes `share/doc/PPOStudio/sbom.spdx.json` in each archive: the components, their versions and licences, in SPDX 2.3. A dependency it does not know stops the packaging |
 | [try_package.py](try_package.py) | uses an archive as a newcomer does |
 | [pong.md](pong.md) | the `README.md` of the Pong example in the archives |
+| [audit.py](../tests/audit/audit.py) | audits the SDK, and writes the `quality.json` that the website shows |
 | [publish.py](publish.py) | gives them to `ppostudio-production` |
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit

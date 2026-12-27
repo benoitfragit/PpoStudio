@@ -20,6 +20,7 @@
 #include "assistant_xray.hpp"
 
 #include "ppokit/artifacts/atomic_file.hpp"
+#include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/component/native_module.hpp"
 #include "ppokit/editor/curriculum_document.hpp"
 #include "ppokit/editor/number_text.hpp"
@@ -96,6 +97,12 @@ void RequireNewSuiteName(std::vector<std::filesystem::path> const& files, std::v
         throw std::runtime_error(files.at(former).string() + " and " + files.at(suites.size() - 1).filename().string()
             + " both name their suite '" + suites.back().name + "': give each its own \"suite\" name, or remove one");
     }
+}
+
+std::vector<std::filesystem::path> TrainingOutputs(schema::Project const& project)
+{
+    return {project.Checkpoints() / "generation.json", project.LatestCheckpoint(), project.TrainingPolicy(),
+        project.Journal()};
 }
 
 void WriteText(std::filesystem::path const& path, std::string const& text, char const* what)
@@ -2548,6 +2555,23 @@ fs::path ExportedPolicy(schema::Project const& project, std::string const& model
     return project.TrainingPolicy();
 }
 
+/**
+ * @brief Refuses the latest policy of the project when it is not the one its training saved, as play and eval do.
+ * @details A BEST is compared with its record when it is read; any other file has nothing to be compared with.
+ */
+void RequirePublishedPolicy(schema::Project const& project, fs::path const& policy)
+{
+    fs::path const latest = project.TrainingPolicy();
+    if (!fs::is_regular_file(latest) || !fs::equivalent(policy, latest)) return;
+    runtime::ReadPublished(project, TrainingOutputs(project), [&project, &latest] {
+        auto const generation = runtime::ReadPublicationManifest(project);
+        if (generation && artifacts::Sha256OfFile(latest) != generation->policyDigest)
+        {
+            throw std::runtime_error("generation digest mismatch for " + latest.string());
+        }
+    });
+}
+
 char UpperLetter(char letter) noexcept
 {
     return letter >= 'a' && letter <= 'z' ? static_cast<char>(letter - 'a' + 'A') : letter;
@@ -2633,6 +2657,7 @@ int Export(int argc, char** argv)
     {
         throw std::runtime_error("no policy at " + setup.policyFile.string() + ": train the project first");
     }
+    RequirePublishedPolicy(project, setup.policyFile);
     setup.prefix = prefix.empty() ? std::string(DefaultPolicyExportPrefix) : prefix;
     fs::path const stem = output.parent_path() / output.stem();
     fs::path test = stem;

@@ -408,6 +408,15 @@ jobs:
             echo "the library beside project.json is still the one built before the edit" >&2; exit 1
           fi
 
+      # Shorter than before a publication (packages.yml), so that a defect is seen before the tag.
+      - name: Audit the installation (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/audit"
+          "$RUNNER_TEMP/audit/bin/pip" install --quiet --extra-index-url https://download.pytorch.org/whl/cpu \
+            -r tests/audit/requirements.txt
+          "$RUNNER_TEMP/audit/bin/python" tests/audit/audit.py "$RUNNER_TEMP/ppostudio" --short
+
       # Validate the installed Pong project with the build registry unavailable.
       - name: Train the Pong example with the installed ppokit-run
         shell: bash
