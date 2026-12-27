@@ -162,9 +162,9 @@ void DrawFigure(char const* caption, OverviewFigure const& figure)
 }
 
 /** @brief The curve of the mean episode reward, without legend: its caption says what it is. */
-void DrawCurve(editor::Series const& series)
+void DrawCurve(editor::Series const& series, char const* title)
 {
-    ImGui::TextColored(MutedText, "Mean episode reward");
+    ImGui::TextColored(MutedText, "%s", title);
     float const height = CurveHeight * ImGui::GetFontSize() / StudioFontSize;
     constexpr ImPlotFlags flags = ImPlotFlags_NoLegend | ImPlotFlags_NoMenus | ImPlotFlags_NoBoxSelect
         | ImPlotFlags_NoMouseText;
@@ -174,7 +174,7 @@ void DrawCurve(editor::Series const& series)
     }
     ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
     ImPlot::SetNextLineStyle(PrimaryAccent);
-    PlotCurve("Mean episode reward", series);
+    PlotCurve(title, series);
     ImPlot::EndPlot();
 }
 
@@ -748,7 +748,7 @@ OverviewClick DrawOverview(OverviewModel const& model, OverviewState& state)
         {
             if (model.journal)
             {
-                DrawCurve(model.meanReturn);
+                DrawCurve(model.meanReturn, model.curveTitle);
             }
             DrawFigures(model);
             if (model.curriculum)

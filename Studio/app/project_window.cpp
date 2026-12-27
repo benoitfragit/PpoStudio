@@ -23,6 +23,7 @@
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/component/native_module.hpp"
+#include "ppokit/core/imitation_settings.hpp"
 #include "ppokit/eval/best_store.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/task_schema.hpp"
@@ -57,6 +58,8 @@ constexpr float ConsoleSearchWidthInEms = 16.F;
 constexpr auto InteractiveStopTimeout = std::chrono::seconds(2);
 /** @brief How often the "where Train starts from" line is read again from the disk. */
 constexpr auto TrainStartPeriod = std::chrono::seconds(1);
+/** @brief Time between two looks at the folder of the demonstrations. */
+constexpr auto DemonstrationsPeriod = std::chrono::seconds(1);
 /** @brief How often the Time machine checks again that the project has a viewer and a Visualiseur. */
 constexpr auto ReplayViewerPeriod = std::chrono::seconds(2);
 /** @brief Exit code of ppokit-run eval when a suite is not passed (Tools/run/main.cpp). */
@@ -1081,6 +1084,18 @@ void ProjectWindow::RecordXray(std::string const& suite)
     if (!recordingXray_) dashboard_->XrayRecorded();
 }
 
+void ProjectWindow::RecordTeacher(std::size_t episodes)
+{
+    if (std::filesystem::path(schema::CommandExecutable(project_, schema::ProjectCommand::Evaluate)).stem() != "ppokit-run")
+    {
+        Report("A teacher is recorded by ppokit-run: this project evaluates with its own program.", true);
+        return;
+    }
+    recordingTeacher_ = Start(schema::ProjectCommand::Evaluate, {},
+        {"demonstrate", "--project", project_.root.u8string(), "--episodes", std::to_string(episodes)});
+    if (recordingTeacher_) Report("The teacher plays " + std::to_string(episodes) + " episodes and is recorded.", false);
+}
+
 bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& suite, std::vector<std::string> const& instead)
 {
     Poll();
@@ -1625,7 +1640,7 @@ void ProjectWindow::Poll()
         console_.Add("< exit code " + std::to_string(code));
         if (*running_ == schema::ProjectCommand::Train) StartOverOnlyOnce();
         std::string const what = timelineRunning_ ? "The timeline build"
-            : (trialRunning_ ? "The trial" : tuneRunning_ ? "The search of settings" : *running_ == schema::ProjectCommand::Inference ? "Play" : schema::CommandName(*running_));
+            : (recordingTeacher_ ? "The recording of the teacher" : trialRunning_ ? "The trial" : tuneRunning_ ? "The search of settings" : *running_ == schema::ProjectCommand::Inference ? "Play" : schema::CommandName(*running_));
         ReportEnd(what, code);
         if (escalated_) Report(what + " exceeded its stop timeout and was terminated.", true);
         playWatched_ = false;
@@ -1639,6 +1654,7 @@ void ProjectWindow::Poll()
         control_.reset();
         if (*running_ == schema::ProjectCommand::Train) dashboard_->TrainingEnded();
         if (std::exchange(recordingXray_, false)) dashboard_->XrayRecorded();
+        if (std::exchange(recordingTeacher_, false)) demonstrationsReadAt_.reset();
         if (evaluation_ && *running_ != schema::ProjectCommand::Inference && !timelineRunning_ && !tuneRunning_)
         {
             dashboard_->Refresh();
@@ -1986,7 +2002,15 @@ OverviewModel ProjectWindow::Overview() const
             model.when = WhenText(now - static_cast<std::time_t>(age.count()), now);
         }
         model.duration = editor::FormatDuration(log->updates.back().elapsedSeconds);
-        model.meanReturn = editor::ReturnSeries(*log);
+        if (editor::IsImitationJournal(*log))
+        {
+            model.meanReturn = editor::MetricSeries(*log, "agreement");
+            model.curveTitle = "Agreement with the teacher";
+        }
+        else
+        {
+            model.meanReturn = editor::ReturnSeries(*log);
+        }
     }
     model.latest = LatestFigure(latest, trainStartMode_, curriculumCompleted_);
     model.evaluation = EvaluationFigure(model.journal ? *log : none);
@@ -2675,6 +2699,10 @@ void ProjectWindow::ReportEnd(std::string const& what, int code)
         // Whether the test passed is not the question: the page says what the X-ray shows.
         Report("X-ray recorded.", false);
     }
+    else if (recordingTeacher_ && !userStopped_ && code == 0)
+    {
+        Report("The teacher is recorded: Train copies it.", false);
+    }
     else if (code == 0)
     {
         Report(userStopped_ ? what + " stopped, as you asked." : training ? TrainingEndText(what, false) : what + " finished.",
@@ -2902,7 +2930,7 @@ void ProjectWindow::DrawSectionIssues()
             {
                 ImGui::SameLine();
                 ImGui::BeginDisabled(ConfigurationLocked());
-                if (ImGui::SmallButton("Fix")) Repair(issue.fix);
+                if (ImGui::SmallButton(issue.fix == editor::ReadinessFix::RecordTeacher ? "Record the teacher" : "Fix")) Repair(issue.fix);
                 ImGui::EndDisabled();
             }
             if (!issue.command.empty())
@@ -3176,7 +3204,10 @@ void ProjectWindow::DrawTraining()
         std::vector<std::string> const console = tuneRunning_
             ? ConsoleSince(trialRunning_ ? TrialCommandWord : TuneCommandWord) : std::vector<std::string>();
         context.console = tuneRunning_ ? &console : nullptr;
+        training_->SetDemonstrations({DemonstrationsNow(), recordingTeacher_,
+            ConfigurationLocked() ? "A program is running: the teacher can be recorded when it has ended." : std::string()});
         std::optional<TuneAction> const asked = training_->Draw(context);
+        if (std::optional<std::size_t> const episodes = training_->Demonstrations().TakeRequest()) RecordTeacher(*episodes);
         if (asked == std::optional<TuneAction>(TuneAction::Search))
         {
             LaunchTune();
@@ -3236,7 +3267,28 @@ std::vector<editor::ReadinessProblem> ProjectWindow::ProblemsOfAlgorithm() const
     if (!task_ || !training_) return {};
     // A network compiled into its program is neither judged nor repaired here.
     editor::GraphDocument const* const network = network_ && project_.networkEditable ? &network_->Document() : nullptr;
-    return editor::ReadinessProblems(training_->Document().Algorithm(), *task_, TaskText(), network);
+    return editor::ReadinessProblems(training_->Document().Algorithm(), *task_, TaskText(), network, DemonstrationsNow());
+}
+
+editor::DemonstrationSummary const* ProjectWindow::DemonstrationsNow() const
+{
+    if (!task_ || !training_) return nullptr;
+    editor::AlgorithmEntry const* const algorithm = training_->Document().Algorithm();
+    if (!editor::CopiesATeacher(algorithm)) return nullptr;
+    // The setting changes the count kept aside at once; the folder is looked at from time to time.
+    auto const every = static_cast<std::size_t>(
+        training_->Document().OwnValue(static_cast<std::size_t>(core::ImitationParameter::ValidationEvery)));
+    auto const now = std::chrono::steady_clock::now();
+    std::string const wanted = std::to_string(every) + "\n" + TaskText() + "\n";
+    bool const sameQuestion = demonstrationsReadFrom_.compare(0, wanted.size(), wanted) == 0;
+    if (demonstrationsReadAt_ && sameQuestion && (recordingTeacher_ || now - *demonstrationsReadAt_ < DemonstrationsPeriod))
+        return &demonstrations_;
+    demonstrationsReadAt_ = now;
+    std::string from = wanted + editor::DemonstrationStamp(project_.root);
+    if (from == demonstrationsReadFrom_) return &demonstrations_;
+    demonstrationsReadFrom_ = std::move(from);
+    demonstrations_ = editor::ReadDemonstrations(project_.root, *task_, every);
+    return &demonstrations_;
 }
 
 bool ProjectWindow::RefuseUnreadyAlgorithm()
@@ -3252,6 +3304,11 @@ void ProjectWindow::Repair(editor::ReadinessFix fix)
 {
     if (ConfigurationLocked() || !task_)
     {
+        return;
+    }
+    if (fix == editor::ReadinessFix::RecordTeacher)
+    {
+        RecordTeacher(training_ ? training_->Demonstrations().Episodes() : std::size_t{DemonstrationPanel::DefaultEpisodes});
         return;
     }
     if (fix == editor::ReadinessFix::TanhActions)

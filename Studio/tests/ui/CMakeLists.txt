@@ -33,6 +33,11 @@ target_link_libraries(PPOKitStudioSacTests PRIVATE ppokit_studio_view)
 target_compile_definitions(PPOKitStudioSacTests PRIVATE PPOKIT_CART_PROJECT="${PROJECT_SOURCE_DIR}/examples/cart")
 add_test(NAME PPOKitStudioSacTests COMMAND PPOKitStudioSacTests)
 set_tests_properties(PPOKitStudioSacTests PROPERTIES SKIP_RETURN_CODE 77)
+# Copying a teacher in the window: what is missing, the files found, on a copy of the cart example.
+add_executable(PPOKitStudioImitationTests imitation_view_tests.cpp)
+target_link_libraries(PPOKitStudioImitationTests PRIVATE ppokit_studio_view)
+target_compile_definitions(PPOKitStudioImitationTests PRIVATE PPOKIT_CART_PROJECT="${PROJECT_SOURCE_DIR}/examples/cart")
+add_test(NAME PPOKitStudioImitationTests COMMAND PPOKitStudioImitationTests)
 # The project window and its overview run headless on a copy of the reach project.
 add_executable(PPOKitStudioProjectTests project_window_tests.cpp)
 target_link_libraries(PPOKitStudioProjectTests PRIVATE ppokit_studio_view nlohmann_json::nlohmann_json)

@@ -365,6 +365,10 @@ private:
     void ForgetPages();
     /** @brief Why the algorithm chosen cannot train the project; empty for a project ready for it. */
     std::vector<editor::ReadinessProblem> ProblemsOfAlgorithm() const;
+    /** @brief What the project has to copy, read again when its files change; null unless its algorithm copies a teacher. */
+    editor::DemonstrationSummary const* DemonstrationsNow() const;
+    /** @brief Runs `ppokit-run demonstrate`: the teacher of the environment plays and is recorded. */
+    void RecordTeacher(std::size_t episodes);
     /** @brief The text of task.json as last read. */
     std::string const& TaskText() const;
     /** @brief Takes task.json as the studio just wrote it, without forgetting any page. */
@@ -840,6 +844,12 @@ private:
     bool curriculumCompleted_ = false;
     /** @brief The evaluation that runs records the X-ray "Check evaluation X-ray" asked for. */
     bool recordingXray_ = false;
+    /** @brief The evaluation that runs is the teacher being recorded (RecordTeacher). */
+    bool recordingTeacher_ = false;
+    /** @brief The demonstrations as last read, and what they were read from (DemonstrationsNow). */
+    mutable editor::DemonstrationSummary demonstrations_;
+    mutable std::string demonstrationsReadFrom_;
+    mutable std::optional<std::chrono::steady_clock::time_point> demonstrationsReadAt_;
     /** @brief Position and size of this window when the player was placed over its right; none for another viewer. */
     std::optional<ImVec4> playerWindow_;
     /** @brief The live viewer opens once the replay one it replaces is closed. */

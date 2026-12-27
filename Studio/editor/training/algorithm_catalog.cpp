@@ -13,6 +13,7 @@
 #include <cmath>
 #include <iomanip>
 #include <sstream>
+#include <string_view>
 
 namespace ppokit::editor {
 namespace {
@@ -169,6 +170,11 @@ std::vector<AlgorithmEntry> const& AlgorithmCatalog()
             &CheckImitation, &RefuseImitation},
     };
     return entries;
+}
+
+bool CopiesATeacher(AlgorithmEntry const* algorithm)
+{
+    return algorithm != nullptr && std::string_view(algorithm->name) == "imitation";
 }
 
 } // namespace ppokit::editor

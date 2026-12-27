@@ -37,6 +37,7 @@
 #include "ppokit/editor/run_compare.hpp"
 #include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/run_log_follower.hpp"
+#include "ppokit/editor/imitation_progress.hpp"
 #include "ppokit/editor/run_series.hpp"
 #include "ppokit/ipc/control.hpp"
 #include "ppokit/runtime/run_log.hpp"
@@ -182,6 +183,8 @@ private:
     void DrawRewards();
     /** @brief The return per episode: its latest value, what its trend means, its curve. */
     void DrawReturn();
+    /** @brief For imitation, in place of the rewards: its score on the tests, beside that of its teacher. */
+    void DrawCopy();
     /** @brief "Where the return comes from": share, reward per episode and weight of each channel. */
     void DrawBreakdown();
     void DrawChannelRow(std::size_t channel, bool editable);
@@ -258,6 +261,9 @@ private:
     std::vector<bool> visible_;
     std::vector<editor::Series> rewardSeries_;
     editor::Series returnSeries_;
+    /** @brief The run copies a teacher (imitation), and its score once it was tested. */
+    bool copies_ = false;
+    std::optional<editor::CopyScore> copyScore_;
     std::vector<editor::Series> metricSeries_;
     std::vector<editor::HealthCard> health_;
     editor::RunSummary summary_;

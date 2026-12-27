@@ -239,7 +239,7 @@ std::vector<ReadinessProblem> ReadinessProblems(AlgorithmEntry const* algorithm,
             }
         }
     }
-    if (shown != nullptr && std::string_view(algorithm->name) == "imitation")
+    if (shown != nullptr && CopiesATeacher(algorithm))
     {
         if (!shown->problem.empty())
         {

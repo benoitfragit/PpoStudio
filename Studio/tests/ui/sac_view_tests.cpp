@@ -78,8 +78,9 @@ void MapsAndRefusals(std::filesystem::path const& folder)
     std::size_t index = 0;
     for (editor::AlgorithmEntry const& entry : editor::AlgorithmCatalog())
     {
-        bool const sac = std::string(entry.name) == "sac";
-        Check(window.Training()->Refusal(index).empty() == sac,
+        // DQN chooses among a few actions: it is the one that cannot push by any amount.
+        bool const continuous = std::string(entry.name) != "dqn";
+        Check(window.Training()->Refusal(index).empty() == continuous,
             std::string(entry.name) + ": offered for a continuous action only when it can learn it");
         ++index;
     }

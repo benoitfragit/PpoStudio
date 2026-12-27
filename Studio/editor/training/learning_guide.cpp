@@ -228,11 +228,6 @@ double OwnSetting(AlgorithmEntry const& algorithm, std::vector<double> const& va
     return 0.0;
 }
 
-bool Imitates(AlgorithmEntry const& algorithm)
-{
-    return std::string_view(algorithm.name) == "imitation";
-}
-
 /** @brief The copy of a teacher: what it shows, what the network answers, and the check on what it did not see. */
 std::vector<GuideBox> ImitationPipeline(AlgorithmEntry const& algorithm, std::vector<double> const& values)
 {
@@ -267,7 +262,7 @@ bool TrainsAPolicyApart(AlgorithmEntry const& algorithm)
 
 std::vector<GuideBox> ReplayPipeline(AlgorithmEntry const& algorithm, std::vector<double> const& values)
 {
-    if (Imitates(algorithm)) return ImitationPipeline(algorithm, values);
+    if (CopiesATeacher(&algorithm)) return ImitationPipeline(algorithm, values);
     auto const number = [&](std::string_view name) { return OwnSetting(algorithm, values, name); };
     auto const whole = [&](std::string_view name) { return Whole(static_cast<std::size_t>(number(name))); };
     bool const sac = TrainsAPolicyApart(algorithm);
@@ -317,7 +312,7 @@ std::string ReplaySentence(AlgorithmEntry const& algorithm, std::vector<double> 
     auto const whole = [&](std::string_view name) {
         return Whole(static_cast<std::size_t>(OwnSetting(algorithm, values, name)));
     };
-    if (Imitates(algorithm))
+    if (CopiesATeacher(&algorithm))
     {
         return "Each update corrects the network " + whole("gradient_steps") + " times, each time on " + whole("minibatch")
             + " decisions of the teacher.";

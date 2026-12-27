@@ -116,6 +116,8 @@ struct OverviewModel final
     std::string duration;
     /** @brief Mean episode return, update by update. */
     editor::Series meanReturn;
+    /** @brief What that curve shows: the agreement with the teacher for imitation, which plays no episode. */
+    char const* curveTitle = "Mean episode reward";
     OverviewFigure best;
     OverviewFigure latest;
     OverviewFigure evaluation;
