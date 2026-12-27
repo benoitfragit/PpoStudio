@@ -152,8 +152,8 @@ public:
         : observationSize_(RequirePositive(observationSize)), actionSize_(RequirePositive(actionSize)),
           settings_(core::ValidatePpoSettings(settings)), actor_(std::move(actor)), critic_(std::move(critic)),
           distribution_(std::move(layout.heads), actionSize_, observationSize_),
-          actorInputs_(std::move(layout.actorInputs), observationSize_),
-          criticInputs_(std::move(layout.criticInputs), observationSize_), rng_(settings.seed),
+          actorInputs_(std::move(layout.actorInputs), observationSize_), criticReadsAction_(layout.CriticReadsAction()),
+          criticInputs_(std::move(layout.criticInputs), observationSize_ + (criticReadsAction_ ? actionSize_ : 0)), rng_(settings.seed),
           valueNormalizer_(settings.valueNormalization), actorLearningRate_(settings.actorLearningRate),
           entropyCoefficient_(settings.entropyCoefficient),
           observationNormalizer_(std::move(layout.observationNormalization))
@@ -166,7 +166,7 @@ public:
         }
         normalizedObservation_.assign(observationNormalizer_.Enabled() ? observationSize_ : 0, 0.F);
         actorStateSize_ = actor_.StateSize();
-        criticStateSize_ = critic_.StateSize();
+        criticStateSize_ = criticReadsAction_ ? 0 : critic_.StateSize();
         recurrent_ = actorStateSize_ != 0 || criticStateSize_ != 0;
         ReserveEnvironments(1);
         CheckLayout();
@@ -260,8 +260,11 @@ public:
         distribution_.Mode(action);
     }
 
+    /** @brief True when the critic values an action (SAC): this learner then plays the policy, and only that. */
+    bool CriticReadsAction() const noexcept { return criticReadsAction_; }
+
     /**
-     * @brief Critic value of observationSize values.
+     * @brief Critic value of observationSize values; 0 when CriticReadsAction.
      * @details During collection the critic is asked twice for the same state: as the next
      * value of a step, then as the value of the following decision. The last answer is kept
      * and returned for the same observation (bit for bit) while the critic cannot have
@@ -386,6 +389,11 @@ public:
         if (!buffer.Full())
         {
             throw std::invalid_argument("PPOKit graph learner: an update requires a full rollout");
+        }
+        if (criticReadsAction_)
+        {
+            throw std::invalid_argument("PPOKit graph learner: PPO does not train a critic that reads the action "
+                                        "(\"from\": \"action\" in network.json)");
         }
         if (buffer[0].observation.size() != observationSize_ || buffer[0].action.size() != actionSize_)
         {
@@ -862,6 +870,10 @@ private:
         std::size_t count)
     {
         std::size_t next = 0;
+        if (criticReadsAction_)
+        {
+            for (; next < count; ++next) values[next] = EvaluateCritic(observations[next]);
+        }
         while (next < count)
         {
             // The observations of this pass: those whose value is not kept, up to a batch of them.
@@ -911,6 +923,7 @@ private:
     double EvaluateCritic(float const* observation)
     {
         RequireFinite(observation);
+        if (criticReadsAction_) return 0.0;
         ++criticEvaluations_;
         // Collection, the GAE and the bootstrap read values in the environment's scale.
         return RequireFiniteValue(valueNormalizer_.Denormalize(critic_.Forward(criticInputs_.Bind(NetworkInput(observation))).values[0]));
@@ -2094,6 +2107,7 @@ private:
     /** @brief Joint distribution of the action, bound by RunActor to the last actor forward pass. */
     heads::ActionDistribution<double> distribution_;
     InputBinder actorInputs_;
+    bool criticReadsAction_ = false;
     InputBinder criticInputs_;
     HeadNode* gaussianHead_ = nullptr;
     /** @brief Index of the Bernoulli and categorical heads among the actor outputs. */
