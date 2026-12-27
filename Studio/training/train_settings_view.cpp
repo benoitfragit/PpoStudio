@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <exception>
 #include <iomanip>
 #include <optional>
@@ -553,7 +554,11 @@ namespace {
 /** @brief A number typed, halved or doubled; true when it changed. */
 bool DrawFactorField(double& value, float width, char const* format)
 {
-    ImGui::SetNextItemWidth(width - ImGui::GetFontSize() * FactorButtonsInEms);
+    // A long number, a replay memory of a million steps, widens its field rather than being cut.
+    std::array<char, 32> text{};
+    std::snprintf(text.data(), text.size(), format, value);
+    float const needed = ImGui::CalcTextSize(text.data()).x + ImGui::GetStyle().FramePadding.x * 2.F;
+    ImGui::SetNextItemWidth(std::max(width - ImGui::GetFontSize() * FactorButtonsInEms, needed));
     bool changed = NumberField("##value", value, format);
     ImGui::SameLine();
     if (ImGui::SmallButton("/2"))

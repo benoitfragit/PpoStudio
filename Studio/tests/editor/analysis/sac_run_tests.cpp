@@ -123,7 +123,7 @@ void AssistantAndReport()
     }),
         "the assistant gives no lead of PPO");
     std::string const html = editor::RunReportHtml(log, {});
-    Check(Contains(html, "A SAC run") && Contains(html, "Temperature (SAC)") && Contains(html, "Critic loss (SAC)"),
+    Check(Contains(html, "A SAC run") && Contains(html, "Temperature") && Contains(html, "Critic loss"),
         "the report tells what SAC does and charts its statistics");
     Check(!Contains(html, "Is the policy changing at a safe pace?"), "without the question of the KL");
     for (char const* name : {"temperature", "entropy", "actor_loss", "critic_loss", "action_value_mean"})

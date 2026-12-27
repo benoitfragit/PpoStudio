@@ -793,6 +793,16 @@ void SayDiverged(LearningQuestion& question)
     question.setting = "actor_learning_rate";
 }
 
+/** @brief A value and its trend in one word: two figures of SAC stand side by side. */
+std::string ShortFigure(std::vector<double> const& values)
+{
+    if (!std::isfinite(values.back())) return NotANumber;
+    Trend const trend = TrendOf(values);
+    char const* const word = trend == Trend::Up ? " \xC2\xB7 rising" : trend == Trend::Down ? " \xC2\xB7 falling"
+        : trend == Trend::Flat ? " \xC2\xB7 steady" : "";
+    return Format(values.back()) + word;
+}
+
 /** @brief The exploration of SAC: its temperature, and the entropy it holds. */
 std::optional<LearningQuestion> SacExplorationQuestion(runtime::RunLog const& log)
 {
@@ -812,9 +822,7 @@ std::optional<LearningQuestion> SacExplorationQuestion(runtime::RunLog const& lo
     {
         LearningFigure figure;
         figure.metric = name;
-        figure.text = std::isfinite(values->back())
-            ? Format(values->back()) + " \xC2\xB7 " + TrendWords(TrendOf(*values))
-            : std::string(NotANumber);
+        figure.text = ShortFigure(*values);
         question.figures.push_back(std::move(figure));
     }
     if (card->health == Health::Problem)
@@ -845,9 +853,7 @@ std::optional<LearningQuestion> SacCriticQuestion(runtime::RunLog const& log)
         if (values.empty()) continue;
         LearningFigure figure;
         figure.metric = name;
-        figure.text = std::isfinite(values.back())
-            ? Format(values.back()) + " \xC2\xB7 " + TrendWords(TrendOf(values))
-            : std::string(NotANumber);
+        figure.text = ShortFigure(values);
         if (bound && std::string_view(name) == "action_value_mean")
         {
             figure.reference = bound->reachable;
