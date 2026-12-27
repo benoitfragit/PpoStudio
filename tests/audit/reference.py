@@ -3,17 +3,21 @@
 """One training update of PPOStudio, compared with known implementations.
 
 PPOStudio and a reference start from the same weights and learn from the same steps. The reference is the unmodified code of
-Stable-Baselines3 for PPO and DQN. The networks that it does not offer, and MAPPO, use the formulas written here, with the
-layers, the derivatives and the Adam of PyTorch in double precision. The figure is the distance between the two sets of weights
+Stable-Baselines3 for PPO, DQN and SAC. What it does not offer, and MAPPO, use the formulas written here, with the layers,
+the derivatives and the Adam of PyTorch in double precision. The figure is the distance between the two sets of weights
 after the update, divided by the length of the update: 1e-6 says that both moved the same way to one part in a million.
 
 A comparison that cannot fail proves nothing: `wrong_variants` puts known mistakes into the reference, which must show.
+
+`python3 tests/audit/reference.py` needs no PPOStudio: it compares the two references of SAC with each other.
 """
 
 import ctypes
 import json
+import math
 import subprocess
 import types
+from unittest import mock
 
 import numpy as np
 import torch
@@ -183,7 +187,7 @@ def write_json(file, value):
     file.write_text(json.dumps(value, indent=1), encoding="utf-8")
 
 
-def write_project(folder, chosen, algorithm, settings):
+def write_project(folder, chosen, algorithm, settings, network=None):
     folder.mkdir(parents=True)
     last = list(chosen.nodes)[-1]
 
@@ -194,7 +198,7 @@ def write_project(folder, chosen, algorithm, settings):
     write_json(folder / "task.json", {
         "schema": "ppokit.task/1", "name": "audit", "namespace": "audit", "observation": {"x": chosen.observation},
         "actions": chosen.actions, "rewards": {"Reward": {"label": "Reward"}}})
-    write_json(folder / "network.json", {
+    write_json(folder / "network.json", network or {
         "schema": "ppokit.graph/2", "critic": graph({"value": {"type": "value"}}),
         "actor": graph({f"{name}_head": {"type": f"{action['head']}_head"} for name, action in chosen.actions.items()})})
     write_json(folder / "training.json", {"schema": "ppokit.train/1", "algorithm": algorithm, algorithm: settings})
@@ -368,8 +372,18 @@ class Draws:
         self.random = np.random.RandomState()
         self.random.set_state(("MT19937", words[:624].astype(np.uint32), int(words[624]) if len(words) > 624 else 624))
 
+    def uniform(self):
+        return self.random.random_sample()
+
     def below(self, count):
-        return min(count - 1, int(self.random.random_sample() * count))
+        return min(count - 1, int(self.uniform() * count))
+
+    def normal(self):
+        first, second = self.uniform(), self.uniform()
+        return math.sqrt(-2 * math.log(1 - first)) * math.cos(2 * math.pi * second)
+
+    def normals(self, rows, columns):
+        return np.array([[self.normal() for _ in range(columns)] for _ in range(rows)])
 
 
 def dqn(install, folder, loss="huber", double=False, baseline=False):
@@ -455,6 +469,323 @@ def baseline_dqn(chosen, _loss, _double):
         model.train(1, BATCH)
 
     return train, model.q_net, model.q_net_target
+
+
+# SAC -------------------------------------------------------------------------------------------------------------------
+
+# target_rate is far above its usual 0.005, or the targets would move so little that single precision alone gives them a distance of
+# 5e-5. entropy_per_action is not far from the entropy of a new policy: the temperature then depends on each part of its formula.
+SAC = {"rollout_steps": STEPS, "random_steps": 40, "replay_steps": REPLAY, "minibatch": BATCH, "gradient_steps": GRADIENT_STEPS,
+       "learning_rate": 0.003, "critic_learning_rate": 0.01, "target_rate": 0.1, "gamma": GAMMA, "max_gradient_norm": 0,
+       "temperature": "automatic", "initial_temperature": 0.5, "entropy_per_action": 0.3, "seed": 6}
+
+
+class ActionCritic(nn.Module):
+    """The value of an observation and an action, side by side."""
+
+    def __init__(self):
+        super().__init__()
+        self.trunk = nn.Sequential(nn.Linear(7, 16), nn.Tanh(), nn.Linear(16, 16), nn.Tanh(), nn.Linear(16, 1))
+
+    def forward(self, observations, actions):
+        return self.trunk(torch.cat([observations, actions], 1))[:, 0]
+
+
+class GroupsCritic(nn.Module):
+    """The same with two groups of actions, read apart, in another order than in the task, after a layer on the observation."""
+
+    def __init__(self):
+        super().__init__()
+        self.seen = nn.Linear(5, 8)
+        self.trunk = nn.Sequential(nn.Linear(11, 16), nn.Tanh(), nn.Linear(16, 1))
+
+    def forward(self, observations, actions):
+        return self.trunk(torch.cat([actions[:, 2:], torch.tanh(self.seen(observations)), actions[:, :2]], 1))[:, 0]
+
+
+# The bounds are not those of tanh, on purpose: SAC must learn from the action in [-1, 1], whatever they are.
+SQUASHED = {"push": {"head": "gaussian", "names": ["a", "b"], "bounds": [-2, 3], "map": "tanh"}}
+GROUPS = {**SQUASHED, "turn": {"head": "gaussian", "names": ["c"], "bounds": [0, 10], "map": "tanh"}}
+SIDE_BY_SIDE = {
+    "nodes": {"x": {"type": "input", "from": "observation.x"}, "a": {"type": "input", "from": "action"}, "j": {"type": "concat"},
+              **PERCEPTRON, "value": {"type": "value"}},
+    "edges": [["x", "j.in1"], ["a", "j.in2"], ["j", "t"], ["t", "value"]]}
+APART = {
+    "nodes": {"x": {"type": "input", "from": "observation.x"}, "p": {"type": "input", "from": "action.push"},
+              "u": {"type": "input", "from": "action.turn"}, "d": {"type": "dense", "width": 8, "activation": "tanh"},
+              "j": {"type": "concat"}, "t": {"type": "mlp", "layers": 1, "width": 16, "activation": "tanh"}, "value": {"type": "value"}},
+    "edges": [["x", "d"], ["u", "j.in1"], ["d", "j.in2"], ["p", "j.in3"], ["j", "t"], ["t", "value"]]}
+
+
+def sac_case(actions, critic, critic_graph, log_deviations=(-20, 2), **settings):
+    chosen = case({"size": 5}, actions, PERCEPTRON, perceptron, 16, **settings)
+    chosen.critic, chosen.critic_graph, chosen.log_deviations = critic, critic_graph, log_deviations
+    return chosen
+
+
+SAC_PARTS = ("actor", "sac_critic_1", "sac_critic_2", "sac_target_1", "sac_target_2", "sac_temperature")
+SAC_BASELINE = sac_case(SQUASHED, ActionCritic, SIDE_BY_SIDE, learning_rate=0.003, critic_learning_rate=0.003)
+SAC_CASES = {
+    "learned temperature, two learning rates": sac_case(SQUASHED, ActionCritic, SIDE_BY_SIDE),
+    "fixed temperature": sac_case(SQUASHED, ActionCritic, SIDE_BY_SIDE, temperature="fixed", initial_temperature=0.2),
+    # Some of the gradients are above the limit, not all: Adam hides a factor common to all of them.
+    "limited gradients": sac_case(SQUASHED, ActionCritic, SIDE_BY_SIDE, max_gradient_norm=0.45),
+    # Narrow bounds of the deviation: some rows are beyond, where no gradient may pass.
+    "two groups of actions, narrow deviations": sac_case(GROUPS, GroupsCritic, APART, (-0.3, 0.3)),
+}
+SAC_MISTAKES = ("no correction for tanh", "one critic instead of two", "the temperature taken after its step",
+                "a cut episode counts as lost")
+
+
+def write_sac_project(folder, chosen, settings):
+    low, high = chosen.log_deviations
+    head = {"type": "gaussian_head", "log_std": "state", "log_std_min": low, "log_std_max": high}
+    actor = {"nodes": {"x": {"type": "input", "from": "observation.x"}, **chosen.nodes, "command": head},
+             "edges": [["x", "t"], ["t", "command"]]}
+    return write_project(folder, chosen, "sac", settings, {"schema": "ppokit.graph/2", "actor": actor, "critic": chosen.critic_graph})
+
+
+class SacActor(nn.Module):
+    """A Gaussian whose deviation depends on the observation, through tanh. Its numbers are in the order of the checkpoint."""
+
+    def __init__(self, chosen):
+        super().__init__()
+        self.trunk = chosen.trunk()
+        self.mean, self.log_deviation = (nn.Linear(chosen.width, chosen.action_size) for _ in range(2))
+        self.limits = chosen.log_deviations
+
+    def latent(self, observations, noise):
+        features = self.trunk(observations)
+        log_deviation = self.log_deviation(features).clamp(*self.limits)
+        return self.mean(features) + log_deviation.exp() * noise, log_deviation
+
+    def forward(self, observations, noise, corrected=True):
+        """The action in [-1, 1] and its log-probability: equation 26 of the paper, with the 1e-6 that everybody adds."""
+        latent, log_deviation = self.latent(observations, noise)
+        action = torch.tanh(latent)
+        log_probability = (-noise ** 2 / 2 - log_deviation - math.log(2 * math.pi) / 2).sum(1)
+        return action, log_probability - (torch.log(1 - action ** 2 + 1e-6).sum(1) if corrected else 0)
+
+
+def part(parameters):
+    return types.SimpleNamespace(parameters=lambda: parameters)
+
+
+class OwnSac:
+    """The formulas of arXiv:1812.05905: the critics learn equation 5, the actor equation 9, the temperature equation 18.
+
+    As Stable-Baselines3 and unlike the paper, the temperature is learned first, on its logarithm, and the rest of the step
+    uses its former value."""
+
+    def __init__(self, chosen, settings, mistake=None):
+        self.settings, self.mistake, self.memory, self.steps = settings, mistake, {}, 0
+        self.actor = SacActor(chosen)
+        self.critics, self.targets = ([chosen.critic() for _ in range(2)] for _ in range(2))
+        self.log_temperature = nn.Parameter(torch.tensor([math.log(settings["initial_temperature"])]))
+        both = part([parameter for critic in self.critics for parameter in critic.parameters()])
+        temperature = part([self.log_temperature])
+        rate, critic_rate = settings["learning_rate"], settings["critic_learning_rate"]
+        self.learned = {"actor": (self.actor, adam(self.actor, rate)), "critics": (both, adam(both, critic_rate)),
+                        "temperature": (temperature, adam(temperature, critic_rate))}
+        self.parts = dict(zip(SAC_PARTS, (self.actor, *self.critics, *self.targets, temperature)))
+
+    def remember(self, observation, action, reward, following, end):
+        over = end != 0 if self.mistake == SAC_MISTAKES[3] else end == TERMINATED
+        self.memory[self.steps % self.settings["replay_steps"]] = (observation, action, reward, following, over)
+        self.steps += 1
+
+    def lowest(self, critics, observations, actions):
+        first, second = (critic(observations, actions) for critic in critics)
+        return first if self.mistake == SAC_MISTAKES[1] else torch.minimum(first, second)
+
+    def train(self, draws):
+        for _ in range(self.settings["gradient_steps"]):
+            batch = [self.memory[draws.below(len(self.memory))] for _ in range(self.settings["minibatch"])]
+            self.step(*(torch.as_tensor(np.array(column)).to(self.log_temperature.dtype) for column in zip(*batch)), draws)
+
+    def step(self, observations, actions, rewards, following, over, draws):
+        settings, corrected = self.settings, self.mistake != SAC_MISTAKES[0]
+        limit = settings["max_gradient_norm"]
+
+        def noise():
+            return torch.as_tensor(draws.normals(*actions.shape)).to(actions.dtype)
+
+        action, log_probability = self.actor(observations, noise(), corrected)
+        temperature = self.log_temperature.detach().exp()
+        if settings["temperature"] == "automatic":
+            missing = log_probability.detach() + settings["entropy_per_action"] * actions.shape[1]
+            descend(*self.learned["temperature"], -(self.log_temperature * missing).mean(), 0)
+            if self.mistake == SAC_MISTAKES[2]:
+                temperature = self.log_temperature.detach().exp()
+        with torch.no_grad():
+            next_action, next_log_probability = self.actor(following, noise(), corrected)
+            future = self.lowest(self.targets, following, next_action) - temperature * next_log_probability
+            wanted = rewards + settings["gamma"] * (1 - over) * future
+        descend(*self.learned["critics"], sum(((critic(observations, actions) - wanted) ** 2).mean() / 2 for critic in self.critics), limit)
+        descend(*self.learned["actor"], (temperature * log_probability - self.lowest(self.critics, observations, action)).mean(), limit)
+        with torch.no_grad():
+            for critic, target in zip(self.critics, self.targets):
+                for learned, followed in zip(critic.parameters(), target.parameters()):
+                    followed.copy_((1 - settings["target_rate"]) * followed + settings["target_rate"] * learned)
+
+
+class BaselineSac:
+    """The SAC of Stable-Baselines3: its replay buffer, its losses, its optimizers and its targets."""
+
+    def __init__(self, chosen, settings, mistake=None):
+        import gymnasium
+        import stable_baselines3
+        from stable_baselines3.common.torch_layers import FlattenExtractor
+
+        class Game(gymnasium.Env):
+            observation_space = gymnasium.spaces.Box(-np.inf, np.inf, (chosen.size,), np.float32)
+            action_space = gymnasium.spaces.Box(-1, 1, (chosen.action_size,), np.float32)
+
+        class Precise(FlattenExtractor):
+            """The model casts its observations to single precision: this takes them back to the precision of its weights."""
+
+            def forward(self, observations):
+                return super().forward(observations).to(torch.get_default_dtype())
+
+        if mistake or settings["learning_rate"] != settings["critic_learning_rate"] or settings["max_gradient_norm"]:
+            raise ValueError("Stable-Baselines3 has one learning rate, no limit on the gradients and no mistake of ours")
+        self.settings = settings
+        self.model = stable_baselines3.SAC(
+            "MlpPolicy", Game(), learning_rate=settings["learning_rate"], buffer_size=settings["replay_steps"], gamma=settings["gamma"],
+            tau=settings["target_rate"], ent_coef=f"auto_{settings['initial_temperature']}",
+            target_entropy=settings["entropy_per_action"] * chosen.action_size, device="cpu",
+            policy_kwargs={"net_arch": [16, 16], "activation_fn": nn.Tanh, "features_extractor_class": Precise})
+        self.model.set_logger(stable_baselines3.common.logger.Logger(None, []))
+        critics, targets = self.model.critic.q_networks, self.model.critic_target.q_networks
+        self.parts = dict(zip(SAC_PARTS, (self.model.actor, *critics, *targets, part([self.model.log_ent_coef]))))
+
+    def remember(self, observation, action, reward, following, end):
+        self.model.replay_buffer.add(observation[None], following[None], action[None], np.array([reward]), np.array([end != 0]),
+                                     [{"TimeLimit.truncated": end == TRUNCATED}])
+
+    def train(self, draws):
+        """Its own train(), whose two sources of randomness give the numbers that PPOStudio draws: the places in the replay
+        buffer, which it asks to numpy, and the normal noise of its actions, which it asks to torch.distributions. The order
+        in which it asks is its own, and must be that of PPOStudio. Nothing else is replaced."""
+        def places(low, high, size):
+            # It also draws the environment of each step, among the only one: PPOStudio draws nothing for that.
+            return np.array([low + draws.below(high - low) if high > 1 else 0 for _ in range(int(np.prod(size)))])
+
+        def noise(shape, dtype, device):
+            return torch.as_tensor(draws.normals(*shape), dtype=dtype, device=device)
+
+        with mock.patch("numpy.random.randint", places), mock.patch("torch.distributions.normal._standard_normal", noise):
+            self.model.train(self.settings["gradient_steps"], self.settings["minibatch"])
+
+
+class StandIn:
+    """OwnSac behind the calls of Learner, with the draws of PPOStudio: it takes its place to compare the two references with
+    each other, and to try this file without it."""
+
+    def __init__(self, chosen, settings, mistake=None):
+        torch.manual_seed(settings["seed"])
+        self.sac, self.settings, self.steps = OwnSac(chosen, settings, mistake), settings, 0
+        for critic, target in zip(self.sac.critics, self.sac.targets):
+            target.load_state_dict(critic.state_dict())
+        self.draws = Draws(types.SimpleNamespace(generator=self.generator(np.random.RandomState(settings["seed"]))))
+
+    @staticmethod
+    def generator(random):
+        _, words, place, *_ = random.get_state()
+        return np.append(words.astype(np.uint64), np.uint64(place))
+
+    def decide(self, observation, action_size):
+        self.steps += 1
+        if self.steps <= self.settings["random_steps"]:
+            action = np.array([2 * self.draws.uniform() - 1 for _ in range(action_size)])
+            latent = np.arctanh(action.clip(1e-6 - 1, 1 - 1e-6))
+        else:
+            with torch.no_grad():
+                latent = self.sac.actor.latent(*(torch.as_tensor(row).to(self.sac.log_temperature.dtype)
+                                                 for row in (observation[None], self.draws.normals(1, action_size))))[0][0].numpy()
+        return latent.astype(np.float32), 0.0, 0.0
+
+    def value(self, observation):
+        self.following = observation
+        return 0.0
+
+    def append(self, observation, latent, _log_probability, _value, reward, _next_value, end):
+        # As the engine, it never sees what follows a step that terminates.
+        following = np.zeros_like(observation) if end == TERMINATED else self.following
+        self.sac.remember(observation, np.tanh(latent.astype(np.float64)).astype(np.float32), np.float32(reward), following, end)
+
+    def update(self):
+        self.sac.train(self.draws)
+
+    def save(self):
+        return types.SimpleNamespace(networks={name: weights(network) for name, network in self.sac.parts.items()},
+                                     generator=self.generator(self.draws.random))
+
+
+def compare_sac(learner, chosen, settings, reference):
+    """The largest distance over the updates, for each part of SAC."""
+    random, saved, worst = np.random.default_rng(2), learner.save(), dict.fromkeys(SAC_PARTS, 0.0)
+    start = saved.networks
+    if abs(start["sac_temperature"][0][0] - math.log(settings["initial_temperature"])) > 1e-6:
+        raise RuntimeError("SAC did not start from its initial temperature")
+    if any((a != b).any() for number in "12" for a, b in zip(start[f"sac_critic_{number}"], start[f"sac_target_{number}"], strict=True)):
+        raise RuntimeError("the targets of SAC did not start as copies of its critics")
+    actor, steps = SacActor(chosen).double(), 0
+    observation = random_observation(chosen, random)
+    for _ in range(UPDATES + 1):
+        for name, network in reference.parts.items():
+            loaded(network, saved.networks[name])
+        loaded(actor, saved.networks["actor"])
+        draws = Draws(saved)
+        for _ in range(STEPS):
+            latent, log_probability, value = learner.decide(observation, chosen.action_size)
+            action = np.tanh(latent.astype(np.float64))
+            if steps < settings["random_steps"]:
+                drawn = np.array([2 * draws.uniform() - 1 for _ in action]).clip(1e-6 - 1, 1 - 1e-6)
+            else:
+                rows = torch.as_tensor(observation[None]).double(), torch.as_tensor(draws.normals(1, chosen.action_size))
+                drawn = np.tanh(actor.latent(*rows)[0][0].detach().numpy())
+            if abs(action - drawn).max() > 1e-5:
+                raise RuntimeError("SAC did not draw its actions from the generator that it saved")
+            reward, end = float(np.float32(random.standard_normal())), random_end(random)
+            following = random_observation(chosen, random)
+            if end != TERMINATED:
+                learner.value(following)
+            learner.append(observation, latent, log_probability, value, reward, 0.0, end)
+            reference.remember(observation, action.astype(np.float32), np.float32(reward), following, end)
+            observation = random_observation(chosen, random) if end else following
+            steps += 1
+        reference.train(draws)
+        learner.update()
+        before, saved = saved, learner.save()
+        for name, network in reference.parts.items():
+            theirs = weights(network)
+            if name == "sac_temperature" and settings["temperature"] == "fixed":
+                # It has no length to divide by: it must not move at all.
+                gap = float(saved.networks[name][0][0] != theirs[0][0])
+            else:
+                gap = distance(saved.networks[name], theirs, before.networks[name])
+            worst[name] = max(worst[name], gap)
+    return worst
+
+
+def sac(install, folder, chosen, reference=OwnSac, mistake=None):
+    settings = {**SAC, **chosen.settings}
+    learner = Learner(install, write_sac_project(folder, chosen, settings))
+    return max(compare_sac(learner, chosen, settings, reference(chosen, settings, mistake)).values())
+
+
+def references_of_sac():
+    """Without PPOStudio: Stable-Baselines3 against the formulas written here, right then wrong. The distance of each part."""
+    settings, found = {**SAC, **SAC_BASELINE.settings}, {}
+    # In single precision the stand-in rounds as an engine does: what a right one should leave.
+    for name, precision, mistake in (("the same", torch.float64, None), ("the same, in single precision", torch.float32, None),
+                                     *((mistake, torch.float64, mistake) for mistake in SAC_MISTAKES)):
+        torch.set_default_dtype(precision)
+        learner = StandIn(SAC_BASELINE, settings, mistake)
+        torch.set_default_dtype(torch.float64)
+        found[name] = compare_sac(learner, SAC_BASELINE, settings, BaselineSac(SAC_BASELINE, settings))
+    return found
 
 
 # MAPPO -----------------------------------------------------------------------------------------------------------------
@@ -603,11 +934,14 @@ def comparisons(install, work, fixture):
                 for index, (name, chosen) in enumerate(BASELINE_CASES.items())}
     baseline["DQN"] = dqn(install, work / "baseline-dqn", baseline=True)
     torch.set_default_dtype(torch.float64)
+    baseline["SAC"] = sac(install, work / "baseline-sac", SAC_BASELINE, BaselineSac)
     formulas = {f"PPO: {name}": ppo(install, work / f"ppo-{index}", chosen) for index, (name, chosen) in enumerate(CASES.items())}
     for loss in ("huber", "squared"):
         for double in (False, True):
             name = f"DQN: {loss} loss, {'double' if double else 'simple'} targets"
             formulas[name] = dqn(install, work / f"dqn-{loss}-{double}", loss, double)
+    for index, (name, chosen) in enumerate(SAC_CASES.items()):
+        formulas[f"SAC: {name}"] = sac(install, work / f"sac-{index}", chosen)
     formulas["MAPPO: a team that loses agents"] = mappo(install, work / "mappo", fixture)
     return {"Stable-Baselines3": baseline, "PyTorch": formulas}
 
@@ -618,6 +952,9 @@ def wrong_variants(install, work, fixture):
     chosen = CASES["mlp, three kinds of actions"]
     mistakes = ("a cut episode counts as lost", "advantages flow across cut episodes", "another epsilon in Adam")
     found = {mistake: ppo(install, work / f"wrong-{index}", chosen, mistake) for index, mistake in enumerate(mistakes)}
+    chosen = SAC_CASES["learned temperature, two learning rates"]
+    for index, mistake in enumerate(SAC_MISTAKES):
+        found[f"SAC: {mistake}"] = sac(install, work / f"wrong-sac-{index}", chosen, mistake=mistake)
     mistake = "lost agents weigh on the advantages"
     return {**found, mistake: mappo(install, work / "wrong-mappo", fixture, mistake)}
 
@@ -627,3 +964,12 @@ def exports(install, work, decisions):
     torch.set_default_dtype(torch.float64)
     different = [exported_decisions(install, work / f"export-{index}", chosen, decisions) for index, chosen in enumerate(CASES.values())]
     return {"networks": len(different), "decisions": len(different) * decisions, "different": sum(different)}
+
+
+if __name__ == "__main__":
+    passed = True
+    for what, parts in references_of_sac().items():
+        largest = max(parts.values())
+        passed = passed and (largest > 1e-3 if what in SAC_MISTAKES else largest < (1e-6 if what == "the same" else 1e-4))
+        print(f"{largest:.1e}  {what}  {json.dumps({name: float(f'{gap:.1e}') for name, gap in parts.items()})}")
+    raise SystemExit(not passed)

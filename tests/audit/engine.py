@@ -57,7 +57,9 @@ class Install:
 
 
 class Checkpoint:
-    """The numbers of a training file: the parameters of each network, and the state of the generator."""
+    """The numbers of a training file: the parameters of each network, and the state of the generator. Sections come in any order."""
+
+    NETWORKS = ("actor", "critic", "dqn_target", "sac_critic_1", "sac_critic_2", "sac_target_1", "sac_target_2", "sac_temperature")
 
     def __init__(self, file):
         lines = pathlib.Path(file).read_text().split("\n")
@@ -67,7 +69,7 @@ class Checkpoint:
         line = 1
         while line < len(lines) and lines[line]:
             word, *rest = lines[line].split()
-            if word in ("actor", "critic", "dqn_target"):
+            if word in self.NETWORKS:
                 count = int(rest[0])
                 rows = lines[line + 1:line + 1 + count]
                 self.networks[word] = [np.array(row.split()[1:], np.float64) for row in rows]
@@ -79,7 +81,7 @@ class Checkpoint:
 
 
 class Learner:
-    """One agent, PPO or DQN."""
+    """One agent: PPO, DQN or SAC."""
 
     create = "ppokit_graph_learner_create"
     prefix = "ppokit_learner_"
