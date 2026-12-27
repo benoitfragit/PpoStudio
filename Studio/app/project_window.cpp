@@ -136,7 +136,7 @@ std::string ActionComponentsText(schema::ActionGroup const& group)
     {
         text += (text.empty() ? "" : ", ") + name;
     }
-    if (group.head == schema::ActionHead::Gaussian && group.mapping == schema::ActionMapping::Clip)
+    if (group.head == schema::ActionHead::Gaussian && group.mapping != schema::ActionMapping::None)
     {
         char bounds[64];
         std::snprintf(bounds, sizeof bounds, " (from %g to %g)", group.lowerBound, group.upperBound);
@@ -297,10 +297,16 @@ constexpr char LaunchSettingsLabel[] = "Launch settings...";
 constexpr char NoVisualiserText[] = "This project has no visualiser to show the game.";
 /** @brief Width of the selector of an action's kind, in font sizes. */
 constexpr float ActionKindSelectorWidthInEms = 9.F;
+/** @brief Width, in font sizes, of the selector of the map of a continuous action. */
+constexpr float ActionMapSelectorWidthInEms = 5.F;
 /** @brief Width, in font sizes, of the selector of the environment the viewer watches. */
 constexpr float WatchedEnvironmentWidthInEms = 6.F;
 /** @brief Title, and identifier, of the confirmation of a change of kind. */
 constexpr char ActionKindPopup[] = "Change action kind";
+/** @brief Title, and identifier, of the confirmation of a change of map. */
+constexpr char ActionMapPopup[] = "Change action map";
+/** @brief The maps of a continuous action, in the order of the selector. */
+constexpr char const* ActionMaps[] = {"clip", "tanh", "none"};
 /** @brief The kinds an action can take, in the order of the selector. */
 constexpr schema::ActionHead ActionKinds[] = {
     schema::ActionHead::Gaussian, schema::ActionHead::Bernoulli, schema::ActionHead::Categorical};
@@ -419,6 +425,20 @@ ViewProblem ProblemOf(std::string const& remark)
     return {remark.substr(0, colon) + ".", std::move(detail)};
 }
 
+/** @brief Environments a training of these settings steps together. */
+std::size_t EnvironmentsOf(editor::TrainSettingsDocument const& settings)
+{
+    if (editor::AlgorithmEntry const* const algorithm = settings.Algorithm())
+    {
+        for (std::size_t index = 0; index < algorithm->count; ++index)
+        {
+            if (std::string_view(algorithm->specs[index].name) == "environments")
+                return static_cast<std::size_t>(settings.OwnValue(index));
+        }
+    }
+    return settings.Values().Environments();
+}
+
 } // namespace
 
 ProjectWindow::ProjectWindow(std::filesystem::path const& folder, std::vector<std::filesystem::path> programs)
@@ -512,6 +532,7 @@ void ProjectWindow::Open()
     {
         ReportUnreadable(Section::Training, "training.json", error.what());
     }
+    if (training_ && task_) training_->SetTask(*task_);
     if (task_ && !evaluation_)
     {
         try
@@ -1085,7 +1106,8 @@ bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& sui
         Report(MissingProgramText(executable), true);
         return false;
     }
-    if (RefuseWithoutLibraries() || RefuseBrokenNetwork("Nothing was started"))
+    if (RefuseWithoutLibraries() || RefuseBrokenNetwork("Nothing was started")
+        || (command == schema::ProjectCommand::Train && RefuseUnreadyAlgorithm()))
     {
         return false;
     }
@@ -1166,7 +1188,7 @@ bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& sui
     trialRunning_ = false;
     // A training starts with its observers on environment 0; the saved settings say how many it steps.
     runEnvironments_ = command == schema::ProjectCommand::Train && training_
-        ? training_->Document().Values().Environments() : 1;
+        ? EnvironmentsOf(training_->Document()) : 1;
     runObserved_ = runEnvironments_ > 1 && HasObservers();
     watchedEnvironment_ = 0;
     requestedEnvironment_ = 0;
@@ -1988,6 +2010,10 @@ std::vector<ProjectWindow::SectionIssue> ProjectWindow::Issues() const
     if (curriculum.Any() && !HasIssue(issues, Section::Curriculum))
     {
         issues.push_back({Section::Curriculum, std::move(curriculum)});
+    }
+    for (editor::ReadinessProblem& problem : ProblemsOfAlgorithm())
+    {
+        issues.push_back({Section::Training, {std::move(problem.summary), std::move(problem.detail)}, false, problem.fix, true});
     }
     // The problem of a page the project does not have is said on the Task page.
     for (SectionIssue& issue : issues)
@@ -2830,7 +2856,24 @@ void ProjectWindow::DrawSectionIssues()
     {
         if (issue.section == section_ && !issue.shownByView)
         {
-            StatusLine(editor::Health::Watch, issue.problem.summary.c_str(), issue.problem.detail.c_str());
+            if (!issue.readiness)
+            {
+                StatusLine(editor::Health::Watch, issue.problem.summary.c_str(), issue.problem.detail.c_str());
+                any = true;
+                continue;
+            }
+            // A problem of the algorithm is one line: the reason is behind "?", the repair beside it.
+            ImGui::PushID(issue.problem.summary.c_str());
+            StatusLine(editor::Health::Watch, issue.problem.summary.c_str());
+            HelpMark(issue.problem.detail.c_str());
+            if (issue.fix != editor::ReadinessFix::None)
+            {
+                ImGui::SameLine();
+                ImGui::BeginDisabled(ConfigurationLocked());
+                if (ImGui::SmallButton("Fix")) Repair(issue.fix);
+                ImGui::EndDisabled();
+            }
+            ImGui::PopID();
             any = true;
         }
     }
@@ -2838,6 +2881,7 @@ void ProjectWindow::DrawSectionIssues()
     {
         ImGui::Spacing();
     }
+    if (section_ == Section::Training) DrawActionMapUndo();
 }
 
 void ProjectWindow::DrawSection()
@@ -2867,6 +2911,7 @@ void ProjectWindow::DrawSection()
 
 void ProjectWindow::DrawPage()
 {
+    DrawActionMapConfirmation();
     DrawSectionIssues();
     switch (section_)
     {
@@ -3138,6 +3183,182 @@ void ProjectWindow::DrawTraining()
     EndViewColumn();
 }
 
+std::string const& ProjectWindow::TaskText() const
+{
+    static std::string const none;
+    return taskOnDisk_.empty() ? none : taskOnDisk_.begin()->second;
+}
+
+std::vector<editor::ReadinessProblem> ProjectWindow::ProblemsOfAlgorithm() const
+{
+    if (!task_ || !training_) return {};
+    // A network compiled into its program is neither judged nor repaired here.
+    editor::GraphDocument const* const network = network_ && project_.networkEditable ? &network_->Document() : nullptr;
+    return editor::ReadinessProblems(training_->Document().Algorithm(), *task_, TaskText(), network);
+}
+
+bool ProjectWindow::RefuseUnreadyAlgorithm()
+{
+    std::vector<editor::ReadinessProblem> const problems = ProblemsOfAlgorithm();
+    if (problems.empty()) return false;
+    Show(Section::Training);
+    Report("Nothing was started: " + problems.front().summary, true);
+    return true;
+}
+
+void ProjectWindow::Repair(editor::ReadinessFix fix)
+{
+    if (ConfigurationLocked() || !task_)
+    {
+        return;
+    }
+    if (fix == editor::ReadinessFix::TanhActions)
+    {
+        std::vector<std::string> groups;
+        for (schema::ActionGroup const& group : task_->actions)
+        {
+            if (group.head == schema::ActionHead::Gaussian && editor::ActionMapOf(TaskText(), group.name) != "tanh")
+                groups.push_back(group.name);
+        }
+        AskActionMap(std::move(groups), "tanh");
+        return;
+    }
+    if (!network_ || network_->ReadOnly()) return;
+    try
+    {
+        if (fix == editor::ReadinessFix::StateLogStd)
+            network_->Change("log-std computed from the state", editor::UseStateLogStd);
+        else if (fix == editor::ReadinessFix::CriticAction)
+            network_->Change("the critic reads the action", editor::AddCriticAction);
+        else if (fix == editor::ReadinessFix::NoCriticAction)
+            network_->Change("the critic no longer reads the action", editor::RemoveCriticAction);
+        else
+            return;
+    }
+    catch (std::exception const& error)
+    {
+        Report(error.what(), true);
+        return;
+    }
+    Report("Network changed: Save or Train writes it, Ctrl+Z on the Network page undoes it.", false);
+}
+
+void ProjectWindow::TakeTask()
+{
+    taskOnDisk_ = editor::TextsOnDisk({project_.Task()});
+    task_ = schema::LoadTaskSchema(project_.Task());
+    if (network_) network_->SetTask(*task_);
+    if (training_) training_->SetTask(*task_);
+    overviewReadAt_.reset();
+}
+
+bool ProjectWindow::ChangeActionMap(std::vector<std::string> const& groups, std::string const& map)
+{
+    if (Running())
+    {
+        Report("Stop the running process before changing the task contract.", true);
+        return false;
+    }
+    try
+    {
+        std::string before = editor::SaveActionMap(project_, groups, map);
+        TakeTask();
+        if (before == TaskText()) return true;
+        actionMapBefore_ = std::move(before);
+        actionMapAfter_ = TaskText();
+    }
+    catch (std::exception const& error)
+    {
+        Report(std::string("task.json was not changed: ") + error.what(), true);
+        return false;
+    }
+    Report("task.json saved: actions mapped with " + map + ". Rebuild the environment library before training.", false);
+    return true;
+}
+
+bool ProjectWindow::CanUndoActionMap() const
+{
+    return !actionMapAfter_.empty() && TaskText() == actionMapAfter_;
+}
+
+bool ProjectWindow::UndoActionMap()
+{
+    if (Running() || !CanUndoActionMap()) return false;
+    try
+    {
+        if (!editor::UndoTaskChange(project_, actionMapBefore_, actionMapAfter_))
+        {
+            Report("task.json changed since: nothing was undone.", true);
+            return false;
+        }
+        TakeTask();
+    }
+    catch (std::exception const& error)
+    {
+        Report(std::string("task.json was not changed: ") + error.what(), true);
+        return false;
+    }
+    actionMapAfter_.clear();
+    Report("task.json is back as it was.", false);
+    return true;
+}
+
+void ProjectWindow::DrawActionMapUndo()
+{
+    if (!CanUndoActionMap()) return;
+    ImGui::BeginDisabled(Running());
+    if (ImGui::TextLink("Undo the change of task.json###undo-action-map")) (void)UndoActionMap();
+    ImGui::EndDisabled();
+}
+
+void ProjectWindow::AskActionMap(std::vector<std::string> groups, std::string map)
+{
+    actionMapGroups_ = std::move(groups);
+    actionMap_ = std::move(map);
+    actionMapAsked_ = !actionMapGroups_.empty();
+}
+
+void ProjectWindow::DrawActionMapConfirmation()
+{
+    if (std::exchange(actionMapAsked_, false)) ImGui::OpenPopup(ActionMapPopup);
+    if (!ImGui::BeginPopupModal(ActionMapPopup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        return;
+    }
+    std::string names;
+    for (std::string const& group : actionMapGroups_) names += (names.empty() ? "'" : ", '") + group + "'";
+    ImGui::Text("%s mapped with %s.", names.c_str(), actionMap_.c_str());
+    ImGui::SeparatorText("What this changes");
+    std::vector<std::filesystem::path> const models = editor::ModelsBoundToTask(project_);
+    if (models.empty())
+    {
+        ImGui::BulletText("No saved model is affected.");
+    }
+    else
+    {
+        ImGui::BulletText("The saved models no longer fit the task and cannot be loaded any more:");
+        ImGui::Indent();
+        for (std::filesystem::path const& model : models)
+        {
+            ImGui::TextUnformatted(model.lexically_relative(project_.root).generic_string().c_str());
+        }
+        ImGui::Unindent();
+    }
+    ImGui::BulletText("task.json is written now; the environment library must be rebuilt.");
+    ImGui::Separator();
+    if (ImGui::Button("Change"))
+    {
+        ChangeActionMap(actionMapGroups_, actionMap_);
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel"))
+    {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
 void ProjectWindow::DrawTask()
 {
     if (BeginViewColumn("task"))
@@ -3309,7 +3530,18 @@ void ProjectWindow::KeepLongestEpisode()
 
 double ProjectWindow::TrainingGamma() const
 {
-    if (training_) return training_->Document().Values()[core::PpoParameter::Gamma];
+    if (training_)
+    {
+        editor::TrainSettingsDocument const& settings = training_->Document();
+        if (editor::AlgorithmEntry const* const algorithm = settings.Algorithm())
+        {
+            for (std::size_t index = 0; index < algorithm->count; ++index)
+            {
+                if (std::string_view(algorithm->specs[index].name) == "gamma") return settings.OwnValue(index);
+            }
+        }
+        return settings.Values()[core::PpoParameter::Gamma];
+    }
     try
     {
         return schema::LoadTrainingPlan(project_.Training()).Settings().gamma;
@@ -3679,6 +3911,24 @@ void ProjectWindow::DrawActionKinds()
             ImGui::EndDisabled();
             ItemTooltip("The kind of an action: continuous (a value in its bounds, Gaussian head), on/off (Bernoulli "
                         "head) or one choice among several (categorical head).");
+            if (actionKindsShown_ && group.head == schema::ActionHead::Gaussian)
+            {
+                std::string const current = editor::ActionMapOf(TaskText(), group.name);
+                ImGui::SameLine();
+                ImGui::BeginDisabled(running);
+                ImGui::SetNextItemWidth(ImGui::GetFontSize() * ActionMapSelectorWidthInEms);
+                if (ImGui::BeginCombo("##map", current.c_str()))
+                {
+                    for (char const* const map : ActionMaps)
+                    {
+                        if (ImGui::Selectable(map, current == map) && current != map) AskActionMap({group.name}, map);
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGui::EndDisabled();
+                ItemTooltip("How the policy's value becomes a command: clip (cut at the bounds), tanh (squashed into "
+                            "them, needed by SAC) or none (passed as it is).");
+            }
             ImGui::TableNextColumn();
             ImGui::AlignTextToFramePadding();
             MutedWrapped(ActionComponentsText(group).c_str());
@@ -3689,6 +3939,11 @@ void ProjectWindow::DrawActionKinds()
     if (ImGui::TextLink(actionKindsShown_ ? "Done###action-kinds" : "Change a kind###action-kinds"))
     {
         actionKindsShown_ = !actionKindsShown_;
+    }
+    if (CanUndoActionMap())
+    {
+        ImGui::SameLine();
+        DrawActionMapUndo();
     }
     if (actionKindsShown_)
     {
@@ -4166,14 +4421,7 @@ void ProjectWindow::OpenTrainingSetting(std::string const& setting)
     {
         return; // Settings the Studio does not edit: the Training page says where they are.
     }
-    for (std::size_t index = 0; index < core::PpoParameterCount; ++index)
-    {
-        core::PpoParameter const parameter = static_cast<core::PpoParameter>(index);
-        if (setting == core::SpecOf(parameter).name)
-        {
-            training_->Focus(parameter);
-        }
-    }
+    training_->Focus(setting);
 }
 
 void ProjectWindow::DrawLastConsoleLine()

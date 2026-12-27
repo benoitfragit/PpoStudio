@@ -1896,6 +1896,7 @@ void GraphEditorView::DrawParameters(editor::EditorNode const& node)
             ImGui::EndCombo();
         }
         Explain("Group of task.json read by this input. A set group gives a masked set of entities.");
+        if (network_ == Network::Critic && from.rfind("action", 0) == 0) Explain("The action judged: SAC only.");
     }
     if (info->type == schema::BlockType::Mlp)
     {
@@ -2628,6 +2629,17 @@ void GraphEditorView::KeepWithoutFile()
     RefreshDirty();
     fileRemoved_ = true;
     message_ = files_.graph.filename().string() + " was removed: the drawing is kept. Save writes it again.";
+}
+
+void GraphEditorView::Change(std::string const& what, std::function<void(editor::GraphDocument&)> const& change)
+{
+    if (!ReadOnly()) (void)Apply(what, [&]() { change(document_); });
+}
+
+void GraphEditorView::SetTask(schema::TaskSchema task)
+{
+    task_ = std::move(task);
+    Revalidate();
 }
 
 void GraphEditorView::Changed()

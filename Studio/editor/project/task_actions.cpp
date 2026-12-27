@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file src/editor/task_actions.cpp
- * @brief Changing the kind of an action group of task.json.
+ * @brief Changing the kind and the map of the action groups of task.json.
  */
 #include "ppokit/editor/task_actions.hpp"
 
@@ -64,6 +64,12 @@ std::string ReadText(std::filesystem::path const& file)
         throw std::runtime_error("cannot read " + file.string());
     }
     return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+void WriteTask(std::filesystem::path const& file, std::string const& text)
+{
+    artifacts::WriteFileAtomically(
+        file, [&text](std::ostream& out) { out << text; }, artifacts::AtomicWriteOptions::Binary(), "task.json");
 }
 
 } // namespace
@@ -129,12 +135,62 @@ void SaveActionKind(schema::Project const& project, std::string const& group, Ac
     std::filesystem::path const file = project.Task();
     std::string const current = ReadText(file);
     std::string const changed = WithActionKind(current, file.filename().string(), group, kind);
-    if (changed == current)
+    if (changed != current) WriteTask(file, changed);
+}
+
+std::string ActionMapOf(std::string_view taskText, std::string const& group)
+{
+    OrderedJson const document = OrderedJson::parse(taskText.begin(), taskText.end(), nullptr, false);
+    if (!document.is_object() || !document.contains("actions") || !document.at("actions").is_object()
+        || !document.at("actions").contains(group) || !document.at("actions").at(group).is_object())
     {
-        return;
+        return "clip";
     }
-    artifacts::WriteFileAtomically(
-        file, [&changed](std::ostream& out) { out << changed; }, artifacts::AtomicWriteOptions::Binary(), "task.json");
+    OrderedJson const map = document.at("actions").at(group).value("map", OrderedJson("clip"));
+    return map.is_string() ? map.get<std::string>() : std::string("clip");
+}
+
+std::string WithActionMap(std::string const& taskText, std::string const& source, std::vector<std::string> const& groups,
+    std::string const& map)
+{
+    OrderedJson document = OrderedJson::parse(taskText, nullptr, false);
+    if (!document.is_object() || !document.contains("actions") || !document.at("actions").is_object())
+    {
+        throw std::runtime_error(source + ": no actions");
+    }
+    bool changed = false;
+    for (std::string const& group : groups)
+    {
+        OrderedJson& actions = document.at("actions");
+        if (!actions.contains(group) || !actions.at(group).is_object() || actions.at(group).value("head", "") != "gaussian")
+        {
+            throw std::runtime_error(source + ": no continuous action group '" + group + "'");
+        }
+        if (ActionMapOf(taskText, group) == map) continue;
+        actions.at(group)["map"] = map;
+        changed = true;
+    }
+    if (!changed) return taskText;
+    std::string text = document.dump(2) + "\n";
+    // The parser of ppokit-run decides: a task it refuses is never returned.
+    (void)schema::ParseTaskSchema(text, source);
+    return text;
+}
+
+std::string SaveActionMap(schema::Project const& project, std::vector<std::string> const& groups, std::string const& map)
+{
+    std::filesystem::path const file = project.Task();
+    std::string const current = ReadText(file);
+    std::string const changed = WithActionMap(current, file.filename().string(), groups, map);
+    if (changed != current) WriteTask(file, changed);
+    return current;
+}
+
+bool UndoTaskChange(schema::Project const& project, std::string const& before, std::string const& after)
+{
+    if (ReadText(project.Task()) != after) return false;
+    WriteTask(project.Task(), before);
+    return true;
 }
 
 std::vector<std::filesystem::path> ModelsBoundToTask(schema::Project const& project)

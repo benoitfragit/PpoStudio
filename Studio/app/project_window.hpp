@@ -27,6 +27,7 @@
 #include "train_settings_view.hpp"
 #include "training_dashboard_view.hpp"
 
+#include "ppokit/editor/algorithm_readiness.hpp"
 #include "ppokit/editor/file_texts.hpp"
 #include "ppokit/editor/loaded_model.hpp"
 #include "ppokit/editor/console_lines.hpp"
@@ -78,6 +79,10 @@ public:
         ViewProblem problem;
         /** @brief True when the view of the section says the problem itself: the frame does not repeat it there. */
         bool shownByView = false;
+        /** @brief What the "Fix" button beside it does; None for a problem without one. */
+        editor::ReadinessFix fix = editor::ReadinessFix::None;
+        /** @brief True for a problem of the algorithm: one line, the detail behind "?". */
+        bool readiness = false;
     };
 
     /** @brief What is asked before leaving a project with unsaved changes. */
@@ -234,6 +239,20 @@ public:
      * @return False, with the reason in Status(), when task.json was not changed.
      */
     bool ChangeRewardWeight(std::string const& channel, double weight);
+    /**
+     * @brief Changes the "map" of continuous actions in task.json (atomically); the pages keep their unsaved
+     *        changes. UndoActionMap puts the file back.
+     * @return False, with the reason in Status(), when task.json was not changed.
+     */
+    bool ChangeActionMap(std::vector<std::string> const& groups, std::string const& map);
+    /** @brief Whether the last change of an action map can be undone: task.json still holds what it wrote. */
+    bool CanUndoActionMap() const;
+    bool UndoActionMap();
+    /**
+     * @brief What the "Fix" button of a problem does. A change of the network stays unsaved on the Network page,
+     *        where Ctrl+Z undoes it; the actions of task.json are changed only after a confirmation.
+     */
+    void Repair(editor::ReadinessFix fix);
 
     /**
      * @brief Chooses the environment the viewer watches, for a training that steps several
@@ -335,6 +354,19 @@ private:
     bool SameTaskOnDisk();
     /** @brief Forgets the task and every page built for it. */
     void ForgetPages();
+    /** @brief Why the algorithm chosen cannot train the project; empty for a project ready for it. */
+    std::vector<editor::ReadinessProblem> ProblemsOfAlgorithm() const;
+    /** @brief The text of task.json as last read. */
+    std::string const& TaskText() const;
+    /** @brief Takes task.json as the studio just wrote it, without forgetting any page. */
+    void TakeTask();
+    /** @brief Asks before changing the "map" of actions: the saved models no longer load. */
+    void AskActionMap(std::vector<std::string> groups, std::string map);
+    void DrawActionMapConfirmation();
+    /** @brief The link that puts task.json back after a change of an action map. */
+    void DrawActionMapUndo();
+    /** @brief Refuses Train for an algorithm the project is not ready for, on the Training page. */
+    bool RefuseUnreadyAlgorithm();
     /** @brief Back and the project on the left; what runs and the run actions on the right. */
     void DrawTopBar();
     /** @brief "Idle", "Training · 1 h 12 min", "Paused · 3 min"...: what runs, in two or three words. */
@@ -829,6 +861,13 @@ private:
     /** @brief The change of kind waiting for its confirmation: the action group and what it becomes. */
     std::string actionKindGroup_;
     editor::ActionKind actionKindChoice_;
+    /** @brief The change of an action map that waits for its confirmation, and whether to open it. */
+    std::vector<std::string> actionMapGroups_;
+    std::string actionMap_;
+    bool actionMapAsked_ = false;
+    /** @brief task.json before and after the last change of an action map; empty when there is none to undo. */
+    std::string actionMapBefore_;
+    std::string actionMapAfter_;
 };
 
 } // namespace ppokit::studio

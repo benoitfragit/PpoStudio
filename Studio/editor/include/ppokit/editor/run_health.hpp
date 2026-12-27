@@ -170,7 +170,8 @@ struct LearningQuestion final
 /**
  * @brief The questions the PPO statistics of a run answer, at most three: the pace of the
  *        policy (approximate KL, clip fraction), exploration (entropy) and the critic
- *        (explained variance, value loss).
+ *        (explained variance, value loss). For SAC: exploration (temperature, entropy) and the critics (their
+ *        loss, their action values against what the rewards can add up to); no verdict of PPO.
  * @details Same rules of thumb as the cards: values are means over the last HealthWindow
  * updates, trends compare with TrendDistance updates earlier.
  * @param log A run journal.

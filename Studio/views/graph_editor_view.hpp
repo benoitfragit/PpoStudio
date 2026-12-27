@@ -33,6 +33,7 @@
 #include <array>
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <set>
 #include <string>
@@ -141,6 +142,14 @@ public:
      *          at the next frame. Each network is fitted once when it is first shown.
      */
     void FitCanvas();
+    /**
+     * @brief Applies a change made outside the canvas (a repair offered by another page), as a gesture here
+     *        would: the page is then unsaved and Ctrl+Z undoes it. Ignored when the network is read only.
+     * @param what The change in plain words, listed among the unsaved changes.
+     */
+    void Change(std::string const& what, std::function<void(editor::GraphDocument&)> const& change);
+    /** @brief Takes the task read again from its file; the drawing and its history stay. */
+    void SetTask(schema::TaskSchema task);
     editor::GraphDocument const& Document() const noexcept { return document_; }
     editor::Validation const& LastValidation() const noexcept { return validation_; }
     /** @brief Validates the network again: a library it names may have been built since. */

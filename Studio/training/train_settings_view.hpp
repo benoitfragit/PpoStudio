@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/train_settings_view.hpp
- * @brief ImGui editor of a train.json: PPO parameters and probes on the Training page.
+ * @brief ImGui editor of a train.json: the algorithm, its parameters and the probes on the Training page.
  * @details The Training page reads from top to bottom in one column. A status line says
  * whether the values work together, or what to change. Then the five settings that matter
  * most (learning rate, horizon, data per update, exploration, parallel environments), each
@@ -25,6 +25,7 @@
 
 #include "ppokit/editor/file_texts.hpp"
 #include "ppokit/editor/train_settings_document.hpp"
+#include "ppokit/schema/task_schema.hpp"
 
 #include <array>
 #include <filesystem>
@@ -93,6 +94,17 @@ public:
      * @param parameter The setting to show.
      */
     void Focus(core::PpoParameter parameter);
+    /** @brief Focus by the name of the setting, among those of the algorithm chosen; another name changes nothing. */
+    void Focus(std::string const& setting);
+    /** @brief The setting of the chosen algorithm marked by Focus, by its position in its catalog. */
+    std::optional<std::size_t> FocusedOwn() const noexcept { return focusedOwn_; }
+    /** @brief Tells the page the task, so that the list of algorithms offers only those that can learn it. */
+    void SetTask(schema::TaskSchema const& task);
+    /** @brief Why an entry of AlgorithmCatalog cannot be chosen for the task; empty when it can. */
+    std::string Refusal(std::size_t algorithm) const
+    {
+        return algorithm < refusals_.size() ? refusals_[algorithm] : std::string();
+    }
     /** @brief The setting marked by Focus, until another page is shown or it is changed. */
     std::optional<core::PpoParameter> Focused() const noexcept { return focused_; }
     /** @brief Shows or hides the advanced settings, as a click on their link would. */
@@ -152,6 +164,9 @@ private:
     bool advancedShown_ = false;
     /** @brief Setting a link asked to show, and whether its row still has to be scrolled into view. */
     std::optional<core::PpoParameter> focused_;
+    std::optional<std::size_t> focusedOwn_;
+    /** @brief Per entry of AlgorithmCatalog: why it cannot learn the task, or empty. */
+    std::vector<std::string> refusals_;
     bool scrollToFocused_ = false;
     /** @brief Screen position of the row of the focused setting in the frame being drawn. */
     std::optional<float> focusedRowY_;
