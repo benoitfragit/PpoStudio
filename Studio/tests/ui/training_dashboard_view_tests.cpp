@@ -11,6 +11,7 @@
  */
 #include "training_dashboard_view.hpp"
 #include "plot_curve.hpp"
+#include "studio_theme.hpp"
 
 #include "ppokit/editor/run_report.hpp"
 
@@ -291,6 +292,43 @@ void ReplacedJournal()
         studio::TrainingDashboardView opened(path);
         Check(replaced != former && replaced == drawn(opened), "nothing of the former run stays in the curves");
     }
+    std::filesystem::remove(path);
+}
+
+/** @brief Updates too short to end an episode leave holes in the return: the curve is that of the other updates. */
+void ReturnWithHolesIsDrawn()
+{
+    std::filesystem::path const path = std::filesystem::temp_directory_path() / "ppokit_dashboard_holes.jsonl";
+    auto const curve = [&path](bool holes) {
+        std::filesystem::remove(path);
+        {
+            runtime::RunHeader header;
+            header.task = "holes";
+            header.channels = {{"path", "Path", 1.0}};
+            runtime::RunLogWriter writer(path, header);
+            for (std::uint64_t update = 1; update < 40; ++update)
+            {
+                if (update % 2 == 0 && !holes) continue;
+                runtime::UpdateRecord record;
+                record.update = update;
+                record.rewards.steps = 100;
+                record.rewards.episodes = update % 2;
+                record.rewards.episodeReturnMean = static_cast<double>(update % 7);
+                record.rewards.channels = {{0.1, 0.1, 9.0, 9.0}};
+                writer.WriteUpdate(record);
+            }
+        }
+        studio::TrainingDashboardView view(path);
+        TabText(view, studio::TrainingDashboardView::Tab::Rewards);
+        ImU32 const accent = ImGui::ColorConvertFloat4ToU32(studio::PrimaryAccent);
+        std::vector<std::pair<float, float>> points;
+        for (ImDrawList const* const list : ImGui::GetDrawData()->CmdLists)
+            for (ImDrawVert const& vertex : list->VtxBuffer)
+                if (vertex.col == accent) points.emplace_back(vertex.pos.x, vertex.pos.y);
+        return points;
+    };
+    auto const whole = curve(false);
+    Check(whole.size() >= 20 && curve(true) == whole, "a return with holes is drawn as the updates that ended an episode");
     std::filesystem::remove(path);
 }
 
@@ -812,6 +850,7 @@ int Run()
     ThinnedCurve();
     LongRunIsDrawnWhole();
     NarrowPage();
+    ReturnWithHolesIsDrawn();
     ReplacedJournal();
     EndedShortOfItsTest();
 #if defined(PPOKIT_PONG_PROJECT)
