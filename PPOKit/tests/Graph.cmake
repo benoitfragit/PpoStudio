@@ -8,6 +8,10 @@ add_executable(PPOKitDqnTests graph/dqn_tests.cpp)
 target_link_libraries(PPOKitDqnTests PRIVATE PPOKit::Schema PPOKit::Core PPOKit::Artifacts)
 add_test(NAME PPOKitDqnTests COMMAND PPOKitDqnTests)
 
+add_executable(PPOKitSacTests graph/sac_tests.cpp)
+target_link_libraries(PPOKitSacTests PRIVATE PPOKit::Schema PPOKit::Core PPOKit::Artifacts Threads::Threads)
+add_test(NAME PPOKitSacTests COMMAND PPOKitSacTests)
+
 add_executable(PPOKitGraphBlocksTests graph/graph_blocks_tests.cpp)
 target_link_libraries(PPOKitGraphBlocksTests PRIVATE PPOKit::Core Threads::Threads)
 add_test(NAME PPOKitGraphBlocksTests COMMAND PPOKitGraphBlocksTests)

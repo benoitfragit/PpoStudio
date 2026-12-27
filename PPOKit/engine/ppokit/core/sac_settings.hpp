@@ -10,6 +10,7 @@
 
 #include "ppokit/core/ppo_parameter_specs.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 
@@ -92,6 +93,13 @@ public:
     bool AutomaticTemperature() const noexcept
     {
         return static_cast<SacTemperature>(Whole(SacParameter::Temperature)) == SacTemperature::Automatic;
+    }
+
+    /** @brief Steps the replay memory holds before the first gradient step. */
+    std::size_t StepsBeforeLearning() const noexcept
+    {
+        return std::max(Whole(SacParameter::Minibatch),
+            std::min(Whole(SacParameter::RandomSteps), Whole(SacParameter::ReplaySteps)));
     }
 
 private:
