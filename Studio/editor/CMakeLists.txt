@@ -28,6 +28,7 @@ add_library(ppokit_editor STATIC
     training/ppo_help.cpp
     training/learning_guide.cpp
     analysis/run_series.cpp
+    analysis/imitation_progress.cpp
     analysis/run_log_follower.cpp
     analysis/probe_series.cpp
     analysis/run_health.cpp

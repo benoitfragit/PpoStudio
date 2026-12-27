@@ -25,6 +25,7 @@
 #pragma once
 
 #include "ppokit/core/dqn_settings.hpp"
+#include "ppokit/core/imitation_settings.hpp"
 #include "ppokit/core/ppo_parameters.hpp"
 #include "ppokit/core/sac_settings.hpp"
 #include "ppokit/schema/task_schema.hpp"
@@ -50,6 +51,8 @@ struct TrainingPlan final
     core::DqnSettings dqn;
     /** @brief SAC parameters: the file's values, defaults for the others. */
     core::SacSettings sac;
+    /** @brief Parameters of the learning by imitation: the file's values, defaults for the others. */
+    core::ImitationSettings imitation;
     /** @brief Updates between two probed updates; 0 when the probes are off. */
     std::size_t probeEvery = 0;
 
@@ -62,25 +65,31 @@ struct TrainingPlan final
     // What the collection of the steps needs, whatever the algorithm.
     bool Dqn() const noexcept { return algorithm == "dqn"; }
     bool Sac() const noexcept { return algorithm == "sac"; }
+    /** @brief Learns from the demonstrations of the project: a training steps no environment (RolloutSteps is 0). */
+    bool Imitates() const noexcept { return algorithm == "imitation"; }
     /**
      * @brief Learns from a memory of past steps (DQN, SAC), with settings and metrics of its own. PPO and
      *        MAPPO do not: they learn from the last steps, with a critic that values the state alone.
      */
     bool Replays() const noexcept { return Dqn() || Sac(); }
+    /** @brief Trains the critic of network.json: DQN has none, and a copy needs no value. */
+    bool TrainsCritic() const noexcept { return !Dqn() && !Imitates(); }
     /** @brief The section of the file that holds the parameters and the seed. */
-    char const* Section() const noexcept { return Dqn() ? "dqn" : Sac() ? "sac" : "ppo"; }
+    char const* Section() const noexcept { return Dqn() ? "dqn" : Sac() ? "sac" : Imitates() ? "imitation" : "ppo"; }
     /** @brief Environment steps collected per update, all environments together. */
     std::size_t RolloutSteps() const noexcept
     {
         return Dqn() ? dqn.Whole(core::DqnParameter::RolloutSteps)
             : Sac()  ? sac.Whole(core::SacParameter::RolloutSteps)
-                     : ppo.RolloutSteps();
+            : Imitates() ? 0
+                         : ppo.RolloutSteps();
     }
     std::size_t Environments() const noexcept
     {
         return Dqn() ? dqn.Whole(core::DqnParameter::Environments)
             : Sac()  ? sac.Whole(core::SacParameter::Environments)
-                     : ppo.Environments();
+            : Imitates() ? 1
+                         : ppo.Environments();
     }
     /** @brief Updates of a new training that only fill the replay memory: they teach nothing. */
     std::size_t UpdatesBeforeLearning() const noexcept
@@ -88,7 +97,7 @@ struct TrainingPlan final
         return Sac() ? (sac.StepsBeforeLearning() - 1) / RolloutSteps() : 0;
     }
     std::size_t SequenceLength() const noexcept { return ppo.SequenceLength(); }
-    /** @brief The PPO settings; with DQN or SAC, its discount, seed and optimizer among PPO's defaults. */
+    /** @brief The PPO settings; with another algorithm, its discount, seed and optimizer among PPO's defaults. */
     core::PpoSettings Settings() const noexcept
     {
         core::PpoSettings settings = ppo.Settings();
@@ -102,12 +111,16 @@ struct TrainingPlan final
             settings.gamma = sac[core::SacParameter::Gamma];
             settings.seed = static_cast<decltype(settings.seed)>(sac[core::SacParameter::Seed]);
         }
+        if (Imitates())
+        {
+            settings.seed = static_cast<decltype(settings.seed)>(imitation[core::ImitationParameter::Seed]);
+        }
         return settings;
     }
 };
 
 /** @brief The names "algorithm" accepts. */
-inline constexpr char const* TrainingAlgorithms[] = {"ppo", "mappo", "dqn", "sac"};
+inline constexpr char const* TrainingAlgorithms[] = {"ppo", "mappo", "dqn", "sac", "imitation"};
 
 /** @brief Whether update `update` (counted from 1) is probed with probes every `every` updates. */
 constexpr bool ProbesDue(std::size_t every, std::uint64_t update) noexcept

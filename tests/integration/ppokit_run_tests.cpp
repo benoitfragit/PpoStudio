@@ -167,7 +167,7 @@ void FlagsWithoutValueEndTheCommandLine()
 void OptionsBelongToTheirCommands()
 {
     std::vector<std::pair<std::string, std::string>> const refused{
-        {"eval --episodes 500", "--episodes applies only to play and timeline"},
+        {"eval --episodes 500", "--episodes applies only to play, timeline and demonstrate"},
         {"eval --realtime", "--realtime applies only to play"},
         {"eval --step-seconds 0.1", "--step-seconds applies only to play"},
         {"eval --updates 5", "--updates applies only to train and bench"},
@@ -176,10 +176,10 @@ void OptionsBelongToTheirCommands()
         {"play --evaluate-every 5", "--evaluate-every applies only to train"},
         {"play --until-passed s", "--until-passed applies only to train"},
         {"train --suite s", "--suite applies only to eval, play and timeline"},
-        {"train --episodes 5", "--episodes applies only to play and timeline"},
+        {"train --episodes 5", "--episodes applies only to play, timeline and demonstrate"},
         {"train --realtime", "--realtime applies only to play"},
         {"timeline --curriculum-stage no_such_stage", "--curriculum-stage applies only to train, eval and play"},
-        {"timeline --best", "--best applies only to eval and play"},
+        {"timeline --best", "--best applies only to eval, play and demonstrate"},
         {"bench --suite s", "--suite applies only to eval, play and timeline"},
         {"bench --curriculum-stage s", "--curriculum-stage applies only to train, eval and play"},
         {"transfer --from f --updates 5", "--updates applies only to train and bench"},
@@ -741,6 +741,95 @@ void NoCurriculumOptionKeepsTheProgress(fs::path const& root)
 
 /** @brief Text of a file and lines of an output (defined with the refusal tests below). */
 std::string ReadText(fs::path const& path);
+
+void WriteText(fs::path const& path, std::string const& text)
+{
+    fs::create_directories(path.parent_path());
+    std::ofstream(path, std::ios::binary) << text;
+}
+
+/** @brief From a teacher to its copy, by the commands: recording, training, scores, and what must be left alone. */
+void CopiesATeacher(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "imitation", 100.0);
+    std::string const at = " --project \"" + project.string() + "\"";
+    WriteJson(project / "training.json", Json{{"schema", "ppokit.train/1"}, {"algorithm", "imitation"},
+        {"imitation", {{"gradient_steps", 20}, {"minibatch", 32}}}});
+    WriteSuite(project, "validation", ">= 0", 2);
+    fs::path const folder = project / "demonstrations";
+    fs::path const report = project / "checkpoints" / "teacher_validation.json";
+
+    Outcome const nothing = Run("train --updates 1 --fresh" + at);
+    Check(nothing.code == 1 && Contains(nothing.output, "no demonstration to learn from") && !fs::exists(project / "checkpoints" / "metrics.jsonl"),
+        "nothing to copy is said before anything is written: " + nothing.output);
+    Outcome const recorded = Run("demonstrate --episodes 10" + at);
+    Check(recorded.code == 0 && Contains(recorded.output, "Recorded 10 episodes"), "the teacher is recorded: " + recorded.output);
+    Outcome const checked = Run("demonstrations" + at);
+    Check(checked.code == 0 && Contains(checked.output, "10 episodes to learn from") && Contains(checked.output, "observation.target.dx  -")
+            && Contains(checked.output, "action.move.vx  -1 to 1"),
+        "the files are described, with the range of each column: " + checked.output);
+
+    Outcome const trained = Run("train --updates 4 --fresh" + at);
+    Check(trained.code == 0 && Contains(trained.output, "8 demonstrated episodes, 2 more kept aside")
+            && Contains(trained.output, "on the episodes kept aside") && Contains(trained.output, "Teacher: "),
+        "the copy is trained and compared with its teacher: " + trained.output);
+    Check(fs::exists(report) && Contains(trained.output, "The teacher plays the test first"), "after the teacher played the same test");
+    Outcome const resumed = Run("train --updates 2" + at);
+    Check(resumed.code == 0 && !Contains(resumed.output, "The teacher plays the test first"), "whose score is kept by a resume");
+
+    // A score of another game is not the one to reach.
+    for (auto const& [key, value] : {std::pair<char const*, Json>{"scenario_sha256", "another scenario"},
+             std::pair<char const*, Json>{"curriculum", Json{{"stage", 0}, {"name", "easy"}}}})
+    {
+        Json stale = ReadJson(report);
+        stale[key] = value;
+        WriteJson(report, stale);
+        Outcome const replayed = Run("train --updates 1" + at);
+        Check(replayed.code == 0 && Contains(replayed.output, "The teacher plays the test first"),
+            std::string("unless it was that of another ") + key + ": " + replayed.output);
+    }
+
+    // A teacher that fails: the files are enough to learn from.
+    WriteText(project / "fail-teacher.fixture", "");
+    Outcome const ill = Run("train --updates 1 --fresh" + at);
+    Check(ill.code == 0 && Contains(ill.output, "the teacher is ill") && !fs::exists(report) && !Contains(ill.output, "Teacher: "),
+        "a teacher that fails stops nothing, and no score is shown for it: " + ill.output);
+    fs::remove(project / "fail-teacher.fixture");
+
+    // What the user wrote is never replaced.
+    WriteText(folder / "expert.json", "{\"notes\": \"mine\"}");
+    Outcome const kept = Run("demonstrate --episodes 1 --name expert" + at);
+    Check(kept.code == 1 && ReadText(folder / "expert.json") == "{\"notes\": \"mine\"}" && !fs::exists(folder / "expert.csv"),
+        "a file that is not a recording is refused, not replaced: " + kept.output);
+    Outcome const again = Run("demonstrate --episodes 3" + at);
+    Check(again.code == 0 && Contains(Run("demonstrations" + at).output, "3 episodes to learn from"), "a recording is: " + again.output);
+    Check(Run("demonstrate --seed 101" + at).code != 0 && Run("demonstrate --seed 101000304" + at).code != 0,
+        "nor may the copy be shown the episodes of a test");
+    Check(Run("eval --teacher --environment-state x.json" + at).code != 0, "a teacher has no saved state");
+
+    // One episode, without its number: nothing can be kept aside, and nothing pretends otherwise.
+    std::string lines = ReadText(folder / "teacher.csv");
+    std::string one;
+    std::istringstream rows(lines);
+    for (std::string row; std::getline(rows, row);)
+        if (one.empty() || row.rfind("1,", 0) == 0) one += row.substr(row.find(',') + 1) + "\n";
+    fs::remove(folder / "teacher.csv");
+    fs::remove(folder / "teacher.json");
+    WriteText(folder / "MINE.CSV", one);
+    Outcome const alone = Run("train --updates 2 --fresh" + at);
+    Check(alone.code == 0 && Contains(alone.output, "no column 'episode'") && Contains(alone.output, "Nothing is kept aside")
+            && !Contains(alone.output, "on the episodes kept aside") && !Contains(ReadText(project / "checkpoints" / "metrics.jsonl"), "validation_loss"),
+        "a single episode has no check, and it is said: " + alone.output);
+
+    // A library without a teacher loads as ever, and learns from files.
+    Json manifest = ReadJson(project / "project.json");
+    manifest["libraries"]["environment"] = PPOKIT_REACH_SERIAL_ENVIRONMENT;
+    WriteJson(project / "project.json", manifest);
+    Outcome const none = Run("eval --teacher" + at);
+    Check(none.code != 0 && Contains(none.output, "has no teacher"), "the missing teacher is said: " + none.output);
+    Outcome const files = Run("train --updates 1 --fresh" + at);
+    Check(files.code == 0 && !fs::exists(report) && !Contains(files.output, "Teacher: "), "and none is shown: " + files.output);
+}
 std::vector<std::string> Lines(std::string const& output);
 std::size_t JournaledUpdates(fs::path const& project);
 
@@ -6249,6 +6338,7 @@ int main()
         TeamCurriculumChangesTheTeam(root);
         PlayAndEvalAtAStage(root);
         EvaluationReplay(root);
+        CopiesATeacher(root);
         OneEnvironmentIsUnchanged(root);
         SeveralEnvironmentsThreads(root);
         SeveralEnvironmentsResume(root);

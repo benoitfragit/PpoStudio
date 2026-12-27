@@ -22,6 +22,9 @@ constexpr int WindowClosedCode = 0x5043;
 /** @brief The functions that play a Python file. They read task.json beside it when an environment is created. */
 EnvironmentFunctions PythonFunctions() noexcept;
 
+/** @brief Whether the file has a function teacher(game, observation), read without running it. */
+bool DefinesTeacher(std::filesystem::path const& script);
+
 /** @brief Ends the Python processes kept for the next environments of `script`. */
 void ForgetPythonWorkers(std::filesystem::path const& script) noexcept;
 

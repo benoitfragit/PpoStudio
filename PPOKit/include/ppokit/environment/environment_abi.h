@@ -52,6 +52,11 @@
  * thread-safe). Without it, ppokit-run calls the environments
  * one after the other. Environments are always created and destroyed one at a time, while no
  * other environment is being called.
+ *
+ * Teacher, optional: an environment may know a controller of its own (a PID, a rule, a planner)
+ * for its agent. ppokit-run then plays it, scores it, or records what it does for a policy to
+ * learn from ("algorithm": "imitation"). A library without the two functions of the teacher
+ * stays valid: it has none. The SDK writes them for a class that has Teacher(float*).
  */
 #ifndef PPOKIT_ENVIRONMENT_ABI_H
 #define PPOKIT_ENVIRONMENT_ABI_H
@@ -190,6 +195,14 @@ PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_apply_curriculum_stage(PpokitEn
 PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_set_weights(PpokitEnvironment* environment, const double* weights);
 /** @brief Current weights (rewardChannels values). */
 PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_weights(const PpokitEnvironment* environment, double* weights);
+/** @brief Optional: 1 when the environments of this DLL have a teacher, 0 otherwise. */
+PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_has_teacher_v1(void);
+/**
+ * @brief Optional: what the teacher would do now, called once before each step it plays.
+ * @param actions Receives the actionSize values that ppokit_environment_step should get: commands in
+ *        the unit of the environment, within the bounds of task.json. One agent only.
+ */
+PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_teacher_v1(PpokitEnvironment* environment, float* actions);
 PPOKIT_ENVIRONMENT_EXPORT const char* ppokit_environment_error(const PpokitEnvironment* environment);
 PPOKIT_ENVIRONMENT_EXPORT void ppokit_environment_destroy(PpokitEnvironment* environment);
 

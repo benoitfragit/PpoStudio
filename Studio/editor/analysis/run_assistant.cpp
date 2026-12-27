@@ -9,6 +9,8 @@
 #include "learning_plateau.hpp"
 #include "sac_journal.hpp"
 
+#include "ppokit/editor/imitation_progress.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -414,6 +416,12 @@ std::string WhyNotJudged(runtime::RunLog const& log)
 std::vector<std::string> AssistantText(runtime::RunLog const& log, std::vector<std::string> const& findings,
     RunComparison const* reference, std::string const& xray)
 {
+    if (IsImitationJournal(log))
+    {
+        std::vector<std::string> copy;
+        if (!xray.empty()) copy.push_back(xray);
+        return copy;
+    }
     std::vector<std::string> lines{"Learning assistant"};
     if (auto const reason = findings.empty() ? WhyNotJudged(log) : std::string{}; !reason.empty())
         lines.push_back("Cannot judge this run yet. " + reason);

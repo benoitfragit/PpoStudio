@@ -51,6 +51,7 @@ using ppokit::algorithms::SingleAgentAlgorithm;
 /** @brief Task, networks and training plan of a project folder, checked against this DLL. */
 struct ProjectNetworks final
 {
+    std::filesystem::path folder;
     ppokit::schema::TaskSchema task;
     ppokit::schema::BlockGraphSchema graphs;
     /** @brief training.json, or its defaults without one. */
@@ -67,6 +68,7 @@ ProjectNetworks ReadProject(std::filesystem::path const& folder, std::uint64_t e
     ppokit::schema::Project files;
     files.root = folder;
     ProjectNetworks project;
+    project.folder = folder;
     project.task = ppokit::schema::LoadTaskSchema(files.Task());
     if (ppokit::schema::SemanticHash(project.task) != expectedContract)
     {
@@ -111,7 +113,7 @@ Learner MakePolicy(ProjectNetworks const& project)
 
 ppokit::algorithms::AlgorithmSetup SetupOf(ProjectNetworks const& project)
 {
-    return {project.task, project.graphs, project.plan};
+    return {project.task, project.graphs, project.plan, project.folder};
 }
 
 /** @brief The seed the caller asks for in place of the one of training.json. */
@@ -122,6 +124,7 @@ void SetSeed(ppokit::schema::TrainingPlan& plan, std::uint64_t seed)
     plan.ppo.Set(ppokit::core::PpoParameter::Seed, value);
     plan.dqn.Set(ppokit::core::DqnParameter::Seed, value);
     plan.sac.Set(ppokit::core::SacParameter::Seed, value);
+    plan.imitation.Set(ppokit::core::ImitationParameter::Seed, value);
 }
 
 void CopyError(std::string const& message, char* error, std::size_t errorSize) noexcept

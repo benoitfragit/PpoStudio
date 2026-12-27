@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -358,6 +359,13 @@ public:
         Read(metrics, metrics_ * sizeof(double));
     }
 
+    void Teacher(float* action)
+    {
+        Ask("T", 1);
+        Answer();
+        Read(action, actionSize_ * sizeof(float));
+    }
+
     void Stage(std::string const& payload)
     {
         Ask('C', payload);
@@ -549,6 +557,11 @@ int ApplyCurriculumStage(PpokitEnvironment* environment, char const*, char const
     return Guarded(environment, [&](Game& game) { game.Stage(payload); });
 }
 
+int Teacher(PpokitEnvironment* environment, float* actions)
+{
+    return Guarded(environment, [&](Game& game) { game.Teacher(actions); });
+}
+
 int SetWeights(PpokitEnvironment* environment, double const* weights)
 {
     return Guarded(environment, [&](Game& game) { game.SetWeights(weights); });
@@ -586,11 +599,23 @@ EnvironmentFunctions PythonFunctions() noexcept
     functions.trainingState = &TrainingState;
     functions.restoreTrainingState = &RestoreTrainingState;
     functions.applyCurriculumStage = &ApplyCurriculumStage;
+    functions.teacher = &Teacher;
     functions.setWeights = &SetWeights;
     functions.weights = &Weights;
     functions.error = &Error;
     functions.destroy = &Destroy;
     return functions;
+}
+
+bool DefinesTeacher(fs::path const& script)
+{
+    std::ifstream file(script, std::ios::binary);
+    std::string line;
+    while (std::getline(file, line))
+    {
+        if (line.rfind("def teacher(", 0) == 0) return true;
+    }
+    return false;
 }
 
 void ForgetPythonWorkers(fs::path const& script) noexcept

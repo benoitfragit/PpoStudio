@@ -67,6 +67,14 @@
  * A single-agent class keeps the members above: its agent is always present and its reward
  * is the sum of its channels.
  *
+ * Optional, for a single agent: a controller the environment already knows (a PID, a rule, a planner), which a
+ * policy can learn to copy ("algorithm": "imitation"), and be compared with. It is asked once before each step it
+ * plays, and writes what Step should receive. What it remembers starts again at each Reset and ResetEvaluation.
+ *
+ * @code
+ *     void Teacher(float* action);
+ * @endcode
+ *
  * Optional, for a training run that steps several environments together (training.json
  * "environments"): a class whose objects share no state that Reset, BeginStep or Step changes
  * (no global, no mutable static, no library that is not thread-safe) says so, and ppokit-run
@@ -210,6 +218,31 @@ struct HasLearning<Environment, std::void_t<decltype(std::declval<Environment&>(
     : std::true_type
 {
 };
+
+/** @brief Whether Environment has Teacher(action). */
+template<typename Environment, typename = void>
+struct HasTeacher : std::false_type
+{
+};
+template<typename Environment>
+struct HasTeacher<Environment,
+    std::void_t<decltype(std::declval<Environment&>().Teacher(static_cast<float*>(nullptr)))>> : std::true_type
+{
+};
+
+/** @brief Writes what the teacher of the class would do now. */
+template<typename Environment>
+void AskTeacher(Environment& environment, float* action)
+{
+    if constexpr (HasTeacher<Environment>::value)
+    {
+        environment.Teacher(action);
+    }
+    else
+    {
+        throw std::logic_error("this environment has no teacher: give its class void Teacher(float* action)");
+    }
+}
 
 /** @brief Tells the class whether it feeds a learner, when it has SetLearning; else nothing. */
 template<typename Environment>
@@ -566,6 +599,15 @@ void Destroy(PpokitEnvironment* opaque) noexcept
         return ppokit::environment::sdk::Guarded<Class>(const_cast<PpokitEnvironment*>(environment),               \
             [&](Class& self) { self.Weights(weights); });                                                           \
     }                                                                                                               \
+    extern "C" PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_has_teacher_v1(void)                               \
+    {                                                                                                              \
+        return ppokit::environment::sdk::HasTeacher<Class>::value ? 1 : 0;                                         \
+    }                                                                                                              \
+    extern "C" PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_teacher_v1(PpokitEnvironment* environment, float* actions)\
+    {                                                                                                              \
+        return ppokit::environment::sdk::Guarded<Class>(                                                           \
+            environment, [&](Class& self) { ppokit::environment::sdk::AskTeacher(self, actions); });               \
+    }                                                                                                              \
     extern "C" PPOKIT_ENVIRONMENT_EXPORT char const* ppokit_environment_error(PpokitEnvironment const* environment) \
     {                                                                                                               \
         return ppokit::environment::sdk::Error<Class>(environment);                                                 \

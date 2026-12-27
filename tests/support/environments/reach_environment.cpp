@@ -10,13 +10,15 @@
  *        so ppokit-run's tests see whether a run resumed it, started it afresh or archived it.
  *        Its objects share nothing, so they may step in parallel; built with
  *        PPOKIT_TEST_SERIAL_INSTANCES it does not say so (reach_serial_environment), for the
- *        tests of environments that must take turns.
+ *        tests of environments that must take turns. Built that way it has no teacher either, as a
+ *        library made before there were any.
  */
 #include "task.hpp"
 
 #include "ppokit/environment/sdk.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <csignal>
@@ -114,6 +116,7 @@ public:
         episodeSteps_ = 0;
         auto const first = task_.Reset();
         std::copy(first.begin(), first.end(), observation);
+        toTarget_ = {first[0], first[1]};
         WriteWorld(first, world);
     }
 
@@ -142,6 +145,7 @@ public:
             && outcome.end == ppokit::runtime::StepEnd::Running)
             outcome.end = ppokit::runtime::StepEnd::Truncated;
         std::copy(next.begin(), next.end(), observation);
+        toTarget_ = {next[0], next[1]};
         std::copy(task_.LastRewardChannels(), task_.LastRewardChannels() + Channels, rewardChannels);
         if (unboundedFromStep_ != 0 && steps_ >= unboundedFromStep_)
         {
@@ -162,6 +166,16 @@ public:
         }
         return outcome.end;
     }
+
+#if !defined(PPOKIT_TEST_SERIAL_INSTANCES)
+    /** @brief Straight to the target, asking for more than the bounds allow; fail-teacher.fixture: it cannot play. */
+    void Teacher(float* action)
+    {
+        if (std::filesystem::exists(project_ / "fail-teacher.fixture"))
+            throw std::runtime_error("the teacher is ill (fail-teacher.fixture)");
+        for (std::size_t axis = 0; axis < toTarget_.size(); ++axis) action[axis] = 20.F * toTarget_[axis];
+    }
+#endif
 
     /** @brief In the deferred fixture the clock becomes visible at the next decision boundary. */
     void BeginStep(float* observation, std::uint8_t* /*available*/, float* /*world*/)
@@ -271,6 +285,7 @@ private:
     unsigned long long episodeSteps_ = 0;
     static constexpr unsigned long long NearSteps = 3;
     std::optional<float> pendingClock_;
+    std::array<float, 2> toTarget_{};
     bool reached_ = false;
     double distance_ = 0.0;
     /** @brief Steps made by this environment, and the one that throws (0: none; fail-step.fixture). */

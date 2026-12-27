@@ -117,6 +117,13 @@ void AlgorithmsWithAMemory()
         std::vector<editor::GuideBox> const boxes = editor::ReplayPipeline(algorithm, values);
         std::string all = editor::ReplaySentence(algorithm, values);
         for (editor::GuideBox const& box : boxes) all += " " + box.title + " " + box.caption + " " + box.explanation;
+        if (editor::CopiesATeacher(&algorithm))
+        {
+            Check(boxes.front().title == "The teacher shows" && boxes.back().title == "Repeat" && Has(all, "1 episode in 5 kept aside")
+                    && Has(all, "256 decisions of the teacher") && !Has(all, "clip") && !Has(all, "GAE") && !Has(all, "optimizer step"),
+                "imitation is explained by its teacher and the check of the copy: " + all);
+            continue;
+        }
         Check(boxes.front().title == "Collect experience" && boxes[1].title == "Remember" && boxes.back().title == "Repeat"
                 && !Has(all, "clip") && !Has(all, "GAE") && !Has(all, "epoch"),
             std::string(algorithm.name) + " is explained by its memory, not with the words of PPO: " + all);
@@ -136,6 +143,9 @@ void AlgorithmsWithAMemory()
     std::string const hint = editor::SpeedHint(*update, editor::LearnerOf(log));
     Check(Has(hint, "fewer optimizer steps") && !Has(hint, "PPO") && !Has(hint, "epochs"),
         "a slow update of DQN or SAC is not blamed on the epochs of PPO: " + hint);
+    log.updates.back().ppo = {{"imitation_loss", 0.1}, {"agreement", 0.9}};
+    std::string const copy = editor::SpeedHint(*update, editor::LearnerOf(log));
+    Check(Has(copy, "nothing is played") && !Has(copy, "epochs"), "nor that of a copy: " + copy);
 }
 
 void TeamProjects()

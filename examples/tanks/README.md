@@ -38,6 +38,7 @@ classical controllers and scores them on the same 200 episodes (about one minute
 | `plant.hpp` | the constants and the physics, shared by the game and its picture |
 | `environment.cpp` | the pumps, the transmitters, the set points, the wear and the rewards |
 | `visualiser.cpp` | what you see in the viewer |
+| `pid.hpp` | the PID with its tuned gains: the teacher, and one of the controllers compared |
 | `pi_controller.cpp` | the PI and PID controllers the AI is compared with |
 | `network.json` | the actor, and the critic, which also reads the two commands |
 | `training.json` | the settings of SAC |
@@ -49,6 +50,46 @@ ppokit-run export --project . --output tanks.h
 cc -std=c99 -O2 tanks_test.c -o tanks_test -lm
 ./tanks_test
 ```
+
+## Copy the PID instead
+
+Learning from scratch is one way. When a controller already does the job, the AI can also **copy** it: it watches the PID work, then does the
+same. It takes seconds instead of minutes, and no reward. The environment holds the PID of the table below as its *teacher* (`Teacher` in `environment.cpp`).
+
+In Studio: open this folder, go to **Training**, choose **Imitation** as the learning algorithm, press **Record the teacher**, then **Train**. The
+curve shows the score of the copy, with that of the PID as a line. The settings of SAC are replaced: work on a copy of this folder to keep them.
+
+From a terminal, put `{ "schema": "ppokit.train/1", "algorithm": "imitation" }` in `training.json` (keep the old file: it holds the settings of SAC), then:
+
+```sh
+ppokit-run demonstrate --project . --episodes 100
+ppokit-run train --project . --fresh --updates 100
+ppokit-run eval --project . --suite tanks_confirmation --best
+ppokit-run eval --project . --suite tanks_confirmation --teacher
+```
+
+`demonstrations/teacher.csv` holds what was recorded, in the scale of the agent. To write such a file from your own controller:
+
+| Column | Scale |
+|---|---|
+| `level1` to `level4`, `setpoint1`, `setpoint2` | (level in cm - 15) / 15 |
+| `error1`, `error2` | (set point - level, in cm) / 5, kept between -3 and 3 |
+| `integral1`, `integral2` | sum of the errors x 15 s, in m s, kept between -3 and 3 |
+| `command1`, `command2`, and the actions `pump1`, `pump2` | volts / 5 - 1 |
+
+The two last lines give the level error of the copy, then that of the PID. Five trainings for each number of demonstrations, on the 200 confirmation episodes:
+
+| Episodes shown | Level error of the copy (cm), PID: 0.935 | From one training to another |
+|---|---|---|
+| 5 | 1.081 | 1.042 to 1.116 |
+| 20 | 1.020 | 1.014 to 1.027 |
+| 100 | 0.969 | 0.965 to 0.973 |
+
+The more it is shown, the closer it gets; with 100 episodes it stays about 4 % behind the PID. The copy misses the gate of
+`eval/tanks_confirmation.json` (0.93 cm), and that is expected: the gate asks to beat the PID, which misses it too.
+
+It can copy the PID because it sees nearly all that the PID uses, first of all the running integral of each error: without it, a copy could not correct
+the wear of the pumps. The PID also uses how fast each level moves, which the agent does not see. That is a likely reason for the last few percent.
 
 ## Results
 

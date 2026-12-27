@@ -339,8 +339,18 @@ NamedValues SacMetrics(core::UpdateStatistics const& statistics)
         {"effective_critic_learning_rate", statistics.criticLearningRate}, {"action_value_mean", statistics.valueMean}};
 }
 
+NamedValues ImitationMetrics(core::UpdateStatistics const& statistics)
+{
+    NamedValues metrics{{"imitation_loss", statistics.policyLoss}, {"agreement", statistics.explainedVariance},
+        {"actor_gradient_norm", statistics.actorGradientNorm}, {"effective_actor_learning_rate", statistics.actorLearningRate}};
+    // Not a number: no episode was kept aside, so there is nothing to say of unseen ones.
+    if (!std::isnan(statistics.valueLoss)) metrics.insert(metrics.begin() + 1, {"validation_loss", statistics.valueLoss});
+    return metrics;
+}
+
 NamedValues UpdateMetrics(schema::TrainingPlan const& plan, core::UpdateStatistics const& statistics)
 {
+    if (plan.Imitates()) return ImitationMetrics(statistics);
     return plan.Dqn() ? DqnMetrics(statistics) : plan.Sac() ? SacMetrics(statistics) : PpoMetrics(statistics);
 }
 
@@ -384,6 +394,15 @@ NamedValues SettingsValues(schema::TrainingPlan const& plan)
             // As for PPO, the runner writes the number of environments when there are several.
             if (parameter == core::SacParameter::Environments) continue;
             values.emplace_back(core::SacParameterSpecs[index].name, plan.sac[parameter]);
+        }
+        return values;
+    }
+    if (plan.Imitates())
+    {
+        for (std::size_t index = 0; index < core::ImitationParameterCount; ++index)
+        {
+            values.emplace_back(core::ImitationParameterSpecs[index].name,
+                plan.imitation[static_cast<core::ImitationParameter>(index)]);
         }
         return values;
     }

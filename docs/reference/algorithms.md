@@ -10,12 +10,13 @@ How a learning algorithm plugs into PPOStudio, and what all of them share.
 |---|---|
 | The two interfaces, `SingleAgentAlgorithm` and `TeamAlgorithm` | [algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/algorithm.hpp) |
 | The table of the algorithms | [registry.hpp](../../PPOKit/engine/ppokit/algorithms/registry.hpp) |
-| PPO, MAPPO, DQN and SAC | [ppo_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/ppo_algorithm.hpp), [mappo_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/mappo_algorithm.hpp), [dqn_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/dqn_algorithm.hpp), [sac_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/sac_algorithm.hpp) |
+| PPO, MAPPO, DQN, SAC and imitation | [ppo_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/ppo_algorithm.hpp), [mappo_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/mappo_algorithm.hpp), [dqn_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/dqn_algorithm.hpp), [sac_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/sac_algorithm.hpp), [imitation_algorithm.hpp](../../PPOKit/engine/ppokit/algorithms/imitation_algorithm.hpp) |
 | The replay memory of DQN and SAC | [replay_memory.hpp](../../PPOKit/engine/ppokit/algorithms/replay_memory.hpp) |
+| The files imitation learns from | [demonstrations.hpp](../../PPOKit/engine/ppokit/demonstrations/demonstrations.hpp) |
 | The blocks of `network.json`, their gradients, and Adam | [graph](../../PPOKit/engine/ppokit/graph) |
 
 The command line and the library for a host program collect steps and call `Update` through these interfaces. They know the
-algorithm only to name its settings and its metrics. Whatever the algorithm, a policy is the actor of `network.json`, in the same file format.
+algorithm only to name its settings and its metrics, and, for imitation, to open its demonstrations and to play its teacher. Whatever the algorithm, a policy is the actor of `network.json`, in the same file format.
 
 ## Add an algorithm
 
@@ -28,7 +29,7 @@ algorithm only to name its settings and its metrics. Whatever the algorithm, a p
 4. Give its metrics their names in the journal ([run_log.cpp](../../PPOKit/src/runtime/run_log.cpp)) and their help in Studio
    ([ppo_help.cpp](../../Studio/editor/training/ppo_help.cpp)).
 5. Test one update against the formulas of its paper, computed apart in double precision, as
-   [dqn_tests.cpp](../../PPOKit/tests/graph/dqn_tests.cpp) and [sac_tests.cpp](../../PPOKit/tests/graph/sac_tests.cpp) do; then a resumed training, a failed update and the refusals.
+   [dqn_tests.cpp](../../PPOKit/tests/graph/dqn_tests.cpp) , [sac_tests.cpp](../../PPOKit/tests/graph/sac_tests.cpp) and [imitation_tests.cpp](../../PPOKit/tests/graph/imitation_tests.cpp) do; then a resumed training, a failed update and the refusals.
 
 An algorithm that is absent from `training.json` changes nothing: a file without `"algorithm"` trains with PPO, or MAPPO for a team.
 
@@ -99,6 +100,66 @@ and none with 0.1. Pendulum-v1 gives the same score with both (10 trainings each
 
 As for DQN, the replay memory is not in the checkpoints: a resumed training plays its policy, not random actions, until the memory is filled again.
 The training checkpoint holds the actor, both critics, both targets, the temperature and the state of the three optimizers; a policy file holds the actor.
+
+## Imitation
+
+The agent copies a *teacher*: a controller that already does the job, a rule, a person. This is supervised learning (*behavioural
+cloning*): the right answer is known for each situation, so no reward is needed and nothing is played while it learns. One agent, any
+action, no memory block (`gru`, `lstm`).
+
+Choose it when somebody or something already does the job well enough, and what you want is the same behaviour in a network: to
+replace a slow or closed program, to get C code, or to look at what it does. A copy does not aim at being better than its teacher.
+
+An update makes `gradient_steps` corrections, each on `minibatch` decisions drawn at random among those learned from:
+
+| `"loss"` | What a correction descends |
+|---|---|
+| `"squared"`, the default | the mean over the decisions of the sum of the squared distances between the mean of the policy and the command, for `gaussian` heads; -log of the probability of the choice for the others |
+| `"likelihood"` | -log of the probability of what the teacher did, for every head. The spread of the actions is learned too |
+
+One episode out of `validation_every` (5 by default) is *kept aside*: whole episodes, never single decisions, because two neighbouring decisions
+are almost the same. The copy does not learn from them, it is compared with its teacher on them after each update:
+
+| Metric | What it says |
+|---|---|
+| `agreement` | 1: always what the teacher did. 0: no better than always giving its average command (for a choice: never the same) |
+| `imitation_loss` | the loss on the decisions learned from |
+| `validation_loss` | the same loss on the episodes kept aside; absent when none is. When it rises while the other falls, the copy learns by heart |
+
+The agreement is not the score. A copy makes small mistakes, which bring it to situations its teacher never showed, where it makes larger
+ones ([Ross et al., 2011](https://arxiv.org/abs/1011.0686)). Only the tests (`eval/`) make it play: they choose the BEST, and `train` plays the teacher
+on the same episodes first (the suites that follow a training), so that both scores can be compared. The best of many tests is a little flattered: compare the two on a
+suite that did not choose it.
+
+What to do when the copy is not good enough:
+
+- **Good agreement, bad score**, or a `validation_loss` well above the other: record more demonstrations, from more varied starts.
+- **Bad agreement on both**: the agent may not see what its teacher uses. A controller that adds up its error, such as a PID, cannot be
+  copied by an agent that does not see that sum: add it to the observations.
+- **A steady small offset**: the same reason, most often.
+
+### Where demonstrations come from
+
+**From the environment**, when it has a teacher: `void Teacher(float* action)` in its C++ class, or `def teacher(game, observation)` in a Python game. It gives
+the command for the present state, in the unit of the environment. `ppokit-run demonstrate --project . --episodes 100` plays it and writes `demonstrations/teacher.csv`. With
+`--best`, `--model` or `--policy`, a trained agent is the teacher. An environment without a teacher is unchanged, and one built before this version still loads.
+
+**From your own files**: any `.csv` in `demonstrations/`, one line per decision. `ppokit-run demonstrations --project .` checks them and says what is
+wrong, with the line.
+
+| Column | Contents |
+|---|---|
+| `episode` | a number that changes when an episode starts |
+| `observation.<group>.<field>` | what the agent sees, in the unit the environment gives it. `observation.<group>[<i>]` for a group without field names |
+| `action.<group>.<name>` | what the teacher does, in the unit of the environment; for a choice, its number from 0 |
+
+**Use the scale of the environment, not that of your instruments.** An environment often brings its values near -1 to 1: a level of 30 cm may be
+written 1. A file in centimetres would read without a fault and teach nonsense. To know the names and the scale, record one episode of the environment, open
+`demonstrations/teacher.csv`, and write your file like it. Then `ppokit-run demonstrations` lists the smallest and largest value of every column: look for one that stands out.
+
+The order of the columns is free, and columns with other names are ignored and listed. The separator is a comma, a semicolon or a tab;
+with one of the last two, `0,5` is read as 0.5. Do not write a thousands
+separator: `1,234` is then 1.234. Without the column `episode` the whole file is one episode. At least two episodes are needed to keep one aside and check the copy. Another missing column, an empty cell, a value that is not a number or a command beyond its bounds is refused.
 
 ## The tanh map
 

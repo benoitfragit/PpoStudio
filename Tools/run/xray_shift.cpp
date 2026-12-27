@@ -315,7 +315,8 @@ auto WithProjectActor(schema::Project const& project, std::filesystem::path cons
         schema::TrainingPlan const plan = schema::LoadTrainingPlan(project.Training());
         setup.settings = plan.Settings();
         setup.sequenceLength = plan.SequenceLength();
-        setup.trainsCritic = !plan.Dqn();
+        setup.trainsCritic = plan.TrainsCritic();
+        setup.imitates = plan.Imitates();
     }
     return inspect(setup);
 }

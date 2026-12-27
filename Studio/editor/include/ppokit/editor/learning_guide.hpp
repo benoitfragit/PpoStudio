@@ -101,7 +101,8 @@ std::vector<GuideBox> LearningPipeline(LearningNumbers const& numbers, bool team
 
 /**
  * @brief The steps of one update of an algorithm with a replay memory, DQN or SAC, in order: collect experience,
- *        remember it, update the networks that judge, then the policy (SAC), repeat.
+ *        remember it, update the networks that judge, then the policy (SAC), repeat. For imitation: the teacher shows,
+ *        the agent answers, the difference is corrected, the copy is checked.
  * @param algorithm An entry of AlgorithmCatalog.
  * @param values Its settings, in the order of its `specs`.
  */
@@ -214,6 +215,8 @@ enum class LearnerKind
     Team,
     /** @brief DQN or SAC: an update makes a chosen number of gradient steps on a replay memory. */
     Replay,
+    /** @brief Imitation: it learns from files and steps no environment. */
+    Copy,
 };
 
 /**

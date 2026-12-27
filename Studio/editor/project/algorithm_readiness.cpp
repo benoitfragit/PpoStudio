@@ -203,7 +203,7 @@ void RemoveCriticAction(GraphDocument& network)
 }
 
 std::vector<ReadinessProblem> ReadinessProblems(AlgorithmEntry const* algorithm, schema::TaskSchema const& task,
-    std::string_view taskText, GraphDocument const* network)
+    std::string_view taskText, GraphDocument const* network, DemonstrationSummary const* shown)
 {
     std::vector<ReadinessProblem> problems;
     bool const sac = algorithm != nullptr && std::string_view(algorithm->name) == "sac";
@@ -227,7 +227,7 @@ std::vector<ReadinessProblem> ReadinessProblems(AlgorithmEntry const* algorithm,
         for (Network const part : {Network::Actor, Network::Critic})
         {
             auto const& nodes = network->At(part).nodes;
-            // The critic graph is not used by DQN.
+            // The critic graph is not used by DQN nor by imitation.
             bool const used = sac || part == Network::Actor;
             if (used && std::any_of(nodes.begin(), nodes.end(),
                     [](EditorNode const& node) { return node.type == "gru" || node.type == "lstm"; }))
@@ -237,6 +237,20 @@ std::vector<ReadinessProblem> ReadinessProblems(AlgorithmEntry const* algorithm,
                     "Replace it on the Network page, or choose PPO."});
                 break;
             }
+        }
+    }
+    if (shown != nullptr && CopiesATeacher(algorithm))
+    {
+        if (!shown->problem.empty())
+        {
+            problems.push_back({ReadinessFix::None, "A file of demonstrations cannot be read.", shown->problem});
+        }
+        else if (shown->episodes == 0)
+        {
+            problems.push_back({ReadinessFix::RecordTeacher, "There is nothing to copy yet: record a teacher first.",
+                "Record plays the teacher of the environment and writes what it sees and does in the folder demonstrations.\n\nThe "
+                "environment has a teacher when its class has void Teacher(float* action), or def teacher(game, observation) for a "
+                "game in Python. Without one, put your own recordings in that folder: .csv files, one line per decision."});
         }
     }
     if (!sac) return problems;

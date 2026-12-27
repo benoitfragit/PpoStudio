@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/train_settings_view.cpp
- * @brief Drawing of the PPO, DQN and SAC parameter editor of train.json.
+ * @brief Drawing of the parameter editor of train.json.
  */
 #include "train_settings_view.hpp"
 
@@ -195,6 +195,13 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
         if (document_.Algorithm() != nullptr)
         {
             DrawOwnSettings(*document_.Algorithm());
+            if (editor::CopiesATeacher(document_.Algorithm()) && demonstrationContext_)
+            {
+                // While the teacher plays the page is read only, but says so here: the section stays live.
+                ImGui::EndDisabled();
+                demonstrations_.Draw(*demonstrationContext_);
+                ImGui::BeginDisabled(!editingAllowed_);
+            }
         }
         else if (BeginSettings("main"))
         {

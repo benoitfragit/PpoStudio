@@ -13,6 +13,7 @@
 
 #include "ppokit/editor/algorithm_catalog.hpp"
 #include "ppokit/editor/graph_document.hpp"
+#include "ppokit/editor/imitation_progress.hpp"
 
 #include <cstdint>
 #include <string>
@@ -33,6 +34,8 @@ enum class ReadinessFix : std::uint8_t
     CriticAction,
     /** @brief The inputs reading the action leave the critic (RemoveCriticAction). */
     NoCriticAction,
+    /** @brief The teacher of the environment plays and is recorded: demonstrations to learn from (ppokit-run demonstrate). */
+    RecordTeacher,
 };
 
 /** @brief One thing to change before training. */
@@ -50,9 +53,10 @@ struct ReadinessProblem final
  * @param task The parsed task.
  * @param taskText Text of task.json, for the keys of its actions.
  * @param network The network as edited, or null when the program builds it itself.
+ * @param shown The demonstrations of the project, when the algorithm is imitation.
  */
 std::vector<ReadinessProblem> ReadinessProblems(AlgorithmEntry const* algorithm, schema::TaskSchema const& task,
-    std::string_view taskText, GraphDocument const* network);
+    std::string_view taskText, GraphDocument const* network, DemonstrationSummary const* shown = nullptr);
 
 /** @brief Every Gaussian head of the actor computes its log-std from the state, in one undo step. */
 void UseStateLogStd(GraphDocument& network);

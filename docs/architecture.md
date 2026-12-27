@@ -7,7 +7,7 @@ the sources of version 2.4.0, as they are.
 
 **In four sentences.** One program, `ppokit-run`, trains every project; Studio only starts it and reads what it writes.
 A game and the networks are two libraries, which `ppokit-run` loads through C interfaces. The networks, their gradients, Adam, PPO,
-MAPPO, DQN and SAC are **our own C++ engine**, PPOKit, on the CPU. RLtools is not in what we ship: [only one test uses it](#where-is-rltools).
+MAPPO, DQN, SAC and imitation are **our own C++ engine**, PPOKit, on the CPU. RLtools is not in what we ship: [only one test uses it](#where-is-rltools).
 
 | Colour in the diagrams | Meaning |
 |---|---|
@@ -33,7 +33,7 @@ flowchart TB
   project["The project<br/>task, network, training: JSON"]
   game["The game<br/>C++ library or Python file"]
   run["ppokit-run<br/>owns the training loop"]
-  engine["ppokit_graph_network<br/>networks, PPO, MAPPO, DQN, SAC"]
+  engine["ppokit_graph_network<br/>networks, PPO, MAPPO, DQN, SAC, imitation"]
   viewer["ppokit-viewer<br/>watch the game"]
   files["checkpoints/<br/>LATEST, BEST, journal"]
   header["One C99 header<br/>the agent alone"]
@@ -168,7 +168,7 @@ flowchart TB
 | Part | Folder | Role |
 |---|---|---|
 | Public SDK | [PPOKit/include](../PPOKit/include/ppokit) | the only headers installed: `PPOKit::Core`, `ComponentSdk`, `Component`, `Artifacts`, `Schema`, `Training`, `Network`, `Live`, `Host`, `View` |
-| Engine | [PPOKit/engine](../PPOKit/engine/ppokit) | networks, PPO, MAPPO, DQN, SAC, journal, publication of a run |
+| Engine | [PPOKit/engine](../PPOKit/engine/ppokit) | networks, PPO, MAPPO, DQN, SAC, imitation, journal, publication of a run |
 | Editor | [Studio/editor](../Studio/editor) | what Studio knows without drawing it: documents, diagnosis, curves. `ppokit-run` uses it for `report`, `compare`, `tune` |
 | Studio views | [Studio/views](../Studio/views), [Studio/training](../Studio/training) | the pages, in Dear ImGui |
 
@@ -232,7 +232,7 @@ sequenceDiagram
 
 ## Inside the engine
 
-PPO, MAPPO, DQN and SAC are four bricks behind a common interface. Each has its own learner and shares everything under it:
+PPO, MAPPO, DQN, SAC and imitation are five bricks behind a common interface. Each has its own learner and shares everything under it:
 [Algorithms and computation](reference/algorithms.md) describes this interface.
 
 ```mermaid
@@ -243,6 +243,8 @@ flowchart TB
   team["TeamGraphLearner<br/>MAPPO, shared actor, central critic"]
   dqn["DqnAlgorithm<br/>DQN, one agent, one choice"]
   sac["SacAlgorithm<br/>SAC, one agent, continuous actions"]
+  imitation["ImitationAlgorithm<br/>imitation, one agent copies a teacher"]
+  demos["Demonstrations<br/>what the teacher did"]
   replay["ReplayMemory<br/>the past steps"]
   kernels["Kernels<br/>SSE2, AVX2 or AVX-512, same results"]
   hosted["HostedTrainer<br/>team rollout and update"]
@@ -257,12 +259,16 @@ flowchart TB
   build --> team
   build --> dqn
   build --> sac
+  build --> imitation
   dqn --> replay
   sac --> replay
   dqn --> graph1
   dqn --> adam
   sac --> graph1
   sac --> adam
+  imitation --> demos
+  imitation --> graph1
+  imitation --> adam
   team --> hosted
   team --> models
   hosted --> update
@@ -281,7 +287,7 @@ flowchart TB
   classDef out fill:#dcfce7,stroke:#16a34a,stroke-width:2px,color:#0f172a
   classDef test fill:#f1f5f9,stroke:#64748b,stroke-width:2px,stroke-dasharray:5 4,color:#0f172a
   class json user
-  class build,single,team,dqn,sac,replay,kernels,hosted,models,update,math,graph1,adam,blocks engine
+  class build,single,team,dqn,sac,imitation,demos,replay,kernels,hosted,models,update,math,graph1,adam,blocks engine
 ```
 
 | Piece | File | What it owns |
@@ -294,6 +300,8 @@ flowchart TB
 | MAPPO learner | [team_graph_learner.hpp](../PPOKit/engine/ppokit/graph/team_graph_learner.hpp), [hosted_trainer.hpp](../PPOKit/engine/ppokit/runtime/hosted_trainer.hpp) | a team: who is present, what the critic sees, update |
 | DQN learner | [dqn_algorithm.hpp](../PPOKit/engine/ppokit/algorithms/dqn_algorithm.hpp) | one agent: exploration, target network, update |
 | SAC learner | [sac_algorithm.hpp](../PPOKit/engine/ppokit/algorithms/sac_algorithm.hpp) | one agent: two critics and their targets, the learned temperature, update |
+| Imitation learner | [imitation_algorithm.hpp](../PPOKit/engine/ppokit/algorithms/imitation_algorithm.hpp) | one agent: corrections towards the teacher, episodes kept aside |
+| Demonstrations | [demonstrations.hpp](../PPOKit/engine/ppokit/demonstrations/demonstrations.hpp) | the CSV files of `demonstrations/`: read, checked, written |
 | Replay memory | [replay_memory.hpp](../PPOKit/engine/ppokit/algorithms/replay_memory.hpp) | the past steps DQN and SAC learn from again |
 | Algorithms | [algorithm.hpp](../PPOKit/engine/ppokit/algorithms/algorithm.hpp), [registry.hpp](../PPOKit/engine/ppokit/algorithms/registry.hpp) | what `training.json` calls `algorithm`: the interface and the table of names |
 | Update | [ppo_update_engine.hpp](../PPOKit/engine/ppokit/runtime/ppo_update_engine.hpp) | the order of the samples and of the epochs, for PPO and MAPPO |
@@ -375,7 +383,7 @@ flowchart LR
   end
   subgraph shipped["What we ship"]
     direction LR
-    run["ppokit-run"] --> net["ppokit_graph_network"] --> ours["PPOKit engine<br/>our networks, PPO, MAPPO, DQN, SAC, Adam"]
+    run["ppokit-run"] --> net["ppokit_graph_network"] --> ours["PPOKit engine<br/>our networks, PPO, MAPPO, DQN, SAC, imitation, Adam"]
   end
   classDef user fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#0f172a
   classDef prog fill:#fef3c7,stroke:#d97706,stroke-width:2px,color:#0f172a

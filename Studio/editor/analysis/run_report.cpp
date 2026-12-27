@@ -18,6 +18,8 @@
 
 #include "sac_journal.hpp"
 
+#include "ppokit/editor/imitation_progress.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -67,9 +69,9 @@ constexpr double BarHeight = 28.0;
 constexpr double Percent = 100.0;
 constexpr double SecondsPerMinute = 60.0;
 
-/** @brief The statistics of PPO, DQN and SAC charted, in display order (the KL falls back to max_approx_kl). */
+/** @brief The statistics of every algorithm charted, in display order (the KL falls back to max_approx_kl). */
 constexpr char const* ChartedMetrics[] = {"approx_kl", "clip_fraction", "entropy", "explained_variance", "value_loss",
-    "action_value_mean", "exploration", "temperature", "actor_loss", "critic_loss"};
+    "action_value_mean", "exploration", "temperature", "actor_loss", "critic_loss", "agreement", "imitation_loss", "validation_loss"};
 constexpr char const* KlFallback = "max_approx_kl";
 
 /** @brief The parts of the time of an update, as the `timing` block names them. */
@@ -281,12 +283,18 @@ std::string HeaderSection(runtime::RunLog const& log, RunReportOptions const& op
     html += "<dl class=\"facts\">";
     html += Fact("Training time", FormatDuration(last.elapsedSeconds));
     html += Fact("Updates", std::to_string(last.update));
-    // The journal counts one step per agent that acted: in a team, several per step of an environment.
-    html += Fact(IsTeamJournal(log) ? "Agent steps" : "Environment steps", std::to_string(steps));
-    html += Fact("Episodes ended", std::to_string(episodes));
+    if (!IsImitationJournal(log))
+    {
+        // The journal counts one step per agent that acted: in a team, several per step of an environment.
+        html += Fact(IsTeamJournal(log) ? "Agent steps" : "Environment steps", std::to_string(steps));
+        html += Fact("Episodes ended", std::to_string(episodes));
+    }
     html += "</dl>";
     html += "<p class=\"muted\">";
-    html += IsSacJournal(log)
+    html += IsImitationJournal(log)
+        ? "This run copies a teacher: it learns from recorded episodes (demonstrations) and plays nothing itself, so it has no "
+          "return. The tests make the copy play."
+        : IsSacJournal(log)
         ? "A SAC run alternates two phases: it collects steps of the environment into its replay memory, then teaches the "
           "actor and two critics from steps drawn in that memory."
         : NamedValue(last.ppo, DqnOnlyMetric)
@@ -625,10 +633,13 @@ std::string CurvesSection(runtime::RunLog const& log, std::vector<LearningQuesti
     std::string html = "<section id=\"curves\"><h2>Curves</h2>";
     html += "<p class=\"muted\">One point per update. Gaps are updates without a value (no episode ended, or a "
             "statistic the learner did not report).</p>";
-    html += Chart(ReturnSeries(log),
-        "Mean return of the episodes that ended during each update: what the agent is trained to raise. What good "
-        "looks like: it rises, then levels off.",
-        std::nullopt, maxPoints);
+    if (!IsImitationJournal(log))
+    {
+        html += Chart(ReturnSeries(log),
+            "Mean return of the episodes that ended during each update: what the agent is trained to raise. What good "
+            "looks like: it rises, then levels off.",
+            std::nullopt, maxPoints);
+    }
     std::vector<std::string> const names = MetricNames(log);
     for (char const* name : ChartedMetrics)
     {

@@ -90,6 +90,8 @@ struct XrayProbeSetup final
     std::filesystem::path policyFile;
     /** @brief False for an algorithm that trains no critic (DQN): no value is looked for. */
     bool trainsCritic = true;
+    /** @brief Whether the reason is imitation, which needs none, rather than DQN, whose actor gives the values. */
+    bool imitates = false;
     /**
      * @brief The training artifact of the same generation (LATEST training.ppokit), for V(s);
      *        empty when there is none. One that does not load, or is of another generation

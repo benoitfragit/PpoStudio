@@ -321,6 +321,45 @@ std::vector<HelpEntry> const& SacParameterHelp()
     return entries;
 }
 
+std::vector<HelpEntry> const& ImitationParameterHelp()
+{
+    static std::vector<HelpEntry> const entries{
+        {"learning_rate", "Learning rate",
+            "Size of each correction of the network.",
+            "1e-4 to 1e-3.",
+            "Too high: the copy jumps around. Too low: it improves slowly."},
+        {"minibatch", "Minibatch size",
+            "How many decisions of the teacher the network compares itself with at each correction, drawn at random.",
+            "64 to 512.",
+            "Larger is steadier but slower."},
+        {"gradient_steps", "Corrections per update",
+            "How many times the network is corrected in one update. An update is one point on the curves of Progress; a test "
+            "comes every few of them.",
+            "50 to 500.",
+            "It only sets how often you look: twice as many with half the updates is the same training."},
+        {"max_gradient_norm", "Gradient norm limit",
+            "Cap on the size of one correction; a larger one is scaled down to it. 0 turns it off.",
+            "0 (off).",
+            "Set 1 to 10 if the loss jumps."},
+        {"loss", "What a mistake costs",
+            "Squared: the square of the distance to the command of the teacher. Likelihood: how unlikely the network finds that "
+            "command; it also learns how much the teacher varies. Both treat choices the same way.",
+            "squared.",
+            "Likelihood suits a teacher that hesitates, or a copy that another algorithm will go on training."},
+        {"validation_every", "Episodes kept aside",
+            "One episode in this many is not learned from. The copy is checked on it, as on a test it has not seen. "
+            "0 keeps none.",
+            "5 (one in five).",
+            "Without any, a copy that only learned its episodes by heart looks perfect."},
+        {"seed", "Seed",
+            "Fixes the first weights and the order in which decisions are drawn: two runs with the same seed, settings and "
+            "demonstrations are identical.",
+            "Any integer.",
+            "Compare settings over several seeds: one seed proves nothing."},
+    };
+    return entries;
+}
+
 std::vector<HelpEntry> const& PpoMetricHelp()
 {
     static std::vector<HelpEntry> const entries{
@@ -374,6 +413,19 @@ std::vector<HelpEntry> const& PpoMetricHelp()
             "Share of the actions drawn at random during the collection of the update.",
             "Goes from initial_exploration to final_exploration.",
             "The training return includes these random actions: judge the agent by its evaluations."},
+        {"agreement", "Agreement",
+            "On the episodes kept aside, how close the decisions of the copy are to those of its teacher. 1: always the same. 0: no "
+            "better than always giving its average command. For a choice, the share of equal choices.",
+            "Above 0.9; what matters in the end is the score on the tests.",
+            "Low from start to end: the agent may not see everything its teacher uses."},
+        {"imitation_loss", "Loss while learning",
+            "Mean distance between the copy and its teacher on the decisions it learns from.",
+            "Falls, then flattens.",
+            "If it stays high, the network is too small, or the agent does not see what its teacher sees."},
+        {"validation_loss", "Loss kept aside",
+            "The same distance on episodes the copy did not learn from.",
+            "Falls with the other, and stays close to it.",
+            "Rising while the other falls: the copy learns its episodes by heart. Record more of them, or stop earlier."},
         {"action_value_mean", "Mean action value",
             "Score the networks give on average to the actions they learned from: the rewards they expect from there on.",
             "Rises, then settles near the discounted return really obtained.",

@@ -20,6 +20,7 @@
  */
 #pragma once
 
+#include "demonstration_panel.hpp"
 #include "seed_trial_panel.hpp"
 #include "tune_panel.hpp"
 
@@ -64,6 +65,10 @@ public:
     TunePanel* Tune() noexcept { return tune_ ? &*tune_ : nullptr; }
     /** @brief The section "Try one change on several seeds", added by ShowTune too; null without it. */
     SeedTrialPanel* Trial() noexcept { return trial_ ? &*trial_ : nullptr; }
+    /** @brief The section "Demonstrations", drawn while the algorithm copies a teacher and after SetDemonstrations. */
+    DemonstrationPanel& Demonstrations() noexcept { return demonstrations_; }
+    /** @brief What the project has to copy, for the frames to come. */
+    void SetDemonstrations(DemonstrationContext context) { demonstrationContext_ = std::move(context); }
     /** @brief The name the page gives to a setting. */
     static char const* Label(core::PpoParameter parameter);
     /** @brief The value widget of a setting, for the item width of the pages; true when the user changed the value. */
@@ -154,6 +159,8 @@ private:
     /** @brief The section "Find good settings", when the owner asked for it. */
     std::optional<TunePanel> tune_;
     std::optional<SeedTrialPanel> trial_;
+    DemonstrationPanel demonstrations_;
+    std::optional<DemonstrationContext> demonstrationContext_;
     std::vector<editor::PpoAdvice> advice_;
     /** @brief Text of the document the remarks were computed for. */
     std::string analysedText_;

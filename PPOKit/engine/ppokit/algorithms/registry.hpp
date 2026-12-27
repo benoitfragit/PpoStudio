@@ -10,6 +10,7 @@
 
 #include "ppokit/algorithms/algorithm.hpp"
 #include "ppokit/algorithms/dqn_algorithm.hpp"
+#include "ppokit/algorithms/imitation_algorithm.hpp"
 #include "ppokit/algorithms/mappo_algorithm.hpp"
 #include "ppokit/algorithms/ppo_algorithm.hpp"
 #include "ppokit/algorithms/sac_algorithm.hpp"
@@ -39,6 +40,7 @@ inline constexpr Entry<SingleAgentAlgorithm> SingleAgent[] = {
     {"ppo", &Make<SingleAgentAlgorithm, PpoAlgorithm>},
     {"dqn", &Make<SingleAgentAlgorithm, DqnAlgorithm>},
     {"sac", &Make<SingleAgentAlgorithm, SacAlgorithm>},
+    {"imitation", &Make<SingleAgentAlgorithm, ImitationAlgorithm>},
 };
 
 inline constexpr Entry<TeamAlgorithm> Team[] = {

@@ -116,6 +116,10 @@ add_test(NAME PPOKitAlgorithmReadinessTests COMMAND PPOKitAlgorithmReadinessTest
 add_executable(PPOKitSacRunTests editor/analysis/sac_run_tests.cpp)
 target_link_libraries(PPOKitSacRunTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitSacRunTests COMMAND PPOKitSacRunTests)
+# A copy as the studio shows it: settings, demonstrations, verdict, score beside the teacher.
+add_executable(PPOKitImitationRunTests editor/analysis/imitation_run_tests.cpp)
+target_link_libraries(PPOKitImitationRunTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitImitationRunTests COMMAND PPOKitImitationRunTests)
 # What the Studio writes for SAC, read back by the parsers of ppokit-run.
 add_executable(PPOKitSacDocumentTests editor/documents/sac_document_tests.cpp)
 target_link_libraries(PPOKitSacDocumentTests PRIVATE PPOKit::Editor)

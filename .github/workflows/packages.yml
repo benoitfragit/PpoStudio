@@ -230,6 +230,7 @@ jobs:
           python-version: '3.13'
       # PyTorch without its libraries for graphics cards, which weigh gigabytes.
       - run: pip install --quiet --extra-index-url https://download.pytorch.org/whl/cpu -r tests/audit/requirements.txt
+      - run: pip install --quiet --no-deps imitation==1.0.1
       - name: Audit the SDK
         run: |
           mkdir sdk

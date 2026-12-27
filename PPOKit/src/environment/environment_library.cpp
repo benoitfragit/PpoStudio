@@ -93,6 +93,9 @@ std::shared_ptr<EnvironmentLibrary const> EnvironmentLibrary::Open(std::string c
         component::NativeSymbol(module, "ppokit_environment_scenario_editable_v1"));
     f.validateScenario = reinterpret_cast<PpokitValidateScenarioV1*>(
         component::NativeSymbol(module, "ppokit_environment_validate_scenario_v1"));
+    f.hasTeacher = reinterpret_cast<decltype(f.hasTeacher)>(
+        component::NativeSymbol(module, "ppokit_environment_has_teacher_v1"));
+    f.teacher = reinterpret_cast<decltype(f.teacher)>(component::NativeSymbol(module, "ppokit_environment_teacher_v1"));
     return library;
 }
 
@@ -128,11 +131,18 @@ void EnvironmentLibrary::OpenPython(std::string const& reference, std::filesyste
     info_.parallelInstances = 1;
     info_.task = pythonTask_.c_str();
     functions_ = detail::PythonFunctions();
+    if (!detail::DefinesTeacher(path_)) functions_.teacher = nullptr;
 }
 
 bool EnvironmentLibrary::HasScenarioEditor() const noexcept
 {
     return functions_.scenarioEditable != nullptr && functions_.validateScenario != nullptr;
+}
+
+bool EnvironmentLibrary::HasTeacher() const noexcept
+{
+    if (functions_.teacher == nullptr) return false;
+    return !pythonTask_.empty() || (functions_.hasTeacher != nullptr && functions_.hasTeacher() == 1);
 }
 
 bool EnvironmentLibrary::CanEditScenario(std::string const& pointer) const noexcept
@@ -264,6 +274,12 @@ runtime::StepEnd Environment::Step(float const* actions, float* observations, st
     default:
         throw std::runtime_error("environment step: unknown end " + std::to_string(end));
     }
+}
+
+void Environment::Teacher(float* action)
+{
+    if (!library_->HasTeacher()) throw std::logic_error("this environment has no teacher");
+    Require(library_->Functions().teacher(environment_, action), "teacher");
 }
 
 void Environment::SetWeights(double const* weights)

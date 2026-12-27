@@ -45,4 +45,7 @@ std::vector<AlgorithmEntry> const& AlgorithmCatalog();
 /** @brief Why environments cannot share the steps of an update equally, with the numbers that can; empty when they do. */
 std::string UnequalShare(double rolloutSteps, double environments);
 
+/** @brief Whether the entry is imitation: it learns from demonstrations, not by playing. False for PPO (null). */
+bool CopiesATeacher(AlgorithmEntry const* algorithm);
+
 } // namespace ppokit::editor

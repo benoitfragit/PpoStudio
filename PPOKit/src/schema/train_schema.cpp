@@ -177,11 +177,11 @@ core::PpoParameterValues ReadPpoSection(Json const& section, ErrorReporter const
 }
 
 /**
- * @brief The section of an algorithm with a catalog of its own ("dqn", "sac"), read as the "ppo" one.
+ * @brief The section of an algorithm with a catalog of its own ("dqn", "sac", "imitation"), read as the "ppo" one.
  * @tparam Parameter Its parameters, in the order of `specs`.
  */
 template<typename Parameter, typename Settings, typename Specs>
-Settings ReadOwnSection(char const* key, char const* title, Specs const& specs, Json const& section,
+Settings ReadCatalogSection(char const* key, char const* title, Specs const& specs, Json const& section,
     ErrorReporter const& errors)
 {
     RequireObject(section, key, errors);
@@ -197,6 +197,15 @@ Settings ReadOwnSection(char const* key, char const* title, Specs const& specs, 
         }
         values.Set(static_cast<Parameter>(index), ReadParameter(specs[index], value, path, errors));
     }
+    return values;
+}
+
+/** @brief ReadCatalogSection for an algorithm whose environments share the steps of a collection. */
+template<typename Parameter, typename Settings, typename Specs>
+Settings ReadOwnSection(char const* key, char const* title, Specs const& specs, Json const& section,
+    ErrorReporter const& errors)
+{
+    Settings const values = ReadCatalogSection<Parameter, Settings>(key, title, specs, section, errors);
     RequireSharedRollout(key, values.Whole(Parameter::RolloutSteps), values.Whole(Parameter::Environments), errors);
     return values;
 }
@@ -211,6 +220,18 @@ core::SacSettings ReadSacSection(Json const& section, ErrorReporter const& error
     {
         errors.Fail("sac.replay_steps", "a replay memory of " + std::to_string(memory) + " steps never holds a minibatch of "
                 + std::to_string(minibatch) + ": the training would never learn");
+    }
+    return values;
+}
+
+core::ImitationSettings ReadImitationSection(Json const& section, ErrorReporter const& errors)
+{
+    auto const values = ReadCatalogSection<core::ImitationParameter, core::ImitationSettings>(
+        "imitation", "imitation", core::ImitationParameterSpecs, section, errors);
+    if (values.Whole(core::ImitationParameter::ValidationEvery) == 1)
+    {
+        errors.Fail("imitation.validation_every", "1 keeps every episode aside and leaves none to learn from: write 5 for one "
+                                                  "episode in five, or 0 to learn from all of them");
     }
     return values;
 }
@@ -322,7 +343,7 @@ TrainingPlan ParseTrainingPlan(std::string_view text, std::string_view sourceNam
         errors.Fail("curriculum", "a curriculum is not declared in this file: its stages go in the curriculum file "
             "of the project (project.json \"externalCurriculum\": \"curriculum.json\")");
     }
-    RequireKnownKeys(root, {"schema", "algorithm", "ppo", "dqn", "sac", "optimizer", "probes"}, "", errors);
+    RequireKnownKeys(root, {"schema", "algorithm", "ppo", "dqn", "sac", "imitation", "optimizer", "probes"}, "", errors);
     RequireTrainingSchema(root, errors);
     TrainingPlan plan;
     if (root.contains("algorithm"))
@@ -339,6 +360,11 @@ TrainingPlan ParseTrainingPlan(std::string_view text, std::string_view sourceNam
     {
         plan.sac = ReadSacSection(root.at("sac"), errors);
         RequireRead(plan.Sac(), "sac", errors);
+    }
+    if (root.contains("imitation"))
+    {
+        plan.imitation = ReadImitationSection(root.at("imitation"), errors);
+        RequireRead(plan.Imitates(), "imitation", errors);
     }
     if (root.contains("ppo"))
     {

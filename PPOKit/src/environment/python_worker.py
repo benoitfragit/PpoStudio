@@ -17,6 +17,7 @@ is 0, or 1 and an error text, or 2 when the player closed the window of the game
   R  reset: a flag, a seed to use when the flag is set      -> available, observations
   S  step: the actions                                      -> end, available, observations, points
   M  the metrics of the episode that ended                  -> the values
+  T  what the teacher of the project would do               -> the action, as task.json describes it
 """
 
 import sys
@@ -109,6 +110,7 @@ class Actions:
                                 f"\"categorical\" action with \"categories\": {wanted} (it has {names})")
             first = int(getattr(space, "start", 0))
             self.convert = lambda values: int(values[0]) + first
+            self.invert = lambda action: int(action) - first
         elif kind == "MultiDiscrete":
             wanted = [int(n) for n in numpy.ravel(space.nvec)]
             if heads != {"categorical"} or choices != wanted:
@@ -116,12 +118,14 @@ class Actions:
                                 f"does not describe them (it has {names})")
             start = numpy.asarray(getattr(space, "start", 0))
             self.convert = lambda values: (numpy.array(values).astype(space.dtype).reshape(space.shape) + start)
+            self.invert = lambda action: numpy.asarray(action) - start
         elif kind == "MultiBinary":
             wanted = int(numpy.prod(space.shape))
             if heads != {"bernoulli"} or size != wanted:
                 raise GameError(f"the game waits for {wanted} yes or no: \"actions\" of task.json needs \"bernoulli\" "
                                 f"actions with {wanted} names (it has {names})")
             self.convert = lambda values: numpy.array(values).astype(space.dtype).reshape(space.shape)
+            self.invert = numpy.asarray
         elif kind == "Box":
             wanted = int(numpy.prod(space.shape))
             if heads != {"gaussian"} or size != wanted:
@@ -151,6 +155,15 @@ class Actions:
             return values.astype(space.dtype).reshape(space.shape)
 
         self.convert = convert
+        self.invert = lambda action: ((numpy.ravel(numpy.asarray(action, dtype=float)) - offset)
+                                      / numpy.where(slope == 0.0, 1.0, slope))
+
+    def given(self, action, size):
+        """The numbers of task.json for an action of the game: what the network would have to give to play it."""
+        values = self.numpy.ravel(self.numpy.asarray(self.invert(action), dtype=float))
+        if values.size != size:
+            raise GameError(f"teacher() gave {numbers(values.size)}: the game waits for {size}")
+        return struct.pack(f"={size}f", *values)
 
 
 class Observations:
@@ -215,11 +228,13 @@ class Solo:
     def reset(self, seed):
         observation, info = self.game.reset(seed=seed)
         self.infos = (info,)
+        self.shown = observation
         return b"\x01" + self.observations.row(observation)
 
     def step(self, values):
         observation, reward, terminated, truncated, info = self.game.step(self.actions.convert(values))
         self.infos = (info,)
+        self.shown = observation
         end = TERMINATED if terminated else TRUNCATED if truncated else RUNNING
         return end, (b"\x01" + self.observations.row(observation)
                      + self.pack(*self.rewards.points(reward, info)))
@@ -396,6 +411,13 @@ class Worker:
             values.append(float("nan") if value is None else float(value))
         return struct.pack(f"={len(values)}d", *values)
 
+    def teacher(self):
+        """What the function teacher(game, observation) of the project's file would do now."""
+        if not isinstance(self.table, Solo):
+            raise GameError("a teacher plays a game of one agent, once it has started")
+        size = sum(group["size"] for group in self.task["actions"])
+        return self.table.actions.given(self.module.teacher(self.game, self.table.shown), size)
+
     def close(self):
         game, self.game, self.table = self.game, None, None
         if game is not None:
@@ -477,6 +499,8 @@ def serve(worker, stream, watching):
                 answer = worker.reset(data)
             elif letter == b"M":
                 answer = worker.metrics()
+            elif letter == b"T":
+                answer = worker.teacher()
             elif letter == b"N":
                 answer = worker.new_game(data) or b""
             else:

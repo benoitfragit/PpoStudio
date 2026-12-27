@@ -13,8 +13,10 @@
 #include "view_layout.hpp"
 
 #include "ppokit/core/dqn_settings.hpp"
+#include "ppokit/core/imitation_settings.hpp"
 #include "ppokit/core/sac_settings.hpp"
 #include "ppokit/editor/number_text.hpp"
+#include "ppokit/editor/algorithm_catalog.hpp"
 #include "ppokit/editor/ppo_help.hpp"
 #include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/run_report.hpp"
@@ -345,6 +347,8 @@ void TrainingDashboardView::RebuildSeries()
     }
     rewardSeries_ = editor::RewardSeries(*log_, view_);
     returnSeries_ = editor::ReturnSeries(*log_);
+    copies_ = editor::IsImitationJournal(*log_);
+    copyScore_ = copies_ && project_ ? editor::ScoreOfCopy(*log_, project_->Evaluations(), project_->Checkpoints()) : std::nullopt;
     editor::ExtendMetricSeries(*log_, metricSeries_);
     health_ = editor::RunHealth(*log_);
     summary_ = editor::SummariseRun(health_);
@@ -420,9 +424,10 @@ void TrainingDashboardView::Draw(std::string const& where, std::string const& st
         // The tab title says when edited weights are not sent yet.
         int const rewardFlags = TabFlags(Tab::Rewards)
             | (weights_.AnyEdited() ? ImGuiTabItemFlags_UnsavedDocument : ImGuiTabItemFlags_None);
-        if (ImGui::BeginTabItem("Rewards", nullptr, rewardFlags))
+        if (ImGui::BeginTabItem(copies_ ? "Score" : "Rewards", nullptr, rewardFlags))
         {
-            DrawRewards();
+            if (copies_) DrawCopy();
+            else DrawRewards();
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Learning", nullptr, TabFlags(Tab::Learning)))
@@ -683,6 +688,29 @@ void TrainingDashboardView::DrawRewards()
     {
         DrawRewardCurves();
     }
+}
+
+void TrainingDashboardView::DrawCopy()
+{
+    if (!copyScore_)
+    {
+        MutedWrapped("No test yet: they show how the copy does when it plays by itself. The Learning tab says how close its "
+                     "decisions are to those of its teacher.");
+        return;
+    }
+    editor::CopyScore const& score = *copyScore_;
+    TitleText("The copy and its teacher");
+    MutedWrapped(score.Sentence().c_str());
+    std::string const read = score.metric + " on '" + score.suite + "', " + (score.lowerIsBetter ? "lower" : "higher")
+        + " is better. One point per test during the training.";
+    if (ImPlot::BeginPlot("##copy", ImVec2(-1.F, MetricPlotHeight), ImPlotFlags_NoLegend | ImPlotFlags_NoMenus))
+    {
+        ImPlot::SetupAxes("update", nullptr, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+        PlotAccent(score.copy);
+        if (score.teacher) PlotReference(&score.copy, *score.teacher, "teacher");
+        ImPlot::EndPlot();
+    }
+    MutedWrapped(read.c_str());
 }
 
 void TrainingDashboardView::DrawReturn()
@@ -1388,25 +1416,27 @@ void TrainingDashboardView::DrawSettings()
     {
         return;
     }
-    // DQN and SAC learn from a replay memory, and SAC alone starts with random steps: their settings have their
-    // own names of choices and help.
+    // Each algorithm but PPO has its own names of choices and help, known here by a setting it alone has.
     auto const& settings = log_->header.settings;
     auto const has = [&settings](std::string_view name) {
         return std::any_of(settings.begin(), settings.end(), [&](auto const& setting) { return setting.first == name; });
     };
-    bool const sac = has(core::SpecOf(core::SacParameter::RandomSteps).name);
-    bool const dqn = !sac && has(core::SpecOf(core::DqnParameter::ReplaySteps).name);
-    bool const own = sac || dqn;
-    core::PpoParameterSpec const* const specs = sac ? core::SacParameterSpecs.data()
-        : dqn ? core::DqnParameterSpecs.data() : core::PpoParameterSpecs.data();
-    std::size_t const count = sac ? core::SacParameterCount : dqn ? core::DqnParameterCount : core::PpoParameterCount;
+    char const* const algorithm = has(core::SpecOf(core::ImitationParameter::ValidationEvery).name) ? "imitation"
+        : has(core::SpecOf(core::SacParameter::RandomSteps).name) ? "sac"
+        : has(core::SpecOf(core::DqnParameter::ReplaySteps).name) ? "dqn" : nullptr;
+    auto const& catalog = editor::AlgorithmCatalog();
+    auto const entry = std::find_if(catalog.begin(), catalog.end(),
+        [&](editor::AlgorithmEntry const& one) { return algorithm != nullptr && std::string_view(one.name) == algorithm; });
+    bool const own = entry != catalog.end();
+    core::PpoParameterSpec const* const specs = own ? entry->specs : core::PpoParameterSpecs.data();
+    std::size_t const count = own ? entry->count : core::PpoParameterCount;
     for (auto const& setting : settings)
     {
         std::string const& name = setting.first;
         double const value = setting.second;
         auto const* const spec = std::find_if(specs, specs + count, [&](auto const& one) { return name == one.name; });
         editor::HelpEntry const* const help = own && spec != specs + count
-            ? &(sac ? editor::SacParameterHelp() : editor::DqnParameterHelp())[static_cast<std::size_t>(spec - specs)]
+            ? &entry->help()[static_cast<std::size_t>(spec - specs)]
             : editor::FindHelp(name);
         ImGui::PushID(name.c_str());
         BeginSettingRow(help != nullptr ? help->title : name.c_str());
