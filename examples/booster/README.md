@@ -10,8 +10,9 @@ to do with it is up to the AI.
 
 This is a game. Its physics fits in one function, and its numbers were chosen for fun: it is not a model of a real vehicle.
 
-[Catch a booster](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/catch-a-booster) builds it from an empty
-folder, and [its page](https://benoitfragit.github.io/ppostudio-production/booster.html) lets you fly it in your browser.
+[Catch a booster](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/catch-a-booster) explains it step by
+step, and draws its network with the mouse. [Its page](https://benoitfragit.github.io/ppostudio-production/booster.html) lets you fly it in
+your browser.
 
 ## Try it
 
