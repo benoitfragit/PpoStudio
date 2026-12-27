@@ -1027,7 +1027,7 @@ private:
             approximateKlSum_ += core::ApproximateKl(static_cast<double>(surrogate.logRatio));
             if (settings_.targetKl > 0.F)
             {
-                sampledKl += core::SampledKl(surrogate.logRatio) / static_cast<float>(batchLearnable);
+                sampledKl += core::SampledKl(surrogate.guardLogRatio) / static_cast<float>(batchLearnable);
             }
             statistics_.clipFraction += surrogate.outsideClipRange ? 1.F : 0.F;
             float const logProbabilityGradient =
@@ -1099,7 +1099,8 @@ private:
             // The output, the target and the baseline, all in the critic's scale.
             core::ValueError<float> const error = core::EvaluateValueError(batchValues_[row],
                 CriticScale(transition->valueTarget), CriticScale(transition->value), settings_.valueClip);
-            if (!std::isfinite(error.error))
+            // A finite error can still overflow once doubled or squared: refused before the models see it.
+            if (!std::isfinite(error.error) || !std::isfinite(error.loss) || !std::isfinite(error.gradient))
             {
                 throw std::runtime_error("PPOKit hosted trainer: non-finite value error");
             }

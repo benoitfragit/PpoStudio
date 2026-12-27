@@ -1302,7 +1302,7 @@ private:
         statistics.policyLoss += -surrogate.objective - entropyCoefficient_ * entropy;
         statistics.entropy += entropy;
         statistics.approximateKl += core::ApproximateKl(surrogate.logRatio);
-        minibatchSampledKl_ += core::SampledKl(surrogate.logRatio) / actorSamples;
+        minibatchSampledKl_ += core::SampledKl(surrogate.guardLogRatio) / actorSamples;
         statistics.clipFraction += surrogate.outsideClipRange ? 1.0 : 0.0;
     }
 
@@ -1375,11 +1375,12 @@ private:
             core::ValueError<double> const error = core::EvaluateValueError(RequireFiniteValue(values[row]),
                 valueNormalizer_.Normalize(transition.valueTarget), valueNormalizer_.Normalize(transition.value),
                 settings_.valueClip);
-            if (!std::isfinite(error.error))
+            // The network takes a float: a finite double can overflow it.
+            valueGradient_[row] = static_cast<float>(weight * error.gradient / minibatchSize);
+            if (!std::isfinite(error.error) || !std::isfinite(valueGradient_[row]))
             {
                 throw std::runtime_error("PPOKit graph learner: non-finite value error");
             }
-            valueGradient_[row] = static_cast<float>(weight * error.gradient / minibatchSize);
             statistics.valueLoss += error.loss;
             clippedValues_ += error.clipped ? 1 : 0;
         }

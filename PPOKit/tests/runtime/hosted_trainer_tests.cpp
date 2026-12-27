@@ -780,6 +780,36 @@ void TargetKlGuard()
     }
 }
 
+/** @brief A finite value error whose derivative overflows a float never reaches the critic. */
+void OverflowingValueGradientIsRefused()
+{
+    RecordingModels models;
+    ppokit::graph::StandardTeamRandom random(7);
+    TeamPpoSettings settings;
+    settings.minibatch = 1;
+    settings.epochs = 1;
+    HostedTrainer<RecordingModels, ppokit::graph::StandardTeamRandom> trainer(models, random, 1, 1, settings);
+    float const observation = 1.F;
+    float const state = 0.F;
+    float const* const observationRow = &observation;
+    float const* const stateRow = &state;
+    AgentPresence const presence = AgentPresence::Active;
+    float action = 0.F;
+    float const reward = 2e38F;
+    StepEnd const end = StepEnd::Terminated;
+    trainer.ChooseActions(&observationRow, &stateRow, &presence, &action);
+    bool refused = false;
+    try
+    {
+        trainer.Observe(&stateRow, &reward, &end);
+    }
+    catch (std::runtime_error const& error)
+    {
+        refused = std::string(error.what()).find("non-finite value error") != std::string::npos;
+    }
+    Check(refused && models.criticSteps == 0, "a value gradient that overflows is refused before the critic steps");
+}
+
 /** @brief A non-finite objective stops the update before any gradient reaches the models. */
 void NonFiniteUpdateIsRefused()
 {
@@ -1076,6 +1106,7 @@ int main()
         DestroyedAgentsDoNotAct();
         TargetKlGuard();
         NonFiniteUpdateIsRefused();
+        OverflowingValueGradientIsRefused();
         NonFiniteGradientIsRefused();
         ApproximateKlIsAccurateOnLearnableRows();
         InterruptedUpdateLeavesNoTrace();

@@ -36,6 +36,8 @@ struct ClippedSurrogate final
 {
     /** @brief log r after bounding to +/- maximumAbsoluteLogRatio. */
     Scalar logRatio;
+    /** @brief log r that the KL guard reads: not bounded below, so that a policy that left an action far behind shows. */
+    Scalar guardLogRatio;
     /** @brief r = exp(logRatio). */
     Scalar ratio;
     /** @brief min(r A, clip(r) A); the loss to minimize is -objective. */
@@ -62,6 +64,9 @@ ClippedSurrogate<Scalar> EvaluateClippedSurrogate(Scalar logProbability, Scalar 
     ClippedSurrogate<Scalar> result{};
     Scalar const rawLogRatio = logProbability - oldLogProbability;
     result.logRatio = std::clamp(rawLogRatio, -maximumAbsoluteLogRatio, maximumAbsoluteLogRatio);
+    // Only the exponential needs the lower bound. Above, the bound stays: one action that became
+    // far more likely must not hide, in the mean of the minibatch, those that became unlikely.
+    result.guardLogRatio = std::min(rawLogRatio, maximumAbsoluteLogRatio);
     result.ratio = std::exp(result.logRatio);
     Scalar const clippedRatio = std::clamp(result.ratio, Scalar(1) - clip, Scalar(1) + clip);
     Scalar const unclippedTerm = result.ratio * advantage;
