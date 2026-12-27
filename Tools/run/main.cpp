@@ -1298,10 +1298,12 @@ PlayedEpisode PlayEpisode(environment::Environment& environment, Actor& actor, S
                 + " steps: the environment must terminate or truncate its episodes");
         }
         actor.Act(signals);
-        if (recording.decisions) recording.decisions->Add(signals.current.data(), signals.Commands());
         if (recording.xray)
             recording.xray->Decide(signals.current.data(), signals.currentAvailable.data(), signals.action.data());
         played.end = signals.Step(environment, observers);
+        if (recording.decisions)
+            recording.decisions->Add(signals.current.data(), signals.Commands(), static_cast<float>(signals.TeamReward()),
+                played.end == runtime::StepEnd::Terminated);
         // Before Advance: the probe reads the state the step led to when it ended the episode.
         if (recording.xray)
             recording.xray->Close(signals.rewards.data(), signals.channels.empty() ? nullptr : signals.channels.data(),

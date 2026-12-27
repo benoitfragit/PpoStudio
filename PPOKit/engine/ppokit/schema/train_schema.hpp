@@ -40,6 +40,26 @@
 
 namespace ppokit::schema {
 
+/**
+ * @brief The "improve" section: a training of PPO or SAC that goes on from a copy (ppokit/algorithms/starting_point.hpp).
+ */
+struct Improvement final
+{
+    /** @brief A policy file of the project, relative to it, whose actor is the first one; empty: none. */
+    std::string policy;
+    /** @brief SAC: the demonstrations of the project are the first steps of the replay memory. */
+    bool demonstrations = false;
+    /** @brief Exploration of the first actor, as a share of half the range of a command. */
+    double deviation = 0.2;
+    /**
+     * @brief Updates during which the critic learns alone, so that the actor is not led by a critic that knows nothing.
+     *        SAC with demonstrations makes their gradient steps at once, on the demonstrations: nothing is played for them.
+     */
+    std::size_t criticUpdates = 5;
+
+    bool Asked() const noexcept { return !policy.empty() || demonstrations; }
+};
+
 /** @brief Validated content of train.json. */
 struct TrainingPlan final
 {
@@ -53,6 +73,8 @@ struct TrainingPlan final
     core::SacSettings sac;
     /** @brief Parameters of the learning by imitation: the file's values, defaults for the others. */
     core::ImitationSettings imitation;
+    /** @brief What the training starts from; nothing asked: from scratch. */
+    Improvement improvement;
     /** @brief Updates between two probed updates; 0 when the probes are off. */
     std::size_t probeEvery = 0;
 
@@ -94,7 +116,7 @@ struct TrainingPlan final
     /** @brief Updates of a new training that only fill the replay memory: they teach nothing. */
     std::size_t UpdatesBeforeLearning() const noexcept
     {
-        return Sac() ? (sac.StepsBeforeLearning() - 1) / RolloutSteps() : 0;
+        return Sac() && !improvement.demonstrations ? (sac.StepsBeforeLearning() - 1) / RolloutSteps() : 0;
     }
     std::size_t SequenceLength() const noexcept { return ppo.SequenceLength(); }
     /** @brief The PPO settings; with another algorithm, its discount, seed and optimizer among PPO's defaults. */

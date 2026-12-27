@@ -687,6 +687,23 @@ public:
         return header;
     }
 
+    /**
+     * @brief The actor learns nothing before update `updates` is made: the critic learns alone until then.
+     * @throws std::invalid_argument when both networks share blocks: they learn together.
+     */
+    void HoldActor(std::uint64_t updates)
+    {
+        if (updates != 0 && Joint())
+        {
+            throw std::invalid_argument("PPOKit graph learner: the critic shares blocks with the actor (network.json \"share\"), so "
+                                        "it cannot learn alone first: remove the sharing");
+        }
+        heldUpdates_ = updates;
+    }
+    /** @brief The Gaussian head of the actor; null without one. */
+    HeadNode* GaussianHead() noexcept { return gaussianHead_; }
+    heads::ActionHeads const& Heads() const noexcept { return distribution_.Heads(); }
+
     /** @brief Updates made, including those of a loaded training state. */
     std::uint64_t Updates() const noexcept { return updates_; }
     /**
@@ -1154,7 +1171,7 @@ private:
             return actorSamples;
         }
         // Without any learnable row the actor has no gradient: stepping would only apply momentum.
-        if (actorAllowed && actorSamples != 0)
+        if (actorAllowed && actorSamples != 0 && !ActorHeld())
         {
             actorSteps_.Add(ClipGradients(*actorOptimizer_));
             actorOptimizer_->Step();
@@ -1164,6 +1181,8 @@ private:
         criticOptimizer_->Step();
         return actorSamples;
     }
+
+    bool ActorHeld() const noexcept { return updates_ < heldUpdates_; }
 
     /** @brief Rows of a minibatch that train the actor. */
     template<typename Buffer>
@@ -1763,11 +1782,12 @@ private:
 
     /**
      * @brief The KL-adaptive schedule: the rate of the next update from this update's mean KL
-     *        (an update without actor sample keeps the rate).
+     *        (an update without actor sample, or that did not move the actor, keeps the rate).
      */
     void AdaptActorLearningRate(core::UpdateStatistics const& statistics, runtime::PpoSampleCounts counts)
     {
-        if (settings_.learningRateSchedule != core::LearningRateSchedule::KlAdaptive || counts.actor == 0)
+        if (settings_.learningRateSchedule != core::LearningRateSchedule::KlAdaptive || counts.actor == 0
+            || updates_ <= heldUpdates_)
         {
             return;
         }
@@ -2114,6 +2134,8 @@ private:
     std::size_t bernoulliOutput_ = 0;
     std::size_t categoricalOutput_ = 0;
     std::unique_ptr<Adam> actorOptimizer_;
+    /** @brief HoldActor. */
+    std::uint64_t heldUpdates_ = 0;
     std::unique_ptr<Adam> criticOptimizer_;
     /** @brief With shared blocks: (actor parameter, critic copy) pairs and the one optimizer. */
     std::vector<std::pair<Parameter*, Parameter*>> ties_;

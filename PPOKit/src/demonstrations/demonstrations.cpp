@@ -219,18 +219,23 @@ void Demonstrations::Add(std::string_view text, std::filesystem::path const& pat
     std::vector<std::size_t> valueOf(cells.size(), NoColumn);
     std::vector<std::uint8_t> found(names.size(), 0);
     std::size_t episodeColumn = NoColumn;
+    std::size_t rewardColumn = NoColumn;
+    std::size_t endColumn = NoColumn;
     for (std::size_t column = 0; column < cells.size(); ++column)
     {
         auto const match = known.find(cells[column]);
-        bool const episode = cells[column] == EpisodeColumn;
-        if (match == known.end() && !episode)
+        std::size_t* const own = cells[column] == EpisodeColumn ? &episodeColumn
+            : cells[column] == RewardColumn                     ? &rewardColumn
+            : cells[column] == EndColumn                        ? &endColumn
+                                                                : nullptr;
+        if (match == known.end() && own == nullptr)
         {
             file.ignored.emplace_back(cells[column]);
             continue;
         }
-        if (episode ? episodeColumn != NoColumn : found[match->second] != 0)
+        if (own != nullptr ? *own != NoColumn : found[match->second] != 0)
             throw std::runtime_error(source + ": the column '" + std::string(cells[column]) + "' is there twice");
-        if (episode) episodeColumn = column;
+        if (own != nullptr) *own = column;
         else
         {
             found[match->second] = 1;
@@ -238,6 +243,13 @@ void Demonstrations::Add(std::string_view text, std::filesystem::path const& pat
         }
     }
     file.namesEpisodes = episodeColumn != NoColumn;
+    file.tellsRewards = rewardColumn != NoColumn && endColumn != NoColumn;
+    if (!file.tellsRewards)
+    {
+        // One without the other says nothing usable.
+        if (rewardColumn != NoColumn) file.ignored.emplace_back(RewardColumn);
+        if (endColumn != NoColumn) file.ignored.emplace_back(EndColumn);
+    }
     std::vector<std::string> missing;
     for (std::size_t value = 0; value < names.size(); ++value)
         if (found[value] == 0) missing.push_back(names[value]);
@@ -251,6 +263,8 @@ void Demonstrations::Add(std::string_view text, std::filesystem::path const& pat
     std::vector<float> values(names.size());
     std::vector<float> observations;
     std::vector<float> commands;
+    std::vector<float> rewards;
+    std::vector<std::uint8_t> ended;
     std::vector<Episode> episodes;
     std::vector<std::uint8_t> active;
     std::set<std::string, std::less<>> closed;
@@ -295,6 +309,18 @@ void Demonstrations::Add(std::string_view text, std::filesystem::path const& pat
                     value = std::clamp(value, static_cast<float>(group.lowerBound), static_cast<float>(group.upperBound));
             }
         }
+        float reward = 0.F;
+        bool end = false;
+        if (file.tellsRewards)
+        {
+            std::optional<float> const told = ReadNumber(cells[rewardColumn], separator != ',');
+            if (!told) refuse("reward: '" + std::string(cells[rewardColumn].substr(0, 40)) + "' is not a number");
+            std::optional<float> const over = ReadNumber(cells[endColumn], separator != ',');
+            if (!over || (*over != 0.F && *over != 1.F))
+                refuse("end: '" + std::string(cells[endColumn].substr(0, 40)) + "' must be 1 when this decision ended the game, 0 otherwise");
+            reward = *told;
+            end = *over == 1.F;
+        }
         std::string_view const episode = episodeColumn == NoColumn ? std::string_view() : cells[episodeColumn];
         if (episodes.empty() || episode != current)
         {
@@ -307,12 +333,16 @@ void Demonstrations::Add(std::string_view text, std::filesystem::path const& pat
         ++episodes.back().lines;
         observations.insert(observations.end(), observation, observation + observationSize_);
         commands.insert(commands.end(), command, command + actionSize_);
+        rewards.push_back(reward);
+        ended.push_back(end ? 1 : 0);
     }
     if (episodes.empty()) throw std::runtime_error(source + ": no line follows the names of the columns");
     file.episodes = episodes.size();
     file.lines = commands.size() / actionSize_;
     observations_.insert(observations_.end(), observations.begin(), observations.end());
     commands_.insert(commands_.end(), commands.begin(), commands.end());
+    rewards_.insert(rewards_.end(), rewards.begin(), rewards.end());
+    ended_.insert(ended_.end(), ended.begin(), ended.end());
     episodes_.insert(episodes_.end(), episodes.begin(), episodes.end());
     files_.push_back(std::move(file));
 }
@@ -401,9 +431,9 @@ std::vector<ChoiceShare> CountChoices(Demonstrations const& demonstrations, sche
     return shares;
 }
 
-Recorder::Recorder(schema::TaskSchema const& task) : task_(task), text_(HeaderLine(task) + "\n") {}
+Recorder::Recorder(schema::TaskSchema const& task) : task_(task), text_(HeaderLine(task) + "," + RewardColumn + "," + EndColumn + "\n") {}
 
-void Recorder::Add(float const* observation, float const* command)
+void Recorder::Add(float const* observation, float const* command, float reward, bool ended)
 {
     ReadActive(task_, observation, active_);
     text_ += std::to_string(episode_);
@@ -424,7 +454,8 @@ void Recorder::Add(float const* observation, float const* command)
             write(value);
         }
     }
-    text_ += '\n';
+    write(reward);
+    text_ += ended ? ",1\n" : ",0\n";
     ++lines_;
 }
 

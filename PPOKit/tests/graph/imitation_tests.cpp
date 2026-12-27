@@ -296,7 +296,7 @@ std::string Written(Project const& project, std::vector<Line> const& lines, std:
     for (std::size_t index = 0; index < lines.size(); ++index)
     {
         if (index % length == 0) recorder.StartEpisode();
-        recorder.Add(lines[index].seen.data(), lines[index].command.data());
+        recorder.Add(lines[index].seen.data(), lines[index].command.data(), 0.5F * static_cast<float>(index), index + 1 == lines.size());
     }
     return recorder.Text();
 }
@@ -402,7 +402,7 @@ std::string PushLines(Project const& project, std::size_t episodes)
         if (line % 20 == 0) recorder.StartEpisode();
         std::vector<float> const seen{draw(world), draw(world), 0.F, 0.F, 0.F};
         float const push = 5.F + 4.F * seen[0];
-        recorder.Add(seen.data(), &push);
+        recorder.Add(seen.data(), &push, 0.F, false);
     }
     return recorder.Text();
 }
@@ -651,7 +651,7 @@ void RefusedLines()
     demonstrations::Recorder recorder(project.task);
     std::vector<float> const seen{0.F, std::numeric_limits<float>::quiet_NaN(), 1.F, 1.F, 1.F};
     std::vector<float> const command(Actions, 0.F);
-    Refuses([&] { recorder.Add(seen.data(), command.data()); }, "not a finite number", "a teacher that sees nothing");
+    Refuses([&] { recorder.Add(seen.data(), command.data(), 0.F, false); }, "not a finite number", "a teacher that sees nothing");
 }
 
 void Refusals(fs::path const& folder)

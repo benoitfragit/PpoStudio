@@ -15,6 +15,10 @@
  * task.json (ColumnNames), in any order; other columns are ignored. Without a column `episode` the file is one
  * episode. A spreadsheet may write them: the separator is a comma, a semicolon or a tab, and the decimal mark may be a
  * comma when the separator is not.
+ *
+ * Two more columns, both or neither, tell what each decision was worth: `reward`, the total reward of the step, and
+ * `end`, 1 when the step ended the game and 0 otherwise (a game cut by its time limit is not ended). A copy does not
+ * read them; an algorithm that goes on from the demonstrations needs them.
  */
 #pragma once
 
@@ -33,6 +37,9 @@ namespace ppokit::demonstrations {
 inline constexpr char const* FolderName = "demonstrations";
 /** @brief The column that numbers the episodes. */
 inline constexpr char const* EpisodeColumn = "episode";
+/** @brief The columns of what a decision was worth. */
+inline constexpr char const* RewardColumn = "reward";
+inline constexpr char const* EndColumn = "end";
 
 /** @brief One file, once read. */
 struct File final
@@ -44,6 +51,8 @@ struct File final
     std::vector<std::string> ignored;
     /** @brief False without a column "episode": its lines are one episode. */
     bool namesEpisodes = true;
+    /** @brief True with the columns "reward" and "end". */
+    bool tellsRewards = false;
 };
 
 /** @brief Consecutive lines, from the start of an episode to its end. */
@@ -67,6 +76,10 @@ public:
     float const* Observation(std::size_t line) const noexcept { return observations_.data() + line * observationSize_; }
     /** @brief What the environment received, one value per component of the action. */
     float const* Command(std::size_t line) const noexcept { return commands_.data() + line * actionSize_; }
+    /** @brief The reward of the step, 0 for a file that does not tell it (File::tellsRewards). */
+    float Reward(std::size_t line) const noexcept { return rewards_[line]; }
+    /** @brief Whether the step ended the game; false for a file that does not tell it. */
+    bool Ended(std::size_t line) const noexcept { return ended_[line] != 0; }
     std::vector<Episode> const& Episodes() const noexcept { return episodes_; }
     std::vector<File> const& Files() const noexcept { return files_; }
 
@@ -83,6 +96,8 @@ private:
     std::size_t actionSize_;
     std::vector<float> observations_;
     std::vector<float> commands_;
+    std::vector<float> rewards_;
+    std::vector<std::uint8_t> ended_;
     std::vector<Episode> episodes_;
     std::vector<File> files_;
 };
@@ -130,8 +145,12 @@ public:
     explicit Recorder(schema::TaskSchema const& task);
 
     void StartEpisode() noexcept { ++episode_; }
-    /** @brief One decision; a component that does not count is written 0, a bounded command within its bounds. */
-    void Add(float const* observation, float const* command);
+    /**
+     * @brief One decision; a component that does not count is written 0, a bounded command within its bounds.
+     * @param reward The total reward of the step it led to.
+     * @param ended Whether that step ended the game (not: a time limit cut it).
+     */
+    void Add(float const* observation, float const* command, float reward, bool ended);
 
     std::size_t Lines() const noexcept { return lines_; }
     std::string const& Text() const noexcept { return text_; }

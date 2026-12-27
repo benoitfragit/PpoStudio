@@ -7,6 +7,7 @@
 #pragma once
 
 #include "ppokit/algorithms/algorithm.hpp"
+#include "ppokit/algorithms/starting_point.hpp"
 #include "ppokit/graph/graph_learner.hpp"
 #include "ppokit/runtime/rollout.hpp"
 
@@ -30,6 +31,13 @@ public:
         learner_.ReserveRollout(setup.plan.RolloutSteps());
         row_.observation.resize(setup.task.observation.size);
         row_.action.resize(setup.task.actionSize);
+        if (setup.plan.improvement.Asked())
+        {
+            learner_.LoadPolicy(StartingPolicy(setup), schema::ArtifactIdentityOf(setup.task, setup.graphs));
+            if (learner_.GaussianHead() != nullptr)
+                ResetDeviations(*learner_.GaussianHead(), learner_.Heads().gaussianAxes, setup);
+            learner_.HoldActor(setup.plan.improvement.criticUpdates);
+        }
     }
 
     std::size_t Environments() const noexcept override { return buffer_.Streams(); }
