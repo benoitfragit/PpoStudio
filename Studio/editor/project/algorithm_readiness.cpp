@@ -269,8 +269,8 @@ std::vector<ReadinessProblem> ReadinessProblems(AlgorithmEntry const* algorithm,
     {
         problems.push_back({ReadinessFix::StateLogStd, "The action head must compute its spread from the state.",
             "The spread is how far the agent strays from its best action to try others. SAC learns when to try and "
-            "when to be precise, so the network must choose the spread in each situation.\n\nFix sets \"log_std\": "
-            "\"state\" on the Gaussian head."});
+            "when to be precise, so the network must choose the spread in each situation.\n\nFix lets it: \"log_std\": "
+            "\"state\" on the Gaussian head of the network."});
     }
     if (!CriticReadsAction(*network))
     {
@@ -279,7 +279,7 @@ std::vector<ReadinessProblem> ReadinessProblems(AlgorithmEntry const* algorithm,
             "The critic must also read the action.",
             std::string("The critic is the network that scores. SAC asks it: how good is this action in this situation? "
                         "So it must see the action too.\n\n")
-                + (refusal.empty() ? "Fix adds an Input block reading \"action\" before the critic's first block." : refusal)});
+                + (refusal.empty() ? "Fix shows it the action: an Input block reading \"action\", before its first block." : refusal)});
     }
     return problems;
 }

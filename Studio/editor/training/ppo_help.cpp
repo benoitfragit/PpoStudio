@@ -173,7 +173,8 @@ std::vector<HelpEntry> const& DqnParameterHelp()
 {
     static std::vector<HelpEntry> const entries{
         {"gamma", "Discount factor (gamma)",
-            "Weight of future rewards: a reward k steps ahead counts gamma^k.",
+            "Weight of future rewards. At 0.99, a reward 100 steps later counts for about a third; at 0.95, for almost "
+            "nothing.",
             "0.95 to 0.999; less when an action is paid within a few steps.",
             "Too low: the agent ignores delayed outcomes. Too high: slower and less stable learning."},
         {"rollout_steps", "Steps per update",
@@ -246,7 +247,8 @@ std::vector<HelpEntry> const& SacParameterHelp()
 {
     static std::vector<HelpEntry> const entries{
         {"gamma", "Discount factor (gamma)",
-            "Weight of future rewards: a reward k steps ahead counts gamma^k.",
+            "Weight of future rewards. At 0.99, a reward 100 steps later counts for about a third; at 0.95, for almost "
+            "nothing.",
             "0.99; 0.95 when an action is paid within a few steps.",
             "Too low: the agent ignores delayed outcomes. Too high: slower and less stable learning."},
         {"rollout_steps", "Steps per update",
@@ -264,7 +266,8 @@ std::vector<HelpEntry> const& SacParameterHelp()
             "100,000 to 1,000,000.",
             "Too small: the agent forgets rare situations. Lower it if the PC runs short of memory."},
         {"random_steps", "Random steps at the start",
-            "Steps played with random actions before the policy takes over and learning starts.",
+            "Steps played with random actions before the agent chooses its own and learning starts: the curves of Learning "
+            "stay flat until then.",
             "1,000 to 10,000.",
             "More gives a wider first memory; an evaluation never plays random actions."},
         {"minibatch", "Minibatch size",
@@ -272,10 +275,11 @@ std::vector<HelpEntry> const& SacParameterHelp()
             "64 to 512.",
             "Larger is steadier but slower."},
         {"gradient_steps", "Optimizer steps per update",
-            "How many times the networks are corrected after each collection, each time on a new minibatch.",
+            "How many times the networks are corrected after each collection, each time on a new "
+            "small random batch of past steps (a minibatch).",
             "As many as the steps per update.",
-            "More learns faster from the same data and costs time; too many can make the scores of the critics run "
-            "away."},
+            "More learns faster from the same data and costs time; too many can make the scores of the critics "
+            "grow far too large."},
         {"learning_rate", "Learning rate",
             "Size of each correction of the actor, the network that acts.",
             "1e-4 to 1e-3.",
@@ -283,12 +287,12 @@ std::vector<HelpEntry> const& SacParameterHelp()
         {"critic_learning_rate", "Critic learning rate",
             "Size of each correction of the two critics, the networks that score actions, and of the temperature.",
             "1e-3; often a little above the learning rate of the actor.",
-            "Too high: the scores of the critics run away."},
+            "Too high: the scores of the critics grow far too large."},
         {"target_rate", "Target network rate",
             "The critics learn to match a goal computed by slow copies of themselves, so that the goal does not move "
-            "at every step. This is how fast the copies follow: 0.005 is 0.5 % of the way at each optimizer step.",
+            "at every step. This is the share of the way they follow at each optimizer step, for example half a percent.",
             "0.005.",
-            "Lower it when the scores of the critics run away; raise it when learning is steady but slow."},
+            "Lower it when the scores of the critics grow far too large; raise it when learning is steady but slow."},
         {"max_gradient_norm", "Gradient norm limit",
             "Cap on the size of one correction of a network; a larger one is scaled down to it. 0 turns it off.",
             "0 (off).",
@@ -304,8 +308,8 @@ std::vector<HelpEntry> const& SacParameterHelp()
             "Lower it when rewards are small: a high start inflates the scores of the critics, and the return can "
             "drop for a while as they come down."},
         {"entropy_per_action", "Target entropy per action",
-            "How random the learned temperature keeps the actions, for each action. It is a logarithm, so a negative "
-            "value is normal: the lower, the more precise.",
+            "How random the learned temperature keeps the actions, for each action. Negative values are "
+            "normal: the lower, the more precise.",
             "-1.",
             "Raise it for more exploration, lower it for more precise actions."},
         {"seed", "Seed",

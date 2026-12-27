@@ -888,6 +888,8 @@ private:
     /** @brief The contract the environment was compiled with, and when; unset while nothing was changed here. */
     std::uint64_t compiledContract_ = 0;
     std::optional<std::filesystem::file_time_type> compiledAt_;
+    /** @brief EnvironmentOutdated() when the launch buttons were last read, to say when the build is done. */
+    bool environmentOutdated_ = false;
 };
 
 } // namespace ppokit::studio

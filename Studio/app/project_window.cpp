@@ -801,6 +801,9 @@ void ProjectWindow::RefreshTrainStart()
     ReadRewardWeights();
     bool const wasNotBuilt = notBuilt_;
     notBuilt_ = NotBuilt();
+    bool const wasOutdated = std::exchange(environmentOutdated_, EnvironmentOutdated());
+    if (wasOutdated && !environmentOutdated_ && CanUndoActionMap())
+        Report("The environment is built with the new actions.", false);
     if (wasNotBuilt && !notBuilt_ && network_)
     {
         // Built in a terminal meanwhile: the libraries the network names are there now.
@@ -1139,6 +1142,8 @@ bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& sui
         if (command == schema::ProjectCommand::Train && program.stem() == "ppokit-run") droppedGoal_ = DropGoalWithoutTest(launchArguments);
         if (command == schema::ProjectCommand::Train)
         {
+            // The training keeps the change of task.json: undoing it afterwards would make its models unusable.
+            actionMapAfter_.clear();
             goalSuite_ = GoalOf(launchArguments);
             trainLimit_ = editor::TrainLimitOf(launchArguments);
             limitFromLaunchSettings_ = trainLimit_ != editor::TrainLimitOf(*arguments);
@@ -2903,7 +2908,11 @@ void ProjectWindow::DrawSectionIssues()
             if (!issue.command.empty())
             {
                 ImGui::SameLine();
-                if (ImGui::SmallButton("Copy the command")) ImGui::SetClipboardText(issue.command.c_str());
+                if (ImGui::SmallButton("Copy the command"))
+                {
+                    ImGui::SetClipboardText(issue.command.c_str());
+                    Report("Copied: " + issue.command, false);
+                }
             }
             ImGui::PopID();
             any = true;
@@ -3352,7 +3361,7 @@ bool ProjectWindow::ChangeActionMap(std::vector<std::string> const& groups, std:
         return false;
     }
     Report("task.json saved: actions mapped with " + map + "."
-        + (EnvironmentOutdated() ? " Now build the environment again: the Training page gives the command." : ""), false);
+        + (EnvironmentOutdated() ? " The Training page says how to build the environment again." : ""), false);
     return true;
 }
 

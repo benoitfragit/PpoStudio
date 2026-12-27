@@ -257,12 +257,12 @@ std::vector<GuideBox> ReplayPipeline(AlgorithmEntry const& algorithm, std::vecto
         + Number(number("gamma")) + ")";
     if (sac)
     {
-        boxes.push_back({"Update the critics", whole("gradient_steps") + " steps of " + whole("minibatch"),
+        boxes.push_back({"Update the critics", whole("gradient_steps") + " batches of " + whole("minibatch") + " steps",
             drawn + "The critics are two networks that score: how good is this action in this situation? The goal of "
             "the score is " + ahead + ". The lower of the two scores is kept, so that one lucky guess misleads "
             "nobody. The worth of the next situation comes from slow copies of the critics: the goal then stays "
             "steady."});
-        boxes.push_back({"Update the policy", "reward and curiosity",
+        boxes.push_back({"Update the policy", "reward and variety",
             "The policy is the behaviour of the agent; the network that plays it is called the actor. It moves towards the actions the "
             "critics score better, and it is paid a little for trying different ones. How random its actions are is "
             "called entropy; what it is paid for that is the temperature. SAC adjusts the temperature by itself: up "
@@ -270,7 +270,7 @@ std::vector<GuideBox> ReplayPipeline(AlgorithmEntry const& algorithm, std::vecto
     }
     else
     {
-        boxes.push_back({"Update the values", whole("gradient_steps") + " steps of " + whole("minibatch"),
+        boxes.push_back({"Update the values", whole("gradient_steps") + " batches of " + whole("minibatch") + " steps",
             drawn + "The network learns what each choice is worth: " + ahead + ". An older copy of the network gives "
             "the worth of the next situation, which keeps the target steady. The policy is the choice worth the most."});
     }
