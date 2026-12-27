@@ -70,10 +70,13 @@ inline constexpr char const* DqnTargetLabel = "dqn_target";
 /** @brief The section after the actor in a training checkpoint of SAC. */
 inline constexpr char const* SacCriticLabel = "sac_critic1";
 
+/** @brief The section after the policy in a training checkpoint of the learning by imitation. */
+inline constexpr char const* ImitationAdamLabel = "imitation_adam";
+
 /** @brief Whether `label` is what follows the actor in the training checkpoint of some algorithm. */
 inline bool StartsLearner(std::string const& label)
 {
-    return label == "critic" || label == DqnTargetLabel || label == SacCriticLabel;
+    return label == "critic" || label == DqnTargetLabel || label == SacCriticLabel || label == ImitationAdamLabel;
 }
 
 /** @brief Reads the label of the next section and checks it. */

@@ -4,15 +4,13 @@
  * @file pi_controller.cpp
  * @brief The opponent of the AI: two PI or PID loops, one per pump, tuned by a search on training seeds.
  * @details It loads tanks_environment, the very library that ppokit-run plays, so plant, seeds and metrics are the
- * same. Pairing: with g1 + g2 < 1 the relative gain of (pump 1, tank 1) is negative, so pump 1 holds tank 2 and
- * pump 2 holds tank 1. Each loop: v = Kp (b r - y - Td dy/dt) + I, back-calculation anti-windup, a first-order filter
- * on y and an optional share f of the static decoupling feedforward (the voltages that hold the set points at rest).
+ * same. The controller itself is in pid.hpp.
  * Three variants are searched one after the other: PI, PI with feedforward, PID with feedforward.
  *
  *   pi_controller <project folder> [episodes.csv]     search, then score on the confirmation episodes;
  *                                                     the file takes the second controller, episode by episode
  */
-#include "plant.hpp"
+#include "pid.hpp"
 
 #include "ppokit/environment/environment_library.hpp"
 
@@ -28,9 +26,8 @@
 
 namespace {
 
-// Kp1, Ti1 (pump 1, tank 2), Kp2, Ti2 (pump 2, tank 1), b, filter share a, feedforward share f, Td1, Td2.
+using plant::Gains;
 constexpr int Parameters = 9;
-using Gains = std::array<double, Parameters>;
 constexpr Gains Lowest{1.0, 20.0, 1.0, 20.0, 0.0, 0.05, 0.0, 0.0, 0.0};
 constexpr Gains Highest{1000.0, 2000.0, 1000.0, 2000.0, 2.0, 1.0, 1.2, 100.0, 100.0};
 constexpr std::array<bool, Parameters> Logarithmic{true, true, true, true, false, false, false, false, false};
@@ -74,41 +71,13 @@ Score Play(std::shared_ptr<ppokit::environment::EnvironmentLibrary const> const&
         {
             environment.ResetEvaluation(seed, index, campaign.seeds * campaign.perSeed, observation.data(),
                 available.data(), world.data());
-            // The controller reads what the agent reads, scaled back to metres and volts.
-            auto const level = [&](int tank) { return 0.15 * observation[tank] + 0.15; };
-            auto const target = [&](int tank) { return 0.15 * observation[4 + tank] + 0.15; };
-            std::array<double, 2> filtered{level(0), level(1)};
-            std::array<double, 2> integral{};
-            std::array<double, 2> before{filtered};    // for the derivative, taken on the measurement
-            std::array<double, 2> rest{};
-            for (int pump = 0; pump < 2; ++pump)
-            {
-                int const tank = 1 - pump;
-                double const now = 0.5 * plant::MaximumVoltage * (observation[10 + pump] + 1.0);
-                rest[pump] = now;
-                integral[pump] = now + gains[2 * pump] * (1.0 - gains[4]) * filtered[tank];  // bumpless start
-            }
+            plant::Controller controller(gains);
+            controller.Start(observation.data());
             ppokit::runtime::StepEnd end = ppokit::runtime::StepEnd::Running;
             while (end == ppokit::runtime::StepEnd::Running)
             {
-                for (int tank = 0; tank < 2; ++tank) filtered[tank] += gains[5] * (level(tank) - filtered[tank]);
-                auto const ideal = plant::RestVoltages(target(0), target(1));
                 std::array<float, 2> action{};
-                for (int pump = 0; pump < 2; ++pump)
-                {
-                    int const tank = 1 - pump;
-                    double const kp = gains[2 * pump];
-                    integral[pump] += gains[6] * (ideal[pump] - rest[pump]);
-                    rest[pump] = ideal[pump];
-                    double const slope = (filtered[tank] - before[tank]) / plant::DecisionSeconds;
-                    before[tank] = filtered[tank];
-                    double const wanted
-                        = kp * (gains[4] * target(tank) - filtered[tank] - gains[7 + pump] * slope) + integral[pump];
-                    double const volts = std::clamp(wanted, 0.0, plant::MaximumVoltage);
-                    integral[pump] += kp / gains[2 * pump + 1] * (target(tank) - filtered[tank]) * plant::DecisionSeconds
-                        + (volts - wanted);
-                    action[pump] = static_cast<float>(volts / (0.5 * plant::MaximumVoltage) - 1.0);
-                }
+                controller.Decide(observation.data(), action.data());
                 end = environment.Step(action.data(), observation.data(), available.data(), world.data(),
                     rewards.data(), channels.data());
             }

@@ -395,25 +395,14 @@ public:
                     GaussianAxisLogDensity(static_cast<Scalar>(action[axis]), Mean(component), LogStd(component));
             }
         }
-        for (std::size_t component = 0; component < heads_.bernoulliAxes.size(); ++component)
-        {
-            std::size_t const axis = heads_.bernoulliAxes[component];
-            if (active_[axis] != 0)
-            {
-                logProbability += BernoulliLogProbability(BernoulliLogit(component), action[axis] > 0.5F);
-            }
-        }
-        for (std::size_t component = 0; component < heads_.categorical.size(); ++component)
-        {
-            CategoricalComponent const& categorical = heads_.categorical[component];
-            if (active_[categorical.axis] != 0)
-            {
-                logProbability += CategoricalLogProbability<Scalar>(Logits(component), Mask(component),
-                    categorical.categories, ChosenCategory(component, action));
-            }
-        }
-        return logProbability;
+        return AddDiscreteLogProbability(logProbability, action);
     }
+
+    /** @brief LogProbability of the yes/no and categorical components alone. @throws std::invalid_argument as it does. */
+    Scalar DiscreteLogProbability(float const* action) const { return AddDiscreteLogProbability(Scalar{}, action); }
+
+    /** @brief Whether component `axis` of the action counts in the bound state. */
+    bool Active(std::size_t axis) const noexcept { return active_[axis] != 0; }
 
     /**
      * @brief Derivatives, with respect to every head output, of
@@ -566,6 +555,29 @@ private:
                 + " is not an allowed category");
         }
         return static_cast<std::size_t>(stored);
+    }
+
+    /** @brief `logProbability`, to which the active yes/no, then categorical components are added in turn. */
+    Scalar AddDiscreteLogProbability(Scalar logProbability, float const* action) const
+    {
+        for (std::size_t component = 0; component < heads_.bernoulliAxes.size(); ++component)
+        {
+            std::size_t const axis = heads_.bernoulliAxes[component];
+            if (active_[axis] != 0)
+            {
+                logProbability += BernoulliLogProbability(BernoulliLogit(component), action[axis] > 0.5F);
+            }
+        }
+        for (std::size_t component = 0; component < heads_.categorical.size(); ++component)
+        {
+            CategoricalComponent const& categorical = heads_.categorical[component];
+            if (active_[categorical.axis] != 0)
+            {
+                logProbability += CategoricalLogProbability<Scalar>(Logits(component), Mask(component),
+                    categorical.categories, ChosenCategory(component, action));
+            }
+        }
+        return logProbability;
     }
 
     /** @brief Gaussian components: the entropy of each active one is added to `entropy` in turn. */

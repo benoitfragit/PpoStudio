@@ -15,6 +15,7 @@
  * guides/training-stability.md on the website. CopyProject, the copy of a project, is shared with `bench`.
  */
 #include "ppokit_run_tools.hpp"
+#include "demonstration_tools.hpp"
 #include "reward_probe.hpp"
 #include "xray_shift.hpp"
 #include "assistant_xray.hpp"
@@ -2382,10 +2383,10 @@ struct TuneSubject final
 TuneSubject ReadTuneSubject(schema::Project const& project, TuneOptions const& options)
 {
     schema::TrainingPlan const plan = schema::LoadTrainingPlan(project.Training());
-    if (plan.Replays())
+    if (plan.Replays() || plan.Imitates())
     {
         throw std::runtime_error(std::string("tune tries settings of PPO and MAPPO, and this project trains with ")
-            + (plan.Dqn() ? "DQN" : "SAC") + ": compare its settings with ppokit-run sweep");
+            + (plan.Dqn() ? "DQN" : plan.Sac() ? "SAC" : "imitation") + ": compare its settings with ppokit-run sweep");
     }
     schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
     std::vector<eval::EvaluationSuite> const suites = ProjectSuites(project, task);
@@ -2793,6 +2794,20 @@ int XrayShift(int argc, char** argv)
     return 0;
 }
 
+/** @brief `ppokit-run demonstrations --project DIR` (demonstration_tools.hpp). */
+int Demonstrations(int argc, char** argv)
+{
+    fs::path project;
+    for (int index = 2; index < argc; ++index)
+    {
+        std::string const argument = argv[index];
+        if (argument == "--project") project = Value(argc, argv, index, argument);
+        else throw ToolUsageError("unknown argument '" + argument + "'");
+    }
+    if (project.empty()) throw ToolUsageError("demonstrations takes --project DIR");
+    return CheckDemonstrations(schema::LoadProject(project));
+}
+
 } // namespace
 
 schema::Project CopyProject(fs::path const& project, fs::path const& target)
@@ -2839,7 +2854,7 @@ bool IsTool(int argc, char** argv)
     if (argc < 2) return false;
     std::string const command = argv[1];
     return command == "compare" || command == "rewards" || command == "report" || command == "sweep" || command == "export"
-        || command == "tune" || command == "xray-shift" || command == "xray-audit";
+        || command == "tune" || command == "xray-shift" || command == "xray-audit" || command == "demonstrations";
 }
 
 int RunTool(int argc, char** argv)
@@ -2852,6 +2867,7 @@ int RunTool(int argc, char** argv)
     if (command == "xray-audit") return XrayAuditCommand(argc, argv);
     if (command == "xray-shift") return XrayShift(argc, argv);
     if (command == "tune") return Tune(argc, argv);
+    if (command == "demonstrations") return Demonstrations(argc, argv);
     return Sweep(argc, argv);
 }
 
@@ -2868,7 +2884,8 @@ void PrintToolUsage(std::ostream& stream)
               "ppokit-run sweep --project DIR --spec FILE [--parallel N] [--resume]\n"
               "ppokit-run export --project DIR --output FILE.h [--model BEST|LATEST | --policy FILE] [--name PREFIX]\n"
               "ppokit-run tune --project DIR [--budget-updates N] [--parallel P] [--seeds S] [--suite NAME] [--rank-by METRIC]\n"
-              "ppokit-run tune --project DIR --apply\n";
+              "ppokit-run tune --project DIR --apply\n"
+              "ppokit-run demonstrations --project DIR\n";
 }
 
 } // namespace ppokit::tools

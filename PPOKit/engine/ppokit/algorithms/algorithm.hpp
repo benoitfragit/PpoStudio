@@ -38,6 +38,8 @@ struct AlgorithmSetup final
     schema::TaskSchema const& task;
     schema::BlockGraphSchema const& graphs;
     schema::TrainingPlan const& plan;
+    /** @brief Folder of the project, for an algorithm that reads more of it. */
+    std::filesystem::path project{};
 };
 
 /** @brief One step of experience, in the caller's memory. */

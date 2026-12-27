@@ -40,6 +40,9 @@ struct EnvironmentFunctions final
     decltype(&ppokit_environment_apply_curriculum_stage) applyCurriculumStage = nullptr;
     decltype(&ppokit_environment_set_weights) setWeights = nullptr;
     decltype(&ppokit_environment_weights) weights = nullptr;
+    /** @brief Null together in a library without a teacher. */
+    decltype(&ppokit_environment_has_teacher_v1) hasTeacher = nullptr;
+    decltype(&ppokit_environment_teacher_v1) teacher = nullptr;
     decltype(&ppokit_environment_error) error = nullptr;
     decltype(&ppokit_environment_destroy) destroy = nullptr;
 };
@@ -65,6 +68,9 @@ public:
     bool CanEditScenario(std::string const& pointer) const noexcept;
     /** @brief Validate a candidate with the native parser; throws its diagnostic on rejection. */
     void ValidateScenario(std::filesystem::path const& project, std::filesystem::path const& candidate) const;
+
+    /** @brief Whether the environment knows a controller that Environment::Teacher can ask. */
+    bool HasTeacher() const noexcept;
 
     /** @brief Check the immutable semantic identity of the loaded module against task.json. */
     void VerifyTaskContract(std::uint64_t expected) const;
@@ -124,6 +130,8 @@ public:
      */
     runtime::StepEnd Step(float const* actions, float* observations, std::uint8_t* available, float* world,
         double* rewards, double* rewardChannels);
+    /** @brief What the teacher would give Step now; once before each step. @throws std::logic_error without a teacher. */
+    void Teacher(float* action);
     void SetWeights(double const* weights);
     void Weights(double* weights) const;
     /** @brief Whether the episodes that follow feed a learner (train) or only play (see the ABI). */

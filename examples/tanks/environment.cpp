@@ -7,7 +7,7 @@
  * 15 s, 132 decisions per episode. Everything random comes from the seed, and none of it depends on the actions.
  */
 #include "tanks_layout.hpp"
-#include "plant.hpp"
+#include "pid.hpp"
 
 #include "ppokit/environment/sdk.hpp"
 
@@ -98,6 +98,7 @@ public:
         while (target_ + 1 < Targets && steps_ >= changes_[target_ + 1]) ++target_;
         Measure();
         Observe(observation, world);
+        std::copy_n(observation, observed_.size(), observed_.begin());
         return steps_ == plant::EpisodeSteps ? StepEnd::Truncated : StepEnd::Running;
     }
 
@@ -107,6 +108,9 @@ public:
         metrics[1] = static_cast<double>(overflows_);
         metrics[2] = energy_;
     }
+
+    // The PID of pi_controller.cpp, for an agent that learns by copying it. It reads what the agent reads.
+    void Teacher(float* action) { teacher_.Decide(observed_.data(), action); }
 
     void SetWeights(double const* weights) { std::copy_n(weights, weights_.size(), weights_.begin()); }
     void Weights(double* weights) const { std::copy(weights_.begin(), weights_.end(), weights); }
@@ -162,6 +166,8 @@ private:
         Record();
         Measure();
         Observe(observation, world);
+        std::copy_n(observation, observed_.size(), observed_.begin());
+        teacher_.Start(observed_.data());
     }
 
     void Record()
@@ -224,6 +230,8 @@ private:
     std::array<double, 2> wear_{};
     std::array<double, 2> integral_{};
     std::array<float, 4 * (plant::EpisodeSteps + 1)> history_{};
+    std::array<float, Layout::Observation::Size> observed_{};   // what the teacher reads
+    plant::Controller teacher_{plant::BestPid};
     double errorSum_ = 0.0;
     double energy_ = 0.0;
     int overflows_ = 0;

@@ -131,6 +131,12 @@ NamedValues DqnMetrics(core::UpdateStatistics const& statistics);
  * @details The losses are 0 for an update that only filled the replay memory.
  */
 NamedValues SacMetrics(core::UpdateStatistics const& statistics);
+/**
+ * @brief Names of the statistics of the learning by imitation.
+ * @details `agreement` is measured on the episodes kept aside: 1 when the copy always does what the teacher did, 0 when
+ * it does no better than the average command of the teacher.
+ */
+NamedValues ImitationMetrics(core::UpdateStatistics const& statistics);
 /** @brief The statistics of the algorithm the plan names, for one agent. */
 NamedValues UpdateMetrics(schema::TrainingPlan const& plan, core::UpdateStatistics const& statistics);
 /** @brief A team update's optimizer diagnostics, under the names a single agent's update uses. */

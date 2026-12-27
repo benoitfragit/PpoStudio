@@ -95,6 +95,7 @@
  * Studio Stop; a second Ctrl+C kills it. A stopped run exits 0, except a run of
  * `--until-passed SUITE` whose suite has not passed: exit 3, as when its budget ends.
  */
+#include "demonstration_tools.hpp"
 #include "ppokit_run_tools.hpp"
 #include "stop_request.hpp"
 #include "xray_probe.hpp"
@@ -104,6 +105,7 @@
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/component/native_module.hpp"
+#include "ppokit/demonstrations/demonstrations.hpp"
 #include "ppokit/environment/environment_library.hpp"
 #include "ppokit/environment/python_game.hpp"
 #include "ppokit/environment/python_requests.hpp"
@@ -173,6 +175,11 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+/** @brief demonstrate: seed of the episodes, away from the small ones that suites and trainings are given. */
+constexpr std::uint64_t DefaultDemonstrationSeed = 700001;
+/** @brief demonstrate: episodes recorded when --episodes does not say. */
+constexpr std::uint64_t DefaultDemonstrationEpisodes = 100;
+
 struct Options final
 {
     std::string command;
@@ -197,6 +204,11 @@ struct Options final
     /** @brief Evaluate or play this policy file (relative to the project folder) instead. */
     fs::path policy;
     std::string model;
+    /** @brief Evaluate or play the teacher of the environment instead of a policy. */
+    bool teacher = false;
+    /** @brief demonstrate: seed of the episodes, and name of the file. */
+    std::uint64_t demonstrationSeed = DefaultDemonstrationSeed;
+    std::string demonstrationName;
     fs::path evaluationState;
     std::string controlEndpoint;
     /** @brief Updates between two campaigns of the suites run during training; 0 keeps theirs. */
@@ -300,6 +312,7 @@ enum CommandSet : unsigned
     TimelineCommand = 8U,
     TransferCommand = 16U,
     BenchCommand = 32U,
+    DemonstrateCommand = 64U,
 };
 
 struct CommandName final
@@ -309,7 +322,8 @@ struct CommandName final
 };
 
 constexpr CommandName Commands[] = {{"train", TrainCommand}, {"eval", EvalCommand}, {"play", PlayCommand},
-    {"timeline", TimelineCommand}, {"transfer", TransferCommand}, {"bench", BenchCommand}};
+    {"timeline", TimelineCommand}, {"transfer", TransferCommand}, {"bench", BenchCommand},
+    {"demonstrate", DemonstrateCommand}};
 
 struct OptionScope final
 {
@@ -320,8 +334,9 @@ struct OptionScope final
 
 /** @brief Every option of ParseOptions and the commands it applies to. */
 constexpr OptionScope OptionScopes[] = {
-    {"--project", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | TransferCommand | BenchCommand},
-    {"--control", TrainCommand | EvalCommand | PlayCommand | TimelineCommand},
+    {"--project", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | TransferCommand | BenchCommand
+            | DemonstrateCommand},
+    {"--control", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | DemonstrateCommand},
     {"--updates", TrainCommand | BenchCommand},
     {"--threads", TrainCommand | BenchCommand},
     {"--until-update", TrainCommand},
@@ -346,12 +361,15 @@ constexpr OptionScope OptionScopes[] = {
     {"--curriculum-no-hostile-zones", TrainCommand},
     {"--curriculum-objective-layout", TrainCommand},
     {"--curriculum-stage", TrainCommand | EvalCommand | PlayCommand},
-    {"--best", EvalCommand | PlayCommand},
-    {"--model", EvalCommand | PlayCommand},
-    {"--policy", EvalCommand | PlayCommand},
+    {"--best", EvalCommand | PlayCommand | DemonstrateCommand},
+    {"--model", EvalCommand | PlayCommand | DemonstrateCommand},
+    {"--policy", EvalCommand | PlayCommand | DemonstrateCommand},
+    {"--teacher", EvalCommand | PlayCommand},
+    {"--seed", DemonstrateCommand},
+    {"--name", DemonstrateCommand},
     {"--environment-state", EvalCommand | PlayCommand},
     {"--suite", EvalCommand | PlayCommand | TimelineCommand},
-    {"--episodes", PlayCommand | TimelineCommand},
+    {"--episodes", PlayCommand | TimelineCommand | DemonstrateCommand},
     {"--realtime", PlayCommand},
     {"--step-seconds", PlayCommand},
     {"--replay", EvalCommand},
@@ -422,6 +440,10 @@ Options ParseOptions(int argc, char** argv)
         {
             options.best = true;
         }
+        else if (argument == "--teacher")
+        {
+            options.teacher = true;
+        }
         else if (argument == "--replay")
         {
             options.replay = true;
@@ -478,6 +500,14 @@ Options ParseOptions(int argc, char** argv)
         else if (argument == "--episodes")
         {
             options.episodes = ReadCount(argument, argv[++index]);
+        }
+        else if (argument == "--seed")
+        {
+            options.demonstrationSeed = ReadCount(argument, argv[++index]);
+        }
+        else if (argument == "--name")
+        {
+            options.demonstrationName = argv[++index];
         }
         else if (argument == "--history-every")
         {
@@ -584,6 +614,8 @@ Options ParseOptions(int argc, char** argv)
     }
     auto const selections = static_cast<int>(options.best) + !options.policy.empty() + !options.model.empty();
     if (selections > 1) throw UsageError("select one of --best, --policy and --model");
+    if (options.teacher && selections != 0) throw UsageError("--teacher plays the teacher: give no --best, --policy or --model");
+    if (options.teacher && options.xray) throw UsageError("--xray shows the decisions of a network, and a teacher has none");
     if (options.model == "BEST") options.best = true;
     if (options.command == "transfer" && options.from.empty())
         throw UsageError("transfer takes --from FILE");
@@ -612,6 +644,8 @@ void PrintUsage(std::ostream& stream)
               "  train       learn, or continue from the last checkpoint\n"
               "  eval        measure a policy on a suite of eval/\n"
               "  play        run a policy and print what each episode returned\n"
+              "  demonstrate record what a teacher, or a trained agent, does: demonstrations to learn from\n"
+              "  demonstrations  check the files of demonstrations/, yours included\n"
               "  timeline    replay what the agent could do at each saved step of its training\n"
               "  report      one HTML page that explains a run: start here when it does not learn\n"
               "  compare     two runs side by side\n"
@@ -628,13 +662,14 @@ void PrintUsage(std::ostream& stream)
               "                 [--no-curriculum | --curriculum FILE] [--history-every N [--history-keep K]]\n"
               "                 [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage] [--restart-curriculum]\n"
               "ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--environment-state FILE]\n"
-              "                 [--curriculum-stage NAME] [--replay [--xray]]\n"
+              "                 [--curriculum-stage NAME] [--replay [--xray]] [--teacher]\n"
               "ppokit-run play  --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE]\n"
-              "                 [--realtime [--step-seconds S]] [--curriculum-stage NAME]\n"
+              "                 [--realtime [--step-seconds S]] [--curriculum-stage NAME] [--teacher]\n"
+              "ppokit-run demonstrate --project DIR [--episodes N] [--seed S] [--name NAME] [--best | --model ROLE | --policy FILE]\n"
               "ppokit-run timeline --project DIR [--suite NAME] [--episodes E] [--xray]\n"
               "ppokit-run transfer --project DIR --from FILE\n"
               "ppokit-run bench --project DIR [--updates N] [--threads auto|N] [--json FILE]\n"
-              "train, eval, play, timeline: [--control PORT/SESSION] from the Studio\n";
+              "train, eval, play, timeline, demonstrate: [--control PORT/SESSION] from the Studio\n";
     tools::PrintToolUsage(stream);
 }
 
@@ -736,6 +771,7 @@ void ApplyProjectPolicy(schema::Project const& project, Options& options)
 {
     if (options.command != "eval" && options.command != "play")
         return;
+    if (options.teacher) return;
     auto const mode = options.command == "eval" ? schema::ProjectCommand::Evaluate : schema::ProjectCommand::Inference;
     auto const selection = schema::DeclaredPolicy(project, mode);
     if (options.suite.empty())
@@ -854,6 +890,8 @@ struct StepSignals final
 
     /** @brief The actions as the environment and the observers receive them. */
     float const* Commands() { return mapping.Of(action.data(), agents, commands); }
+    /** @brief `action` holds commands already, not what a policy writes: Commands gives them as they are. */
+    void TakeCommands() { mapping = schema::ActionCommands(); }
 
     float* World() noexcept { return world.empty() ? nullptr : world.data(); }
 
@@ -927,6 +965,8 @@ public:
     virtual void Act(StepSignals& signals) = 0;
     /** @brief An episode starts: a policy with a memory (a gru block) forgets the previous one. */
     virtual void StartEpisode() = 0;
+    /** @brief The environment of the episodes that follow, for an actor that is part of it. */
+    virtual void Enter(environment::Environment& /*environment*/, StepSignals& /*signals*/) {}
 };
 
 class SingleActor final : public Actor
@@ -958,6 +998,22 @@ public:
 
 private:
     network::TeamPolicy policy_;
+};
+
+/** @brief The teacher of the environment being played. */
+class TeacherActor final : public Actor
+{
+public:
+    void Act(StepSignals& signals) override { environment_->Teacher(signals.action.data()); }
+    void StartEpisode() override {}
+    void Enter(environment::Environment& environment, StepSignals& signals) override
+    {
+        environment_ = &environment;
+        signals.TakeCommands();
+    }
+
+private:
+    environment::Environment* environment_ = nullptr;
 };
 
 /** @brief Open the actor and verify that its file still matches the selected generation. */
@@ -1189,6 +1245,8 @@ struct EpisodeRecording final
     std::uint32_t episode = 0;
     /** @brief The decision X-ray of the recorded episodes; null: none. Record i is replay frame i. */
     tools::XrayProbe* xray = nullptr;
+    /** @brief Takes what the agent sees and what the environment receives, decision by decision. */
+    demonstrations::Recorder* decisions = nullptr;
 
     /** @brief Records the world after step `step` of the episode (0: its first state). */
     void Record(StepSignals const& signals, std::size_t step) const
@@ -1205,7 +1263,9 @@ PlayedEpisode PlayEpisode(environment::Environment& environment, Actor& actor, S
     EpisodeRecording const& recording = EpisodeRecording{})
 {
     PlayedEpisode played;
+    actor.Enter(environment, signals);
     actor.StartEpisode();
+    if (recording.decisions) recording.decisions->StartEpisode();
     if (recording.xray) recording.xray->StartEpisode(recording.episode);
     recording.Record(signals, 0);
     while (!runtime::EndsEpisode(played.end))
@@ -1217,6 +1277,7 @@ PlayedEpisode PlayEpisode(environment::Environment& environment, Actor& actor, S
                 + " steps: the environment must terminate or truncate its episodes");
         }
         actor.Act(signals);
+        if (recording.decisions) recording.decisions->Add(signals.current.data(), signals.Commands());
         if (recording.xray)
             recording.xray->Decide(signals.current.data(), signals.currentAvailable.data(), signals.action.data());
         played.end = signals.Step(environment, observers);
@@ -3172,6 +3233,26 @@ void PrintNextSteps(RunSetup const& setup, Options const& options)
               << std::endl;
 }
 
+/**
+ * @brief What a training by imitation learns from, before it starts.
+ * @throws std::exception for demonstrations that cannot be used, and for a curriculum, which only changes what is played.
+ */
+void AnnounceImitation(RunSetup const& setup, Options const& options)
+{
+    if (!options.noCurriculum && (setup.project.RunsCommonCurriculum() || !options.curriculum.empty()))
+    {
+        throw UsageError("imitation learns from demonstrations, not from stages: switch the curriculum off (--no-curriculum, or "
+                         "its switch in Studio)");
+    }
+    demonstrations::Demonstrations const lines = demonstrations::LoadDemonstrations(setup.project.root, setup.task);
+    std::vector<std::uint8_t> const aside =
+        demonstrations::KeptAside(lines, setup.plan.imitation.Whole(core::ImitationParameter::ValidationEvery));
+    auto const kept = std::count(aside.begin(), aside.end(), std::uint8_t{1});
+    std::cout << "Learning from " << aside.size() - static_cast<std::size_t>(kept) << " demonstrated episodes, " << kept
+              << " more kept aside to check the copy:\n";
+    tools::PrintDemonstrations(std::cout, lines, setup.task);
+}
+
 /** @brief Takes the writer lock: at once, or once an eval or a play has finished the interrupted save it holds it for. */
 runtime::WriterLock HoldTraining(schema::Project const& project)
 {
@@ -3220,6 +3301,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         throw std::runtime_error("published training checkpoint is missing: " + project.LatestCheckpoint().string());
     // From here to the journal nothing of a former run is moved or written: a run that is
     // refused (learner, curriculum, options, environment, observers) leaves the project as it is.
+    if (setup.plan.Imitates()) AnnounceImitation(setup, options);
     std::unique_ptr<Trainee> const trainee = CreateTrainee(setup, options.probeEvery);
     RequireEnvironments(setup, *trainee);
     (void)GiveUpdateThreads(*trainee, options);
@@ -3435,7 +3517,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     auto const start = std::chrono::steady_clock::now();
     auto curriculumStageStarted = start;
     std::cout << "Training environment seed " << environmentSeed << ", checkpoint every " << saveEvery << ".\n";
-    AnnounceCollection(setup, environments);
+    if (!setup.plan.Imitates()) AnnounceCollection(setup, environments);
     if (curriculum)
         std::cout << "Curriculum stage " << curriculum->Stage() + 1 << "/" << curriculum->Stages()
                   << " '" << curriculum->StageName() << "'.\n";
@@ -3609,8 +3691,11 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         }
         (void)stopGate.Continue();
         // A run that ends with its curriculum has no last update to count to.
-        std::cout << "update " << updates << (options.untilCurriculum ? std::string() : "/" + std::to_string(target))
-                  << "  episodes " << rewards.episodes << "  mean return "
+        std::cout << "update " << updates << (options.untilCurriculum ? std::string() : "/" + std::to_string(target));
+        if (setup.plan.Imitates())
+            std::cout << "  loss " << statistics.policyLoss << "  on the episodes kept aside " << statistics.valueLoss
+                      << "  agreement " << 100.0 * statistics.explainedVariance << " %" << std::endl;
+        else std::cout << "  episodes " << rewards.episodes << "  mean return "
                   << rewards.episodeReturnMean << "  explained variance " << statistics.explainedVariance
                   << std::endl;
         if (control)
@@ -3973,6 +4058,28 @@ void AnnounceModel(RunSetup const& setup, SelectedPolicy const& result)
 }
 
 /**
+ * @brief The teacher of the environment, in the place of a policy.
+ * @throws UsageError when the environment has none, or for a team.
+ */
+SelectedPolicy TeacherOf(RunSetup const& setup)
+{
+    if (setup.task.maximumAgents > 1) throw UsageError("a teacher plays one agent, and this project is a team");
+    if (!setup.environment->HasTeacher())
+    {
+        throw UsageError(environment::IsPythonGame(setup.environment->Path())
+                ? "this game has no teacher: add def teacher(game, observation) to " + setup.environment->Path().filename().string()
+                    + ", which returns the action to play"
+                : "this environment has no teacher: add void Teacher(float* action) to its class and build it again");
+    }
+    SelectedPolicy teacher;
+    teacher.file = setup.environment->Path();
+    teacher.digest = artifacts::Sha256OfFile(teacher.file);
+    teacher.role = "TEACHER";
+    teacher.source = "environment";
+    return teacher;
+}
+
+/**
  * @brief The policy play or eval uses, chosen and opened together: a training may save a new
  *        generation between the two, or have been killed during its last save
  *        (runtime::ReadPublished).
@@ -3980,6 +4087,12 @@ void AnnounceModel(RunSetup const& setup, SelectedPolicy const& result)
 std::unique_ptr<Actor> OpenSelectedPolicy(RunSetup const& setup, Options const& options, eval::EvaluationSuite const* suite,
     SelectedPolicy& selected)
 {
+    if (options.teacher)
+    {
+        selected = TeacherOf(setup);
+        AnnounceModel(setup, selected);
+        return std::make_unique<TeacherActor>();
+    }
     std::unique_ptr<Actor> actor;
     auto const open = [&] {
         selected = {};
@@ -4072,9 +4185,16 @@ int Play(RunSetup const& setup, Options const& options, ipc::Worker* control)
  * @return 0 when every gate passed, NotPassedExitCode otherwise.
  */
 /** @brief The replay of a suite's campaign: beside its report, with the extension .ppkr. */
-fs::path ReplayPath(fs::path const& checkpoints, std::string const& suite)
+fs::path ReplayPath(fs::path const& report)
 {
-    return eval::EvaluationReportPath(checkpoints, suite).replace_extension(".ppkr");
+    return fs::path(report).replace_extension(".ppkr");
+}
+
+/** @brief The report of a suite; the one of the teacher has a name of its own, beside the one of the agent. */
+fs::path ReportPath(RunSetup const& setup, Options const& options, std::string const& suite)
+{
+    fs::path const report = eval::EvaluationReportPath(setup.project.Checkpoints(), suite);
+    return options.teacher ? report.parent_path() / ("teacher_" + suite + ".json") : report;
 }
 
 /**
@@ -4106,7 +4226,7 @@ std::unique_ptr<view::ReplayWriter> OpenReplay(RunSetup const& setup, Options co
     if (!options.replay) return nullptr;
     if (!setup.task.world)
         throw UsageError("--replay records the world groups of task.json, and this task declares none (\"world\")");
-    return OpenReplayAt(setup, ReplayPath(setup.project.Checkpoints(), suite.name));
+    return OpenReplayAt(setup, ReplayPath(ReportPath(setup, options, suite.name)));
 }
 
 /** @brief The decision X-ray of one replay: the shadow of the played policy and the file it fills. */
@@ -4219,7 +4339,7 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
         auto const& policyFile = selected.file;
         nlohmann::json context = nlohmann::json::object();
         std::unique_ptr<view::ReplayWriter> const replay = OpenReplay(setup, options, suite);
-        fs::path const replayFile = ReplayPath(setup.project.Checkpoints(), suite.name);
+        fs::path const replayFile = ReplayPath(ReportPath(setup, options, suite.name));
         XrayRecording const xray = replay ? OpenXray(setup, options.xray, policyFile, replayFile) : XrayRecording{};
         auto report = RunCampaign(setup, suite, *actor, observers, selected.state, selected.weights, control, &context,
             stage ? &*stage : nullptr, replay.get(), std::numeric_limits<std::uint64_t>::max(), xray.Probe());
@@ -4228,7 +4348,7 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
         FinishXray(xray, replayFile);
         report.policySha256 = selected.digest;
         PrintCampaign(report, selected.update, false);
-        fs::path const file = eval::EvaluationReportPath(setup.project.Checkpoints(), suite.name);
+        fs::path const file = ReportPath(setup, options, suite.name);
         fs::create_directories(file.parent_path());
         auto result = nlohmann::json::parse(report.ToJson());
         result.update(context);
@@ -4260,6 +4380,55 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
         return 0;
     }
     return NotPassedExitCode;
+}
+
+/**
+ * @brief demonstrate: plays episodes with the teacher, or with a trained policy, and records every decision.
+ * @details The episodes are those a training meets (Reset), from a seed that no suite uses: a copy is never scored on
+ * what it learned from.
+ */
+int Demonstrate(RunSetup const& setup, Options const& options, ipc::Worker* control)
+{
+    if (setup.task.maximumAgents > 1) throw UsageError("demonstrate records one agent, and this project is a team");
+    for (eval::EvaluationSuite const& suite : setup.suites)
+    {
+        if (std::find(suite.seeds.begin(), suite.seeds.end(), options.demonstrationSeed) != suite.seeds.end())
+            throw UsageError("--seed " + std::to_string(options.demonstrationSeed) + " is a seed of the suite '" + suite.name
+                + "': the agent would be scored on episodes it was shown");
+    }
+    Options source = options;
+    source.teacher = !options.best && options.model.empty() && options.policy.empty();
+    std::string const name = !options.demonstrationName.empty() ? options.demonstrationName : source.teacher ? "teacher" : "model";
+    fs::path const file = tools::RecordingPath(setup.project, name);
+    tools::RequireRecording(file);
+    SelectedPolicy selected;
+    std::unique_ptr<Actor> const actor = OpenSelectedPolicy(setup, source, nullptr, selected);
+
+    environment::Environment environment(setup.environment, setup.project.root, options.demonstrationSeed);
+    environment.SetLearning(false);
+    if (selected.state) environment.RestoreTrainingState(DecodeTrainingState(*selected.state).environment);
+    if (selected.stage) environment.ApplyCurriculumStage(selected.stage->name, selected.stage->payload);
+    runtime::ObserverSet observers(setup.task, {}, 1, setup.settings.seed);
+    StepSignals signals(setup.environment->Info(), setup.task);
+    demonstrations::Recorder recorder(setup.task);
+    std::uint64_t const episodes = options.episodes.value_or(DefaultDemonstrationEpisodes);
+    double returns = 0.0;
+    for (std::uint64_t episode = 0; episode < episodes; ++episode)
+    {
+        signals.Reset(environment);
+        EpisodeRecording recording;
+        recording.decisions = &recorder;
+        returns += PlayEpisode(environment, *actor, signals, observers, Pace{}, control, recording).episodeReturn;
+    }
+    returns /= static_cast<double>(episodes);
+    tools::SaveRecording(file, recorder, setup.task,
+        {source.teacher ? "teacher" : selected.role, selected.digest, options.demonstrationSeed, episodes, returns});
+    std::cout << "Recorded " << episodes << (episodes == 1 ? " episode" : " episodes") << ", mean return " << returns << ": "
+              << file.string() << '\n';
+    tools::PrintDemonstrations(std::cout, demonstrations::LoadDemonstrations(setup.project.root, setup.task), setup.task);
+    if (!setup.plan.Imitates())
+        std::cout << "To learn from them, write \"algorithm\": \"imitation\" in training.json, then ppokit-run train.\n";
+    return 0;
 }
 
 /** @brief What a snapshot of the history was saved with: the context an evaluation of its policy plays in. */
@@ -4650,6 +4819,8 @@ int Bench(RunSetup const& setup, Options const& options, fs::path const& source)
     using Clock = std::chrono::steady_clock;
     auto const seconds = [](Clock::duration duration) { return std::chrono::duration<double>(duration).count(); };
     schema::Project const& project = setup.project;
+    if (setup.plan.Imitates())
+        throw UsageError("bench times the steps of a training, and imitation makes none: it learns from files");
     std::uint64_t const updates = options.updates.value_or(DefaultBenchUpdates);
     std::unique_ptr<Trainee> const trainee = CreateTrainee(setup);
     RequireEnvironments(setup, *trainee);
@@ -4870,6 +5041,7 @@ int main(int argc, char** argv)
         {
             if (options.command == "train") result = Train(setup, options, control.get());
             else if (options.command == "eval") result = Evaluate(setup, options, control.get());
+            else if (options.command == "demonstrate") result = Demonstrate(setup, options, control.get());
             else if (options.command == "timeline") result = Timeline(setup, options, control.get());
             else result = Play(setup, options, control.get());
         }
