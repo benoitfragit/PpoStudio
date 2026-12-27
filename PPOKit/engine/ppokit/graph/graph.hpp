@@ -138,6 +138,12 @@ public:
      */
     virtual void SkipInputGradient(std::size_t /*port*/) noexcept {}
 
+    /**
+     * @brief The gradients the next Backward calls must compute (Graph::BackwardToParameters, BackwardToInputs).
+     * @details For a node that spends time on the others; the default computes them all the same.
+     */
+    virtual void SelectGradients(Gradients /*gradients*/) noexcept {}
+
     /** @brief Random initial parameters; nodes without parameters do nothing. */
     virtual void Initialize(std::mt19937& /*rng*/) {}
     /** @brief Appends the parameter tensors of this node, in a stable order. */
@@ -206,6 +212,7 @@ public:
         detail::Accumulate(inputGradients[0], dense_.Backward(outputGradient), rows * dense_.Inputs());
     }
     void SkipInputGradient(std::size_t /*port*/) noexcept override { dense_.SkipInputGradient(); }
+    void SelectGradients(Gradients gradients) noexcept override { dense_.SelectGradients(gradients); }
     void Initialize(std::mt19937& rng) override { dense_.Initialize(rng); }
     void CollectParameters(std::vector<Parameter*>& parameters) override
     {
@@ -270,6 +277,15 @@ public:
         }
     }
     void SkipInputGradient(std::size_t /*port*/) noexcept override { layers_.front().SkipInputGradient(); }
+    void SelectGradients(Gradients gradients) noexcept override
+    {
+        // Between two layers the gradient always passes: only that of the first input can be left out.
+        for (Dense& layer : layers_)
+        {
+            bool const inside = gradients == Gradients::Parameters && &layer != &layers_.front();
+            layer.SelectGradients(inside ? Gradients::All : gradients);
+        }
+    }
     void Initialize(std::mt19937& rng) override
     {
         for (Dense& layer : layers_)
@@ -981,6 +997,14 @@ public:
         }
         detail::Accumulate(inputGradients[0], logStdDense_->Backward(logStdGradient_.data()), inputSize);
     }
+    void SelectGradients(Gradients gradients) noexcept override
+    {
+        dense_.SelectGradients(gradients);
+        if (logStdDense_ != nullptr)
+        {
+            logStdDense_->SelectGradients(gradients);
+        }
+    }
     void Initialize(std::mt19937& rng) override
     {
         dense_.Initialize(rng);
@@ -1430,6 +1454,56 @@ public:
         }
     }
 
+    /**
+     * @brief Prepares BackwardToParameters and BackwardToInputs, once the graph is complete.
+     * @param inputs The graph inputs whose gradient the learner reads (the action a critic values).
+     */
+    void SeparateGradients(std::vector<std::size_t> const& inputs)
+    {
+        for (Entry& entry : nodes_)
+        {
+            std::vector<Parameter*> parameters;
+            entry.node->CollectParameters(parameters);
+            entry.constant = parameters.empty();
+            entry.reached = std::any_of(inputs.begin(), inputs.end(),
+                [&](std::size_t input) { return inputs_.at(input) == entry.node.get(); });
+            entry.passes = false;
+            for (NodeId const source : entry.sources)
+            {
+                entry.reached = entry.reached || nodes_[source].reached;
+                entry.passes = entry.passes || !nodes_[source].constant;
+            }
+            entry.constant = entry.constant && !entry.passes;
+        }
+    }
+    /** @brief Whether the gradient of an input of SeparateGradients goes through `node`. */
+    bool Reached(NodeId node) const { return nodes_.at(node).reached; }
+
+    /**
+     * @brief Backward of a graph with one output, for the parameter gradients alone (SeparateGradients).
+     * @details The same bits as Backward; the gradients of the inputs are meaningless.
+     */
+    void BackwardToParameters(float const* outputGradient)
+    {
+        Differentiate(outputGradient, Gradients::Parameters);
+    }
+    /**
+     * @brief Backward of a graph with one output, for the inputs of SeparateGradients alone (OutputGradient of
+     *        their nodes, InputId).
+     * @details The same bits as Backward for those inputs. The parameter gradients are meaningless afterwards:
+     * call ZeroGradients before accumulating them again.
+     */
+    void BackwardToInputs(float const* outputGradient) { Differentiate(outputGradient, Gradients::Inputs); }
+
+    /** @brief Node of input `input`, in AddInput order. */
+    NodeId InputId(std::size_t input) const
+    {
+        Node const* const wanted = inputs_.at(input);
+        NodeId node = 0;
+        while (nodes_[node].node.get() != wanted) ++node;
+        return node;
+    }
+
     /** @brief Output signal of a node during the last Forward (probes). */
     Signal OutputOf(NodeId node) const { return nodes_.at(node).output; }
     /**
@@ -1481,6 +1555,12 @@ private:
         Signal output;
         /** @brief Backward leaves this node out (SkipInputGradients). */
         bool skipped = false;
+        /** @brief SeparateGradients: no parameter at or before this node. */
+        bool constant = false;
+        /** @brief SeparateGradients: a parameter before this node. */
+        bool passes = false;
+        /** @brief SeparateGradients: a wanted input at or before this node. */
+        bool reached = false;
     };
 
     NodeId Append(std::string name, std::unique_ptr<Node> node, std::vector<NodeId> const& sources)
@@ -1523,6 +1603,43 @@ private:
             throw std::logic_error("PPOKit graph: output " + std::to_string(output) + " is not declared");
         }
         return outputs_[output];
+    }
+
+    /** @brief The backward pass of BackwardToParameters (Gradients::Parameters) and BackwardToInputs. */
+    void Differentiate(float const* outputGradient, Gradients wanted)
+    {
+        if (outputs_.size() != 1)
+        {
+            throw std::invalid_argument("PPOKit graph: one gradient per output is required");
+        }
+        for (Entry& entry : nodes_)
+        {
+            std::fill(entry.outputGradient.begin(), entry.outputGradient.begin() + rows_ * entry.outputSize, 0.F);
+        }
+        SeedGradient(outputs_[0], outputGradient);
+        for (auto entry = nodes_.rbegin(); entry != nodes_.rend(); ++entry)
+        {
+            bool const inputs = wanted == Gradients::Inputs;
+            if (inputs ? !entry->reached : entry->constant)
+            {
+                continue;
+            }
+            /** Whatever happens, an ordinary Backward computes everything. */
+            struct Selection final
+            {
+                Selection(Node& selected, Gradients gradients) noexcept : node(selected)
+                {
+                    node.SelectGradients(gradients);
+                }
+                ~Selection() { node.SelectGradients(Gradients::All); }
+                Selection(Selection const&) = delete;
+                Selection& operator=(Selection const&) = delete;
+                Node& node;
+            };
+            Selection const selection(*entry->node,
+                inputs ? Gradients::Inputs : entry->passes ? Gradients::All : Gradients::Parameters);
+            entry->node->Backward(entry->outputGradient.data(), entry->inputGradients.data(), rows_);
+        }
     }
 
     /** @brief Adds the gradient of a loss to an output (an output may also feed other nodes). */

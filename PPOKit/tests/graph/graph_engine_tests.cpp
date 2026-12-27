@@ -1012,6 +1012,65 @@ void AdamClipsGradientNorm()
 
 } // namespace
 
+/** @brief The backward passes for the parameters alone and for one input alone give the bits of the whole one. */
+void SeparateGradientsAreTheSameBits()
+{
+    constexpr std::size_t Rows = 5;
+    for (bool const extraLayer : {false, true})
+    {
+        // As the critic of SAC: a state through a layer of its own, or as it is, then the action, a trunk and a value.
+        Graph graph;
+        NodeId const state = graph.AddInput("state", Shape::Vector(4));
+        NodeId const action = graph.AddInput("action", Shape::Vector(3));
+        NodeId const seen =
+            extraLayer ? graph.AddNode("seen", std::make_unique<DenseNode>(4, 4, Activation::Relu), {state}) : state;
+        NodeId const all = graph.AddNode("all", std::make_unique<ConcatNode>(std::vector<std::size_t>{4, 3}), {seen, action});
+        NodeId const trunk = graph.AddNode("trunk", std::make_unique<MlpNode>(7, 2, 9, Activation::Relu), {all});
+        graph.AddOutput(graph.AddNode("value", std::make_unique<HeadNode>(HeadKind::Value, 9, 1), {trunk}));
+        std::mt19937 rng(11);
+        graph.Initialize(rng);
+        graph.Reserve(Rows);
+        graph.SeparateGradients({1});
+        Check(graph.Reached(action) && graph.Reached(trunk) && !graph.Reached(state) && !(extraLayer && graph.Reached(seen))
+                && graph.InputId(1) == action,
+            "separate gradients: the way of the action");
+        std::normal_distribution<float> normal;
+        std::vector<float> states(Rows * 4), actions(Rows * 3), slopes(Rows);
+        for (std::vector<float>* const values : {&states, &actions, &slopes})
+            for (float& value : *values) value = normal(rng);
+        std::vector<Signal> const inputs{{states.data(), nullptr}, {actions.data(), nullptr}};
+        auto const gradients = [&] {
+            std::vector<float> all;
+            for (Parameter const* const parameter : graph.Parameters())
+                all.insert(all.end(), parameter->gradient.begin(), parameter->gradient.end());
+            return all;
+        };
+        auto const run = [&](auto const& backward) {
+            graph.ZeroGradients();
+            graph.Forward(inputs, Rows);
+            backward();
+        };
+        auto const same = [](std::vector<float> const& left, std::vector<float> const& right) {
+            return left.size() == right.size() && std::memcmp(left.data(), right.data(), left.size() * sizeof(float)) == 0;
+        };
+        run([&] { graph.Backward(slopes.data()); });
+        std::vector<float> const parameters = gradients();
+        std::vector<float> const wanted = graph.OutputGradient(action);
+        Check(std::any_of(wanted.begin(), wanted.end(), [](float value) { return value != 0.F; }), "separate gradients: not all zero");
+        // Each after the other: what one leaves aside must not reach the next.
+        for (int turn = 0; turn < 2; ++turn)
+        {
+            run([&] { graph.BackwardToInputs(slopes.data()); });
+            Check(same(graph.OutputGradient(action), wanted), "separate gradients: the input");
+            Check(same(gradients(), std::vector<float>(parameters.size(), 0.F)), "separate gradients: no parameter with the input");
+            run([&] { graph.BackwardToParameters(slopes.data()); });
+            Check(same(gradients(), parameters), "separate gradients: the parameters");
+        }
+        run([&] { graph.Backward(slopes.data()); });
+        Check(same(gradients(), parameters) && same(graph.OutputGradient(action), wanted), "separate gradients: Backward still computes both");
+    }
+}
+
 int main()
 {
     EndToEndGradients({1, 0, 1, 1}, "graph: attention actor parameter gradients match finite differences");
@@ -1025,6 +1084,7 @@ int main()
     BatchesAreRowsOneByOne();
     ConvolutionInGraph();
     GridConvolutionInGraph();
+    SeparateGradientsAreTheSameBits();
     AdamFitsTarget();
     AdamRejectsNonFiniteSteps();
     AdamIsPlainArithmetic();

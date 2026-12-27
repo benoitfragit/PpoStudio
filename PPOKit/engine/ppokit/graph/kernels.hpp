@@ -129,6 +129,10 @@ struct Table final
      *        (an infinity, a NaN, a negative second moment). Every value is computed all the same.
      */
     bool (*adamStage)(AdamTensor const& tensor, AdamNumbers const& numbers) noexcept;
+    /** @brief outputs[i] = values[i] when positive, else 0: a relu. A branch per value, as good as random, costs much more. */
+    void (*rectify)(float const* values, std::size_t count, float* outputs) noexcept;
+    /** @brief gradients[i] = outputGradients[i] * (values[i] > 0 ? 1 : 0). */
+    void (*rectifyGradient)(float const* values, float const* outputGradients, std::size_t count, float* gradients) noexcept;
 };
 
 /** @brief The widest level this processor and this program have. */

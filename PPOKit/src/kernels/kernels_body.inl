@@ -423,4 +423,37 @@ bool AdamStage(AdamTensor const& tensor, AdamNumbers const& numbers) noexcept
     return usable;
 }
 
-constexpr Table LevelTable{&AddProduct, &WeightedSums, &Convolve, &ConvolutionWeights, &ConvolutionInputs, &AdamStage};
+/** Calls `body(load, store)` on every vector of `count` values, the last one in part. */
+template<typename Body>
+KERNEL_INLINE void ForEachVector(std::size_t count, Body const& body) noexcept
+{
+    std::size_t at = 0;
+    for (; at + Lanes <= count; at += Lanes)
+    {
+        body([at](float const* from) KERNEL_INLINE_LAMBDA { return Load(from + at); },
+            [at](float* to, Vector const& value) KERNEL_INLINE_LAMBDA { Store(to + at, value); });
+    }
+    if (at == count) return;
+    Part const part = PartOf(count - at);
+    body([at, part](float const* from) KERNEL_INLINE_LAMBDA { return LoadPart(from + at, part); },
+        [at, part](float* to, Vector const& value) KERNEL_INLINE_LAMBDA { StorePart(to + at, value, part); });
+}
+
+void Rectify(float const* values, std::size_t count, float* outputs) noexcept
+{
+    ForEachVector(count, [&](auto const& load, auto const& store) KERNEL_INLINE_LAMBDA {
+        Vector const value = load(values);
+        store(outputs, WherePositive(value, value));
+    });
+}
+
+void RectifyGradient(float const* values, float const* outputGradients, std::size_t count, float* gradients) noexcept
+{
+    Vector const one = Splat(1.F);
+    ForEachVector(count, [&](auto const& load, auto const& store) KERNEL_INLINE_LAMBDA {
+        store(gradients, Multiply(load(outputGradients), WherePositive(load(values), one)));
+    });
+}
+
+constexpr Table LevelTable{&AddProduct, &WeightedSums, &Convolve, &ConvolutionWeights, &ConvolutionInputs, &AdamStage,
+    &Rectify, &RectifyGradient};
