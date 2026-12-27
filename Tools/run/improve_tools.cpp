@@ -165,8 +165,9 @@ void PreparedImprovement::Write(fs::path const& file, std::string const& content
     Former former{file, fs::exists(file), {}};
     if (former.existed) former.content = ReadFile(file);
     former_.push_back(std::move(former));
+    // Byte for byte: a file read with the line ends of Windows is copied, and put back, with the same.
     artifacts::WriteFileAtomically(
-        file, [&](std::ostream& out) { out << content; }, artifacts::AtomicWriteOptions{}, "improve");
+        file, [&](std::ostream& out) { out << content; }, artifacts::AtomicWriteOptions::Binary(), "improve");
 }
 
 void PreparedImprovement::Undo() noexcept
@@ -178,7 +179,7 @@ void PreparedImprovement::Undo() noexcept
             if (former->existed)
             {
                 artifacts::WriteFileAtomically(former->file, [&](std::ostream& out) { out << former->content; },
-                    artifacts::AtomicWriteOptions{}, "improve");
+                    artifacts::AtomicWriteOptions::Binary(), "improve");
             }
             else fs::remove(former->file);
         }
