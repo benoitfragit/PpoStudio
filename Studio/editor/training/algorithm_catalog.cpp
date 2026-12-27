@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file src/editor/algorithm_catalog.cpp
- * @brief The algorithms offered beside PPO: DQN and SAC.
+ * @brief The algorithms offered beside PPO: DQN, SAC and imitation.
  */
 #include "ppokit/editor/algorithm_catalog.hpp"
 
 #include "ppokit/core/dqn_settings.hpp"
+#include "ppokit/core/imitation_settings.hpp"
 #include "ppokit/core/sac_settings.hpp"
 
 #include <cmath>
@@ -17,6 +18,7 @@ namespace ppokit::editor {
 namespace {
 
 using core::DqnParameter;
+using core::ImitationParameter;
 using core::SacParameter;
 
 std::string Shown(double value)
@@ -27,6 +29,7 @@ std::string Shown(double value)
 }
 
 constexpr std::size_t At(DqnParameter parameter) noexcept { return static_cast<std::size_t>(parameter); }
+constexpr std::size_t At(ImitationParameter parameter) noexcept { return static_cast<std::size_t>(parameter); }
 constexpr std::size_t At(SacParameter parameter) noexcept { return static_cast<std::size_t>(parameter); }
 
 std::string CheckDqn(std::vector<double> const& values)
@@ -90,6 +93,22 @@ std::string RefuseDqn(schema::TaskSchema const& task)
                                  "else.";
 }
 
+std::string CheckImitation(std::vector<double> const& values)
+{
+    double const every = values[At(ImitationParameter::ValidationEvery)];
+    if (every == 1.0) return "Every episode is kept aside and none is left to learn from: write 5 for one in five.";
+    return every == 0.0
+        ? "No episode is kept aside: nothing will say whether the copy also holds in situations it did not learn from."
+        : std::string();
+}
+
+std::string RefuseImitation(schema::TaskSchema const& task)
+{
+    return task.maximumAgents > 1
+        ? "Imitation learns one agent; this task has " + Shown(static_cast<double>(task.maximumAgents)) + "."
+        : std::string();
+}
+
 std::string RefuseSac(schema::TaskSchema const& task)
 {
     std::string const shared = SingleAgentOffPolicy(task, "SAC");
@@ -141,6 +160,13 @@ std::vector<AlgorithmEntry> const& AlgorithmCatalog()
             {At(SacParameter::LearningRate), At(SacParameter::Gamma), At(SacParameter::RolloutSteps),
                 At(SacParameter::GradientSteps), At(SacParameter::ReplaySteps), At(SacParameter::RandomSteps)},
             &CheckSac, &RefuseSac},
+        {"imitation", "Imitation",
+            "Imitation: the agent copies a teacher, such as a controller you already have or a person. It learns from recorded "
+            "episodes (demonstrations), in seconds or minutes, and needs no reward. It does not become better than its "
+            "teacher. One agent; no network with a memory (gru, lstm).",
+            core::ImitationParameterSpecs.data(), core::ImitationParameterCount, &ImitationParameterHelp,
+            {At(ImitationParameter::LearningRate), At(ImitationParameter::GradientSteps), At(ImitationParameter::Minibatch)},
+            &CheckImitation, &RefuseImitation},
     };
     return entries;
 }

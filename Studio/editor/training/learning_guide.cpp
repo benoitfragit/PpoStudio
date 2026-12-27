@@ -228,6 +228,36 @@ double OwnSetting(AlgorithmEntry const& algorithm, std::vector<double> const& va
     return 0.0;
 }
 
+bool Imitates(AlgorithmEntry const& algorithm)
+{
+    return std::string_view(algorithm.name) == "imitation";
+}
+
+/** @brief The copy of a teacher: what it shows, what the network answers, and the check on what it did not see. */
+std::vector<GuideBox> ImitationPipeline(AlgorithmEntry const& algorithm, std::vector<double> const& values)
+{
+    auto const whole = [&](std::string_view name) { return Whole(static_cast<std::size_t>(OwnSetting(algorithm, values, name))); };
+    bool const checked = OwnSetting(algorithm, values, "validation_every") >= 1.0;
+    return {
+        {"The teacher shows", "demonstrations",
+            "A teacher plays episodes: a controller you already have, a rule, a person. Each decision is recorded: what the "
+            "agent would have seen, and what the teacher did. These recordings are the demonstrations. The agent plays "
+            "nothing while it learns."},
+        {"The agent answers", whole("minibatch") + " decisions at a time",
+            "Decisions of the teacher are drawn at random. The network is shown the same situations and says what it would do."},
+        {"Correct the difference", whole("gradient_steps") + " times per update",
+            "The network is corrected towards what the teacher did. This is supervised learning: the right answer is known, "
+            "so no reward is needed."},
+        {"Check the copy", checked ? "1 episode in " + whole("validation_every") + " kept aside" : "nothing kept aside",
+            checked ? "The copy is compared with its teacher on episodes it did not learn from. That tells a copy that understood "
+                      "from one that learned by heart. The tests of the project then make it play for real."
+                    : "Every episode is learned from. Only the tests of the project, where the copy plays for real, say whether it "
+                      "holds elsewhere."},
+        {"Repeat", "the same demonstrations",
+            "One update is one point on the curves of Progress. " + ReplaySentence(algorithm, values)},
+    };
+}
+
 bool TrainsAPolicyApart(AlgorithmEntry const& algorithm)
 {
     return std::string_view(algorithm.name) == "sac";
@@ -237,6 +267,7 @@ bool TrainsAPolicyApart(AlgorithmEntry const& algorithm)
 
 std::vector<GuideBox> ReplayPipeline(AlgorithmEntry const& algorithm, std::vector<double> const& values)
 {
+    if (Imitates(algorithm)) return ImitationPipeline(algorithm, values);
     auto const number = [&](std::string_view name) { return OwnSetting(algorithm, values, name); };
     auto const whole = [&](std::string_view name) { return Whole(static_cast<std::size_t>(number(name))); };
     bool const sac = TrainsAPolicyApart(algorithm);
@@ -286,6 +317,11 @@ std::string ReplaySentence(AlgorithmEntry const& algorithm, std::vector<double> 
     auto const whole = [&](std::string_view name) {
         return Whole(static_cast<std::size_t>(OwnSetting(algorithm, values, name)));
     };
+    if (Imitates(algorithm))
+    {
+        return "Each update corrects the network " + whole("gradient_steps") + " times, each time on " + whole("minibatch")
+            + " decisions of the teacher.";
+    }
     return "Each update collects " + whole("rollout_steps") + " steps, then makes " + whole("gradient_steps")
         + " optimizer steps on " + whole("minibatch") + " past steps each.";
 }

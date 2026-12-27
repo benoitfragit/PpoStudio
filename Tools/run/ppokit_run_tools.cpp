@@ -16,6 +16,8 @@
  */
 #include "ppokit_run_tools.hpp"
 #include "demonstration_tools.hpp"
+
+#include "ppokit/editor/imitation_progress.hpp"
 #include "reward_probe.hpp"
 #include "xray_shift.hpp"
 #include "assistant_xray.hpp"
@@ -337,6 +339,12 @@ int Rewards(int argc, char** argv)
         journal = loaded.Journal();
     }
     runtime::RunLog const log = runtime::LoadRunLog(journal);
+    if (editor::IsImitationJournal(log))
+    {
+        std::cout << "This training copies a teacher: it plays nothing, so no reward was paid. Its tests say what the copy is "
+                     "worth: ppokit-run eval.\n";
+        return 0;
+    }
     std::cout << editor::FormatRewardAnalysis(editor::AnalyzeRewards(log, last));
     return 0;
 }

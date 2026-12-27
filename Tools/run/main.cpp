@@ -3253,6 +3253,37 @@ void AnnounceImitation(RunSetup const& setup, Options const& options)
     tools::PrintDemonstrations(std::cout, lines, setup.task);
 }
 
+int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control);
+fs::path ReportPath(RunSetup const& setup, Options const& options, std::string const& suite);
+
+/** @brief Whether `report` says what the present teacher gets on the present suite. */
+bool ScoresTeacher(fs::path const& report, std::string const& teacher, eval::EvaluationSuite const& suite)
+{
+    std::ifstream in(report, std::ios::binary);
+    auto const read = in ? nlohmann::json::parse(in, nullptr, false) : nlohmann::json();
+    return read.is_object() && read.value("policy_sha256", std::string()) == teacher
+        && read.value("evaluation_suite_sha256", std::string()) == eval::SuiteSha256(suite);
+}
+
+/**
+ * @brief Plays the teacher, when the environment has one, on the suites that follow the training: the score its copy is
+ *        compared with. A report that still holds is kept.
+ */
+void ScoreTeacher(RunSetup const& setup, ipc::Worker* control)
+{
+    if (!setup.environment->HasTeacher()) return;
+    std::string const digest = artifacts::Sha256OfFile(setup.environment->Path());
+    Options asked;
+    asked.teacher = true;
+    for (eval::EvaluationSuite const& suite : setup.suites)
+    {
+        if (suite.everyUpdates == 0 || ScoresTeacher(ReportPath(setup, asked, suite.name), digest, suite)) continue;
+        asked.suite = suite.name;
+        std::cout << "The score to reach, that of the teacher:\n";
+        (void)Evaluate(setup, asked, control);
+    }
+}
+
 /** @brief Takes the writer lock: at once, or once an eval or a play has finished the interrupted save it holds it for. */
 runtime::WriterLock HoldTraining(schema::Project const& project)
 {
@@ -3516,8 +3547,12 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     if (history.every != 0 && !resume) SnapshotHistory(*trainee, checkpoints, boundary, history);
     auto const start = std::chrono::steady_clock::now();
     auto curriculumStageStarted = start;
-    std::cout << "Training environment seed " << environmentSeed << ", checkpoint every " << saveEvery << ".\n";
-    if (!setup.plan.Imitates()) AnnounceCollection(setup, environments);
+    if (setup.plan.Imitates()) ScoreTeacher(setup, control);
+    else
+    {
+        std::cout << "Training environment seed " << environmentSeed << ", checkpoint every " << saveEvery << ".\n";
+        AnnounceCollection(setup, environments);
+    }
     if (curriculum)
         std::cout << "Curriculum stage " << curriculum->Stage() + 1 << "/" << curriculum->Stages()
                   << " '" << curriculum->StageName() << "'.\n";
@@ -4179,11 +4214,6 @@ int Play(RunSetup const& setup, Options const& options, ipc::Worker* control)
     return 0;
 }
 
-/**
- * @brief Runs the suites (or the one of --suite) on the policy, prints each verdict and
- *        writes checkpoints/evaluation_<suite>.json.
- * @return 0 when every gate passed, NotPassedExitCode otherwise.
- */
 /** @brief The replay of a suite's campaign: beside its report, with the extension .ppkr. */
 fs::path ReplayPath(fs::path const& report)
 {
@@ -4316,6 +4346,11 @@ void FinishXray(XrayRecording const& recording, fs::path const& replayFile)
               << "): " << view::XrayPathFor(replayFile).string() << std::endl;
 }
 
+/**
+ * @brief Runs the suites (or the one of --suite) on the policy, prints each verdict and
+ *        writes checkpoints/evaluation_<suite>.json (teacher_<suite>.json for the teacher).
+ * @return 0 when every gate passed, NotPassedExitCode otherwise.
+ */
 int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control)
 {
     if (setup.suites.empty())

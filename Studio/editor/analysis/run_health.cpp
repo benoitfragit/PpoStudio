@@ -12,11 +12,14 @@
 
 #include "sac_journal.hpp"
 
+#include "ppokit/editor/imitation_progress.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -1154,6 +1157,82 @@ std::optional<LearningQuestion> CriticQuestion(runtime::RunLog const& log)
     return question;
 }
 
+constexpr char const* AgreementMetric = "agreement";
+/** @brief Agreement from which a copy is said to decide like its teacher. */
+constexpr double GoodAgreement = 0.9;
+/** @brief The loss on the episodes kept aside, against the other, from which the copy is said to learn by heart. */
+constexpr double ByHeart = 2.0;
+
+/** @brief Whether the copy follows its teacher where it did not learn, and what to do when it does not. */
+HealthCard AgreementCard(runtime::RunLog const& log)
+{
+    std::vector<double> const agreements = Metric(log, AgreementMetric);
+    double const recent = WindowMean(agreements, 0, HealthWindow).value_or(std::numeric_limits<double>::quiet_NaN());
+    HealthCard card;
+    card.title = "Agreement with the teacher";
+    card.metric = AgreementMetric;
+    card.value = Format(recent);
+    if (RejectNonFinite(card, recent)) return card;
+    card.trend = TrendOf(agreements);
+    bool const checked = Value(log.header.settings, "validation_every").value_or(1.0) != 0.0;
+    double const learned = WindowMean(Metric(log, "imitation_loss"), 0, HealthWindow).value_or(0.0);
+    double const kept = WindowMean(Metric(log, "validation_loss"), 0, HealthWindow).value_or(0.0);
+    if (recent >= GoodAgreement)
+    {
+        card.health = Health::Good;
+        card.message = checked ? "It decides like its teacher, also on episodes it did not learn from."
+                               : "It decides like its teacher on the episodes it learned from. No other was kept aside to check.";
+    }
+    else if (log.updates.size() < HealthWindow + TrendDistance || card.trend == Trend::Up)
+    {
+        card.health = Health::Unknown;
+        card.tooEarly = true;
+        card.message = "It still comes closer to its teacher.";
+    }
+    else if (checked && learned > 0.0 && kept > ByHeart * learned)
+    {
+        card.health = Health::Watch;
+        card.message = "It follows its teacher on the episodes it learned from, less on the others: record more demonstrations.";
+    }
+    else
+    {
+        card.health = Health::Watch;
+        card.message = "It does not follow its teacher even where it learned from it. The agent may not see everything the teacher "
+                       "uses (Observations of the task), or the network is too small.";
+    }
+    return card;
+}
+
+/** @brief The question of a copy: does it decide like its teacher? */
+std::vector<LearningQuestion> CopyQuestions(runtime::RunLog const& log)
+{
+    std::vector<LearningQuestion> questions;
+    if (log.updates.empty()) return questions;
+    HealthCard const card = AgreementCard(log);
+    LearningQuestion question;
+    question.question = "Does it decide like its teacher?";
+    question.technical = "agreement, loss while learning, loss on the episodes kept aside";
+    question.health = card.health;
+    question.verdict = card.message;
+    question.tooEarly = card.tooEarly;
+    for (char const* const name : {AgreementMetric, "imitation_loss", "validation_loss"})
+    {
+        std::vector<double> const values = Metric(log, name);
+        if (values.empty()) continue;
+        LearningFigure figure;
+        figure.metric = name;
+        figure.text = ShortFigure(values);
+        question.figures.push_back(std::move(figure));
+    }
+    if (card.health == Health::Problem)
+    {
+        SayDiverged(question);
+        question.setting = "learning_rate";
+    }
+    questions.push_back(std::move(question));
+    return questions;
+}
+
 /** @brief "policy change, clipped samples": the titles of the cards with this verdict, in lower case. */
 std::string TitlesWith(std::vector<HealthCard> const& cards, Health health)
 {
@@ -1181,6 +1260,13 @@ std::vector<HealthCard> RunHealth(runtime::RunLog const& log)
     std::vector<HealthCard> cards;
     if (log.updates.empty())
     {
+        return cards;
+    }
+    if (IsImitationJournal(log))
+    {
+        // It plays nothing: no return, no exploration, no critic. A diverged run says so first.
+        if (auto const lost = NonFiniteCard(log)) cards.push_back(*lost);
+        cards.push_back(AgreementCard(log));
         return cards;
     }
     cards.push_back(ReturnCard(log));
@@ -1311,6 +1397,11 @@ RunSummary SummariseRun(std::vector<HealthCard> const& cards)
     }
     summary.health = Health::Good;
     summary.headline = "Going well.";
+    if (first.metric == AgreementMetric)
+    {
+        summary.sentence = first.message;
+        return summary;
+    }
     if (first.trend == Trend::Up)
     {
         summary.sentence = "The return keeps rising and the learning is healthy. Nothing to change.";
@@ -1487,6 +1578,11 @@ RunSummary SummariseEndedRun(std::vector<HealthCard> const& cards, runtime::RunL
         bool const diagnosed = OverallHealth(cards) != Health::Good;
         summary.sentence = shortfall + ". " + (diagnosed ? summary.headline : summary.sentence);
     }
+    else if (cards.front().metric == AgreementMetric)
+    {
+        summary.sentence = shortfall + ", though the copy decides like its teacher: see whether the teacher reaches it "
+                                       "(ppokit-run eval --teacher).";
+    }
     else if (cards.front().trend == Trend::Up)
     {
         summary.sentence = shortfall + ". The return was still rising: "
@@ -1506,6 +1602,7 @@ RunSummary SummariseEndedRun(std::vector<HealthCard> const& cards, runtime::RunL
 std::vector<LearningQuestion> LearningQuestions(runtime::RunLog const& log)
 {
     std::vector<LearningQuestion> questions;
+    if (IsImitationJournal(log)) return CopyQuestions(log);
     for (auto const& question : {PaceQuestion(log), ExplorationQuestion(log), CriticQuestion(log)})
     {
         if (question)
