@@ -116,11 +116,13 @@ struct TrainingPlan final
     /**
      * @brief Updates that only fill the replay memory: they teach nothing.
      * @param resumed Of a session that goes on with a training: it waits for a minibatch alone.
+     * @param remembered Decisions of the demonstrations it starts from ("improve"), already in the memory.
      */
-    std::size_t UpdatesBeforeLearning(bool resumed = false) const noexcept
+    std::size_t UpdatesBeforeLearning(bool resumed, std::size_t remembered) const noexcept
     {
-        if (!Sac() || improvement.demonstrations) return 0;
-        return ((resumed ? sac.Whole(core::SacParameter::Minibatch) : sac.StepsBeforeLearning()) - 1) / RolloutSteps();
+        if (!Sac()) return 0;
+        std::size_t const wanted = resumed ? sac.Whole(core::SacParameter::Minibatch) : sac.StepsBeforeLearning();
+        return wanted <= remembered ? 0 : (wanted - remembered - 1) / RolloutSteps();
     }
     std::size_t SequenceLength() const noexcept { return ppo.SequenceLength(); }
     /** @brief The PPO settings; with another algorithm, its discount, seed and optimizer among PPO's defaults. */

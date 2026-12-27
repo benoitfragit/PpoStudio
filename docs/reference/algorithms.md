@@ -106,8 +106,8 @@ and none with 0.1. Pendulum-v1 gives the same score with both (10 trainings each
 
 As for DQN, the replay memory is not in the checkpoints. A resumed training plays its policy, not random actions, and learns again as soon as
 its memory holds a minibatch: short sessions learn too. `ppokit-run train` says how many updates only fill the memory. One long training
-is still better than many short ones, which each start from an empty memory: on the tanks example, sessions of 5 updates stay near 0.97 cm where
-one training of 80 updates reaches 0.83 cm.
+is still better than many short ones, which each start from an empty memory: on the tanks example, sessions of 5 updates end near 0.99 cm where
+one training of 80 updates ends near 0.84 cm (mean of the last tests, 5 seeds).
 The training checkpoint holds the actor, both critics, both targets, the temperature and the state of the three optimizers; a policy file holds the actor.
 
 ## Imitation

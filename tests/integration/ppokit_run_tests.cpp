@@ -796,6 +796,15 @@ void ImprovesACopy(fs::path const& root)
     WriteJson(project / "training.json", Json::parse(before));
     Check(ReadText(project / "training.json") == before, "the settings of the copy again");
 
+    // Settings that Studio kept when the project left this algorithm for another one, before it turned to imitation.
+    WriteJson(project / "training.ppo.json", Json{{"schema", "ppokit.train/1"}, {"algorithm", "ppo"}, {"ppo", {{"gamma", 0.8}}}});
+    Outcome const recalled = Run("improve" + at);
+    Check(recalled.code == 0 && Contains(recalled.output, "training.ppo.json")
+            && ReadJson(project / "training.json").at("ppo").at("gamma") == 0.8,
+        "the settings left in Studio are found again: " + recalled.output);
+    fs::remove(project / "training.ppo.json");
+    WriteText(project / "training.json", before);
+
     // The settings of before the copy, when they are for this algorithm.
     WriteJson(folder / "former.training.json", Json{{"schema", "ppokit.train/1"}, {"ppo", {{"gamma", 0.9}}},
         {"improve", {{"policy", "elsewhere.ppokit"}, {"deviation", 0.1}, {"critic_updates", 2}}}});

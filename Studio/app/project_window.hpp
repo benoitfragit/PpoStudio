@@ -878,6 +878,10 @@ private:
     bool playNotBuilt_ = false;
     /** @brief The algorithm of the agent the next Train would continue; empty: none, or not known. */
     std::string continuedAlgorithm_;
+    /** @brief The next Train follows the common curriculum. */
+    bool curriculumRuns_ = false;
+    /** @brief "Start from scratch" was asked because of the algorithm: undone when the former one is chosen again. */
+    bool freshForAlgorithm_ = false;
     /** @brief The algorithm of the training checkpoint, and the file it was read from. */
     std::string checkpointAlgorithm_;
     std::optional<std::filesystem::file_time_type> checkpointRead_;

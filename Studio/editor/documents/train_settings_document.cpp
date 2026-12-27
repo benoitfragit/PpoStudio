@@ -318,16 +318,21 @@ void TrainSettingsDocument::Save(std::filesystem::path const& path)
         artifacts::WriteFileAtomically(
             former, [this](std::ostream& out) { out << savedText_; }, artifacts::AtomicWriteOptions{}, "former training.json");
     }
-    // A file with the settings of two algorithms is refused by training: those left are kept beside it, for the day they
-    // are chosen again.
-    if (!savedText_.empty())
+    // A file with the settings of two algorithms is refused by training: those of the others are kept beside it, for the
+    // day they are chosen again.
+    for (AlgorithmEntry const& entry : AlgorithmCatalog())
     {
-        std::string const left = schema::ParseTrainingPlan(savedText_, path.filename().string()).Section();
-        if (left != "ppo" && left != schema::ParseTrainingPlan(text_, path.filename().string()).Section())
-        {
-            artifacts::WriteFileAtomically(FormerSettingsFile(path, left), [this](std::ostream& out) { out << savedText_; },
-                artifacts::AtomicWriteOptions{}, "settings of the algorithm left");
-        }
+        if (own_.algorithm == &entry) continue;
+        std::vector<bool> const& chosen = own_.all[static_cast<std::size_t>(&entry - AlgorithmCatalog().data())].set;
+        std::filesystem::path const file = FormerSettingsFile(path, entry.name);
+        std::error_code unknown;
+        if (std::none_of(chosen.begin(), chosen.end(), [](bool set) { return set; }) && !std::filesystem::exists(file, unknown)) continue;
+        TrainSettingsDocument other = *this;
+        other.own_.algorithm = &entry;
+        other.own_.improve = nullptr;
+        other.Render();
+        artifacts::WriteFileAtomically(
+            file, [&other](std::ostream& out) { out << other.text_; }, artifacts::AtomicWriteOptions{}, "settings of another algorithm");
     }
     artifacts::WriteFileAtomically(
         path, [this](std::ostream& out) { out << text_; }, artifacts::AtomicWriteOptions{}, "PPOKit train.json");

@@ -3059,6 +3059,12 @@ void AnotherAlgorithm(std::filesystem::path const& into)
     window.Repair(Fix::StartFresh);
     Check(!has(window, Fix::StartFresh) && window.Launching().start == studio::LaunchSettings::Start::Fresh,
         "Start from scratch is the choice of the launch settings: " + window.Status());
+    editor::AlgorithmEntry const* const copy = window.Training()->Document().Algorithm();
+    window.Training()->Document().UseAlgorithm(nullptr);
+    Check(PollUntil(window, [&] { Frame(window); return window.Launching().start == studio::LaunchSettings::Start::Project; },
+              std::chrono::seconds(5)),
+        "with PPO chosen again, its agent goes on");
+    window.Training()->Document().UseAlgorithm(copy);
 
     // The agent PPO left was made by another network: the teacher needs none.
     nlohmann::ordered_json network = ReadOrderedJson(folder / "network.json");

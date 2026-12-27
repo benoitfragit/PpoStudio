@@ -747,7 +747,8 @@ struct RecordingModels final
 /** @brief A KL violation skips the actor step while the critic still learns. */
 void TargetKlGuard()
 {
-    for (float const target : {0.F, 0.01F})
+    // 15: the policy moved much further than the bound of the ratio, 20, which alone would be under the limit of 22.5.
+    for (float const target : {0.F, 0.01F, 15.F})
     {
         RecordingModels models;
         ppokit::graph::StandardTeamRandom random(7);

@@ -1629,6 +1629,8 @@ std::vector<LearningQuestion> LearningQuestions(runtime::RunLog const& log)
 {
     std::vector<LearningQuestion> questions;
     if (IsImitationJournal(log)) return CopyQuestions(log);
+    // Nothing is learned yet: there is nothing to judge.
+    if (FillsItsMemory(log)) return questions;
     for (auto const& question : {PaceQuestion(log), ExplorationQuestion(log), CriticQuestion(log)})
     {
         if (question)

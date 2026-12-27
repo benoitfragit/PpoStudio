@@ -3299,6 +3299,14 @@ void AnnounceImitation(RunSetup const& setup, Options const& options)
                      "plays, will say what the copy is worth. Record several episodes to have a check.\n";
 }
 
+/** @brief Updates of this session that only fill the replay memory. */
+std::size_t FillingUpdates(RunSetup const& setup, bool resumed)
+{
+    std::size_t const remembered = setup.plan.improvement.demonstrations
+        ? demonstrations::LoadDemonstrations(setup.project.root, setup.task).Lines() : 0;
+    return setup.plan.UpdatesBeforeLearning(resumed, remembered);
+}
+
 int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control);
 fs::path ReportPath(RunSetup const& setup, Options const& options, std::string const& suite);
 
@@ -3416,7 +3424,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         std::cout << "Resuming from " << project.LatestCheckpoint().string() << " at update " << trainee->Updates()
                   << ".\n";
     }
-    if (std::size_t const filling = setup.plan.UpdatesBeforeLearning(resume); filling != 0)
+    if (std::size_t const filling = FillingUpdates(setup, resume); filling != 0)
     {
         std::cout << (filling == 1 ? "The first update of this session only fills" : "The first " + std::to_string(filling)
                 + " updates of this session only fill")
@@ -5048,7 +5056,7 @@ int Bench(RunSetup const& setup, Options const& options, fs::path const& source)
     std::uint64_t rows = 0;
     std::uint64_t collected = 0;
     // An update that waits for the replay memory computes nothing: its speed would say nothing.
-    std::uint64_t const filling = setup.plan.UpdatesBeforeLearning();
+    std::uint64_t const filling = FillingUpdates(setup, false);
     if (filling != 0) std::cout << "First, untimed: " << filling << " updates that fill the replay memory.\n";
     for (std::uint64_t made = 0; made < filling + updates; ++made)
     {

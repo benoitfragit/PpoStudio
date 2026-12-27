@@ -136,6 +136,27 @@ void NearlyConstantAdvantages()
     }
 }
 
+/** @brief Values whose sum overflows a float, close to each other; and the same rows in another order. */
+void LargeAndShuffledAdvantages()
+{
+    std::vector<FloatRow> rows(2048);
+    for (std::size_t row = 0; row < rows.size(); ++row) rows[row].advantage = row % 2 == 0 ? 10.1e24F : 10.1002e24F;
+    (void)ppokit::runtime::NormalizeLearnableAdvantages(rows.data(), rows.size());
+    Check(std::abs(rows[0].advantage + 1.F) < 1e-3F && std::abs(rows[1].advantage - 1.F) < 1e-3F,
+        "large advantages: " + std::to_string(rows[0].advantage) + " and " + std::to_string(rows[1].advantage));
+
+    std::mt19937 generator(11);
+    std::normal_distribution<float> draw(700.F, 1.F);
+    for (FloatRow& row : rows) row.advantage = draw(generator);
+    std::vector<FloatRow> reversed(rows.rbegin(), rows.rend());
+    (void)ppokit::runtime::NormalizeLearnableAdvantages(rows.data(), rows.size());
+    (void)ppokit::runtime::NormalizeLearnableAdvantages(reversed.data(), reversed.size());
+    double worst = 0;
+    for (std::size_t row = 0; row < rows.size(); ++row)
+        worst = std::max(worst, std::abs(static_cast<double>(rows[row].advantage) - reversed[rows.size() - 1 - row].advantage));
+    Check(worst < 1e-2, "the order of the rows hardly matters: " + std::to_string(worst));
+}
+
 /** @brief Ordinary advantages keep, bit for bit, the arithmetic that trained the models of before. */
 void OrdinaryAdvantagesKeepTheirBits()
 {
@@ -215,7 +236,8 @@ int main()
 {
     EpisodeEndSemantics();
     ExtremeAdvantageNormalization();
-    NearlyConstantAdvantages();
+    LargeAndShuffledAdvantages();
+        NearlyConstantAdvantages();
     OrdinaryAdvantagesKeepTheirBits();
     ConstantTargetsExplainNothing();
     MatchesReferenceBitForBit<float>(BlueReference, "GaeStep<float> reproduces the BlueDefense formula bit for bit");

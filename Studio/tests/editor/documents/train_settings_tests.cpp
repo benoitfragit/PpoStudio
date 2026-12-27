@@ -362,6 +362,14 @@ void KeepsTheSettingsOfBeforeACopy()
     again = TrainSettingsDocument::Load(folder / "training.json");
     again.UseAlgorithm(algorithm("imitation"));
     Check(again.OwnValue(0) == algorithm("imitation")->specs[0].maximum, "and so does the copy");
+    // Changed, then left before any save: kept too.
+    again = TrainSettingsDocument::Load(folder / "training.json");
+    again.SetOwn(gamma, 0.8);
+    again.UseAlgorithm(nullptr);
+    again.Save(folder / "training.json");
+    again = TrainSettingsDocument::Load(folder / "training.json");
+    again.UseAlgorithm(algorithm("sac"));
+    Check(again.OwnValue(gamma) == 0.8, "the last value set is kept, saved or not");
     std::ofstream(folder / "training.imitation.json") << "{ damaged";
     again = TrainSettingsDocument::Load(folder / "training.json");
     again.UseAlgorithm(algorithm("imitation"));

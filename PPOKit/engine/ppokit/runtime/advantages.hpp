@@ -29,7 +29,10 @@ constexpr Scalar AdvantageEpsilon = Scalar(1e-8);
  * differ by little: their mean can then lie outside them, which turns the sign of an
  * advantage. Both functions below therefore make the same sums in double too, and take
  * these when the two disagree by more than this. Ordinary rollouts agree far more closely:
- * they keep the arithmetic, and so the bits, of the models trained before this check.
+ * they keep the arithmetic, and so the bits, of the models trained before this check. A kept
+ * advantage is off by at most this much, plus this share of itself: only one that close to
+ * zero can have another sign. Above some four million rows a sum in float stops growing, and
+ * the one in double is always taken.
  */
 inline constexpr double KeptSumError = 1e-3;
 
@@ -76,33 +79,35 @@ std::size_t NormalizeLearnableAdvantages(Row* rows, std::size_t count)
     }
     Scalar const scale = Scalar(1) /
         std::sqrt(variance / static_cast<Scalar>(learnable) + AdvantageEpsilon<Scalar>);
-    if (std::isfinite(mean) && std::isfinite(variance) && std::isfinite(scale))
+    bool const finite = std::isfinite(mean) && std::isfinite(variance) && std::isfinite(scale);
+    if constexpr (!std::is_same_v<Scalar, double>)
     {
-        if constexpr (!std::is_same_v<Scalar, double>)
+        // In double no sum of floats overflows: this also takes the values too large for the scalar.
+        double preciseMean = 0;
+        for (std::size_t index = 0; index < count; ++index)
+            if (rows[index].learnable) preciseMean += static_cast<double>(rows[index].advantage);
+        preciseMean /= static_cast<double>(learnable);
+        double preciseVariance = 0;
+        for (std::size_t index = 0; index < count; ++index)
         {
-            double preciseMean = 0;
-            for (std::size_t index = 0; index < count; ++index)
-                if (rows[index].learnable) preciseMean += static_cast<double>(rows[index].advantage);
-            preciseMean /= static_cast<double>(learnable);
-            double preciseVariance = 0;
-            for (std::size_t index = 0; index < count; ++index)
-            {
-                if (!rows[index].learnable) continue;
-                double const centered = static_cast<double>(rows[index].advantage) - preciseMean;
-                preciseVariance += centered * centered;
-            }
-            double const preciseScale =
-                1.0 / std::sqrt(preciseVariance / static_cast<double>(learnable) + AdvantageEpsilon<double>);
-            if (std::abs(static_cast<double>(mean) - preciseMean) * preciseScale > KeptSumError
-                || std::abs(static_cast<double>(scale) / preciseScale - 1.0) > KeptSumError)
-            {
-                for (std::size_t index = 0; index < count; ++index)
-                    if (rows[index].learnable)
-                        rows[index].advantage = static_cast<Scalar>(
-                            (static_cast<double>(rows[index].advantage) - preciseMean) * preciseScale);
-                return learnable;
-            }
+            if (!rows[index].learnable) continue;
+            double const centered = static_cast<double>(rows[index].advantage) - preciseMean;
+            preciseVariance += centered * centered;
         }
+        double const preciseScale =
+            1.0 / std::sqrt(preciseVariance / static_cast<double>(learnable) + AdvantageEpsilon<double>);
+        if (!finite || std::abs(static_cast<double>(mean) - preciseMean) * preciseScale > KeptSumError
+            || std::abs(static_cast<double>(scale) / preciseScale - 1.0) > KeptSumError)
+        {
+            for (std::size_t index = 0; index < count; ++index)
+                if (rows[index].learnable)
+                    rows[index].advantage = static_cast<Scalar>(
+                        (static_cast<double>(rows[index].advantage) - preciseMean) * preciseScale);
+            return learnable;
+        }
+    }
+    if (finite)
+    {
         // Preserve the historical arithmetic exactly on the nominal finite path.
         for (std::size_t index = 0; index < count; ++index)
         {

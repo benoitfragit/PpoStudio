@@ -8,6 +8,7 @@
 
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/demonstrations/demonstrations.hpp"
+#include "ppokit/editor/train_settings_document.hpp"
 #include "ppokit/schema/train_schema.hpp"
 
 #include <nlohmann/json.hpp>
@@ -58,13 +59,18 @@ std::string WithPolicy(std::string const& text)
     return settings.dump();
 }
 
-/** @brief The settings the project had before it copied a teacher, when they are for this algorithm; else empty. */
-std::string FormerSettings(schema::Project const& project, std::string const& algorithm)
+/**
+ * @brief The file with the settings the project had for this algorithm: those of before the copy, else those Studio kept
+ *        when it was left for another one. Empty without any.
+ */
+fs::path FormerSettings(schema::Project const& project, std::string const& algorithm)
 {
-    fs::path const file = project.root / demonstrations::FormerTrainingFile;
-    if (!fs::exists(file)) return "";
-    std::string text = ReadFile(file);
-    return schema::ParseTrainingPlan(text, file.filename().string()).AlgorithmFor(false) == algorithm ? text : "";
+    for (fs::path const& file : {project.root / demonstrations::FormerTrainingFile, editor::FormerSettingsFile(project.Training(), algorithm)})
+    {
+        if (fs::exists(file) && schema::ParseTrainingPlan(ReadFile(file), file.filename().string()).AlgorithmFor(false) == algorithm)
+            return file;
+    }
+    return {};
 }
 
 } // namespace
@@ -110,10 +116,10 @@ PreparedImprovement::PreparedImprovement(schema::Project const& project, schema:
         written = Json::parse(text);
         settings_ = request.settings.string();
     }
-    else if (std::string const former = FormerSettings(project, algorithm_); !former.empty())
+    else if (fs::path const former = FormerSettings(project, algorithm_); !former.empty())
     {
-        written = Json::parse(former);
-        settings_ = demonstrations::FormerTrainingFile;
+        written = Json::parse(ReadFile(former));
+        settings_ = former.lexically_relative(project.root).generic_string();
     }
     else
     {

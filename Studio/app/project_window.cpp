@@ -831,6 +831,13 @@ void ProjectWindow::RefreshTrainStart()
     {
         return;
     }
+    if (std::exchange(freshForAlgorithm_, false) && launchSettings_.start == LaunchSettings::Start::Fresh)
+    {
+        // Asked for another algorithm: with the former one chosen again, its agent goes on.
+        std::string const chosen = !training_ || training_->Document().Algorithm() == nullptr ? "ppo" : training_->Document().Algorithm()->name;
+        if (AlgorithmToContinue() == chosen) launchSettings_.start = LaunchSettings::Start::Project;
+        else freshForAlgorithm_ = true;
+    }
     editor::TrainStart start = editor::TrainStartOf(*arguments);
     try
     {
@@ -840,6 +847,15 @@ void ProjectWindow::RefreshTrainStart()
     {
         // Launch settings that cannot launch yet (an update budget of zero) say so themselves.
     }
+    if (start == editor::TrainStart::Default && training_ && training_->Document().Improves() && AlgorithmToContinue() == "imitation")
+    {
+        // The copy is where this training starts, not a training to continue: it makes an agent of its own.
+        launchSettings_.start = LaunchSettings::Start::Fresh;
+        freshForAlgorithm_ = true;
+        start = editor::TrainStart::Fresh;
+    }
+    curriculumRuns_ = project_.RunsCommonCurriculum()
+        && std::find(arguments->begin(), arguments->end(), "--no-curriculum") == arguments->end();
     trainStartMode_ = start;
     waitingWeights_ = PendingWeightsText();
     // Every stage passed and a Train that would continue: it has nothing left to train, and no caption promises a resume.
@@ -1333,6 +1349,7 @@ bool ProjectWindow::TrainThenPlay(bool busy, std::string const& where)
     LaunchSettings::Start const chosen = std::exchange(launchSettings_.start, LaunchSettings::Start::Fresh);
     playAfterTraining_ = Launch(schema::ProjectCommand::Train);
     launchSettings_.start = chosen;
+    trainStartReadAt_.reset();
     demoPlace_ = playAfterTraining_ && !where.empty() ? " " + where : std::string();
     if (playAfterTraining_) Report("Learning from zero." + demoPlace_, false);
     return playAfterTraining_;
@@ -1932,7 +1949,8 @@ bool ProjectWindow::RefuseWithoutLibraries(schema::ProjectCommand command)
     {
         return false;
     }
-    Report(NotBuiltStatus, true);
+    // The Overview speaks for Train: a library that only another command misses is named here.
+    Report(NotBuilt() ? std::string(NotBuiltStatus) : NotBuiltTooltip + std::string(" Missing: ") + MissingLibraries(command).front(), true);
     return true;
 }
 
@@ -3359,7 +3377,7 @@ std::vector<editor::ReadinessProblem> ProjectWindow::ProblemsOfAlgorithm() const
         editor::ReadinessProblems(algorithm, *task_, TaskText(), network, DemonstrationsNow());
     if (!TrainsWithRunner()) return problems;
     for (editor::ReadinessProblem& problem : editor::LaunchProblems(algorithm,
-             {!project_.externalCurriculum.empty() && project_.curriculumEnabled && project_.RunsCommonCurriculum(), continuedAlgorithm_}))
+             {curriculumRuns_, continuedAlgorithm_}))
         problems.push_back(std::move(problem));
     return problems;
 }
@@ -3387,6 +3405,7 @@ editor::DemonstrationSummary const* ProjectWindow::DemonstrationsNow() const
 
 bool ProjectWindow::RefuseUnreadyAlgorithm()
 {
+    RefreshTrainStart(); // Judged on the start asked now, not on the one last shown.
     std::vector<editor::ReadinessProblem> const problems = ProblemsOfAlgorithm();
     if (problems.empty() && !EnvironmentOutdated()) return false;
     Show(Section::Training);
@@ -3408,11 +3427,13 @@ void ProjectWindow::Repair(editor::ReadinessFix fix)
     if (fix == editor::ReadinessFix::CurriculumOff)
     {
         SwitchCurriculum(false);
+        RefreshTrainStart();
         return;
     }
     if (fix == editor::ReadinessFix::StartFresh)
     {
         launchSettings_.start = LaunchSettings::Start::Fresh;
+        freshForAlgorithm_ = true;
         RefreshTrainStart();
         Report("The next Train starts from scratch. The former agent will be archived.", false);
         return;
@@ -3468,6 +3489,7 @@ bool ProjectWindow::TakeTaskChangedOutside()
     {
         return false; // Being edited: read again once it is written.
     }
+    if (evaluation_ && evaluation_->Dirty()) return false;
     // Only the way the actions are written may differ: with other observations or actions the network is another one.
     if (changed.observation.size != task_->observation.size || changed.actionSize != task_->actionSize
         || changed.maximumAgents != task_->maximumAgents)
@@ -3475,6 +3497,9 @@ bool ProjectWindow::TakeTaskChangedOutside()
         return false;
     }
     TakeTask();
+    // The tests are judged on the metrics of the task: their page, with nothing to save, is read again.
+    if (evaluation_) suiteShown_ = evaluation_->SelectedSuite();
+    evaluation_.reset();
     return true;
 }
 

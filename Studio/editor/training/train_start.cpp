@@ -75,6 +75,9 @@ std::string AlgorithmOfCheckpoint(std::filesystem::path const& file)
     in.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
     for (std::size_t tensor = 0; tensor < tensors && in; ++tensor) in.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
     if (!(in >> label)) return {};
+    // With "normalize": "running", the statistics of the observations come between the two.
+    if (label == "observation_statistics")
+        while (in >> label && !graph::checkpoint::StartsLearner(label)) {}
     if (label == graph::checkpoint::DqnTargetLabel) return "dqn";
     if (label == graph::checkpoint::SacCriticLabel) return "sac";
     if (label == graph::checkpoint::ImitationAdamLabel) return "imitation";

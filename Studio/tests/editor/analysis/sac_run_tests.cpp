@@ -97,6 +97,7 @@ void StillFillingItsMemory()
             if (name == "critic_loss") value = 0.0;
     auto const cards = editor::RunHealth(log);
     auto const summary = editor::SummariseRun(cards);
+    Check(editor::LearningQuestions(log).empty(), "and there is nothing to judge yet");
     Check(cards.size() == 1 && cards.front().tooEarly && summary.health == editor::Health::Unknown
             && Contains(summary.headline, "Too early") && Contains(summary.sentence, "does not learn yet"),
         "a rising return before any gradient step is not a healthy learning: " + summary.headline + " " + summary.sentence);

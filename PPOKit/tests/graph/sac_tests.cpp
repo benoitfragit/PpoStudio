@@ -669,10 +669,10 @@ void LearnsAndResumes(fs::path const& folder)
     Check(learner.Temperature() < 0.5, "and its temperature goes down");
 
     // Sessions too short to play random_steps: each one is a resume, whose memory starts empty.
-    std::string const played = folder / "short.ppokit";
+    fs::path const played = folder / "short.ppokit";
     {
-        SacAlgorithm const first(project.Setup());
-        Numbers const before = Flat(const_cast<SacAlgorithm&>(first).Actor());
+        SacAlgorithm first(project.Setup());
+        Numbers const before = Flat(first.Actor());
         for (int session = 0; session < 3; ++session)
         {
             SacAlgorithm next(project.Setup());
@@ -686,6 +686,25 @@ void LearnsAndResumes(fs::path const& folder)
             next.SaveTraining(played, identity);
             if (session == 2) Check(Flat(next.Actor()) != before, "short sessions learn");
         }
+    }
+
+    // A minibatch larger than an update: a session waits for it, and what is announced is what happens.
+    {
+        Project const large = Pushes(R"("rollout_steps": 16, "random_steps": 100, "gradient_steps": 2, "minibatch": 40, "replay_steps": 5000)");
+        auto const filling = [&](SacAlgorithm& session) {
+            std::size_t updates = 0;
+            for (Collect(session, world); session.Update().valueLoss == 0.0; Collect(session, world)) ++updates;
+            return updates;
+        };
+        SacAlgorithm fresh(large.Setup());
+        fresh.SaveTraining(played, identity);
+        SacAlgorithm session(large.Setup());
+        session.LoadTraining(played, identity);
+        auto const& plan = large.Setup().plan;
+        Check(filling(fresh) == 6 && plan.UpdatesBeforeLearning(false, 0) == 6, "a new training waits for random_steps");
+        Check(filling(session) == 2 && plan.UpdatesBeforeLearning(true, 0) == 2, "a resume waits for a minibatch");
+        Check(plan.UpdatesBeforeLearning(true, 7) == 2 && plan.UpdatesBeforeLearning(true, 40) == 0 && plan.UpdatesBeforeLearning(false, 50) == 3,
+            "what the demonstrations bring is counted");
     }
 
     learner.SaveTraining(folder / "a.ppokit", identity);

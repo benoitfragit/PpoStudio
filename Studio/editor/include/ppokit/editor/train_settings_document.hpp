@@ -89,8 +89,8 @@ public:
     /**
      * @brief Validates and writes Text() to `path` atomically; the document is then clean.
      * @details When the project turns to imitation, the settings it had are first kept beside the demonstrations
-     * (demonstrations::FormerTrainingFile): the training that improves the copy takes them back. When it leaves an
-     * algorithm with settings of its own, the file is kept as FormerSettingsFile: Load takes them back.
+     * (demonstrations::FormerTrainingFile): the training that improves the copy takes them back. The settings of
+     * the algorithms not chosen go into FormerSettingsFile: Load takes them back.
      * @throws schema::SchemaError if the training parser refuses the settings.
      */
     void Save(std::filesystem::path const& path);

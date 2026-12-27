@@ -137,6 +137,18 @@ void ReadsTheCheckpointOnDisk()
     std::ofstream(folder / "latest.ppokit") << "not a PPOKit artifact\n";
     auto const foreign = ReadTrainCheckpoint(folder / "latest.ppokit");
     Check(foreign && !foreign->update, "a file of another format exists, without an update");
+    // The algorithm is told by what follows the actor, and the statistics of a "normalize": "running".
+    auto const algorithm = [&](std::string const& rest) {
+        std::ofstream(folder / "latest.ppokit") << "{\"schema\":\"ppokit.artifact/1\"}\nactor 2\n3 1 2 3\n1 0.5\n" << rest;
+        return ppokit::editor::AlgorithmOfCheckpoint(folder / "latest.ppokit");
+    };
+    Check(algorithm("critic 1\n1 2\n") == "ppo" && algorithm("sac_critic1 1\n") == "sac" && algorithm("dqn_target 2\n") == "dqn"
+            && algorithm("imitation_adam 2\n") == "imitation",
+        "each algorithm is recognised");
+    Check(algorithm("observation_statistics 2 10 0.5 1 0.25 2\ncritic 1\n") == "ppo"
+            && algorithm("observation_statistics 2 10 0.5 1 0.25 2\nimitation_adam 1\n") == "imitation",
+        "behind normalised observations too");
+    Check(algorithm("").empty() && algorithm("something 1\n").empty(), "a policy, or anything else, says nothing");
     fs::remove_all(folder, ignored);
 }
 
