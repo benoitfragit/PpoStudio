@@ -60,14 +60,18 @@ std::string WithPolicy(std::string const& text)
 }
 
 /**
- * @brief The file with the settings the project had for this algorithm: those of before the copy, else those Studio kept
- *        when it was left for another one. Empty without any.
+ * @brief The file with the settings the project had for this algorithm: those Studio kept when it was left, else those
+ *        of before the copy, which may be older. Empty without any.
  */
 fs::path FormerSettings(schema::Project const& project, std::string const& algorithm)
 {
-    for (fs::path const& file : {project.root / demonstrations::FormerTrainingFile, editor::FormerSettingsFile(project.Training(), algorithm)})
+    for (fs::path const& file : {editor::FormerSettingsFile(project.Training(), algorithm), project.root / demonstrations::FormerTrainingFile})
     {
-        if (fs::exists(file) && schema::ParseTrainingPlan(ReadFile(file), file.filename().string()).AlgorithmFor(false) == algorithm)
+        if (!fs::exists(file)) continue;
+        std::string const text = ReadFile(file);
+        if (!Json::accept(text))
+            throw std::runtime_error(file.string() + ": this file of former settings is not valid JSON. Correct it or delete it");
+        if (schema::ParseTrainingPlan(text, file.lexically_relative(project.root).generic_string()).AlgorithmFor(false) == algorithm)
             return file;
     }
     return {};
@@ -84,7 +88,7 @@ PreparedImprovement::PreparedImprovement(schema::Project const& project, schema:
         current.empty() ? schema::TrainingPlan{} : schema::ParseTrainingPlan(current, project.Training().filename().string());
     if (plan.improvement.Asked())
     {
-        throw std::runtime_error("training.json already goes on from a copy: train it with ppokit-run train. To start from another "
+        throw std::runtime_error("training.json already goes on from a copy: train it with ppokit-run train (with --fresh the first time). To start from another "
                                  "copy, first put back the settings of the copy, kept in "
             + (project.root / CopyTrainingFile).string());
     }
@@ -148,6 +152,8 @@ PreparedImprovement::PreparedImprovement(schema::Project const& project, schema:
         fs::create_directories(project.root / demonstrations::FolderName);
         Write(project.root / CopyPolicyFile, policy);
         Write(project.root / CopyTrainingFile, current);
+        // Where Studio looks for them when Imitation is chosen again.
+        Write(editor::FormerSettingsFile(project.Training(), "imitation"), current);
     }
     catch (...)
     {

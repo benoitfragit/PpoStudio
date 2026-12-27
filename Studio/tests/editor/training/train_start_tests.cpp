@@ -57,6 +57,8 @@ void SaysWhereTrainStarts()
         "a required resume");
     Check(DescribeTrainStart(checkpoint, TrainStart::Fresh)
             == "Latest checkpoint: update 870. Train starts from scratch and archives that run.", "a fresh start");
+    Check(ppokit::editor::DescribeTrainStart(TrainCheckpoint{870}, TrainStart::Fresh, false, true)
+            == "Latest checkpoint: update 870. Train starts from the copy and archives that run.", "a fresh start from a copy");
     Check(DescribeTrainStart(TrainCheckpoint{}, TrainStart::Default)
             == "A checkpoint exists (its update cannot be read). Train continues from it by default.",
         "an unreadable checkpoint is said to exist, its update is not invented");

@@ -802,8 +802,13 @@ void ImprovesACopy(fs::path const& root)
     Check(recalled.code == 0 && Contains(recalled.output, "training.ppo.json")
             && ReadJson(project / "training.json").at("ppo").at("gamma") == 0.8,
         "the settings left in Studio are found again: " + recalled.output);
-    fs::remove(project / "training.ppo.json");
+    Check(ReadText(project / "training.imitation.json") == before, "and those of the copy wait for Studio");
     WriteText(project / "training.json", before);
+    WriteText(project / "training.ppo.json", "{ damaged");
+    Outcome const damaged = Run("improve" + at);
+    Check(damaged.code == 1 && Contains(damaged.output, "training.ppo.json: this file of former settings is not valid JSON")
+            && ReadText(project / "training.json") == before, "a damaged file is named: " + damaged.output);
+    fs::remove(project / "training.ppo.json");
 
     // The settings of before the copy, when they are for this algorithm.
     WriteJson(folder / "former.training.json", Json{{"schema", "ppokit.train/1"}, {"ppo", {{"gamma", 0.9}}},

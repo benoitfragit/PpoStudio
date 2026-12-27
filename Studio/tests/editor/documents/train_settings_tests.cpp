@@ -374,6 +374,75 @@ void KeepsTheSettingsOfBeforeACopy()
     again = TrainSettingsDocument::Load(folder / "training.json");
     again.UseAlgorithm(algorithm("imitation"));
     Check(!again.OwnIsSet(0), "a damaged file of former settings gives the defaults, not an error");
+    auto const text = [&folder](char const* name) {
+        std::ifstream in(folder / name);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    again.UseAlgorithm(nullptr);
+    again.Set(PpoParameter::Gamma, 0.91);
+    again.Save(folder / "training.json");
+    Check(text("training.imitation.json") == "{ damaged", "a save that does not need the damaged file leaves it as it is");
+    again.UseAlgorithm(algorithm("imitation"));
+    again.SetOwn(0, algorithm("imitation")->specs[0].maximum);
+    again.UseAlgorithm(nullptr);
+    std::string const before = text("training.json");
+    std::string refusal;
+    try { again.Save(folder / "training.json"); }
+    catch (std::exception const& error) { refusal = error.what(); }
+    Check(Contains(refusal, "training.imitation.json") && Contains(refusal, "Correct the file or delete it")
+            && text("training.imitation.json") == "{ damaged" && text("training.json") == before,
+        "a damaged file is named, never replaced");
+    std::filesystem::remove(folder / "training.imitation.json");
+
+    // Settings that do not work together, left so: found again, to be corrected.
+    auto const minibatch = static_cast<std::size_t>(ppokit::core::SacParameter::Minibatch);
+    again.UseAlgorithm(algorithm("sac"));
+    again.SetOwn(minibatch, 1024.0);
+    again.SetOwn(static_cast<std::size_t>(ppokit::core::SacParameter::ReplaySteps), 1000.0);
+    again.UseAlgorithm(nullptr);
+    again.Save(folder / "training.json");
+    again = TrainSettingsDocument::Load(folder / "training.json");
+    again.Set(PpoParameter::Gamma, 0.92);
+    again.Save(folder / "training.json");
+    again = TrainSettingsDocument::Load(folder / "training.json");
+    again.UseAlgorithm(algorithm("sac"));
+    Check(again.OwnValue(minibatch) == 1024.0 && again.OwnValue(gamma) == 0.8, "settings that do not work together are not lost");
+    again.UseAlgorithm(nullptr);
+
+    // Two windows on one project: a save writes what its window changed.
+    auto other = TrainSettingsDocument::Load(folder / "training.json");
+    other.UseAlgorithm(algorithm("sac"));
+    other.SetOwn(gamma, 0.7);
+    other.UseAlgorithm(nullptr);
+    other.Save(folder / "training.json");
+    std::string const written = text("training.sac.json");
+    again.Set(PpoParameter::Gamma, 0.93);
+    again.Save(folder / "training.json");
+    Check(Contains(written, "0.7") && text("training.sac.json") == written, "the settings another window kept are left alone");
+
+    // The start from a copy comes back with SAC, and not to a PPO that starts from zero.
+    std::string const improves =
+        R"({"schema":"ppokit.train/1","algorithm":"sac","improve":{"policy":"demonstrations/copy.ppokit","demonstrations":true,"deviation":0.1}})";
+    for (std::string const name : {"ppo", "dqn", "imitation"})
+    {
+        std::filesystem::remove(folder / "training.sac.json");
+        std::ofstream(folder / "training.json") << improves;
+        again = TrainSettingsDocument::Load(folder / "training.json");
+        std::string const start = again.Text();
+        again.UseAlgorithm(name == "ppo" ? nullptr : algorithm(name));
+        again.Save(folder / "training.json");
+        again = TrainSettingsDocument::Load(folder / "training.json");
+        Check(!again.Dirty() && again.RemembersDemonstrations() == false, name + " does not read what SAC alone uses");
+        again.UseAlgorithm(algorithm("sac"));
+        Check(nlohmann::json::parse(again.Text()) == nlohmann::json::parse(start), "SAC still starts from the copy after " + name + ": " + again.Text());
+    }
+    again.UseAlgorithm(nullptr);
+    again.StartFromZero();
+    again.Save(folder / "training.json");
+    again = TrainSettingsDocument::Load(folder / "training.json");
+    Check(!again.Improves(), "a start from zero stays one");
+    again.UseAlgorithm(algorithm("sac"));
+    Check(!again.Improves(), "with SAC too");
     std::filesystem::remove_all(folder);
 }
 

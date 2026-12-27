@@ -84,7 +84,7 @@ std::string AlgorithmOfCheckpoint(std::filesystem::path const& file)
     return graph::checkpoint::StartsLearner(label) ? "ppo" : "";
 }
 
-std::string DescribeTrainStart(std::optional<TrainCheckpoint> const& checkpoint, TrainStart start, bool curriculumCompleted)
+std::string DescribeTrainStart(std::optional<TrainCheckpoint> const& checkpoint, TrainStart start, bool curriculumCompleted, bool improves)
 {
     if (!checkpoint)
     {
@@ -100,7 +100,7 @@ std::string DescribeTrainStart(std::optional<TrainCheckpoint> const& checkpoint,
     switch (start)
     {
     case TrainStart::Fresh:
-        return found + " Train starts from scratch and archives that run.";
+        return found + (improves ? " Train starts from the copy and archives that run." : " Train starts from scratch and archives that run.");
     case TrainStart::Resume:
         return found + " Train resumes from it.";
     case TrainStart::Default:

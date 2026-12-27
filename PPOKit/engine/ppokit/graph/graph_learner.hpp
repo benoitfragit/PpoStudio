@@ -1373,7 +1373,7 @@ private:
             auto const& transition = buffer[batchIndices_[row]];
             // The output, the target and the collection value, all in the critic's scale.
             core::ValueError<double> const error = core::EvaluateValueError(RequireFiniteValue(values[row]),
-                valueNormalizer_.Normalize(transition.valueTarget), valueNormalizer_.Normalize(transition.value),
+                valueNormalizer_.Normalize(transition.valueTarget), collectionScale_.Normalize(transition.value),
                 settings_.valueClip);
             // The network takes a float: a finite double can overflow it.
             valueGradient_[row] = static_cast<float>(weight * error.gradient / minibatchSize);
@@ -1641,6 +1641,7 @@ private:
         {
             return;
         }
+        collectionScale_ = valueNormalizer_;
         for (std::size_t row = 0; row < buffer.Size(); ++row)
         {
             valueNormalizer_.Observe(buffer[row].valueTarget);
@@ -2216,6 +2217,8 @@ private:
     std::size_t sequenceRowsTrained_ = 0;
     /** @brief Statistics of the critic's targets (training.json "value_normalization"). */
     core::ValueNormalizer valueNormalizer_;
+    /** @brief The scale the critic had when it gave the values of the rollout: value_clip measures its move from them. */
+    core::ValueNormalizer collectionScale_;
     /** @brief Actor learning rate in force (actor_learning_rate, or the KL-adaptive schedule's). */
     double actorLearningRate_;
     /** @brief Entropy coefficient of the update in progress (entropy_schedule). */

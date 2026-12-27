@@ -3407,7 +3407,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     // A manifest commits this project to a complete generation. Losing the learner must never
     // turn a requested/default continuation into an implicit fresh run.
     if (!haveCheckpoint && !options.fresh && fs::exists(checkpoints / "generation.json"))
-        throw std::runtime_error("published training checkpoint is missing: " + project.LatestCheckpoint().string());
+        throw std::runtime_error("published training checkpoint is missing: " + project.LatestCheckpoint().string() + ". Put it back, or start a new training with --fresh");
     // From here to the journal nothing of a former run is moved or written: a run that is
     // refused (learner, curriculum, options, environment, observers) leaves the project as it is.
     if (setup.plan.Imitates()) AnnounceImitation(setup, options);

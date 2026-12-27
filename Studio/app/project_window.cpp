@@ -863,7 +863,7 @@ void ProjectWindow::RefreshTrainStart()
         && editor::ResumeOfCurriculum(project_).kind == editor::CurriculumResume::Kind::Completed;
     continuedAlgorithm_ = start == editor::TrainStart::Fresh ? std::string() : AlgorithmToContinue();
     trainStart_ = editor::DescribeTrainStart(editor::ReadTrainCheckpoint(project_.LatestCheckpoint()), start,
-        curriculumCompleted_);
+        curriculumCompleted_, training_ && training_->Document().Improves());
     if (!waitingWeights_.empty()) trainStart_ += (trainStart_.empty() ? "" : "\n") + waitingWeights_;
 }
 

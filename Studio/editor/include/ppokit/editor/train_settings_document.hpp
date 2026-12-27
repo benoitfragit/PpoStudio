@@ -90,8 +90,9 @@ public:
      * @brief Validates and writes Text() to `path` atomically; the document is then clean.
      * @details When the project turns to imitation, the settings it had are first kept beside the demonstrations
      * (demonstrations::FormerTrainingFile): the training that improves the copy takes them back. The settings of
-     * the algorithms not chosen go into FormerSettingsFile: Load takes them back.
+     * the algorithms not chosen, when they changed, go into FormerSettingsFile: Load takes them back.
      * @throws schema::SchemaError if the training parser refuses the settings.
+     * @throws std::runtime_error if settings are to go into a FormerSettingsFile that cannot be read: it is not replaced.
      */
     void Save(std::filesystem::path const& path);
 
@@ -129,6 +130,9 @@ private:
     void Restore(State const& state);
     void ReadOwn();
     void RecallOthers(std::filesystem::path const& path);
+    /** @brief The settings of `entry` that a FormerSettingsFile holds. @throws std::runtime_error naming a file that cannot be read. */
+    static OwnSettings ReadFormer(std::filesystem::path const& file, AlgorithmEntry const& entry);
+    bool OtherChanged(AlgorithmEntry const& entry, std::filesystem::path const& file) const;
     /** @brief The "improve" section as the algorithm chosen reads it; null when it reads none. */
     nlohmann::ordered_json Improvement() const;
     /** @brief Rebuilds text_ from the kept sections and the current values. */
@@ -140,6 +144,8 @@ private:
     std::array<bool, core::PpoParameterCount> set_{};
     std::size_t probeEvery_ = 0;
     OwnSettings own_;
+    /** @brief The same as the files hold them: at the last Load or Save. */
+    OwnSettings kept_;
     std::string text_;
     std::string savedText_;
     std::vector<State> undo_;

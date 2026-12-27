@@ -35,7 +35,7 @@ algorithm only to name its settings and its metrics, and, for imitation, to open
 An algorithm that is absent from `training.json` changes nothing: a file without `"algorithm"` trains with PPO, or MAPPO for a team.
 
 `training.json` holds the settings of the algorithm it names, and those of PPO. When Studio saves another choice, the file it replaces is kept beside
-it, as `training.sac.json` for SAC: choose SAC again, and its settings are back. Only Studio reads these files.
+it, as `training.sac.json` for SAC: choose SAC again, and its settings are back. `ppokit-run improve` reads them too. Studio does not replace a file it cannot read: it names it, to correct or delete.
 
 An agent goes on only with the algorithm that trained it. Another algorithm starts a new agent, and the former one is archived.
 
@@ -190,8 +190,8 @@ In Studio: **Training > Improve the copy**, then **Train**. The first command ch
 | `training.json` | the new algorithm and a section `improve` |
 
 It chooses SAC when the critic of `network.json` reads the action, PPO otherwise (`--algorithm` to decide yourself), with the default settings of that algorithm,
-or those of the file given with `--settings`. When you chose Imitation in Studio, the settings of before were kept in `demonstrations/former.training.json`: they are
-taken back if they are for that algorithm. What the section `improve` of those settings says is kept, but for `policy`: a `deviation`, a `critic_updates`, or
+or those of the file given with `--settings`. When you left that algorithm in Studio, its settings were kept (`training.sac.json`, or
+`demonstrations/former.training.json`): they are taken back. What the section `improve` of those settings says is kept, but for `policy`: a `deviation`, a `critic_updates`, or
 `"demonstrations": false` for the copy alone. It takes the BEST of the last training if that one
 copied a teacher; `--policy FILE` (from the folder of the project) names another start. Nothing is written if the project cannot be trained that way: the reason is said instead.
 

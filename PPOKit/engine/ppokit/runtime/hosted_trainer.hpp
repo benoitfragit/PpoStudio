@@ -1098,7 +1098,7 @@ private:
             }
             // The output, the target and the baseline, all in the critic's scale.
             core::ValueError<float> const error = core::EvaluateValueError(batchValues_[row],
-                CriticScale(transition->valueTarget), CriticScale(transition->value), settings_.valueClip);
+                CriticScale(transition->valueTarget), static_cast<float>(collectionScale_.Normalize(transition->value)), settings_.valueClip);
             // A finite error can still overflow once doubled or squared: refused before the models see it.
             if (!std::isfinite(error.error) || !std::isfinite(error.loss) || !std::isfinite(error.gradient))
             {
@@ -1129,6 +1129,7 @@ private:
         {
             return;
         }
+        collectionScale_ = valueNormalizer_;
         for (std::size_t member = 0; member < rollout_.MemberCount(); ++member)
         {
             valueNormalizer_.Observe(rollout_[rollout_.Member(member)].valueTarget);
@@ -1218,6 +1219,8 @@ private:
     std::size_t sequenceRowsTrained_ = 0;
     /** @brief Statistics of the critic's targets (TeamPpoSettings::valueNormalization). */
     core::ValueNormalizer valueNormalizer_;
+    /** @brief The scale the critic had when it gave the values of the rollout: valueClip measures its move from them. */
+    core::ValueNormalizer collectionScale_;
     /** @brief Entropy coefficient of the update in progress (the schedule's). */
     float entropyCoefficient_;
     /** @brief Critic rows whose value clipping held them, in the update in progress. */
