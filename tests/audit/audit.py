@@ -10,7 +10,6 @@ It needs a C compiler and the Python modules of requirements.txt. See docs/refer
 
 import argparse
 import json
-import os
 import pathlib
 import sys
 import tempfile
@@ -65,9 +64,8 @@ def main():
     failed = [name for name, check in checks.items() if not check["passed"]]
     print(f"{len(checks) - len(failed)} of {len(checks)} checks passed in {time.monotonic() - start:.0f} s")
     if arguments.out:
-        run = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}" \
-            if "GITHUB_RUN_ID" in os.environ else ""
-        result = {"schema": 1, "version": arguments.version, "date": time.strftime("%Y-%m-%d", time.gmtime()), "run": run,
+        # Not the address of the run: the website is public, and refuses that of this private repository.
+        result = {"schema": 1, "version": arguments.version, "date": time.strftime("%Y-%m-%d", time.gmtime()),
                   "passed": not failed, "checks": checks}
         arguments.out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
     sys.exit(bool(failed))
