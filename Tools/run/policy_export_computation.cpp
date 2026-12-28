@@ -41,6 +41,7 @@ std::vector<bool> UsedTerms(Recipe const& recipe)
 {
     std::vector<bool> used(recipe.terms.size(), false);
     for (compute::Output const& output : recipe.outputs) used[output.term] = true;
+    for (std::uint32_t const kept : recipe.kept) used[kept] = true;
     for (std::size_t index = recipe.terms.size(); index-- > 0;)
     {
         Term const& term = recipe.terms[index];
@@ -111,6 +112,10 @@ public:
             return Choice(b + " < " + a, b, a);
         case Operation::Maximum:
             return Choice(a + " < " + b, b, a);
+        case Operation::Exponential:
+            return Call(term.single, "exp", a);
+        case Operation::Logarithm:
+            return Call(term.single, "log", a);
         }
         throw PolicyExportError("export: an operation of compute.json is not supported");
     }
@@ -164,7 +169,8 @@ class RowDrawer final
 public:
     RowDrawer(ExportedInputs const& inputs, schema::TaskSchema const& task) : inputs_(inputs), task_(task) {}
 
-    void Draw()
+    /** @param keeps Values the blocks keep. */
+    void Draw(std::size_t keeps)
     {
         // One scale for the row: numbers that are subtracted or compared are of the same order.
         double const scale = std::pow(10.0, SmallestPower + (LargestPower - SmallestPower) * Uniform());
@@ -182,6 +188,8 @@ public:
             }
         }
         started = Uniform() >= Starting;
+        kept.assign(keeps, 0.0);
+        for (std::size_t value = 0; started && value < keeps; ++value) kept[value] = value == 0 ? 1.0 : scale * (2.0 * Uniform() - 1.0);
         action.clear();
         previous.clear();
         for (std::size_t axis = 0; axis < task_.actionSize; ++axis)
@@ -202,6 +210,8 @@ public:
             if (places[input].moment == schema::InputMoment::Now)
                 row.insert(row.end(), signals.begin() + static_cast<std::ptrdiff_t>(from),
                     signals.begin() + static_cast<std::ptrdiff_t>(from + recipe.signals[input].size));
+            else if (places[input].moment == schema::InputMoment::Memory)
+                row.insert(row.end(), kept.begin(), kept.end());
             else if (places[input].moment == schema::InputMoment::Start)
                 row.push_back(started ? 0.0 : 1.0);
             else
@@ -213,6 +223,7 @@ public:
     std::vector<double> signals;
     std::vector<float> action;
     std::vector<float> previous;
+    std::vector<double> kept;
     bool started = false;
 
 private:
@@ -273,7 +284,7 @@ ComputationTestSequence DrawSequence(Recipe const& recipe, std::vector<ExportedI
     ComputationTestSequence sequence;
     for (std::size_t attempt = 0; attempt < RowAttempts * TestRows && sequence.steps < TestRows; ++attempt)
     {
-        drawer.Draw();
+        drawer.Draw(recipe.kept.size());
         std::vector<double> const row = drawer.Gather(recipe, places);
         std::vector<float> const values = Compute(runner, row, recipe.outputs.size());
         if (values.empty() || !IsSteady(runner, recipe, row, values)) continue;
@@ -282,13 +293,14 @@ ComputationTestSequence DrawSequence(Recipe const& recipe, std::vector<ExportedI
         sequence.actions.insert(sequence.actions.end(), drawer.action.begin(), drawer.action.end());
         sequence.previous.insert(sequence.previous.end(), drawer.previous.begin(), drawer.previous.end());
         sequence.started.push_back(drawer.started);
+        sequence.kept.insert(sequence.kept.end(), drawer.kept.begin(), drawer.kept.end());
         sequence.values.insert(sequence.values.end(), written.begin(), written.end());
         ++sequence.steps;
     }
     return sequence;
 }
 
-bool ReadsState(std::vector<ExportedInput> const& places) noexcept
+bool ReadsCommandOf(std::vector<ExportedInput> const& places) noexcept
 {
     return std::any_of(places.begin(), places.end(), [](ExportedInput const& input) {
         return input.moment == schema::InputMoment::Previous || input.moment == schema::InputMoment::Start;
@@ -297,9 +309,9 @@ bool ReadsState(std::vector<ExportedInput> const& places) noexcept
 
 } // namespace
 
-bool ExportedInputs::ObservationRemembers() const noexcept { return ReadsState(observation); }
+bool ExportedInputs::ObservationReadsCommand() const noexcept { return ReadsCommandOf(observation); }
 
-bool ExportedInputs::Remembers() const noexcept { return ObservationRemembers() || ReadsState(actions); }
+bool ExportedInputs::ReadsCommand() const noexcept { return ObservationReadsCommand() || ReadsCommandOf(actions); }
 
 ExportedInputs PlaceInputs(PolicyExportComputation const& computation)
 {
@@ -327,6 +339,8 @@ ExportedInputs PlaceInputs(PolicyExportComputation const& computation)
     };
     inputs.observation = place(computation.observation, computation.observationInputs);
     inputs.actions = place(computation.actions, computation.actionInputs);
+    inputs.observationKept = computation.observation.kept.size();
+    inputs.actionsKept = computation.actions.kept.size();
     return inputs;
 }
 
@@ -364,7 +378,7 @@ std::vector<std::size_t> ComputedPlaces(Recipe const& observation, schema::TaskS
     return places;
 }
 
-ComputationSource WriteComputation(Recipe const& recipe, std::vector<ExportedInput> const& places, ExportedInputs const& inputs,
+ComputationSource WriteComputation(Recipe const& recipe, std::vector<ExportedInput> const& places, std::string const& memory,
     std::string const& prefix)
 {
     ComputationSource source;
@@ -400,7 +414,8 @@ ComputationSource WriteComputation(Recipe const& recipe, std::vector<ExportedInp
             if (input.moment != schema::InputMoment::Start)
             {
                 names[index] = input.moment == schema::InputMoment::Now ? "signals" + at
-                    : input.moment == schema::InputMoment::Action ? "(double)action" + at : "(double)state->command" + at;
+                    : input.moment == schema::InputMoment::Action ? "(double)action" + at
+                    : input.moment == schema::InputMoment::Memory ? "state->" + memory + at : "(double)state->command" + at;
                 source.readsSignals = source.readsSignals || input.moment == schema::InputMoment::Now;
                 continue;
             }
@@ -436,6 +451,8 @@ ComputationSource WriteComputation(Recipe const& recipe, std::vector<ExportedInp
             ++source.operations.functions["floor"];
         }
     }
+    for (std::size_t kept = 0; kept < recipe.kept.size(); ++kept)
+        source.keeps += "        state->" + memory + "[" + std::to_string(kept) + "U] = " + names[recipe.kept[kept]] + ";\n";
     source.statements += "    const float computed[" + std::to_string(recipe.outputs.size()) + "] = {";
     for (std::size_t output = 0; output < recipe.outputs.size(); ++output)
         source.statements += std::string(output == 0 ? "" : ",") + "\n        (float)" + names[recipe.outputs[output].term];

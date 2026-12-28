@@ -229,6 +229,11 @@ std::shared_ptr<Plan const> Plan::Compile(Recipe recipe)
         outputs.push_back(simple.Of(output.term));
         plan->outputs_.push_back(registers[outputs.back()]);
     }
+    for (std::uint32_t const term : recipe.kept)
+    {
+        outputs.push_back(simple.Of(term));
+        plan->kept_.push_back(registers[outputs.back()]);
+    }
     plan->code_ = Emitter(terms, registers, outputs).Take();
     plan->recipe_ = std::move(recipe);
     return plan;
@@ -310,12 +315,12 @@ std::string Plan::Explain(double const* signals, std::size_t output) const
 
 Runner::Runner(std::shared_ptr<Plan const> plan) : plan_(std::move(plan)), registers_(plan_->registers_) {}
 
-void Runner::Run(double const* signals, float* out) { RunAs(signals, out); }
+void Runner::Run(double const* signals, float* out, double* kept) { RunAs(signals, out, kept); }
 
-void Runner::Run(double const* signals, double* out) { RunAs(signals, out); }
+void Runner::Run(double const* signals, double* out, double* kept) { RunAs(signals, out, kept); }
 
 template<typename Real>
-void Runner::RunAs(double const* signals, Real* out)
+void Runner::RunAs(double const* signals, Real* out, double* kept)
 {
     Plan const& plan = *plan_;
     double* const r = registers_.data();
@@ -345,6 +350,8 @@ void Runner::RunAs(double const* signals, Real* out)
     for (std::size_t output = 0; output < outputs; ++output)
         if (!std::isfinite(static_cast<Real>(r[plan.outputs_[output]]))) throw std::runtime_error(plan.Explain(signals, output));
     for (std::size_t output = 0; output < outputs; ++output) out[output] = static_cast<Real>(r[plan.outputs_[output]]);
+    if (kept == nullptr) return;
+    for (std::uint32_t const from : plan.kept_) *kept++ = r[from];
 }
 
 } // namespace ppokit::compute

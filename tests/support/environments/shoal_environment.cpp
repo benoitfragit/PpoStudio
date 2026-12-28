@@ -170,6 +170,13 @@ public:
             double const turn = std::clamp(static_cast<double>(actions[agent * 2 + 1]), -1.0, 1.0);
             row[3] = weights_[3] * (push * push + turn * turn);
             for (std::size_t channel = 0; channel < RewardCount; ++channel) rewards[agent] += row[channel];
+            // Many games add their rewards in simple precision.
+            if (stage_ == "adds_in_float")
+            {
+                float total = 0.F;
+                for (std::size_t channel = 0; channel < RewardCount; ++channel) total += static_cast<float>(row[channel]);
+                rewards[agent] = static_cast<double>(total);
+            }
         }
         return End();
     }

@@ -52,6 +52,8 @@ public:
     /** @brief Values of the signals, in the order of Recipe::signals. */
     std::size_t SignalSize() const noexcept { return signalSize_; }
     std::size_t OutputSize() const noexcept { return outputs_.size(); }
+    /** @brief Values of Recipe::kept: those of the input schema::MemorySignal, which is the last one. */
+    std::size_t KeptSize() const noexcept { return kept_.size(); }
     /** @brief The signals to read, in the order Run expects them. */
     std::vector<std::string> SignalNames() const;
     std::size_t InstructionCount() const noexcept { return code_.size(); }
@@ -70,9 +72,10 @@ private:
     std::vector<double> registers_;
     std::vector<Instruction> code_;
     std::vector<std::uint32_t> outputs_;
+    std::vector<std::uint32_t> kept_;
 };
 
-/** @brief The registers of one environment. Used by one thread at a time; it remembers nothing from one run to the next. */
+/** @brief The registers of one environment. Used by one thread at a time; it remembers nothing from one run to the next: `kept` does. */
 class Runner final
 {
 public:
@@ -82,17 +85,19 @@ public:
      * @brief Computes one state.
      * @param signals Plan::SignalSize() values.
      * @param out Receives Plan::OutputSize() values, rounded to `float`; untouched on failure.
+     * @param kept Receives Plan::KeptSize() values, for the input schema::MemorySignal of the next step.
      * @throws std::runtime_error when a value is not finite, naming the block and the signals it comes from.
      */
-    void Run(double const* signals, float* out);
+    void Run(double const* signals, float* out, double* kept = nullptr);
     /** @brief The same, for values kept in double precision: the rewards. */
-    void Run(double const* signals, double* out);
+    void Run(double const* signals, double* out, double* kept = nullptr);
     std::size_t OutputSize() const noexcept { return plan_->OutputSize(); }
+    std::size_t KeptSize() const noexcept { return plan_->KeptSize(); }
 
 private:
     /** @brief Computes the registers, then hands over the outputs. */
     template<typename Real>
-    void RunAs(double const* signals, Real* out);
+    void RunAs(double const* signals, Real* out, double* kept);
 
     std::shared_ptr<Plan const> plan_;
     std::vector<double> registers_;

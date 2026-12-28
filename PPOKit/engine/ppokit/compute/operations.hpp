@@ -28,6 +28,8 @@
  * | choose | b when a is not 0, else c | the side that is not chosen is not computed |
  * | atan2 | the angle whose sine goes with a and cosine with b, in [-pi, pi] | 0 for 0 and 0; the sign of a zero counts |
  * | minimum, maximum | the smaller, the larger, as std::min and std::max | a when one side is NaN |
+ * | exp | e to the power a | an infinity beyond about 709, 88 in single precision |
+ * | log | the natural logarithm of a | -infinity for 0, NaN below 0 |
  * | to_single | a rounded to the nearest `float`, in both precisions | an infinity beyond the largest one |
  */
 #pragma once
@@ -62,7 +64,9 @@ namespace ppokit::compute {
     X(ToSingle, "to_single", 1, Exact, static_cast<double>(static_cast<float>(a)))                       \
     X(ArcTangent, "atan2", 2, Function, std::atan2(a, b))                                                              \
     X(Minimum, "minimum", 2, Exact, b < a ? b : a)                                                                     \
-    X(Maximum, "maximum", 2, Exact, a < b ? b : a)
+    X(Maximum, "maximum", 2, Exact, a < b ? b : a)                                                                     \
+    X(Exponential, "exp", 1, Function, std::exp(a))                                                                    \
+    X(Logarithm, "log", 1, Function, std::log(a))
 
 enum class Operation : std::uint8_t
 {
@@ -136,6 +140,10 @@ inline double ApplyFloatFunction(Operation operation, float a, float b) noexcept
         return std::sin(a);
     case Operation::Cosine:
         return std::cos(a);
+    case Operation::Exponential:
+        return std::exp(a);
+    case Operation::Logarithm:
+        return std::log(a);
     case Operation::ArcSine:
         return std::asin(a);
     case Operation::HyperbolicTangent:

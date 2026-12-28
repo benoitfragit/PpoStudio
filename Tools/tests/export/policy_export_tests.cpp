@@ -1178,6 +1178,9 @@ void AddEveryOperation(compute::Recipe& recipe, schema::TaskSchema& task)
         {
             std::uint32_t first = a;
             if (operation == Operation::ArcSine) first = recipe.Add(Operation::Sine, single, 0, a);
+            // Numbers up to a thousand: neither an infinity nor a root of a negative one in every row.
+            if (operation == Operation::Exponential) first = recipe.Add(Operation::Sine, single, 0, a);
+            if (operation == Operation::Logarithm) first = recipe.Add(Operation::Absolute, single, 0, a);
             if (operation == Operation::SquareRoot) first = recipe.Add(Operation::Absolute, single, 0, a);
             bool const clamp = operation == Operation::Clamp;
             recipe.outputs.push_back({"every.value", recipe.Add(operation, single, 0, first, clamp ? c : b, clamp ? b : c), 0});
@@ -1355,12 +1358,12 @@ constexpr char ShoalActions[] = R"({
     "new": { "type": "multiply", "b": 0.5 }, "mixed": { "type": "add" }, "sent": { "type": "if" },
     "rocks": { "type": "input", "from": "signal.rocks" }, "drift": { "type": "select", "names": ["drift"] },
     "most": { "type": "set_max", "otherwise": -3 }, "lost": { "type": "input", "from": "signal.lost" },
-    "turn": { "type": "input", "from": "action.turn" }, "more": { "type": "add" }, "turned": { "type": "subtract" }
+    "turn": { "type": "smooth", "keep": 0.25 }, "asked": { "type": "input", "from": "action.turn" }, "more": { "type": "add" }, "turned": { "type": "subtract" }
   },
   "edges": [
     ["last", "kept.a"], ["wanted", "new.a"], ["kept", "mixed.a"], ["new", "mixed.b"],
     ["first", "sent.condition"], ["wanted", "sent.then"], ["mixed", "sent.else"],
-    ["rocks", "drift"], ["drift", "most"], ["turn", "more.a"], ["most", "more.b"], ["more", "turned.a"], ["lost", "turned.b"]
+    ["rocks", "drift"], ["drift", "most"], ["asked", "turn"], ["turn", "more.a"], ["most", "more.b"], ["more", "turned.a"], ["lost", "turned.b"]
   ],
   "commands": { "push": "sent", "turn": "turned" }
 })";
@@ -1405,13 +1408,20 @@ void SetsAndCommands(bool compiler)
     task.erase("critic");
     nlohmann::ordered_json file = nlohmann::ordered_json::parse(TextOf(fixture / "compute.json"));
     file["observation"]["nodes"]["pushed"] = {{"type", "input"}, {"from", "previous.push"}};
-    file["observation"]["groups"]["memory"] = {{"fields", {{"push", "pushed"}}}};
+    // Every block that remembers, one after the other for some of them.
+    nlohmann::ordered_json const memory = nlohmann::ordered_json::parse(R"({ "late": { "type": "delay", "steps": 3 }, "speed": { "type": "change" },
+            "calm": { "type": "smooth", "keep": 0.7, "precision": "float" }, "sum": { "type": "total" }, "near": { "type": "exp" } })");
+    for (auto const& [name, node] : memory.items()) file["observation"]["nodes"][name] = node;
+    nlohmann::ordered_json const wires = nlohmann::ordered_json::parse(R"([["place", "late"], ["late", "speed"], ["speed", "calm"], ["mate_count", "sum"],
+            ["calm", "near"]])");
+    for (auto const& edge : wires) file["observation"]["edges"].push_back(edge);
+    file["observation"]["groups"]["memory"] = {{"fields", {{"push", "pushed"}, {"late", "late.1"}, {"calm", "near.0"}, {"sum", "sum"}}}};
     file["actions"] = nlohmann::ordered_json::parse(ShoalActions);
     file.erase("rewards");
     schema::TaskSchema const native = schema::ParseTaskSchema(task.dump(), "task.json");
     schema::ComputeSchema const parsed = schema::ParseCompute(file.dump(), "compute.json", native);
     // The task of the networks, with the group the game does not write.
-    task["observation"]["memory"] = {{"fields", {"push"}}};
+    task["observation"]["memory"] = {{"fields", {"push", "late", "calm", "sum"}}};
     TestProject const project(WriteProject("shoal_project", task.dump(), ShoalNetworks));
     fs::path const folder = Folder("shoal");
     tools::PolicyExportComputation const computation = tools::ExportedComputation(parsed);
@@ -1446,6 +1456,8 @@ void SetsAndCommands(bool compiler)
     std::vector<double> played;
     std::vector<float> expected;
     std::array<float, 2> last{};
+    std::vector<double> observed(observe.KeptSize(), 0.0);
+    std::vector<double> changed(command.KeptSize(), 0.0);
     bool started = false;
     int refused = 0;
     int alone = 0;
@@ -1485,13 +1497,17 @@ void SetsAndCommands(bool compiler)
         {
             last = {};
             started = false;
+            std::fill(observed.begin(), observed.end(), 0.0);
+            std::fill(changed.begin(), changed.end(), 0.0);
         }
-        auto const gather = [&](std::vector<schema::SignalSpec> const& specs, std::vector<schema::ZoneInput> const& inputs) {
+        auto const gather = [&](std::vector<schema::SignalSpec> const& specs, std::vector<schema::ZoneInput> const& inputs, std::vector<double> const& kept) {
             std::vector<double> read;
             for (std::size_t input = 0; input < inputs.size(); ++input)
             {
                 if (inputs[input].moment == schema::InputMoment::Now)
                     for (std::size_t value = 0; value < specs[input].size; ++value) read.push_back(row[first.at(inputs[input].name) + value]);
+                else if (inputs[input].moment == schema::InputMoment::Memory)
+                    read.insert(read.end(), kept.begin(), kept.end());
                 else if (inputs[input].moment == schema::InputMoment::Start)
                     read.push_back(started ? 0.0 : 1.0);
                 else
@@ -1503,8 +1519,8 @@ void SetsAndCommands(bool compiler)
         std::array<float, 2> sent{};
         if (valid)
         {
-            observe.Run(gather(parsed.signals, parsed.inputs).data(), observation.data());
-            command.Run(gather(parsed.actions.signals, parsed.actions.inputs).data(), sent.data());
+            observe.Run(gather(parsed.signals, parsed.inputs, observed).data(), observation.data(), observed.data());
+            command.Run(gather(parsed.actions.signals, parsed.actions.inputs, changed).data(), sent.data(), changed.data());
             for (float& value : sent) value = std::clamp(value, -1.F, 1.F);
             last = sent;
             started = true;

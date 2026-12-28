@@ -1509,7 +1509,8 @@ private:
     void CountSurroundings()
     {
         cost_.stateBytes = std::max<std::size_t>(memorySize_, 1) * FloatBytes;
-        cost_.stateBytes += inputs_.Remembers() ? model_.task->actionSize * FloatBytes + IndexBytes : 0;
+        cost_.stateBytes += inputs_.ReadsCommand() ? model_.task->actionSize * FloatBytes + IndexBytes : 0;
+        cost_.stateBytes += (inputs_.observationKept + inputs_.actionsKept) * DoubleBytes;
         cost_.stackBytes += (memorySize_ + model_.task->actionSize) * FloatBytes;
         cost_.constantBytes += computedAt_.size() * IndexBytes;
         cost_.constantBytes += model_.task->actionSize * FloatBytes;
@@ -1543,12 +1544,12 @@ private:
         inputs_ = detail::PlaceInputs(computation);
         if (!computation.observation.outputs.empty())
         {
-            observation_ = detail::WriteComputation(computation.observation, inputs_.observation, inputs_, lower_);
+            observation_ = detail::WriteComputation(computation.observation, inputs_.observation, "observed", lower_);
             computedAt_ = detail::ComputedPlaces(computation.observation, *model_.task);
         }
         if (!computation.actions.outputs.empty())
         {
-            commands_ = detail::WriteComputation(computation.actions, inputs_.actions, inputs_, lower_);
+            commands_ = detail::WriteComputation(computation.actions, inputs_.actions, "sent", lower_);
             for (std::size_t const axis : computation.commands)
             {
                 usesClip_ = usesClip_ || BoundsOf(axis) != nullptr;
@@ -1569,9 +1570,14 @@ private:
         return clipped != nullptr ? clipped : detail::TanhGroup(*model_.task, axis);
     }
 
+    static std::string KeptArray(std::string const& name, std::size_t size)
+    {
+        return size == 0 ? std::string() : "    double " + name + "[" + std::to_string(size) + "];\n";
+    }
+
     std::string ObserveSignature() const
     {
-        return "int " + lower_ + "_observe(" + (inputs_.ObservationRemembers() ? "const " + lower_ + "_state* state, " : "")
+        return "int " + lower_ + "_observe(" + (!inputs_.ObservationTakesState() ? "" : (inputs_.observationKept == 0 ? "const " : "") + lower_ + "_state* state, ")
             + "const double* signals, float* observation)";
     }
 
@@ -1585,7 +1591,7 @@ private:
         return Observes() ? "/* The observation of a decision, computed from " + upper_ + "_SIGNAL_SIZE values of the game. Returns\n   " + upper_
                 + "_BAD_INPUT, and writes nothing, when a computed value is not a finite number"
                 + (observation_.checks.empty() ? "" : ",\n   or when a flag, a category or a presence is not one of its whole numbers") + ". */\n"
-                + ObserveSignature() + ";\n\n"
+                + (inputs_.observationKept == 0 ? "" : "/* Once per step: its blocks keep values in the state for the next one. */\n") + ObserveSignature() + ";\n\n"
             : "";
     }
 
@@ -1612,7 +1618,7 @@ private:
             << (observation_.readsSignals ? "" : "    (void)signals;\n") << observation_.statements << "    if (" << observation_.checks
             << Name("finite") << "(computed, " << Count(size) << ")) {\n"
             << "        for (size_t value = 0U; value < " << Count(size) << "; ++value) {\n"
-            << "            observation[" << Name("computed_at") << "[value]] = computed[value];\n        }\n"
+            << "            observation[" << Name("computed_at") << "[value]] = computed[value];\n        }\n" << observation_.keeps
             << "        status = " << upper_ << "_OK;\n    }\n    return status;\n}\n\n";
     }
 
@@ -1621,7 +1627,7 @@ private:
     {
         std::string const bytes = Count(model_.task->actionSize) + " * sizeof(float)";
         out << CommandSignature() << "\n{\n    int status = " << upper_ << "_BAD_INPUT;\n"
-            << (inputs_.Remembers() ? "" : "    (void)state;\n") << (commands_.readsSignals ? "" : "    (void)signals;\n") << commands_.statements
+            << (inputs_.ReadsCommand() || inputs_.actionsKept != 0 ? "" : "    (void)state;\n") << (commands_.readsSignals ? "" : "    (void)signals;\n") << commands_.statements
             << "    if (" << commands_.checks << Name("finite") << "(action, " << Count(model_.task->actionSize) << ") && " << Name("finite")
             << "(computed, " << Count(commands_.outputs) << ")) {\n"
             << "        float sent[" << upper_ << "_ACTION_SIZE];\n        (void)memcpy(sent, action, " << bytes << ");\n";
@@ -1636,7 +1642,8 @@ private:
                                + ", " + detail::PolicyFloatLiteral(detail::ClipBound(bounds->upperBound), "a bound") + ")")
                 << ";\n";
         }
-        if (inputs_.Remembers())
+        out << commands_.keeps;
+        if (inputs_.ReadsCommand())
         {
             out << "        (void)memcpy(state->command, sent, " << bytes << ");\n        state->started = 1;\n";
         }
@@ -1682,7 +1689,7 @@ private:
 
     std::string ObserveUse() const
     {
-        return Observes() ? " *     " + lower_ + "_observe(" + (inputs_.ObservationRemembers() ? "&state, " : "")
+        return Observes() ? " *     " + lower_ + "_observe(" + (inputs_.ObservationTakesState() ? "&state, " : "")
                 + "signals, observation);        once per step, from the values below\n"
             : "";
     }
@@ -1824,9 +1831,11 @@ private:
             << "#define " << upper_ << "_BAD_INPUT 1\n"
             << "#define " << upper_ << "_BAD_OUTPUT 2\n\n"
             << "/* What the policy remembers from one step to the next (nothing for a policy without memory)"
-            << (inputs_.Remembers() ? ",\n   then the last command sent and whether there was one in this episode" : "") << ". */\n"
+            << (inputs_.ReadsCommand() ? ",\n   then the last command sent and whether there was one in this episode" : "")
+            << (inputs_.observationKept + inputs_.actionsKept != 0 ? ",\n   then what the blocks of compute.json keep" : "") << ". */\n"
             << "typedef struct " << lower_ << "_state {\n    float memory[" << std::max<std::size_t>(memorySize_, 1) << "];\n"
-            << (inputs_.Remembers() ? "    float command[" + std::to_string(model_.task->actionSize) + "];\n    int started;\n" : "") << "} " << lower_ << "_state;\n\n"
+            << (inputs_.ReadsCommand() ? "    float command[" + std::to_string(model_.task->actionSize) + "];\n    int started;\n" : "")
+            << KeptArray("observed", inputs_.observationKept) << KeptArray("sent", inputs_.actionsKept) << "} " << lower_ << "_state;\n\n"
             << "/* Forgets the episode: call it before the first step of every episode. */\n"
             << "void " << lower_ << "_reset(" << lower_ << "_state* state);\n\n"
             << ObserveDeclaration() << "/* One decision: reads " << upper_ << "_OBSERVATION_SIZE values, writes " << upper_
@@ -1968,7 +1977,9 @@ private:
         out << "};\n\n"
             << "void " << lower_ << "_reset(" << lower_ << "_state* state)\n{\n"
             << "    (void)memset(state->memory, 0, sizeof(state->memory));\n"
-            << (inputs_.Remembers() ? "    (void)memcpy(state->command, " + Name("neutral") + ", sizeof(state->command));\n    state->started = 0;\n" : "")
+            << (inputs_.observationKept == 0 ? "" : "    (void)memset(state->observed, 0, sizeof(state->observed));\n")
+            << (inputs_.actionsKept == 0 ? "" : "    (void)memset(state->sent, 0, sizeof(state->sent));\n")
+            << (inputs_.ReadsCommand() ? "    (void)memcpy(state->command, " + Name("neutral") + ", sizeof(state->command));\n    state->started = 0;\n" : "")
             << "}\n\n" << detail::ComputationHelpers(observation_, commands_, lower_);
         if (Observes())
         {
@@ -1989,7 +2000,7 @@ private:
         std::string const actionBytes = Count(model_.task->actionSize) + " * sizeof(float)";
         std::string const memoryBytes = Count(memorySize_) + " * sizeof(float)";
         // Without computed commands, the game receives this action.
-        bool const records = inputs_.Remembers() && !Commands();
+        bool const records = inputs_.ReadsCommand() && !Commands();
         out << "int " << lower_ << "_act(" << lower_ << "_state* state, const float* observation, float* action)\n{\n"
             << "    int status = " << upper_ << "_OK;\n" << (memorySize_ == 0 && !records ? "    (void)state;\n" : "")
             << "    if (!" << Name("finite") << "(observation, " << Count(model_.task->observation.size) << ")) {\n"

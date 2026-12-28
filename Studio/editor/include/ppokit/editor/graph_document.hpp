@@ -268,6 +268,8 @@ public:
     std::string ComputationRefusal() const;
     /** @brief What the library describes now. @throws schema::SchemaError; the former description is then kept. */
     void SetSignals(std::string const& description);
+    /** @brief What an input writes in "from" to read one of InputsOf(network). */
+    std::string InputSource(std::string const& signal, Network network) const;
     /** @brief Adds an input that reads one of InputsOf(network), named after it; returns its name. */
     std::string AddSignal(std::string const& signal, Position position, Network network = Network::Observation);
     /** @brief Adds a computation with its default settings; returns its name. */

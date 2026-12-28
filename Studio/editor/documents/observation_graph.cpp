@@ -53,6 +53,9 @@ std::vector<ComputeInfo> MakeCatalog()
         {ComputeType::Maximum, "Math", "Larger", "The larger of a and b.", Json::object()},
         {ComputeType::Absolute, "Math", "Absolute value", "How far from zero, without the sign.", Json::object()},
         {ComputeType::SquareRoot, "Math", "Square root", "Of a value that is never negative: put a Larger with 0 before it.", Json::object()},
+        {ComputeType::Exponential, "Math", "Exponential", "e to the power of the value. Of minus a distance: 1 on the goal, then less and less.", Json::object()},
+        {ComputeType::Logarithm, "Math", "Logarithm", "Of a value above zero: put a Larger with a small number before it.", Json::object()},
+        {ComputeType::Dot, "Math", "Dot product", "The sum of the products of two vectors: above 0 when they point the same way.", Json::object()},
         {ComputeType::Length, "Math", "Length", "The length of a vector: a speed from its three axes, a distance.", Json::object()},
         {ComputeType::WrapAngle, "Angles", "Wrap angle",
             "The same angle, in radians, between -pi and pi. Put it after the difference of two angles.", Json::object()},
@@ -62,6 +65,13 @@ std::vector<ComputeInfo> MakeCatalog()
         {ComputeType::ArcTangent, "Angles", "Direction", "The angle, in radians, of the direction (x, y): 0 along x, pi/2 along y.", Json::object()},
         {ComputeType::ToBodyFrame, "Angles", "To body frame",
             "Turns a vector (north, east, up) into (forward, right, up) as seen from the aircraft.", Json::object()},
+        {ComputeType::Delay, "Over time", "Delay", "The value some steps before. At the start of an episode, its first value.", Json{{"steps", 1}}},
+        {ComputeType::Change, "Over time", "Change", "How much the value moved since the step before: of a position, a speed. 0 at the first step.",
+            Json::object()},
+        {ComputeType::Smooth, "Over time", "Smooth",
+            "Follows the value without its jumps. \"Keep\" is the part of the last result it keeps at each step: 0.9 reacts in about ten steps.",
+            Json{{"keep", 0.9}}},
+        {ComputeType::Total, "Over time", "Total", "The sum of the value since the start of the episode.", Json::object()},
         {ComputeType::Less, "Choices", "Less than", "1 when a < b, 0 otherwise.", Json::object()},
         {ComputeType::Greater, "Choices", "Greater than", "1 when a > b, 0 otherwise.", Json::object()},
         {ComputeType::If, "Choices", "If",
@@ -86,7 +96,7 @@ std::vector<ComputeInfo> MakeCatalog()
 /** @brief It makes values of the agent out of the entities of a set. */
 bool Gathers(ComputeType type) noexcept
 {
-    return type == ComputeType::SetPresent || type == ComputeType::SetCount || type == ComputeType::SetSum || type == ComputeType::SetMean
+    return type == ComputeType::SetCount || type == ComputeType::SetSum || type == ComputeType::SetMean
         || type == ComputeType::SetMinimum || type == ComputeType::SetMaximum || type == ComputeType::SetNearest;
 }
 
@@ -316,14 +326,7 @@ private:
             }
             return names;
         }
-        if (type == ComputeType::SetPresent)
-        {
-            std::optional<std::size_t> places;
-            for (EditorEdge const& edge : drawing_.edges)
-                if (edge.target == node.name) places = PlacesOf(edge.source);
-            return places ? std::optional(Names(*places)) : std::nullopt;
-        }
-        if (type == ComputeType::SetCount) return At(node, "value") ? std::optional(Names{node.name}) : std::nullopt;
+        if (type == ComputeType::SetCount || type == ComputeType::SetPresent) return At(node, "value") ? std::optional(Names{node.name}) : std::nullopt;
         // The widest port gives the names: a constant serves every value of a vector.
         std::optional<Names> widest;
         for (std::string const& port : schema::ComputeInputPorts(type))
@@ -334,7 +337,7 @@ private:
         }
         if (type == ComputeType::ToBodyFrame) return Names{"forward", "right", "up"};
         // One number out of several, or a number that is no longer that value: it has the name of its block.
-        if (type == ComputeType::Length || (widest && widest->size() == 1)) return Names{node.name};
+        if (type == ComputeType::Length || type == ComputeType::Dot || (widest && widest->size() == 1)) return Names{node.name};
         return widest;
     }
 

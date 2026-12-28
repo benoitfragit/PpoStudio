@@ -462,6 +462,70 @@ void Commands(fs::path const& work)
     refuse(R"("commands": { "force": "sent" })", R"("commands": {})", {"actions"});
 }
 
+/** @brief delay, change, smooth and total, against the same written by hand. */
+void Remembers(fs::path const& work)
+{
+    fs::path const root = MakeProject(work, "remembers", true);
+    std::string text = Replaced(ReadFile(root / "compute.json"), R"("motion": {)",
+        R"("past": { "fields": { "speed": "speed", "late": "late", "change": "turned", "calm": "calm", "sum": "sum" } }, "motion": {)");
+    text = Replaced(text, R"("drift": { "type": "sin" })", R"("drift": { "type": "sin" }, "late": { "type": "delay", "steps": 3 },
+        "turned": { "type": "change" }, "calm": { "type": "smooth", "keep": 0.75 }, "sum": { "type": "total" })");
+    text = Replaced(text, R"(["speed", "drift"])", R"(["speed", "drift"], ["speed", "late"], ["speed", "turned"], ["speed", "calm"], ["speed", "sum"])");
+    WriteFile(root / "compute.json", text);
+    auto const project = ppokit::schema::LoadProject(root);
+    ProjectTask const task = LoadProjectTask(project);
+    ppokit::environment::Environment game(OpenEnvironment(project, task, project.environmentLibrary), root, 5);
+    std::size_t const past = 1;
+    std::vector<float> row(8);
+    std::vector<float> again(8);
+    std::uint8_t available = 0;
+    std::mt19937 random(3);
+    double worst = 0.0;
+    bool same = true;
+    int seen = 0;
+    for (int episode = 0; episode < 20; ++episode)
+    {
+        game.Reset(row.data(), &available, nullptr);
+        std::vector<double> speeds;
+        double calm = 0.0;
+        double sum = 0.0;
+        for (;;)
+        {
+            double const speed = static_cast<double>(row[past]);
+            speeds.push_back(speed);
+            std::size_t const now = speeds.size() - 1;
+            calm = now == 0 ? speed : 0.75 * calm + 0.25 * speed;
+            sum += speed;
+            std::array<double, 4> const wanted{speeds[now < 3 ? 0 : now - 3], now == 0 ? 0.0 : speed - speeds[now - 1], calm, sum};
+            for (std::size_t value = 0; value < wanted.size(); ++value)
+                worst = std::max(worst, std::abs(static_cast<double>(row[past + 1 + value]) - wanted[value]));
+            // The same state, observed again at the start of a step.
+            if (now != 0)
+            {
+                game.BeginStep(again.data(), &available, nullptr);
+                same = same && again == row;
+            }
+            float const force = static_cast<float>(static_cast<double>(random()) / 4294967295.0 * 2.0 - 1.0);
+            double reward = 0.0;
+            double channel = 0.0;
+            ++seen;
+            if (ppokit::runtime::EndsEpisode(game.Step(&force, row.data(), &available, nullptr, &reward, &channel))) break;
+        }
+    }
+    Check(worst < 1e-5 && seen > 100, "each block remembers its own past, from the start of the episode: " + std::to_string(worst));
+    Check(same, "a state observed twice is one step");
+
+    auto const refuse = [&](std::string const& from, std::string const& to, std::vector<std::string> const& words) {
+        WriteFile(root / "compute.json", Replaced(text, from, to));
+        CheckRefused([&] { (void)LoadProjectTask(project); }, words, words.front());
+    };
+    refuse(R"("steps": 3)", R"("steps": 257)", {"observation.nodes.late.steps", "1 to 256"});
+    refuse(R"("keep": 0.75)", R"("keep": 1)", {"observation.nodes.calm.keep", "less than 1"});
+    refuse(R"(, "keep": 0.75)", "", {"observation.nodes.calm.keep", "missing"});
+    WriteFile(root / "compute.json", WithRewards(text, R"(, "replaces": true)", {R"(, "odd": { "type": "total" })", R"(, ["distance", "odd"])", R"(, "Odd": { "from": "odd" })"}));
+    CheckRefused([&] { (void)LoadProjectTask(project); }, {"rewards.nodes.odd", "remembers nothing"}, "a reward that remembers");
+}
+
 void SameWeights(fs::path const& work)
 {
     fs::path const native = MakeProject(work, "learn_native", false);
@@ -608,6 +672,7 @@ int main()
         NothingWritten(work);
         Rewards(work);
         Commands(work);
+        Remembers(work);
         SweepOfItsRewards(work);
         SameWeights(work);
         Refusals(work);

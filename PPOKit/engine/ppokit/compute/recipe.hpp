@@ -92,6 +92,11 @@ struct Recipe final
     /** @brief The values computed, in the order of the observation, without those the game writes. */
     std::vector<Output> outputs;
     std::vector<OutputGroup> groups;
+    /**
+     * @brief For blocks that remember, what the input schema::MemorySignal holds at the next step, in its order.
+     * @details It is all zeros at the first step; the first value kept is then 1. Empty when no block remembers.
+     */
+    std::vector<std::uint32_t> kept;
 
     std::uint32_t AddSignal(std::uint32_t signal, std::uint32_t component, std::uint32_t block);
     std::uint32_t AddConstant(double value, std::uint32_t block);

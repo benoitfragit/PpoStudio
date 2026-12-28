@@ -49,6 +49,8 @@
  * | abs, sqrt, tanh | value | |
  * | atan2 | y, x | the angle of the direction (x, y), in [-pi, pi] |
  * | sin, cos, asin | value | |
+ * | exp, log | value | log is the natural logarithm: minus infinity for 0 |
+ * | dot | a, b | the sum of the products a x b, one value |
  * | clamp | value, minimum, maximum | |
  * | less, greater | a, b | a flag |
  * | if | condition, then, else | the condition is a flag |
@@ -57,12 +59,21 @@
  * | soft_saturate | value | itself within [-1, 1], then bends towards -2 and 2 |
  * | wrap_angle | value | the same angle in ]-pi, pi] |
  * | to_body_frame | vector, roll, pitch, heading | a vector (north, east, up) along the axes (forward, right, up) of the aircraft |
+ * | delay | value | the value "steps" steps before, 1 when it is not written |
+ * | change | value | the value less the one of the step before |
+ * | smooth | value | "keep" x what it gave the step before + (1 - keep) x value |
+ * | total | value | the sum of the value since the start of the episode |
  * | set_present | value | a flag for each place of the set: 1 where there is an entity |
  * | set_count | value | how many entities are there |
  * | set_sum | value | the sum of each value; 0 for an empty set |
  * | set_mean | value | their sum divided by their number |
  * | set_min, set_max | value | the smallest, the largest; one that is not a number is passed over, as by std::min |
  * | set_nearest | value, distance | the values of the entity whose distance is the smallest, the first of equal ones |
+ *
+ * delay, change, smooth and total remember, for each agent, until the end of its episode. They start from the first value they
+ * read: a delay gives it until it has seen enough steps, a change gives 0. One step of the game is one step of theirs. They
+ * read values of the agent, not a set, whose places change; a reward has "before" and "after" instead. In the zone, what they
+ * keep is one more input, MemorySignal: a computation gives the same values for the same inputs.
  *
  * set_mean, set_min, set_max and set_nearest of an empty set give "otherwise", 0 when it is not written: a smallest
  * distance needs one, for 0 is a contact.
@@ -108,6 +119,13 @@ enum class ComputeType : std::uint8_t
     ArcTangent,
     Minimum,
     Maximum,
+    Exponential,
+    Logarithm,
+    Dot,
+    Delay,
+    Change,
+    Smooth,
+    Total,
     SetPresent,
     SetCount,
     SetSum,
@@ -117,6 +135,13 @@ enum class ComputeType : std::uint8_t
     SetNearest
 };
 
+/** @brief The input that holds what the blocks remember; no signal of a game can have this name. */
+inline constexpr char MemorySignal[] = "(memory)";
+/** @brief The most steps a delay goes back. */
+inline constexpr std::size_t LongestDelay = 256;
+
+/** @brief It remembers a value from one step to the next. */
+bool Remembers(ComputeType type) noexcept;
 /** @brief The word of a type in compute.json. */
 char const* ComputeTypeName(ComputeType type) noexcept;
 /** @brief The type of a word; nothing for an unknown one. */
@@ -158,6 +183,11 @@ struct ComputeBlock final
     std::vector<std::string> names;
     /** @brief For a set_ block: what an empty set gives. */
     double otherwise = 0.0;
+    /** @brief For a delay, how many steps; for a smooth, the part of its last value it keeps. */
+    std::size_t steps = 1;
+    double keep = 0.0;
+    /** @brief For a block that remembers: its first value in the input `signal`, which is MemorySignal. */
+    std::size_t memory = 0;
 };
 
 struct ComputeField final
@@ -200,7 +230,9 @@ enum class InputMoment : std::uint8_t
     /** @brief "episode.start": 1 for the first action of an agent, whose previous commands do not exist. */
     Start,
     /** @brief "end": how the step ended. */
-    End
+    End,
+    /** @brief What delay, change, smooth and total kept of the steps before: no node names it. */
+    Memory
 };
 
 /** @brief Its value is a signal that the game writes. */

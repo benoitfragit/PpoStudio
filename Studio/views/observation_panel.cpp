@@ -205,26 +205,26 @@ std::optional<ObservationPanel::Edit> ObservationPanel::Draw(editor::GraphDocume
     if (editor::IsReward(node)) edit = DrawReward(document, validation, game, node);
     else if (editor::IsCommand(node)) edit = DrawCommand(document, validation, game, node);
     else if (editor::IsGroup(node)) edit = DrawGroup(document, validation, game, node);
-    else if (node.type == schema::ComputeTypeName(schema::ComputeType::Input)) edit = DrawSignal(document.InputsOf(network), node);
+    else if (node.type == schema::ComputeTypeName(schema::ComputeType::Input)) edit = DrawSignal(document, node);
     else if (node.type == schema::ComputeTypeName(schema::ComputeType::Select)) edit = DrawSelection(document, validation, node);
     else edit = DrawPorts(document, node);
     ImGui::PopID();
     return edit;
 }
 
-std::optional<ObservationPanel::Edit> ObservationPanel::DrawSignal(schema::SignalCatalog const& signals, EditorNode const& node)
+std::optional<ObservationPanel::Edit> ObservationPanel::DrawSignal(editor::GraphDocument const& document, EditorNode const& node)
 {
     std::optional<Edit> edit;
     std::string const current = SignalOf(node);
     if (ImGui::BeginCombo("Signal", current.empty() ? "(choose)" : current.c_str()))
     {
-        for (schema::SignalSpec const& signal : signals.signals)
+        for (schema::SignalSpec const& signal : document.InputsOf(network_).signals)
         {
             if (signal.kind == schema::SignalKind::Category) continue;
             if (ImGui::Selectable(signal.name.c_str(), signal.name == current) && signal.name != current)
             {
-                edit = Edit{"changed " + node.name, [network = network_, name = node.name, from = (signal.name.find('.') != std::string::npos ? "" : SignalPrefix) + signal.name](editor::GraphDocument& document) {
-                    document.SetParameter(network, name, "from", from);
+                edit = Edit{"changed " + node.name, [network = network_, name = node.name, from = document.InputSource(signal.name, network_)](editor::GraphDocument& changed) {
+                    changed.SetParameter(network, name, "from", from);
                 }};
             }
             ItemTooltip(SignalText(signal).c_str());
@@ -240,15 +240,26 @@ std::optional<ObservationPanel::Edit> ObservationPanel::DrawPorts(editor::GraphD
     std::optional<Edit> edit;
     std::optional<schema::ComputeType> const type = schema::ComputeTypeFromName(node.type);
     if (!type) return edit;
-    if (node.parameters.contains("otherwise"))
+    struct Setting final
     {
-        std::optional<std::string> const typed = DrawText("Otherwise", "otherwise", editor::ConstantText(node, "otherwise"));
-        ItemTooltip("What it gives when there is nobody.");
+        char const* key;
+        char const* label;
+        char const* help;
+        char const* example;
+    };
+    for (Setting const& setting : {Setting{"otherwise", "Otherwise", "What it gives when there is nobody.", "100"},
+             Setting{"steps", "Steps", "How many steps of the game it goes back.", "3"},
+             Setting{"keep", "Keep", "The part of its last result it keeps, from 0 to less than 1: the larger, the smoother and the later.", "0.9"}})
+    {
+        if (!node.parameters.contains(setting.key)) continue;
+        std::optional<std::string> const typed = DrawText(setting.label, setting.key, editor::ConstantText(node, setting.key));
+        ItemTooltip(setting.help);
         if (typed)
-            edit = Edit{"changed " + node.name, [network = network_, name = node.name, typed = *typed](editor::GraphDocument& changed) {
+            edit = Edit{"changed " + node.name, [network = network_, name = node.name, typed = *typed, setting](editor::GraphDocument& changed) {
                 std::optional<Json> const number = editor::ParseConstants(typed);
-                if (!number || !number->is_number()) throw std::invalid_argument("otherwise: write one number, such as 100");
-                changed.SetParameter(network, name, "otherwise", *number);
+                if (!number || !number->is_number())
+                    throw std::invalid_argument(std::string(setting.key) + ": write one number, such as " + setting.example);
+                changed.SetParameter(network, name, setting.key, *number);
             }};
     }
     if (!schema::TakesConstants(*type)) return edit;

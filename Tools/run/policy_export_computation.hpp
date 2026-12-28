@@ -29,10 +29,15 @@ struct ExportedInputs final
     std::size_t signalSize = 0;
     std::vector<ExportedInput> observation;
     std::vector<ExportedInput> actions;
+    /** @brief Values that the blocks of each computation keep from one step to the next. */
+    std::size_t observationKept = 0;
+    std::size_t actionsKept = 0;
 
     /** @brief Whether the observation, or any of the two, reads the command of the step before or the start of the episode. */
-    bool ObservationRemembers() const noexcept;
-    bool Remembers() const noexcept;
+    bool ObservationReadsCommand() const noexcept;
+    bool ReadsCommand() const noexcept;
+    /** @brief Whether `<prefix>_observe` takes the state of the agent. */
+    bool ObservationTakesState() const noexcept { return observationKept != 0 || ObservationReadsCommand(); }
 };
 
 ExportedInputs PlaceInputs(PolicyExportComputation const& computation);
@@ -51,11 +56,14 @@ struct ComputationSource final
     bool rounds = false;
     bool readsSignals = false;
     std::size_t outputs = 0;
+    /** @brief The body once the values are accepted: what the blocks keep for the next step. */
+    std::string keeps;
     /** @brief Operations, in double but for the functions whose name ends with `f`. */
     PolicyExportOperations operations;
 };
 
-ComputationSource WriteComputation(compute::Recipe const& recipe, std::vector<ExportedInput> const& places, ExportedInputs const& inputs,
+/** @param memory The array of the state where the blocks keep their values. */
+ComputationSource WriteComputation(compute::Recipe const& recipe, std::vector<ExportedInput> const& places, std::string const& memory,
     std::string const& prefix);
 
 /** @brief The C99 functions the statements and the checks call. */
@@ -74,6 +82,8 @@ struct ComputationTestSequence final
     /** @brief The commands of the step before, and whether there was one. */
     std::vector<float> previous;
     std::vector<bool> started;
+    /** @brief What the blocks kept: as many values as the recipe keeps, all zeros at the first step. */
+    std::vector<double> kept;
     /** @brief The computed values of the observation, or the whole command. */
     std::vector<float> values;
 };

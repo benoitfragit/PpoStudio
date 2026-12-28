@@ -246,6 +246,94 @@ void SameRowsAndRewards(fs::path const& work)
               [](float value) { return value == 0.F; }), "the row of an absent agent is 0");
 }
 
+/** @brief A total the game added in float is accepted, and given again in double. */
+void TotalInFloat(fs::path const& work)
+{
+    fs::path const root = MakeProject(work, "float_total", true);
+    Json compute = Json::parse(ReadFile(root / "compute.json"));
+    // One reward is left to the game.
+    Json& rewards = compute["rewards"];
+    rewards["channels"].erase("Effort");
+    std::vector<std::string> const unused{"push", "turn", "push2", "turn2", "effort"};
+    for (std::string const& node : unused) rewards["nodes"].erase(node);
+    Json edges = Json::array();
+    for (Json const& edge : rewards["edges"])
+        if (std::find(unused.begin(), unused.end(), edge[0].get<std::string>()) == unused.end()) edges.push_back(edge);
+    rewards["edges"] = edges;
+    WriteFile(root / "compute.json", compute.dump());
+    Game game(root);
+    game.environment.ApplyCurriculumStage("adds_in_float", "{}");
+    Moves moves(game.agents * 2);
+    int wrong = 0;
+    for (int episode = 0; episode < 50; ++episode)
+    {
+        game.Reset();
+        for (;;)
+        {
+            auto const end = game.Step(moves.Next());
+            for (std::size_t agent = 0; agent < game.agents; ++agent)
+            {
+                double total = 0.0;
+                for (std::size_t channel = 0; channel < game.channelCount; ++channel) total += game.channels[agent * game.channelCount + channel];
+                wrong += std::abs(total - game.rewards[agent]) < 1e-12 ? 0 : 1;
+            }
+            if (ppokit::runtime::EndsEpisode(end)) break;
+            game.BeginStep();
+        }
+    }
+    Check(wrong == 0, "the total is the sum of the rewards, even when the game added its own in float");
+}
+
+/** @brief What a block remembers belongs to one agent, and to one life of it. */
+void Remembers(fs::path const& work)
+{
+    fs::path const root = MakeProject(work, "ages", true);
+    Json compute = Json::parse(ReadFile(root / "compute.json"));
+    Json& zone = compute["observation"];
+    zone["nodes"]["one"] = {{"type", "clamp"}, {"minimum", 1}, {"maximum", 2}};
+    zone["nodes"]["age"] = {{"type", "total"}};
+    zone["edges"].push_back({"clock", "one.value"});
+    zone["edges"].push_back({"one", "age"});
+    zone["groups"]["life"] = {{"fields", {{"age", "age"}}}};
+    WriteFile(root / "compute.json", compute.dump());
+    Game game(root);
+    game.environment.ApplyCurriculumStage("newcomer", "{}");
+    Moves moves(game.agents * 2);
+    std::vector<int> ages(game.agents);
+    int wrong = 0;
+    int back = 0;
+    auto const compare = [&] {
+        for (std::size_t agent = 0; agent < game.agents; ++agent)
+            wrong += game.rows[agent * game.size + game.size - 1] == static_cast<float>(ages[agent]) ? 0 : 1;
+    };
+    for (int episode = 0; episode < 100; ++episode)
+    {
+        game.Reset();
+        for (std::size_t agent = 0; agent < game.agents; ++agent) ages[agent] = game.available[agent];
+        compare();
+        while (!ppokit::runtime::EndsEpisode(game.Step(moves.Next())))
+        {
+            for (std::size_t agent = 0; agent < game.agents; ++agent) ages[agent] = game.available[agent] != 0 ? ages[agent] + 1 : 0;
+            compare();
+            // The same step, observed again: only those that come back change.
+            game.BeginStep();
+            for (std::size_t agent = 0; agent < game.agents; ++agent)
+                if (game.available[agent] != 0 && ages[agent] == 0)
+                {
+                    ages[agent] = 1;
+                    ++back;
+                }
+            compare();
+        }
+    }
+    Check(wrong == 0 && back > 20, std::to_string(wrong) + " ages are wrong, " + std::to_string(back) + " agents came back");
+
+    zone["nodes"]["old"] = {{"type", "delay"}};
+    zone["edges"].push_back({"rocks", "old"});
+    WriteFile(root / "compute.json", compute.dump());
+    CheckRefused([&] { Game refused(root); }, {"observation.nodes.old", "gather the set first"}, "a delay on a set");
+}
+
 void NoAllocation(fs::path const& work)
 {
     Game computed(work / "rows_computed");
@@ -449,6 +537,8 @@ int main(int count, char** arguments)
             return 0;
         }
         SameRowsAndRewards(work);
+        TotalInFloat(work);
+        Remembers(work);
         NoAllocation(work);
         SameWeights(work);
         NothingWritten(work);

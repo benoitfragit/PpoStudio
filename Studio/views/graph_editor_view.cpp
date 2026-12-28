@@ -1752,6 +1752,8 @@ std::vector<GraphEditorView::BlockOffer> GraphEditorView::ObservationOffers() co
     }
     for (editor::ComputeInfo const& info : editor::ComputeCatalog())
     {
+        // A reward has "before" and "after" instead.
+        if (rewards && schema::Remembers(info.type)) continue;
         BlockOffer offer;
         offer.category = info.category;
         offer.title = info.title;

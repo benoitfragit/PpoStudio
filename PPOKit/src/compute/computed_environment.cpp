@@ -86,7 +86,8 @@ public:
         : layout_(std::move(layout)), signals_(layout_->catalog, layout_->signals, layout_->agents), observation_(layout_->observation),
           observed_(layout_->observation->OutputSize()), observationRead_(layout_->observation->SignalSize()), actions_(layout_->actions),
           changed_(layout_->actions->OutputSize()), actionRead_(layout_->actions->SignalSize()), rewards_(layout_->rewards),
-          rewardRead_(layout_->rewards->SignalSize()), present_(layout_->agents, 0), started_(layout_->agents, 0)
+          rewardRead_(layout_->rewards->SignalSize()), observationMemory_(layout_->agents * layout_->observation->KeptSize()),
+          observationKept_(observationMemory_.size()), actionMemory_(layout_->agents * layout_->actions->KeptSize()), present_(layout_->agents, 0), started_(layout_->agents, 0)
     {
         std::size_t const size = layout_->agents * layout_->axes.size();
         for (std::vector<float>* values : {&decided_, &sent_, &command_, &previous_}) values->resize(size);
@@ -109,6 +110,8 @@ public:
     {
         std::vector<Axis> const& axes = layout_->axes;
         previous_ = command_;
+        // A step begins. Until then, the same state may have been observed twice: before and after BeginStep.
+        observationMemory_ = observationKept_;
         std::copy_n(actions, sent_.size(), sent_.begin());
         for (std::size_t agent = 0; agent < layout_->agents; ++agent)
         {
@@ -118,7 +121,7 @@ public:
             if (ChangesActions())
                 ForAgent(agent, [&] {
                     Gather(layout_->actionInputs, agent, runtime::StepEnd::Running, actionRead_);
-                    actions_.Run(actionRead_.data(), changed_.data());
+                    actions_.Run(actionRead_.data(), changed_.data(), actionMemory_.data() + agent * actions_.KeptSize());
                 });
             for (std::size_t axis = 0; axis < axes.size(); ++axis) command_[row + axis] = decided_[row + axis];
             for (std::size_t index = 0; index < changed_.size(); ++index)
@@ -153,7 +156,7 @@ public:
                         Gather(layout_->observationInputs, agent, runtime::StepEnd::Running, observationRead_);
                         read = observationRead_.data();
                     }
-                    observation_.Run(read, observed_.data());
+                    observation_.Run(read, observed_.data(), observationKept_.data() + agent * observation_.KeptSize());
                     if (layout_->comparison) layout_->comparison->Add(read, own, observed_);
                 });
             present_[agent] = available[agent];
@@ -211,6 +214,12 @@ private:
         std::size_t const row = agent * layout_->axes.size();
         for (std::size_t axis = 0; axis < layout_->axes.size(); ++axis) command_[row + axis] = layout_->axes[axis].start;
         started_[agent] = 0;
+        auto const clear = [agent](std::vector<double>& memory, std::size_t size) {
+            std::fill_n(memory.begin() + static_cast<std::ptrdiff_t>(agent * size), size, 0.0);
+        };
+        clear(observationMemory_, observation_.KeptSize());
+        clear(observationKept_, observation_.KeptSize());
+        clear(actionMemory_, actions_.KeptSize());
     }
 
     /** @brief The values a zone reads for one agent, one input after the other. */
@@ -245,6 +254,9 @@ private:
             case schema::InputMoment::End:
                 *to = end == place.end ? 1.0 : 0.0;
                 break;
+            case schema::InputMoment::Memory:
+                std::copy_n((&places == &layout_->actionInputs ? actionMemory_ : observationMemory_).data() + agent * place.size, place.size, to);
+                break;
             }
             to += place.size;
         }
@@ -260,6 +272,10 @@ private:
     std::vector<double> actionRead_;
     Runner rewards_;
     std::vector<double> rewardRead_;
+    /** @brief For each agent, what the blocks of the observation kept of the last step, and what they keep of this one. */
+    std::vector<double> observationMemory_;
+    std::vector<double> observationKept_;
+    std::vector<double> actionMemory_;
     /** @brief The rows of signals of the state observed before this one. */
     std::vector<double> before_;
     /** @brief A row of the action vector for each agent: decided, given to the library, and the commands of the last step and of the one before. */

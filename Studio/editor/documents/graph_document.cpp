@@ -1092,7 +1092,10 @@ void GraphDocument::ConnectSet(std::string const& source, EditorNode& group, std
         fields.push_back(name);
         return name;
     };
-    for (std::size_t value = 0; value < columns.size(); ++value) wire(add(columns[value]), columnOf(value));
+    // A block that says who is there gives the presence, and nothing else.
+    bool const says = RequireNode(Network::Observation, source).type == schema::ComputeTypeName(schema::ComputeType::SetPresent);
+    if (says && presence) return wire(*presence, PresentColumn);
+    for (std::size_t value = 0; !says && value < columns.size(); ++value) wire(add(columns[value]), columnOf(value));
     // The networks must know which places are empty.
     if (!presence) wire(add(PresentColumn), PresentColumn);
     group.parameters["fields"] = fields;
@@ -1476,18 +1479,28 @@ bool GraphDocument::OwnedByGame(EditorNode const& node) const
         || (Replaces(node) && std::find(gameGroups_.begin(), gameGroups_.end(), GroupName(node.name)) != gameGroups_.end());
 }
 
+std::string GraphDocument::InputSource(std::string const& signal, Network network) const
+{
+    bool const said = network == Network::Rewards || (signals_.Find(signal) == nullptr && signal.find('.') != std::string::npos);
+    return said ? signal : "signal." + signal;
+}
+
 std::string GraphDocument::AddSignal(std::string const& signal, Position position, Network network)
 {
     Record();
     NetworkDocument& drawing = Mutable(network);
-    std::size_t const dot = signal.find('.');
+    // Outside the rewards, a signal of the game has its own name, which may hold dots: "flight.speed".
+    bool const ofTheGame = network != Network::Rewards && signals_.Find(signal) != nullptr;
+    std::size_t const dot = ofTheGame ? std::string::npos : signal.find('.');
     std::string const moment = dot == std::string::npos ? std::string() : signal.substr(0, dot);
     // The step before, beside the value of now, which has the name.
     bool const former = moment == "before" || moment == "previous";
     EditorNode node;
-    node.name = OwnName(drawing, signal.substr(dot == std::string::npos ? 0 : dot + 1) + (former ? "_before" : ""));
+    std::string name = signal.substr(dot == std::string::npos ? 0 : dot + 1) + (former ? "_before" : "");
+    std::replace(name.begin(), name.end(), '.', '_');
+    node.name = OwnName(drawing, name);
     node.type = schema::ComputeTypeName(schema::ComputeType::Input);
-    node.parameters["from"] = moment.empty() ? "signal." + signal : signal;
+    node.parameters["from"] = InputSource(signal, network);
     node.position = position;
     drawing.nodes.push_back(node);
     return node.name;

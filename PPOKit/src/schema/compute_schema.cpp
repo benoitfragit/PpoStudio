@@ -55,7 +55,11 @@ std::vector<Rule> const& Rules()
         {ComputeType::Add, "add", {"a", "b"}, true}, {ComputeType::Absolute, "abs", {"value"}, true},
         {ComputeType::SquareRoot, "sqrt", {"value"}, true}, {ComputeType::HyperbolicTangent, "tanh", {"value"}, true},
         {ComputeType::ArcTangent, "atan2", {"y", "x"}, true}, {ComputeType::Minimum, "min", {"a", "b"}, true},
-        {ComputeType::Maximum, "max", {"a", "b"}, true}, {ComputeType::SetPresent, "set_present", {"value"}, false},
+        {ComputeType::Maximum, "max", {"a", "b"}, true}, {ComputeType::Exponential, "exp", {"value"}, true},
+        {ComputeType::Logarithm, "log", {"value"}, true}, {ComputeType::Dot, "dot", {"a", "b"}, true},
+        {ComputeType::Delay, "delay", {"value"}, true}, {ComputeType::Change, "change", {"value"}, true},
+        {ComputeType::Smooth, "smooth", {"value"}, true}, {ComputeType::Total, "total", {"value"}, true},
+        {ComputeType::SetPresent, "set_present", {"value"}, false},
         {ComputeType::SetCount, "set_count", {"value"}, false}, {ComputeType::SetSum, "set_sum", {"value"}, true},
         {ComputeType::SetMean, "set_mean", {"value"}, true}, {ComputeType::SetMinimum, "set_min", {"value"}, true},
         {ComputeType::SetMaximum, "set_max", {"value"}, true}, {ComputeType::SetNearest, "set_nearest", {"value", "distance"}, true}};
@@ -136,6 +140,8 @@ ComputeBlock ReadBlock(std::string const& name, Json const& node, std::string co
     std::set<std::string> keys{"type"};
     if (block.type == ComputeType::Select) keys.insert(node.contains("names") ? "names" : "indices");
     if (HasOtherwise(block.type)) keys.insert("otherwise");
+    if (block.type == ComputeType::Delay) keys.insert("steps");
+    if (block.type == ComputeType::Smooth) keys.insert("keep");
     if (rule->computes) keys.insert("precision");
     if (rule->computes) keys.insert(rule->ports.begin(), rule->ports.end());
     detail::RequireKnownKeys(node, keys, path, errors);
@@ -161,6 +167,21 @@ ComputeBlock ReadBlock(std::string const& name, Json const& node, std::string co
         block.otherwise = detail::RequireFiniteNumber(node.at("otherwise"), otherwisePath, errors);
         if (block.single && std::fabs(block.otherwise) > static_cast<double>(std::numeric_limits<float>::max()))
             errors.Fail(otherwisePath, "too large for \"precision\": \"float\"");
+    }
+    if (node.contains("steps"))
+    {
+        std::string const stepsPath = ChildPath(path, "steps");
+        double const steps = detail::RequireFiniteNumber(node.at("steps"), stepsPath, errors);
+        if (steps < 1.0 || steps > static_cast<double>(LongestDelay) || steps != std::floor(steps))
+            errors.Fail(stepsPath, "expected a whole number of steps, from 1 to " + std::to_string(LongestDelay));
+        block.steps = static_cast<std::size_t>(steps);
+    }
+    if (block.type == ComputeType::Smooth)
+    {
+        std::string const keepPath = ChildPath(path, "keep");
+        if (!node.contains("keep")) errors.Fail(keepPath, "missing: the part of its last value it keeps, e.g. 0.9");
+        block.keep = detail::RequireFiniteNumber(node.at("keep"), keepPath, errors);
+        if (block.keep < 0.0 || block.keep >= 1.0) errors.Fail(keepPath, "expected a number from 0 to less than 1");
     }
     if (block.type == ComputeType::Select && node.contains("names"))
     {
@@ -347,6 +368,8 @@ void InferSize(ComputeBlock& block, std::vector<ComputeBlock> const& blocks, std
     if (block.type >= ComputeType::SetPresent)
         for (ComputePort const& port : block.ports)
             if (!port.source || !blocks[*port.source].entities) errors.Fail(ChildPath(path, port.name), "expected a set of entities");
+    if (Remembers(block.type) && block.entities)
+        errors.Fail(path, "remembers one value, and an entity may change its place at any step: gather the set first, e.g. with a set_mean");
     switch (block.type)
     {
     case ComputeType::Concat:
@@ -391,6 +414,11 @@ void InferSize(ComputeBlock& block, std::vector<ComputeBlock> const& blocks, std
     case ComputeType::Length:
         block.size = 1;
         break;
+    case ComputeType::Dot:
+        for (std::size_t port = 0; port < sizes.size(); ++port)
+            if (sizes[port] != 1) requireSize(port, widest);
+        block.size = 1;
+        break;
     case ComputeType::ToBodyFrame:
         requireSize(0, 3);
         for (std::size_t angle = 1; angle < 4; ++angle) requireSize(angle, 1);
@@ -420,6 +448,7 @@ void InferSize(ComputeBlock& block, std::vector<ComputeBlock> const& blocks, std
         if (!isFlag(0)) errors.Fail(ChildPath(path, "condition"), "expected a flag: a flag of the game, less or greater");
         block.flag = isFlag(1) && isFlag(2);
     }
+    if (Remembers(block.type)) budget += block.size * block.steps;
     budget += (total + block.size) * std::max<std::size_t>(1, block.capacity);
     if (GathersEntities(block.type))
     {
@@ -627,6 +656,27 @@ std::vector<SignalSpec> SignalsRead(std::vector<ComputeBlock>& blocks, std::vect
     return signals;
 }
 
+/** @brief One more input for the blocks that remember: whether there was a step before, then what each of them kept. */
+void AddMemory(std::vector<ComputeBlock>& blocks, std::vector<SignalSpec>& signals, std::vector<ZoneInput>& inputs)
+{
+    SignalSpec memory;
+    memory.name = MemorySignal;
+    memory.kind = SignalKind::Vector;
+    for (ComputeBlock& block : blocks)
+    {
+        if (!Remembers(block.type)) continue;
+        block.signal = signals.size();
+        block.memory = memory.size;
+        memory.size += block.size * block.steps;
+    }
+    if (memory.size == 1) return;
+    signals.push_back(std::move(memory));
+    ZoneInput input;
+    input.moment = InputMoment::Memory;
+    input.name = MemorySignal;
+    inputs.push_back(std::move(input));
+}
+
 ZoneInput InputOf(SignalSpec const& signal, TaskSchema const& task)
 {
     static std::map<std::string, InputMoment> const moments{{"signal", InputMoment::Now}, {"before", InputMoment::Before},
@@ -683,6 +733,7 @@ ComputeActions ReadActions(Json const& zone, SignalCatalog const& game, TaskSche
     }
     actions.signals = SignalsRead(actions.blocks, outputs, catalog, "actions", "command", errors);
     for (SignalSpec const& signal : actions.signals) actions.inputs.push_back(InputOf(signal, task));
+    AddMemory(actions.blocks, actions.signals, actions.inputs);
     return actions;
 }
 
@@ -696,6 +747,9 @@ ComputeRewards ReadRewards(Json const& zone, SignalCatalog const& game, TaskSche
     rewards.blocks = ReadBlocks(zone, "rewards",
         {catalog, "\"before.<signal>\", \"after.<signal>\", \"action.<name>\", \"command.<name>\", \"previous.<name>\", \"end.terminated\" or \"end.truncated\""},
         errors);
+    for (ComputeBlock const& block : rewards.blocks)
+        if (Remembers(block.type))
+            errors.Fail("rewards.nodes." + block.name, "a reward remembers nothing: read \"before.<signal>\", or show the value in the observation");
     std::string const channelsPath = "rewards.channels";
     if (!zone.contains("channels")) errors.Fail(channelsPath, "missing, e.g. { \"Speed\": { \"from\": \"speed\", \"weight\": 1 } }");
     detail::RequireObject(zone.at("channels"), channelsPath, errors);
@@ -746,6 +800,11 @@ ComputeRewards ReadRewards(Json const& zone, SignalCatalog const& game, TaskSche
 }
 
 } // namespace
+
+bool Remembers(ComputeType type) noexcept
+{
+    return type == ComputeType::Delay || type == ComputeType::Change || type == ComputeType::Smooth || type == ComputeType::Total;
+}
 
 char const* ComputeTypeName(ComputeType type) noexcept
 {
@@ -830,6 +889,7 @@ ComputeSchema ParseCompute(std::string_view text, std::string_view sourceName, T
         schema.inputs.push_back(InputOf(signal, native));
         if (schema.inputs.back().moment == InputMoment::Now) signal.name = schema.inputs.back().name;
     }
+    AddMemory(schema.blocks, schema.signals, schema.inputs);
     if (root.contains("rewards")) schema.rewards = ReadRewards(root.at("rewards"), schema.catalog, native, errors);
     if (root.contains("actions")) schema.actions = ReadActions(root.at("actions"), schema.catalog, native, errors);
     return schema;

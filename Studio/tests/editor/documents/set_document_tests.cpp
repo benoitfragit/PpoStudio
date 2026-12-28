@@ -167,6 +167,39 @@ void RecordedPlaces()
     Check(row[aside] == 0.0 && row.back() == 7.0, "and nothing is written beyond");
 }
 
+/** @brief A name of the game with a dot is not a moment, and who is there goes in a group by itself. */
+void NamesAndPresence()
+{
+    Json signals = Json::parse(Signals);
+    signals["signals"].push_back({{"name", "flight.speed"}, {"kind", "number"}});
+    editor::GraphDocument document = Open();
+    document.SetSignals(signals.dump());
+    std::string const speed = document.AddSignal("flight.speed", {});
+    std::string const group = document.AddGroup({});
+    document.Connect(Network::Observation, speed, group, editor::MorePort);
+    editor::Validation const dotted = document.Validate(Game);
+    Check(dotted.valid, "a signal whose name has a dot is read: " + dotted.message);
+    Check(document.ObservationJson().find("\"signal.flight.speed\"") != std::string::npos, "by its whole name");
+    std::string const calm = document.AddComputation(ComputeType::Smooth, {});
+    document.Connect(Network::Observation, speed, calm, "value");
+    document.Connect(Network::Observation, calm, group, editor::MorePort);
+    editor::Validation const smooth = document.Validate(Game);
+    Check(smooth.valid, "a block that remembers can be added as it is: " + smooth.message);
+
+    std::string const rocks = document.AddSignal("rocks", {});
+    std::string const present = document.AddComputation(ComputeType::SetPresent, {});
+    document.Connect(Network::Observation, rocks, present, "value");
+    std::string const there = document.AddGroup({});
+    document.Connect(Network::Observation, present, there, editor::MorePort);
+    editor::Validation const done = document.Validate(Game);
+    Check(done.valid, "who is there makes a group: " + done.message);
+    if (done.valid)
+    {
+        auto const& made = done.computedTask->observation.groups.back();
+        Check(made.isSet && made.capacity == 5 && made.features == 1, "of five places of one value");
+    }
+}
+
 } // namespace
 
 int main()
@@ -176,6 +209,7 @@ int main()
         TheFileIsKept();
         DrawnByGestures();
         RecordedPlaces();
+        NamesAndPresence();
     }
     catch (std::exception const& error)
     {

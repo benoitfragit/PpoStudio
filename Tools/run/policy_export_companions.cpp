@@ -484,6 +484,11 @@ constexpr char TestPrevious[] = R"(        if (@p_test_@z_started[row]) {
             state.started = 1;
         }
 )";
+/** @brief What the blocks kept, all zeros in a new episode. */
+constexpr char TestKept[] = R"(        for (size_t value = 0U; value < @kU; ++value) {
+            state.@a[value] = @p_test_@z_kept[row][value];
+        }
+)";
 
 std::string Grouped(std::uint64_t value)
 {
@@ -577,9 +582,9 @@ std::string detail::PolicyTestSource(PolicyExportModel const& model, std::string
     std::string const rows = std::to_string(computed.observation.steps);
     std::string const commandRows = std::to_string(computed.commands.steps);
     ExportedInputs const inputs = model.computation == nullptr ? ExportedInputs{} : PlaceInputs(*model.computation);
-    auto const stateOf = [&](std::string const& zone, bool remembers) {
-        std::string const text = std::string(TestState) + (remembers ? TestPrevious : "");
-        return Replaced(Replaced(Replaced(text, "@z", zone), "@p", model.prefix), "@P", upper);
+    auto const stateOf = [&](std::string const& zone, std::string const& array, bool remembers, std::size_t kept) {
+        std::string const text = std::string(TestState) + (remembers ? TestPrevious : "") + (kept != 0 ? TestKept : "");
+        return Replaced(Replaced(Replaced(Replaced(Replaced(text, "@a", array), "@k", std::to_string(kept)), "@z", zone), "@p", model.prefix), "@P", upper);
     };
     std::map<std::string, std::string> const marks = {
         {"@observe", computed.observation.steps == 0 ? "" : "    failures += " + model.prefix + "_test_observe(largest_difference);\n"},
@@ -587,8 +592,8 @@ std::string detail::PolicyTestSource(PolicyExportModel const& model, std::string
                 + (computed.commands.steps == 0 ? "" : ", " + commandRows + " computed commands")},
         {"@m", rows}, {"@n", std::to_string(computed.observation.steps == 0 ? 0 : computed.observation.values.size() / computed.observation.steps)},
         {"@order", computed.commands.steps == 0 ? "" : "    failures += " + model.prefix + "_test_command(largest_difference);\n"},
-        {"@c", commandRows}, {"@before", inputs.ObservationRemembers() ? stateOf("observe", true) : ""},
-        {"@given", inputs.ObservationRemembers() ? "&state, " : ""}, {"@start", stateOf("command", inputs.Remembers())},
+        {"@c", commandRows}, {"@before", inputs.ObservationTakesState() ? stateOf("observe", "observed", inputs.ObservationReadsCommand(), inputs.observationKept) : ""},
+        {"@given", inputs.ObservationTakesState() ? "&state, " : ""}, {"@start", stateOf("command", "sent", inputs.ReadsCommand(), inputs.actionsKept)},
         {"@call", sequence.steps == 0 ? "" : "    failures += " + model.prefix + "_test_decisions(largest_difference);\n"},
         {"@h", headerName}, {"@t", StemOf(headerName) + "_test"}, {"@s", std::to_string(sequence.steps)},
         {"@e", std::to_string(sequence.episodeSteps)}, {"@p", model.prefix}, {"@P", upper}};
@@ -620,9 +625,13 @@ std::string detail::PolicyTestSource(PolicyExportModel const& model, std::string
     }
     // A row for each step: the signals, then what the state of the agent holds. An array of C has one value at least.
     std::string const signalSize = inputs.signalSize == 0 ? "1" : upper + "_SIGNAL_SIZE";
-    auto const writeInputs = [&](std::string const& signals, std::string const& zone, ComputationTestSequence const& rowsOf, bool remembers) {
+    auto const writeInputs = [&](std::string const& signals, std::string const& zone, ComputationTestSequence const& rowsOf, bool remembers, std::size_t kept) {
         WriteTable(out, model.prefix + signals, signalSize, std::max<std::size_t>(inputs.signalSize, 1),
             inputs.signalSize == 0 ? std::vector<double>(rowsOf.steps, 0.0) : rowsOf.signals);
+        if (kept != 0)
+        {
+            WriteTable(out, model.prefix + "_test_" + zone + "_kept", std::to_string(kept), kept, rowsOf.kept);
+        }
         if (!remembers)
         {
             return;
@@ -638,7 +647,7 @@ std::string detail::PolicyTestSource(PolicyExportModel const& model, std::string
     if (computed.observation.steps != 0)
     {
         std::vector<std::size_t> const places = ComputedPlaces(model.computation->observation, *model.task);
-        writeInputs("_test_signals", "observe", computed.observation, inputs.ObservationRemembers());
+        writeInputs("_test_signals", "observe", computed.observation, inputs.ObservationReadsCommand(), inputs.observationKept);
         WriteTable(out, model.prefix + "_test_computed", std::to_string(places.size()), places.size(), computed.observation.values);
         out << "static const size_t " << model.prefix << "_test_computed_at[" << places.size() << "] = {";
         for (std::size_t value = 0; value < places.size(); ++value)
@@ -649,7 +658,7 @@ std::string detail::PolicyTestSource(PolicyExportModel const& model, std::string
     }
     if (computed.commands.steps != 0)
     {
-        writeInputs("_test_command_signals", "command", computed.commands, inputs.Remembers());
+        writeInputs("_test_command_signals", "command", computed.commands, inputs.ReadsCommand(), inputs.actionsKept);
         WriteTable(out, model.prefix + "_test_command_actions", upper + "_ACTION_SIZE", model.task->actionSize, computed.commands.actions);
         WriteTable(out, model.prefix + "_test_commands", upper + "_ACTION_SIZE", model.task->actionSize, computed.commands.values);
         out << expand(TestCommand);

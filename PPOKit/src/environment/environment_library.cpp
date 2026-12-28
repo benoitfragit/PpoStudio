@@ -8,6 +8,7 @@
 
 #include "ppokit/component/native_module.hpp"
 #include "ppokit/environment/python_game.hpp"
+#include "ppokit/runtime/potential_shaping.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
@@ -399,9 +400,14 @@ void Environment::Reward(runtime::StepEnd end, double* rewards, double* rewardCh
     {
         double const* const row = rewardChannels + agent * channels;
         double given = 0.0;
-        for (std::size_t channel = 0; channel < written; ++channel) given += row[channel];
-        // A game may bound its total: the bound would hold for its own rewards alone, without a word.
-        if (std::abs(given - rewards[agent]) > 1e-9 * std::max(1.0, std::abs(given)))
+        double magnitude = 1.0;
+        for (std::size_t channel = 0; channel < written; ++channel)
+        {
+            given += row[channel];
+            magnitude += std::abs(row[channel]);
+        }
+        // A game that adds in float is as far from them as PotentialShaping allows. A game may bound its total: the bound would hold for its own rewards alone, without a word.
+        if (std::abs(given - rewards[agent]) > runtime::PotentialShaping::ChannelSumTolerance * magnitude)
             throw std::runtime_error("the game bounds its total reward (" + std::to_string(rewards[agent]) + " for channels that add up to "
                 + std::to_string(given) + "): it cannot be mixed with rewards computed in Studio");
     }

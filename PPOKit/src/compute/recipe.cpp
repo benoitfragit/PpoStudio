@@ -154,6 +154,26 @@ private:
             return direct(Operation::Minimum);
         case ComputeType::Maximum:
             return direct(Operation::Maximum);
+        case ComputeType::Exponential:
+            return direct(Operation::Exponential);
+        case ComputeType::Logarithm:
+            return direct(Operation::Logarithm);
+        case ComputeType::Dot:
+        {
+            Values left;
+            Values right;
+            for (std::size_t index = 0; index < std::max(in[0].size(), in[1].size()); ++index)
+            {
+                left.push_back(at(0, index));
+                right.push_back(at(1, index));
+            }
+            return {Dot(left, right)};
+        }
+        case ComputeType::Delay:
+        case ComputeType::Change:
+        case ComputeType::Smooth:
+        case ComputeType::Total:
+            return each([&](std::size_t k) { return Remember(at(0, k), k); });
         case ComputeType::Clamp:
             return direct(Operation::Clamp);
         case ComputeType::Less:
@@ -183,6 +203,41 @@ private:
         std::uint32_t const term = (*this)(operation, a, b, c);
         recipe_.terms[term].watch = watch;
         return term;
+    }
+
+    /** @brief One value of a block that remembers. At the first step, all it could have kept is the value it reads. */
+    std::uint32_t Remember(std::uint32_t value, std::size_t index)
+    {
+        auto const signal = static_cast<std::uint32_t>(block_.signal);
+        std::uint32_t const follows = recipe_.AddSignal(signal, 0, name_);
+        // Written by the block, not by its author: whoever compares the sides played is not asked for a first step.
+        auto const unlessFirst = [&](std::uint32_t then, std::uint32_t first) { return Watched(Watch::Nothing, Operation::Choose, follows, then, first); };
+        std::size_t const place = block_.memory + index * block_.steps;
+        if (recipe_.kept.empty()) recipe_.kept.push_back(recipe_.AddConstant(1.0, name_));
+        recipe_.kept.resize(std::max(recipe_.kept.size(), place + block_.steps));
+        if (block_.type == ComputeType::Delay)
+        {
+            // The last value first: each one goes a place further at every step.
+            std::uint32_t given = value;
+            for (std::size_t step = 0; step < block_.steps; ++step)
+            {
+                recipe_.kept[place + step] = given;
+                given = unlessFirst(recipe_.AddSignal(signal, static_cast<std::uint32_t>(place + step), name_), value);
+            }
+            return given;
+        }
+        std::uint32_t const last = recipe_.AddSignal(signal, static_cast<std::uint32_t>(place), name_);
+        if (block_.type == ComputeType::Change)
+        {
+            recipe_.kept[place] = value;
+            return (*this)(Operation::Subtract, value, unlessFirst(last, value));
+        }
+        std::uint32_t const next = block_.type == ComputeType::Total
+            ? (*this)(Operation::Add, last, value)
+            : (*this)(Operation::Add, (*this)(Operation::Multiply, Constant(block_.keep), last),
+                  (*this)(Operation::Multiply, Constant(1.0 - block_.keep), value));
+        recipe_.kept[place] = unlessFirst(next, value);
+        return recipe_.kept[place];
     }
 
     /**
@@ -488,6 +543,8 @@ std::optional<std::uint64_t> ComputationHash(Recipe const& recipe)
         if (group.capacity != 0) canonical += " set " + std::to_string(group.capacity);
         for (std::size_t index = 0; index < group.outputs; ++index) canonical += " " + digests[recipe.outputs[output++].term];
     }
+    if (!recipe.kept.empty()) canonical += " kept";
+    for (std::uint32_t const term : recipe.kept) canonical += " " + digests[term];
     return HashOf(canonical);
 }
 
