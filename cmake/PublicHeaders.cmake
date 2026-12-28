@@ -10,6 +10,7 @@ set(PPOSTUDIO_PUBLIC_HEADERS
     # Write a game.
     ppokit/environment/sdk.hpp
     ppokit/environment/signals.hpp
+    ppokit/environment/media.hpp
     ppokit/environment/run_profile.h
     ppokit/runtime/step_end.hpp
     ppokit/runtime/step_outcome.hpp

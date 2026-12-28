@@ -2093,6 +2093,26 @@ void GraphEditorView::DrawNodeEditing(editor::EditorNode const& node)
     }
     ImGui::Spacing();
     DrawParameters(node);
+    if (auto const* group = editor::MediaGroup(task_, network_, node))
+    {
+        ImGui::Spacing();
+        if (mediaPanel_.Draw(*group))
+        {
+            // Adding a block can invalidate the reference to the input.
+            std::string const input = node.name;
+            std::string output;
+            if (Apply("inserted blocks after " + input, [&] {
+                    output = editor::InsertMediaInput(document_, network_, input, game_, mediaPanel_.Settings(),
+                        20.F * ImGui::GetFontSize());
+                }))
+            {
+                SelectNode(output);
+                ClosePanel();
+                FitCanvas();
+            }
+            return;
+        }
+    }
     ImGui::Spacing();
     if (ImGui::Button("Remove block"))
     {

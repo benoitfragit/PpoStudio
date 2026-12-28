@@ -89,6 +89,11 @@ target_compile_definitions(PPOKitGraphDocumentTests PRIVATE
 add_dependencies(PPOKitGraphDocumentTests ppokit_test_components)
 add_test(NAME PPOKitGraphDocumentTests COMMAND PPOKitGraphDocumentTests)
 
+# Image, video and text after an input, as one edit.
+add_executable(PPOKitMediaInputTests editor/documents/media_input_tests.cpp)
+target_link_libraries(PPOKitMediaInputTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitMediaInputTests COMMAND PPOKitMediaInputTests)
+
 # The names of the values a Select block chooses from.
 add_executable(PPOKitFeatureNamesTests editor/documents/feature_names_tests.cpp)
 target_link_libraries(PPOKitFeatureNamesTests PRIVATE PPOKit::Editor)

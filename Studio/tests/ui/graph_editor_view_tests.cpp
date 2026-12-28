@@ -267,7 +267,11 @@ void DrawsConvolution(HeadlessImGui& imgui, schema::TaskSchema const& task)
     Check(view.LastValidation().actorLayouts.count(scan) == 1
             && view.LastValidation().actorLayouts.at(scan) == "8 filters x 61 positions",
         "the view knows how to read the output of the Conv 1D");
-    Check(view.Document().GraphJson() == graph, "drawing a Conv 1D and its settings does not modify the graph");
+    view.OpenSettings(lidar);
+    imgui.Frame(view);
+    Check(imgui.FrameText(view).find("Image, video or text...") != std::string::npos,
+        "a plain observation input offers the media settings");
+    Check(view.Document().GraphJson() == graph, "opening input and convolution settings does not modify the graph");
 
     auto broken = editor::GraphDocument::Open(graph);
     broken.SetParameter(Network::Actor, scan, "channels", 2);

@@ -16,6 +16,7 @@ add_library(ppokit_studio_view STATIC
     app/file_dialogs.cpp
     views/overview_view.cpp
     views/graph_editor_view.cpp
+    views/media_panel.cpp
     views/select_panel.cpp
     views/observation_panel.cpp
     views/team_critic_panel.cpp
