@@ -404,6 +404,14 @@ std::string ShapeText(editor::Validation const& validation, Network network, std
     return shape == shapes.end() ? std::string() : graph::Describe(shape->second);
 }
 
+/** @brief Whether the last validation knows the output of `node` as a set (a select reads what it gives). */
+bool GivesASet(editor::Validation const& validation, Network network, std::string const& node)
+{
+    auto const& shapes = network == Network::Critic ? validation.criticShapes : validation.actorShapes;
+    auto const shape = shapes.find(node);
+    return network != Network::Observers && shape != shapes.end() && shape->second.kind == graph::SignalKind::Set;
+}
+
 /** @brief How to read the output of a node that lays it out ("8 filters x 36 positions"), or nothing. */
 std::string LayoutText(editor::Validation const& validation, Network network, std::string const& node)
 {
@@ -610,6 +618,15 @@ void GraphEditorView::DrawToolbar()
     ImGui::EndDisabled();
     hotspots_.remove = ItemCenter();
     ItemTooltip("Remove the selected block and its connections (Del).");
+    if (network_ == Network::Critic && (editor::IsTeamTask(task_) || !document_.TeamCritic().is_null()))
+    {
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Border, ShownPanel() == Panel::Team ? PrimaryAccent : FrameOutline);
+        if (ImGui::Button("Team critic")) ToggleTeamPanel();
+        ImGui::PopStyleColor();
+        hotspots_.teamCritic = ItemCenter();
+        ItemTooltip("What this critic sees of the whole team.");
+    }
     ImGui::SameLine(0.F, ImGui::GetFontSize());
     if (IconButton("undo", StudioIcon::Undo, "Undo (Ctrl+Z)", editable && document_.CanUndo()))
     {
@@ -1078,7 +1095,9 @@ void GraphEditorView::DrawNode(std::size_t index)
         int const pin = InputPinBase + static_cast<int>(pins_.inputs.size());
         pins_.inputs.push_back({index, port, ImVec2()});
         // A set of entities is told by the shape of its pin (a square), not by a color.
-        bool const set = info != nullptr ? IsSetPort(info->type, port) : IsComponentSetPort(component, port);
+        bool const set = info == nullptr ? IsComponentSetPort(component, port)
+            : info->type == schema::BlockType::Select ? GivesASet(validation_, network_, node.name)
+                                                      : IsSetPort(info->type, port);
         ImNodes::PushColorStyle(ImNodesCol_Pin, PinColor(pin, index));
         ImNodes::BeginInputAttribute(pin, set ? ImNodesPinShape_QuadFilled : ImNodesPinShape_CircleFilled);
         bool const faultyPort = faulty && validation_.field == port;
@@ -1368,9 +1387,9 @@ void GraphEditorView::ShowNetwork(editor::Network network)
     network_ = network;
     nodeSelectRequest_.reset();
     wireSelectRequest_.reset();
-    // The settings shown belong to a block of the network left: the panel returns to the Blocks, or closes.
+    // What is shown belongs to the network left: the panel returns to the Blocks, or closes.
     pages_.erase(std::remove_if(pages_.begin(), pages_.end(),
-                     [](PanelPage const& page) { return page.kind == Panel::Settings; }),
+                     [](PanelPage const& page) { return page.kind != Panel::Blocks; }),
         pages_.end());
     restoreBlocksScroll_ = !pages_.empty();
 }
@@ -1385,6 +1404,18 @@ void GraphEditorView::ToggleBlocksPanel()
     CommitPendingNumber();
     pages_.assign(1, PanelPage{Panel::Blocks, network_, {}});
     restoreBlocksScroll_ = true;
+}
+
+void GraphEditorView::ToggleTeamPanel()
+{
+    if (ShownPanel() == Panel::Team)
+    {
+        PanelBack();
+        return;
+    }
+    ShowNetwork(Network::Critic);
+    CommitPendingNumber();
+    pages_.push_back(PanelPage{Panel::Team, Network::Critic, {}});
 }
 
 void GraphEditorView::OpenSettings(std::string name)
@@ -1421,7 +1452,7 @@ std::string GraphEditorView::BackLabel() const
         PanelPage const& page = pages_[index - 1];
         if (PageExists(page))
         {
-            return page.kind == Panel::Blocks ? std::string("Blocks") : page.node;
+            return page.kind == Panel::Settings ? page.node : (page.kind == Panel::Team ? "Team critic" : "Blocks");
         }
     }
     return {};
@@ -1624,7 +1655,7 @@ void GraphEditorView::DrawPanel()
         ItemTooltip("Back to what this panel showed before (Esc).");
         ImGui::SameLine();
     }
-    std::string title = "Blocks";
+    std::string title = page.kind == Panel::Team ? "Team critic" : "Blocks";
     if (page.kind == Panel::Settings)
     {
         editor::EditorNode const* const node = FindNode(page.node);
@@ -1649,6 +1680,10 @@ void GraphEditorView::DrawPanel()
         // Leaving the settings applies the number being typed there.
         CommitPendingNumber();
         DrawBlocksPage();
+    }
+    else if (page.kind == Panel::Team)
+    {
+        DrawTeamPage();
     }
     else
     {
@@ -1758,6 +1793,21 @@ void GraphEditorView::DrawMiniBlock(BlockOffer const& offer, std::size_t index)
     if (offer.output)
     {
         drawList.AddCircleFilled(ImVec2(bottomRight.x, corner.y + height * 0.5F), pin, pinColor);
+    }
+}
+
+void GraphEditorView::DrawTeamPage()
+{
+    if (!teamForm_)
+    {
+        teamForm_ = editor::ReadTeamCriticForm(document_, task_);
+    }
+    ImGui::BeginDisabled(ReadOnly());
+    std::optional<nlohmann::ordered_json> const changes = teamPanel_.Draw(*teamForm_);
+    ImGui::EndDisabled();
+    if (changes)
+    {
+        Apply("changed the team critic", [&]() { document_.SetTeamCritic(*changes); });
     }
 }
 
@@ -1946,25 +1996,7 @@ void GraphEditorView::DrawParameters(editor::EditorNode const& node)
     }
     if (info->type == schema::BlockType::Select)
     {
-        std::string const current = FormatIndices(node.parameters.value("indices", nlohmann::ordered_json::array()));
-        if (std::string(indicesBuffer_.data()) != current && !ImGui::IsAnyItemActive())
-        {
-            CopyToBuffer(indicesBuffer_, current);
-        }
-        if (ImGui::InputText("Indices", indicesBuffer_.data(), indicesBuffer_.size(),
-                ImGuiInputTextFlags_EnterReturnsTrue))
-        {
-            std::optional<nlohmann::ordered_json> const indices = ParseIndices(indicesBuffer_.data());
-            if (indices)
-            {
-                setParameter("indices", *indices);
-            }
-            else
-            {
-                message_ = "Indices: write non-negative integers separated by commas, e.g. 0, 3, 4";
-            }
-        }
-        Explain("Features kept from the input vector, in output order, e.g. 0, 3, 4. Press Enter to apply.");
+        DrawSelection(node);
     }
     if (info->type == schema::BlockType::MaskedAttention)
     {
@@ -1979,6 +2011,41 @@ void GraphEditorView::DrawParameters(editor::EditorNode const& node)
     {
         DrawShare(node);
     }
+}
+
+void GraphEditorView::DrawSelection(editor::EditorNode const& node)
+{
+    std::string const name = node.name;
+    auto const setIndices = [&](nlohmann::ordered_json const& indices) {
+        Apply("changed " + name, [&]() { document_.SetParameter(network_, name, "indices", indices); });
+    };
+    std::vector<editor::FeatureName> const names = editor::InputFeatureNames(document_, task_, network_, name);
+    std::optional<std::vector<std::size_t>> const kept = editor::SelectedIndices(node);
+    if (!names.empty() && kept)
+    {
+        std::optional<std::vector<std::size_t>> const chosen = selectPanel_.Draw(name, names, *kept);
+        if (chosen) setIndices(*chosen);
+        return;
+    }
+    // Nothing names the values: they are chosen by number.
+    std::string const current = FormatIndices(node.parameters.value("indices", nlohmann::ordered_json::array()));
+    if (std::string(indicesBuffer_.data()) != current && !ImGui::IsAnyItemActive())
+    {
+        CopyToBuffer(indicesBuffer_, current);
+    }
+    if (ImGui::InputText("Indices", indicesBuffer_.data(), indicesBuffer_.size(), ImGuiInputTextFlags_EnterReturnsTrue))
+    {
+        std::optional<nlohmann::ordered_json> const indices = ParseIndices(indicesBuffer_.data());
+        if (indices)
+        {
+            setIndices(*indices);
+        }
+        else
+        {
+            message_ = "Indices: write non-negative integers separated by commas, e.g. 0, 3, 4";
+        }
+    }
+    Explain("Values kept from the input, in output order, e.g. 0, 3, 4. Of a set: columns. Press Enter to apply.");
 }
 
 void GraphEditorView::DrawActivation(editor::EditorNode const& node)
@@ -2375,9 +2442,13 @@ std::string GraphEditorView::ValidationText() const
     {
         return {};
     }
+    if (validation_.teamCritic && !validation_.field.empty())
+    {
+        return "Team critic, " + validation_.field + ": " + validation_.detail + ".";
+    }
     if (!validation_.network || validation_.node.empty() || validation_.detail.empty())
     {
-        // Not about one block: the message of the validation says where.
+        // Not about one block of the drawing: the message of the validation says where.
         return validation_.message;
     }
     // The block is named; its network too when it is not the one shown.
@@ -2415,7 +2486,7 @@ void GraphEditorView::DrawStatus()
     {
         std::string const problem = ValidationText();
         StatusLine(editor::Health::Watch, problem.c_str(), unsaved.empty() ? nullptr : unsaved.c_str());
-        if (validation_.network && !validation_.node.empty())
+        if (validation_.teamCritic || (validation_.network && !validation_.node.empty()))
         {
             ImGui::SameLine();
             if (ImGui::TextLink("Show"))
@@ -2478,6 +2549,11 @@ void GraphEditorView::HandleShortcuts()
 
 void GraphEditorView::ShowProblem()
 {
+    if (validation_.teamCritic)
+    {
+        if (ShownPanel() != Panel::Team) ToggleTeamPanel();
+        return;
+    }
     if (validation_.valid || !validation_.network || validation_.node.empty())
     {
         return;
@@ -2645,7 +2721,7 @@ void GraphEditorView::SetTask(schema::TaskSchema task)
 void GraphEditorView::Changed()
 {
     fileRemoved_ = false;
-    validation_ = document_.Validate(task_);
+    Revalidate();
     positionsStale_ = {true, true, true};
     RefreshDirty();
 }

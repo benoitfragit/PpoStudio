@@ -941,6 +941,9 @@ private:
         case BlockType::SetAttention:
             output.mask = EmitSetAttention(index, block, buffer, output.array);
             break;
+        case BlockType::Select:
+            output.mask = EmitSelectOfASet(block, output);
+            break;
         default:
             throw PolicyExportError("export: block " + DescribeBlock(block) + " is not supported");
         }
@@ -961,6 +964,22 @@ private:
             entities += source.capacity;
         }
         return mask;
+    }
+
+    /** @brief The same columns of every entity: graph::SelectNode; the mask is the input's. */
+    std::string EmitSelectOfASet(BlockSpec const& block, Output const& values)
+    {
+        Output const& source = Source(block, 0);
+        auto const column = [](Output const& set, std::size_t index) {
+            return set.array + "[(entity * " + Count(set.width) + ") + " + Count(set.offset + index) + "]";
+        };
+        body_ << Indent << "for (size_t entity = 0U; entity < " << Count(source.capacity) << "; ++entity) {\n";
+        for (std::size_t index = 0; index < block.indices.size(); ++index)
+        {
+            body_ << Indent << "    " << column(values, index) << " = " << column(source, block.indices[index]) << ";\n";
+        }
+        body_ << Indent << "}\n";
+        return source.mask;
     }
 
     /** @brief The dense layer of every present entity (graph::EntityEncoder); the mask is the input's. */

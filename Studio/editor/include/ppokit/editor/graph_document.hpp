@@ -95,6 +95,8 @@ struct Validation final
     std::string field;
     /** @brief Faulty wire (index in NetworkDocument::edges), if the error is on a wire. */
     std::optional<std::size_t> edge;
+    /** @brief The error is in the "team_critic" section; `field` is then the key at fault, if one is. */
+    bool teamCritic = false;
     /** @brief Inferred output shape of every node, when the graph is valid. */
     std::map<std::string, graph::Shape> actorShapes;
     std::map<std::string, graph::Shape> criticShapes;
@@ -267,6 +269,17 @@ public:
     std::vector<std::string> const& ComponentReferences() const noexcept { return components_; }
     /** @brief The "team_critic" section of a team (MAPPO) graph, as written; null when absent. */
     nlohmann::ordered_json const& TeamCritic() const noexcept { return teamCritic_; }
+    /**
+     * @brief Sets keys of the "team_critic" section as one undo step; a null value removes its key.
+     * @param changes Object of key to value, e.g. {"features": "embed"}; null removes the section. A
+     *        section is made when there is none, its keys in the order the parser reads them.
+     */
+    void SetTeamCritic(nlohmann::ordered_json const& changes);
+    /**
+     * @brief The actor blocks the section may name (schema::TeamCriticBlocks).
+     * @throws schema::SchemaError when the actor is not valid.
+     */
+    std::vector<schema::TeamCriticBlock> TeamCriticBlocks(schema::TaskSchema const& task) const;
     /**
      * @brief Says that the common team learner trains this graph: Validate then asks for the
      *        "team_critic" section of a team. A program with its own trainer has no need for it.

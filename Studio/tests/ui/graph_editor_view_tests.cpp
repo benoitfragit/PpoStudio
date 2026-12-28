@@ -68,7 +68,8 @@ public:
     HeadlessImGui& operator=(HeadlessImGui const&) = delete;
 
     /** @brief One full frame of the editor in a full-screen window. */
-    static void Frame(studio::GraphEditorView& view)
+    template <typename View>
+    static void Frame(View& view)
     {
         ImGui::NewFrame();
         ImGui::SetNextWindowPos(ImVec2(0.F, 0.F));
@@ -1041,6 +1042,245 @@ void ShowsTheProblem(HeadlessImGui& imgui, schema::TaskSchema const& task)
 }
 
 /**
+ * @brief The critic of a team, chosen with the mouse only: "Show" beside the problem opens the panel,
+ *        the block then the groups are taken in their lists, and the network trains.
+ */
+void ChoosesTheTeamCritic(HeadlessImGui& imgui)
+{
+    using Panel = studio::GraphEditorView::Panel;
+    auto const task = schema::LoadTaskSchema(PPOKIT_TEAM_GRAPH "/task.json");
+    std::string const written = editor::GraphDocument::Open(ReadFile(PPOKIT_TEAM_GRAPH "/network.json")).GraphJson();
+    nlohmann::ordered_json network = nlohmann::ordered_json::parse(written);
+    network.erase("team_critic");
+    editor::GraphDocument document = editor::GraphDocument::Open(network.dump());
+    document.SetTeamCriticRequired(true);
+    studio::GraphEditorView view(task, std::move(document), {});
+    Settle(imgui, view);
+    Check(view.ShownPanel() == Panel::None && view.LastHotspots().teamCritic.x == 0.F,
+        "beside the actor, nothing speaks of the team critic");
+    view.ShowProblem();
+    Settle(imgui, view);
+    Check(view.ShownPanel() == Panel::Team, "Show opens what the critic of the team sees");
+    Click(imgui, view, view.LastHotspots().teamCritic);
+    Check(view.ShownPanel() == Panel::None, "its button closes it");
+    Click(imgui, view, view.LastHotspots().teamCritic);
+    Check(view.ShownPanel() == Panel::Team, "and opens it again");
+    Settle(imgui, view);
+
+    // Nothing can be given to a group before the block is known.
+    Click(imgui, view, view.TeamPanel().FieldCenter("own"));
+    Check(MenuEntry(0).x < 0.F, "the groups wait for the block");
+    // One block has the size of the groups; the groups are listed in the order of task.json.
+    std::pair<char const*, int> const choices[] = {
+        {"features", 0}, {"own", 0}, {"mean", 2}, {"max", 2}, {"living_fraction", 0}, {"team_fraction", 1}};
+    for (auto const& [field, row] : choices)
+    {
+        Click(imgui, view, view.TeamPanel().FieldCenter(field));
+        imgui.Frame(view);
+        Click(imgui, view, MenuEntry(row));
+        Settle(imgui, view);
+    }
+    // "mean" took critic.team_max by mistake; "max" takes it back, and "mean" is left to choose.
+    Check(view.Document().TeamCritic().value("max", "") == "critic.team_max"
+            && !view.Document().TeamCritic().contains("mean"),
+        "a group taken from another part leaves it without: " + view.Document().TeamCritic().dump());
+    Check(view.LastValidation().teamCritic && view.LastValidation().field == "mean", "which is the problem said");
+    Click(imgui, view, view.TeamPanel().FieldCenter("mean"));
+    imgui.Frame(view);
+    Click(imgui, view, MenuEntry(1));
+    Settle(imgui, view);
+    Check(view.LastValidation().valid, "the network trains: " + view.ValidationText());
+    Check(view.Document().GraphJson() == written, "the file is the one written by hand");
+    for (int step = 0; step < 7; ++step) imgui.Chord(view, ImGuiKey_Z);
+    Check(view.Document().TeamCritic().is_null() && !view.Dirty(), "Ctrl+Z undoes each choice");
+    imgui.Chord(view, ImGuiKey_Y);
+    Check(view.Document().TeamCritic().value("features", "") == "embed", "Ctrl+Y makes it again");
+
+    // What no field can hold goes with its own button.
+    view.Change("odd", [&written](editor::GraphDocument& changed) {
+        changed.SetTeamCritic(nlohmann::ordered_json::parse(written).at("team_critic"));
+        changed.SetTeamCritic({{"pad_features", "yes"}, {"colour", 1}});
+    });
+    for (char const* key : {"colour", "pad_features"})
+    {
+        Settle(imgui, view);
+        Check(!view.LastValidation().valid && imgui.FrameText(view).find(key) != std::string::npos,
+            std::string(key) + " is shown as a problem");
+        Click(imgui, view, view.TeamPanel().FieldCenter(std::string("remove ") + key));
+    }
+    Settle(imgui, view);
+    Check(view.LastValidation().valid, "a section with refused settings is repaired with the mouse: " + view.ValidationText());
+
+    view.SetReadOnly("compiled");
+    Settle(imgui, view);
+    std::string const before = view.Document().GraphJson();
+    Click(imgui, view, view.TeamPanel().FieldCenter("own"));
+    Check(MenuEntry(0).x < 0.F && view.Document().GraphJson() == before, "a network to read only is not changed here");
+    view.ShowNetwork(Network::Actor);
+    Check(view.ShownPanel() == Panel::None, "the panel stays with the critic");
+}
+
+/**
+ * @brief A Select block whose input has names: boxes, a search, an order changed with the arrows or by
+ *        dragging; the file keeps numbers. Without names, the field of numbers is there as before.
+ */
+void ChoosesValuesByName(HeadlessImGui& imgui)
+{
+    auto const task = schema::ParseTaskSchema(R"({ "schema": "ppokit.task/1", "name": "t", "namespace": "t",
+      "observation": { "flight": { "fields": ["airspeed", "altitude", "climb", "heading_sin", "heading_cos"] },
+                       "lidar": { "size": 6 } },
+      "actions": { "u": { "head": "gaussian", "names": ["x"], "bounds": [-1, 1], "map": "clip" } },
+      "rewards": { "r": { "weight": 1 } } })", "task.json");
+    editor::GraphDocument document;
+    std::string const input = document.AddNode(Network::Actor, schema::BlockType::Input, {40, 60});
+    document.SetParameter(Network::Actor, input, "from", "observation.flight");
+    std::string const select = document.AddNode(Network::Actor, schema::BlockType::Select, {330, 60});
+    document.SetParameter(Network::Actor, select, "indices", nlohmann::ordered_json::array({4, 0}));
+    document.Connect(Network::Actor, input, select, "");
+    studio::GraphEditorView view(task, std::move(document), {});
+    view.OpenSettings(select);
+    Settle(imgui, view);
+    auto const indices = [&view]() { return view.Document().At(Network::Actor).nodes[1].parameters.at("indices").dump(); };
+    std::string const text = imgui.FrameText(view);
+    Check(text.find("heading_cos") != std::string::npos && text.find("Indices") == std::string::npos,
+        "the values are shown by name, not by number");
+    Check(indices() == "[4,0]" && !view.Dirty(), "showing them changes nothing");
+
+    studio::SelectPanel& panel = view.SelectionPanel();
+    Click(imgui, view, panel.BoxCenter("climb"));
+    Check(indices() == "[4,0,2]", "a box checked adds its value at the end: " + indices());
+    Click(imgui, view, panel.KeptCenter(2, "up"));
+    Check(indices() == "[4,2,0]", "an arrow moves it: " + indices());
+    Click(imgui, view, panel.KeptCenter(0, "up"));
+    Check(indices() == "[4,2,0]", "the first one cannot go higher");
+    Click(imgui, view, panel.BoxCenter("heading_cos"));
+    Check(indices() == "[2,0]", "a box unchecked takes its value away, the order stays: " + indices());
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(indices() == "[4,2,0]", "one undo brings it back in its place");
+
+    // The last one is dragged onto the first.
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 const from = panel.KeptRow(2);
+    ImVec2 const onto = panel.KeptRow(0);
+    io.AddMousePosEvent(from.x, from.y);
+    imgui.Frame(view);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    imgui.Frame(view);
+    for (float const part : {0.3F, 0.6F, 1.F})
+    {
+        io.AddMousePosEvent(from.x + (onto.x - from.x) * part, from.y + (onto.y - from.y) * part);
+        imgui.Frame(view);
+    }
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    imgui.Frame(view);
+    imgui.Frame(view);
+    Check(indices() == "[0,4,2]", "a value dragged takes the place it is dropped on: " + indices());
+
+    // A value kept twice, or outside the input, is taken away by its cross alone.
+    view.Change("twice", [&](editor::GraphDocument& changed) {
+        changed.SetParameter(Network::Actor, select, "indices", nlohmann::ordered_json::array({0, 9, 0}));
+    });
+    Settle(imgui, view);
+    Check(imgui.FrameText(view).find("9 (not in the input)") != std::string::npos, "a value outside the input is shown");
+    Click(imgui, view, panel.KeptCenter(1, "remove"));
+    Click(imgui, view, panel.KeptCenter(1, "remove"));
+    Check(indices() == "[0]" && panel.KeptCenter(0, "remove").x == 0.F, "a cross removes its row only: " + indices());
+    Click(imgui, view, panel.BoxCenter("airspeed"));
+    Settle(imgui, view);
+    Check(indices() == "[]" && view.LastValidation().node == select, "an empty choice is said: " + view.ValidationText());
+    panel.SetSearch("HEAD");
+    Settle(imgui, view);
+    Check(panel.BoxCenter("altitude").x == 0.F && panel.BoxCenter("heading_sin").x > 0.F, "the search keeps what it names");
+    Click(imgui, view, panel.BoxCenter("heading_sin"));
+    Check(indices() == "[3]", "and its boxes are the right values: " + indices());
+
+    view.Change("input", [&](editor::GraphDocument& changed) {
+        changed.SetParameter(Network::Actor, input, "from", "observation.lidar");
+    });
+    Settle(imgui, view);
+    Check(imgui.FrameText(view).find("Indices") != std::string::npos, "an input without names keeps the field of numbers");
+}
+
+/** @brief A select on a set: its columns are chosen once, by name, and the node gives the same entities. */
+void ChoosesColumnsOfASet(HeadlessImGui& imgui)
+{
+    auto const task = schema::ParseTaskSchema(R"({ "schema": "ppokit.task/1", "name": "t", "namespace": "t",
+      "observation": { "own": { "fields": ["speed"] },
+                       "mates": { "set": { "capacity": 3, "mask": "last", "fields": ["north", "east", "speed", "present"] } } },
+      "actions": { "u": { "head": "gaussian", "names": ["x"], "bounds": [-1, 1], "map": "clip" } },
+      "rewards": { "r": { "weight": 1 } } })", "task.json");
+    editor::GraphDocument document;
+    auto const add = [&](Network network, schema::BlockType type, float x) { return document.AddNode(network, type, {x, 60}); };
+    std::string const mates = add(Network::Actor, schema::BlockType::Input, 40);
+    document.SetParameter(Network::Actor, mates, "from", "observation.mates");
+    std::string const select = add(Network::Actor, schema::BlockType::Select, 230);
+    std::string const pool = add(Network::Actor, schema::BlockType::MaskedPool, 420);
+    std::string const head = add(Network::Actor, schema::BlockType::GaussianHead, 610);
+    document.Connect(Network::Actor, mates, select, "");
+    document.Connect(Network::Actor, select, pool, "");
+    document.Connect(Network::Actor, pool, head, "");
+    std::string const own = add(Network::Critic, schema::BlockType::Input, 40);
+    document.SetParameter(Network::Critic, own, "from", "observation.own");
+    document.Connect(Network::Critic, own, add(Network::Critic, schema::BlockType::Value, 230), "");
+    studio::GraphEditorView view(task, std::move(document), {});
+    view.OpenSettings(select);
+    Settle(imgui, view);
+    Check(view.LastValidation().valid, "a select on a set is valid: " + view.ValidationText());
+    Click(imgui, view, view.SelectionPanel().BoxCenter("speed"));
+    Click(imgui, view, view.SelectionPanel().BoxCenter("north"));
+    Settle(imgui, view);
+    Check(view.Document().At(Network::Actor).nodes[1].parameters.at("indices").dump() == "[2]"
+            && view.LastValidation().actorShapes.at(select) == graph::Shape::Set(3, 1),
+        "its columns are chosen by name and its output is a set of the same entities");
+    Check(view.LastValidation().valid && imgui.FrameText(view).find("set[3 x 1]") != std::string::npos,
+        "the presence may be left out: " + view.ValidationText());
+
+    // The columns of a set without names are chosen by number, and it is not called a vector.
+    auto unnamed = task;
+    unnamed.observation.groups[1].featureNames.clear();
+    view.SetTask(unnamed);
+    Settle(imgui, view);
+    std::string const text = imgui.FrameText(view);
+    Check(text.find("Indices") != std::string::npos && text.find("input vector") == std::string::npos,
+        "the field of numbers speaks of a vector and of a set");
+    view.Change("empty", [&](editor::GraphDocument& changed) {
+        changed.SetParameter(Network::Actor, select, "indices", nlohmann::ordered_json::array());
+    });
+    Settle(imgui, view);
+    Check(!view.LastValidation().valid && view.ValidationText().find("vector") == std::string::npos,
+        "and so does the problem: " + view.ValidationText());
+}
+
+/** @brief A long input: only the rows in view are drawn, and the last one is reached by the search. */
+void DrawsOnlyTheRowsInView(HeadlessImGui& imgui)
+{
+    constexpr std::size_t Count = 3000;
+    std::vector<editor::FeatureName> names;
+    std::vector<std::size_t> indices;
+    for (std::size_t index = 0; index < Count; ++index)
+    {
+        names.push_back({"value" + std::to_string(index), false});
+        indices.push_back(index);
+    }
+    struct Page final
+    {
+        studio::SelectPanel panel;
+        std::vector<editor::FeatureName> const& names;
+        std::vector<std::size_t> const& indices;
+        void Draw() { panel.Draw("select", names, indices); }
+    } page{{}, names, indices};
+    imgui.Frame(page);
+    imgui.Frame(page);
+    Check(page.panel.KeptRow(0).x > 0.F && page.panel.BoxCenter("value0").x > 0.F, "the first rows are drawn");
+    Check(page.panel.KeptRow(Count - 1).x == 0.F && page.panel.BoxCenter("value2999").x == 0.F,
+        "the rows out of view are not");
+    page.panel.SetSearch("value2999");
+    imgui.Frame(page);
+    imgui.Frame(page);
+    Check(page.panel.BoxCenter("value2999").x > 0.F, "the search brings the last one");
+}
+
+/**
  * @brief The Blocks panel: its families and its search; a block dropped on the canvas is
  *        added, dropped on a wire it is inserted between the two blocks; each is one undo step.
  */
@@ -1349,6 +1589,10 @@ int main()
         KeyboardUndoRedo(imgui, blue);
         RemovesBlocksAndWires(imgui, blue);
         ShowsTheProblem(imgui, blue);
+        ChoosesTheTeamCritic(imgui);
+        ChoosesValuesByName(imgui);
+        ChoosesColumnsOfASet(imgui);
+        DrawsOnlyTheRowsInView(imgui);
         AddsBlocksFromThePanel(imgui, blue);
         NavigatesThePanel(imgui, blue);
         TracksUnsavedChanges(imgui, blue);
