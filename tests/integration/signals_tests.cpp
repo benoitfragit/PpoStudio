@@ -212,6 +212,7 @@ void TestHostSideSets()
     auto const catalog = ppokit::schema::ParseSignalCatalog(R"({"schema": "ppokit.signals/1", "signals": [
         {"name": "n", "kind": "number"}, {"name": "s", "kind": "set", "max": 3, "names": ["x", "y"]}]})", "signals");
     SignalRow row(catalog, {"s", "n"}, 2);
+    std::uint8_t const both[]{1, 1};
     auto const write = [&](std::vector<std::uint8_t> const& present, std::vector<double> const& values) {
         row.Clear();
         PpokitSignalBufferV1 const* const buffers = row.Buffers();
@@ -227,16 +228,16 @@ void TestHostSideSets()
     };
     double const nan = std::numeric_limits<double>::quiet_NaN();
     write({1, 0, 1}, {1, 2, nan, 9, 5, 6});
-    row.Collect();
+    row.Collect(both);
     std::vector<double> const expected{1, 2, 0, 0, 5, 6, 1, 0, 1, 0.5};
     for (std::size_t agent = 0; agent < 2; ++agent)
         Check(std::equal(expected.begin(), expected.end(), row.Row(agent)), "an entity that is not there gives 0, whatever was written");
     write({1, 2, 0}, {1, 2, 3, 4});
-    CheckRefused([&] { row.Collect(); }, {"'s' of agent 0", "2 for the presence of entity 1"}, "a presence of 2");
+    CheckRefused([&] { row.Collect(both); }, {"'s' of agent 0", "2 for the presence of entity 1"}, "a presence of 2");
     write({1, 0}, {1, 2});
-    CheckRefused([&] { row.Collect(); }, {"'s'", "did not write"}, "a presence forgotten");
+    CheckRefused([&] { row.Collect(both); }, {"'s'", "did not write"}, "a presence forgotten");
     write({1, 1, 0}, {1, 2, 3});
-    CheckRefused([&] { row.Collect(); }, {"'s'", "'y' for entity 1", "did not write"}, "a value forgotten");
+    CheckRefused([&] { row.Collect(both); }, {"'s'", "'y' for entity 1", "did not write"}, "a value forgotten");
 }
 
 void TestLibrariesWithoutSignals()
