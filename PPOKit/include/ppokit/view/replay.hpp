@@ -121,7 +121,7 @@ inline bool UnpackZeroRuns(unsigned char const* packed, std::size_t packedSize, 
             return false;
         }
         written += zeros;
-        std::memcpy(bytes.data() + written, packed + read, literal);
+        if (literal != 0) std::memcpy(bytes.data() + written, packed + read, literal);
         written += literal;
         read += literal;
     }

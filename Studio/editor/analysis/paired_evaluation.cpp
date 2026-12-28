@@ -4,6 +4,7 @@
 
 #include "ppokit/editor/number_text.hpp"
 #include "ppokit/eval/evaluation.hpp"
+#include "ppokit/schema/json_count.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -17,6 +18,7 @@
 namespace ppokit::editor {
 namespace {
 using Json = nlohmann::json;
+using schema::detail::CountOf;
 namespace fs = std::filesystem;
 
 Json ReadReport(fs::path const& file)
@@ -69,7 +71,7 @@ bool CompleteCampaign(Json const& report)
             || !row.at("return").is_number() || !row.at("length").is_number_unsigned()
             || row.at("length") == 0 || !row.at("terminated").is_boolean()) return false;
         measured.episodes.push_back({seed.get<std::uint32_t>(), row.at("return").get<double>(),
-            row.at("length").get<std::size_t>(), row.at("terminated").get<bool>(), {}});
+            CountOf<std::size_t>(row.at("length")), row.at("terminated").get<bool>(), {}});
     }
     eval::Summarize({}, measured);
     for (auto const& metric : eval::BuiltInMetrics())
@@ -120,7 +122,7 @@ struct SeedReturn final
 /** @brief Return of each seed over its repeats, in campaign order. The report passed CompleteCampaign. */
 std::vector<SeedReturn> ReturnsBySeed(Json const& report)
 {
-    auto const repeats = report.at("episodes_per_seed").get<std::size_t>();
+    auto const repeats = CountOf<std::size_t>(report.at("episodes_per_seed"));
     std::vector<SeedReturn> seeds(report.at("seeds").size());
     std::size_t row = 0;
     for (auto const& episode : report.at("episodes"))

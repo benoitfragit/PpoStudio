@@ -186,6 +186,16 @@ std::size_t RequirePositiveInteger(Json const& value, std::string const& path, E
     return value.get<std::size_t>();
 }
 
+std::size_t RequireSize(Json const& value, std::string const& path, std::size_t largest, ErrorReporter const& errors)
+{
+    std::size_t const size = RequirePositiveInteger(value, path, errors);
+    if (size > largest)
+    {
+        errors.Fail(path, "at most " + std::to_string(largest));
+    }
+    return size;
+}
+
 double RequireFiniteNumber(Json const& value, std::string const& path, ErrorReporter const& errors)
 {
     if (!value.is_number() || !std::isfinite(value.get<double>()))

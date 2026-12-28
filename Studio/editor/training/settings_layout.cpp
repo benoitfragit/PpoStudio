@@ -7,6 +7,8 @@
  */
 #include "ppokit/editor/settings_layout.hpp"
 
+#include "ppokit/schema/json_count.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -16,6 +18,7 @@
 
 namespace ppokit::editor {
 namespace {
+using schema::detail::CountOr;
 
 /** @brief Fields that name a record, by preference. */
 constexpr std::string_view NamingFields[] = {"name", "id"};
@@ -213,8 +216,8 @@ Criterion CriterionOf(SettingsJson const& criterion)
     read.source = criterion.value("source", std::string());
     read.threshold = criterion.value("threshold", 1.0);
     read.thresholdText = NumberText(criterion.value("threshold", SettingsJson(1.0)));
-    read.window = criterion.value("window", std::size_t{1});
-    read.updates = criterion.value("updates", std::uint64_t{});
+    read.window = CountOr(criterion, "window", std::size_t{1});
+    read.updates = CountOr(criterion, "updates", std::uint64_t{});
     read.suite = criterion.value("suite", std::string());
     read.metric = criterion.value("metric", std::string());
     read.autoAdvance = criterion.value("auto_advance", true);
@@ -561,14 +564,14 @@ std::optional<CurriculumProgress> ReadCurriculumProgress(SettingsJson const& sta
         }
         CurriculumProgress progress;
         progress.stage = status.value("stage", std::string());
-        progress.index = status.value("index", std::size_t{});
-        progress.count = status.value("count", std::size_t{});
+        progress.index = CountOr(status, "index", std::size_t{});
+        progress.count = CountOr(status, "count", std::size_t{});
         progress.completed = status.value("completed", false);
         progress.reason = status.value("reason", std::string());
         auto const updates = status.find("updates");
         if (updates != status.end() && updates->is_object())
         {
-            progress.update = updates->value("last", std::uint64_t{});
+            progress.update = CountOr(*updates, "last", std::uint64_t{});
         }
         if (progress.completed)
         {
@@ -598,8 +601,8 @@ std::optional<CurriculumProgress> ReadCurriculumProgress(SettingsJson const& sta
         auto const window = status.find("window");
         if (progress.countsEpisodes && window != status.end() && window->is_object())
         {
-            std::size_t const successes = window->value("successes", std::size_t{});
-            std::size_t const episodes = window->value("episodes", std::size_t{});
+            std::size_t const successes = CountOr(*window, "successes", std::size_t{});
+            std::size_t const episodes = CountOr(*window, "episodes", std::size_t{});
             if (episodes != 0)
             {
                 success = RoundedPercent(static_cast<double>(successes) / static_cast<double>(episodes)) + " success";

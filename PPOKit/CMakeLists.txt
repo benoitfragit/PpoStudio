@@ -16,14 +16,14 @@ target_compile_features(ppokit_core INTERFACE cxx_std_17)
 # --- ppokit::artifacts : transactional artifact files ------------------------
 add_library(ppokit_artifacts STATIC src/artifacts/atomic_file.cpp src/artifacts/artifact.cpp src/artifacts/sha256.cpp)
 add_library(PPOKit::Artifacts ALIAS ppokit_artifacts)
-target_include_directories(ppokit_artifacts PUBLIC ${PPOKIT_INCLUDE_DIRS})
+target_include_directories(ppokit_artifacts PUBLIC ${PPOKIT_INCLUDE_DIRS} PRIVATE "${PPOKIT_ENGINE_DIR}")
 target_compile_features(ppokit_artifacts PUBLIC cxx_std_17)
 target_link_libraries(ppokit_artifacts PRIVATE nlohmann_json::nlohmann_json)
 
 # --- ppokit::component : black-box component DLLs (C ABI, loader, C++ client) ---
 add_library(ppokit_component STATIC src/component/library.cpp src/component/native_module.cpp)
 add_library(PPOKit::Component ALIAS ppokit_component)
-target_include_directories(ppokit_component PUBLIC ${PPOKIT_INCLUDE_DIRS})
+target_include_directories(ppokit_component PUBLIC ${PPOKIT_INCLUDE_DIRS} PRIVATE "${PPOKIT_ENGINE_DIR}")
 target_compile_features(ppokit_component PUBLIC cxx_std_17)
 target_link_libraries(ppokit_component PUBLIC ${CMAKE_DL_LIBS} PRIVATE nlohmann_json::nlohmann_json)
 # Component DLLs only need the C ABI and the header-only SDK.
@@ -39,13 +39,14 @@ add_library(ppokit_schema STATIC src/schema/json_validation.cpp src/schema/task_
 add_library(PPOKit::Schema ALIAS ppokit_schema)
 # Evaluation suites share the JSON validation of the schema files.
 add_library(PPOKit::Evaluation ALIAS ppokit_schema)
-target_include_directories(ppokit_schema PUBLIC ${PPOKIT_INCLUDE_DIRS})
+target_include_directories(ppokit_schema PUBLIC ${PPOKIT_INCLUDE_DIRS} PRIVATE "${PPOKIT_ENGINE_DIR}")
 target_compile_features(ppokit_schema PUBLIC cxx_std_17)
 target_link_libraries(ppokit_schema PUBLIC PPOKit::Component PPOKit::Artifacts PRIVATE nlohmann_json::nlohmann_json)
 
 # --- ppokit::runtime : curriculum (stages, promotion, persistence) -----------
 add_library(ppokit_training STATIC src/runtime/curriculum.cpp)
 add_library(PPOKit::Training ALIAS ppokit_training)
+target_include_directories(ppokit_training PRIVATE "${PPOKIT_ENGINE_DIR}")
 target_link_libraries(ppokit_training PUBLIC PPOKit::Schema PPOKit::Core
     PRIVATE PPOKit::Artifacts nlohmann_json::nlohmann_json)
 

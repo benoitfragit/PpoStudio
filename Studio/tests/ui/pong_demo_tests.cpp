@@ -148,6 +148,22 @@ void StopStaysStopped(studio::StudioApp& app)
     Check(!app.Project()->Running() && !app.Project()->LoadedModel(), "a stopped demo does not go on with a game");
 }
 
+/** @brief A Stop once the training has ended, before the window noticed it, is obeyed too: the click is not lost. */
+void StopAtTheEndStaysStopped(studio::StudioApp& app)
+{
+    Check(app.StartDemo(), "the demo starts once more");
+    // No frame is drawn: the window does not know yet that the training is over.
+    auto const limit = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+    while (app.Project()->Running() && std::chrono::steady_clock::now() < limit) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    Check(!app.Project()->Running(), "the training ends by itself");
+    app.Project()->RequestStop();
+    Frame(app);
+    Frame(app);
+    Check(!app.Project()->Running() && !app.Project()->LoadedModel(), "a Stop at the very end starts no game: " + app.Project()->Status());
+    app.Project()->RequestStop();
+    Check(Until(app, [&] { return !app.Project()->Running(); }), "and nothing is left running");
+}
+
 /** @brief A project that names no pace plays at the speed of the game, until Stop, since it has a visualiser. */
 void PlaysToBeWatched(studio::StudioApp& app, fs::path const& folder)
 {
@@ -380,6 +396,7 @@ int Run(fs::path const& root)
         Check(!fs::exists(projects / "pong_demo_2") && fs::exists(folder / "about-this-demo.txt"),
             "a demo the user changed is still the demo: no second folder, and it gets its note");
         StopStaysStopped(app);
+        StopAtTheEndStaysStopped(app);
         PlaysToBeWatched(app, folder);
     }
     {

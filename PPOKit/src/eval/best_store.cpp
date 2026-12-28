@@ -8,6 +8,7 @@
 
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/artifacts/sha256.hpp"
+#include "ppokit/schema/json_count.hpp"
 
 #include "../schema/json_validation.hpp"
 
@@ -23,6 +24,7 @@ namespace ppokit::eval {
 namespace {
 
 using schema::detail::Json;
+using schema::detail::CountOf;
 
 /** @brief Manifests that name their files by SHA-256: the fixed names, or a former generation named by content. */
 constexpr char const* BestSchemaVersion = "ppokit.best/2";
@@ -183,7 +185,7 @@ BestRecord ParseManifestIn(std::filesystem::path const& directory, std::string c
         {
             throw std::runtime_error("not the BEST manifest of suite '" + suite + "'");
         }
-        best.update = root.at("update").get<std::uint64_t>();
+        best.update = CountOf<std::uint64_t>(root.at("update"));
         best.policy = directory / root.at("policy").get<std::string>();
         best.report = ReportFromJson(root.at("report").dump(), source);
         if (best.report.suite != suite) throw std::runtime_error("report belongs to another evaluation suite");

@@ -161,7 +161,8 @@ public:
         {
             return false;
         }
-        std::memcpy(out, data_ + position_, count);
+        // Nothing to copy: `out` may be the null pointer of an empty vector, which memcpy does not take.
+        if (count != 0) std::memcpy(out, data_ + position_, count);
         position_ += count;
         return true;
     }

@@ -16,7 +16,7 @@ It adds to the tests, which look at the parts of PPOStudio from the inside.
 | `reproducibility` | the same seed gives the same model to the last bit, with any number of threads, with or without AVX |
 | `altered_model` | `train`, `eval`, `play` and `export` refuse a model changed after its save |
 | `kills` | a training killed at random moments while it saves goes on from its last save |
-| `damaged_files` | a damaged file is refused, without a crash or an endless run |
+| `damaged_files` | a damaged file is refused, without a crash or an endless run: those of a project, of its training, and the demonstrations |
 | `memory` | a long training does not take more and more memory |
 
 The distance to a reference is the gap between the two sets of weights after an update, divided by the length of that update. Rounding

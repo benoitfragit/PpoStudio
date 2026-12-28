@@ -9,6 +9,7 @@
 
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/artifacts/sha256.hpp"
+#include "ppokit/schema/json_count.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -25,6 +26,7 @@ namespace {
 
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
+using schema::detail::CountOf;
 
 /** @brief Prefix of the staging folder of a snapshot or of a timeline. */
 constexpr char StagePrefix[] = ".stage-";
@@ -269,12 +271,12 @@ std::optional<HistoryIndex> ParseIndex(fs::path const& file)
             return std::nullopt;
         }
         HistoryIndex index;
-        index.every = document.at("every").get<std::uint64_t>();
-        index.keep = document.at("keep").get<std::size_t>();
+        index.every = CountOf<std::uint64_t>(document.at("every"));
+        index.keep = CountOf<std::size_t>(document.at("keep"));
         for (Json const& entry : document.at("snapshots"))
         {
-            index.snapshots.push_back({entry.at("update").get<std::uint64_t>(),
-                entry.at("policy_sha256").get<std::string>(), entry.at("bytes").get<std::uint64_t>()});
+            index.snapshots.push_back({CountOf<std::uint64_t>(entry.at("update")),
+                entry.at("policy_sha256").get<std::string>(), CountOf<std::uint64_t>(entry.at("bytes"))});
         }
         return index;
     }

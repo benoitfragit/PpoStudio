@@ -1,0 +1,70 @@
+Tune: 15 candidates x 2 seeds around training.json, successive halving over 3 rungs (to updates 1, 2, 4; the best third continues, resumed), ranked by success.rate (higher is better) on suite 'pong_validation', 1 at once, into /home/player/pong/checkpoints/tune.
+Rung 1/3: 15 candidates, 30 runs, to update 1
+  run 1/30 current seed 1: 0
+  run 2/30 current seed 2: 0
+  run 3/30 lr_low seed 1: 0
+  run 4/30 lr_low seed 2: 0
+  run 5/30 lr_high seed 1: 0
+  run 6/30 lr_high seed 2: 0
+  run 7/30 entropy_low seed 1: 0
+  run 8/30 entropy_low seed 2: 0
+  run 9/30 entropy_high seed 1: 0
+  run 10/30 entropy_high seed 2: 0
+  run 11/30 clip_low seed 1: 0
+  run 12/30 clip_low seed 2: 0
+  run 13/30 clip_high seed 1: 0
+  run 14/30 clip_high seed 2: 0
+  run 15/30 epochs_low seed 1: 0
+  run 16/30 epochs_low seed 2: 0
+  run 17/30 epochs_high seed 1: 0
+  run 18/30 epochs_high seed 2: 0
+  run 19/30 minibatch_low seed 1: 0
+  run 20/30 minibatch_low seed 2: 0
+  run 21/30 minibatch_high seed 1: 0
+  run 22/30 minibatch_high seed 2: 0
+  run 23/30 gamma_short seed 1: 0
+  run 24/30 gamma_short seed 2: 0
+  run 25/30 gamma_long seed 1: 0
+  run 26/30 gamma_long seed 2: 0
+  run 27/30 lambda_low seed 1: 0
+  run 28/30 lambda_low seed 2: 0
+  run 29/30 lambda_high seed 1: 0
+  run 30/30 lambda_high seed 2: 0
+  continue: current, lr_low, lr_high, clip_low, epochs_high, minibatch_low
+Rung 2/3: 6 candidates, 12 runs, to update 2
+  run 1/12 current seed 1: 0
+  run 2/12 current seed 2: 0
+  run 3/12 lr_low seed 1: 0
+  run 4/12 lr_low seed 2: 0
+  run 5/12 lr_high seed 1: 0
+  run 6/12 lr_high seed 2: 0.0625
+  run 7/12 clip_low seed 1: 0
+  run 8/12 clip_low seed 2: 0
+  run 9/12 epochs_high seed 1: 0
+  run 10/12 epochs_high seed 2: 0
+  run 11/12 minibatch_low seed 1: 0
+  run 12/12 minibatch_low seed 2: 0
+  continue: current, lr_high
+Rung 3/3: 2 candidates, 4 runs, to update 4
+  run 1/4 current seed 1: 0
+  run 2/4 current seed 2: 0
+  run 3/4 lr_high seed 1: 0
+  run 4/4 lr_high seed 2: 0
+Ranked by success.rate on suite 'pong_validation' (higher is better; mean over 2 seeds):
+  rank candidate             @1 upd       @2 upd       @4 upd  changes
+  1    current                    0            0            0  (no change)
+  2    lr_high                    0      0.03125            0  actor_learning_rate 0.0003 -> 0.0009, critic_learning_rate 0.001 -> 0.003
+  3    epochs_high                0            0            -  epochs 4 -> 8
+  4    lr_low                     0            0            -  actor_learning_rate 0.0003 -> 9e-05, critic_learning_rate 0.001 -> 0.0003
+  5    clip_low                   0            0            -  clip 0.2 -> 0.1
+  6    minibatch_low              0            0            -  minibatch 64 -> 32
+  7    epochs_low                 0            -            -  epochs 4 -> 2
+  8    minibatch_high             0            -            -  minibatch 64 -> 128
+  9    gamma_short                0            -            -  gamma 0.99 -> 0.97
+  10   lambda_low                 0            -            -  lambda 0.95 -> 0.9
+  11   entropy_low                0            -            -  entropy_coefficient 0 -> 0.001
+  12   entropy_high               0            -            -  entropy_coefficient 0 -> 0.01
+  13   clip_high                  0            -            -  clip 0.2 -> 0.3
+  14   lambda_high                0            -            -  lambda 0.95 -> 0.975
+  15   gamma_long                 0            -            -  gamma 0.99 -> 0.9967
+Your current settings are the best of this search (success.rate 0 after 4 updates): nothing to change.

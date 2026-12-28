@@ -192,6 +192,24 @@ void JournalRoundTrip()
     }
     Check(message.find("metrics.jsonl: line 2:") == 0, "journal: a malformed line is named, got: " + message);
 
+    // A count that is not one is refused, never converted.
+    for (char const* count : {"-8", "-8.0", "1e300", "2.5"})
+    {
+        std::string const known = "\"update\":2";
+        std::string damaged = text;
+        damaged.replace(damaged.find(known), known.size(), std::string("\"update\":") + count);
+        message.clear();
+        try
+        {
+            ParseRunLog(damaged, "metrics.jsonl");
+        }
+        catch (ppokit::schema::SchemaError const& error)
+        {
+            message = error.what();
+        }
+        Check(message.find("a whole number from 0") != std::string::npos, std::string("journal: the update ") + count + " is refused, got: " + message);
+    }
+
     message.clear();
     try
     {

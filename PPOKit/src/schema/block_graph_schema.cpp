@@ -38,7 +38,10 @@ using detail::IsIdentifier;
 using detail::Json;
 using detail::RequireKnownKeys;
 using detail::RequireObject;
+using detail::LargestLayerCount;
+using detail::LargestLayerSize;
 using detail::RequirePositiveInteger;
+using detail::RequireSize;
 
 /** @brief Format identifier accepted in the "schema" key. */
 constexpr char const* BlockGraphSchemaVersion = "ppokit.graph/2";
@@ -413,13 +416,14 @@ graph::Activation ReadActivation(Json const& node, std::string const& path, Erro
         "expected \"tanh\", \"relu\", \"identity\", \"elu\", \"leaky_relu\", \"gelu\" or \"sigmoid\"");
 }
 
-std::size_t RequireKey(Json const& node, char const* key, std::string const& path, ErrorReporter const& errors)
+std::size_t RequireKey(Json const& node, char const* key, std::string const& path, ErrorReporter const& errors,
+    std::size_t largest = LargestLayerSize)
 {
     if (!node.contains(key))
     {
         errors.Fail(ChildPath(path, key), "missing (a positive integer)");
     }
-    return RequirePositiveInteger(node.at(key), ChildPath(path, key), errors);
+    return RequireSize(node.at(key), ChildPath(path, key), largest, errors);
 }
 
 /** @brief An optional positive integer parameter, `fallback` when absent. */
@@ -430,7 +434,7 @@ std::size_t ReadCount(Json const& node, char const* key, std::size_t fallback, s
     {
         return fallback;
     }
-    return RequirePositiveInteger(node.at(key), ChildPath(path, key), errors);
+    return RequireSize(node.at(key), ChildPath(path, key), LargestLayerSize, errors);
 }
 
 /** @brief "padding" of a conv1d block: "none" (default), "zero" or "circular". */
@@ -751,7 +755,7 @@ BlockSpec ReadBlock(std::string const& name, Json const& node, std::string const
         break;
     case BlockType::Mlp:
         RequireKnownKeys(node, {"type", "layers", "width", "activation", "share"}, path, errors);
-        block.layers = RequireKey(node, "layers", path, errors);
+        block.layers = RequireKey(node, "layers", path, errors, LargestLayerCount);
         block.width = RequireKey(node, "width", path, errors);
         block.activation = ReadActivation(node, path, errors);
         break;

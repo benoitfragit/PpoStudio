@@ -61,6 +61,16 @@ std::string RequireIdentifier(Json const& value, std::string const& path, ErrorR
 /** @brief Returns `value` when it is an integer greater than zero, otherwise fails. */
 std::size_t RequirePositiveInteger(Json const& value, std::string const& path, ErrorReporter const& errors);
 
+/**
+ * @brief Far above any network trained here: a slip in one number must not fill the memory when the file is read.
+ * @details They bound each number, not the network: its weights are only asked for when it is trained or played.
+ */
+constexpr std::size_t LargestLayerCount = 1024;
+constexpr std::size_t LargestLayerSize = std::size_t{1} << 20U;
+
+/** @brief Returns `value` when it is an integer from 1 to `largest`, otherwise fails. */
+std::size_t RequireSize(Json const& value, std::string const& path, std::size_t largest, ErrorReporter const& errors);
+
 /** @brief Returns `value` when it is a finite number, otherwise fails. */
 double RequireFiniteNumber(Json const& value, std::string const& path, ErrorReporter const& errors);
 

@@ -191,7 +191,9 @@ public:
      *          PPOStudio 0.4.0 or earlier published and this rule no longer gives: a promotion by
      *          evaluation (the new stage active), a completion by update budget or by episode (its
      *          scheduled rehearsal) (LegacyActiveStage). It resumes on the active stage recomputed.
-     * @throws std::invalid_argument for another plan or an inconsistent state.
+     *          A refused state changes nothing: the engine goes on from where it was.
+     * @throws std::invalid_argument for another plan or an inconsistent state, and the exceptions
+     *         of nlohmann::json for a text that is not the expected JSON.
      */
     void RestoreJson(std::string const& state);
     /** @brief Human-readable, versioned snapshot consumed by the Studio. */

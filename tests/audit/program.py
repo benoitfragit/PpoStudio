@@ -115,6 +115,36 @@ def damage(content, draw):
     return bytes(content)
 
 
+def sound_projects(install, work):
+    """A trained project with its evaluation, and one that copies that agent from its demonstrations."""
+    trained = new_project(install, work / "trained")
+    train(install, trained, "--updates", "5")
+    code, text = call([install.run, "eval", "--project", trained, "--suite", SUITE, "--replay", "--xray"])
+    if code not in (0, 3):
+        raise RuntimeError(f"eval failed ({code}): {text[-600:]}")
+    code, text = call([install.run, "demonstrate", "--project", trained, "--model", "LATEST", "--episodes", "4", "--name", "shown"])
+    if code:
+        raise RuntimeError(f"demonstrate failed ({code}): {text[-600:]}")
+    copy = new_project(install, work / "copy")
+    shutil.move(trained / "demonstrations", copy / "demonstrations")
+    settings = {"schema": "ppokit.train/1", "algorithm": "imitation", "imitation": {"minibatch": 64, "gradient_steps": 20}}
+    (copy / "training.json").write_text(json.dumps(settings), encoding="utf-8")
+    train(install, copy, "--updates", "2")
+    return {"trained": trained, "copy": copy}
+
+
+def readers_of_a_copy(install, project):
+    """The same as `readers`, for a project that learns from demonstrations."""
+    run = install.run
+    look = [run, "demonstrations", "--project", project]
+    learn = [run, "train", "--project", project, "--updates", "1"]
+    improve = [run, "improve", "--project", project, "--algorithm", "ppo"]
+    return [
+        ("demonstrations/shown.csv", look), ("demonstrations/shown.csv", [*learn, "--fresh"]), ("demonstrations/shown.json", look),
+        ("demonstrations/shown.json", [*learn, "--fresh"]), ("training.json", learn), ("checkpoints/latest.ppokit", learn),
+        ("training.json", improve), ("network.json", improve), ("checkpoints/policy.ppokit", improve)]
+
+
 def readers(install, project):
     """Each file that a user can receive or edit, and a command that reads it."""
     run, artifact, saved = install.run, install.artifact, project / "checkpoints"
@@ -136,19 +166,32 @@ def readers(install, project):
 
 def damaged_files(install, work, files):
     """Damaged files given to the commands that read them: a refusal is right, a crash or an endless run is not."""
-    sound = new_project(install, work / "sound")
-    train(install, sound, "--updates", "5")
-    code, text = call([install.run, "eval", "--project", sound, "--suite", SUITE, "--replay", "--xray"])
-    if code not in (0, 3):
-        raise RuntimeError(f"eval failed ({code}): {text[-600:]}")
+    sound = sound_projects(install, work)
 
     def share(worker):
-        draw, project = random.Random(1000 + worker), work / f"damaged-{worker}"
-        shutil.copytree(sound, project)
-        targets, bad = readers(install, project), []
+        draw, folder, bad = random.Random(1000 + worker), work / f"damaged-{worker}", []
+        for kind in sound:
+            shutil.copytree(sound[kind], folder / kind)
+
+        def restore(kind, name, command):
+            if command[1] in ("train", "improve"):
+                shutil.rmtree(folder / kind)
+                shutil.copytree(sound[kind], folder / kind)
+            else:
+                shutil.copyfile(sound[kind] / name, folder / kind / name)
+
+        targets = [("trained", *target) for target in readers(install, folder / "trained")]
+        targets += [("copy", *target) for target in readers_of_a_copy(install, folder / "copy")]
+        # A command that refuses the sound files would refuse the damaged ones for the same reason, and prove nothing.
+        for kind, name, command in targets if worker == 0 else []:
+            code, text = call(command)
+            if code not in (0, 3):
+                raise RuntimeError(f"{command[1]} refuses a sound {name} ({code}): {text[-600:]}")
+            restore(kind, name, command)
         for number in range(files // WORKERS + (worker < files % WORKERS)):
-            name, command = draw.choice(targets)
-            content = damage((sound / name).read_bytes(), draw)
+            kind, name, command = draw.choice(targets)
+            project = folder / kind
+            content = damage((sound[kind] / name).read_bytes(), draw)
             (project / name).write_bytes(content)
             try:
                 code, text = call(command, 30)
@@ -159,10 +202,7 @@ def damaged_files(install, work, files):
                 kept = work / f"bad-{worker}-{number}-{pathlib.Path(name).name}"
                 kept.write_bytes(content)
                 bad.append(f"{command[1]} with {kept}: {code} {text[-200:]}")
-            shutil.copyfile(sound / name, project / name)
-            if command[1] == "train":
-                shutil.rmtree(project / "checkpoints")
-                shutil.copytree(sound / "checkpoints", project / "checkpoints")
+            restore(kind, name, command)
         return bad
 
     with ThreadPoolExecutor(WORKERS) as pool:

@@ -1564,6 +1564,8 @@ void ProjectWindow::RequestStop()
 {
     if (!process_.Running())
     {
+        // The training may have ended since the last Poll, which would then start the game of the demo.
+        playAfterTraining_ = false;
         return;
     }
     if (stopRequested_) return;
@@ -1594,6 +1596,7 @@ void ProjectWindow::RequestViewerStop()
 void ProjectWindow::Kill()
 {
     userStopped_ = userStopped_ || process_.Running();
+    playAfterTraining_ = false;
     if (viewerForRun_) RequestViewerStop();
     process_.Kill();
     Poll();
@@ -2553,7 +2556,9 @@ std::optional<int> ObserverPort(schema::ObserverSpec const& observer)
     {
         return std::nullopt;
     }
-    return config.at("port").get<int>();
+    double const port = config.at("port").get<double>();
+    if (!(port >= 0.0 && port <= 65535.0)) return std::nullopt;
+    return static_cast<int>(port);
 }
 
 } // namespace

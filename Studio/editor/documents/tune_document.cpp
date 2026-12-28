@@ -13,6 +13,7 @@
 #include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/ppo_help.hpp"
 #include "ppokit/eval/evaluation.hpp"
+#include "ppokit/schema/json_count.hpp"
 #include "ppokit/schema/task_schema.hpp"
 #include "ppokit/schema/train_schema.hpp"
 
@@ -34,6 +35,7 @@ namespace {
 using core::PpoParameter;
 using Json = nlohmann::ordered_json;
 using Values = core::PpoParameterValues;
+using schema::detail::CountOf;
 
 /** @brief Significant digits of the values a candidate proposes, and of the numbers shown. */
 constexpr int ProposedDigits = 3;
@@ -454,26 +456,26 @@ std::vector<TuneChange> ReadChanges(Json const& list)
 TuneRungResult ReadRung(Json const& item)
 {
     TuneRungResult result;
-    result.rung = item.at("rung").get<std::size_t>();
-    result.updates = item.at("updates").get<std::uint64_t>();
+    result.rung = CountOf<std::size_t>(item.at("rung"));
+    result.updates = CountOf<std::uint64_t>(item.at("updates"));
     for (Json const& score : item.at("scores"))
     {
         TuneSeedScore seed;
-        seed.seed = score.at("seed").get<std::uint64_t>();
+        seed.seed = CountOf<std::uint64_t>(score.at("seed"));
         if (score.at("score").is_number())
         {
             seed.score = score.at("score").get<double>();
         }
         seed.meanReturn = score.value("mean_return", 0.0);
-        if (score.contains("stopped_at")) seed.stoppedAt = score.at("stopped_at").get<std::uint64_t>();
+        if (score.contains("stopped_at")) seed.stoppedAt = CountOf<std::uint64_t>(score.at("stopped_at"));
         if (score.contains("curriculum_completed_at"))
-            seed.curriculumCompletedAt = score.at("curriculum_completed_at").get<std::uint64_t>();
+            seed.curriculumCompletedAt = CountOf<std::uint64_t>(score.at("curriculum_completed_at"));
         result.seeds.push_back(seed);
     }
     result.mean = item.at("mean").get<double>();
-    result.evaluated = item.at("evaluated").get<std::size_t>();
+    result.evaluated = CountOf<std::size_t>(item.at("evaluated"));
     result.meanReturn = item.value("mean_return", 0.0);
-    result.rank = item.at("rank").get<std::size_t>();
+    result.rank = CountOf<std::size_t>(item.at("rank"));
     result.kept = item.at("kept").get<bool>();
     return result;
 }
@@ -484,7 +486,7 @@ TuneEntry ReadEntry(Json const& item)
     entry.candidate.name = item.at("name").get<std::string>();
     entry.candidate.intent = item.value("intent", std::string());
     entry.candidate.changes = ReadChanges(item.at("changes"));
-    entry.rank = item.at("rank").get<std::size_t>();
+    entry.rank = CountOf<std::size_t>(item.at("rank"));
     for (Json const& rung : item.at("rungs"))
     {
         entry.rungs.push_back(ReadRung(rung));
@@ -553,9 +555,9 @@ TuneDocument ReadDocument(Json const& root)
     document.higherIsBetter = root.at("prefer").get<std::string>() != "lower";
     document.resolution = OptionalNumber(root, "resolution");
     document.inputs = ReadInputs(root);
-    document.budgetUpdates = root.at("budget_updates").get<std::uint64_t>();
-    document.seeds = root.at("seeds").get<std::vector<std::uint64_t>>();
-    document.rungUpdates = root.at("rung_updates").get<std::vector<std::uint64_t>>();
+    document.budgetUpdates = CountOf<std::uint64_t>(root.at("budget_updates"));
+    for (Json const& seed : root.at("seeds")) document.seeds.push_back(CountOf<std::uint64_t>(seed));
+    for (Json const& updates : root.at("rung_updates")) document.rungUpdates.push_back(CountOf<std::uint64_t>(updates));
     document.rungsDone = root.at("rungs").size();
     document.complete = root.at("state").get<std::string>() == "complete";
     for (Json const& item : root.at("candidates"))

@@ -4,6 +4,7 @@
 
 #include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/seed_comparison.hpp"
+#include "ppokit/schema/json_count.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -21,6 +22,8 @@ namespace {
 
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
+using schema::detail::CountOf;
+using schema::detail::CountOr;
 
 constexpr char TrialPrefix[] = "trial-";
 constexpr char CurrentName[] = "current";
@@ -85,9 +88,9 @@ SeedTrial ReadTrial(Json const& spec)
     trial.parameter = core::FindPpoParameter(name).value();
     trial.current = ReadValue(trial.parameter, current.at(name));
     trial.tried = ReadValue(trial.parameter, tried.at(name));
-    trial.updates = spec.at("updates").get<std::uint64_t>();
+    trial.updates = CountOf<std::uint64_t>(spec.at("updates"));
     trial.seeds = spec.at("seeds").size();
-    trial.firstSeed = spec.at("seeds").at(0).get<std::uint64_t>();
+    trial.firstSeed = CountOf<std::uint64_t>(spec.at("seeds").at(0));
     trial.suite = spec.at("suite").get<std::string>();
     trial.speed = spec.value("rank_by", std::string()) == FirstPassUpdate;
     return trial;
@@ -106,7 +109,7 @@ std::optional<std::string> Bytes(fs::path const& file)
 std::size_t CountOf(Json const& summary, char const* settings, char const* key)
 {
     for (Json const& configuration : summary.at("configurations"))
-        if (configuration.at("settings") == settings) return configuration.value(key, std::size_t{0});
+        if (configuration.at("settings") == settings) return CountOr(configuration, key, std::size_t{0});
     return 0;
 }
 
@@ -138,7 +141,7 @@ SeedTrialResult ReadResult(fs::path const& spec)
         result.metric = summary.at("rank_by").get<std::string>();
         if (row.contains("not_carried_out"))
         {
-            result.notCarriedOut = row.at("not_carried_out").get<std::size_t>();
+            result.notCarriedOut = CountOf<std::size_t>(row.at("not_carried_out"));
             result.state = SeedTrialResult::State::NotCompared;
             return result;
         }
@@ -146,9 +149,9 @@ SeedTrialResult ReadResult(fs::path const& spec)
         result.failedTried = CountOf(summary, TriedName, "failed");
         result.neverCurrent = CountOf(summary, CurrentName, "never_passed");
         result.neverTried = CountOf(summary, TriedName, "never_passed");
-        result.better = row.at("better").get<std::size_t>();
-        result.worse = row.at("worse").get<std::size_t>();
-        result.equal = row.at("equal").get<std::size_t>();
+        result.better = CountOf<std::size_t>(row.at("better"));
+        result.worse = CountOf<std::size_t>(row.at("worse"));
+        result.equal = CountOf<std::size_t>(row.at("equal"));
         if (row.at("median_difference").is_number()) result.medianDifference = row.at("median_difference").get<double>();
         result.pValue = row.at("adjusted_p_value").get<double>();
         std::string const verdict = row.at("verdict").get<std::string>();

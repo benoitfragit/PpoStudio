@@ -6,6 +6,7 @@
  */
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
+#include "ppokit/schema/json_count.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -22,6 +23,7 @@ namespace ppokit::artifacts {
 namespace {
 
 using Json = nlohmann::ordered_json;
+using schema::detail::CountOf;
 
 constexpr char const* ArtifactSchema = "ppokit.artifact/1";
 
@@ -36,7 +38,12 @@ std::string Hex(std::uint64_t value)
 
 std::uint64_t FromHex(Json const& value)
 {
-    return std::stoull(value.get<std::string>(), nullptr, 16);
+    std::string const text = value.get<std::string>();
+    if (text.empty() || text.size() > 16 || text.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+    {
+        throw std::runtime_error("a hash of 16 hexadecimal digits is expected");
+    }
+    return std::stoull(text, nullptr, 16);
 }
 
 std::string Joined(std::vector<std::string> const& values)
@@ -134,8 +141,8 @@ ArtifactIdentity ReadIdentity(Json const& json)
     }
     identity.backend = json.at("backend").get<std::string>();
     identity.scalar = json.at("scalar").get<std::string>();
-    identity.observationSize = json.at("observation_size").get<std::size_t>();
-    identity.actionSize = json.at("action_size").get<std::size_t>();
+    identity.observationSize = CountOf<std::size_t>(json.at("observation_size"));
+    identity.actionSize = CountOf<std::size_t>(json.at("action_size"));
     identity.actorBlocks = json.at("actor_blocks").get<std::vector<std::string>>();
     identity.criticBlocks = json.at("critic_blocks").get<std::vector<std::string>>();
     for (Json const& component : json.at("components"))
@@ -199,8 +206,8 @@ ArtifactHeader ParseHeaderLine(std::string_view line, std::string const& source)
         }
         header.kind = kind == "training" ? ArtifactKind::Training : ArtifactKind::Policy;
         header.identity = ReadIdentity(json.at("identity"));
-        header.updates = json.at("updates").get<std::uint64_t>();
-        header.seed = json.at("seed").get<std::uint32_t>();
+        header.updates = CountOf<std::uint64_t>(json.at("updates"));
+        header.seed = CountOf<std::uint32_t>(json.at("seed"));
         header.created = json.at("created").get<std::string>();
         return header;
     }

@@ -1,0 +1,136 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Looks for what the tests of ci.yml cannot see: reads and writes outside the memory, undefined behaviour, two threads on
+# the same data, and files that break a reader (docs/reference/fuzzing.md).
+#
+# It takes about an hour of machine time, and the repository is private: it runs on the pull requests that change the
+# version (CMakeLists.txt) or the fuzzing, so once before each publication, and on demand.
+name: Robustness
+
+on:
+  pull_request:
+    paths:
+      - CMakeLists.txt
+      - tests/fuzz/**
+      - .github/workflows/robustness.yml
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "Seconds of fuzzing for each target (200 at most: the job is stopped after an hour and a half)"
+        default: "60"
+
+concurrency:
+  group: robustness-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  sanitizers:
+    name: Tests with ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: AddressSanitizer
+            flags: -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=undefined,float-cast-overflow
+          - name: ThreadSanitizer
+            flags: -fsanitize=thread
+    env:
+      ASAN_OPTIONS: detect_stack_use_after_return=1:abort_on_error=1
+      UBSAN_OPTIONS: print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache the fetched dependencies
+        uses: actions/cache@v4
+        with:
+          path: .deps
+          key: deps-v2-ninja-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
+      - name: Linux packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build ccache libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            libgl1-mesa-dev
+          # ThreadSanitizer does not start with the more random addresses of recent kernels.
+          sudo sysctl vm.mmap_rnd_bits=28
+      - name: Compiler cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ matrix.name }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.name }}-
+      - name: Configure
+        run: |
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/python" -m pip install --quiet numpy
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPPOSTUDIO_BUILD_TESTS=ON \
+            "-DCMAKE_C_FLAGS=$FLAGS" "-DCMAKE_CXX_FLAGS=$FLAGS" -DPython3_EXECUTABLE="$RUNNER_TEMP/python/bin/python" \
+            -DFETCHCONTENT_BASE_DIR="$PWD/.deps" -DFETCHCONTENT_UPDATES_DISCONNECTED=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+        env:
+          FLAGS: ${{ matrix.flags }} -g1 -fno-omit-frame-pointer
+      - name: Build
+        run: cmake --build build --parallel
+      # The tests left out build a project of a user, without these flags, against libraries that need them.
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --parallel 4 --timeout 1500 -E 'ScaffoldBuildsAlone|InstalledSdk'
+
+  fuzzing:
+    name: Fuzzing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      SECONDS_EACH: ${{ inputs.seconds || '60' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build ccache clang libclang-rt-18-dev
+      - name: Compiler cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-fuzz-${{ github.sha }}
+          restore-keys: ccache-fuzz-
+      # What the former campaigns of this branch, or of main, found: each one goes further.
+      - name: Contents already found
+        uses: actions/cache/restore@v4
+        with:
+          path: campaign/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+      - name: Build
+        run: |
+          flags="-g1 -fno-omit-frame-pointer -fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            "-DCMAKE_C_FLAGS=$flags" "-DCMAKE_CXX_FLAGS=$flags" -DPPOSTUDIO_BUILD_TESTS=ON -DPPOSTUDIO_BUILD_FUZZERS=ON \
+            -DPPOSTUDIO_BUILD_DESKTOP=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build --parallel --target ppokit-fuzz
+      - name: Look for contents that break a reader
+        shell: bash
+        run: |
+          mkdir -p /dev/shm/fuzz
+          TMPDIR=/dev/shm/fuzz tests/fuzz/campaign.sh build/tests/fuzz/ppokit-fuzz "$SECONDS_EACH" campaign | tee result.txt
+      - name: Summary
+        if: always()
+        run: if [ -f result.txt ]; then { echo '```'; cat result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Keep the contents found
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: campaign/corpus
+          key: fuzz-corpus-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Keep what broke
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: broken
+          path: |
+            campaign/broken
+            campaign/log
+          if-no-files-found: ignore
+          retention-days: 14

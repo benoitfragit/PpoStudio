@@ -1,0 +1,27 @@
+{
+  "schema": "ppokit.history/1",
+  "every": 2,
+  "keep": 32,
+  "snapshots": [
+    {
+      "update": 0,
+      "policy_sha256": "b948a47a946bf0620371ffbd918bc0b1aa9ec6f9b1f8efd9aa5f9f07f4f31719",
+      "bytes": 17974
+    },
+    {
+      "update": 2,
+      "policy_sha256": "62839b35a88649f313953c7434b3919f28456a300733629e8129d8785f851da9",
+      "bytes": 17981
+    },
+    {
+      "update": 4,
+      "policy_sha256": "319da0d90e3b4f8196c191d65dc9bba1d8506de0f972720c3821ab82196f76a3",
+      "bytes": 17943
+    },
+    {
+      "update": 6,
+      "policy_sha256": "c60596d5164062cabe418fafcea2cb0aee2da59da89e1fbea8dc88c39657d0ab",
+      "bytes": 17984
+    }
+  ]
+}

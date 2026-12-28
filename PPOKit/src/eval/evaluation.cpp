@@ -8,6 +8,7 @@
 
 #include "../schema/json_validation.hpp"
 #include "ppokit/artifacts/sha256.hpp"
+#include "ppokit/schema/json_count.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -27,6 +28,7 @@ using schema::detail::Json;
 using schema::detail::RequireKnownKeys;
 using schema::detail::RequireObject;
 using schema::detail::RequirePositiveInteger;
+using schema::detail::CountOf;
 
 /** @brief Format identifier accepted in the "schema" key. */
 constexpr char const* EvaluationSchemaVersion = "ppokit.eval/1";
@@ -41,6 +43,9 @@ std::uint32_t ReadSeed(Json const& value, std::string const& path, ErrorReporter
     return value.get<std::uint32_t>();
 }
 
+/** @brief More seeds than any campaign plays: a slip of the keyboard must not fill the memory. */
+constexpr std::size_t LargestSeedCount = std::size_t{1} << 24U;
+
 /** @brief "seeds": {"first": 4342, "count": 20}, i.e. 4342 to 4361. */
 std::vector<std::uint32_t> ReadSeedRange(Json const& value, ErrorReporter const& errors)
 {
@@ -54,6 +59,10 @@ std::vector<std::uint32_t> ReadSeedRange(Json const& value, ErrorReporter const&
     if (count - 1 > static_cast<std::size_t>(UINT32_MAX - first))
     {
         errors.Fail("seeds.count", "the range goes past the largest 32-bit seed");
+    }
+    if (count > LargestSeedCount)
+    {
+        errors.Fail("seeds.count", "at most " + std::to_string(LargestSeedCount) + " seeds");
     }
     std::vector<std::uint32_t> seeds;
     for (std::size_t index = 0; index < count; ++index)
@@ -600,7 +609,8 @@ EvaluationReport ReadReportSummary(Json const& root, ErrorReporter const& errors
         if (root.contains("curriculum"))
         {
             Json const& stage = root.at("curriculum");
-            report.curriculum = CurriculumStage{stage.at("stage").get<std::size_t>(), stage.at("name").get<std::string>()};
+            report.curriculum = CurriculumStage{CountOf<std::size_t>(stage.at("stage")),
+                stage.at("name").get<std::string>()};
         }
         Json const& metrics = root.at("metrics");
         report.meanReturn = metrics.at("mean_return").get<double>();

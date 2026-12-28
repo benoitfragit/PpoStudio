@@ -1,0 +1,115 @@
+{
+ "schema": "ppokit.timeline/1",
+ "suite": "pong_validation",
+ "suite_sha256": "2fc7ce29dd7ebf8c5445a60f8f682b933bc3db2c7cfd3dbeaaf7048566ef7776",
+ "task_contract": "",
+ "recorded_episodes": 1,
+ "snapshots": [
+  {
+   "update": 0,
+   "policy_sha256": "b948a47a946bf0620371ffbd918bc0b1aa9ec6f9b1f8efd9aa5f9f07f4f31719",
+   "replay": "00000000.ppkr",
+   "mean_return": -0.625,
+   "mean_length": 62.0,
+   "passed": false,
+   "report": {
+    "suite": "pong_validation",
+    "policy_sha256": "b948a47a946bf0620371ffbd918bc0b1aa9ec6f9b1f8efd9aa5f9f07f4f31719",
+    "passed": false,
+    "metrics": {
+     "mean_return": -0.625,
+     "success_rate": 1.0,
+     "truncation_rate": 0.0,
+     "mean_length": 62.0
+    },
+    "aggregates": {
+     "success.rate": 0.0
+    },
+    "gates": [
+     {
+      "metric": "success.rate",
+      "comparison": ">=",
+      "threshold": 0.95,
+      "value": 0.0,
+      "passed": false
+     }
+    ],
+    "goal": [],
+    "goal_reached": false,
+    "episodes": [
+     {
+      "seed": 2001,
+      "return": 0.0,
+      "length": 108,
+      "terminated": true,
+      "metrics": [
+       0.0
+      ]
+     },
+     {
+      "seed": 2001,
+      "return": -1.0,
+      "length": 25,
+      "terminated": true,
+      "metrics": [
+       0.0
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "update": 2,
+   "policy_sha256": "62839b35a88649f313953c7434b3919f28456a300733629e8129d8785f851da9",
+   "replay": "00000002.ppkr",
+   "mean_return": -0.875,
+   "mean_length": 42.125,
+   "passed": false,
+   "report": {
+    "suite": "pong_validation",
+    "policy_sha256": "62839b35a88649f313953c7434b3919f28456a300733629e8129d8785f851da9",
+    "passed": false,
+    "metrics": {
+     "mean_return": -0.875,
+     "success_rate": 1.0,
+     "truncation_rate": 0.0,
+     "mean_length": 42.125
+    },
+    "aggregates": {
+     "success.rate": 0.0
+    },
+    "gates": [
+     {
+      "metric": "success.rate",
+      "comparison": ">=",
+      "threshold": 0.95,
+      "value": 0.0,
+      "passed": false
+     }
+    ],
+    "goal": [],
+    "goal_reached": false,
+    "episodes": [
+     {
+      "seed": 2001,
+      "return": -1.0,
+      "length": 31,
+      "terminated": true,
+      "metrics": [
+       0.0
+      ]
+     },
+     {
+      "seed": 2001,
+      "return": -1.0,
+      "length": 36,
+      "terminated": true,
+      "metrics": [
+       0.0
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

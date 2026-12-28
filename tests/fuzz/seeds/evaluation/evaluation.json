@@ -1,0 +1,72 @@
+{
+ "aggregates": {
+  "success.rate": 0.0
+ },
+ "context_source": "checkpoint",
+ "effective_environment_state": "",
+ "environment_scope": "seed",
+ "environment_state": "{\"environment\":\"\",\"schema\":\"ppokit.run-training-state/1\"}",
+ "episodes": [
+  {
+   "length": 31,
+   "metrics": [
+    0.0
+   ],
+   "return": -1.0,
+   "seed": 2001,
+   "terminated": true
+  },
+  {
+   "length": 36,
+   "metrics": [
+    0.0
+   ],
+   "return": -1.0,
+   "seed": 2001,
+   "terminated": true
+  },
+  {
+   "length": 132,
+   "metrics": [
+    0.0
+   ],
+   "return": 0.0,
+   "seed": 2001,
+   "terminated": true
+  }
+ ],
+ "episodes_per_seed": 3,
+ "evaluation_suite_sha256": "2fc7ce29dd7ebf8c5445a60f8f682b933bc3db2c7cfd3dbeaaf7048566ef7776",
+ "gates": [
+  {
+   "comparison": ">=",
+   "metric": "success.rate",
+   "passed": false,
+   "threshold": 0.95,
+   "value": 0.0
+  }
+ ],
+ "goal": [],
+ "goal_reached": false,
+ "metrics": {
+  "mean_length": 63.375,
+  "mean_return": -0.625,
+  "success_rate": 1.0,
+  "truncation_rate": 0.0
+ },
+ "passed": false,
+ "policy_file": "/home/player/pong/checkpoints/policy.ppokit",
+ "policy_role": "LATEST",
+ "policy_sha256": "c60596d5164062cabe418fafcea2cb0aee2da59da89e1fbea8dc88c39657d0ab",
+ "reward_weights": [
+  1.0,
+  1.0
+ ],
+ "seeds": [
+  2001
+ ],
+ "suite": "pong_validation",
+ "task_contract": "",
+ "training_sha256": "b614a11fbe94d8c2c31f0a505dcf3e07b19a89835cf4919f77763fd384a0df55",
+ "update": 6
+}

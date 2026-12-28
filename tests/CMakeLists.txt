@@ -12,6 +12,7 @@ include(cmake/PublicSdk.cmake)
 # From here on the tests also look inside the engine.
 link_libraries(ppokit_engine)
 include(cmake/Integration.cmake)
+add_subdirectory(fuzz)
 
 # Keep the suites beside their products. Register them after the shared test modules.
 foreach(product PPOKit Studio Tools Viewer)
