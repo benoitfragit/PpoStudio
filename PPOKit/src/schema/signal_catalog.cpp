@@ -21,6 +21,7 @@ using detail::Json;
 /** @brief Far above any game: a slip in one number must not fill the memory when the text is read. */
 constexpr std::size_t LargestSignalCount = 4096;
 constexpr std::size_t LargestVector = 4096;
+constexpr std::size_t LargestRow = std::size_t{1} << 16U;
 
 /** @brief Identifiers separated by dots. */
 bool IsSignalName(std::string const& text)
@@ -59,27 +60,33 @@ SignalSpec ReadSignal(Json const& value, std::string const& path, ErrorReporter 
     if (!IsSignalName(signal.name))
         errors.Fail(ChildPath(path, "name"), "expected identifiers separated by dots, e.g. \"flight.airspeed\"");
     std::string const kindPath = ChildPath(path, "kind");
-    if (!value.contains("kind")) errors.Fail(kindPath, "missing: \"number\", \"vector\", \"flag\" or \"category\"");
+    if (!value.contains("kind")) errors.Fail(kindPath, "missing: \"number\", \"vector\", \"flag\", \"category\" or \"set\"");
     std::string const kind = detail::RequireString(value.at("kind"), kindPath, errors);
-    for (char const* reserved : {"set", "image", "series", "text"})
+    for (char const* reserved : {"image", "series", "text"})
         if (kind == reserved)
             errors.Fail(kindPath, "signal '" + signal.name + "' is a " + kind
-                    + ": this version reads numbers, vectors, flags and categories only");
+                    + ": this version reads numbers, vectors, flags, categories and sets only");
     bool known = false;
-    for (SignalKind const candidate : {SignalKind::Number, SignalKind::Vector, SignalKind::Flag, SignalKind::Category})
+    for (SignalKind const candidate : {SignalKind::Number, SignalKind::Vector, SignalKind::Flag, SignalKind::Category, SignalKind::Set})
     {
         if (kind != SignalKindName(candidate)) continue;
         signal.kind = candidate;
         known = true;
     }
-    if (!known) errors.Fail(kindPath, "unknown kind '" + kind + "' (accepted: number, vector, flag, category)");
+    if (!known) errors.Fail(kindPath, "unknown kind '" + kind + "' (accepted: number, vector, flag, category, set)");
 
-    std::set<std::string> keys{"name", "kind", "help"};
+    std::set<std::string> keys{"name", "kind", "help", "team"};
     if (signal.kind == SignalKind::Number || signal.kind == SignalKind::Vector) keys.insert("unit");
     if (signal.kind == SignalKind::Vector) keys.insert("size");
-    if (signal.kind == SignalKind::Vector || signal.kind == SignalKind::Category) keys.insert("names");
+    if (signal.kind == SignalKind::Vector || signal.kind == SignalKind::Category || signal.kind == SignalKind::Set) keys.insert("names");
+    if (signal.kind == SignalKind::Set) keys.insert("max");
     detail::RequireKnownKeys(value, keys, path, errors);
     if (value.contains("unit")) signal.unit = detail::RequireString(value.at("unit"), ChildPath(path, "unit"), errors);
+    if (value.contains("team"))
+    {
+        if (!value.at("team").is_boolean()) errors.Fail(ChildPath(path, "team"), "expected true or false");
+        signal.team = value.at("team").get<bool>();
+    }
     if (value.contains("help")) signal.help = detail::RequireString(value.at("help"), ChildPath(path, "help"), errors);
     if (signal.kind == SignalKind::Vector)
     {
@@ -91,6 +98,22 @@ SignalSpec ReadSignal(Json const& value, std::string const& path, ErrorReporter 
         errors.Fail(ChildPath(path, "names"), "missing: the values of the category, in order");
     if (signal.kind == SignalKind::Vector && !signal.names.empty() && signal.names.size() != signal.size)
         errors.Fail(ChildPath(path, "names"), std::to_string(signal.size) + " names are expected, one for each value");
+    if (signal.kind == SignalKind::Set)
+    {
+        if (!value.contains("max")) errors.Fail(ChildPath(path, "max"), "missing: the most entities the set holds");
+        signal.capacity = detail::RequireCount(value.at("max"), ChildPath(path, "max"), LargestVector, errors);
+        if (signal.names.empty()) errors.Fail(ChildPath(path, "names"), "missing: the values of an entity, in order");
+        for (std::size_t name = 0; name < signal.names.size(); ++name)
+        {
+            std::string const namePath = ChildPath(path, "names") + "[" + std::to_string(name) + "]";
+            // compute.json reads them as "rocks.x", and "rocks.present" is whether the entity is there.
+            if (!detail::IsIdentifier(signal.names[name])) errors.Fail(namePath, "the values of an entity are identifiers (letters, digits, '_')");
+            if (signal.names[name] == "present") errors.Fail(namePath, "'present' says whether an entity is there: take another name");
+        }
+        if (signal.names.size() + 1 > LargestRow / signal.capacity)
+            errors.Fail(ChildPath(path, "max"), "the set holds more than " + std::to_string(LargestRow) + " values");
+        signal.size = signal.capacity * (signal.names.size() + 1);
+    }
     return signal;
 }
 
@@ -106,15 +129,30 @@ char const* SignalKindName(SignalKind kind) noexcept
         return "vector";
     case SignalKind::Flag:
         return "flag";
+    case SignalKind::Set:
+        return "set";
     case SignalKind::Category:
         break;
     }
     return "category";
 }
 
+std::string SignalSpec::PartName(std::size_t value) const
+{
+    if (kind == SignalKind::Set)
+    {
+        std::size_t const presences = capacity * names.size();
+        return value >= presences ? "[" + std::to_string(value - presences) + "].present"
+                                  : "[" + std::to_string(value / names.size()) + "]." + names[value % names.size()];
+    }
+    if (kind != SignalKind::Vector || size == 1) return "";
+    return names.empty() ? "[" + std::to_string(value) + "]" : "." + names[value];
+}
+
 bool SignalSpec::SameAs(SignalSpec const& other) const noexcept
 {
-    return name == other.name && kind == other.kind && size == other.size && unit == other.unit && names == other.names;
+    return name == other.name && kind == other.kind && size == other.size && unit == other.unit && names == other.names
+        && team == other.team && capacity == other.capacity;
 }
 
 SignalSpec const* SignalCatalog::Find(std::string_view name) const noexcept

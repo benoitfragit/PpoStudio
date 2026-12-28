@@ -627,10 +627,7 @@ void ReadActions(Json const& value, TaskSchema& schema, ErrorReporter const& err
 void ReadRewards(Json const& value, TaskSchema& schema, ErrorReporter const& errors)
 {
     RequireObject(value, "rewards", errors);
-    if (value.empty())
-    {
-        errors.Fail("rewards", "expected at least one reward channel");
-    }
+    // Empty for a game that gives no reward: project.json names the computation that does (LoadProjectTask requires it).
     for (auto const& item : value.items())
     {
         std::string const path = "rewards." + item.key();

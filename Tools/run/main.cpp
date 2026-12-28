@@ -108,6 +108,7 @@
 #include "improve_tools.hpp"
 #include "ppokit_run_tools.hpp"
 #include "stop_request.hpp"
+#include "value_recorder.hpp"
 #include "xray_probe.hpp"
 #include "ppokit/editor/curriculum_document.hpp"
 #include "ppokit/editor/imitation_progress.hpp"
@@ -734,6 +735,8 @@ struct RunSetup final
 {
     schema::Project project;
     schema::TaskSchema task;
+    /** @brief compute.json; nothing for a project that computes nothing. */
+    std::optional<schema::ComputeSchema> compute;
     schema::BlockGraphSchema graphs;
     /** @brief training.json, or its defaults without one; the values below are read from it. */
     schema::TrainingPlan plan;
@@ -851,6 +854,7 @@ RunSetup Prepare(Options& options)
     component::SetKnownModules(schema::ReadProgramRegistry(PPOKIT_PROGRAM_REGISTRY));
     compute::ProjectTask const task = compute::LoadProjectTask(setup.project);
     setup.task = task.effective;
+    setup.compute = task.compute;
     // A team's networks may live entirely in their DLL: network.json then only adds observers, if any.
     if (fs::exists(setup.project.Network()))
     {
@@ -873,6 +877,7 @@ RunSetup Prepare(Options& options)
     bool const fits = world.task && networks.task && setup.task.name == world.task && setup.task.name == networks.task
         && setup.environment->WrittenObservationSize() == task.native.observation.size
         && world.observationSize == setup.task.observation.size && world.actionSize == setup.task.actionSize
+        && setup.environment->WrittenRewardChannels() == task.native.rewards.size()
         && world.rewardChannels == setup.task.rewards.size() && world.worldSize == worldSize
         && networks.observationSize == world.observationSize && networks.actionSize == world.actionSize
         && world.metricCount == setup.task.metrics.size() && world.agentCapacity == setup.task.maximumAgents
@@ -1320,6 +1325,8 @@ struct EpisodeRecording final
     std::uint32_t episode = 0;
     /** @brief The decision X-ray of the recorded episodes; null: none. Record i is replay frame i. */
     tools::XrayProbe* xray = nullptr;
+    /** @brief The signals and the blocks of compute.json, record by record as the X-ray. */
+    tools::ValueRecorder* values = nullptr;
     /** @brief Takes what the agent sees and what the environment receives, decision by decision. */
     demonstrations::Recorder* decisions = nullptr;
 
@@ -1342,6 +1349,7 @@ PlayedEpisode PlayEpisode(environment::Environment& environment, Actor& actor, S
     actor.StartEpisode();
     if (recording.decisions) recording.decisions->StartEpisode();
     if (recording.xray) recording.xray->StartEpisode(recording.episode);
+    if (recording.values) recording.values->StartEpisode(recording.episode);
     recording.Record(signals, 0);
     while (!runtime::EndsEpisode(played.end))
     {
@@ -1354,7 +1362,9 @@ PlayedEpisode PlayEpisode(environment::Environment& environment, Actor& actor, S
         actor.Act(signals);
         if (recording.xray)
             recording.xray->Decide(signals.current.data(), signals.currentAvailable.data(), signals.action.data());
+        if (recording.values) recording.values->Decide(environment);
         played.end = signals.Step(environment, observers);
+        if (recording.values) recording.values->Close(environment, runtime::EndsEpisode(played.end));
         if (recording.decisions)
             recording.decisions->Add(signals.current.data(), signals.Commands(), static_cast<float>(signals.TeamReward()),
                 played.end == runtime::StepEnd::Terminated);
@@ -2011,12 +2021,14 @@ std::optional<CurriculumEvaluationContext> RequestedStage(RunSetup const& setup,
  *        first: the score covers the whole suite, the recording only these.
  * @param xray Decision X-ray of the recorded episodes (the probe never changes a signal);
  *        null: none. It follows the replay, so that its record i is replay frame i.
+ * @param values The signals and the computed values of the same episodes; null: none.
  */
 eval::EvaluationReport RunCampaign(RunSetup const& setup, eval::EvaluationSuite const& suite, Actor& actor,
     runtime::ObserverSet& observers, std::optional<std::string> const& trainingState,
     std::vector<double> const& weights, ipc::Worker* control, nlohmann::json* context = nullptr,
     CurriculumEvaluationContext const* curriculum = nullptr, view::ReplayWriter* replay = nullptr,
-    std::uint64_t recordedEpisodes = std::numeric_limits<std::uint64_t>::max(), tools::XrayProbe* xray = nullptr)
+    std::uint64_t recordedEpisodes = std::numeric_limits<std::uint64_t>::max(), tools::XrayProbe* xray = nullptr,
+    tools::ValueRecorder* values = nullptr)
 {
     eval::EvaluationReport report;
     report.suite = suite.name;
@@ -2050,7 +2062,7 @@ eval::EvaluationReport RunCampaign(RunSetup const& setup, eval::EvaluationSuite 
             bool const recorded = index < recordedEpisodes;
             PlayedEpisode const played =
                 PlayEpisode(environment, actor, signals, observers, Pace{}, control,
-                    EpisodeRecording{recorded ? replay : nullptr, index, recorded ? xray : nullptr});
+                    EpisodeRecording{recorded ? replay : nullptr, index, recorded ? xray : nullptr, recorded ? values : nullptr});
             eval::EpisodeResult result;
             result.seed = seed;
             result.episodeReturn = played.episodeReturn;
@@ -4399,6 +4411,8 @@ struct XrayRecording final
 {
     std::unique_ptr<view::XrayWriter> file;
     std::unique_ptr<tools::XrayProbe> probe;
+    /** @brief What compute.json reads and computes; null for a project without one. */
+    std::unique_ptr<tools::ValueRecorder> values;
 
     /** @brief The probe RunCampaign records with; null when there is no X-ray. */
     tools::XrayProbe* Probe() const noexcept { return probe.get(); }
@@ -4445,6 +4459,7 @@ XrayRecording OpenXray(RunSetup const& setup, bool asked, fs::path const& policy
     bool announceValue = true)
 {
     fs::path const sidecar = view::XrayPathFor(replayFile);
+    fs::remove(view::ValueTracePathFor(replayFile));
     if (!asked)
     {
         fs::remove(sidecar);
@@ -4463,6 +4478,7 @@ XrayRecording OpenXray(RunSetup const& setup, bool asked, fs::path const& policy
     }
     recording.file = std::make_unique<view::XrayWriter>(sidecar, recording.probe->Header());
     recording.probe->RecordTo(recording.file.get());
+    if (setup.compute && setup.task.maximumAgents == 1) recording.values = std::make_unique<tools::ValueRecorder>(view::ValueTracePathFor(replayFile), *setup.compute);
     if (announceValue && !recording.probe->Header().hasValue)
         std::cout << "X-ray without value: " << recording.probe->ValueNote() << std::endl;
     return recording;
@@ -4477,6 +4493,7 @@ void FinishXray(XrayRecording const& recording, fs::path const& replayFile)
 {
     if (!recording.probe) return;
     if (!recording.probe->Finish()) throw std::runtime_error("the X-ray file can no longer be written");
+    if (recording.values) recording.values->Finish();
     std::cout << "X-ray of " << recording.file->Records() << " records ("
               << (recording.probe->Verified() ? "verified" : "NOT verified")
               << "): " << view::XrayPathFor(replayFile).string() << std::endl;
@@ -4513,7 +4530,7 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
         fs::path const replayFile = ReplayPath(ReportPath(setup, options, suite.name));
         XrayRecording const xray = replay ? OpenXray(setup, options.xray, policyFile, replayFile) : XrayRecording{};
         auto report = RunCampaign(setup, suite, *actor, observers, selected.state, selected.weights, control, &context,
-            stage ? &*stage : nullptr, replay.get(), std::numeric_limits<std::uint64_t>::max(), xray.Probe());
+            stage ? &*stage : nullptr, replay.get(), std::numeric_limits<std::uint64_t>::max(), xray.Probe(), xray.values.get());
         if (replay)
             std::cout << "Replay of " << replay->Frames() << " frames: " << replayFile.string() << '\n';
         FinishXray(xray, replayFile);
@@ -4750,7 +4767,7 @@ nlohmann::ordered_json TimelineEntry(RunSetup const& setup, eval::EvaluationSuit
             replay ? OpenXray(setup, withXray, policy, folder / replayName, false) : XrayRecording{};
         if (xray.probe && !xray.probe->Header().hasValue) ++valueNotes[xray.probe->ValueNote()];
         report = RunCampaign(setup, suite, *actor, observers, context.state, context.weights, control, nullptr, nullptr,
-            replay.get(), recordedEpisodes, xray.Probe());
+            replay.get(), recordedEpisodes, xray.Probe(), xray.values.get());
         // Named where CommitTimeline puts it: the staging folder is gone when the line is read.
         FinishXray(xray, runtime::TimelineFolder(setup.project.Checkpoints(), suite.name) / replayName);
     }
@@ -4894,10 +4911,16 @@ public:
         if (step_++ % HeldSteps == 0)
             for (double& move : moves_) move = 3.0 * (static_cast<double>(random_()) / 4294967295.0) - 1.5;
         // A choice may be forbidden in a state: only the continuous actions move.
-        for (schema::ActionGroup const& group : task_.actions)
-            if (group.head == schema::ActionHead::Gaussian)
-                for (std::size_t axis = group.offset; axis < group.offset + group.componentNames.size(); ++axis)
-                    signals.action[axis] += static_cast<float>(moves_[axis] * 0.5 * (group.upperBound - group.lowerBound));
+        for (std::size_t agent = 0; agent < signals.agents; ++agent)
+        {
+            float* const action = signals.action.data() + agent * task_.actionSize;
+            // Two agents that move together would stay as they are to each other.
+            float const side = agent % 2 == 0 ? 1.F : -1.F;
+            for (schema::ActionGroup const& group : task_.actions)
+                if (group.head == schema::ActionHead::Gaussian)
+                    for (std::size_t axis = group.offset; axis < group.offset + group.componentNames.size(); ++axis)
+                        action[axis] += side * static_cast<float>(moves_[axis] * 0.5 * (group.upperBound - group.lowerBound));
+        }
     }
     void StartEpisode() override { actor_.StartEpisode(); }
 
@@ -4946,13 +4969,23 @@ struct ComparedGame final
     Actor& actor;
 };
 
-/** @throws std::runtime_error at the first value of the observation whose bits differ. */
-void RequireSameRow(std::vector<float> const& former, std::vector<float> const& now, std::uint64_t state)
+/** @throws std::runtime_error at the first value of an agent present whose bits differ, or when the agents are not the same. */
+void RequireSameRows(std::vector<float> const& former, std::vector<std::uint8_t> const& formerAvailable, std::vector<float> const& now,
+    std::vector<std::uint8_t> const& available, std::uint64_t state)
 {
-    for (std::size_t value = 0; value < former.size(); ++value)
-        if (std::memcmp(&former[value], &now[value], sizeof(float)) != 0)
-            throw std::runtime_error("the value " + std::to_string(value) + " of the observation differs at state " + std::to_string(state)
-                + ": the former game shows " + std::to_string(former[value]) + ", this one " + std::to_string(now[value]));
+    std::size_t const agents = available.size();
+    std::size_t const size = now.size() / agents;
+    for (std::size_t agent = 0; agent < agents; ++agent)
+    {
+        std::string const of = agents == 1 ? "" : " of agent " + std::to_string(agent);
+        if ((formerAvailable[agent] != 0) != (available[agent] != 0))
+            throw std::runtime_error("agent " + std::to_string(agent) + " is in one of the two games alone at state " + std::to_string(state));
+        if (available[agent] == 0) continue;
+        for (std::size_t value = 0, place = agent * size; value < size; ++value, ++place)
+            if (std::memcmp(&former[place], &now[place], sizeof(float)) != 0)
+                throw std::runtime_error("the value " + std::to_string(value) + of + " of the observation differs at state " + std::to_string(state)
+                    + ": the former game shows " + std::to_string(former[place]) + ", this one " + std::to_string(now[place]));
+    }
 }
 
 /** @brief One episode of both games, already reset, with the same decisions. */
@@ -4963,7 +4996,7 @@ void PlayBeside(ComparedGame& former, ComparedGame& now, std::uint64_t& states)
         game->actor.Enter(game->environment, game->signals);
         game->actor.StartEpisode();
     }
-    RequireSameRow(former.signals.current, now.signals.current, ++states);
+    RequireSameRows(former.signals.current, former.signals.currentAvailable, now.signals.current, now.signals.currentAvailable, ++states);
     for (std::uint64_t step = 0;; ++step)
     {
         if (step == MaximumEvaluationSteps) throw std::runtime_error("an episode exceeded " + std::to_string(MaximumEvaluationSteps) + " steps");
@@ -4972,7 +5005,7 @@ void PlayBeside(ComparedGame& former, ComparedGame& now, std::uint64_t& states)
         runtime::StepEnd const end = former.signals.Step(former.environment, former.observers);
         if (now.signals.Step(now.environment, now.observers) != end)
             throw std::runtime_error("one of the two games ends alone after state " + std::to_string(states));
-        RequireSameRow(former.signals.observation, now.signals.observation, ++states);
+        RequireSameRows(former.signals.observation, former.signals.available, now.signals.observation, now.signals.available, ++states);
         if (runtime::EndsEpisode(end)) return;
         former.signals.Advance();
         now.signals.Advance();
@@ -5048,7 +5081,9 @@ void RequireSameInputs(RunSetup const& setup, Options const& options, fs::path c
     }
     std::cout << "The computed observation has the same bits as the " << (former ? "former " : "") << "game's on "
               << (former ? states : comparison->States()) << " states.\n";
-    std::vector<std::string> const unseen = comparison->Unseen();
+    std::vector<std::string> unseen = comparison->Unseen();
+    if (task.ChangesActions() && former && !former->task.ChangesActions())
+        unseen.emplace_back("the sides of the blocks that make the commands: they are not followed");
     if (unseen.empty()) return;
     std::cout << "Never played, so not compared:\n";
     for (std::string const& side : unseen) std::cout << "  " << side << '\n';
@@ -5080,6 +5115,9 @@ int Transfer(RunSetup const& setup, Options const& options)
                 : ": it was not trained on the observation of " + options.former.string()));
         if (!options.former.empty() && !SameConvention(seen, setup.task))
             throw std::runtime_error("the observation or the actions of " + options.former.string() + " are not those of this project");
+        if (options.former.empty() && compute::LoadProjectTask(setup.project).ChangesActions())
+            throw std::runtime_error("compute.json changes the actions, and this model gave them to the game as they were: it would not play the"
+                                     " same. If the former game changed them itself, --former DIR compares with it");
         semantics = schema::SemanticHash(setup.task);
         // Compared under another name: a program stopped before the end leaves no model that looks approved.
         fs::path const candidate = fs::path(target).concat(".unproven");

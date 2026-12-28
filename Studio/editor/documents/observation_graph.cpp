@@ -25,7 +25,7 @@ using Json = nlohmann::ordered_json;
 using schema::ComputeType;
 
 constexpr char GroupPrefix[] = "observation.";
-constexpr char SignalPrefix[] = "signal.";
+constexpr char RewardPrefix[] = "reward.";
 
 std::vector<ComputeInfo> MakeCatalog()
 {
@@ -99,6 +99,47 @@ EditorNode GameGroup(std::string const& name)
     return node;
 }
 
+/** @brief The wire that "node", or "node.2" for one value of a vector, says; nothing when it says no such thing. */
+std::optional<EditorEdge> ReadSource(Json const& written, std::string const& target, std::string const& port)
+{
+    std::string const from = written.is_string() ? written.get<std::string>() : std::string();
+    if (from.empty()) return std::nullopt;
+    std::size_t const dot = from.find('.');
+    EditorEdge edge{from.substr(0, dot), target, port, std::nullopt};
+    if (dot == std::string::npos) return edge;
+    std::string const digits = from.substr(dot + 1);
+    bool const number = !digits.empty() && digits.size() < 8 && digits.find_first_not_of("0123456789") == std::string::npos;
+    if (!number) return std::nullopt; // Not a value: the port is left open, and says so.
+    edge.value = std::stoul(digits);
+    return edge;
+}
+
+/** @brief What `port` of a group or of a reward reads, as ReadSource reads it; empty without a wire. */
+std::string WriteSource(NetworkDocument const& drawing, std::string const& target, std::string const& port)
+{
+    std::string source;
+    for (EditorEdge const& edge : drawing.edges)
+        if (edge.target == target && edge.port == port) source = edge.value ? edge.source + "." + std::to_string(*edge.value) : edge.source;
+    return source;
+}
+
+/** @brief compute.json as JSON. @throws schema::SchemaError for unreadable JSON or another schema. */
+Json ReadRoot(std::string_view text)
+{
+    Json root;
+    try
+    {
+        root = Json::parse(text.begin(), text.end());
+    }
+    catch (nlohmann::json::exception const& error)
+    {
+        throw schema::SchemaError("compute.json", "", std::string("invalid JSON: ") + error.what());
+    }
+    if (!root.is_object() || !root.contains("schema") || root.at("schema") != "ppokit.compute/1")
+        throw schema::SchemaError("compute.json", "schema", "the editor opens \"ppokit.compute/1\" files");
+    return root;
+}
+
 void ReadBlocks(Json const& zone, NetworkDocument& drawing)
 {
     if (zone.contains("nodes") && zone.at("nodes").is_object())
@@ -129,6 +170,22 @@ void ReadBlocks(Json const& zone, NetworkDocument& drawing)
     }
 }
 
+/** @brief Saving a set as a drawing without sets would lose what its values read. */
+void RefuseSets(Json const& root)
+{
+    if (!root.contains("signals")) return;
+    schema::SignalCatalog const signals = schema::ParseSignalCatalog(root.at("signals").dump(), "compute.json");
+    Json const nodes = root.at("observation").value("nodes", Json::object());
+    for (schema::SignalSpec const& signal : signals.signals)
+    {
+        if (signal.kind != schema::SignalKind::Set) continue;
+        for (auto const& [name, node] : nodes.items())
+            if (node.is_object() && node.value("from", Json()) == Json("signal." + signal.name))
+                throw schema::SchemaError("compute.json", "observation.nodes." + name,
+                    "signal '" + signal.name + "' is a set: Studio does not draw sets yet");
+    }
+}
+
 void ReadGroups(Json const& zone, NetworkDocument& drawing)
 {
     if (!zone.contains("groups") || !zone.at("groups").is_object()) return;
@@ -149,18 +206,7 @@ void ReadGroups(Json const& zone, NetworkDocument& drawing)
             for (auto const& [field, source] : written.at("fields").items())
             {
                 fields.push_back(field);
-                std::string const from = source.is_string() ? source.get<std::string>() : std::string();
-                if (from.empty()) continue;
-                std::size_t const dot = from.find('.');
-                EditorEdge edge{from.substr(0, dot), node.name, field, std::nullopt};
-                if (dot != std::string::npos)
-                {
-                    std::string const digits = from.substr(dot + 1);
-                    bool const number = !digits.empty() && digits.size() < 8 && digits.find_first_not_of("0123456789") == std::string::npos;
-                    if (!number) continue; // Not a value: the port is left open, and says so.
-                    edge.value = std::stoul(digits);
-                }
-                drawing.edges.push_back(std::move(edge));
+                if (std::optional<EditorEdge> edge = ReadSource(source, node.name, field)) drawing.edges.push_back(std::move(*edge));
             }
         }
         node.parameters["fields"] = std::move(fields);
@@ -172,7 +218,10 @@ void ReadGroups(Json const& zone, NetworkDocument& drawing)
 class Values final
 {
 public:
-    Values(NetworkDocument const& drawing, schema::SignalCatalog const& signals) : drawing_(drawing), signals_(signals) {}
+    Values(NetworkDocument const& drawing, schema::SignalCatalog const& signals, std::string const& prefix)
+        : drawing_(drawing), signals_(signals), prefix_(prefix)
+    {
+    }
 
     std::optional<std::vector<std::string>> Of(std::string const& name)
     {
@@ -204,9 +253,10 @@ private:
         {
             auto const from = node.parameters.find("from");
             std::string const written = from != node.parameters.end() && from->is_string() ? from->get<std::string>() : std::string();
-            if (written.rfind(SignalPrefix, 0) != 0) return std::nullopt;
-            schema::SignalSpec const* const signal = signals_.Find(std::string_view(written).substr(sizeof SignalPrefix - 1));
-            if (signal == nullptr || signal->kind == schema::SignalKind::Category) return std::nullopt;
+            if (written.rfind(prefix_, 0) != 0) return std::nullopt;
+            schema::SignalSpec const* const signal = signals_.Find(std::string_view(written).substr(prefix_.size()));
+            if (signal == nullptr || signal->kind == schema::SignalKind::Category
+                || signal->kind == schema::SignalKind::Set) return std::nullopt;
             if (signal->size == 1) return Names{signal->name.substr(signal->name.rfind('.') + 1)};
             return signal->names.empty() ? Names(signal->size) : signal->names;
         }
@@ -256,9 +306,33 @@ private:
 
     NetworkDocument const& drawing_;
     schema::SignalCatalog const& signals_;
+    std::string const& prefix_;
     std::map<std::string, std::optional<std::vector<std::string>>> known_;
     std::set<std::string> visiting_;
 };
+
+/** @brief "nodes" and "edges" of a zone of compute.json. */
+Json WriteBlocks(NetworkDocument const& drawing)
+{
+    Json nodes = Json::object();
+    Json edges = Json::array();
+    for (EditorNode const& node : drawing.nodes)
+    {
+        if (IsGroup(node)) continue;
+        Json written{{"type", node.type}};
+        for (auto const& [key, value] : node.parameters.items()) written[key] = value;
+        nodes[node.name] = std::move(written);
+    }
+    for (EditorEdge const& edge : drawing.edges)
+    {
+        EditorNode const* const target = Find(drawing, edge.target);
+        if (target != nullptr && IsGroup(*target)) continue;
+        std::optional<ComputeType> const type = target != nullptr ? schema::ComputeTypeFromName(target->type) : std::nullopt;
+        bool const obvious = edge.port.empty() || (type && schema::ComputeInputPorts(*type) == std::vector<std::string>{edge.port});
+        edges.push_back(Json::array({edge.source, obvious ? edge.target : edge.target + "." + edge.port}));
+    }
+    return Json{{"nodes", std::move(nodes)}, {"edges", std::move(edges)}};
+}
 
 } // namespace
 
@@ -278,17 +352,33 @@ ComputeInfo const* FindComputation(std::string_view typeName)
 
 bool IsGroup(EditorNode const& node) noexcept
 {
-    return node.type == ComputedGroupType || node.type == GameGroupType;
+    return node.type == ComputedGroupType || node.type == GameGroupType || IsReward(node);
+}
+
+bool IsReward(EditorNode const& node) noexcept
+{
+    return node.type == ComputedRewardType || node.type == GameRewardType;
 }
 
 std::string GroupName(std::string const& node)
 {
+    if (node.rfind(RewardPrefix, 0) == 0) return node.substr(sizeof RewardPrefix - 1);
     return node.rfind(GroupPrefix, 0) == 0 ? node.substr(sizeof GroupPrefix - 1) : node;
 }
 
 std::string GroupNode(std::string const& group)
 {
     return GroupPrefix + group;
+}
+
+std::string RewardNode(std::string const& reward)
+{
+    return RewardPrefix + reward;
+}
+
+std::string NodeCalled(EditorNode const& node, std::string const& name)
+{
+    return IsReward(node) ? RewardNode(name) : IsGroup(node) ? GroupNode(name) : name;
 }
 
 std::vector<std::string> FieldsOf(EditorNode const& group)
@@ -338,6 +428,7 @@ std::vector<std::string> NodesBehind(NetworkDocument const& drawing, std::string
 
 std::vector<std::string> ObservationPorts(NetworkDocument const& drawing, EditorNode const& node)
 {
+    if (node.type == ComputedRewardType) return {PointsPort};
     if (node.type == ComputedGroupType)
     {
         std::vector<std::string> ports = FieldsOf(node);
@@ -367,19 +458,10 @@ NetworkDocument ReadObservation(std::string_view text, std::vector<std::string> 
     NetworkDocument drawing;
     if (!text.empty())
     {
-        Json root;
-        try
-        {
-            root = Json::parse(text.begin(), text.end());
-        }
-        catch (nlohmann::json::exception const& error)
-        {
-            throw schema::SchemaError("compute.json", "", std::string("invalid JSON: ") + error.what());
-        }
-        if (!root.is_object() || !root.contains("schema") || root.at("schema") != "ppokit.compute/1")
-            throw schema::SchemaError("compute.json", "schema", "the editor opens \"ppokit.compute/1\" files");
+        Json const root = ReadRoot(text);
         if (root.contains("observation") && root.at("observation").is_object())
         {
+            RefuseSets(root);
             ReadBlocks(root.at("observation"), drawing);
             ReadGroups(root.at("observation"), drawing);
         }
@@ -390,49 +472,91 @@ NetworkDocument ReadObservation(std::string_view text, std::vector<std::string> 
 
 Json WriteObservation(NetworkDocument const& drawing, Json const& signals)
 {
-    Json nodes = Json::object();
-    Json edges = Json::array();
+    // The order of the groups is that of the observation, computed or not.
     Json groups = Json::object();
     for (EditorNode const& node : drawing.nodes)
     {
         if (node.type == GameGroupType) groups[GroupName(node.name)] = "native";
-        if (IsGroup(node)) continue;
-        Json written{{"type", node.type}};
-        for (auto const& [key, value] : node.parameters.items()) written[key] = value;
-        nodes[node.name] = std::move(written);
-    }
-    for (EditorEdge const& edge : drawing.edges)
-    {
-        EditorNode const* const target = Find(drawing, edge.target);
-        if (target != nullptr && IsGroup(*target)) continue;
-        std::optional<ComputeType> const type = target != nullptr ? schema::ComputeTypeFromName(target->type) : std::nullopt;
-        bool const obvious = edge.port.empty() || (type && schema::ComputeInputPorts(*type) == std::vector<std::string>{edge.port});
-        edges.push_back(Json::array({edge.source, obvious ? edge.target : edge.target + "." + edge.port}));
-    }
-    for (EditorNode const& node : drawing.nodes)
-    {
         if (node.type != ComputedGroupType) continue;
         Json fields = Json::object();
-        for (std::string const& field : FieldsOf(node))
-        {
-            fields[field] = "";
-            for (EditorEdge const& edge : drawing.edges)
-                if (edge.target == node.name && edge.port == field)
-                    fields[field] = edge.value ? edge.source + "." + std::to_string(*edge.value) : edge.source;
-        }
+        for (std::string const& field : FieldsOf(node)) fields[field] = WriteSource(drawing, node.name, field);
         Json group = Json::object();
         if (Replaces(node)) group["replaces"] = true;
         group["fields"] = std::move(fields);
         groups[GroupName(node.name)] = std::move(group);
     }
-    // The order of the groups is that of the observation, computed or not.
-    Json ordered = Json::object();
-    for (EditorNode const& node : drawing.nodes)
-        if (IsGroup(node)) ordered[GroupName(node.name)] = groups.at(GroupName(node.name));
+    Json zone = WriteBlocks(drawing);
+    zone["groups"] = std::move(groups);
     Json root{{"schema", "ppokit.compute/1"}};
     root["signals"] = signals.is_object() ? signals : Json{{"schema", "ppokit.signals/1"}, {"signals", Json::array()}};
-    root["observation"] = Json{{"nodes", std::move(nodes)}, {"edges", std::move(edges)}, {"groups", std::move(ordered)}};
+    root["observation"] = std::move(zone);
     return root;
+}
+
+NetworkDocument ReadRewards(std::string_view text, std::vector<std::string> const& game)
+{
+    NetworkDocument drawing;
+    Json const root = text.empty() ? Json::object() : ReadRoot(text);
+    if (root.contains("rewards") && root.at("rewards").is_object())
+    {
+        Json const& zone = root.at("rewards");
+        ReadBlocks(zone, drawing);
+        if (zone.contains("channels") && zone.at("channels").is_object())
+        {
+            for (auto const& [name, written] : zone.at("channels").items())
+            {
+                EditorNode node;
+                node.name = RewardNode(name);
+                node.type = ComputedRewardType;
+                if (written.is_object())
+                {
+                    node.parameters = written;
+                    node.parameters.erase("from");
+                    std::optional<EditorEdge> edge = ReadSource(written.value("from", Json()), node.name, PointsPort);
+                    if (edge) drawing.edges.push_back(std::move(*edge));
+                }
+                drawing.nodes.push_back(std::move(node));
+            }
+        }
+    }
+    FollowRewards(drawing, game);
+    return drawing;
+}
+
+Json WriteRewards(NetworkDocument const& drawing)
+{
+    Json channels = Json::object();
+    for (EditorNode const& node : drawing.nodes)
+    {
+        if (node.type != ComputedRewardType) continue;
+        Json channel{{"from", WriteSource(drawing, node.name, PointsPort)}};
+        for (auto const& [key, value] : node.parameters.items()) channel[key] = value;
+        channels[GroupName(node.name)] = std::move(channel);
+    }
+    Json zone = WriteBlocks(drawing);
+    zone["channels"] = std::move(channels);
+    return zone;
+}
+
+bool ChangesRewards(NetworkDocument const& drawing)
+{
+    return std::any_of(drawing.nodes.begin(), drawing.nodes.end(), [](EditorNode const& node) { return node.type != GameRewardType; });
+}
+
+void FollowRewards(NetworkDocument& drawing, std::vector<std::string> const& game)
+{
+    auto const gone = [&game](EditorNode const& node) {
+        return node.type == GameRewardType && std::find(game.begin(), game.end(), GroupName(node.name)) == game.end();
+    };
+    drawing.nodes.erase(std::remove_if(drawing.nodes.begin(), drawing.nodes.end(), gone), drawing.nodes.end());
+    for (std::string const& reward : game)
+    {
+        if (Find(drawing, RewardNode(reward)) != nullptr) continue;
+        EditorNode node;
+        node.name = RewardNode(reward);
+        node.type = GameRewardType;
+        drawing.nodes.push_back(std::move(node));
+    }
 }
 
 bool ChangesObservation(NetworkDocument const& drawing, std::vector<std::string> const& game)
@@ -456,9 +580,10 @@ void FollowGame(NetworkDocument& drawing, std::vector<std::string> const& game)
         if (Find(drawing, GroupNode(group)) == nullptr) drawing.nodes.push_back(GameGroup(group));
 }
 
-std::map<std::string, std::vector<std::string>> ObservationValues(NetworkDocument const& drawing, schema::SignalCatalog const& signals)
+std::map<std::string, std::vector<std::string>> ObservationValues(
+    NetworkDocument const& drawing, schema::SignalCatalog const& signals, std::string const& prefix)
 {
-    Values values(drawing, signals);
+    Values values(drawing, signals, prefix);
     std::map<std::string, std::vector<std::string>> given;
     for (EditorNode const& node : drawing.nodes)
         if (std::optional<std::vector<std::string>> names = values.Of(node.name)) given[node.name] = std::move(*names);
@@ -505,21 +630,7 @@ std::optional<Json> ParseConstants(std::string const& text)
 
 void DeclareCompute(std::filesystem::path const& manifest, std::string const& file)
 {
-    FileTexts const texts = TextsOnDisk({manifest});
-    if (texts.empty()) throw std::runtime_error(manifest.filename().string() + " cannot be read");
-    std::string const& text = texts.begin()->second;
-    Json project = Json::parse(text, nullptr, false);
-    if (!project.is_object()) throw std::runtime_error(manifest.filename().string() + " is not a JSON object");
-    if (project.contains("compute")) return;
-    project["compute"] = file;
-    // One line more before the last brace; the whole file is written again only if that does not read as it should.
-    std::size_t const brace = text.rfind('}');
-    std::size_t const last = text.find_last_not_of(" \t\r\n", brace - 1);
-    std::string const line = std::string(text.find("\r\n") != std::string::npos ? "\r\n" : "\n");
-    std::string written = text.substr(0, last + 1) + "," + line + "  \"compute\": " + Json(file).dump() + line + text.substr(brace);
-    if (Json::parse(written, nullptr, false) != project) written = project.dump(2) + "\n";
-    artifacts::WriteFileAtomically(manifest, [&written](std::ostream& out) { out << written; }, artifacts::AtomicWriteOptions::Binary(),
-        "PPOKit studio project");
+    NameInProject(manifest, "compute", file);
 }
 
 } // namespace ppokit::editor

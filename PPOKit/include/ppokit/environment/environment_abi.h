@@ -211,15 +211,17 @@ PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_teacher_v1(PpokitEnvironment* e
 /**
  * @brief Optional: where the caller wants one signal. The caller owns the memory; the environment keeps no pointer.
  * @details A number and a vector are written as `double`, a flag as one `uint8_t` (0 or 1), a category as one
- *          `int32_t` (its index). Sets, images, series and texts are reserved: no version of the engine reads them yet.
+ *          `int32_t` (its index). A set is written as its values, "max" entities of one `double` for each of the
+ *          "names", entity after entity, and in `present` one byte per entity: 1 where there is one, else 0 and its
+ *          values are not read. Images, series and texts are reserved: no version of the engine reads them yet.
  */
 typedef struct PpokitSignalBufferV1
 {
     /** @brief NULL when nobody reads this signal: the environment need not compute it. */
     void* values;
-    /** @brief Reserved for the kinds whose elements may be absent, one byte per element; NULL for the others. */
+    /** @brief For a set, one byte per entity; NULL for the other kinds. */
     uint8_t* present;
-    /** @brief Bytes from one agent to the next; 0 for a signal the whole team shares. */
+    /** @brief Bytes from one agent to the next; 0 for a signal the whole team shares ("team": true in the description). */
     size_t rowBytes;
     /** @brief The same for `present`. */
     size_t presentStride;
@@ -249,7 +251,9 @@ PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_select_signals_v1(PpokitEnviron
  *        begin_step changes them.
  * @details Changes nothing in the environment: two calls in a row write the same values. A wanted signal that is
  *          not written is a failure whose text names it: its buffer never passes for a new value.
- * @param available The agents present, as the last call wrote them.
+ * @param available One byte per agent: the rows to write, the others being left alone. The agents present, as the
+ *        last call wrote them, and after a step those that acted in it and are gone: their rows get the state in
+ *        which they left, which their reward reads. A signal of the team is written even when no agent is present.
  * @param signals One buffer per signal, in the order of the description.
  */
 PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_write_signals_v1(PpokitEnvironment* environment,

@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -29,11 +30,11 @@ public:
     static InputComparison SidesOnly(ProjectTask const& task);
 
     /**
-     * @brief One state.
+     * @brief One state of one agent.
      * @param signals The row the computation read. @param written The row of the game. @param computed The computed values.
      * @throws std::runtime_error at the first value whose bits differ, naming it, with both values.
      */
-    void Add(std::vector<double> const& signals, float const* written, std::vector<float> const& computed);
+    void Add(double const* signals, float const* written, std::vector<float> const& computed);
 
     std::uint64_t States() const noexcept { return states_; }
     /** @brief "goal.climb_error: 'climb' never took its \"else\"": empty when every side was played. */
@@ -41,6 +42,9 @@ public:
 
 private:
     InputComparison(ProjectTask const& task, bool compares);
+    /** @brief One line for each of `missing`, unless it was said. */
+    void Say(Output const& output, Term const& term, std::vector<char const*> const& missing, std::set<std::string>& said,
+        std::vector<std::string>& unseen) const;
 
     Recipe recipe_;
     /** @brief For each output, its place in the row of the game. */
@@ -49,7 +53,7 @@ private:
     std::uint64_t states_ = 0;
     std::vector<double> values_;
     std::vector<std::uint8_t> reached_;
-    /** @brief Which sides of each term were played: a bit per side. */
+    /** @brief Which sides of each term were played: a bit per side, those of every entity with those of the first. */
     std::vector<std::uint8_t> sides_;
 };
 

@@ -276,17 +276,22 @@ Json WriteNetwork(NetworkDocument const& network)
     return Json{{"nodes", std::move(nodes)}, {"edges", std::move(edges)}};
 }
 
-/** @brief The same for compute.json, where "observation.groups.flight.fields.speed" is a port of the node of a group. */
-void LocateInObservation(std::string const& path, NetworkDocument const& drawing, Validation& validation)
+/**
+ * @brief The same for compute.json, where "observation.groups.flight.fields.speed" is a port of the node of a group,
+ *        and "rewards.channels.near.from" the port of a reward.
+ */
+void LocateInCompute(std::string const& path, NetworkDocument const& observation, NetworkDocument const& rewards, Validation& validation)
 {
-    validation.network = Network::Observation;
     std::vector<std::string> parts;
     std::stringstream stream(path);
     for (std::string part; std::getline(stream, part, '.');) parts.push_back(part);
-    if (parts.size() < 2 || parts.front() != "observation") return;
+    bool const reward = !parts.empty() && parts.front() == "rewards";
+    validation.network = reward ? Network::Rewards : Network::Observation;
+    NetworkDocument const& drawing = reward ? rewards : observation;
+    if (parts.size() < 2 || (!reward && parts.front() != "observation")) return;
     if (parts[1].rfind("edges[", 0) == 0)
     {
-        // The wires of the groups are written with the groups, not among the edges.
+        // The wires of the groups and of the rewards are written with them, not among the edges.
         std::size_t left = std::stoul(parts[1].substr(6));
         for (std::size_t edge = 0; edge < drawing.edges.size(); ++edge)
         {
@@ -298,9 +303,11 @@ void LocateInObservation(std::string const& path, NetworkDocument const& drawing
     }
     if (parts.size() < 3) return;
     bool const group = parts[1] == "groups";
-    validation.node = group ? GroupNode(parts[2]) : parts[2];
+    bool const channel = parts[1] == "channels";
+    validation.node = group ? GroupNode(parts[2]) : channel ? RewardNode(parts[2]) : parts[2];
     std::size_t const field = group ? 4 : 3;
     if (parts.size() > field) validation.field = parts[field].substr(0, parts[field].find('['));
+    if (channel && validation.field == "from") validation.field = PointsPort;
 }
 
 /** @brief Splits "actor.nodes.attend.query" or "actor.edges[3]" into its parts. */
@@ -458,6 +465,8 @@ char const* NetworkName(Network network) noexcept
         return "observers";
     case Network::Observation:
         return "observation";
+    case Network::Rewards:
+        return "rewards";
     }
     return "actor";
 }
@@ -705,12 +714,13 @@ std::string GraphDocument::LayoutJson() const
         root[NetworkName(network)] = std::move(positions);
     }
     // The layout file of a project that computes nothing stays as it was.
-    if (!ObservationJson(false).empty())
-    {
+    auto const place = [&root, this](Network network) {
         Json positions = Json::object();
-        for (EditorNode const& node : observation_.nodes) positions[node.name] = Json::array({node.position.x, node.position.y});
-        root[NetworkName(Network::Observation)] = std::move(positions);
-    }
+        for (EditorNode const& node : At(network).nodes) positions[node.name] = Json::array({node.position.x, node.position.y});
+        root[NetworkName(network)] = std::move(positions);
+    };
+    if (!ObservationJson(false).empty()) place(Network::Observation);
+    if (ChangesRewards(rewards_)) place(Network::Rewards);
     return root.dump(2) + "\n";
 }
 
@@ -724,6 +734,8 @@ NetworkDocument const& GraphDocument::At(Network network) const noexcept
         return observers_;
     case Network::Observation:
         return observation_;
+    case Network::Rewards:
+        return rewards_;
     case Network::Actor:
         break;
     }
@@ -740,6 +752,8 @@ NetworkDocument& GraphDocument::Mutable(Network network) noexcept
         return observers_;
     case Network::Observation:
         return observation_;
+    case Network::Rewards:
+        return rewards_;
     case Network::Actor:
         break;
     }
@@ -781,6 +795,11 @@ void GraphDocument::RemoveNode(Network network, std::string const& name)
         throw std::invalid_argument("The game writes " + GroupName(name) + ": leave it out of the inputs of the networks instead");
     if (network == Network::Observation && OwnedByGame(removed))
         throw std::invalid_argument("The game writes " + GroupName(name) + " too: its settings give it back to the game");
+    if (network == Network::Rewards && removed.type == GameRewardType)
+        throw std::invalid_argument("The game gives the reward " + GroupName(name) + ": a weight of 0 silences it");
+    if (network == Network::Rewards && OwnedByGame(removed))
+        throw std::invalid_argument("The game gives the reward " + GroupName(name) + " too: its settings leave it to the game");
+    bool const reward = IsReward(removed);
     Record();
     NetworkDocument& target = Mutable(network);
     target.nodes.erase(std::remove_if(target.nodes.begin(), target.nodes.end(),
@@ -789,19 +808,24 @@ void GraphDocument::RemoveNode(Network network, std::string const& name)
     target.edges.erase(std::remove_if(target.edges.begin(), target.edges.end(),
                            [&name](EditorEdge const& edge) { return edge.source == name || edge.target == name; }),
         target.edges.end());
+    // The game may give a reward of this name.
+    if (reward) FollowRewards();
 }
 
 void GraphDocument::RenameNode(Network network, std::string const& name, std::string const& written)
 {
     EditorNode const& renamed = RequireNode(network, name);
     bool const group = network == Network::Observation && IsGroup(renamed);
-    if (group && OwnedByGame(renamed))
-        throw std::invalid_argument("The game names the group " + GroupName(name) + " in task.json");
-    std::string const newName = group ? GroupNode(written) : written;
+    bool const reward = network == Network::Rewards && IsReward(renamed);
+    if ((group || reward) && OwnedByGame(renamed))
+        throw std::invalid_argument("The game names the " + std::string(group ? "group " : "reward ") + GroupName(name) + " in task.json");
+    std::string const newName = NodeCalled(renamed, written);
     if (!IsIdentifier(written))
     {
         throw std::invalid_argument("PPOKit editor: '" + written + "' is not an identifier (letters, digits, '_')");
     }
+    if (reward && newName != name && HasNode(rewards_, newName))
+        throw std::invalid_argument("A reward is already named '" + written + "'");
     if (newName != name && HasNode(At(network), newName))
     {
         throw std::invalid_argument("PPOKit editor: a node is already named '" + newName + "'");
@@ -811,11 +835,13 @@ void GraphDocument::RenameNode(Network network, std::string const& name, std::st
     RequireNode(network, name).name = newName;
     // The game wrote this group once and does not any more: under its new name it replaces nothing.
     if (group) RequireNode(network, newName).parameters["replaces"] = false;
+    if (reward) RequireNode(network, newName).parameters.erase("replaces");
     for (EditorEdge& edge : target.edges)
     {
         edge.source = edge.source == name ? newName : edge.source;
         edge.target = edge.target == name ? newName : edge.target;
     }
+    if (reward) FollowRewards();
     if (group)
     {
         // The networks read the group by the name of its node.
@@ -941,12 +967,21 @@ void GraphDocument::Connect(Network network, std::string const& source, std::str
             throw std::invalid_argument("'" + source + "' gives " + std::to_string(given) + " values and "
                 + std::to_string(left) + (left == 1 ? " is" : " are") + " left from '" + port + "' on: choose them with a Select");
     }
+    if (network == Network::Rewards && IsReward(reader))
+    {
+        auto const values = ObservationValues(rewards_, rewardInputs_, {});
+        std::size_t const given = values.count(source) != 0 ? values.at(source).size() : 1;
+        if (given > 1)
+            throw std::invalid_argument("'" + source + "' gives " + std::to_string(given) + " values and a reward is one number: choose it with a Select");
+    }
     Record();
     if (network == Network::Observation)
     {
         ConnectObservation(source, target, port);
         return;
     }
+    // A wire takes the place of a constant.
+    if (network == Network::Rewards && !IsGroup(reader)) RequireNode(network, target).parameters.erase(port);
     NetworkDocument& document = Mutable(network);
     DropWire(document, target, port);
     document.edges.push_back({source, target, port});
@@ -1010,6 +1045,20 @@ std::set<std::string> GraphDocument::ValuesBeside(std::string const& group) cons
 void GraphDocument::InsertOnWire(Network network, std::size_t edge, std::string const& node, std::string const& port)
 {
     EditorEdge const joined = At(network).edges.at(edge);
+    if (network == Network::Rewards && joined.value)
+    {
+        // The reward goes on reading the same value of the vector, unless the block gives one number out of it.
+        Connect(network, joined.source, node, port);
+        auto const values = ObservationValues(rewards_, rewardInputs_, {});
+        auto const given = values.find(node);
+        for (EditorEdge& wire : rewards_.edges)
+        {
+            if (!IsWireTo(wire, joined.target, joined.port)) continue;
+            wire.source = node;
+            if (given != values.end() && given->second.size() == 1) wire.value.reset();
+        }
+        return;
+    }
     if (network != Network::Observation || !IsGroup(RequireNode(network, joined.target)))
     {
         Connect(network, joined.source, node, port);
@@ -1119,6 +1168,7 @@ Validation GraphDocument::Validate(schema::TaskSchema const& game) const
     if (HasObservation())
     {
         validation.observationValues = ObservationValues(observation_, signals_);
+        validation.rewardValues = ObservationValues(rewards_, rewardInputs_, {});
         std::string const computed = ObservationJson();
         try
         {
@@ -1130,7 +1180,13 @@ Validation GraphDocument::Validate(schema::TaskSchema const& game) const
             // The networks read what is computed: they are judged once it is.
             validation.message = error.what();
             validation.detail = error.Detail().empty() ? error.what() : error.Detail();
-            LocateInObservation(error.Path(), observation_, validation);
+            LocateInCompute(error.Path(), observation_, rewards_, validation);
+            return validation;
+        }
+        if (computed.empty() && game.rewards.empty())
+        {
+            validation.message = "The game gives no reward: compute one in Rewards.";
+            validation.network = Network::Rewards;
             return validation;
         }
     }
@@ -1164,6 +1220,13 @@ std::vector<std::string> GroupsOf(schema::TaskSchema const& game)
     return groups;
 }
 
+std::vector<std::string> RewardsOf(schema::TaskSchema const& game)
+{
+    std::vector<std::string> rewards;
+    for (schema::RewardChannel const& reward : game.rewards) rewards.push_back(reward.name);
+    return rewards;
+}
+
 } // namespace
 
 void GraphDocument::OpenObservation(std::string taskText, schema::TaskSchema const& game, std::string_view computeText,
@@ -1171,7 +1234,10 @@ void GraphDocument::OpenObservation(std::string taskText, schema::TaskSchema con
 {
     gameGroups_ = GroupsOf(game);
     gameValues_ = ValuesOf(game);
+    gameRewards_ = RewardsOf(game);
+    game_ = game;
     observation_ = ReadObservation(computeText, gameGroups_);
+    rewards_ = ReadRewards(computeText, gameRewards_);
     taskText_ = std::move(taskText);
     computeFile_ = !computeText.empty();
     if (computeFile_)
@@ -1180,7 +1246,10 @@ void GraphDocument::OpenObservation(std::string taskText, schema::TaskSchema con
         if (root.contains("signals")) SetSignals(root.at("signals").dump());
         writtenSignals_ = signals_;
     }
-    Place(Network::Observation, layoutText.empty() ? Json::object() : ReadJson(layoutText, "graph layout"));
+    FindRewardInputs();
+    Json const layout = layoutText.empty() ? Json::object() : ReadJson(layoutText, "graph layout");
+    Place(Network::Observation, layout);
+    Place(Network::Rewards, layout);
 }
 
 void GraphDocument::FollowTask(std::string taskText, schema::TaskSchema const& game)
@@ -1188,7 +1257,26 @@ void GraphDocument::FollowTask(std::string taskText, schema::TaskSchema const& g
     taskText_ = std::move(taskText);
     std::vector<std::string> const former = std::exchange(gameGroups_, GroupsOf(game));
     gameValues_ = ValuesOf(game);
+    gameRewards_ = RewardsOf(game);
+    game_ = game;
+    FindRewardInputs();
     FollowGroups(former);
+    FollowRewards();
+}
+
+void GraphDocument::FindRewardInputs()
+{
+    rewardInputs_ = schema::RewardCatalog(signals_, game_);
+}
+
+void GraphDocument::FollowRewards()
+{
+    std::vector<std::string> names;
+    for (EditorNode const& node : rewards_.nodes) names.push_back(node.name);
+    editor::FollowRewards(rewards_, gameRewards_);
+    std::vector<bool> positioned;
+    for (EditorNode const& node : rewards_.nodes) positioned.push_back(std::find(names.begin(), names.end(), node.name) != names.end());
+    if (std::find(positioned.begin(), positioned.end(), false) != positioned.end()) PlaceUnpositioned(Network::Rewards, positioned);
 }
 
 void GraphDocument::FollowGroups(std::vector<std::string> const& former)
@@ -1208,14 +1296,29 @@ void GraphDocument::FollowGroups(std::vector<std::string> const& former)
 
 std::string GraphDocument::ObservationJson(bool withSignals) const
 {
-    if (!HasObservation() || (!computeFile_ && !ChangesObservation(observation_, gameGroups_))) return {};
-    return WriteObservation(observation_, withSignals ? signalText_ : Json()).dump(2) + "\n";
+    bool const rewards = ChangesRewards(rewards_);
+    if (!HasObservation() || (!computeFile_ && !rewards && !ChangesObservation(observation_, gameGroups_))) return {};
+    Json root = WriteObservation(observation_, withSignals ? signalText_ : Json());
+    if (rewards) root["rewards"] = WriteRewards(rewards_);
+    return root.dump(2) + "\n";
 }
 
 void GraphDocument::SetSignals(std::string const& description)
 {
     signals_ = schema::ParseSignalCatalog(description, "the signals of the game");
     signalText_ = Json::parse(description);
+    FindRewardInputs();
+}
+
+bool GraphDocument::OffersRewards() const
+{
+    return HasObservation() && (!signals_.signals.empty() || ChangesRewards(rewards_));
+}
+
+std::string GraphDocument::ComputationRefusal() const
+{
+    if (game_.maximumAgents > 1) return "This version computes for one agent, not for a team.";
+    return signals_.signals.empty() ? "The game describes no signals to compute from." : std::string();
 }
 
 void GraphDocument::KeepObservationFile()
@@ -1227,43 +1330,93 @@ void GraphDocument::KeepObservationFile()
 bool GraphDocument::SignalsChanged() const
 {
     if (!computeFile_) return false;
-    return std::any_of(observation_.nodes.begin(), observation_.nodes.end(), [this](EditorNode const& node) {
-        std::string const from = node.parameters.is_object() ? node.parameters.value("from", std::string()) : std::string();
-        if (from.rfind("signal.", 0) != 0) return false;
-        schema::SignalSpec const* const now = signals_.Find(from.substr(7));
-        schema::SignalSpec const* const written = writtenSignals_.Find(from.substr(7));
+    auto const changed = [this](EditorNode const& node) {
+        auto const read = node.parameters.find("from");
+        std::string const from = read != node.parameters.end() && read->is_string() ? read->get<std::string>() : std::string();
+        std::size_t const dot = from.find('.');
+        std::string const kind = from.substr(0, dot);
+        if (dot == std::string::npos || (kind != "signal" && kind != "before" && kind != "after")) return false;
+        schema::SignalSpec const* const now = signals_.Find(from.substr(dot + 1));
+        schema::SignalSpec const* const written = writtenSignals_.Find(from.substr(dot + 1));
         return now != nullptr && written != nullptr && !now->SameAs(*written);
-    });
+    };
+    return std::any_of(observation_.nodes.begin(), observation_.nodes.end(), changed)
+        || std::any_of(rewards_.nodes.begin(), rewards_.nodes.end(), changed);
 }
 
 bool GraphDocument::OwnedByGame(EditorNode const& node) const
 {
+    if (IsReward(node))
+        return node.type == GameRewardType
+            || (Replaces(node) && std::find(gameRewards_.begin(), gameRewards_.end(), GroupName(node.name)) != gameRewards_.end());
     return node.type == GameGroupType
         || (Replaces(node) && std::find(gameGroups_.begin(), gameGroups_.end(), GroupName(node.name)) != gameGroups_.end());
 }
 
-std::string GraphDocument::AddSignal(std::string const& signal, Position position)
+std::string GraphDocument::AddSignal(std::string const& signal, Position position, Network network)
 {
     Record();
+    NetworkDocument& drawing = Mutable(network);
+    bool const before = network == Network::Rewards && signal.rfind("before.", 0) == 0;
     EditorNode node;
-    node.name = OwnName(observation_, signal.substr(signal.rfind('.') + 1));
+    node.name = OwnName(drawing, signal.substr(signal.rfind('.') + 1) + (before ? "_before" : ""));
     node.type = schema::ComputeTypeName(schema::ComputeType::Input);
-    node.parameters["from"] = "signal." + signal;
+    node.parameters["from"] = network == Network::Rewards ? signal : "signal." + signal;
     node.position = position;
-    observation_.nodes.push_back(node);
+    drawing.nodes.push_back(node);
     return node.name;
 }
 
-std::string GraphDocument::AddComputation(schema::ComputeType type, Position position)
+std::string GraphDocument::AddComputation(schema::ComputeType type, Position position, Network network)
 {
     Record();
+    NetworkDocument& drawing = Mutable(network);
     EditorNode node;
     node.type = schema::ComputeTypeName(type);
-    node.name = FreeName(observation_, node.type);
+    node.name = FreeName(drawing, node.type);
     if (ComputeInfo const* const info = FindComputation(node.type)) node.parameters = info->defaults;
     node.position = position;
-    observation_.nodes.push_back(node);
+    drawing.nodes.push_back(node);
     return node.name;
+}
+
+std::string GraphDocument::AddReward(Position position)
+{
+    if (std::string const refusal = ComputationRefusal(); !refusal.empty()) throw std::invalid_argument(refusal);
+    Record();
+    EditorNode node;
+    node.name = FreeName(rewards_, RewardNode("reward"));
+    node.type = ComputedRewardType;
+    node.parameters["weight"] = 1.0;
+    node.position = position;
+    rewards_.nodes.push_back(node);
+    return node.name;
+}
+
+void GraphDocument::ComputeReward(std::string const& name, bool computed)
+{
+    EditorNode const& reward = RequireNode(Network::Rewards, name);
+    if (!IsReward(reward) || std::find(gameRewards_.begin(), gameRewards_.end(), GroupName(name)) == gameRewards_.end())
+        throw std::invalid_argument("The game gives no reward " + GroupName(name));
+    if (computed == (reward.type == ComputedRewardType)) return;
+    if (std::string const refusal = ComputationRefusal(); computed && !refusal.empty()) throw std::invalid_argument(refusal);
+    Record();
+    EditorNode& node = RequireNode(Network::Rewards, name);
+    node.type = computed ? ComputedRewardType : GameRewardType;
+    node.parameters = Json::object();
+    if (computed) node.parameters["replaces"] = true;
+    else DropWire(rewards_, name, PointsPort);
+}
+
+void GraphDocument::TakeRewardWeight(std::string const& reward, double weight)
+{
+    auto const take = [&](NetworkDocument& drawing) {
+        for (EditorNode& node : drawing.nodes)
+            if (node.type == ComputedRewardType && node.name == RewardNode(reward) && !Replaces(node)) node.parameters["weight"] = weight;
+    };
+    take(rewards_);
+    for (Snapshot& snapshot : undo_) take(snapshot.rewards);
+    for (Snapshot& snapshot : redo_) take(snapshot.rewards);
 }
 
 std::string GraphDocument::AddGroup(Position position)
@@ -1374,6 +1527,7 @@ GraphDocument GraphDocument::Holding(Snapshot const& snapshot) const
     document.initialization_ = initialization_;
     document.taskText_ = taskText_;
     document.gameGroups_ = gameGroups_;
+    document.gameRewards_ = gameRewards_;
     document.Restore(snapshot);
     document.computeFile_ = computeFile_;
     return document;
@@ -1427,7 +1581,7 @@ void GraphDocument::PushUndo(Snapshot snapshot)
 
 GraphDocument::Snapshot GraphDocument::Current() const
 {
-    return {actor_, critic_, observers_, components_, teamCritic_, observation_, gameGroups_};
+    return {actor_, critic_, observers_, components_, teamCritic_, observation_, gameGroups_, rewards_};
 }
 
 void GraphDocument::Restore(Snapshot const& snapshot)
@@ -1438,8 +1592,10 @@ void GraphDocument::Restore(Snapshot const& snapshot)
     components_ = snapshot.components;
     teamCritic_ = snapshot.teamCritic;
     observation_ = snapshot.observation;
-    // task.json may have been read again since: the groups are those of the game now.
+    rewards_ = snapshot.rewards;
+    // task.json may have been read again since: the groups and the rewards are those of the game now.
     FollowGroups(snapshot.gameGroups);
+    FollowRewards();
 }
 
 std::string ComponentType(component::ComponentRef const& component)
@@ -1530,7 +1686,7 @@ float EstimatedNodeHeight(NetworkDocument const& network, std::string const& nam
 }
 
 /**
- * @brief The observation is read from top to bottom, one group after the other: each stands on the right of the
+ * @brief The observation is read from top to bottom, one group (or reward) after the other: each stands on the right of the
  *        blocks it needs first, in the order of its values. Blocks that feed no group come last.
  */
 void PlaceByGroup(NetworkDocument& drawing, std::vector<bool> const& positioned, std::map<std::string, std::size_t> const& depth)
@@ -1557,7 +1713,7 @@ void PlaceByGroup(NetworkDocument& drawing, std::vector<bool> const& positioned,
             std::size_t const node = index.at(name);
             if (!placed.insert(name).second || positioned[node]) continue;
             EditorNode& block = drawing.nodes[node];
-            std::size_t const column = block.type == GameGroupType ? last : depth.at(name);
+            std::size_t const column = block.type == GameGroupType || block.type == GameRewardType ? last : depth.at(name);
             float& bottom = bottoms.emplace(column, top).first->second;
             block.position = {ObservationColumn * static_cast<float>(column), bottom};
             // An input and a group of the game have a line of their own instead of ports.
@@ -1575,7 +1731,7 @@ void GraphDocument::PlaceUnpositioned(Network network, std::vector<bool> const& 
 {
     NetworkDocument& target = Mutable(network);
     std::map<std::string, std::size_t> const depth = Depths(target);
-    if (network == Network::Observation)
+    if (IsComputation(network))
     {
         PlaceByGroup(target, positioned, depth);
         return;

@@ -114,6 +114,12 @@ target_link_libraries(PPOKitStudioTimeMachineTests PRIVATE ppokit_studio_view nl
 target_compile_definitions(PPOKitStudioTimeMachineTests PRIVATE PPOKIT_PONG_DIR="${PROJECT_SOURCE_DIR}/examples/pong/project")
 add_test(NAME PPOKitStudioTimeMachineTests COMMAND PPOKitStudioTimeMachineTests)
 
+# The values of a recorded episode, step by step, headless.
+add_executable(PPOKitStudioEpisodeValuesTests episode_values_tests.cpp)
+target_link_libraries(PPOKitStudioEpisodeValuesTests PRIVATE ppokit_studio_view)
+target_compile_definitions(PPOKitStudioEpisodeValuesTests PRIVATE PPOKIT_COMPUTED_FIXTURE="${PROJECT_SOURCE_DIR}/tests/fixtures/computed")
+add_test(NAME PPOKitStudioEpisodeValuesTests COMMAND PPOKitStudioEpisodeValuesTests)
+
 # The settings form (scenario, curriculum file), headless, on a sample file.
 add_executable(PPOKitStudioFormTests settings_form_tests.cpp)
 target_link_libraries(PPOKitStudioFormTests PRIVATE ppokit_studio_view)

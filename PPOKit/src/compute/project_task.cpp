@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file src/compute/project_task.cpp
- * @brief Puts the computed groups in the observation of a task.
+ * @brief Puts the computed groups in the observation of a task, and the computed rewards after its own.
  */
 #include "ppokit/compute/project_task.hpp"
 
@@ -30,6 +30,9 @@ ProjectTask Read(std::filesystem::path const& root, std::string const& computeFi
         if (task.native.observation.groups.empty())
             throw schema::SchemaError(file.filename().string()
                 + ": observation: expected at least one group, or a computation of it (\"compute\" in project.json)");
+        if (task.native.rewards.empty())
+            throw schema::SchemaError(file.filename().string()
+                + ": rewards: expected at least one reward channel, or a computation of it (\"compute\" in project.json)");
         return task;
     }
     task.compute = schema::ParseCompute(schema::detail::ReadTextFile(root / computeFile), computeFile, task.native);
@@ -52,11 +55,26 @@ schema::TaskSchema EffectiveTask(std::string const& text, std::string const& sou
         }
         Json names = Json::array();
         for (schema::ComputeField const& field : group.fields) names.push_back(field.name);
-        groups[group.name] = Json{{"fields", std::move(names)}};
+        Json fields{{"fields", std::move(names)}};
+        if (group.entities)
+        {
+            fields["capacity"] = group.capacity;
+            fields["mask"] = group.fields[group.mask.value()].name;
+            fields = Json{{"set", std::move(fields)}};
+        }
+        groups[group.name] = std::move(fields);
     }
     root["observation"] = std::move(groups);
+    for (schema::ComputeReward const& reward : compute.rewards.channels)
+    {
+        if (reward.replaces) continue;
+        Json channel{{"label", reward.label}, {"weight", reward.weight}};
+        if (reward.potential) channel["potential"] = true;
+        root["rewards"][reward.name] = std::move(channel);
+    }
+    if (root.at("rewards").empty()) throw schema::SchemaError(source + ": rewards: expected at least one reward, given by the game (task.json) or computed here");
     schema::TaskSchema task = schema::ParseTaskSchema(root.dump(), source);
-    task.computation = ComputationHash(Expand(compute));
+    task.computation = ComputationHash(compute);
     return task;
 }
 

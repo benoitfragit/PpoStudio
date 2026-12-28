@@ -36,6 +36,8 @@ using Json = nlohmann::ordered_json;
 std::atomic<long> allocations{0};
 /** @brief ComputationHash of tests/fixtures/compute/compute.json. */
 constexpr std::uint64_t PinnedCraneHash = 2957710792358423182ULL;
+/** @brief ComputationHash of Fleet(), which reads a set. */
+constexpr std::uint64_t PinnedFleetHash = 13606431567031664819ULL;
 
 int failures = 0;
 int checks = 0;
@@ -215,7 +217,7 @@ void TestPlansAgainstRecipes()
     std::uint64_t accepted = 0;
     std::uint64_t refused = 0;
     std::uint64_t unsettled = 0;
-    for (int trial = 0; trial < 3000; ++trial)
+    for (int trial = 0; trial < 6000; ++trial)
     {
         compute::Recipe recipe;
         recipe.signals = {{"v", schema::SignalKind::Vector, 3, "", "", {}}, {"n", schema::SignalKind::Number, 1, "", "", {}}};
@@ -229,7 +231,9 @@ void TestPlansAgainstRecipes()
         {
             Operation const operation = random() % 3 == 0 ? Operation::Choose : All[random() % All.size()];
             auto const any = [&] { return static_cast<std::uint32_t>(random() % recipe.terms.size()); };
-            std::uint32_t const a = any(), b = any(), c = any();
+            // Often the same condition: such choices share their sides.
+            std::uint32_t const a = trial % 2 == 0 && operation == Operation::Choose ? static_cast<std::uint32_t>(random() % 2) : any();
+            std::uint32_t const b = any(), c = any();
             // Single precision reads floats, as the recipes of the blocks do.
             bool const single = random() % 3 == 0;
             auto const read = [&](std::uint32_t term) { return single ? recipe.Add(Operation::ToSingle, true, 0, term) : term; };
@@ -419,8 +423,8 @@ void TestReader()
     };
     refuse([](Json& f) { f["schema"] = "ppokit.compute/2"; }, {"schema"});
     refuse([](Json& f) { f["critic_only"] = Json::array(); }, {"critic_only", "unknown key"});
-    refuse([](Json& f) { f["rewards"] = {{"nodes", Json::object()}}; }, {"rewards", "observations only"});
-    refuse([](Json& f) { f["actions"] = Json::array(); }, {"actions", "observations only"});
+    refuse([](Json& f) { f["rewards"] = {{"nodes", Json::object()}}; }, {"rewards.edges", "missing"});
+    refuse([](Json& f) { f["actions"] = Json::array(); }, {"actions", "expected an object"});
     refuse([](Json& f) { f.erase("signals"); }, {"signals", "missing"});
     refuse([](Json& f) { f.erase("observation"); }, {"observation", "missing"});
     refuse([](Json& f) { f["observation"]["every"] = 2; }, {"observation.every"});
@@ -614,7 +618,7 @@ std::vector<std::string> UnseenOver(char const* nodes, char const* edges, std::v
     {
         std::vector<float> computed(2);
         runner.Run(state.data(), computed.data());
-        comparison.Add(state, computed.data(), computed);
+        comparison.Add(state.data(), computed.data(), computed);
     }
     return comparison.Unseen();
 }
@@ -658,6 +662,197 @@ void TestSidesPlayed()
     }
 }
 
+std::string const FleetTask = R"({"schema": "ppokit.task/1", "name": "fleet",
+    "observation": {"own": {"fields": ["x"]}, "near": {"set": {"capacity": 3, "fields": ["seen", "dx"], "mask": "seen"}}},
+    "actions": {"move": {"head": "gaussian", "names": ["x"], "bounds": [-1, 1]}}, "rewards": {"Goal": {"weight": 1.0}}})";
+
+/** @brief Three entities of x and y, and the x of the agent; the group "own" reads the block "out". */
+Json Fleet()
+{
+    return Json::parse(R"({"schema": "ppokit.compute/1",
+        "signals": {"schema": "ppokit.signals/1", "signals": [{"name": "x", "kind": "number"}, {"name": "v", "kind": "vector", "size": 2},
+            {"name": "boats", "kind": "set", "max": 3, "names": ["x", "y"]}, {"name": "birds", "kind": "set", "max": 3, "names": ["x", "z"]}]},
+        "observation": {
+            "nodes": {"x": {"type": "input", "from": "signal.x"}, "boats": {"type": "input", "from": "signal.boats"},
+                "east": {"type": "select", "names": ["x"]}, "gap": {"type": "subtract"}, "out": {"type": "set_min"}},
+            "edges": [["boats", "east"], ["east", "gap.a"], ["x", "gap.b"], ["gap", "out"]],
+            "groups": {"own": {"replaces": true, "fields": {"x": "out"}},
+                "near": {"replaces": true, "fields": {"seen": "boats.present", "dx": "gap"}}}}})");
+}
+
+/** @brief What `out`, of this type, gives for these boats, of an x and a y; the agent is at x = 0. */
+std::vector<float> Gathered(Json const& out, std::vector<std::array<double, 2>> const& boats, std::array<double, 3> const& present)
+{
+    static schema::TaskSchema const task = schema::ParseTaskSchema(FleetTask, "task.json");
+    Json file = Fleet();
+    file["observation"]["nodes"]["out"] = out;
+    Json& edges = file["observation"]["edges"];
+    edges.erase(3);
+    if (out["type"] == "set_nearest")
+    {
+        file["observation"]["nodes"]["north"] = {{"type", "select"}, {"names", {"y"}}};
+        edges.push_back({"boats", "north"});
+        edges.push_back({"north", "out.value"});
+        edges.push_back({"gap", "out.distance"});
+    }
+    else edges.push_back({"gap", "out"});
+    compute::Runner runner(compute::Plan::Compile(compute::Expand(schema::ParseCompute(file.dump(), "compute.json", task))));
+    std::vector<double> row{0.0};
+    for (std::array<double, 2> const& boat : boats) row.insert(row.end(), boat.begin(), boat.end());
+    row.insert(row.end(), present.begin(), present.end());
+    std::vector<float> values(7);
+    runner.Run(row.data(), values.data());
+    return values;
+}
+
+void TestSets()
+{
+    schema::TaskSchema const task = schema::ParseTaskSchema(FleetTask, "task.json");
+    double const nan = std::numeric_limits<double>::quiet_NaN();
+    double const infinity = std::numeric_limits<double>::infinity();
+    struct Case final
+    {
+        char const* type;
+        float all;   ///< Boats at x = 3, -1 and 0.1.
+        float first; ///< The first and the last alone.
+        float none;
+    };
+    for (Case const& one : {Case{"set_count", 3.F, 2.F, 0.F}, Case{"set_sum", static_cast<float>(3.0 - 1.0 + 0.1), static_cast<float>(3.0 + 0.1), 0.F},
+             Case{"set_mean", static_cast<float>((3.0 - 1.0 + 0.1) / 3.0), static_cast<float>((3.0 + 0.1) / 2.0), 7.F},
+             Case{"set_min", -1.F, 0.1F, 7.F}, Case{"set_max", 3.F, 3.F, 7.F}, Case{"set_nearest", 20.F, 30.F, 7.F}})
+    {
+        Json out{{"type", one.type}};
+        if (one.none == 7.F) out["otherwise"] = 7;
+        std::vector<std::array<double, 2>> const boats{{3, 10}, {-1, 20}, {0.1, 30}};
+        std::vector<float> const all = Gathered(out, boats, {1, 1, 1});
+        Check(all == std::vector<float>{one.all, 1.F, 3.F, 1.F, -1.F, 1.F, 0.1F}, std::string(one.type) + " of three entities");
+        std::vector<float> const two = Gathered(out, boats, {1, 0, 1});
+        Check(two == std::vector<float>{one.first, 1.F, 3.F, 0.F, 0.F, 1.F, 0.1F}, std::string(one.type) + " leaves an empty place out");
+        Check(Gathered(out, boats, {0, 0, 0}) == std::vector<float>{one.none, 0.F, 0.F, 0.F, 0.F, 0.F, 0.F}, std::string(one.type) + " of nobody");
+        out.erase("otherwise");
+        Check(Gathered(out, boats, {0, 0, 0})[0] == 0.F, std::string(one.type) + " of nobody is 0 unless said otherwise");
+        // What stands in an empty place is never computed.
+        Check(Gathered(out, {{3, 10}, {nan, nan}, {0.1, 30}}, {1, 0, 1})[0] == one.first, std::string(one.type) + " never reads an empty place");
+    }
+    Check(Gathered({{"type", "set_nearest"}}, {{2, 10}, {1, 20}, {1, 30}}, {1, 1, 1})[0] == 20.F, "the first of two as near");
+    float const third = static_cast<float>(1.0 / 3.0);
+    Check(Gathered({{"type", "set_sum"}, {"precision", "float"}}, {{0.1, 0}, {0.2, 0}, {third, 0}}, {1, 1, 1})[0] == 0.F + 0.1F + 0.2F + third,
+        "a sum in single precision");
+    CheckRefused([&] { (void)Gathered({{"type", "set_count"}}, {{1, 0}, {infinity, 0}, {1, 0}}, {1, 1, 1}); },
+        {"'near.dx' of entity 1", "signal 'boats[1].x' is inf"}, "the entity of a value that is not finite");
+
+    // What is refused.
+    auto const refuse = [&](std::function<void(Json&)> const& change, std::vector<std::string> const& words) {
+        Json file = Fleet();
+        change(file);
+        CheckRefused([&] { (void)schema::ParseCompute(file.dump(), "compute.json", task); }, words, words.front());
+    };
+    auto const node = [&](char const* name, Json const& value, std::vector<std::string> const& words) {
+        refuse([&](Json& f) { f["observation"]["nodes"][name] = value; }, words);
+    };
+    auto const near = [&](Json const& fields, std::vector<std::string> const& words) {
+        refuse([&](Json& f) { f["observation"]["groups"]["near"]["fields"] = fields; }, words);
+    };
+    node("east", {{"type", "select"}, {"names", {"z"}}}, {"nodes.east.names[0]", "no value 'z'"});
+    node("east", {{"type", "select"}, {"names", Json::array()}}, {"nodes.east.names"});
+    node("east", {{"type", "select"}, {"names", {"x"}}, {"indices", {0}}}, {"nodes.east.indices", "unknown key"});
+    node("out", {{"type", "set_sum"}, {"otherwise", 1}}, {"nodes.out.otherwise", "unknown key"});
+    node("out", {{"type", "set_min"}, {"otherwise", "x"}}, {"nodes.out.otherwise"});
+    node("out", {{"type", "set_min"}, {"otherwise", 1e39}, {"precision", "float"}}, {"nodes.out.otherwise", "too large"});
+    refuse([](Json& f) { f["observation"]["edges"][3][0] = "x"; }, {"nodes.out.value", "expected a set"});
+    refuse([](Json& f) {
+        f["observation"]["nodes"]["x"]["from"] = "signal.birds";
+        f["observation"]["edges"][2] = {"x", "gap.b"};
+    }, {"nodes.gap.b", "'x' are not those of 'boats'", "one set"});
+    refuse([](Json& f) {
+        f["observation"]["nodes"]["x"]["from"] = "signal.v";
+        f["observation"]["edges"][0][0] = "x";
+        f["observation"]["edges"].erase(2);
+        f["observation"]["nodes"]["gap"]["b"] = 1;
+    }, {"nodes.east.names", "\"indices\""});
+    refuse([](Json& f) { f["observation"]["groups"]["own"]["fields"]["x"] = "gap"; }, {"groups.own", "not a set"});
+    near({{"seen", "out"}, {"dx", "x"}}, {"groups.near", "from a set"});
+    near({{"seen", "gap"}, {"dx", "gap"}}, {"groups.near.fields", "\"boats.present\""});
+    near({{"seen", "gap"}, {"dx", "boats.present"}}, {"fields.dx", "presence"});
+    near({{"seen", "boats.present"}, {"dx", "boats.z"}}, {"fields.dx", "boats"});
+    near({{"seen", "boats.present"}, {"dx", "boats"}}, {"fields.dx", "2 values"});
+    refuse([](Json& f) { f["signals"]["signals"][2]["max"] = 4; }, {"groups.near", "3 entities", "has 4"});
+    refuse([](Json& f) {
+        f["observation"]["nodes"]["birds"] = {{"type", "input"}, {"from", "signal.birds"}};
+        f["observation"]["groups"]["near"]["fields"]["dx"] = "birds.x";
+    }, {"fields.dx", "'birds' are not those of 'boats'", "one set"});
+    refuse([](Json& f) {
+        f["rewards"] = {{"nodes", {{"boats", {{"type", "input"}, {"from", "after.boats"}}}}}, {"edges", Json::array()},
+            {"channels", {{"Goal", {{"from", "boats.x"}, {"replaces", true}}}}}};
+    }, {"Goal.from", "for each entity", "set_sum"});
+
+    // The hash: written down once, like the one of the crane.
+    std::uint64_t const fleet = HashOf(Fleet(), task);
+    Check(fleet == PinnedFleetHash, "the hash of the fleet is pinned, not " + std::to_string(fleet));
+    std::vector<std::uint64_t> hashes{fleet};
+    auto const differs = [&](std::function<void(Json&)> const& change, char const* what) {
+        Json file = Fleet();
+        change(file);
+        std::uint64_t const hash = HashOf(file, task);
+        Check(std::find(hashes.begin(), hashes.end(), hash) == hashes.end(), what);
+        hashes.push_back(hash);
+    };
+    differs([](Json& f) { f["signals"]["signals"][2]["names"][1] = "w"; }, "the values of an entity count");
+    differs([](Json& f) { f["signals"]["signals"][2]["team"] = true; }, "whose set it is counts");
+    differs([](Json& f) { f["observation"]["nodes"]["out"]["otherwise"] = 1; }, "what nobody gives counts");
+    differs([](Json& f) { f["observation"]["nodes"]["out"]["type"] = "set_max"; }, "the way to gather counts");
+    Json indices = Fleet();
+    indices["observation"]["nodes"]["east"] = {{"type", "select"}, {"indices", {0}}};
+    indices["observation"]["groups"]["near"]["fields"]["dx"] = "gap.0";
+    Check(HashOf(indices, task) == fleet, "a value by its name or by its number");
+
+    // A library that changed.
+    auto library = schema::ParseCompute(Fleet().dump(), "compute.json", task);
+    schema::SignalCatalog wider = library.catalog;
+    wider.signals[2].capacity = 4;
+    CheckRefused([&] { schema::RequireSignals(library, wider, "game"); }, {"\"max\"", "'boats'"}, "a set that changed");
+}
+
+/** @brief A side that one entity went through was compared: the others go through the same operations. */
+void TestSetsPlayed()
+{
+    schema::TaskSchema const native = schema::ParseTaskSchema(FleetTask, "task.json");
+    compute::ProjectTask task;
+    task.native = task.effective = native;
+    Json file = Fleet();
+    file["observation"]["nodes"]["near"] = {{"type", "less"}, {"b", 1}};
+    file["observation"]["edges"].push_back({"gap", "near.a"});
+    file["observation"]["groups"]["near"]["fields"]["dx"] = "near";
+    task.compute = schema::ParseCompute(file.dump(), "compute.json", native);
+    auto const unseen = [&](std::vector<std::vector<double>> const& states) {
+        compute::InputComparison comparison(task);
+        compute::Runner runner(compute::Plan::Compile(compute::Expand(*task.compute)));
+        for (std::vector<double> const& state : states)
+        {
+            std::vector<float> computed(7);
+            runner.Run(state.data(), computed.data());
+            comparison.Add(state.data(), computed.data(), computed);
+        }
+        return comparison.Unseen();
+    };
+    auto const is = [](std::vector<std::string> const& lines, std::vector<std::string> const& expected, std::string const& what) {
+        std::string all;
+        for (std::string const& line : lines) all += "\n  " + line;
+        Check(lines == expected, what + ":" + all);
+    };
+    // x of the agent, three places of x and y, who is there
+    std::vector<double> const falls{0, 5, 0, 0.5, 0, 9, 0, 1, 1, 0};
+    std::vector<double> const rises{0, 0.5, 0, 5, 0, 9, 0, 1, 1, 0};
+    std::vector<double> const nobody{0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    std::vector<double> const alone{0, 5, 0, 0, 0, 0, 0, 1, 0, 0};
+    is(unseen({falls, rises, nobody}), {}, "every way was played");
+    is(unseen({falls, rises}), {"own.x: 'out' never had an empty set"}, "an empty set");
+    is(unseen({nobody}), {"own.x: 'out' never had an entity", "own.x: 'out' never had to choose between two entities, each way",
+        "near.dx: 'near' never had an entity", "near.dx: 'near' never met its condition", "near.dx: 'near' never missed its condition"}, "nobody at all");
+    is(unseen({alone, nobody}), {"own.x: 'out' never had to choose between two entities, each way", "near.dx: 'near' never met its condition"},
+        "one entity is chosen from nothing");
+}
+
 void TestAllocations()
 {
     compute::Runner runner(compute::Plan::Compile(compute::Expand(schema::ParseCompute(Crane().dump(), "compute.json", CraneTask()))));
@@ -695,6 +890,8 @@ int main()
     TestHash();
     TestNothingWritten();
     TestSidesPlayed();
+    TestSets();
+    TestSetsPlayed();
     TestAllocations();
     std::cout << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;

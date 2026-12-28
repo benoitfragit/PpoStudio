@@ -210,6 +210,9 @@ std::vector<float> Compute(compute::Runner& runner, std::vector<double> const& r
 
 ObservationSource WriteObservationSource(Recipe const& recipe, schema::TaskSchema const& task, std::string const& prefix)
 {
+    for (schema::SignalSpec const& signal : recipe.signals)
+        if (signal.kind == schema::SignalKind::Set)
+            throw PolicyExportError("export: signal '" + signal.name + "' is a set of entities: a header computes none in this version");
     ObservationSource source;
     source.signalNames = DescribeSignals(recipe);
     source.places = PlacesOf(recipe, task);

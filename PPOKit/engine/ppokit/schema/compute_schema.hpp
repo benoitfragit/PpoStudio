@@ -3,7 +3,8 @@
 /**
  * @file PPOKit/engine/ppokit/schema/compute_schema.hpp
  * @brief What a project computes from the signals of its game: compute.json, "ppokit.compute/1".
- * @details The blocks and the edges are written as in network.json. This version computes observations only.
+ * @details The blocks and the edges are written as in network.json. The agents of a team share the file: it is computed
+ * for each of them, on its own signals.
  *
  * @code{.json}
  * {
@@ -21,9 +22,19 @@
  * }
  * @endcode
  *
+ * A set of entities goes through the same blocks, one entity after the other: what a block reads beside it, a value of the
+ * agent or a constant, serves every entity. A block reads the entities of one set alone. The set_ blocks make values of the
+ * agent out of the entities present, in the order of their places.
+ *
  * "groups" is the whole observation, in its order, the groups of the game included ("native"). A group that the
  * game also writes is computed only where "replaces" says so, with the same values in the same order. A field reads
- * a node of one value, or one value of a vector: "bent.2" is the third value of "bent".
+ * a node of one value, or one value of a vector: "bent.2" is the third value of "bent". A group whose fields read a set is
+ * a set of task.json, as many entities, 0 where there is none: "rocks.x" is a value by its name, "rocks.present" the
+ * presence, which is its mask.
+ *
+ * @code{.json}
+ * "rocks": { "fields": { "x": "scaled.x", "y": "scaled.y", "seen": "rocks.present" } }
+ * @endcode
  *
  * An input port takes an edge or a constant, a number or a list, under the name of the port. An edge that names no
  * port goes to the only port left without a constant. A port of one value serves every value of a vector.
@@ -32,7 +43,7 @@
  * |---|---|---|
  * | input | | "from": "signal.<name>" |
  * | concat | in1, in2... | their values, one after the other |
- * | select | value | "indices": the values kept, in this order |
+ * | select | value | "indices": the values kept, in this order; or "names", for a set |
  * | add, subtract, multiply, divide | a, b | a + b, a - b, a x b, a / b |
  * | min, max | a, b | the smaller, the larger |
  * | abs, sqrt, tanh | value | |
@@ -46,6 +57,15 @@
  * | soft_saturate | value | itself within [-1, 1], then bends towards -2 and 2 |
  * | wrap_angle | value | the same angle in ]-pi, pi] |
  * | to_body_frame | vector, roll, pitch, heading | a vector (north, east, up) along the axes (forward, right, up) of the aircraft |
+ * | set_present | value | a flag for each place of the set: 1 where there is an entity |
+ * | set_count | value | how many entities are there |
+ * | set_sum | value | the sum of each value; 0 for an empty set |
+ * | set_mean | value | their sum divided by their number |
+ * | set_min, set_max | value | the smallest, the largest; one that is not a number is passed over, as by std::min |
+ * | set_nearest | value, distance | the values of the entity whose distance is the smallest, the first of equal ones |
+ *
+ * set_mean, set_min, set_max and set_nearest of an empty set give "otherwise", 0 when it is not written: a smallest
+ * distance needs one, for 0 is a contact.
  */
 #pragma once
 
@@ -87,7 +107,14 @@ enum class ComputeType : std::uint8_t
     HyperbolicTangent,
     ArcTangent,
     Minimum,
-    Maximum
+    Maximum,
+    SetPresent,
+    SetCount,
+    SetSum,
+    SetMean,
+    SetMinimum,
+    SetMaximum,
+    SetNearest
 };
 
 /** @brief The word of a type in compute.json. */
@@ -119,10 +146,18 @@ struct ComputeBlock final
     /** @brief For a select. */
     std::vector<std::size_t> indices;
     std::vector<ComputePort> ports;
-    /** @brief Number of values it gives. */
+    /** @brief Number of values it gives, for each entity when it gives a set. */
     std::size_t size = 1;
     /** @brief Its values are 0 or 1. */
     bool flag = false;
+    /** @brief It gives values for each entity of a set: the input that reads this set, a position in ComputeSchema::blocks. */
+    std::optional<std::size_t> entities;
+    /** @brief The places of this set; 0 without a set. */
+    std::size_t capacity = 0;
+    /** @brief The names of its values, when they are known. */
+    std::vector<std::string> names;
+    /** @brief For a set_ block: what an empty set gives. */
+    double otherwise = 0.0;
 };
 
 struct ComputeField final
@@ -140,19 +175,115 @@ struct ComputeGroup final
     /** @brief Computed in place of the group of this name that the game writes. */
     bool replaces = false;
     std::vector<ComputeField> fields;
+    /** @brief For a set: the input its entities come from, its places, and the field that says who is there. */
+    std::optional<std::size_t> entities;
+    std::size_t capacity = 0;
+    std::optional<std::size_t> mask;
+
+    /** @brief The values computed for the observation; 0 for a group of the game. */
+    std::size_t Size() const noexcept { return (entities ? capacity : 1) * fields.size(); }
+};
+
+/** @brief Where an input finds a value; the first word of "from" in compute.json. */
+enum class InputMoment : std::uint8_t
+{
+    /** @brief "signal": the present state, for the observation and the actions. */
+    Now,
+    /** @brief "before", "after": the state the agent acted on, and the one it reached, for the rewards. */
+    Before,
+    After,
+    /** @brief "action": what the policy decided, within its bounds. */
+    Action,
+    /** @brief "command": what the game received; "previous": what it received the step before. */
+    Command,
+    Previous,
+    /** @brief "episode.start": 1 for the first action of an agent, whose previous commands do not exist. */
+    Start,
+    /** @brief "end": how the step ended. */
+    End
+};
+
+/** @brief Its value is a signal that the game writes. */
+constexpr bool OfTheGame(InputMoment moment) noexcept
+{
+    return moment == InputMoment::Now || moment == InputMoment::Before || moment == InputMoment::After;
+}
+
+/** @brief One input of a zone, whose name says the moment first: "after.robot", "action.throttle". */
+struct ZoneInput final
+{
+    InputMoment moment = InputMoment::Now;
+    /** @brief The signal of the game, the component of the action, or "terminated" and "truncated". */
+    std::string name;
+    /** @brief For an action or a command: its place in the action vector. */
+    std::size_t component = 0;
+};
+
+struct ComputeReward final
+{
+    std::string name;
+    /** @brief Computed in place of the channel of this name that the game writes. */
+    bool replaces = false;
+    /** @brief Position in ComputeRewards::blocks of a block of one value: the points, before the weight. */
+    std::size_t block = 0;
+    /** @brief As in task.json, which says them itself for a channel that `replaces`. */
+    std::string label;
+    double weight = 1.0;
+    bool potential = false;
+};
+
+/** @brief The rewards of one step. Studio and the training read them; no exported agent does. */
+struct ComputeRewards final
+{
+    /** @brief What the blocks read, named with their moment; `inputs` says where each is found. */
+    std::vector<SignalSpec> signals;
+    std::vector<ZoneInput> inputs;
+    std::vector<ComputeBlock> blocks;
+    /** @brief The computed channels; those of the game that are not here stay as they are. */
+    std::vector<ComputeReward> channels;
+};
+
+struct ComputeCommand final
+{
+    /** @brief The component of the action it takes the place of, and its place in the action vector. */
+    std::string name;
+    std::size_t component = 0;
+    /** @brief Position in ComputeActions::blocks of a block of one value. */
+    std::size_t block = 0;
+};
+
+/**
+ * @brief What the game receives instead of the action the policy decided: a filter, a limit of slope, a mix.
+ * @details The learner keeps the action it drew; the command is brought within the bounds of task.json. A component
+ * without a command goes to the game as it is.
+ */
+struct ComputeActions final
+{
+    std::vector<SignalSpec> signals;
+    std::vector<ZoneInput> inputs;
+    std::vector<ComputeBlock> blocks;
+    std::vector<ComputeCommand> commands;
 };
 
 struct ComputeSchema final
 {
     /** @brief The copy of the description that the file keeps. */
     SignalCatalog catalog;
-    /** @brief The signals an input reads, in the order of the catalog. */
+    /** @brief The signals an input of the observation reads, in the order of the catalog, then the "previous.<name>" commands. */
     std::vector<SignalSpec> signals;
+    std::vector<ZoneInput> inputs;
     /** @brief Each block after those it reads. */
     std::vector<ComputeBlock> blocks;
     /** @brief The whole observation, in order. */
     std::vector<ComputeGroup> groups;
+    ComputeRewards rewards;
+    ComputeActions actions;
 };
+
+/** @brief What the inputs of a zone can read, by their name in "from". */
+SignalCatalog ObservationCatalog(SignalCatalog const& game, TaskSchema const& task);
+SignalCatalog ActionCatalog(SignalCatalog const& game, TaskSchema const& task);
+SignalCatalog RewardCatalog(SignalCatalog const& game, TaskSchema const& task);
 
 /**
  * @brief Reads compute.json.

@@ -1,0 +1,49 @@
+{
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "own": { "type": "input", "from": "observation.own" },
+      "mates": { "type": "input", "from": "observation.mates" },
+      "rocks": { "type": "input", "from": "observation.rocks" },
+      "danger": { "type": "input", "from": "observation.danger" },
+      "mates_embed": { "type": "entity_encoder", "width": 6, "activation": "tanh" },
+      "mates_mean": { "type": "masked_pool", "mode": "mean" },
+      "rocks_embed": { "type": "entity_encoder", "width": 6, "activation": "tanh" },
+      "rocks_query": { "type": "dense", "width": 6, "activation": "tanh" },
+      "rocks_attend": { "type": "masked_attention" },
+      "features": { "type": "concat" },
+      "embed": { "type": "dense", "width": 8, "activation": "tanh" },
+      "policy": { "type": "gaussian_head" }
+    },
+    "edges": [
+      ["mates", "mates_embed"], ["mates_embed", "mates_mean"],
+      ["rocks", "rocks_embed"], ["own", "rocks_query"], ["rocks_query", "rocks_attend.query"], ["rocks_embed", "rocks_attend.set"],
+      ["own", "features.in1"], ["mates_mean", "features.in2"], ["rocks_attend", "features.in3"], ["danger", "features.in4"],
+      ["features", "embed"], ["embed", "policy"]
+    ]
+  },
+  "critic": {
+    "nodes": {
+      "own": { "type": "input", "from": "critic.own" },
+      "team_mean": { "type": "input", "from": "critic.team_mean" },
+      "team_max": { "type": "input", "from": "critic.team_max" },
+      "living_fraction": { "type": "input", "from": "critic.living_fraction" },
+      "team_fraction": { "type": "input", "from": "critic.team_fraction" },
+      "all": { "type": "concat" },
+      "trunk": { "type": "mlp", "layers": 1, "width": 16, "activation": "relu" },
+      "value": { "type": "value" }
+    },
+    "edges": [
+      ["own", "all.in1"], ["team_mean", "all.in2"], ["team_max", "all.in3"], ["living_fraction", "all.in4"],
+      ["team_fraction", "all.in5"], ["all", "trunk"], ["trunk", "value"]
+    ]
+  },
+  "team_critic": {
+    "features": "embed",
+    "own": "critic.own",
+    "mean": "critic.team_mean",
+    "max": "critic.team_max",
+    "living_fraction": "critic.living_fraction",
+    "team_fraction": "critic.team_fraction"
+  }
+}

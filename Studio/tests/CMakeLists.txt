@@ -25,6 +25,11 @@ add_executable(PPOKitCurriculumDocumentTests editor/documents/curriculum_documen
 target_link_libraries(PPOKitCurriculumDocumentTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitCurriculumDocumentTests COMMAND PPOKitCurriculumDocumentTests)
 
+# Its stages added, copied, moved, removed and named, and what each one sets, each time as ppokit-run reads it.
+add_executable(PPOKitCurriculumStagesTests editor/documents/curriculum_stages_tests.cpp)
+target_link_libraries(PPOKitCurriculumStagesTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitCurriculumStagesTests COMMAND PPOKitCurriculumStagesTests)
+
 add_executable(PPOKitRunSeriesTests editor/analysis/run_series_tests.cpp)
 target_link_libraries(PPOKitRunSeriesTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitRunSeriesTests COMMAND PPOKitRunSeriesTests)
@@ -99,8 +104,14 @@ add_executable(PPOKitObservationDocumentTests editor/documents/observation_docum
 target_link_libraries(PPOKitObservationDocumentTests PRIVATE PPOKit::Editor)
 target_compile_definitions(PPOKitObservationDocumentTests PRIVATE
     PPOKIT_COMPUTED_FIXTURE="${_fixtures}/computed"
+    PPOKIT_COMPUTED_TEAM_FIXTURE="${_fixtures}/computed_team"
     PPOKIT_COMPUTE_FIXTURE="${_fixtures}/compute/compute.json")
 add_test(NAME PPOKitObservationDocumentTests COMMAND PPOKitObservationDocumentTests)
+# The rewards of the same file, and the weights saved in it.
+add_executable(PPOKitRewardDocumentTests editor/documents/reward_document_tests.cpp)
+target_link_libraries(PPOKitRewardDocumentTests PRIVATE PPOKit::Editor)
+target_compile_definitions(PPOKitRewardDocumentTests PRIVATE PPOKIT_COMPUTED_FIXTURE="${_fixtures}/computed")
+add_test(NAME PPOKitRewardDocumentTests COMMAND PPOKitRewardDocumentTests)
 
 # The "team_critic" section made by choices: the same file and the same identity as written by hand.
 add_executable(PPOKitTeamCriticTests editor/documents/team_critic_tests.cpp)

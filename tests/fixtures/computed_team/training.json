@@ -1,0 +1,4 @@
+{
+  "schema": "ppokit.train/1",
+  "ppo": { "environments": 2, "rollout_steps": 64, "minibatch": 32, "epochs": 2, "seed": 3 }
+}

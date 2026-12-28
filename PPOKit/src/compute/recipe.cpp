@@ -8,6 +8,7 @@
 
 #include "ppokit/artifacts/sha256.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -22,11 +23,37 @@ using Values = std::vector<std::uint32_t>;
 constexpr double Pi = 3.141592653589793;
 constexpr double TwoPi = 6.283185307179586;
 
+/** @brief Whether the set that the input `set` reads has an entity at this place. */
+std::uint32_t Presence(Recipe& recipe, ComputeBlock const& set, std::size_t entity, std::uint32_t name)
+{
+    return recipe.AddSignal(static_cast<std::uint32_t>(set.signal), static_cast<std::uint32_t>(set.capacity * set.size + entity), name);
+}
+
+/**
+ * @brief Calls `write` for each place of a set, once without a set.
+ * @details It writes the same terms for each entity: those of a later one say which they repeat.
+ */
+template<typename Write>
+void EachEntity(Recipe& recipe, std::size_t capacity, Write&& write)
+{
+    std::size_t const first = recipe.terms.size();
+    for (std::size_t entity = 0; entity < std::max<std::size_t>(1, capacity); ++entity)
+    {
+        std::size_t const start = recipe.terms.size();
+        write(entity);
+        for (std::size_t term = start; term < recipe.terms.size(); ++term)
+            recipe.terms[term].first = static_cast<std::uint32_t>(first + term - start);
+    }
+}
+
 /** @brief Writes the operations of one block, all in its precision. */
 class Writer final
 {
 public:
-    Writer(Recipe& recipe, ComputeBlock const& block, std::uint32_t name) : recipe_(recipe), block_(block), name_(name) {}
+    Writer(Recipe& recipe, std::vector<ComputeBlock> const& blocks, std::size_t block)
+        : recipe_(recipe), blocks_(blocks), block_(blocks[block]), name_(static_cast<std::uint32_t>(block))
+    {
+    }
 
     std::uint32_t Constant(double value)
     {
@@ -37,16 +64,20 @@ public:
         return recipe_.Add(operation, block_.single, name_, a, b, c);
     }
 
-    /** @brief The values of each port; a computation in single precision reads them as `float`. */
-    std::vector<Values> Inputs(std::vector<Values> const& computed)
+    /** @brief The values of each port, for one entity; a computation in single precision reads them as `float`. */
+    std::vector<Values> Inputs(std::vector<Values> const& computed, std::size_t entity)
     {
         std::vector<Values> inputs;
         for (schema::ComputePort const& port : block_.ports)
         {
             Values values;
             if (port.source)
-                for (std::uint32_t const value : computed[*port.source])
-                    values.push_back(block_.single ? (*this)(Operation::ToSingle, value) : value);
+            {
+                ComputeBlock const& source = blocks_[*port.source];
+                std::uint32_t const* const from = computed[*port.source].data() + (source.entities ? entity * source.size : 0);
+                for (std::size_t value = 0; value < source.size; ++value)
+                    values.push_back(block_.single ? (*this)(Operation::ToSingle, from[value]) : from[value]);
+            }
             else
                 for (double const value : port.constants) values.push_back(Constant(value));
             inputs.push_back(std::move(values));
@@ -54,9 +85,22 @@ public:
         return inputs;
     }
 
+    /** @brief The values of the block; those of each entity, one entity after the other, when it gives a set. */
     Values Write(std::vector<Values> const& computed)
     {
-        std::vector<Values> const in = Inputs(computed);
+        if (block_.type >= ComputeType::SetCount) return Gather(computed);
+        Values all;
+        EachEntity(recipe_, block_.capacity, [&](std::size_t entity) {
+            Values const own = WriteOne(computed, entity);
+            all.insert(all.end(), own.begin(), own.end());
+        });
+        return all;
+    }
+
+private:
+    Values WriteOne(std::vector<Values> const& computed, std::size_t entity)
+    {
+        std::vector<Values> const in = Inputs(computed, entity);
         auto const at = [&](std::size_t port, std::size_t index) { return in[port][in[port].size() == 1 ? 0 : index]; };
         auto const each = [&](auto&& one) {
             Values out;
@@ -72,8 +116,10 @@ public:
         {
         case ComputeType::Input:
             return each([&](std::size_t k) {
-                return recipe_.AddSignal(static_cast<std::uint32_t>(block_.signal), static_cast<std::uint32_t>(k), name_);
+                return recipe_.AddSignal(static_cast<std::uint32_t>(block_.signal), static_cast<std::uint32_t>(entity * block_.size + k), name_);
             });
+        case ComputeType::SetPresent:
+            return {Presence(recipe_, blocks_[*block_.entities], entity, name_)};
         case ComputeType::Concat:
         {
             Values all;
@@ -126,11 +172,71 @@ public:
             return each([&](std::size_t k) { return WrapAngle(at(0, k)); });
         case ComputeType::ToBodyFrame:
             return ToBodyFrame(in[0], in[1][0], in[2][0], in[3][0]);
+        default:
+            break;
         }
         throw std::logic_error("a block without a recipe");
     }
 
-private:
+    std::uint32_t Watched(Watch watch, Operation operation, std::uint32_t a, std::uint32_t b = 0, std::uint32_t c = 0)
+    {
+        std::uint32_t const term = (*this)(operation, a, b, c);
+        recipe_.terms[term].watch = watch;
+        return term;
+    }
+
+    /**
+     * @brief The entities present, in the order of their places, gathered in one value for each of theirs.
+     * @details An empty place costs a test: what its value would need is not computed.
+     */
+    Values Gather(std::vector<Values> const& computed)
+    {
+        ComputeBlock const& set = blocks_[*blocks_[*block_.ports[0].source].entities];
+        bool const smallest = block_.type == ComputeType::SetMinimum || block_.type == ComputeType::SetNearest;
+        bool const sums = block_.type == ComputeType::SetSum || block_.type == ComputeType::SetMean;
+        double const infinity = std::numeric_limits<double>::infinity();
+        std::uint32_t const start = Constant(sums ? 0.0 : smallest ? infinity : -infinity);
+        Values values(block_.type == ComputeType::SetCount ? 0 : block_.size, start);
+        std::uint32_t best = start;
+        std::uint32_t const one = Constant(1.0);
+        std::uint32_t const zero = Constant(0.0);
+        std::uint32_t count = zero;
+        EachEntity(recipe_, set.capacity, [&](std::size_t entity) {
+            std::uint32_t const present = Presence(recipe_, set, entity, name_);
+            // An entity takes the place of what was gathered before it, or leaves it.
+            auto const where = [&](std::uint32_t condition, std::uint32_t taken, std::uint32_t kept) {
+                return Watched(Watch::Nothing, Operation::Choose, condition, taken, kept);
+            };
+            count = where(present, (*this)(Operation::Add, count, one), count);
+            if (values.empty()) return;
+            std::vector<Values> const in = Inputs(computed, entity);
+            std::uint32_t taken = present;
+            if (block_.type == ComputeType::SetNearest)
+            {
+                taken = where(present, Watched(Watch::Best, Operation::Less, in[1][0], best), zero);
+                best = where(taken, in[1][0], best);
+            }
+            for (std::size_t value = 0; value < values.size(); ++value)
+            {
+                std::uint32_t const own = in[0][value];
+                std::uint32_t const gathered = sums ? (*this)(Operation::Add, values[value], own)
+                    : block_.type == ComputeType::SetNearest
+                    ? own
+                    : Watched(Watch::Best, smallest ? Operation::Minimum : Operation::Maximum, values[value], own);
+                values[value] = where(taken, gathered, values[value]);
+            }
+        });
+        if (block_.type == ComputeType::SetCount) return {count};
+        if (block_.type == ComputeType::SetSum) return values;
+        std::uint32_t const otherwise = Constant(block_.otherwise);
+        for (std::uint32_t& value : values)
+        {
+            std::uint32_t const filled = block_.type == ComputeType::SetMean ? (*this)(Operation::Divide, value, count) : value;
+            value = Watched(Watch::Filled, Operation::Choose, count, filled, otherwise);
+        }
+        return values;
+    }
+
     /** @brief ((a0 b0 + a1 b1) + a2 b2) + ... */
     std::uint32_t Dot(Values const& a, Values const& b)
     {
@@ -188,6 +294,7 @@ private:
     }
 
     Recipe& recipe_;
+    std::vector<ComputeBlock> const& blocks_;
     ComputeBlock const& block_;
     std::uint32_t name_;
 };
@@ -200,11 +307,29 @@ void Append(std::string& canonical, std::string const& text)
     canonical += text;
 }
 
+std::uint64_t HashOf(std::string const& canonical)
+{
+    return std::stoull(artifacts::Sha256Hex(canonical).substr(0, 16), nullptr, 16);
+}
+
 std::string Bits(double value)
 {
     std::uint64_t bits = 0;
     std::memcpy(&bits, &value, sizeof bits);
     return std::to_string(bits);
+}
+
+/** @brief The values of each block, in the order of `blocks`. */
+std::vector<Values> WriteBlocks(Recipe& recipe, std::vector<ComputeBlock> const& blocks)
+{
+    std::vector<Values> computed;
+    for (std::size_t block = 0; block < blocks.size(); ++block)
+    {
+        recipe.blocks.push_back(blocks[block].name);
+        computed.push_back(Writer(recipe, blocks, block).Write(computed));
+        recipe.values.push_back(computed.back());
+    }
+    return computed;
 }
 
 } // namespace
@@ -216,6 +341,7 @@ std::uint32_t Recipe::AddSignal(std::uint32_t signal, std::uint32_t component, s
     term.signal = signal;
     term.component = component;
     term.block = block;
+    term.first = static_cast<std::uint32_t>(terms.size());
     terms.push_back(term);
     return static_cast<std::uint32_t>(terms.size() - 1);
 }
@@ -225,6 +351,7 @@ std::uint32_t Recipe::AddConstant(double value, std::uint32_t block)
     Term term;
     term.constant = value;
     term.block = block;
+    term.first = static_cast<std::uint32_t>(terms.size());
     terms.push_back(term);
     return static_cast<std::uint32_t>(terms.size() - 1);
 }
@@ -237,6 +364,7 @@ std::uint32_t Recipe::Add(Operation operation, bool single, std::uint32_t block,
     term.single = single;
     term.arguments = {a, b, c};
     term.block = block;
+    term.first = static_cast<std::uint32_t>(terms.size());
     for (std::size_t index = 0; index < ArgumentCount(operation); ++index)
         if (term.arguments[index] >= terms.size()) throw std::logic_error("an operation reads the terms before it");
     terms.push_back(term);
@@ -247,19 +375,75 @@ Recipe Expand(schema::ComputeSchema const& compute)
 {
     Recipe recipe;
     recipe.signals = compute.signals;
-    std::vector<Values> computed;
-    for (ComputeBlock const& block : compute.blocks)
-    {
-        recipe.blocks.push_back(block.name);
-        computed.push_back(Writer(recipe, block, static_cast<std::uint32_t>(recipe.blocks.size() - 1)).Write(computed));
-    }
+    std::vector<Values> const computed = WriteBlocks(recipe, compute.blocks);
     for (schema::ComputeGroup const& group : compute.groups)
     {
-        recipe.groups.push_back({group.name, group.native, group.fields.size()});
-        for (schema::ComputeField const& field : group.fields)
-            recipe.outputs.push_back({group.name + "." + field.name, computed[field.block][0], static_cast<std::uint32_t>(field.block)});
+        recipe.groups.push_back({group.name, group.native, group.Size(), group.capacity});
+        std::uint32_t const nobody = group.entities ? recipe.AddConstant(0.0, 0) : 0;
+        EachEntity(recipe, group.capacity, [&](std::size_t entity) {
+            for (schema::ComputeField const& field : group.fields)
+            {
+                ComputeBlock const& block = compute.blocks[field.block];
+                auto const name = static_cast<std::uint32_t>(field.block);
+                std::uint32_t value = computed[field.block][block.entities ? entity : 0];
+                if (group.entities && block.type != ComputeType::SetPresent)
+                {
+                    value = recipe.Add(Operation::Choose, false, name, Presence(recipe, compute.blocks[*group.entities], entity, name), value, nobody);
+                    recipe.terms[value].watch = Watch::Place;
+                }
+                recipe.outputs.push_back({group.name + "." + field.name, value, name, std::nullopt});
+                if (group.entities) recipe.outputs.back().entity = static_cast<std::uint32_t>(entity);
+            }
+        });
     }
     return recipe;
+}
+
+Recipe ExpandRewards(schema::ComputeRewards const& rewards)
+{
+    Recipe recipe;
+    recipe.purpose = "reward";
+    recipe.signals = rewards.signals;
+    std::vector<Values> const computed = WriteBlocks(recipe, rewards.blocks);
+    for (schema::ComputeReward const& channel : rewards.channels)
+        recipe.outputs.push_back({channel.name, computed[channel.block][0], static_cast<std::uint32_t>(channel.block), std::nullopt});
+    return recipe;
+}
+
+Recipe ExpandActions(schema::ComputeActions const& actions)
+{
+    Recipe recipe;
+    recipe.purpose = "command";
+    recipe.signals = actions.signals;
+    std::vector<Values> const computed = WriteBlocks(recipe, actions.blocks);
+    recipe.groups.push_back({"commands", false, actions.commands.size(), 0});
+    for (schema::ComputeCommand const& command : actions.commands)
+        recipe.outputs.push_back({command.name, computed[command.block][0], static_cast<std::uint32_t>(command.block), std::nullopt});
+    return recipe;
+}
+
+std::vector<double> Evaluate(Recipe const& recipe, double const* signals)
+{
+    std::vector<std::size_t> first;
+    std::size_t size = 0;
+    for (schema::SignalSpec const& signal : recipe.signals)
+    {
+        first.push_back(size);
+        size += signal.size;
+    }
+    std::vector<double> values(recipe.terms.size());
+    for (std::size_t index = 0; index < values.size(); ++index)
+    {
+        Term const& term = recipe.terms[index];
+        auto const& a = term.arguments;
+        if (term.kind == TermKind::Constant)
+            values[index] = term.constant;
+        else if (term.kind == TermKind::Signal)
+            values[index] = signals[first[term.signal] + term.component];
+        else
+            values[index] = Apply(term.operation, term.single, values[a[0]], values[a[1]], values[a[2]]);
+    }
+    return values;
 }
 
 std::optional<std::uint64_t> ComputationHash(Recipe const& recipe)
@@ -281,6 +465,7 @@ std::optional<std::uint64_t> ComputationHash(Recipe const& recipe)
             Append(canonical, std::to_string(signal.size));
             Append(canonical, signal.unit);
             for (std::string const& name : signal.names) Append(canonical, name);
+            if (signal.team) canonical += "team ";
             Append(canonical, "value " + std::to_string(term.component));
             break;
         }
@@ -300,9 +485,20 @@ std::optional<std::uint64_t> ComputationHash(Recipe const& recipe)
     {
         canonical += group.native ? " native " : " computed";
         if (group.native) Append(canonical, group.name);
+        if (group.capacity != 0) canonical += " set " + std::to_string(group.capacity);
         for (std::size_t index = 0; index < group.outputs; ++index) canonical += " " + digests[recipe.outputs[output++].term];
     }
-    return std::stoull(artifacts::Sha256Hex(canonical).substr(0, 16), nullptr, 16);
+    return HashOf(canonical);
+}
+
+std::optional<std::uint64_t> ComputationHash(schema::ComputeSchema const& compute)
+{
+    std::optional<std::uint64_t> const observation = ComputationHash(Expand(compute));
+    std::optional<std::uint64_t> const commands = ComputationHash(ExpandActions(compute.actions));
+    if (!commands) return observation;
+    std::string canonical = "ppokit.compute/1 actions " + (observation ? std::to_string(*observation) : "native") + " " + std::to_string(*commands);
+    for (schema::ComputeCommand const& command : compute.actions.commands) Append(canonical, command.name);
+    return HashOf(canonical);
 }
 
 } // namespace ppokit::compute

@@ -1209,7 +1209,7 @@ Json RunRequest(SweepSpec const& spec, SweepRun const& run)
 /**
  * @brief Makes the throw-away copy of the project a run of a sweep or a search trains:
  *        `run.Project()`, a copy of the base snapshot (CopyProject), with the run's overrides
- *        applied to its training.json and task.json.
+ *        applied to its training.json, task.json and compute.json.
  * @param base The base snapshot of the sweep or the search (StagedSnapshot).
  * @throws std::runtime_error when the project cannot be copied that way; the original is
  *         never written.
@@ -1230,16 +1230,22 @@ void PrepareCopy(fs::path const& base, SweepRun const& run)
     if (!run.weights->values.empty())
     {
         Json task = ReadJson(copy.Task());
+        Json compute = copy.compute.empty() ? Json::object() : ReadJson(copy.root / copy.compute);
+        Json const none = Json::object();
         for (auto const& item : run.weights->values.items())
         {
-            if (!task.contains("rewards") || !task.at("rewards").contains(item.key()) || !item.value().is_number())
+            // A reward of the game has its weight in task.json, also when compute.json replaces it.
+            bool const written = task.value("rewards", none).contains(item.key());
+            bool const computed = compute.value("rewards", none).value("channels", none).contains(item.key());
+            if (!(written || computed) || !item.value().is_number())
             {
                 throw std::runtime_error("sweep: weights '" + run.weights->name + "': '" + item.key()
-                    + "' is not a reward channel of task.json, or its weight is not a number");
+                    + "' is not a reward channel of the project, or its weight is not a number");
             }
-            task["rewards"][item.key()]["weight"] = item.value();
+            (written ? task["rewards"] : compute["rewards"]["channels"])[item.key()]["weight"] = item.value();
         }
         WriteJson(copy.Task(), task, "task of a run");
+        if (!copy.compute.empty()) WriteJson(copy.root / copy.compute, compute, "computation of a run");
     }
 }
 
@@ -2649,6 +2655,8 @@ int Export(int argc, char** argv)
     component::SetKnownModules(KnownPrograms());
     compute::ProjectTask const projectTask = compute::LoadProjectTask(project);
     schema::TaskSchema const& task = projectTask.effective;
+    if (projectTask.ChangesActions())
+        throw std::runtime_error("export: compute.json changes the actions before the game receives them, and a header does not write that yet");
     std::optional<compute::Recipe> computation;
     if (projectTask.compute) computation = compute::Expand(*projectTask.compute);
     schema::BlockGraphSchema const graphs = [&project, &task] {

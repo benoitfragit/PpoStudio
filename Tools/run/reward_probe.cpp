@@ -8,6 +8,7 @@
 
 #include "ppokit_run_tools.hpp"
 
+#include "ppokit/compute/computed_environment.hpp"
 #include "ppokit/environment/environment_library.hpp"
 #include "ppokit/runtime/curriculum.hpp"
 #include "ppokit/schema/action_commands.hpp"
@@ -106,15 +107,17 @@ void Allow(schema::TaskSchema const& task, std::mt19937_64& random, float const*
 editor::RewardProbe ProbeRewards(schema::Project const& project)
 {
     RequireBuilt(project);
-    schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
+    compute::ProjectTask const projectTask = compute::LoadProjectTask(project);
+    schema::TaskSchema const& task = projectTask.effective;
     std::filesystem::path const file = schema::FindLibrary(
         project, project.environmentLibrary, schema::ReadProgramRegistry(PPOKIT_PROGRAM_REGISTRY));
     if (file.empty()) throw std::runtime_error("environment library '" + project.environmentLibrary + "' not found");
-    auto const library = environment::EnvironmentLibrary::OpenFor(project, file);
-    library->VerifyTaskContract(schema::SemanticHash(task));
+    auto const library = compute::OpenEnvironment(project, projectTask, file);
+    library->VerifyTaskContract(schema::SemanticHash(projectTask.native));
     PpokitEnvironmentInfo const& info = library->Info();
     if (info.observationSize != task.observation.size || info.actionSize != task.actionSize
-        || info.rewardChannels != task.rewards.size() || info.agentCapacity != task.maximumAgents)
+        || library->WrittenObservationSize() != projectTask.native.observation.size
+        || library->WrittenRewardChannels() != projectTask.native.rewards.size() || info.rewardChannels != task.rewards.size() || info.agentCapacity != task.maximumAgents)
     {
         throw std::runtime_error("the environment and task.json do not have the same sizes: rebuild the environment");
     }

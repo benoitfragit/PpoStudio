@@ -7,6 +7,7 @@
 #include "fuzz_target.hpp"
 
 #include "ppokit/component/library.hpp"
+#include "ppokit/compute/input_comparison.hpp"
 #include "ppokit/compute/plan.hpp"
 #include "ppokit/compute/project_task.hpp"
 #include "ppokit/demonstrations/demonstrations.hpp"
@@ -199,17 +200,15 @@ void ReadSignals(std::string const& content)
         if (signal.size == 0 || catalog.Find(signal.name) != &signal) Broken("an accepted signal has values and a name of its own");
 }
 
-/** @brief An accepted computation is compiled and run: it gives finite values, the same twice, or names what is not. */
-void ReadCompute(std::string const& content)
+/** @brief It gives finite values, the same twice, or names what is not. */
+template<typename Real>
+void RunTwice(compute::Recipe recipe)
 {
-    static schema::TaskSchema const task = schema::LoadTaskSchema(Sources() / "tests/fixtures/compute/task.json");
-    compute::Recipe recipe = compute::Expand(schema::ParseCompute(content, "compute.json", task));
-    if (compute::ComputationHash(recipe).has_value() != !recipe.outputs.empty()) Broken("a computation has a hash");
     auto const plan = compute::Plan::Compile(std::move(recipe));
     compute::Runner runner(plan);
     std::vector<double> signals(plan->SignalSize());
-    std::vector<float> first(plan->OutputSize());
-    std::vector<float> second(plan->OutputSize());
+    std::vector<Real> first(plan->OutputSize());
+    std::vector<Real> second(plan->OutputSize());
     for (std::size_t index = 0; index < signals.size(); ++index) signals[index] = 0.25 * static_cast<double>(index % 7) - 0.5;
     runner.Run(signals.data(), first.data());
     runner.Run(signals.data(), second.data());
@@ -217,10 +216,30 @@ void ReadCompute(std::string const& content)
         if (!std::isfinite(first[index]) || first[index] != second[index]) Broken("a computation gives finite values, the same twice");
 }
 
-/** @brief The one of the task that ReadCompute reads: each compute.json goes with its own task.json. */
-std::vector<std::string> Computations()
+/** @brief An accepted computation is compiled and run, then compared as a transfer does. */
+void ReadComputeOf(std::string const& content, schema::TaskSchema const& task)
 {
-    return {ReadFile(Sources() / "tests/fixtures/compute/compute.json")};
+    compute::ProjectTask project;
+    project.native = project.effective = task;
+    project.compute = schema::ParseCompute(content, "compute.json", task);
+    compute::Recipe const recipe = compute::Expand(*project.compute);
+    if (compute::ComputationHash(recipe).has_value() != !recipe.outputs.empty()) Broken("a computation has a hash");
+    (void)compute::InputComparison(project).Unseen();
+    RunTwice<double>(compute::ExpandRewards(project.compute->rewards));
+    RunTwice<float>(recipe);
+}
+
+void ReadCompute(std::string const& content)
+{
+    static schema::TaskSchema const task = schema::LoadTaskSchema(Sources() / "tests/fixtures/compute/task.json");
+    ReadComputeOf(content, task);
+}
+
+/** @brief A team, sets of entities and rewards. */
+void ReadTeamCompute(std::string const& content)
+{
+    static schema::TaskSchema const task = schema::LoadTaskSchema(Sources() / "tests/fixtures/computed_team/task.json");
+    ReadComputeOf(content, task);
 }
 
 } // namespace
@@ -238,7 +257,10 @@ std::vector<Target> ProjectTargets()
         {"curriculum", ReadCurriculum, Curricula, 800},
         {"demonstrations", ReadDemonstrations, ShownFiles, 3000},
         {"signals", ReadSignals, [] { return Seeds("signals"); }, 3000},
-        {"compute", ReadCompute, Computations, 1500},
+        // Each compute.json goes with its own task.json.
+        {"compute", ReadCompute, [] { return std::vector<std::string>{ReadFile(Sources() / "tests/fixtures/compute/compute.json")}; }, 1500},
+        {"team_compute", ReadTeamCompute, [] { return std::vector<std::string>{ReadFile(Sources() / "tests/fixtures/computed_team/compute.json")}; },
+            1500},
     };
 }
 

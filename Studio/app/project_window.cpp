@@ -14,10 +14,12 @@
 
 #include "ppokit/editor/console_lines.hpp"
 #include "ppokit/editor/curriculum_document.hpp"
+#include "ppokit/editor/curriculum_stages.hpp"
 #include "ppokit/editor/graph_document.hpp"
 #include "ppokit/editor/learning_guide.hpp"
 #include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/task_actions.hpp"
+#include "ppokit/editor/observation_graph.hpp"
 #include "ppokit/editor/task_rewards.hpp"
 #include "ppokit/editor/tune_document.hpp"
 #include "ppokit/artifacts/artifact.hpp"
@@ -90,13 +92,19 @@ std::vector<std::string> NetworkComponents(std::filesystem::path const& network)
     return components;
 }
 
-/** @brief The text of a task.json as JSON, without the weights of its rewards, its order kept (it is that of the values); discarded when it does not read. */
+/**
+ * @brief The text of a task.json, or of a compute.json, as JSON, without the weights of its rewards, its order kept
+ *        (it is that of the values); discarded when it does not read.
+ */
 nlohmann::ordered_json WithoutRewardWeights(std::string const& task)
 {
     nlohmann::ordered_json json = nlohmann::ordered_json::parse(task, nullptr, false);
     if (json.is_object() && json.contains("rewards") && json.at("rewards").is_object())
     {
-        for (nlohmann::ordered_json& reward : json.at("rewards"))
+        nlohmann::ordered_json& rewards = json.at("rewards");
+        bool const computed = json.contains("schema") && json.at("schema") == "ppokit.compute/1";
+        if (computed && !rewards.contains("channels")) return json;
+        for (nlohmann::ordered_json& reward : computed ? rewards.at("channels") : rewards)
         {
             if (reward.is_object()) reward.erase("weight");
         }
@@ -691,7 +699,7 @@ bool ProjectWindow::SameTaskOnDisk()
     editor::FileTexts texts = editor::TextsOnDisk(TaskFiles());
     try
     {
-        (void)schema::LoadTaskSchema(project_.Task());
+        schema::TaskSchema game = schema::LoadTaskSchema(project_.Task());
         // ReadRewardWeights takes the weights alone; anything else is another task for the pages.
         auto const now = texts.find(project_.Task());
         auto const before = taskOnDisk_.find(project_.Task());
@@ -701,11 +709,16 @@ bool ProjectWindow::SameTaskOnDisk()
             return false;
         }
         // What is computed may have changed with the weights.
-        auto rest = texts;
-        auto former = taskOnDisk_;
-        rest.erase(project_.Task());
-        former.erase(project_.Task());
-        if (rest != former) return false;
+        if (!project_.compute.empty())
+        {
+            auto const computed = texts.find(project_.root / project_.compute);
+            auto const former = taskOnDisk_.find(project_.root / project_.compute);
+            bool const both = computed != texts.end() && former != taskOnDisk_.end();
+            if (!both && (computed != texts.end() || former != taskOnDisk_.end())) return false;
+            if (both && computed->second != former->second
+                && WithoutRewardWeights(computed->second) != WithoutRewardWeights(former->second)) return false;
+        }
+        gameTask_ = std::move(game);
     }
     catch (std::exception const&)
     {
@@ -713,6 +726,8 @@ bool ProjectWindow::SameTaskOnDisk()
     }
     ReadRewardWeights();
     taskOnDisk_ = std::move(texts);
+    // The rewards drawn there show the weights of the game.
+    if (network_ && network_->Document().HasObservation()) network_->SetTask(gameTask_, TaskText());
     return true;
 }
 
@@ -968,13 +983,26 @@ void ProjectWindow::ReadProgramLine(std::string line)
 
 void ProjectWindow::ReadRewardWeights()
 {
-    std::error_code error;
-    std::filesystem::file_time_type const written = std::filesystem::last_write_time(project_.Task(), error);
-    if (!task_ || error || written == taskWrittenAt_) return;
-    taskWrittenAt_ = written;
+    std::vector<std::filesystem::file_time_type> written;
+    for (std::filesystem::path const& file : TaskFiles())
+    {
+        std::error_code error;
+        written.push_back(std::filesystem::last_write_time(file, error));
+        if (error) return;
+    }
+    if (!task_ || written == taskWrittenAt_) return;
+    taskWrittenAt_ = std::move(written);
     try
     {
-        std::vector<schema::RewardChannel> rewards = schema::LoadTaskSchema(project_.Task()).rewards;
+        std::vector<schema::RewardChannel> rewards;
+        try
+        {
+            rewards = compute::LoadProjectTask(project_).effective.rewards;
+        }
+        catch (std::exception const&)
+        {
+            rewards = schema::LoadTaskSchema(project_.Task()).rewards; // As ReadTask does for an unfinished computation.
+        }
         // Another list of rewards is another task: it takes the project to be opened again.
         bool const same = std::equal(rewards.begin(), rewards.end(), task_->rewards.begin(), task_->rewards.end(),
             [](schema::RewardChannel const& left, schema::RewardChannel const& right) { return left.name == right.name; });
@@ -996,7 +1024,14 @@ bool ProjectWindow::ChangeRewardWeight(std::string const& channel, double weight
     }
     try
     {
+        bool const computed = editor::WeightInCompute(project_, channel);
+        // The page of the networks holds this file too: it takes the weight, unless another program wrote the file before.
+        bool const shared = computed && network_ && !network_->ChangedOnDisk();
+        auto const& drawn = shared ? network_->Document().At(editor::Network::Rewards).nodes : std::vector<editor::EditorNode>();
+        if (shared && std::none_of(drawn.begin(), drawn.end(), [&channel](editor::EditorNode const& node) { return node.name == editor::RewardNode(channel); }))
+            throw std::runtime_error("'" + channel + "' was renamed or removed in Network: save or undo that first.");
         editor::SaveRewardWeight(project_, channel, weight);
+        if (shared) network_->TakeRewardWeight(channel, weight);
         ReadRewardWeights();
         trainStartReadAt_.reset();
     }
@@ -2922,7 +2957,9 @@ void ProjectWindow::DrawNavigation()
 bool ProjectWindow::HasPage(Section section) const
 {
     if (section == Section::Environment) return project_.SettingsFile().has_value();
-    if (section == Section::Curriculum) return project_.HasDeclaredCurriculum();
+    // A project without one may create it, when its game has something a stage can set.
+    if (section == Section::Curriculum)
+        return project_.HasDeclaredCurriculum() || (TrainsWithRunner() && task_ && !task_->scenario.empty());
     return true;
 }
 
@@ -3228,6 +3265,19 @@ void ProjectWindow::OpenCurriculum()
     Open(Section::Curriculum);
 }
 
+void ProjectWindow::DrawValuesOnNetwork()
+{
+    EpisodeValuesPanel& panel = timeMachine_.Values();
+    std::map<std::string, std::vector<double>> values;
+    if (panel.OnDrawing() && network_->Document().HasObservation())
+    {
+        std::string problem;
+        values = panel.OfDrawing(network_->Document().ObservationJson(), gameTask_, problem);
+        panel.DrawStepBar(problem);
+    }
+    network_->SetValues(std::move(values));
+}
+
 void ProjectWindow::DrawNetwork()
 {
     ReadSignals();
@@ -3235,6 +3285,7 @@ void ProjectWindow::DrawNetwork()
                           "Drag from pin to pin to connect. Double-click a block for its settings. Del removes.");
     if (network_)
     {
+        DrawValuesOnNetwork();
         network_->Draw();
         if (network_->TakeFileRequest()) TakeNetworkFile();
         return;
@@ -3321,10 +3372,41 @@ void ProjectWindow::DrawCurriculum()
     if (BeginViewColumn("curriculum"))
     {
         RefreshCurriculum();
+        if (evaluation_)
+        {
+            std::vector<std::string> suites;
+            // A stage that waits for a suite the training never plays would never be passed.
+            for (editor::EditableSuite const& suite : evaluation_->Document().Suites())
+                if (suite.duringTraining) suites.push_back(suite.name);
+            scenario_.SetSuites(std::move(suites));
+        }
         scenario_.DrawCurriculumHeader();
-        if (DrawCurriculumSwitch()) scenario_.DrawCurriculum();
+        if (!project_.HasDeclaredCurriculum())
+        {
+            ImGui::BeginDisabled(ConfigurationLocked());
+            if (AccentButton("Create a curriculum")) CreateCurriculum();
+            ImGui::EndDisabled();
+            createCurriculumCenter_ = ImVec2(0.5F * (ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x), 0.5F * (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y));
+        }
+        else if (DrawCurriculumSwitch()) scenario_.DrawCurriculum();
     }
     EndViewColumn();
+}
+
+void ProjectWindow::CreateCurriculum()
+{
+    try
+    {
+        bool const upToDate = editor::TextsOnDisk({project_.Manifest()}) == projectOnDisk_;
+        editor::DeclareCurriculum(project_, *task_);
+        if (upToDate) projectOnDisk_ = editor::TextsOnDisk({project_.Manifest()});
+        scenario_.Reload();
+        trainStartReadAt_.reset();
+    }
+    catch (std::exception const& error)
+    {
+        Report(std::string("The curriculum was not created: ") + error.what(), true);
+    }
 }
 
 void ProjectWindow::SwitchCurriculum(bool enabled)
@@ -4043,9 +4125,9 @@ void ProjectWindow::ProbeRewards()
     }
     std::filesystem::path const program = schema::FindProgram(project_, schema::ProjectCommand::Train, programs_);
     if (program.empty()) return;
-    // What random play depends on: these files, and task.json without the weights, which the page multiplies itself.
+    // What random play depends on: these files, and task.json and compute.json without the weights, which the page multiplies itself.
     std::string game;
-    for (auto const& [file, text] : editor::TextsOnDisk({project_.Task()})) game += WithoutRewardWeights(text).dump();
+    for (auto const& [file, text] : editor::TextsOnDisk(TaskFiles())) game += WithoutRewardWeights(text).dump();
     for (std::filesystem::path const& file : {schema::FindLibrary(project_, project_.environmentLibrary, programs_),
              project_.root / project_.externalCurriculum, project_.root / project_.settings, project_.Manifest()})
     {
@@ -4197,7 +4279,7 @@ void ProjectWindow::DrawTaskRewards()
                 std::snprintf(weight, sizeof weight, "%g", channel.weight);
                 MonoText(weight, ImGui::GetStyleColorVec4(ImGuiCol_Text));
             }
-            ItemTooltip("The game gives the points of this reward, positive or negative; the weight multiplies them.");
+            ItemTooltip("The weight multiplies the points of this reward, positive or negative.");
             if (!estimated) continue;
             ImGui::TableNextColumn();
             std::size_t const index = static_cast<std::size_t>(&channel - task_->rewards.data());
@@ -4207,7 +4289,7 @@ void ProjectWindow::DrawTaskRewards()
             {
                 ImGui::AlignTextToFramePadding();
                 ImGui::TextColored(HealthColor(editor::Health::Watch), "not a number");
-                ItemTooltip("The game gave a value that is not a finite number (a division by zero?): fix it before training.");
+                ItemTooltip("This reward took a value that is not a finite number (a division by zero?): fix it before training.");
                 continue;
             }
             if (channel.potential || estimate.timing == editor::RewardTiming::NeverSeen)
@@ -4306,7 +4388,7 @@ void ProjectWindow::DrawTaskDetails()
         ImGui::TextWrapped("Contract  %s", task_->contract.c_str());
     }
     // What a stage may set speaks of a curriculum: only for a project that declares one, which has the page the link opens.
-    if (!task_->scenario.empty() && HasPage(Section::Curriculum))
+    if (!task_->scenario.empty() && project_.HasDeclaredCurriculum())
     {
         SectionHeader("Scenario parameters", "what the environment lets a curriculum stage set");
         for (schema::ScenarioParameter const& parameter : task_->scenario)
@@ -4824,6 +4906,11 @@ void ProjectWindow::DrawTimeMachine()
     if (action->kind == TimeMachineAction::Kind::BuildTimeline)
     {
         LaunchTimeline(action->suite);
+    }
+    else if (action->kind == TimeMachineAction::Kind::ShowValues)
+    {
+        Open(Section::Network);
+        if (network_ && network_->Document().HasObservation()) network_->ShowNetwork(editor::Network::Observation);
     }
     else
     {

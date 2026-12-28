@@ -85,8 +85,15 @@ public:
      * @throws std::runtime_error when a value is not finite, naming the block and the signals it comes from.
      */
     void Run(double const* signals, float* out);
+    /** @brief The same, for values kept in double precision: the rewards. */
+    void Run(double const* signals, double* out);
+    std::size_t OutputSize() const noexcept { return plan_->OutputSize(); }
 
 private:
+    /** @brief Computes the registers, then hands over the outputs. */
+    template<typename Real>
+    void RunAs(double const* signals, Real* out);
+
     std::shared_ptr<Plan const> plan_;
     std::vector<double> registers_;
 };

@@ -7,6 +7,7 @@
 #include "ppokit/compute/input_comparison.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <set>
@@ -58,7 +59,7 @@ InputComparison::InputComparison(ProjectTask const& task, bool compares)
         auto const& written = task.native.observation.groups;
         auto const found = std::find_if(written.begin(), written.end(),
             [&group](schema::ObservationGroup const& candidate) { return candidate.name == group.name; });
-        for (std::size_t field = 0; field < group.fields.size(); ++field) places_.push_back(found->offset + field);
+        for (std::size_t value = 0; value < group.Size(); ++value) places_.push_back(found->offset + value);
     }
     std::size_t size = 0;
     for (schema::SignalSpec const& signal : recipe_.signals)
@@ -71,15 +72,17 @@ InputComparison::InputComparison(ProjectTask const& task, bool compares)
     sides_.resize(recipe_.terms.size());
 }
 
-void InputComparison::Add(std::vector<double> const& signals, float const* written, std::vector<float> const& computed)
+void InputComparison::Add(double const* signals, float const* written, std::vector<float> const& computed)
 {
     ++states_;
     for (std::size_t output = 0; output < places_.size(); ++output)
     {
         float const expected = written[places_[output]];
         if (std::memcmp(&expected, &computed[output], sizeof expected) == 0) continue;
-        throw std::runtime_error("'" + recipe_.outputs[output].name + "' differs at state " + std::to_string(states_) + ": the game writes "
-            + Text(expected) + ", the computation gives " + Text(computed[output]));
+        Output const& wrong = recipe_.outputs[output];
+        throw std::runtime_error("'" + wrong.name + "'" + (wrong.entity ? " of entity " + std::to_string(*wrong.entity) : "")
+            + " differs at state " + std::to_string(states_) + ": the game writes " + Text(expected) + ", the computation gives "
+            + Text(computed[output]));
     }
     std::vector<Term> const& terms = recipe_.terms;
     for (std::size_t index = 0; index < terms.size(); ++index)
@@ -99,22 +102,35 @@ void InputComparison::Add(std::vector<double> const& signals, float const* writt
         Term const& term = terms[index];
         if (reached_[index] == 0 || term.kind != TermKind::Operation) continue;
         auto const& a = term.arguments;
+        // Every entity goes through the same operations: a side played by one of them was compared.
+        std::uint8_t& sides = sides_[term.first];
         if (term.operation == Operation::Choose)
         {
             bool const first = values_[a[0]] != 0.0;
-            sides_[index] |= first ? Then : Else;
+            sides |= first ? Then : Else;
             reached_[a[0]] = 1;
             reached_[a[first ? 1 : 2]] = 1;
             continue;
         }
-        if (IsComparison(term.operation)) sides_[index] |= values_[index] != 0.0 ? Then : Else;
+        bool const alone = term.watch == Watch::Best && std::isinf(values_[a[term.operation == Operation::Less ? 1 : 0]]);
+        if (IsComparison(term.operation) && !alone) sides |= values_[index] != 0.0 ? Then : Else;
         // An angle within half a turn is left as it is: the turn taken off is the other side.
-        if (term.operation == Operation::Remainder) sides_[index] |= values_[index] != values_[a[0]] ? Then : Else;
+        if (term.operation == Operation::Remainder) sides |= values_[index] != values_[a[0]] ? Then : Else;
         // Two equal values do not tell which one is taken.
-        if (IsPick(term.operation) && values_[a[0]] != values_[a[1]]) sides_[index] |= values_[index] == values_[a[0]] ? Then : Else;
+        if (IsPick(term.operation) && !alone && values_[a[0]] != values_[a[1]]) sides |= values_[index] == values_[a[0]] ? Then : Else;
         if (term.operation == Operation::Clamp)
-            sides_[index] |= values_[a[0]] < values_[a[1]] ? Below : values_[a[2]] < values_[a[0]] ? Above : Within;
+            sides |= values_[a[0]] < values_[a[1]] ? Below : values_[a[2]] < values_[a[0]] ? Above : Within;
         for (std::size_t argument = 0; argument < ArgumentCount(term.operation); ++argument) reached_[a[argument]] = 1;
+    }
+}
+
+void InputComparison::Say(Output const& output, Term const& term, std::vector<char const*> const& missing, std::set<std::string>& said,
+    std::vector<std::string>& unseen) const
+{
+    for (char const* what : missing)
+    {
+        std::string line = output.name + ": '" + recipe_.blocks[term.block] + "' never " + what;
+        if (said.insert(line).second) unseen.push_back(std::move(line));
     }
 }
 
@@ -125,6 +141,8 @@ std::vector<std::string> InputComparison::Unseen() const
     std::vector<std::string> unseen;
     for (Output const& output : recipe_.outputs)
     {
+        // The first entity answers for the others.
+        if (output.entity.value_or(0) != 0) continue;
         std::vector<bool> read(output.term + 1, false);
         read[output.term] = true;
         for (std::size_t index = output.term + 1; index-- > 0;)
@@ -133,39 +151,45 @@ std::vector<std::string> InputComparison::Unseen() const
             if (!read[index] || term.kind != TermKind::Operation) continue;
             for (std::size_t argument = 0; argument < ArgumentCount(term.operation); ++argument) read[term.arguments[argument]] = true;
             std::vector<char const*> missing;
+            if (term.watch != Watch::Sides)
+            {
+                std::uint8_t const played = sides_[term.first];
+                char const* const none = term.watch == Watch::Filled ? "had an empty set" : term.watch == Watch::Place ? "had an empty place" : nullptr;
+                if (none != nullptr && (played & Then) == 0) missing.push_back("had an entity");
+                if (none != nullptr && (played & Else) == 0) missing.push_back(none);
+                if (term.watch == Watch::Best && played != (Then | Else)) missing.push_back("had to choose between two entities, each way");
+                Say(output, term, missing, said, unseen);
+                continue;
+            }
             bool const chooses = term.operation == Operation::Choose;
             if (chooses || IsComparison(term.operation))
             {
-                std::uint8_t played = sides_[index];
+                std::uint8_t played = sides_[term.first];
                 // What the comparison never did is said there. What it did for another choice, and not for this one,
                 // is said here: a choice inside another is reached in some of the states alone.
                 Term const& condition = terms[term.arguments[0]];
                 if (chooses && condition.kind == TermKind::Operation && IsComparison(condition.operation))
-                    played |= static_cast<std::uint8_t>(~sides_[term.arguments[0]]);
+                    played |= static_cast<std::uint8_t>(~sides_[condition.first]);
                 if ((played & Then) == 0) missing.push_back("met its condition");
                 if ((played & Else) == 0) missing.push_back("missed its condition");
             }
             if (IsPick(term.operation))
             {
-                if ((sides_[index] & Then) == 0) missing.push_back("took its first value");
-                if ((sides_[index] & Else) == 0) missing.push_back("took its second value");
+                if ((sides_[term.first] & Then) == 0) missing.push_back("took its first value");
+                if ((sides_[term.first] & Else) == 0) missing.push_back("took its second value");
             }
             if (term.operation == Operation::Remainder)
             {
-                if ((sides_[index] & Then) == 0) missing.push_back("took a turn off");
-                if ((sides_[index] & Else) == 0) missing.push_back("left an angle as it is");
+                if ((sides_[term.first] & Then) == 0) missing.push_back("took a turn off");
+                if ((sides_[term.first] & Else) == 0) missing.push_back("left an angle as it is");
             }
             if (term.operation == Operation::Clamp)
             {
-                if ((sides_[index] & Below) == 0) missing.push_back("went under its minimum");
-                if ((sides_[index] & Within) == 0) missing.push_back("stayed between its bounds");
-                if ((sides_[index] & Above) == 0) missing.push_back("went over its maximum");
+                if ((sides_[term.first] & Below) == 0) missing.push_back("went under its minimum");
+                if ((sides_[term.first] & Within) == 0) missing.push_back("stayed between its bounds");
+                if ((sides_[term.first] & Above) == 0) missing.push_back("went over its maximum");
             }
-            for (char const* what : missing)
-            {
-                std::string line = output.name + ": '" + recipe_.blocks[term.block] + "' never " + what;
-                if (said.insert(line).second) unseen.push_back(std::move(line));
-            }
+            Say(output, term, missing, said, unseen);
         }
     }
     return unseen;

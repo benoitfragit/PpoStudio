@@ -76,15 +76,19 @@ struct Region final
 {
     std::uint32_t parent = None;
     std::uint32_t depth = 0;
+    std::uint32_t next = None; ///< While the regions are given: the operation that comes next in this one.
     std::vector<std::uint32_t> terms;
 };
 
-/** @brief Gives each term the smallest region that holds all its readers, then writes the regions one in the other. */
+/**
+ * @brief Gives each term the smallest region that holds all its readers, then writes the regions one in the other.
+ * @details Choices in a row on the same condition are one choice: their sides are the same regions.
+ */
 class Emitter final
 {
 public:
     Emitter(std::vector<Term> const& terms, std::vector<std::uint32_t> const& registers, std::vector<std::uint32_t> const& outputs)
-        : terms_(terms), registers_(registers), region_(terms.size(), None), sides_(terms.size(), {None, None})
+        : terms_(terms), registers_(registers), region_(terms.size(), None), sides_(terms.size(), {None, None}), follows_(terms.size(), false)
     {
         regions_.emplace_back();
         for (std::uint32_t const output : outputs) Read(output, 0);
@@ -94,22 +98,37 @@ public:
             Term const& term = terms_[index];
             std::uint32_t const own = region_[index];
             if (own == None || term.kind != TermKind::Operation) continue;
+            std::uint32_t const next = std::exchange(regions_[own].next, static_cast<std::uint32_t>(index));
             if (term.operation == Operation::Choose)
             {
                 Read(term.arguments[0], own);
+                bool const together = next != None && terms_[next].operation == Operation::Choose && terms_[next].arguments[0] == term.arguments[0];
+                if (together) follows_[next] = true;
                 for (std::size_t side = 0; side < 2; ++side)
                 {
-                    sides_[index][side] = static_cast<std::uint32_t>(regions_.size());
-                    regions_.push_back({own, regions_[own].depth + 1, {}});
+                    sides_[index][side] = together ? sides_[next][side] : static_cast<std::uint32_t>(regions_.size());
+                    if (!together) regions_.push_back({own, regions_[own].depth + 1, None, {}});
+                    // Its value is written there: what comes before and after stays apart.
+                    regions_[sides_[index][side]].next = None;
                     Read(term.arguments[side + 1], sides_[index][side]);
                 }
                 continue;
             }
             for (std::size_t argument = 0; argument < ArgumentCount(term.operation); ++argument) Read(term.arguments[argument], own);
         }
-        for (std::size_t index = 0; index < terms_.size(); ++index)
-            if (region_[index] != None && terms_[index].kind == TermKind::Operation)
-                regions_[region_[index]].terms.push_back(static_cast<std::uint32_t>(index));
+        for (std::uint32_t index = 0; index < terms_.size(); ++index)
+        {
+            if (region_[index] == None || terms_[index].kind != TermKind::Operation) continue;
+            std::vector<std::uint32_t>& own = regions_[region_[index]].terms;
+            if (terms_[index].operation != Operation::Choose)
+            {
+                own.push_back(index);
+                continue;
+            }
+            // Once for the choices together; each side then says when the value of each is ready.
+            if (!follows_[index]) own.push_back(index);
+            for (std::uint32_t const side : sides_[index]) regions_[side].terms.push_back(index);
+        }
         Write(0);
     }
     std::vector<Instruction> Take() { return std::move(code_); }
@@ -146,15 +165,19 @@ private:
                     registers_[term.arguments[1]], registers_[term.arguments[2]]});
                 continue;
             }
+            if (region_[index] != region)
+            {
+                std::size_t const side = sides_[index][0] == region ? 1 : 2;
+                code_.push_back({Instruction::Code::Copy, term.operation, false, out, registers_[term.arguments[side]], 0, 0});
+                continue;
+            }
             std::size_t const start = code_.size();
             code_.push_back({Instruction::Code::JumpIfZero, term.operation, false, 0, registers_[term.arguments[0]], 0, 0});
             Write(sides_[index][0]);
-            code_.push_back({Instruction::Code::Copy, term.operation, false, out, registers_[term.arguments[1]], 0, 0});
             std::size_t const middle = code_.size();
             code_.push_back({Instruction::Code::Jump, term.operation, false, 0, 0, 0, 0});
             code_[start].out = static_cast<std::uint32_t>(code_.size() - start - 1);
             Write(sides_[index][1]);
-            code_.push_back({Instruction::Code::Copy, term.operation, false, out, registers_[term.arguments[2]], 0, 0});
             code_[middle].out = static_cast<std::uint32_t>(code_.size() - middle - 1);
         }
     }
@@ -163,6 +186,7 @@ private:
     std::vector<std::uint32_t> const& registers_;
     std::vector<std::uint32_t> region_;
     std::vector<std::array<std::uint32_t, 2>> sides_;
+    std::vector<bool> follows_; ///< The choices that share the sides of the one before.
     std::vector<Region> regions_;
     std::vector<Instruction> code_;
 };
@@ -228,20 +252,10 @@ std::string Plan::Explain(double const* signals, std::size_t output) const
         first.push_back(size);
         size += signal.size;
     }
-    std::vector<double> values(terms.size());
-    for (std::size_t index = 0; index < terms.size(); ++index)
-    {
-        Term const& term = terms[index];
-        auto const& a = term.arguments;
-        if (term.kind == TermKind::Constant)
-            values[index] = term.constant;
-        else if (term.kind == TermKind::Signal)
-            values[index] = signals[first[term.signal] + term.component];
-        else
-            values[index] = Apply(term.operation, term.single, values[a[0]], values[a[1]], values[a[2]]);
-    }
+    std::vector<double> const values = Evaluate(recipe_, signals);
     Output const& wanted = recipe_.outputs[output];
-    std::string message = "observation '" + wanted.name + "' is not finite: ";
+    std::string message = recipe_.purpose + " '" + wanted.name + "'" + (wanted.entity ? " of entity " + std::to_string(*wanted.entity) : "")
+        + " is not finite: ";
     std::uint32_t origin = wanted.term;
     if (std::isfinite(values[origin]))
         return message + "block '" + recipe_.blocks[wanted.block] + "' gives " + Text(values[origin]) + ", beyond the largest float";
@@ -260,8 +274,7 @@ std::string Plan::Explain(double const* signals, std::size_t output) const
     }
     auto const signalText = [&](Term const& term) {
         schema::SignalSpec const& signal = recipe_.signals[term.signal];
-        std::string const component = signal.size == 1 ? "" : signal.names.empty() ? "[" + std::to_string(term.component) + "]" : "." + signal.names[term.component];
-        return "'" + signal.name + component + "'";
+        return "'" + signal.name + signal.PartName(term.component) + "'";
     };
     std::string const block = "block '" + recipe_.blocks[terms[origin].block] + "'";
     if (terms[origin].kind == TermKind::Signal) return message + "signal " + signalText(terms[origin]) + " is " + Text(values[origin]) + ", read by " + block;
@@ -274,7 +287,10 @@ std::string Plan::Explain(double const* signals, std::size_t output) const
     {
         if (!read[index]) continue;
         Term const& term = terms[index];
-        if (term.kind == TermKind::Signal) named.emplace_back(term.signal, term.component);
+        // Who is there explains nothing.
+        bool const presence = term.kind == TermKind::Signal && recipe_.signals[term.signal].kind == schema::SignalKind::Set
+            && term.component >= recipe_.signals[term.signal].capacity * recipe_.signals[term.signal].names.size();
+        if (term.kind == TermKind::Signal && !presence) named.emplace_back(term.signal, term.component);
         if (term.kind != TermKind::Operation) continue;
         for (std::size_t argument = 0; argument < ArgumentCount(term.operation); ++argument) read[term.arguments[argument]] = true;
     }
@@ -294,7 +310,12 @@ std::string Plan::Explain(double const* signals, std::size_t output) const
 
 Runner::Runner(std::shared_ptr<Plan const> plan) : plan_(std::move(plan)), registers_(plan_->registers_) {}
 
-void Runner::Run(double const* signals, float* out)
+void Runner::Run(double const* signals, float* out) { RunAs(signals, out); }
+
+void Runner::Run(double const* signals, double* out) { RunAs(signals, out); }
+
+template<typename Real>
+void Runner::RunAs(double const* signals, Real* out)
 {
     Plan const& plan = *plan_;
     double* const r = registers_.data();
@@ -322,8 +343,8 @@ void Runner::Run(double const* signals, float* out)
     }
     std::size_t const outputs = plan.outputs_.size();
     for (std::size_t output = 0; output < outputs; ++output)
-        if (!std::isfinite(static_cast<float>(r[plan.outputs_[output]]))) throw std::runtime_error(plan.Explain(signals, output));
-    for (std::size_t output = 0; output < outputs; ++output) out[output] = static_cast<float>(r[plan.outputs_[output]]);
+        if (!std::isfinite(static_cast<Real>(r[plan.outputs_[output]]))) throw std::runtime_error(plan.Explain(signals, output));
+    for (std::size_t output = 0; output < outputs; ++output) out[output] = static_cast<Real>(r[plan.outputs_[output]]);
 }
 
 } // namespace ppokit::compute

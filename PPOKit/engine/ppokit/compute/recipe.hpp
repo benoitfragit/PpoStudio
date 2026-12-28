@@ -27,6 +27,19 @@ enum class TermKind : std::uint8_t
     Operation
 };
 
+/** @brief What InputComparison follows of a term: a computation writes some choices that its author did not. */
+enum class Watch : std::uint8_t
+{
+    /** @brief The sides of a choice, of a comparison or of a bound. */
+    Sides,
+    /** @brief Whether there is an entity at a place; whether there is one in the set. */
+    Place,
+    Filled,
+    /** @brief An entity against the best of those before it. */
+    Best,
+    Nothing
+};
+
 /** @brief One value of a computation. */
 struct Term final
 {
@@ -42,14 +55,19 @@ struct Term final
     std::uint32_t component = 0;
     /** @brief The block it was written for: a position in Recipe::blocks. */
     std::uint32_t block = 0;
+    Watch watch = Watch::Sides;
+    /** @brief The term that does the same for the first entity of the set; itself when it is that one, or outside a set. */
+    std::uint32_t first = 0;
 };
 
 struct Output final
 {
-    /** @brief "group.value", for the messages. */
+    /** @brief "group.value", or the name of a reward, for the messages. */
     std::string name;
     std::uint32_t term = 0;
     std::uint32_t block = 0;
+    /** @brief In a set. */
+    std::optional<std::uint32_t> entity;
 };
 
 /** @brief One group of the observation: the outputs it takes, or none when the game writes it. */
@@ -58,12 +76,18 @@ struct OutputGroup final
     std::string name;
     bool native = false;
     std::size_t outputs = 0;
+    /** @brief For a set, its places; the outputs are those of each entity, one after the other. */
+    std::size_t capacity = 0;
 };
 
 struct Recipe final
 {
+    /** @brief What its outputs are, for the messages. */
+    std::string purpose = "observation";
     std::vector<schema::SignalSpec> signals;
     std::vector<std::string> blocks;
+    /** @brief The terms that hold the values of each block, in the order of `blocks`. */
+    std::vector<std::vector<std::uint32_t>> values;
     std::vector<Term> terms;
     /** @brief The values computed, in the order of the observation, without those the game writes. */
     std::vector<Output> outputs;
@@ -74,15 +98,27 @@ struct Recipe final
     std::uint32_t Add(Operation operation, bool single, std::uint32_t block, std::uint32_t a, std::uint32_t b = 0, std::uint32_t c = 0);
 };
 
-/** @brief Writes out every block. */
+/** @brief Writes out every block of the observation. */
 Recipe Expand(schema::ComputeSchema const& compute);
+/** @brief Writes out every block of the rewards: one output per computed channel. */
+Recipe ExpandRewards(schema::ComputeRewards const& rewards);
+/** @brief Writes out every block of the actions: one output per command. */
+Recipe ExpandActions(schema::ComputeActions const& actions);
+
+/**
+ * @brief Every term of a recipe, computed one after the other as it is written: slow, for messages and recordings.
+ * @param signals The values of Recipe::signals, one signal after the other.
+ */
+std::vector<double> Evaluate(Recipe const& recipe, double const* signals);
 
 /**
  * @brief The identity of what is computed; nothing when every group is written by the game.
  * @details Taken on the recipe: a faster plan keeps it. It holds the operations in their order, their precision, the
- * bits of the constants, the signals read (name, kind, size, unit, names) and the place of each value. The names and
+ * bits of the constants, the signals read (name, kind, size, unit, names, whether the team shares it) and the place of each value. The names and
  * the places of the blocks, a block written twice and the help of the signals do not count.
  */
 std::optional<std::uint64_t> ComputationHash(Recipe const& recipe);
+/** @brief The same with what is computed of the actions; the rewards do not count, for no agent needs them to play. */
+std::optional<std::uint64_t> ComputationHash(schema::ComputeSchema const& compute);
 
 } // namespace ppokit::compute
