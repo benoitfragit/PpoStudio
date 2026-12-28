@@ -12,8 +12,8 @@ crash, wait for ever or fill the memory. Here is how this is checked, and what t
 | `PPOKitFuzzTests` | gives each reader sound files, then tens of thousands of damaged ones, the same at each run | each pull request, on Linux, in 32 bits and on Windows |
 | `PPOKitPythonGames` | games in Python that give anything: text, nothing, infinities, rows of the wrong size | each pull request |
 | `damaged_files` of [the audit](audit.md) | the installed programs, given damaged projects | each pull request, and more before a publication |
-| [robustness.yml](../../.github/workflows/robustness.yml), fuzzing | libFuzzer looks for the contents that reach new code, with AddressSanitizer and UndefinedBehaviorSanitizer | each new version, and on demand |
-| [robustness.yml](../../.github/workflows/robustness.yml), sanitizers | all the tests with AddressSanitizer, then with ThreadSanitizer | each new version, and on demand |
+| [robustness.yml](../../.github/workflows/robustness.yml), fuzzing | libFuzzer looks for the contents that reach new code, with AddressSanitizer and UndefinedBehaviorSanitizer | each new version, each change of the libraries, and on demand |
+| [robustness.yml](../../.github/workflows/robustness.yml), sanitizers | all the tests with AddressSanitizer, then with ThreadSanitizer | each new version, each change of the libraries, and on demand |
 
 To start the last two by hand: **Actions**, **Robustness**, **Run workflow**.
 
