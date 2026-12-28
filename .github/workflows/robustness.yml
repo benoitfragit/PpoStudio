@@ -4,13 +4,15 @@
 # the same data, and files that break a reader (docs/reference/fuzzing.md).
 #
 # It takes about an hour of machine time, and the repository is private: it runs on the pull requests that change the
-# version (CMakeLists.txt) or the fuzzing, so once before each publication, and on demand.
+# version (CMakeLists.txt), the libraries (cmake/Dependencies.cmake) or the fuzzing, so once before each publication, and
+# on demand.
 name: Robustness
 
 on:
   pull_request:
     paths:
       - CMakeLists.txt
+      - cmake/Dependencies.cmake
       - tests/fuzz/**
       - .github/workflows/robustness.yml
   workflow_dispatch:

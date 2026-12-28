@@ -57,6 +57,11 @@ add_library(imgui STATIC ${PPOSTUDIO_IMGUI_SOURCES})
 target_include_directories(imgui PUBLIC "${imgui_SOURCE_DIR}")
 # rlImGui draws a list from its first vertex on: 16-bit indices would wrap in a page of more than 65536 vertices.
 target_compile_definitions(imgui PUBLIC "ImDrawIdx=unsigned int")
+# The first frame of a table whose columns are still empty divides 0 by 0 (imgui_tables.cpp, StretchWeight), then converts
+# the result to an integer. It lasts one frame and it is not our code: robustness.yml looks for this kind in ours only.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(imgui PRIVATE -fno-sanitize=float-cast-overflow)
+endif()
 ppostudio_record_license("Dear ImGui" "${imgui_SOURCE_DIR}/LICENSE.txt")
 
 FetchContent_Declare(implot GIT_REPOSITORY https://github.com/epezent/implot.git GIT_TAG v0.17 GIT_SHALLOW TRUE)
