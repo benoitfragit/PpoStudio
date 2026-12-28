@@ -11,6 +11,7 @@
 #include "ppokit/editor/feature_names.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdio>
 #include <stdexcept>
 #include <vector>
@@ -22,6 +23,12 @@ using Json = nlohmann::ordered_json;
 using editor::EditorNode;
 
 constexpr char SignalPrefix[] = "signal.";
+
+std::string PolicyModel(EditorNode const& node)
+{
+    auto const model = node.parameters.find("model");
+    return model != node.parameters.end() && model->is_string() ? model->get<std::string>() : "(missing model)";
+}
 
 /** @brief The signal an input reads, or an empty text. */
 std::string SignalOf(EditorNode const& node)
@@ -75,6 +82,7 @@ std::string ObservationTitle(EditorNode const& node)
 
 std::string ObservationNote(EditorNode const& node, schema::TaskSchema const& game)
 {
+    if (node.type == schema::ComputeTypeName(schema::ComputeType::Policy)) return PolicyModel(node);
     if (node.type == schema::ComputeTypeName(schema::ComputeType::Input))
     {
         std::string const signal = SignalOf(node);
@@ -151,10 +159,55 @@ std::optional<ObservationPanel::Edit> ObservationPanel::Draw(editor::GraphDocume
     std::optional<Edit> edit;
     if (editor::IsGroup(node)) edit = DrawGroup(document, validation, game, node);
     else if (node.type == schema::ComputeTypeName(schema::ComputeType::Input)) edit = DrawSignal(document.Signals(), node);
+    else if (node.type == schema::ComputeTypeName(schema::ComputeType::Policy)) edit = DrawPolicy(node);
     else if (node.type == schema::ComputeTypeName(schema::ComputeType::Select)) edit = DrawSelection(document, validation, node);
     else edit = DrawPorts(document, node);
     ImGui::PopID();
     return edit;
+}
+
+std::optional<ObservationPanel::Edit> ObservationPanel::DrawPolicy(EditorNode const& node)
+{
+    ImGui::TextWrapped("policies/%s/", PolicyModel(node).c_str());
+    auto const every = node.parameters.find("every");
+    auto const typed = DrawText("Every", "every", every == node.parameters.end() ? "1" : every->dump());
+    ItemTooltip("In game steps. Between calls the outputs and memory stay unchanged. Each episode starts with a call.");
+    auto const show = [](Json const& values) {
+        if (!values.is_array())
+        {
+            if (values.is_number_unsigned()) ImGui::TextDisabled("%s values", values.dump().c_str());
+            return;
+        }
+        std::string names;
+        for (auto const& value : values)
+            if (value.is_string()) names += (names.empty() ? "" : ", ") + value.get<std::string>();
+        MutedWrapped(names.c_str());
+    };
+    auto const inputs = node.parameters.find("inputs");
+    if (inputs != node.parameters.end() && inputs->is_object())
+    {
+        ImGui::SeparatorText("Input groups");
+        for (auto const& [name, values] : inputs->items())
+        {
+            ImGui::TextUnformatted(name.c_str());
+            show(values);
+        }
+    }
+    auto const outputs = node.parameters.find("outputs");
+    if (outputs != node.parameters.end())
+    {
+        ImGui::SeparatorText("Outputs");
+        show(*outputs);
+    }
+    if (!typed) return std::nullopt;
+    return Edit{"changed " + node.name, [name = node.name, steps = *typed](editor::GraphDocument& changed) {
+        std::uint32_t count = 0;
+        char const* const end = steps.data() + steps.size();
+        auto const read = std::from_chars(steps.data(), end, count);
+        if (read.ec != std::errc{} || read.ptr != end || count == 0)
+            throw std::invalid_argument("Every: enter a whole number of game steps, at least 1");
+        changed.SetParameter(editor::Network::Observation, name, "every", count);
+    }};
 }
 
 std::optional<ObservationPanel::Edit> ObservationPanel::DrawSignal(schema::SignalCatalog const& signals, EditorNode const& node)

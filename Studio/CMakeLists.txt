@@ -18,6 +18,7 @@ add_library(ppokit_studio_view STATIC
     views/graph_editor_view.cpp
     views/select_panel.cpp
     views/observation_panel.cpp
+    views/policy_picker.cpp
     views/team_critic_panel.cpp
     views/scenario_view.cpp
     views/evaluation_view.cpp

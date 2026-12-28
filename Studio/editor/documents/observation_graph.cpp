@@ -30,6 +30,9 @@ constexpr char SignalPrefix[] = "signal.";
 std::vector<ComputeInfo> MakeCatalog()
 {
     return {
+        {ComputeType::Policy, "Models", "Frozen policy",
+            "Wire each input group in its original order. The model stays fixed. Wire its outputs to a group or pick values with Select.",
+            Json::object()},
         {ComputeType::Concat, "Combine", "Concat", "Joins values end to end, in port order in1, in2...", Json::object()},
         {ComputeType::Select, "Combine", "Select", "Keeps some values of its input, in the order you choose.",
             Json{{"indices", Json::array({0})}}},
@@ -69,12 +72,26 @@ std::vector<ComputeInfo> MakeCatalog()
     };
 }
 
+std::vector<std::string> PolicyPorts(EditorNode const& node)
+{
+    std::vector<std::string> ports;
+    auto const inputs = node.parameters.find("inputs");
+    if (inputs != node.parameters.end() && inputs->is_object())
+        for (auto const& input : inputs->items()) ports.push_back(input.key());
+    return ports;
+}
+
 /** @brief The port an edge without a name goes to: the only one left without a constant; empty when there is a choice. */
 std::string OnlyOpenPort(EditorNode const& node)
 {
     std::optional<ComputeType> const type = schema::ComputeTypeFromName(node.type);
     std::string open;
     if (!type) return open;
+    if (*type == ComputeType::Policy)
+    {
+        auto const ports = PolicyPorts(node);
+        return ports.size() == 1 ? ports.front() : std::string();
+    }
     for (std::string const& port : schema::ComputeInputPorts(*type))
     {
         if (node.parameters.contains(port)) continue;
@@ -200,6 +217,18 @@ private:
     std::optional<std::vector<std::string>> Given(EditorNode const& node, ComputeType type)
     {
         using Names = std::vector<std::string>;
+        if (type == ComputeType::Policy)
+        {
+            auto const outputs = node.parameters.find("outputs");
+            if (outputs == node.parameters.end() || !outputs->is_array() || outputs->empty()) return std::nullopt;
+            Names names;
+            for (auto const& output : *outputs)
+            {
+                if (!output.is_string()) return std::nullopt;
+                names.push_back(output.get<std::string>());
+            }
+            return names;
+        }
         if (type == ComputeType::Input)
         {
             auto const from = node.parameters.find("from");
@@ -345,6 +374,7 @@ std::vector<std::string> ObservationPorts(NetworkDocument const& drawing, Editor
         return ports;
     }
     std::optional<ComputeType> const type = schema::ComputeTypeFromName(node.type);
+    if (type == ComputeType::Policy) return PolicyPorts(node);
     if (type != ComputeType::Concat) return type ? schema::ComputeInputPorts(*type) : std::vector<std::string>();
     // Every wired port, even with gaps, then a free one.
     std::set<std::size_t> wired;
@@ -477,6 +507,7 @@ std::string ConstantText(EditorNode const& node, std::string const& port)
 
 std::string ShortConstantText(EditorNode const& node, std::string const& port)
 {
+    if (node.type == schema::ComputeTypeName(ComputeType::Policy)) return {};
     auto const written = node.parameters.find(port);
     if (written == node.parameters.end()) return {};
     if (written->is_array() && written->size() > 3) return std::to_string(written->size()) + " numbers";

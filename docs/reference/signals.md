@@ -83,6 +83,38 @@ The kinds `set`, `image`, `series` and `text` are reserved. They are refused by 
 - A computed observation that is not finite stops the step and names the block and the signal. A calculation may read such a signal without
   giving one: `greater` answers 0 for a NaN.
 
+### Use a trained model as an observation
+
+In **Network → Observation**, drag **Frozen policy** from **Models** onto the drawing. Choose the actor file
+(`policy.ppokit`), check the proposed folder containing its task and network, and give the copy a name.
+**Copy and add** imports the model. Cancel leaves the drawing alone. Undo removes the block in one step.
+The files stay available for Redo and other blocks.
+
+- Wire one vector to each input group. The inspector shows the fields in the order the model learned them.
+  Use **Concat** to assemble a group. If the model has its own `compute.json`, supply its *computed observation*
+  at these ports. Its file defines the layout and identity, and the block does not run that computation again.
+- The output vector follows the action names of the model, in order. Connect it to a group's **+**,
+  take one component with **Select**, or use it in another calculation. A field can read `helper.0` directly.
+  These are the bits of `Policy::Act(observation, action, true)`, before command mapping by the game.
+  The actor reads its saved normalization, masks and activity rules. Training the project never updates it.
+- **Every** defaults to 1. With 3 the model decides at steps 0, 3, 6 and so on. In between, its last outputs
+  and memory stay fixed. Each environment and block has its own memory and counter. Reset clears both.
+  Reading the transition and then the next decision advances the model just once per game step.
+
+Studio writes a `policy` node with `model` (a folder identifier), `inputs` (ordered group names, each with its list
+of fields or its width), `outputs` (the ordered action names), optional `every` (a positive integer) and `sha256`.
+The last object holds the lowercase SHA-256 of each file by name. Studio takes the computation named in the
+source project's manifest, or `compute.json` in a standalone model folder. The copy in `policies/<model>/` contains
+`policy.ppokit`, `network.json`, `task.json` and, when present, `compute.json`. A missing, changed or unpinned
+model file stops loading. Restore the exact file or import under a new name. The digests, wiring and cadence
+are part of the computation's identity. No reference follows the latest training.
+
+Single agent only. A model cannot contain or take input from another policy. Models requiring entity sets
+or external component libraries, training checkpoints and C export of this block are refused.
+Existing computations need no edits. To return to an earlier model, restore the computation it learned on.
+
+### Keep a model when changing how the observation is made
+
 To go on from a model that learned on the observation of the game:
 
 ```

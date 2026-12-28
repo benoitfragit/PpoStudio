@@ -18,6 +18,7 @@
 #include "view_layout.hpp"
 
 #include "ppokit/artifacts/atomic_file.hpp"
+#include "ppokit/compute/frozen_policy.hpp"
 #include "ppokit/editor/observation_graph.hpp"
 
 #include <imgui.h>
@@ -527,6 +528,8 @@ GraphEditorView::GraphEditorView(schema::TaskSchema task, editor::GraphDocument 
     {
         files_.layout = LayoutPathFor(files_.graph);
     }
+    if (document_.Directory().empty() && !files_.project.empty())
+        document_.SetDirectory(std::filesystem::absolute(files_.project).parent_path());
     for (ImNodesEditorContext*& context : contexts_)
     {
         context = ImNodes::EditorContextCreate();
@@ -556,7 +559,7 @@ GraphEditorView::~GraphEditorView()
 void GraphEditorView::Draw()
 {
     RefreshLibraries();
-    HandleShortcuts();
+    if (!policyDrop_) HandleShortcuts();
     DrawNetworkTabs();
     DrawToolbar();
     float const statusHeight = ImGui::GetTextLineHeightWithSpacing() * StatusLines;
@@ -590,6 +593,7 @@ void GraphEditorView::Draw()
         EndPanel();
     }
     DrawStatus();
+    if (policyDrop_) DrawPolicyDrop();
 }
 
 void GraphEditorView::DrawNetworkTabs()
@@ -1340,8 +1344,11 @@ void GraphEditorView::HandleWiring()
         if (input >= InputPinBase && input < OutputPinBase && pin < pins_.inputs.size() && source < network.nodes.size())
         {
             std::string const sourceName = network.nodes[source].name;
-            std::string const targetName = network.nodes[pins_.inputs[pin].node].name;
-            std::string const port = StoredPort(pins_.inputs[pin].port);
+            auto const& target = network.nodes[pins_.inputs[pin].node];
+            std::string const targetName = target.name;
+            // "in" may be the name of a policy's observation group.
+            bool const policy = network_ == Network::Observation && target.type == schema::ComputeTypeName(schema::ComputeType::Policy);
+            std::string const port = policy ? pins_.inputs[pin].port : StoredPort(pins_.inputs[pin].port);
             Apply("connected " + sourceName + Arrow + targetName,
                 [&]() { document_.Connect(network_, sourceName, targetName, port); });
         }
@@ -1786,6 +1793,11 @@ std::string GraphEditorView::DropBlock(std::string const& title, ImVec2 canvasPo
     {
         wire = WireAt(ImVec2(canvasOrigin_.x + canvasPoint.x, canvasOrigin_.y + canvasPoint.y));
     }
+    if (offer->computation == schema::ComputeType::Policy)
+    {
+        policyDrop_ = PolicyDrop{position, wire, {}};
+        return {};
+    }
     std::string added;
     bool applied = false;
     if (!wire)
@@ -1809,6 +1821,44 @@ std::string GraphEditorView::DropBlock(std::string const& title, ImVec2 canvasPo
     }
     SelectNode(added);
     return added;
+}
+
+void GraphEditorView::DrawPolicyDrop()
+{
+    auto& drop = *policyDrop_;
+    nlohmann::ordered_json node;
+    if (ReadOnly() || network_ != Network::Observation || game_.maximumAgents > 1)
+    {
+        policyDrop_.reset();
+        return;
+    }
+    if (!drop.picker.Draw(document_.Directory(), node, hotspots_.policy)) return;
+    if (!node.is_null())
+    {
+        node.erase("type");
+        std::string added;
+        bool const applied = Apply("added frozen policy", [&] {
+            document_.Grouped([&] {
+                added = document_.AddComputation(schema::ComputeType::Policy, drop.position);
+                document_.SetParameters(network_, added, node);
+                // Insert only if a single port takes the whole wire and the policy preserves its width.
+                if (!drop.wire || node.at("inputs").size() != 1) return;
+                auto const& edges = document_.At(network_).edges;
+                if (*drop.wire >= edges.size()) return;
+                auto const input = node.at("inputs").begin();
+                auto const width = input->is_array() ? input->size() : input->get<std::size_t>();
+                auto const source = validation_.observationValues.find(edges[*drop.wire].source);
+                if (source != validation_.observationValues.end() && source->second.size() == width && node.at("outputs").size() == width)
+                    document_.InsertOnWire(network_, *drop.wire, added, input.key());
+            });
+        });
+        if (applied)
+        {
+            SelectNode(added);
+            OpenSettings(added);
+        }
+    }
+    policyDrop_.reset();
 }
 
 void GraphEditorView::DrawPanel()
@@ -1872,6 +1922,11 @@ void GraphEditorView::DrawPanel()
 
 void GraphEditorView::DrawBlocksPage()
 {
+    if (network_ == Network::Observation && game_.maximumAgents > 1)
+    {
+        MutedWrapped("Observation blocks, including frozen policies, require a single agent. This project has a team.");
+        return;
+    }
     ImGui::SetNextItemWidth(-std::numeric_limits<float>::min());
     ImGui::InputTextWithHint("##search", "Search blocks\xE2\x80\xA6", blockSearch_.data(), blockSearch_.size());
     std::vector<BlockOffer> const offers = Offers();
@@ -2895,6 +2950,14 @@ bool GraphEditorView::Save()
     }
     try
     {
+        // A pinned file may have changed since validation. Check even drafts with a port still open.
+        for (auto const& block : document_.At(Network::Observation).nodes)
+        {
+            if (block.type != schema::ComputeTypeName(schema::ComputeType::Policy)) continue;
+            auto node = block.parameters;
+            node["type"] = block.type;
+            compute::VerifyPolicyNode(document_.Directory(), node);
+        }
         std::string const graph = document_.GraphJson();
         std::string const layout = document_.LayoutJson();
         std::string const written = FilesToSave();
