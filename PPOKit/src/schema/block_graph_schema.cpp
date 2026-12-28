@@ -666,7 +666,7 @@ std::vector<std::size_t> ReadIndices(Json const& node, std::string const& path, 
     std::string const indicesPath = ChildPath(path, "indices");
     if (!node.contains("indices") || !node.at("indices").is_array() || node.at("indices").empty())
     {
-        errors.Fail(indicesPath, "missing, e.g. [0, 3] (features picked from the input vector)");
+        errors.Fail(indicesPath, "missing, e.g. [0, 3] (values picked from the input)");
     }
     std::vector<std::size_t> indices;
     std::size_t position = 0;

@@ -76,6 +76,16 @@ std::optional<Json> TeamCriticPanel::Draw(editor::TeamCriticForm const& form)
         centers_["remove"] = ItemCenter();
         return change;
     }
+    for (std::string const& key : form.refused)
+    {
+        ImGui::PushID(key.c_str());
+        // The button first: the panel is narrow, and a key may be long.
+        if (ImGui::Button("Remove")) change = Json{{key, nullptr}};
+        centers_["remove " + key] = ItemCenter();
+        ImGui::SameLine();
+        ImGui::TextColored(HealthColor(editor::Health::Watch), "%s: not valid", key.c_str());
+        ImGui::PopID();
+    }
     bool const offered = std::any_of(form.blocks.begin(), form.blocks.end(),
         [&form](schema::TeamCriticBlock const& block) { return block.name == form.features; });
     FieldLabel("Block that describes an agent",

@@ -7,6 +7,7 @@
  */
 #include "ppokit/editor/feature_names.hpp"
 
+#include <chrono>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -107,7 +108,19 @@ void FollowsTheNames()
     std::string const stacked = document.AddNode(Network::Actor, schema::BlockType::ConcatSets, {0, 0});
     document.Connect(Network::Actor, mates, stacked, "in1");
     document.Connect(Network::Actor, rocks, stacked, "in2");
-    Check(seen(stacked) == "dx, dy, present*", "stacked sets have the columns of the first");
+    Check(seen(stacked) == "dx / rx, dy / ry, present*", "stacked sets show the name each gives a column, got " + seen(stacked));
+    std::string const again = document.AddNode(Network::Actor, schema::BlockType::ConcatSets, {0, 0});
+    document.Connect(Network::Actor, stacked, again, "in1");
+    document.Connect(Network::Actor, mates, again, "in2");
+    Check(seen(again) == "dx / rx, dy / ry, present*", "a name is said once, got " + seen(again));
+    std::string const turned = document.AddNode(Network::Actor, schema::BlockType::Select, {0, 0});
+    document.Connect(Network::Actor, rocks, turned, "");
+    document.SetParameter(Network::Actor, turned, "indices", Json::array({2, 0, 1}));
+    std::string const mixed = document.AddNode(Network::Actor, schema::BlockType::ConcatSets, {0, 0});
+    document.Connect(Network::Actor, mates, mixed, "in1");
+    document.Connect(Network::Actor, turned, mixed, "in2");
+    Check(seen(mixed) == "dx / present, dy / rx, present / ry",
+        "a column is the presence only when it is in every set, got " + seen(mixed));
 
     std::string const layer = document.AddNode(Network::Actor, schema::BlockType::Dense, {0, 0});
     document.Connect(Network::Actor, flight, layer, "");
@@ -124,6 +137,49 @@ void FollowsTheNames()
         "the critic input has names too");
     Check(SeenFrom(critic, Network::Critic, Input(critic, Network::Critic, "action")) == "pitch, roll",
         "and the action a critic judges");
+}
+
+/** @brief Two values never have the same name, and only those that would are longer. */
+void TellsSameNamesApart()
+{
+    GraphDocument document;
+    std::string const flight = Input(document, Network::Actor, "observation.flight");
+    std::string const other = Input(document, Network::Actor, "observation.flight");
+    std::string const clock = Input(document, Network::Actor, "observation.clock");
+    auto const kept = [&document](std::string const& source, Json const& indices) {
+        std::string const select = document.AddNode(Network::Actor, schema::BlockType::Select, {0, 0});
+        document.Connect(Network::Actor, source, select, "");
+        document.SetParameter(Network::Actor, select, "indices", indices);
+        return select;
+    };
+    std::string const joined = document.AddNode(Network::Actor, schema::BlockType::Concat, {0, 0});
+    document.Connect(Network::Actor, kept(flight, Json::array({0, 1})), joined, "in1");
+    document.Connect(Network::Actor, kept(other, Json::array({0, 2})), joined, "in2");
+    std::string seen = SeenFrom(document, Network::Actor, joined);
+    Check(seen == flight + ".airspeed, altitude, " + other + ".airspeed, climb",
+        "the same value read by two blocks is said with its block, got " + seen);
+    seen = SeenFrom(document, Network::Actor, kept(clock, Json::array({0, 0})));
+    Check(seen == "time, time (2)", "a value copied by one block is numbered, got " + seen);
+}
+
+/** @brief A block read twice by the next one, many times over: the time grows with the blocks, not with the paths. */
+void FollowsALongDrawing()
+{
+    GraphDocument document;
+    std::string last = Input(document, Network::Actor, "observation.clock");
+    for (int depth = 0; depth < 20; ++depth)
+    {
+        std::string const joined = document.AddNode(Network::Actor, schema::BlockType::Concat, {0, 0});
+        document.Connect(Network::Actor, last, joined, "in1");
+        document.Connect(Network::Actor, last, joined, "in2");
+        last = document.AddNode(Network::Actor, schema::BlockType::Select, {0, 0});
+        document.Connect(Network::Actor, joined, last, "");
+        document.SetParameter(Network::Actor, last, "indices", Json::array({1}));
+    }
+    auto const start = std::chrono::steady_clock::now();
+    Check(SeenFrom(document, Network::Actor, last) == "time", "the name is followed to its input");
+    double const seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    Check(seconds < 0.5, "40 blocks are followed at once, not in " + std::to_string(seconds) + " s");
 }
 
 /** @brief The names are those of the values the engine gives: index i of the block is name i. */
@@ -191,6 +247,8 @@ int main()
     try
     {
         FollowsTheNames();
+        TellsSameNamesApart();
+        FollowsALongDrawing();
         NamesMatchTheObservation();
         EditsTheList();
     }

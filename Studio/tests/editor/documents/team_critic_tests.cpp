@@ -172,6 +172,33 @@ void OffersWhatTheParserAccepts()
     Check(broken.blocks.empty() && !broken.problem.empty() && broken.features == "embed",
         "an actor to repair comes first; what was chosen stays");
 
+    // The parser wants one group for each part: otherwise no block can fit, and the reason is their number.
+    for (std::size_t const count : {std::size_t{3}, std::size_t{6}})
+    {
+        auto other = task;
+        other.critic->groups.resize(count, other.critic->groups.back());
+        other.critic->groups.back().name = "last";
+        TeamCriticForm const wrong = ReadTeamCriticForm(GraphDocument::Open(text), other);
+        Check(wrong.blocks.empty() && !wrong.paddingMatters
+                && wrong.problem == "task.json \"critic\" needs one group for each part: 5, not " + std::to_string(count) + ".",
+            "the number of groups is the reason given: " + wrong.problem);
+    }
+    // Five groups, but only two of the size of the block.
+    auto uneven = task;
+    uneven.critic->groups[2] = uneven.critic->groups.back();
+    uneven.critic->groups[2].name = "extra";
+    TeamCriticForm const unfit = ReadTeamCriticForm(GraphDocument::Open(text), uneven);
+    Check(unfit.blocks.empty() && unfit.problem.find("three") != std::string::npos,
+        "a block needs three groups of its size: " + unfit.problem);
+
+    // What no field can hold is listed, to be removed.
+    GraphDocument odd = GraphDocument::Open(text);
+    odd.SetTeamCritic({{"pad_features", "yes"}, {"colour", 1}});
+    Check(ReadTeamCriticForm(odd, task).refused == std::vector<std::string>{"pad_features", "colour"},
+        "a setting that does not read and one that is unknown are listed");
+    odd.SetTeamCritic({{"pad_features", nullptr}, {"colour", nullptr}});
+    Check(ReadTeamCriticForm(odd, task).refused.empty() && odd.Validate(task).valid, "without them the section trains");
+
     auto const alone = schema::LoadTaskSchema(PPOKIT_CORRIDOR_TASK);
     Check(!ReadTeamCriticForm(GraphDocument(), alone).team, "a task of one agent has no team critic to choose");
 }

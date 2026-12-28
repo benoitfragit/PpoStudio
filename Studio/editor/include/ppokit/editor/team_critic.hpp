@@ -40,13 +40,15 @@ struct TeamCriticForm final
     bool written = false;
     /** @brief The actor block that describes one agent, as written; empty when missing. */
     std::string features;
-    /** @brief The actor blocks whose size has a group for each part. */
+    /** @brief The actor blocks for which each part has a group of the right size, and no group is left. */
     std::vector<schema::TeamCriticBlock> blocks;
     /** @brief "pad_features": a block narrower than the groups is accepted, completed with zeros. */
     bool padding = false;
     /** @brief Whether padding is on, or would offer other blocks: otherwise it is not worth showing. */
     bool paddingMatters = false;
     std::vector<Part> parts;
+    /** @brief Keys the parser refuses and no other field can repair: unknown, or a "pad_features" that is not true or false. */
+    std::vector<std::string> refused;
     /** @brief Why no block is offered, as a sentence; empty when some are. */
     std::string problem;
 };

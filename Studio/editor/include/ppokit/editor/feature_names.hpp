@@ -22,10 +22,12 @@ struct FeatureName final
 {
     /**
      * @brief "airspeed", or "flight.airspeed" when the values come from several groups; a value
-     *        its group does not name is "lidar[12]".
+     *        its group does not name is "lidar[12]". A column of stacked sets that name it differently
+     *        is "north / x". The same name twice gets its input block, "flight_2.airspeed", or a
+     *        number, "airspeed (2)".
      */
     std::string name;
-    /** @brief The column of a set that says whether the entity is present. */
+    /** @brief The column of a set that says whether the entity is present; of stacked sets, in each of them. */
     bool presence = false;
 };
 

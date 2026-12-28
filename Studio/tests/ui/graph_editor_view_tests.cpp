@@ -68,7 +68,8 @@ public:
     HeadlessImGui& operator=(HeadlessImGui const&) = delete;
 
     /** @brief One full frame of the editor in a full-screen window. */
-    static void Frame(studio::GraphEditorView& view)
+    template <typename View>
+    static void Frame(View& view)
     {
         ImGui::NewFrame();
         ImGui::SetNextWindowPos(ImVec2(0.F, 0.F));
@@ -1095,6 +1096,21 @@ void ChoosesTheTeamCritic(HeadlessImGui& imgui)
     imgui.Chord(view, ImGuiKey_Y);
     Check(view.Document().TeamCritic().value("features", "") == "embed", "Ctrl+Y makes it again");
 
+    // What no field can hold goes with its own button.
+    view.Change("odd", [&written](editor::GraphDocument& changed) {
+        changed.SetTeamCritic(nlohmann::ordered_json::parse(written).at("team_critic"));
+        changed.SetTeamCritic({{"pad_features", "yes"}, {"colour", 1}});
+    });
+    for (char const* key : {"colour", "pad_features"})
+    {
+        Settle(imgui, view);
+        Check(!view.LastValidation().valid && imgui.FrameText(view).find(key) != std::string::npos,
+            std::string(key) + " is shown as a problem");
+        Click(imgui, view, view.TeamPanel().FieldCenter(std::string("remove ") + key));
+    }
+    Settle(imgui, view);
+    Check(view.LastValidation().valid, "a section with refused settings is repaired with the mouse: " + view.ValidationText());
+
     view.SetReadOnly("compiled");
     Settle(imgui, view);
     std::string const before = view.Document().GraphJson();
@@ -1218,6 +1234,50 @@ void ChoosesColumnsOfASet(HeadlessImGui& imgui)
         "its columns are chosen by name and its output is a set of the same entities");
     Check(view.LastValidation().valid && imgui.FrameText(view).find("set[3 x 1]") != std::string::npos,
         "the presence may be left out: " + view.ValidationText());
+
+    // The columns of a set without names are chosen by number, and it is not called a vector.
+    auto unnamed = task;
+    unnamed.observation.groups[1].featureNames.clear();
+    view.SetTask(unnamed);
+    Settle(imgui, view);
+    std::string const text = imgui.FrameText(view);
+    Check(text.find("Indices") != std::string::npos && text.find("input vector") == std::string::npos,
+        "the field of numbers speaks of a vector and of a set");
+    view.Change("empty", [&](editor::GraphDocument& changed) {
+        changed.SetParameter(Network::Actor, select, "indices", nlohmann::ordered_json::array());
+    });
+    Settle(imgui, view);
+    Check(!view.LastValidation().valid && view.ValidationText().find("vector") == std::string::npos,
+        "and so does the problem: " + view.ValidationText());
+}
+
+/** @brief A long input: only the rows in view are drawn, and the last one is reached by the search. */
+void DrawsOnlyTheRowsInView(HeadlessImGui& imgui)
+{
+    constexpr std::size_t Count = 3000;
+    std::vector<editor::FeatureName> names;
+    std::vector<std::size_t> indices;
+    for (std::size_t index = 0; index < Count; ++index)
+    {
+        names.push_back({"value" + std::to_string(index), false});
+        indices.push_back(index);
+    }
+    struct Page final
+    {
+        studio::SelectPanel panel;
+        std::vector<editor::FeatureName> const& names;
+        std::vector<std::size_t> const& indices;
+        void Draw() { panel.Draw("select", names, indices); }
+    } page{{}, names, indices};
+    imgui.Frame(page);
+    imgui.Frame(page);
+    Check(page.panel.KeptRow(0).x > 0.F && page.panel.BoxCenter("value0").x > 0.F, "the first rows are drawn");
+    Check(page.panel.KeptRow(Count - 1).x == 0.F && page.panel.BoxCenter("value2999").x == 0.F,
+        "the rows out of view are not");
+    page.panel.SetSearch("value2999");
+    imgui.Frame(page);
+    imgui.Frame(page);
+    Check(page.panel.BoxCenter("value2999").x > 0.F, "the search brings the last one");
 }
 
 /**
@@ -1532,6 +1592,7 @@ int main()
         ChoosesTheTeamCritic(imgui);
         ChoosesValuesByName(imgui);
         ChoosesColumnsOfASet(imgui);
+        DrawsOnlyTheRowsInView(imgui);
         AddsBlocksFromThePanel(imgui, blue);
         NavigatesThePanel(imgui, blue);
         TracksUnsavedChanges(imgui, blue);

@@ -62,6 +62,8 @@ private:
     std::string node_;
     std::array<char, 64> search_{};
     std::map<std::string, ImVec2> centers_;
+    /** @brief How many times each value of the input is kept, in this frame. */
+    std::vector<std::size_t> timesKept_;
 };
 
 } // namespace ppokit::studio

@@ -2045,7 +2045,7 @@ void GraphEditorView::DrawSelection(editor::EditorNode const& node)
             message_ = "Indices: write non-negative integers separated by commas, e.g. 0, 3, 4";
         }
     }
-    Explain("Features kept from the input vector, in output order, e.g. 0, 3, 4. Press Enter to apply.");
+    Explain("Values kept from the input, in output order, e.g. 0, 3, 4. Of a set: columns. Press Enter to apply.");
 }
 
 void GraphEditorView::DrawActivation(editor::EditorNode const& node)

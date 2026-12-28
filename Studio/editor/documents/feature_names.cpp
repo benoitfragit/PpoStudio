@@ -7,19 +7,50 @@
 #include "ppokit/editor/feature_names.hpp"
 
 #include <algorithm>
+#include <map>
 #include <set>
 
 namespace ppokit::editor {
 namespace {
 
-/** @brief One value: the group it comes from, its place there and its name, if it has one. */
+/** @brief One value: the input block and the group it comes from, and its name, "lidar[12]" when it has none. */
 struct Feature final
 {
+    std::string block;
     std::string group;
-    std::size_t place = 0;
     std::string name;
+    bool named = false;
     bool presence = false;
 };
+
+/** @brief A value of a group; `name` is empty when task.json gives none. */
+Feature FeatureOf(std::string const& group, std::size_t place, std::string const& name, bool presence)
+{
+    return {{}, group, name.empty() ? group + "[" + std::to_string(place) + "]" : name, !name.empty(), presence};
+}
+
+/** @brief Adds to "a / b" what `other` has more: "c" gives "a / b / c", "b" changes nothing. */
+void Join(std::string& text, std::string const& other)
+{
+    constexpr char Separator[] = " / ";
+    for (std::size_t start = 0; start <= other.size();)
+    {
+        std::size_t const end = std::min(other.find(Separator, start), other.size());
+        std::string const part = other.substr(start, end - start);
+        if ((Separator + text + Separator).find(Separator + part + Separator) == std::string::npos) text += Separator + part;
+        start = end + sizeof Separator - 1;
+    }
+}
+
+/** @brief The same column of two sets stacked. */
+void Stack(Feature& column, Feature const& other)
+{
+    Join(column.block, other.block);
+    Join(column.group, other.group);
+    Join(column.name, other.name);
+    column.named = column.named || other.named;
+    column.presence = column.presence && other.presence;
+}
 
 /** @brief What a block gives, as copies of values of task.json. */
 struct Features final
@@ -38,9 +69,9 @@ std::optional<Features> OfGroup(schema::InputLayout const& layout, std::string c
         features.set = group.isSet;
         for (std::size_t place = 0; place < group.features; ++place)
         {
-            features.values.push_back({group.name, place,
+            features.values.push_back(FeatureOf(group.name, place,
                 place < group.featureNames.size() ? group.featureNames[place] : std::string(),
-                group.isSet && group.maskFeature == place});
+                group.isSet && group.maskFeature == place));
         }
         return features;
     }
@@ -62,7 +93,7 @@ std::optional<Features> OfSource(schema::TaskSchema const& task, std::string con
         if (!name.empty() && group.name != name) continue;
         for (std::size_t place = 0; place < group.Size(); ++place)
         {
-            features.values.push_back({group.name, place, group.componentNames[place], false});
+            features.values.push_back(FeatureOf(group.name, place, group.componentNames[place], false));
         }
     }
     return features.values.empty() ? std::nullopt : std::optional(features);
@@ -96,30 +127,55 @@ public:
         std::optional<Features> joined = Given(wires.front().source);
         for (std::size_t index = 1; joined && index < wires.size(); ++index)
         {
-            std::optional<Features> const next = Given(wires[index].source);
-            // The sets of a concat_sets are stacked: they have the same columns, named by the first.
+            std::optional<Features> const& next = Given(wires[index].source);
             if (!next || next->set != joined->set || (next->set && next->values.size() != joined->values.size()))
             {
                 return std::nullopt;
             }
-            if (!next->set) joined->values.insert(joined->values.end(), next->values.begin(), next->values.end());
+            if (!next->set)
+            {
+                // Read twice at each step, a drawing in progress would double without end.
+                if (joined->values.size() + next->values.size() > MostValues) return std::nullopt;
+                joined->values.insert(joined->values.end(), next->values.begin(), next->values.end());
+                continue;
+            }
+            // The sets of a concat_sets are stacked: a column holds the values of each.
+            for (std::size_t place = 0; place < next->values.size(); ++place)
+            {
+                Stack(joined->values[place], next->values[place]);
+            }
         }
         return joined;
     }
 
 private:
-    std::optional<Features> Given(std::string const& name)
+    /** @brief Largest input the parser accepts for a layer: beyond, a choice by name has no use. */
+    static constexpr std::size_t MostValues = std::size_t{1} << 20U;
+
+    /** @brief What a block gives; it is followed once, however many blocks read it. */
+    std::optional<Features> const& Given(std::string const& name)
+    {
+        // Nothing until it is known: a drawing in progress may hold a cycle.
+        auto const [known, added] = given_.try_emplace(name);
+        if (added) known->second = Followed(name);
+        return known->second;
+    }
+
+    std::optional<Features> Followed(std::string const& name)
     {
         auto const node = std::find_if(network_.nodes.begin(), network_.nodes.end(),
             [&name](EditorNode const& candidate) { return candidate.name == name; });
-        // A drawing in progress may hold a cycle.
-        if (node == network_.nodes.end() || !visiting_.insert(name).second) return std::nullopt;
+        if (node == network_.nodes.end()) return std::nullopt;
         std::optional<Features> given;
         std::optional<schema::BlockType> const type = schema::BlockTypeFromName(node->type);
         if (type == schema::BlockType::Input)
         {
             auto const from = node->parameters.find("from");
             if (from != node->parameters.end() && from->is_string()) given = OfSource(task_, from->get<std::string>());
+            if (given)
+            {
+                for (Feature& value : given->values) value.block = name;
+            }
         }
         else if (type == schema::BlockType::Concat || type == schema::BlockType::ConcatSets)
         {
@@ -130,7 +186,6 @@ private:
         {
             given = Selected(*node);
         }
-        visiting_.erase(name);
         return given;
     }
 
@@ -151,7 +206,7 @@ private:
 
     NetworkDocument const& network_;
     schema::TaskSchema const& task_;
-    std::set<std::string> visiting_;
+    std::map<std::string, std::optional<Features>> given_;
 };
 
 } // namespace
@@ -162,16 +217,24 @@ std::vector<FeatureName> InputFeatureNames(GraphDocument const& document, schema
     std::optional<Features> const received = Tracer(document.At(network), task).Received(node);
     if (!received) return {};
     std::vector<Feature> const& values = received->values;
-    if (std::all_of(values.begin(), values.end(), [](Feature const& value) { return value.name.empty(); })) return {};
+    if (std::all_of(values.begin(), values.end(), [](Feature const& value) { return !value.named; })) return {};
     bool const oneGroup = std::all_of(values.begin(), values.end(),
         [&values](Feature const& value) { return value.group == values.front().group; });
     std::vector<FeatureName> names;
+    std::map<std::string, std::set<std::string>> blocksOf;
     for (Feature const& value : values)
     {
-        std::string const name = value.name.empty() ? value.group + "[" + std::to_string(value.place) + "]"
-            : oneGroup                              ? value.name
-                                                    : value.group + "." + value.name;
-        names.push_back({name, value.presence});
+        names.push_back({oneGroup || !value.named ? value.name : value.group + "." + value.name, value.presence});
+        blocksOf[names.back().name].insert(value.block);
+    }
+    // The same name twice: its block tells it apart, or a number when one block gives both.
+    std::map<std::string, std::size_t> seen;
+    for (std::size_t index = 0; index < names.size(); ++index)
+    {
+        std::string& name = names[index].name;
+        if (blocksOf[name].size() > 1) name = values[index].block + "." + name;
+        std::size_t const times = ++seen[name];
+        if (times > 1) name += " (" + std::to_string(times) + ")";
     }
     return names;
 }

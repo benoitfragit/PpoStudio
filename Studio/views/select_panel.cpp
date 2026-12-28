@@ -48,6 +48,27 @@ void BeginRows(char const* id, std::size_t count)
     ImGui::BeginChild(id, ImVec2(0.F, height), ImGuiChildFlags_None);
 }
 
+/** @brief Draws the rows in view among `count`, all of the same height. `kept` is drawn wherever it is. */
+template <typename DrawRow>
+void DrawRowsInView(std::size_t count, std::optional<std::size_t> kept, DrawRow const& drawRow)
+{
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(count));
+    if (kept && *kept < count) clipper.IncludeItemByIndex(static_cast<int>(*kept));
+    while (clipper.Step())
+    {
+        for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) drawRow(static_cast<std::size_t>(row));
+    }
+}
+
+/** @brief The place of the value being dragged, if one is: its row must stay drawn. */
+std::optional<std::size_t> DraggedPlace()
+{
+    ImGuiPayload const* const payload = ImGui::GetDragDropPayload();
+    if (payload == nullptr || !payload->IsDataType(KeptPayload)) return std::nullopt;
+    return *static_cast<std::size_t const*>(payload->Data);
+}
+
 void EndRows()
 {
     ImGui::EndChild();
@@ -65,6 +86,11 @@ std::optional<std::vector<std::size_t>> SelectPanel::Draw(std::string const& nod
         search_[0] = '\0';
     }
     centers_.clear();
+    timesKept_.assign(names.size(), 0);
+    for (std::size_t const index : indices)
+    {
+        if (index < names.size()) ++timesKept_[index];
+    }
     std::optional<std::vector<std::size_t>> const checked = DrawOffered(names, indices);
     ImGui::Spacing();
     std::optional<std::vector<std::size_t>> const ordered = DrawKept(names, indices);
@@ -79,14 +105,13 @@ std::optional<std::vector<std::size_t>> SelectPanel::DrawKept(std::vector<editor
     ImGuiStyle const& style = ImGui::GetStyle();
     BeginRows("kept", indices.size());
     float const button = ImGui::GetFrameHeight();
-    for (std::size_t place = 0; place < indices.size(); ++place)
-    {
+    DrawRowsInView(indices.size(), DraggedPlace(), [&](std::size_t place) {
         ImGui::PushID(static_cast<int>(place));
         std::size_t const index = indices[place];
         bool const known = index < names.size();
         std::string const name = known ? names[index].name : std::to_string(index) + " (not in the input)";
         // A box takes away a value of the input, whole: what no box can take away has a cross.
-        bool const cross = !known || std::count(indices.begin(), indices.end(), index) > 1;
+        bool const cross = !known || timesKept_[index] > 1;
         float const buttons = (cross ? 3.F : 2.F) * (button + style.ItemInnerSpacing.x);
         float const width = std::max(button, ImGui::GetContentRegionAvail().x - buttons);
         ImGui::PushStyleColor(ImGuiCol_Text, known ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : HealthColor(editor::Health::Watch));
@@ -132,7 +157,7 @@ std::optional<std::vector<std::size_t>> SelectPanel::DrawKept(std::vector<editor
             centers_["remove " + std::to_string(place)] = ItemCenter();
         }
         ImGui::PopID();
-    }
+    });
     EndRows();
     return changed;
 }
@@ -150,10 +175,10 @@ std::optional<std::vector<std::size_t>> SelectPanel::DrawOffered(std::vector<edi
         if (Matches(names[index].name, search_.data())) shown.push_back(index);
     }
     BeginRows("offered", shown.size());
-    for (std::size_t const index : shown)
-    {
+    DrawRowsInView(shown.size(), std::nullopt, [&](std::size_t row) {
+        std::size_t const index = shown[row];
         ImGui::PushID(static_cast<int>(index));
-        bool kept = std::find(indices.begin(), indices.end(), index) != indices.end();
+        bool kept = timesKept_[index] > 0;
         if (ImGui::Checkbox(names[index].name.c_str(), &kept)) changed = editor::ToggledFeature(indices, index);
         centers_["box " + names[index].name] = ItemCenter();
         if (names[index].presence)
@@ -163,7 +188,7 @@ std::optional<std::vector<std::size_t>> SelectPanel::DrawOffered(std::vector<edi
             ItemTooltip("Which entities are present follows the set, whether this column is kept or not.");
         }
         ImGui::PopID();
-    }
+    });
     if (shown.empty()) ImGui::TextColored(FaintText, "No value has this name.");
     EndRows();
     return changed;

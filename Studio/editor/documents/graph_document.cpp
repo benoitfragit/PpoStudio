@@ -932,6 +932,11 @@ void RequireTeamCritic(schema::BlockGraphSchema const& graphs, schema::TaskSchem
 {
     if (task.maximumAgents > 1 && !graphs.teamCritic)
     {
+        if (!task.critic)
+        {
+            throw schema::SchemaError("task.json", "critic",
+                "missing: the critic of a team needs an input of its own, a \"critic\" in this file");
+        }
         throw schema::SchemaError("network.json", "team_critic",
             "missing: choose what the critic of a team sees (Critic, then Team critic)");
     }
