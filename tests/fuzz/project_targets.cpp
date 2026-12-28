@@ -34,7 +34,8 @@ std::vector<schema::TaskSchema> Tasks()
     std::vector<schema::TaskSchema> tasks;
     for (std::string const& content : FilesNamed("task.json")) tasks.push_back(schema::ParseTaskSchema(content, "task.json"));
     // What compute.json makes the networks see, for the games that write no observation.
-    for (char const* game : {"cart", "lander", "booster", "storm"}) tasks.push_back(compute::LoadEffectiveTask(Sources() / "examples" / game));
+    for (auto const& game : std::filesystem::directory_iterator(Sources() / "examples"))
+        if (std::filesystem::exists(game.path() / "compute.json")) tasks.push_back(compute::LoadEffectiveTask(game.path()));
     return tasks;
 }
 
