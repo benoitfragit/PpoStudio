@@ -9,6 +9,8 @@
  */
 #include "graph_editor_view.hpp"
 
+#include "ppokit/graph/graph_learner.hpp"
+
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <imnodes.h>
@@ -1560,6 +1562,87 @@ void Drag(HeadlessImGui& imgui, studio::GraphEditorView& view, ImVec2 from, ImVe
     imgui.Frame(view);
 }
 
+/** @brief A small synthetic two-port model. Neither "model" nor "in" may be mistaken for editor metadata. */
+void DrawsFrozenPolicy(HeadlessImGui& imgui)
+{
+    namespace fs = std::filesystem;
+    fs::path const root = fs::temp_directory_path() / "ppokit_ui_frozen_policy";
+    fs::path const source = root / "Filter";
+    fs::remove_all(root);
+    fs::create_directories(source);
+    std::string const taskText = R"({"schema":"ppokit.task/1","name":"knobs",
+        "observation":{"model":{"fields":["left","right"]},"in":{"size":1}},
+        "actions":{"knobs":{"head":"gaussian","names":["gain","bias"],"bounds":[-1,1],"map":"clip"}},
+        "rewards":{"fit":{}}})";
+    std::string const graphText = R"({"schema":"ppokit.graph/2",
+        "actor":{"nodes":{"x":{"type":"input","from":"observation.model"},"y":{"type":"gaussian_head"}},"edges":[["x","y"]]},
+        "critic":{"nodes":{"x":{"type":"input","from":"observation.in"},"y":{"type":"value"}},"edges":[["x","y"]]}})";
+    auto const game = schema::ParseTaskSchema(taskText, "task.json");
+    auto const graphs = schema::ParseBlockGraph(graphText, "network.json", game);
+    std::ofstream(source / "task.json") << taskText;
+    std::ofstream(source / "network.json") << graphText;
+    graph::GraphLearnerCore learner(schema::BuildGraph(graphs.actor), schema::BuildGraph(graphs.critic),
+        schema::MakePolicyLayout(graphs, game), {}, game.observation.size, game.actionSize);
+    learner.SavePolicy(source / "policy.ppokit", schema::ArtifactIdentityOf(game, graphs));
+    std::ofstream(root / "project.json") << R"({"schema":"ppokit.project/1"})";
+    auto doc = editor::GraphDocument::Open(graphText);
+    doc.OpenObservation(taskText, game, {}, {});
+    doc.SetSignals(R"({"schema":"ppokit.signals/1","signals":[{"name":"pair","kind":"vector","size":2},{"name":"delta","kind":"number"}]})");
+    doc.AddSignal("pair", {10, 10});
+    doc.AddSignal("delta", {10, 315});
+    doc.MoveNode(Network::Observation, "observation.model", {780, 10});
+    doc.MoveNode(Network::Observation, "observation.in", {780, 315});
+    doc.ComputeGroup("observation.model", true, game);
+    std::string const before = doc.ObservationJson();
+    studio::GraphEditorView view(game, std::move(doc), {root / "network.json", {}, root / "compute.json", root / "project.json"});
+    view.ShowNetwork(Network::Observation);
+    view.ToggleBlocksPanel();
+    Settle(imgui, view);
+    auto const drop = [&] {
+        Drag(imgui, view, view.OfferCenter("Frozen policy"), ImVec2(view.CanvasOrigin().x + 380.F, view.CanvasOrigin().y + 90.F));
+        Settle(imgui, view);
+    };
+    drop();
+    imgui.Press(view, ImGuiKey_Escape);
+    Check(!view.Dirty() && !fs::exists(root / "policies"), "cancel a drop without touching the model or drawing");
+    drop();
+    Click(imgui, view, view.LastHotspots().policy.firstEntry); // Filter/
+    Click(imgui, view, view.LastHotspots().policy.firstEntry); // policy.ppokit
+    Click(imgui, view, view.LastHotspots().policy.copy);
+    Settle(imgui, view);
+    std::string const block = view.SettingsNode();
+    Check(!block.empty() && fs::exists(root / "policies/Filter/policy.ppokit"), "drop, choose, copy and inspect a policy");
+    if (block.empty()) return;
+    std::string const panel = imgui.FrameText(view);
+    Check(panel.find("left, right") != std::string::npos && panel.find("gain, bias") != std::string::npos,
+        "the settings show the names of the inputs and outputs");
+    Click(imgui, view, view.ObservationSettings().Center("every"));
+    imgui.Type(view, "3");
+    imgui.Press(view, ImGuiKey_Enter);
+    Check(view.Document().At(Network::Observation).nodes.back().parameters.at("every") == 3, "the inspector applies Every");
+    imgui.Chord(view, ImGuiKey_Z);
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(view.Document().ObservationJson() == before, "one undo removes the whole imported block");
+    imgui.Chord(view, ImGuiKey_Y);
+    Settle(imgui, view);
+    Drag(imgui, view, view.OutputCenter("pair"), view.InputCenter(block, "model"));
+    Drag(imgui, view, view.OutputCenter("delta"), view.InputCenter(block, "in"));
+    Drag(imgui, view, view.OutputCenter(block), view.InputCenter("observation.model", "left"));
+    Check(view.LastValidation().valid, "wire both groups in task order and both outputs together: " + view.LastValidation().message);
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(view.Document().At(Network::Observation).edges.size() == 2, "one gesture undoes both outputs");
+    imgui.Chord(view, ImGuiKey_Y);
+    std::ofstream(root / "policies/Filter/task.json", std::ios::app) << " ";
+    Check(!view.Save() && !fs::exists(root / "compute.json"), "a changed pinned file is caught before saving");
+    fs::copy_file(source / "task.json", root / "policies/Filter/task.json", fs::copy_options::overwrite_existing);
+    Check(view.Save(), "the repaired frozen policy can be saved");
+    auto reopened = studio::OpenGraphDocument(root / "network.json", root / "network.layout.json");
+    reopened.OpenObservation(taskText, game, ReadFile(root / "compute.json"), {});
+    Check(reopened.Validate(game).valid && reopened.ObservationJson() == view.Document().ObservationJson(),
+        "the policy and its ordered ports reopen identically");
+    fs::remove_all(root);
+}
+
 /**
  * @brief The observation computed with the mouse: a group the game wrote is taken over, a signal is dragged from
  *        the panel and wired to it, saved, taken back, and saved again.
@@ -1669,11 +1752,16 @@ void DrawsComponents(HeadlessImGui& imgui)
 }
 #endif
 
-int main()
+int main(int argc, char** argv)
 {
     try
     {
         HeadlessImGui imgui;
+        if (argc == 2 && std::string(argv[1]) == "--frozen-policy")
+        {
+            DrawsFrozenPolicy(imgui);
+            return failures == 0 ? 0 : 1;
+        }
         auto const blue = schema::LoadTaskSchema(PPOKIT_BLUE_TASK);
         DrawsTheBlueGraph(imgui, blue);
         ZoomsAndFits(imgui, blue);

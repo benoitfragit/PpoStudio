@@ -6,15 +6,23 @@
  *        that writes the same values, and its models must stay on their side.
  */
 #include "ppokit/compute/computed_environment.hpp"
+#include "ppokit/compute/frozen_policy.hpp"
+#include "ppokit/compute/plan.hpp"
+#include "ppokit/network/network_library.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <new>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -30,6 +38,7 @@ using ppokit::compute::LoadProjectTask;
 using ppokit::compute::OpenEnvironment;
 using ppokit::compute::ProjectTask;
 
+std::atomic<long> allocations{0};
 int failures = 0;
 int checks = 0;
 
@@ -341,6 +350,209 @@ void SameWeights(fs::path const& work)
         "the export computes the observation, and says which groups it leaves to the program:\n" + exported.output);
 }
 
+/** @brief Train a small actor in the beacon game, then read its decisions as an extra observation of another game. */
+void FrozenPolicy(fs::path const& work, std::string const& memory, unsigned every)
+{
+    using Json = nlohmann::ordered_json;
+    using namespace ppokit;
+    bool const computed = memory == "gru";
+    fs::path const source = MakeProject(work, memory, computed);
+    if (computed)
+    {
+        fs::rename(source / "compute.json", source / "sensors.json");
+        WriteFile(source / "project.json", Replaced(ReadFile(source / "project.json"), "compute.json", "sensors.json"));
+    }
+    Json network = Json::parse(ReadFile(source / "network.json"));
+    network["actor"]["nodes"]["trunk"] = {{"type", memory}, {"width", 7}};
+    WriteFile(source / "network.json", network.dump());
+    Outcome const trained = RunOn("train", source, "--updates 1");
+    Check(trained.code == 0, "train the " + memory + " policy: " + trained.output);
+    if (trained.code != 0) return;
+
+    fs::path const root = MakeProject(work, memory + "_reader", true);
+    fs::path const file = source / "checkpoints/policy.ppokit";
+    CheckRefused([&] { compute::ImportPolicy(root, "helper", source, source / "checkpoints/latest.ppokit"); },
+        {"latest"}, "a moving alias is never a policy");
+    fs::path const alias = source / "checkpoints/Latest/policy.ppokit";
+    fs::create_directories(alias.parent_path());
+    fs::copy_file(file, alias);
+    CheckRefused([&] { compute::ImportPolicy(root, "helper", source, alias); },
+        {"latest"}, "refuse a policy from a moving directory too");
+    Json model = compute::ImportPolicy(root, "helper", source, file);
+    Check(model.at("sha256").size() == (computed ? 4 : 3)
+            && compute::ImportPolicy(root, "helper", source, file) == model, "import is pinned and repeatable");
+    model["every"] = every;
+    Json drawing = Json::parse(ReadFile(root / "compute.json"));
+    Json& zone = drawing["observation"];
+    zone["nodes"]["pair"] = {{"type", "concat"}};
+    zone["nodes"]["helper"] = model;
+    for (auto const& edge : {Json::array({"gap", "pair.in1"}), Json::array({"drift", "pair.in2"}),
+             Json::array({"pair", "helper.motion"}), Json::array({"drift", "helper.clock"})})
+        zone["edges"].push_back(edge);
+    zone["groups"]["advice"]["fields"]["hint"] = "helper";
+    WriteFile(root / "compute.json", drawing.dump());
+    WriteFile(root / "network.json", Replaced(ReadFile(root / "network.json"), "observation.motion", "observation.advice"));
+
+    auto const task = compute::LoadEffectiveTask(source);
+    auto const library = network::NetworkLibrary::Open(PPOKIT_GRAPH_NETWORK, {}, &task);
+    auto const project = schema::LoadProject(root);
+    auto const reader = LoadProjectTask(project);
+    auto const game = OpenEnvironment(project, reader, project.environmentLibrary);
+    environment::Environment first(game, root, 31), second(game, root, 12);
+    network::Policy one(library, source, file), two(library, source, file);
+    // Interleaving two games, including a reset while the other one is holding an output.
+    float expected[2]{};
+    unsigned ticks[2]{};
+    bool same = true;
+    bool varied = false;
+    bool allocated = false;
+    for (int i = 0; i < 80; ++i)
+    {
+        int const index = i % 2;
+        auto& env = index ? second : first;
+        auto& standalone = index ? two : one;
+        float row[4]{};
+        std::uint8_t available = 0;
+        if (ticks[index] == (index ? 11U : 17U)) ticks[index] = 0;
+        auto const before = allocations.load();
+        if (ticks[index] == 0)
+        {
+            if (index) env.ResetEvaluation(21, 0, 1, row, &available, nullptr);
+            else env.Reset(row, &available, nullptr);
+        }
+        else
+        {
+            float const action = ticks[index] % 2 ? 0.125F : -0.125F;
+            double reward = 0, channel = 0;
+            env.Step(&action, row, &available, nullptr, &reward, &channel);
+            float const transition = row[3];
+            env.BeginStep(row, &available, nullptr);
+            same = same && std::memcmp(&row[3], &transition, sizeof(float)) == 0;
+        }
+        allocated |= before != allocations.load();
+        if (ticks[index] == 0) standalone.StartEpisode();
+        if (ticks[index] % every == 0)
+        {
+            float const inputs[]{row[2], row[1], row[2]};
+            float const previous = expected[index];
+            standalone.Act(inputs, &expected[index], true);
+            varied |= ticks[index] != 0 && previous != expected[index];
+        }
+        same = same && std::memcmp(&row[3], &expected[index], sizeof(float)) == 0;
+        ++ticks[index];
+    }
+    Check(same && varied, memory + ": independent memories, resets and held decisions match standalone play bit for bit");
+    Check(!allocated, memory + ": no allocations during observations, including the first one");
+
+    fs::path const copy = root / "policies/helper";
+    std::string const original = ReadFile(file);
+    fs::remove(file);
+    Outcome const learned = RunOn("train", root, "--updates 1");
+    Check(learned.code == 0 && ReadFile(copy / "policy.ppokit") == original,
+        "training reads the project copy and never changes its weights: " + learned.output);
+    Outcome const shipped = RunOn("export", root, "--output \"" + (root / "out.h").string() + "\"");
+    Check(shipped.code != 0 && shipped.output.find("C export") != std::string::npos
+            && shipped.output.find("policy") != std::string::npos && !fs::exists(root / "out.h"),
+        "no partial C export: " + shipped.output);
+
+    auto const load = [&] { (void)LoadProjectTask(project); };
+    for (auto const& entry : model.at("sha256").items())
+    {
+        fs::path const part = copy / entry.key();
+        std::string const bytes = ReadFile(part);
+        WriteFile(part, bytes + " ");
+        CheckRefused(load, {entry.key(), "SHA-256"}, "a changed pin");
+        fs::remove(part);
+        CheckRefused(load, {entry.key(), "missing"}, "an absent pin");
+        WriteFile(part, bytes);
+    }
+    if (!computed)
+    {
+        WriteFile(copy / "compute.json", "{}");
+        CheckRefused(load, {"compute.json", "unpinned"}, "an unrecorded computation");
+        fs::remove(copy / "compute.json");
+    }
+    load();
+    CheckRefused([&] { compute::ImportPolicy(root, "recursive", root, root / "checkpoints/policy.ppokit"); },
+        {"nested", "policy"}, "a frozen model inside a frozen model");
+    Json team = Json::parse(ReadFile(source / "task.json"));
+    team["agents"] = {{"min", 2}, {"max", 2}};
+    WriteFile(source / "task.json", team.dump());
+    CheckRefused([&] { compute::ImportPolicy(root, "team", source, copy / "policy.ppokit"); }, {"team"}, "a frozen team");
+    Check(!fs::exists(root / "policies/team") && !fs::exists(root / "policies/recursive"), "failed imports leave no model");
+}
+
+/** @brief The outputs are decisions in task order, not logits. Check a running normalizer, mask and activity too. */
+void MixedPolicy(fs::path const& work)
+{
+    using namespace ppokit;
+    using Json = nlohmann::ordered_json;
+    fs::path const source = work / "sorter";
+    fs::create_directories(source);
+    WriteFile(source / "task.json", R"({
+      "schema":"ppokit.task/1", "name":"sorter",
+      "observation":{"readings":{"fields":["weight","size"],"normalize":"running"},"allowed":{"size":2}},
+      "actions":{"bin":{"head":"categorical","names":["bin"],"categories":2,"mask":"allowed"},
+        "belt":{"head":"gaussian","names":["belt"],"bounds":[-1,1],"active":{"belt":{"when":"size","above":0}}},
+        "tip":{"head":"bernoulli","names":["tip"]}},
+      "rewards":{"sorted":{}}})");
+    WriteFile(source / "network.json", R"({
+      "schema":"ppokit.graph/2",
+      "actor":{"nodes":{"x":{"type":"input","from":"observation.readings"},"memory":{"type":"gru","width":5},
+        "belt":{"type":"gaussian_head"},"tip":{"type":"bernoulli_head"},"bin":{"type":"categorical_head"}},
+        "edges":[["x","memory"],["memory","belt"],["memory","tip"],["memory","bin"]]},
+      "critic":{"nodes":{"x":{"type":"input","from":"observation.readings"},"y":{"type":"value"}},"edges":[["x","y"]]}})");
+    WriteFile(source / "training.json", ReadFile(fs::path(PPOKIT_COMPUTED_FIXTURE) / "training.json"));
+    auto const task = compute::LoadEffectiveTask(source);
+    auto const library = network::NetworkLibrary::Open(PPOKIT_GRAPH_NETWORK, {}, &task);
+    network::Learner learner(library, source);
+    fs::path const file = source / "policy.ppokit";
+    for (int i = 0; !learner.Full(); ++i)
+    {
+        float const row[]{10.F + i, 1.F + i % 3, 1.F, 1.F};
+        float actions[3]{};
+        double logProbability, value;
+        learner.Decide(row, actions, logProbability, value);
+        learner.Append({row, actions, logProbability, value, actions[1], 0., PPOKIT_STEP_TERMINATED});
+    }
+    learner.Update();
+    learner.Save({}, file);
+    network::Policy standalone(library, source, file);
+    standalone.StartEpisode();
+    Json drawing = Json::parse(R"({"schema":"ppokit.compute/1",
+      "signals":{"schema":"ppokit.signals/1","signals":[{"name":"r","kind":"vector","size":2},
+        {"name":"ok","kind":"vector","size":2},{"name":"divisor","kind":"number"}]},
+      "observation":{"nodes":{"r":{"type":"input","from":"signal.r"},"ok":{"type":"input","from":"signal.ok"},
+        "divisor":{"type":"input","from":"signal.divisor"},"scaled":{"type":"divide"}},
+        "edges":[["r","sort.readings"],["ok","sort.allowed"],["sort","scaled.a"],["divisor","scaled.b"]],
+        "groups":{"answer":{"fields":{"bin":"scaled.0","belt":"scaled.1","tip":"scaled.2"}}}}})");
+    auto& node = drawing["observation"]["nodes"]["sort"];
+    node = compute::ImportPolicy(work, "sorter", source, file);
+    auto const parsed = schema::ParseCompute(drawing.dump(), "compute.json", {});
+    compute::Runner runner(compute::Plan::Compile(compute::Expand(parsed), work));
+    bool same = true;
+    for (int i = 0; i < 32; ++i)
+    {
+        double signals[]{10. + i, i % 3 == 0 ? 0. : 3., double(i % 2), double(1 - i % 2), 1.};
+        float got[3]{}, expected[3]{}, row[4]{};
+        std::copy_n(signals, 4, row);
+        standalone.Act(row, expected, true);
+        // A preview of different inputs, then a refusal downstream, must leave memory at the same tick.
+        signals[0] = -2.;
+        runner.Run(signals, got, false);
+        signals[4] = 0.;
+        CheckRefused([&] { runner.Run(signals, got); }, {"not finite", "scaled"}, "refused row");
+        signals[0] = row[0];
+        signals[4] = 1.;
+        auto const before = allocations.load();
+        runner.Run(signals, got);
+        same = same && before == allocations.load() && std::memcmp(got, expected, sizeof got) == 0;
+    }
+    Check(same, "mixed decisions match solo play, including after previews and refused observations, without allocation");
+    std::swap(node["inputs"]["readings"][0], node["inputs"]["readings"][1]);
+    CheckRefused([&] { compute::VerifyPolicyNode(work, node); }, {"readings", "order"}, "edited ports");
+}
+
 void Refusals(fs::path const& work)
 {
     fs::path const root = MakeProject(work, "refusals", true);
@@ -381,6 +593,16 @@ void TellsItsSignals(fs::path const& work)
 
 } // namespace
 
+void* operator new(std::size_t size)
+{
+    ++allocations;
+    if (void* const memory = std::malloc(size == 0 ? 1 : size)) return memory;
+    throw std::bad_alloc();
+}
+
+void operator delete(void* memory) noexcept { std::free(memory); }
+void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
+
 int main()
 {
     std::error_code ignored;
@@ -391,6 +613,9 @@ int main()
         SameRowsAndNewGroups(work);
         NothingWritten(work);
         SameWeights(work);
+        FrozenPolicy(work, "gru", 3);
+        FrozenPolicy(work, "lstm", 1);
+        MixedPolicy(work);
         Refusals(work);
         TellsItsSignals(work);
     }

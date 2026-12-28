@@ -120,7 +120,7 @@ add_test(NAME PPOKitSignalsTests COMMAND PPOKitSignalsTests)
 # --- A project whose observation is computed: the same rows, the same weights --------------
 add_executable(PPOKitComputedProjectTests integration/computed_project_tests.cpp)
 ppokit_use_utf8_paths(PPOKitComputedProjectTests)
-target_link_libraries(PPOKitComputedProjectTests PRIVATE ppokit_computed_environment)
+target_link_libraries(PPOKitComputedProjectTests PRIVATE ppokit_computed_environment nlohmann_json::nlohmann_json)
 add_dependencies(PPOKitComputedProjectTests ppokit-run ppokit-artifact ppokit_graph_network beacon_environment quiet_beacon_environment plain_c_environment)
 target_compile_definitions(PPOKitComputedProjectTests PRIVATE
     PPOKIT_ARTIFACT="$<TARGET_FILE:ppokit-artifact>"
