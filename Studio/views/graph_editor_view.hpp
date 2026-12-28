@@ -25,6 +25,7 @@
  */
 #pragma once
 
+#include "media_panel.hpp"
 #include "observation_panel.hpp"
 #include "select_panel.hpp"
 #include "team_critic_panel.hpp"
@@ -578,6 +579,7 @@ private:
     std::vector<PanelPage> pages_;
     TeamCriticPanel teamPanel_;
     ObservationPanel observationPanel_;
+    MediaPanel mediaPanel_;
     /** @brief The group, the reward or the action shown alone in each drawing; empty for all. */
     std::array<std::string, NetworkCount> shownGroups_;
     /** @brief One value per node of the network shown when some are hidden; empty otherwise. */
