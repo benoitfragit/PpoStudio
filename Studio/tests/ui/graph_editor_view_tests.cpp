@@ -267,7 +267,11 @@ void DrawsConvolution(HeadlessImGui& imgui, schema::TaskSchema const& task)
     Check(view.LastValidation().actorLayouts.count(scan) == 1
             && view.LastValidation().actorLayouts.at(scan) == "8 filters x 61 positions",
         "the view knows how to read the output of the Conv 1D");
-    Check(view.Document().GraphJson() == graph, "drawing a Conv 1D and its settings does not modify the graph");
+    view.OpenSettings(lidar);
+    imgui.Frame(view);
+    Check(imgui.FrameText(view).find("Image, video or text...") != std::string::npos,
+        "a plain observation input offers the media settings");
+    Check(view.Document().GraphJson() == graph, "opening input and convolution settings does not modify the graph");
 
     auto broken = editor::GraphDocument::Open(graph);
     broken.SetParameter(Network::Actor, scan, "channels", 2);
@@ -890,6 +894,62 @@ void Settle(HeadlessImGui& imgui, studio::GraphEditorView& view)
     for (int frame = 0; frame < 6; ++frame)
     {
         imgui.Frame(view);
+    }
+}
+
+/** @brief Open the media settings by keyboard, without assuming a panel position or font size. */
+ImGuiID OpenMedia(HeadlessImGui& imgui, studio::GraphEditorView& view)
+{
+    view.OpenSettings("read");
+    Settle(imgui, view);
+    for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+    {
+        if (!window->Active || std::string(window->Name).find("block-panel") == std::string::npos) continue;
+        ImGui::ActivateItemByID(ImHashStr("Image, video or text...", 0, window->ID));
+        break;
+    }
+    Settle(imgui, view);
+    auto const& popups = ImGui::GetCurrentContext()->OpenPopupStack;
+    if (popups.empty() || !popups.back().Window) throw std::runtime_error("the media panel did not open");
+    return popups.back().Window->ID;
+}
+
+constexpr char MediaGraph[] = R"({
+    "schema":"ppokit.graph/2",
+    "actor":{"nodes":{"read":{"type":"input","from":"observation.own"},
+                      "ids":{"type":"embedding","categories":4,"width":2},"policy":{"type":"gaussian_head"}},
+             "edges":[["read","ids"],["ids","policy"]]},
+    "critic":{"nodes":{"read":{"type":"input","from":"observation.own"},"score":{"type":"value"}},
+              "edges":[["read","score"]]}
+})";
+
+void KeepsRefusedMediaSettings(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    studio::GraphEditorView view(task, editor::GraphDocument::Open(MediaGraph), {});
+    auto const popup = OpenMedia(imgui, view);
+    ImGui::ActivateItemByID(ImHashStr("+", 0, ImHashStr("Filters", 0, popup)));
+    Settle(imgui, view);
+    Check(imgui.FrameText(view).find("63 outputs") != std::string::npos, "nine filters on seven values");
+    ImGui::ActivateItemByID(ImHashStr("Insert blocks", 0, popup));
+    Settle(imgui, view);
+    auto const text = imgui.FrameText(view);
+    Check(!view.Dirty() && text.find("embedding already reads") != std::string::npos
+            && text.find("63 outputs") != std::string::npos && text.find("Insert blocks") != std::string::npos,
+        "a refusal keeps the panel open with the chosen filters and the reason");
+    imgui.Press(view, ImGuiKey_Escape);
+}
+
+void NamesMediaNetwork(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    studio::GraphEditorView view(task, editor::GraphDocument::Open(MediaGraph), {});
+    for (auto network : {Network::Actor, Network::Critic})
+    {
+        view.SelectNetwork(network);
+        OpenMedia(imgui, view);
+        auto const text = imgui.FrameText(view);
+        Check(text.find(network == Network::Actor ? "Actor only" : "Critic only") != std::string::npos,
+            "the media panel names the only network it changes");
+        imgui.Press(view, ImGuiKey_Escape);
     }
 }
 
@@ -1681,6 +1741,8 @@ int main()
         PlacesWithoutOverlap();
         DrawsErrors(imgui, blue);
         DrawsConvolution(imgui, blue);
+        KeepsRefusedMediaSettings(imgui, blue);
+        NamesMediaNetwork(imgui, blue);
         DrawsGridConvolution(imgui, blue);
         TypesConvolutionCounts(imgui, blue);
         TypesTheGridOfAConvolution(imgui, blue);
