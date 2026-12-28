@@ -597,8 +597,9 @@ void TryAnotherInput(fs::path const& root)
     Check(Has(text, "made without its X-ray") && Has(text, "Build timeline again") && page.view.LastHotspots().openShift.x == 0.F,
         "a replay without X-ray says what to do: " + text);
 
-    WritePongRecording(project, runtime::HistorySnapshotFolder(checkpoints, 0) / runtime::HistoryPolicyFile,
-        runtime::TimelineFolder(checkpoints, "validation") / "00000000.xray", {-0.5F, 0.F, 0.5F});
+    fs::path const policy = runtime::HistorySnapshotFolder(checkpoints, 0) / runtime::HistoryPolicyFile;
+    WritePongRecording(project, policy, runtime::TimelineFolder(checkpoints, "validation") / "00000000.xray",
+        {-0.5F, 0.F, 0.5F});
     text = Frame(page);
     Check(Has(text, "ball_vy") && Has(text, "from -1 to 1") && page.view.LastHotspots().openShift.x > 0.F,
         "the inputs that moved are offered, with the values seen: " + text);
@@ -615,10 +616,20 @@ void TryAnotherInput(fs::path const& root)
         Check(Has(Joined(arguments), "--coordinate 3 --delta 1 --lower -1 --upper 1"),
             "the viewer gets the six options: " + Joined(arguments));
     }
-    // The history kept another policy for this update since: the recording is not its own any more.
-    WriteText(runtime::HistorySnapshotFolder(checkpoints, 0) / runtime::HistoryPolicyFile, "another policy");
+    // Two writes can share a timestamp. The new size must invalidate the inputs already on screen.
+    auto const time = fs::last_write_time(policy);
+    auto const size = fs::file_size(policy);
+    WriteText(policy, "another policy");
+    fs::last_write_time(policy, time);
+    Check(fs::last_write_time(policy) == time && fs::file_size(policy) != size,
+        "the replacement policy has the same timestamp and a different size");
     text = Frame(page);
-    Check(Has(text, "holds another policy"), "a policy that is not the one recorded is refused: " + text);
+    Check(Has(text, "holds another policy") && page.view.LastHotspots().openShift.x == 0.F,
+        "a different policy with the same timestamp is refused: " + text);
+
+    fs::remove(policy);
+    text = Frame(page);
+    Check(Has(text, "no longer in the learning history"), "a missing policy is reported: " + text);
 
     Check(studio::SuggestedStep({"x", 0, -1.F, 0.946F, false}) == 0.1F && studio::SuggestedStep({"x", 0, 0.F, 1.F, true}) == 1.F
             && studio::SuggestedStep({"x", 0, 0.F, 3000.5F, false}) == 200.F,
