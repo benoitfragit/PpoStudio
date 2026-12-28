@@ -58,6 +58,8 @@ public:
     /** @brief Values of the signals, in the order of Recipe::signals. */
     std::size_t SignalSize() const noexcept { return signalSize_; }
     std::size_t OutputSize() const noexcept { return outputs_.size(); }
+    /** @brief Values of Recipe::kept: those of the input schema::MemorySignal, which is the last one. */
+    std::size_t KeptSize() const noexcept { return kept_.size(); }
     /** @brief The signals to read, in the order Run expects them. */
     std::vector<std::string> SignalNames() const;
     std::size_t InstructionCount() const noexcept { return code_.size(); }
@@ -82,9 +84,13 @@ private:
     std::vector<double> registers_;
     std::vector<Instruction> code_;
     std::vector<std::uint32_t> outputs_;
+    std::vector<std::uint32_t> kept_;
 };
 
-/** @brief The registers of one environment. Owns its policies, their memories and their clocks. */
+/**
+ * @brief The registers of one environment. Used by one thread at a time.
+ * @details It owns its frozen policies, their memories and their clocks. What the other blocks remember is given back in `kept`.
+ */
 class Runner final
 {
 public:
@@ -95,13 +101,20 @@ public:
      * @param signals Plan::SignalSize() values.
      * @param advance False previews a transition without updating the memory or the clock.
      * @param out Receives Plan::OutputSize() values, rounded to `float`; untouched on failure.
+     * @param kept Receives Plan::KeptSize() values, for the input schema::MemorySignal of the next step.
      * @throws std::runtime_error when a value is not finite, naming the block and the signals it comes from.
      */
-    void Run(double const* signals, float* out, bool advance = true);
+    void Run(double const* signals, float* out, double* kept = nullptr, bool advance = true);
+    /** @brief The same, for values kept in double precision: the rewards. */
+    void Run(double const* signals, double* out, double* kept = nullptr);
     /** @brief Start a new episode. The first state always makes a decision. */
     void Reset();
+    std::size_t OutputSize() const noexcept { return plan_->OutputSize(); }
+    std::size_t KeptSize() const noexcept { return plan_->KeptSize(); }
     /** @brief The actual values of a policy, for diagnostics without a second inference. */
     float PolicyValue(Term const& term) const { return policies_[term.signal].output[term.component]; }
+    /** @brief The values of every policy, one after the other, as Evaluate reads them. */
+    std::vector<double> PolicyValues() const;
     bool Evaluated(std::size_t call) const { return policies_[call].evaluated; }
 
 private:
@@ -114,6 +127,9 @@ private:
         bool evaluated = false;
     };
     void Decide(std::uint32_t call, std::uint32_t out);
+    /** @brief Computes the registers, then hands over the outputs. */
+    template<typename Real>
+    void RunAs(double const* signals, Real* out, double* kept, bool advance);
 
     std::vector<State> policies_;
     std::shared_ptr<Plan const> plan_;

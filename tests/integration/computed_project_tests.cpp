@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -24,6 +25,7 @@
 #include <iostream>
 #include <new>
 #include <sstream>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -138,6 +140,22 @@ Outcome RunOn(char const* command, fs::path const& project, std::string const& m
     return Run(std::string(command) + " --project \"" + project.string() + "\" " + more);
 }
 
+/** @brief compute.json with rewards: the one of the game made again, and what `more` adds to the blocks, edges and channels. */
+std::string WithRewards(std::string const& compute, std::string const& near, std::array<std::string, 3> const& more = {})
+{
+    return Replaced(compute, "\"observation\": {", R"("rewards": {
+    "nodes": {
+      "place": { "type": "input", "from": "after.place" }, "cart": { "type": "select", "indices": [0] },
+      "beacon": { "type": "select", "indices": [1] }, "between": { "type": "subtract" }, "distance": { "type": "abs" },
+      "near": { "type": "multiply", "b": -1 })" + more[0] + R"(
+    },
+    "edges": [ ["place", "cart"], ["place", "beacon"], ["beacon", "between.a"], ["cart", "between.b"], ["between", "distance"],
+      ["distance", "near.a"])" + more[1] + R"( ],
+    "channels": { "Near": { "from": "near")" + near + " }" + more[2] + R"( }
+  },
+  "observation": {)");
+}
+
 /** @brief A checkpoint without its first line, which holds its identity and its date. */
 std::string Weights(fs::path const& file)
 {
@@ -213,7 +231,7 @@ void AModelOfTheFormerGame(fs::path const& work, std::string const& quietProject
     WriteFile(after / "project.json", quietProject);
     std::string const allComputed = Replaced(ReadFile(after / "compute.json"), R"("clock": "native",
       "motion": { "replaces": true, "fields")", R"("motion": { "fields")");
-    WriteFile(after / "compute.json", allComputed);
+    WriteFile(after / "compute.json", WithRewards(allComputed, ""));
     fs::copy_file(fs::path(PPOKIT_COMPUTED_FIXTURE) / "quiet/task.json", after / "task.json", fs::copy_options::overwrite_existing);
     for (fs::path const& project : {before, after})
         WriteFile(project / "network.json", Replaced(ReadFile(project / "network.json"), "observation.clock", "observation.motion"));
@@ -224,12 +242,13 @@ void AModelOfTheFormerGame(fs::path const& work, std::string const& quietProject
     Check(alone.code != 0 && alone.output.find("--former") != std::string::npos, "it says how to compare:\n" + alone.output);
     Outcome const other = RunOn("transfer", after, from + " --former \"" + before.string() + "\"");
     Check(other.code != 0 && other.output.find("are not those of this project") != std::string::npos, "another observation is refused:\n" + other.output);
+    // The former game gives its reward itself; what an agent sees is all that must be the same.
     // One block more: another computation of the same bits.
     fs::path const same = MakeProject(work, "same", true);
     for (char const* file : {"project.json", "task.json", "network.json"}) WriteFile(same / file, ReadFile(after / file));
-    WriteFile(same / "compute.json", Replaced(Replaced(Replaced(allComputed,
+    WriteFile(same / "compute.json", WithRewards(Replaced(Replaced(Replaced(allComputed,
         "\"drift\": { \"type\": \"sin\" }", "\"drift\": { \"type\": \"sin\" }, \"held\": { \"type\": \"clamp\", \"minimum\": -50, \"maximum\": 50 }"),
-        "[\"speed\", \"drift\"]", "[\"speed\", \"drift\"], [\"drift\", \"held\"]"), "\"drift\": \"drift\"", "\"drift\": \"held\""));
+        "[\"speed\", \"drift\"]", "[\"speed\", \"drift\"], [\"drift\", \"held\"]"), "\"drift\": \"drift\"", "\"drift\": \"held\""), ""));
     Outcome const learned = RunOn("train", same, "--updates 2");
     Check(learned.code == 0, "the former project trains:\n" + learned.output);
     fs::path const model = same / "checkpoints/latest.ppokit";
@@ -239,7 +258,7 @@ void AModelOfTheFormerGame(fs::path const& work, std::string const& quietProject
     Check(moved.code == 0 && Weights(after / "checkpoints/latest.ppokit") == Weights(model), "the weights are kept to the byte");
     fs::path const wrong = MakeProject(work, "after_wrong", true);
     for (char const* file : {"project.json", "task.json", "network.json"}) WriteFile(wrong / file, ReadFile(after / file));
-    WriteFile(wrong / "compute.json", Replaced(allComputed, "\"b\": 3 }", "\"b\": 3.0000001 }"));
+    WriteFile(wrong / "compute.json", WithRewards(Replaced(allComputed, "\"b\": 3 }", "\"b\": 3.0000001 }"), ""));
     Outcome const differs = RunOn("transfer", wrong, pair);
     Check(differs.code != 0 && differs.output.find("of the observation differs at state") != std::string::npos, "another computation is refused:\n" + differs.output);
     Check(!fs::exists(wrong / "checkpoints/latest.ppokit"), "and leaves no copy of it");
@@ -255,6 +274,7 @@ void NothingWritten(fs::path const& work)
     WriteFile(quiet / "project.json", project);
     WriteFile(quiet / "compute.json", Replaced(ReadFile(quiet / "compute.json"), R"("clock": "native",
       "motion": { "replaces": true, "fields")", R"("motion": { "fields")"));
+    WriteFile(quiet / "compute.json", WithRewards(ReadFile(quiet / "compute.json"), ""));
     WriteFile(quiet / "network.json", Replaced(ReadFile(quiet / "network.json"), "observation.clock", "observation.motion"));
     std::vector<float> const written = Rows(native);
     std::vector<float> const made = Rows(quiet);
@@ -270,6 +290,249 @@ void NothingWritten(fs::path const& work)
     WriteFile(quiet / "project.json", Replaced(project, R"(, "compute": "compute.json")", ""));
     Outcome const blind = RunOn("train", quiet, "--updates 1");
     Check(blind.code != 0 && blind.output.find("a computation of it") != std::string::npos, "without compute.json it says what is missing:\n" + blind.output);
+}
+
+/** @brief The reward of the game made again in compute.json teaches the same weights; others join it, with their own weight. */
+void Rewards(fs::path const& work)
+{
+    fs::path const native = MakeProject(work, "reward_native", false);
+    fs::path const computed = MakeProject(work, "reward_computed", true);
+    // The observation of the game, so that the rewards alone differ.
+    std::string const text = Replaced(ReadFile(computed / "compute.json"), R"("motion": { "replaces": true, "fields": { "gap": "gap", "drift": "drift" } })",
+        R"("motion": "native")");
+    std::string const watching = Replaced(text, text.substr(text.find("\"nodes\""), text.find("\"groups\"") - text.find("\"nodes\"")),
+        "\"nodes\": {}, \"edges\": [], ");
+    WriteFile(computed / "compute.json", WithRewards(watching, R"(, "replaces": true)"));
+    for (fs::path const& project : {native, computed})
+    {
+        Outcome const learned = RunOn("train", project, "--updates 4");
+        Check(learned.code == 0, "it trains on its rewards:\n" + learned.output);
+    }
+    Check(ReadFile(native / "checkpoints/latest.ppokit") != "" && Weights(native / "checkpoints/latest.ppokit") == Weights(computed / "checkpoints/latest.ppokit"),
+        "the same reward made in compute.json teaches the same weights, to the byte");
+
+    fs::path const added = MakeProject(work, "reward_added", true);
+    std::array<std::string, 3> const more{R"(,
+      "from": { "type": "input", "from": "before.speed" }, "to": { "type": "input", "from": "after.speed" }, "gained": { "type": "subtract" },
+      "force": { "type": "input", "from": "action.force" }, "lost": { "type": "input", "from": "end.terminated" },
+      "late": { "type": "input", "from": "end.truncated" }, "ended": { "type": "subtract" })",
+        R"(, ["to", "gained.a"], ["from", "gained.b"], ["lost", "ended.a"], ["late", "ended.b"])",
+        R"(, "Gained": { "from": "gained", "label": "Speed gained", "weight": 2 }, "Force": { "from": "force", "weight": 0 }, "End": { "from": "ended" })"};
+    WriteFile(added / "compute.json", WithRewards(watching, R"(, "replaces": true)", more));
+    auto const project = ppokit::schema::LoadProject(added);
+    ProjectTask const task = LoadProjectTask(project);
+    Check(task.effective.rewards.size() == 4 && task.effective.rewards[1].label == "Speed gained" && task.effective.rewards[1].weight == 2.0,
+        "the new rewards follow those of the game");
+    auto const library = OpenEnvironment(project, task, project.environmentLibrary);
+    ppokit::environment::Environment game(library, project.root, 5);
+    Check(library->Info().rewardChannels == 4 && library->WrittenRewardChannels() == 1, "the library says four rewards, and one of its own");
+    std::array<double, 4> weights{};
+    game.Weights(weights.data());
+    Check(weights == std::array<double, 4>{1.0, 2.0, 0.0, 1.0}, "each starts with its weight");
+    weights = {0.5, 1.0, 3.0, 4.0};
+    game.SetWeights(weights.data());
+    std::array<double, 4> read{};
+    game.Weights(read.data());
+    Check(read == weights, "the weights in force are read back");
+    std::array<float, 3> row{};
+    std::uint8_t available = 0;
+    game.Reset(row.data(), &available, nullptr);
+    double speed = 0.0;
+    bool right = true;
+    bool ended = false;
+    for (int step = 0; step < 24 && !ended; ++step)
+    {
+        float const force = 0.25F;
+        double reward = 0.0;
+        std::array<double, 4> channels{};
+        auto const end = game.Step(&force, row.data(), &available, nullptr, &reward, channels.data());
+        double const next = std::clamp(speed + 0.2 * 0.25, -0.7, 0.7);
+        ended = ppokit::runtime::EndsEpisode(end);
+        double const finish = end == ppokit::runtime::StepEnd::Terminated ? 1.0 : ended ? -1.0 : 0.0;
+        right = right && std::abs(channels[0] + 0.5 * 3.0 * std::abs(static_cast<double>(row[1]))) < 1e-6 && channels[1] == next - speed
+            && channels[2] == 0.75 && channels[3] == 4.0 * finish && reward == 0.0 + channels[0] + channels[1] + channels[2] + channels[3];
+        speed = next;
+        if (!ended) game.BeginStep(row.data(), &available, nullptr);
+    }
+    Check(right && ended, "each reads the state before, the state after, the action or the end, and the total is their sum");
+    Outcome const learned = RunOn("train", added, "--updates 2");
+    Check(learned.code == 0, "it trains with them:\n" + learned.output);
+    Outcome const played = RunOn("play", added, "--episodes 1");
+    Check(played.code == 0, "it plays:\n" + played.output);
+
+    WriteFile(added / "compute.json", WithRewards(watching, ""));
+    CheckRefused([&] { (void)LoadProjectTask(project); }, {"rewards.channels.Near", "\"replaces\": true"}, "a name the game has");
+    WriteFile(added / "compute.json", WithRewards(watching, R"(, "replaces": true, "weight": 2)"));
+    CheckRefused([&] { (void)LoadProjectTask(project); }, {"rewards.channels.Near.weight", "task.json"}, "a weight said twice");
+    WriteFile(added / "compute.json", WithRewards(watching, R"(, "replaces": true)",
+        {R"(, "odd": { "type": "input", "from": "after.nothing" })", "", R"(, "Odd": { "from": "odd" })"}));
+    CheckRefused([&] { (void)LoadProjectTask(project); }, {"rewards.nodes.odd.from", "after.nothing", "end.terminated"}, "an input that does not exist");
+    WriteFile(added / "compute.json", WithRewards(watching, R"(, "replaces": true)",
+        {R"(, "late": { "type": "input", "from": "end.truncated" }, "odd": { "type": "divide", "a": 1 })", R"(, ["late", "odd.b"])", R"(, "Odd": { "from": "odd" })"}));
+    // Another number of rewards is another training.
+    fs::remove_all(added / "checkpoints");
+    Outcome const infinite = RunOn("train", added, "--updates 1");
+    Check(infinite.code != 0 && infinite.output.find("reward 'Odd' is not finite") != std::string::npos, "a reward without a value names itself:\n" + infinite.output);
+}
+
+/** @brief A filter of the force: 0.75 of the last command, 0.25 of what the policy decides, and no more than 0.4. */
+constexpr char Filter[] = R"(, "actions": {
+    "nodes": { "wanted": { "type": "input", "from": "action.force" }, "last": { "type": "input", "from": "previous.force" },
+      "kept": { "type": "multiply", "b": 0.75 }, "new": { "type": "multiply", "b": 0.25 }, "mixed": { "type": "add" },
+      "held": { "type": "clamp", "minimum": -0.4, "maximum": 0.4 }, "first": { "type": "input", "from": "episode.start" },
+      "sent": { "type": "if" } },
+    "edges": [ ["last", "kept"], ["wanted", "new"], ["kept", "mixed.a"], ["new", "mixed.b"], ["mixed", "held.value"],
+      ["first", "sent.condition"], ["wanted", "sent.then"], ["held", "sent.else"] ],
+    "commands": { "force": "sent" } } })";
+
+void Commands(fs::path const& work)
+{
+    fs::path const plain = MakeProject(work, "command_plain", false);
+    fs::path const root = MakeProject(work, "command", true);
+    // The observation shows the last command; the rewards, the decision, the command and the one before.
+    std::string text = Replaced(ReadFile(root / "compute.json"), R"("motion": { "replaces": true, "fields": { "gap": "gap", "drift": "drift" } })",
+        R"("motion": "native", "memory": { "fields": { "force": "sent" } })");
+    text = Replaced(text, text.substr(text.find("\"nodes\""), text.find("\"groups\"") - text.find("\"nodes\"")),
+        R"("nodes": { "sent": { "type": "input", "from": "previous.force" } }, "edges": [], )");
+    text = WithRewards(text, R"(, "replaces": true)", {R"(,
+      "decided": { "type": "input", "from": "action.force" }, "given": { "type": "input", "from": "command.force" },
+      "before": { "type": "input", "from": "previous.force" })", "",
+        R"(, "Decided": { "from": "decided" }, "Given": { "from": "given" }, "Before": { "from": "before" })"});
+    std::string const quiet = text;
+    text = text.substr(0, text.rfind('}')) + Filter;
+    WriteFile(root / "compute.json", text);
+    auto const project = ppokit::schema::LoadProject(root);
+    ProjectTask const task = LoadProjectTask(project);
+    auto const library = OpenEnvironment(project, task, project.environmentLibrary);
+    ppokit::environment::Environment game(library, project.root, 5);
+    auto const plainProject = ppokit::schema::LoadProject(plain);
+    ppokit::environment::Environment same(OpenEnvironment(plainProject, LoadProjectTask(plainProject), plainProject.environmentLibrary), plain, 5);
+    std::array<float, 4> row{};
+    std::array<float, 3> plainRow{};
+    std::uint8_t available = 0;
+    std::mt19937 random(3);
+    bool right = true;
+    int limited = 0;
+    for (int episode = 0; episode < 20; ++episode)
+    {
+        game.Reset(row.data(), &available, nullptr);
+        same.Reset(plainRow.data(), &available, nullptr);
+        float last = 0.F;
+        right = right && row[3] == 0.F;
+        for (int step = 0;; ++step)
+        {
+            float const drawn = static_cast<float>(static_cast<double>(random()) / 4294967295.0 * 4.0 - 2.0);
+            float const kept = drawn;
+            double const wanted = static_cast<double>(std::clamp(drawn, -1.F, 1.F));
+            double const mixed = 0.75 * static_cast<double>(last) + 0.25 * wanted;
+            float const command = static_cast<float>(step == 0 ? wanted : std::clamp(mixed, -0.4, 0.4));
+            limited += step != 0 && std::abs(mixed) > 0.4 ? 1 : 0;
+            std::array<double, 4> channels{};
+            double reward = 0.0;
+            auto const end = game.Step(&drawn, row.data(), &available, nullptr, &reward, channels.data());
+            double plainReward = 0.0;
+            double plainChannel = 0.0;
+            // The plain game receives by hand what the filter gives.
+            right = right && same.Step(&command, plainRow.data(), &available, nullptr, &plainReward, &plainChannel) == end;
+            right = right && drawn == kept && std::equal(plainRow.begin(), plainRow.end(), row.begin()) && row[3] == command
+                && channels[0] == plainChannel && channels[1] == wanted && channels[2] == static_cast<double>(command)
+                && channels[3] == static_cast<double>(last);
+            last = command;
+            if (ppokit::runtime::EndsEpisode(end)) break;
+            game.BeginStep(row.data(), &available, nullptr);
+            same.BeginStep(plainRow.data(), &available, nullptr);
+        }
+    }
+    Check(right && limited > 20, "the game receives the filtered action, the observation and the rewards see it, and an episode forgets the one before");
+
+    fs::path const without = MakeProject(work, "command_without", true);
+    WriteFile(without / "compute.json", quiet);
+    Check(ppokit::schema::SemanticHash(LoadProjectTask(ppokit::schema::LoadProject(without)).effective) != ppokit::schema::SemanticHash(task.effective),
+        "a model of other commands is another model");
+    Outcome const learned = RunOn("train", root, "--updates 2");
+    Check(learned.code == 0, "it trains with them:\n" + learned.output);
+    Outcome const played = RunOn("play", root, "--episodes 1");
+    Check(played.code == 0, "it plays:\n" + played.output);
+    Outcome const exported = RunOn("export", root, "--output \"" + (work / "command.h").string() + "\"");
+    std::string const header = ReadFile(work / "command.h");
+    Check(exported.code == 0 && header.find("int policy_command(policy_state* state, const double* signals, const float* action, float* command)") != std::string::npos
+            && header.find("policy_observe(&state, signals, observation)") != std::string::npos,
+        "the export writes the commands, and the observation that reads the last one:\n" + exported.output);
+    fs::create_directories(without / "checkpoints");
+    fs::copy_file(root / "checkpoints/policy.ppokit", without / "checkpoints/policy.ppokit");
+    Check(RunOn("play", without, "--episodes 1").code != 0, "and the model is refused without them");
+
+    auto const refuse = [&](std::string const& from, std::string const& to, std::vector<std::string> const& words) {
+        WriteFile(root / "compute.json", Replaced(text, from, to));
+        CheckRefused([&] { (void)LoadProjectTask(project); }, words, words.front());
+    };
+    refuse(R"("commands": { "force")", R"("commands": { "thrust")", {"actions.commands.thrust", "no action 'thrust'"});
+    refuse(R"("from": "episode.start")", R"("from": "end.terminated")", {"actions.nodes.first.from", "episode.start"});
+    refuse(R"("commands": { "force": "sent" })", R"("commands": {})", {"actions"});
+}
+
+/** @brief delay, change, smooth and total, against the same written by hand. */
+void Remembers(fs::path const& work)
+{
+    fs::path const root = MakeProject(work, "remembers", true);
+    std::string text = Replaced(ReadFile(root / "compute.json"), R"("motion": {)",
+        R"("past": { "fields": { "speed": "speed", "late": "late", "change": "turned", "calm": "calm", "sum": "sum" } }, "motion": {)");
+    text = Replaced(text, R"("drift": { "type": "sin" })", R"("drift": { "type": "sin" }, "late": { "type": "delay", "steps": 3 },
+        "turned": { "type": "change" }, "calm": { "type": "smooth", "keep": 0.75 }, "sum": { "type": "total" })");
+    text = Replaced(text, R"(["speed", "drift"])", R"(["speed", "drift"], ["speed", "late"], ["speed", "turned"], ["speed", "calm"], ["speed", "sum"])");
+    WriteFile(root / "compute.json", text);
+    auto const project = ppokit::schema::LoadProject(root);
+    ProjectTask const task = LoadProjectTask(project);
+    ppokit::environment::Environment game(OpenEnvironment(project, task, project.environmentLibrary), root, 5);
+    std::size_t const past = 1;
+    std::vector<float> row(8);
+    std::vector<float> again(8);
+    std::uint8_t available = 0;
+    std::mt19937 random(3);
+    double worst = 0.0;
+    bool same = true;
+    int seen = 0;
+    for (int episode = 0; episode < 20; ++episode)
+    {
+        game.Reset(row.data(), &available, nullptr);
+        std::vector<double> speeds;
+        double calm = 0.0;
+        double sum = 0.0;
+        for (;;)
+        {
+            double const speed = static_cast<double>(row[past]);
+            speeds.push_back(speed);
+            std::size_t const now = speeds.size() - 1;
+            calm = now == 0 ? speed : 0.75 * calm + 0.25 * speed;
+            sum += speed;
+            std::array<double, 4> const wanted{speeds[now < 3 ? 0 : now - 3], now == 0 ? 0.0 : speed - speeds[now - 1], calm, sum};
+            for (std::size_t value = 0; value < wanted.size(); ++value)
+                worst = std::max(worst, std::abs(static_cast<double>(row[past + 1 + value]) - wanted[value]));
+            // The same state, observed again at the start of a step.
+            if (now != 0)
+            {
+                game.BeginStep(again.data(), &available, nullptr);
+                same = same && again == row;
+            }
+            float const force = static_cast<float>(static_cast<double>(random()) / 4294967295.0 * 2.0 - 1.0);
+            double reward = 0.0;
+            double channel = 0.0;
+            ++seen;
+            if (ppokit::runtime::EndsEpisode(game.Step(&force, row.data(), &available, nullptr, &reward, &channel))) break;
+        }
+    }
+    Check(worst < 1e-5 && seen > 100, "each block remembers its own past, from the start of the episode: " + std::to_string(worst));
+    Check(same, "a state observed twice is one step");
+
+    auto const refuse = [&](std::string const& from, std::string const& to, std::vector<std::string> const& words) {
+        WriteFile(root / "compute.json", Replaced(text, from, to));
+        CheckRefused([&] { (void)LoadProjectTask(project); }, words, words.front());
+    };
+    refuse(R"("steps": 3)", R"("steps": 257)", {"observation.nodes.late.steps", "1 to 256"});
+    refuse(R"("keep": 0.75)", R"("keep": 1)", {"observation.nodes.calm.keep", "less than 1"});
+    refuse(R"(, "keep": 0.75)", "", {"observation.nodes.calm.keep", "missing"});
+    WriteFile(root / "compute.json", WithRewards(text, R"(, "replaces": true)", {R"(, "odd": { "type": "total" })", R"(, ["distance", "odd"])", R"(, "Odd": { "from": "odd" })"}));
+    CheckRefused([&] { (void)LoadProjectTask(project); }, {"rewards.nodes.odd", "remembers nothing"}, "a reward that remembers");
 }
 
 void SameWeights(fs::path const& work)
@@ -539,7 +802,7 @@ void MixedPolicy(fs::path const& work)
         standalone.Act(row, expected, true);
         // A preview of different inputs, then a refusal downstream, must leave memory at the same tick.
         signals[0] = -2.;
-        runner.Run(signals, got, false);
+        runner.Run(signals, got, nullptr, false);
         signals[4] = 0.;
         CheckRefused([&] { runner.Run(signals, got); }, {"not finite", "scaled"}, "refused row");
         signals[0] = row[0];
@@ -549,6 +812,38 @@ void MixedPolicy(fs::path const& work)
         same = same && before == allocations.load() && std::memcmp(got, expected, sizeof got) == 0;
     }
     Check(same, "mixed decisions match solo play, including after previews and refused observations, without allocation");
+
+    // Two choices on the same condition: the policy reads the first, the second reads the policy.
+    Json between = drawing;
+    Json& zone = between["observation"];
+    zone["nodes"].erase("scaled");
+    zone["nodes"]["on"] = {{"type", "greater"}, {"b", 0.5}};
+    zone["nodes"]["shown"] = {{"type", "if"}, {"else", 0}};
+    zone["nodes"]["given"] = {{"type", "if"}, {"else", -7}};
+    zone["edges"] = Json::parse(R"([["divisor","on.a"],["on","shown.condition"],["r","shown.then"],["shown","sort.readings"],["ok","sort.allowed"],
+        ["on","given.condition"],["sort","given.then"]])");
+    zone["groups"] = Json::parse(R"({"answer":{"fields":{"bin":"given.0","belt":"given.1","tip":"given.2"}}})");
+    compute::Runner chosen(compute::Plan::Compile(compute::Expand(schema::ParseCompute(between.dump(), "compute.json", {})), work));
+    standalone.StartEpisode();
+    bool ordered = true;
+    for (int i = 0; i < 32; ++i)
+    {
+        bool const on = i % 4 != 3;
+        double const signals[]{10. + i, i % 3 == 0 ? 0. : 3., double(i % 2), double(1 - i % 2), on ? 1. : 0.};
+        float got[3]{}, expected[3]{};
+        float const row[]{on ? float(signals[0]) : 0.F, on ? float(signals[1]) : 0.F, float(signals[2]), float(signals[3])};
+        standalone.Act(row, expected, true);
+        chosen.Run(signals, got);
+        for (int value = 0; value < 3; ++value) ordered = ordered && got[value] == (on ? expected[value] : -7.F);
+    }
+    Check(ordered, "a policy between two choices reads the first and is read by the second, and advances when neither is taken");
+
+    Json elsewhere = drawing;
+    elsewhere["rewards"] = {{"nodes", {{"sort", node}}}, {"edges", Json::array()}, {"channels", Json::object()}};
+    CheckRefused([&] { (void)schema::ParseCompute(elsewhere.dump(), "compute.json", {}); }, {"rewards.nodes.sort", "observation alone"}, "a policy in a reward");
+    schema::TaskSchema team;
+    team.maximumAgents = 2;
+    CheckRefused([&] { (void)schema::ParseCompute(drawing.dump(), "compute.json", team); }, {"observation.nodes.sort", "one agent"}, "a policy in a team");
     std::swap(node["inputs"]["readings"][0], node["inputs"]["readings"][1]);
     CheckRefused([&] { compute::VerifyPolicyNode(work, node); }, {"readings", "order"}, "edited ports");
 }
@@ -591,6 +886,23 @@ void TellsItsSignals(fs::path const& work)
     }
 }
 
+/** @brief A sweep gives another weight to a reward that compute.json makes, as to one of the game. */
+void SweepOfItsRewards(fs::path const& work)
+{
+    fs::path const project = MakeProject(work, "swept", true);
+    WriteFile(project / "compute.json", Replaced(WithRewards(ReadFile(project / "compute.json"), ", \"weight\": 0.5"), "\"Near\": {", "\"Close\": {"));
+    fs::create_directories(project / "eval");
+    WriteFile(project / "eval/check.json", R"({"schema": "ppokit.eval/1", "suite": "check", "seeds": [1], "episodes": 1})");
+    WriteFile(work / "sweep.json", R"({"schema": "ppokit.sweep/1", "seeds": [1], "updates": 1, "suite": "check", "output": ")"
+            + (work / "sweep").generic_string() + R"(", "weights": [{"name": "more", "rewards": {"Close": 2, "Near": 0}}]})");
+    Outcome const swept = RunOn("sweep", project, "--spec \"" + (work / "sweep.json").string() + "\"");
+    Check(swept.code == 0, "both weights are taken:\n" + swept.output);
+    bool found = false;
+    for (auto const& entry : fs::recursive_directory_iterator(work / "sweep"))
+        found = found || (entry.path().filename() == "compute.json" && ReadFile(entry.path()).find("\"weight\": 2") != std::string::npos);
+    Check(found, "and the copy that is trained says them");
+}
+
 } // namespace
 
 void* operator new(std::size_t size)
@@ -612,6 +924,10 @@ int main()
     {
         SameRowsAndNewGroups(work);
         NothingWritten(work);
+        Rewards(work);
+        Commands(work);
+        Remembers(work);
+        SweepOfItsRewards(work);
         SameWeights(work);
         FrozenPolicy(work, "gru", 3);
         FrozenPolicy(work, "lstm", 1);

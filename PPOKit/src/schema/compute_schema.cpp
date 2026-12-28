@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file src/schema/compute_schema.cpp
- * @brief Reads compute.json: blocks, edges, a topological order, sizes, then the groups of the observation.
+ * @brief Reads compute.json: blocks, edges, a topological order, sizes, then the groups of the observation and the rewards.
  */
 #include "ppokit/schema/compute_schema.hpp"
 
@@ -55,8 +55,25 @@ std::vector<Rule> const& Rules()
         {ComputeType::Add, "add", {"a", "b"}, true}, {ComputeType::Absolute, "abs", {"value"}, true},
         {ComputeType::SquareRoot, "sqrt", {"value"}, true}, {ComputeType::HyperbolicTangent, "tanh", {"value"}, true},
         {ComputeType::ArcTangent, "atan2", {"y", "x"}, true}, {ComputeType::Minimum, "min", {"a", "b"}, true},
-        {ComputeType::Maximum, "max", {"a", "b"}, true}, {ComputeType::Policy, "policy", {}, false}};
+        {ComputeType::Maximum, "max", {"a", "b"}, true}, {ComputeType::Exponential, "exp", {"value"}, true},
+        {ComputeType::Logarithm, "log", {"value"}, true}, {ComputeType::Dot, "dot", {"a", "b"}, true},
+        {ComputeType::Delay, "delay", {"value"}, true}, {ComputeType::Change, "change", {"value"}, true},
+        {ComputeType::Smooth, "smooth", {"value"}, true}, {ComputeType::Total, "total", {"value"}, true},
+        {ComputeType::Policy, "policy", {}, false}, {ComputeType::SetPresent, "set_present", {"value"}, false},
+        {ComputeType::SetCount, "set_count", {"value"}, false}, {ComputeType::SetSum, "set_sum", {"value"}, true},
+        {ComputeType::SetMean, "set_mean", {"value"}, true}, {ComputeType::SetMinimum, "set_min", {"value"}, true},
+        {ComputeType::SetMaximum, "set_max", {"value"}, true}, {ComputeType::SetNearest, "set_nearest", {"value", "distance"}, true}};
     return rules;
+}
+
+/** @brief It reads a set and gives values of the agent. */
+bool GathersEntities(ComputeType type) noexcept
+{
+    return type >= ComputeType::SetCount && type <= ComputeType::SetNearest;
+}
+bool HasOtherwise(ComputeType type) noexcept
+{
+    return type >= ComputeType::SetMean && type <= ComputeType::SetNearest;
 }
 
 /** @brief A number, or a list of numbers. */
@@ -70,21 +87,31 @@ std::vector<double> ReadConstants(Json const& value, std::string const& path, Er
     return constants;
 }
 
-void ReadInput(Json const& node, std::string const& path, SignalCatalog const& catalog, ComputeBlock& block, ErrorReporter const& errors)
+/** @brief What the inputs of a zone read. */
+struct Sources final
 {
+    SignalCatalog const& catalog;
+    char const* expected;
+};
+
+void ReadInput(Json const& node, std::string const& path, Sources const& sources, ComputeBlock& block, ErrorReporter const& errors)
+{
+    SignalCatalog const& catalog = sources.catalog;
     std::string const fromPath = ChildPath(path, "from");
     detail::RequireKnownKeys(node, {"type", "from"}, path, errors);
-    if (!node.contains("from")) errors.Fail(fromPath, "missing: \"signal.<name>\"");
+    if (!node.contains("from")) errors.Fail(fromPath, std::string("missing: ") + sources.expected);
     std::string const from = detail::RequireString(node.at("from"), fromPath, errors);
-    std::string const prefix = "signal.";
-    if (from.compare(0, prefix.size(), prefix) != 0) errors.Fail(fromPath, "expected \"signal.<name>\"");
-    SignalSpec const* const signal = catalog.Find(std::string_view(from).substr(prefix.size()));
-    if (signal == nullptr) errors.Fail(fromPath, "the game describes no signal '" + from.substr(prefix.size()) + "'");
+    SignalSpec const* const signal = catalog.Find(from);
+    if (signal == nullptr && from.rfind("signal.", 0) == 0 && std::string_view(sources.expected).find("signal.") != std::string_view::npos)
+        errors.Fail(fromPath, "the game describes no signal '" + from.substr(7) + "'");
+    if (signal == nullptr) errors.Fail(fromPath, "nothing is called '" + from + "' here: expected " + sources.expected);
     if (signal->kind == SignalKind::Category)
         errors.Fail(fromPath, "signal '" + signal->name + "' is a category: no block of this version reads one");
     block.signal = static_cast<std::size_t>(signal - catalog.signals.data());
-    block.size = signal->size;
+    block.size = signal->kind == SignalKind::Set ? signal->names.size() : signal->size;
     block.flag = signal->kind == SignalKind::Flag;
+    block.capacity = signal->capacity;
+    block.names = signal->names;
 }
 
 std::vector<std::string> PolicyNames(Json const& array, std::string const& path, ErrorReporter const& errors)
@@ -150,7 +177,7 @@ PolicySpec ReadPolicy(Json const& node, std::string const& path, ErrorReporter c
 }
 
 /** @brief A block without its wires: its ports hold their constants. */
-ComputeBlock ReadBlock(std::string const& name, Json const& node, std::string const& path, SignalCatalog const& catalog,
+ComputeBlock ReadBlock(std::string const& name, Json const& node, std::string const& path, Sources const& sources,
     ErrorReporter const& errors)
 {
     detail::RequireObject(node, path, errors);
@@ -169,7 +196,7 @@ ComputeBlock ReadBlock(std::string const& name, Json const& node, std::string co
     block.type = rule->type;
     if (block.type == ComputeType::Input)
     {
-        ReadInput(node, path, catalog, block, errors);
+        ReadInput(node, path, sources, block, errors);
         return block;
     }
     if (block.type == ComputeType::Policy)
@@ -180,7 +207,10 @@ ComputeBlock ReadBlock(std::string const& name, Json const& node, std::string co
         return block;
     }
     std::set<std::string> keys{"type"};
-    if (block.type == ComputeType::Select) keys.insert("indices");
+    if (block.type == ComputeType::Select) keys.insert(node.contains("names") ? "names" : "indices");
+    if (HasOtherwise(block.type)) keys.insert("otherwise");
+    if (block.type == ComputeType::Delay) keys.insert("steps");
+    if (block.type == ComputeType::Smooth) keys.insert("keep");
     if (rule->computes) keys.insert("precision");
     if (rule->computes) keys.insert(rule->ports.begin(), rule->ports.end());
     detail::RequireKnownKeys(node, keys, path, errors);
@@ -200,7 +230,37 @@ ComputeBlock ReadBlock(std::string const& name, Json const& node, std::string co
                 if (block.single && std::fabs(constant) > static_cast<double>(std::numeric_limits<float>::max()))
                     errors.Fail(ChildPath(path, port.name), "too large for \"precision\": \"float\"");
     }
-    if (block.type == ComputeType::Select)
+    if (node.contains("otherwise"))
+    {
+        std::string const otherwisePath = ChildPath(path, "otherwise");
+        block.otherwise = detail::RequireFiniteNumber(node.at("otherwise"), otherwisePath, errors);
+        if (block.single && std::fabs(block.otherwise) > static_cast<double>(std::numeric_limits<float>::max()))
+            errors.Fail(otherwisePath, "too large for \"precision\": \"float\"");
+    }
+    if (node.contains("steps"))
+    {
+        std::string const stepsPath = ChildPath(path, "steps");
+        double const steps = detail::RequireFiniteNumber(node.at("steps"), stepsPath, errors);
+        if (steps < 1.0 || steps > static_cast<double>(LongestDelay) || steps != std::floor(steps))
+            errors.Fail(stepsPath, "expected a whole number of steps, from 1 to " + std::to_string(LongestDelay));
+        block.steps = static_cast<std::size_t>(steps);
+    }
+    if (block.type == ComputeType::Smooth)
+    {
+        std::string const keepPath = ChildPath(path, "keep");
+        if (!node.contains("keep")) errors.Fail(keepPath, "missing: the part of its last value it keeps, e.g. 0.9");
+        block.keep = detail::RequireFiniteNumber(node.at("keep"), keepPath, errors);
+        if (block.keep < 0.0 || block.keep >= 1.0) errors.Fail(keepPath, "expected a number from 0 to less than 1");
+    }
+    if (block.type == ComputeType::Select && node.contains("names"))
+    {
+        std::string const namesPath = ChildPath(path, "names");
+        if (!node.at("names").is_array() || node.at("names").empty() || node.at("names").size() > LargestValueCount)
+            errors.Fail(namesPath, "expected the list of the values kept, e.g. [\"x\", \"y\"]");
+        for (Json const& name : node.at("names"))
+            block.names.push_back(detail::RequireString(name, namesPath + "[" + std::to_string(block.names.size()) + "]", errors));
+    }
+    else if (block.type == ComputeType::Select)
     {
         std::string const indicesPath = ChildPath(path, "indices");
         if (!node.contains("indices") || !node.at("indices").is_array() || node.at("indices").empty()
@@ -314,17 +374,46 @@ std::vector<std::size_t> Order(std::vector<ComputeBlock> const& blocks, std::str
     return order;
 }
 
+/** @brief Gives `block` the entities of one it reads, once: those of two sets do not go together. */
+void TakeEntities(ComputeBlock& block, ComputeBlock const& source, std::vector<ComputeBlock> const& blocks, std::string const& path,
+    ErrorReporter const& errors)
+{
+    if (block.entities && blocks[*block.entities].signal != blocks[*source.entities].signal)
+        errors.Fail(path, "the entities of '" + blocks[*source.entities].name + "' are not those of '" + blocks[*block.entities].name
+                + "': a block reads one set");
+    block.entities = source.entities;
+    block.capacity = source.capacity;
+}
+
+/** @brief The indices of a select written with the names of a set. */
+void KeepNamed(ComputeBlock& block, ComputeBlock const& source, std::string const& path, ErrorReporter const& errors)
+{
+    for (std::size_t kept = 0; kept < block.names.size(); ++kept)
+    {
+        std::string const namePath = ChildPath(path, "names") + "[" + std::to_string(kept) + "]";
+        if (!source.entities) errors.Fail(ChildPath(path, "names"), "for the values of a set: use \"indices\"");
+        auto const found = std::find(source.names.begin(), source.names.end(), block.names[kept]);
+        if (found == source.names.end()) errors.Fail(namePath, "'" + source.name + "' has no value '" + block.names[kept] + "'");
+        block.indices.push_back(static_cast<std::size_t>(found - source.names.begin()));
+    }
+}
+
 /** @brief The size of a block from those it reads, which are known. `budget` counts the values of the whole file. */
 void InferSize(ComputeBlock& block, std::vector<ComputeBlock> const& blocks, std::string const& path, std::size_t& budget,
     ErrorReporter const& errors)
 {
-    if (block.type == ComputeType::Input) return;
+    if (block.type == ComputeType::Input)
+    {
+        if (block.capacity != 0) block.entities = blocks.size();
+        return;
+    }
     if (block.type == ComputeType::Concat && block.ports.empty()) errors.Fail(path, "a concat reads at least one node");
     std::size_t widest = 1;
     std::size_t total = 0;
     bool wired = false;
     bool flags = true;
     std::vector<std::size_t> sizes;
+    ComputeBlock const* widestBlock = nullptr;
     for (ComputePort const& port : block.ports)
     {
         std::string const portPath = ChildPath(path, port.name);
@@ -335,6 +424,10 @@ void InferSize(ComputeBlock& block, std::vector<ComputeBlock> const& blocks, std
         flags = flags && port.source && blocks[*port.source].flag;
         total += sizes.back();
         widest = std::max(widest, sizes.back());
+        if (!port.source) continue;
+        ComputeBlock const& source = blocks[*port.source];
+        if (widestBlock == nullptr || source.size > widestBlock->size) widestBlock = &source;
+        if (source.entities) TakeEntities(block, source, blocks, portPath, errors);
     }
     if (!wired) errors.Fail(path, "reads constants only: write its result where it is used");
     auto const requireSize = [&](std::size_t port, std::size_t size) {
@@ -342,6 +435,11 @@ void InferSize(ComputeBlock& block, std::vector<ComputeBlock> const& blocks, std
             errors.Fail(ChildPath(path, block.ports[port].name),
                 std::to_string(size) + (size == 1 ? " value is" : " values are") + " expected, " + std::to_string(sizes[port]) + " given");
     };
+    if (block.type >= ComputeType::SetPresent)
+        for (ComputePort const& port : block.ports)
+            if (!port.source || !blocks[*port.source].entities) errors.Fail(ChildPath(path, port.name), "expected a set of entities");
+    if (Remembers(block.type) && block.entities)
+        errors.Fail(path, "remembers one value, and an entity may change its place at any step: gather the set first, e.g. with a set_mean");
     switch (block.type)
     {
     case ComputeType::Policy:
@@ -350,27 +448,61 @@ void InferSize(ComputeBlock& block, std::vector<ComputeBlock> const& blocks, std
     case ComputeType::Concat:
         block.size = total;
         block.flag = flags;
+        for (ComputePort const& port : block.ports)
+        {
+            std::vector<std::string> const& names = blocks[*port.source].names;
+            if (names.size() == blocks[*port.source].size) block.names.insert(block.names.end(), names.begin(), names.end());
+        }
+        if (block.names.size() != total || std::set<std::string>(block.names.begin(), block.names.end()).size() != total) block.names.clear();
+        break;
+    case ComputeType::SetPresent:
+        block.size = 1;
+        block.flag = true;
+        break;
+    case ComputeType::SetCount:
+        block.size = 1;
+        break;
+    case ComputeType::SetNearest:
+        requireSize(1, 1);
+        [[fallthrough]];
+    case ComputeType::SetSum:
+    case ComputeType::SetMean:
+    case ComputeType::SetMinimum:
+    case ComputeType::SetMaximum:
+        block.size = sizes[0];
+        block.names = blocks[*block.ports[0].source].names;
         break;
     case ComputeType::Select:
+        KeepNamed(block, blocks[*block.ports[0].source], path, errors);
         for (std::size_t place = 0; place < block.indices.size(); ++place)
             if (block.indices[place] >= sizes[0])
                 errors.Fail(ChildPath(path, "indices") + "[" + std::to_string(place) + "]",
                     "the input has " + std::to_string(sizes[0]) + " values, numbered from 0");
         block.size = block.indices.size();
         block.flag = flags;
+        block.names.clear();
+        for (std::size_t const index : block.indices)
+            if (blocks[*block.ports[0].source].names.size() == sizes[0]) block.names.push_back(blocks[*block.ports[0].source].names[index]);
         break;
     case ComputeType::Length:
+        block.size = 1;
+        break;
+    case ComputeType::Dot:
+        for (std::size_t port = 0; port < sizes.size(); ++port)
+            if (sizes[port] != 1) requireSize(port, widest);
         block.size = 1;
         break;
     case ComputeType::ToBodyFrame:
         requireSize(0, 3);
         for (std::size_t angle = 1; angle < 4; ++angle) requireSize(angle, 1);
         block.size = 3;
+        block.names = {"forward", "right", "up"};
         break;
     default:
         for (std::size_t port = 0; port < sizes.size(); ++port)
             if (sizes[port] != 1) requireSize(port, widest);
         block.size = widest;
+        if (widestBlock->size == widest) block.names = widestBlock->names;
         block.flag = block.type == ComputeType::Less || block.type == ComputeType::Greater;
         break;
     }
@@ -389,11 +521,17 @@ void InferSize(ComputeBlock& block, std::vector<ComputeBlock> const& blocks, std
         if (!isFlag(0)) errors.Fail(ChildPath(path, "condition"), "expected a flag: a flag of the game, less or greater");
         block.flag = isFlag(1) && isFlag(2);
     }
-    budget += total + block.size;
+    if (Remembers(block.type)) budget += block.size * block.steps;
+    budget += (total + block.size) * std::max<std::size_t>(1, block.capacity);
+    if (GathersEntities(block.type))
+    {
+        block.entities.reset();
+        block.capacity = 0;
+    }
     if (budget > LargestValueCount) errors.Fail(path, "the computation holds more than " + std::to_string(LargestValueCount) + " values");
 }
 
-std::vector<ComputeBlock> ReadBlocks(Json const& zone, std::string const& zonePath, SignalCatalog const& catalog, ErrorReporter const& errors)
+std::vector<ComputeBlock> ReadBlocks(Json const& zone, std::string const& zonePath, Sources const& sources, ErrorReporter const& errors)
 {
     std::string const nodesPath = ChildPath(zonePath, "nodes");
     if (!zone.contains("nodes")) errors.Fail(nodesPath, "missing (an object of named nodes)");
@@ -406,7 +544,9 @@ std::vector<ComputeBlock> ReadBlocks(Json const& zone, std::string const& zonePa
         std::string const path = ChildPath(nodesPath, name);
         if (!detail::IsIdentifier(name)) errors.Fail(path, "node names are identifiers (letters, digits, '_')");
         index[name] = written.size();
-        written.push_back(ReadBlock(name, node, path, catalog, errors));
+        written.push_back(ReadBlock(name, node, path, sources, errors));
+        if (written.back().policy && zonePath != "observation")
+            errors.Fail(path, "a frozen policy is read by the observation alone: show its values there");
     }
     ReadEdges(zone, zonePath, index, written, errors);
 
@@ -456,6 +596,24 @@ std::size_t ValueOf(std::string const& source, std::string const& path, std::vec
     }
     std::string const digits = source.substr(dot + 1);
     std::size_t value = 0;
+    std::vector<std::string> const& names = blocks[from].names;
+    auto const named = std::find(names.begin(), names.end(), digits);
+    bool const presence = blocks[from].entities && digits == "present";
+    if (presence || (blocks[from].entities && named != names.end()))
+    {
+        if (std::size_t const known = find(source); known != blocks.size()) return known;
+        ComputeBlock block;
+        block.name = source;
+        block.type = presence ? ComputeType::SetPresent : ComputeType::Select;
+        if (!presence) block.indices = {static_cast<std::size_t>(named - names.begin())};
+        block.ports.push_back({"value", from, {}});
+        block.flag = presence || blocks[from].flag;
+        block.entities = blocks[from].entities;
+        block.capacity = blocks[from].capacity;
+        blocks.push_back(std::move(block));
+        places.emplace(source, blocks.size() - 1);
+        return blocks.size() - 1;
+    }
     auto const read = std::from_chars(digits.data(), digits.data() + digits.size(), value);
     if (read.ec != std::errc{} || read.ptr != digits.data() + digits.size() || std::to_string(value) != digits || value >= size)
         errors.Fail(path, "node '" + node + "' gives " + std::to_string(size) + (size == 1 ? " value" : " values") + ", numbered from 0: \"" + node + ".0\"");
@@ -468,9 +626,30 @@ std::size_t ValueOf(std::string const& source, std::string const& path, std::vec
     block.indices = {value};
     block.ports.push_back({"value", from, {}});
     block.flag = blocks[from].flag;
+    block.entities = blocks[from].entities;
+    block.capacity = blocks[from].capacity;
     blocks.push_back(std::move(block));
     places.emplace(source, blocks.size() - 1);
     return blocks.size() - 1;
+}
+
+/** @brief Whether the group is a set, from its fields: whose entities, and which field says who is there. */
+void ReadEntities(ComputeGroup& group, std::vector<ComputeBlock> const& blocks, std::string const& fieldsPath, ErrorReporter const& errors)
+{
+    for (std::size_t field = 0; field < group.fields.size(); ++field)
+    {
+        ComputeBlock const& block = blocks[group.fields[field].block];
+        if (!block.entities) continue;
+        std::string const path = ChildPath(fieldsPath, group.fields[field].name);
+        if (group.entities && blocks[*group.entities].signal != blocks[*block.entities].signal)
+            errors.Fail(path, "the entities of '" + blocks[*block.entities].name + "' are not those of '" + blocks[*group.entities].name
+                    + "': a group holds one set");
+        group.entities = block.entities;
+        group.capacity = block.capacity;
+        if (block.type != ComputeType::SetPresent) continue;
+        if (group.mask) errors.Fail(path, "the presence is already the value '" + group.fields[*group.mask].name + "'");
+        group.mask = field;
+    }
 }
 
 ComputeGroup ReadGroup(std::string const& name, Json const& value, std::string const& path, std::vector<ComputeBlock>& blocks,
@@ -510,18 +689,206 @@ ComputeGroup ReadGroup(std::string const& name, Json const& value, std::string c
         if (source.empty()) errors.Fail(fieldPath, "this value reads nothing: wire a block to it");
         group.fields.push_back({field, ValueOf(source, fieldPath, blocks, places, errors)});
     }
+    ReadEntities(group, blocks, fieldsPath, errors);
+    if (group.entities && !group.mask && (!written || (found->isSet && found->maskFeature)))
+        errors.Fail(fieldsPath, "a set says who is there: add a value that reads \"" + blocks[*group.entities].name + ".present\"");
     if (!written) return group;
-    if (found->isSet) errors.Fail(path, "the game writes a set of entities here: this version cannot replace it");
+    if (found->isSet && !group.entities) errors.Fail(path, "the game writes a set of entities here: its values come from a set");
+    if (!found->isSet && group.entities) errors.Fail(path, "the game writes the values of the agent here, not a set of entities");
+    if (found->isSet && group.capacity != found->capacity)
+        errors.Fail(path, "the game writes " + std::to_string(found->capacity) + " entities here, and '" + blocks[*group.entities].name + "' has "
+                + std::to_string(group.capacity));
     if (group.fields.size() != found->features)
         errors.Fail(fieldsPath, "the game writes " + std::to_string(found->features) + " values in this group, not " + std::to_string(group.fields.size()));
     for (std::size_t feature = 0; feature < found->featureNames.size(); ++feature)
         if (group.fields[feature].name != found->featureNames[feature])
             errors.Fail(ChildPath(fieldsPath, group.fields[feature].name),
                 "value " + std::to_string(feature + 1) + " of this group is '" + found->featureNames[feature] + "' in task.json");
+    if (group.mask != found->maskFeature)
+        errors.Fail(ChildPath(fieldsPath, group.fields[group.mask ? *group.mask : *found->maskFeature].name),
+            found->maskFeature ? "value " + std::to_string(*found->maskFeature + 1) + " of this group is the presence in task.json"
+                               : "the set of task.json has no presence");
     return group;
 }
 
+/** @brief The signals the blocks read, in the order of the catalog; the inputs then point into them. */
+std::vector<SignalSpec> SignalsRead(std::vector<ComputeBlock>& blocks, std::vector<std::size_t> const& outputs,
+    SignalCatalog const& catalog, std::string const& zonePath, char const* reader, ErrorReporter const& errors)
+{
+    std::vector<bool> used(blocks.size(), false);
+    for (ComputeBlock const& block : blocks)
+        for (ComputePort const& port : block.ports)
+            if (port.source) used[*port.source] = true;
+    for (std::size_t const output : outputs) used[output] = true;
+    std::set<std::size_t> read;
+    for (std::size_t block = 0; block < blocks.size(); ++block)
+    {
+        if (!used[block])
+            errors.Fail(zonePath + ".nodes." + blocks[block].name,
+                std::string("output is not used by any node or ") + reader + ": wire it, or remove the block");
+        if (blocks[block].type == ComputeType::Input) read.insert(blocks[block].signal);
+    }
+    std::vector<SignalSpec> signals;
+    std::map<std::size_t, std::size_t> place;
+    for (std::size_t const signal : read)
+    {
+        place[signal] = signals.size();
+        signals.push_back(catalog.signals[signal]);
+    }
+    for (ComputeBlock& block : blocks)
+        if (block.type == ComputeType::Input) block.signal = place.at(block.signal);
+    return signals;
+}
+
+/** @brief One more input for the blocks that remember: whether there was a step before, then what each of them kept. */
+void AddMemory(std::vector<ComputeBlock>& blocks, std::vector<SignalSpec>& signals, std::vector<ZoneInput>& inputs)
+{
+    SignalSpec memory;
+    memory.name = MemorySignal;
+    memory.kind = SignalKind::Vector;
+    for (ComputeBlock& block : blocks)
+    {
+        if (!Remembers(block.type)) continue;
+        block.signal = signals.size();
+        block.memory = memory.size;
+        memory.size += block.size * block.steps;
+    }
+    if (memory.size == 1) return;
+    signals.push_back(std::move(memory));
+    ZoneInput input;
+    input.moment = InputMoment::Memory;
+    input.name = MemorySignal;
+    inputs.push_back(std::move(input));
+}
+
+ZoneInput InputOf(SignalSpec const& signal, TaskSchema const& task)
+{
+    static std::map<std::string, InputMoment> const moments{{"signal", InputMoment::Now}, {"before", InputMoment::Before},
+        {"after", InputMoment::After}, {"action", InputMoment::Action}, {"command", InputMoment::Command},
+        {"previous", InputMoment::Previous}, {"episode", InputMoment::Start}, {"end", InputMoment::End}};
+    std::size_t const dot = signal.name.find('.');
+    ZoneInput input;
+    input.name = signal.name.substr(dot + 1);
+    input.moment = moments.at(signal.name.substr(0, dot));
+    if (input.moment != InputMoment::Action && input.moment != InputMoment::Command && input.moment != InputMoment::Previous) return input;
+    for (ActionGroup const& group : task.actions)
+        for (std::size_t component = 0; component < group.Size(); ++component)
+            if (group.componentNames[component] == input.name) input.component = group.offset + component;
+    return input;
+}
+
+ComputeActions ReadActions(Json const& zone, SignalCatalog const& game, TaskSchema const& task, ErrorReporter const& errors)
+{
+    ComputeActions actions;
+    detail::RequireObject(zone, "actions", errors);
+    if (zone.empty()) return actions;
+    detail::RequireKnownKeys(zone, {"nodes", "edges", "commands"}, "actions", errors);
+    SignalCatalog const catalog = ActionCatalog(game, task);
+    actions.blocks = ReadBlocks(zone, "actions",
+        {catalog, "\"action.<name>\", \"previous.<name>\", \"signal.<name>\" or \"episode.start\""}, errors);
+    std::string const commandsPath = "actions.commands";
+    if (!zone.contains("commands")) errors.Fail(commandsPath, "missing, e.g. { \"throttle\": \"limited\" }");
+    detail::RequireObject(zone.at("commands"), commandsPath, errors);
+    std::map<std::string, std::size_t> places;
+    for (std::size_t block = 0; block < actions.blocks.size(); ++block) places.emplace(actions.blocks[block].name, block);
+    std::vector<std::size_t> outputs;
+    for (auto const& [name, node] : zone.at("commands").items())
+    {
+        std::string const path = ChildPath(commandsPath, name);
+        ComputeCommand command;
+        command.name = name;
+        ActionGroup const* group = nullptr;
+        for (ActionGroup const& candidate : task.actions)
+            for (std::size_t component = 0; component < candidate.Size(); ++component)
+                if (candidate.componentNames[component] == name)
+                {
+                    group = &candidate;
+                    command.component = candidate.offset + component;
+                }
+        if (group == nullptr) errors.Fail(path, "task.json has no action '" + name + "'");
+        if (group->head != ActionHead::Gaussian) errors.Fail(path, "only a continuous action can be changed: this one is a choice");
+        std::string const from = detail::RequireString(node, path, errors);
+        if (from.empty()) errors.Fail(path, "this command reads nothing: wire a block to it");
+        command.block = ValueOf(from, path, actions.blocks, places, errors);
+        if (actions.blocks[command.block].entities)
+            errors.Fail(path, "'" + from + "' gives a value for each entity: gather them first, e.g. with a set_sum");
+        outputs.push_back(command.block);
+        actions.commands.push_back(std::move(command));
+    }
+    actions.signals = SignalsRead(actions.blocks, outputs, catalog, "actions", "command", errors);
+    for (SignalSpec const& signal : actions.signals) actions.inputs.push_back(InputOf(signal, task));
+    AddMemory(actions.blocks, actions.signals, actions.inputs);
+    return actions;
+}
+
+ComputeRewards ReadRewards(Json const& zone, SignalCatalog const& game, TaskSchema const& task, ErrorReporter const& errors)
+{
+    ComputeRewards rewards;
+    detail::RequireObject(zone, "rewards", errors);
+    if (zone.empty()) return rewards;
+    detail::RequireKnownKeys(zone, {"nodes", "edges", "channels"}, "rewards", errors);
+    SignalCatalog const catalog = RewardCatalog(game, task);
+    rewards.blocks = ReadBlocks(zone, "rewards",
+        {catalog, "\"before.<signal>\", \"after.<signal>\", \"action.<name>\", \"command.<name>\", \"previous.<name>\", \"end.terminated\" or \"end.truncated\""},
+        errors);
+    for (ComputeBlock const& block : rewards.blocks)
+        if (Remembers(block.type))
+            errors.Fail("rewards.nodes." + block.name, "a reward remembers nothing: read \"before.<signal>\", or show the value in the observation");
+    std::string const channelsPath = "rewards.channels";
+    if (!zone.contains("channels")) errors.Fail(channelsPath, "missing, e.g. { \"Speed\": { \"from\": \"speed\", \"weight\": 1 } }");
+    detail::RequireObject(zone.at("channels"), channelsPath, errors);
+    if (zone.at("channels").size() > LargestBlockCount) errors.Fail(channelsPath, "at most " + std::to_string(LargestBlockCount) + " rewards");
+    std::map<std::string, std::size_t> places;
+    for (std::size_t block = 0; block < rewards.blocks.size(); ++block) places.emplace(rewards.blocks[block].name, block);
+    std::vector<std::size_t> outputs;
+    for (auto const& [name, value] : zone.at("channels").items())
+    {
+        std::string const path = ChildPath(channelsPath, name);
+        if (!detail::IsIdentifier(name)) errors.Fail(path, "reward names are identifiers (letters, digits, '_'); put free text in \"label\"");
+        detail::RequireObject(value, path, errors);
+        detail::RequireKnownKeys(value, {"from", "replaces", "label", "weight", "potential"}, path, errors);
+        ComputeReward channel;
+        channel.name = name;
+        if (value.contains("replaces"))
+        {
+            if (!value.at("replaces").is_boolean()) errors.Fail(ChildPath(path, "replaces"), "expected true or false");
+            channel.replaces = value.at("replaces").get<bool>();
+        }
+        bool const written = std::any_of(task.rewards.begin(), task.rewards.end(), [&name](RewardChannel const& known) { return known.name == name; });
+        if (written && !channel.replaces)
+            errors.Fail(path, "the game gives this reward too (task.json): write \"replaces\": true to compute it, or take another name");
+        if (!written && channel.replaces) errors.Fail(ChildPath(path, "replaces"), "the game gives no reward '" + name + "' to replace (task.json)");
+        for (char const* key : {"label", "weight", "potential"})
+            if (channel.replaces && value.contains(key)) errors.Fail(ChildPath(path, key), "task.json says it for a reward of the game: remove it here");
+        channel.label = value.contains("label") ? detail::RequireString(value.at("label"), ChildPath(path, "label"), errors) : name;
+        if (channel.label.empty()) errors.Fail(ChildPath(path, "label"), "expected a non-empty string");
+        if (value.contains("weight")) channel.weight = detail::RequireFiniteNumber(value.at("weight"), ChildPath(path, "weight"), errors);
+        if (value.contains("potential"))
+        {
+            if (!value.at("potential").is_boolean()) errors.Fail(ChildPath(path, "potential"), "expected true or false");
+            channel.potential = value.at("potential").get<bool>();
+        }
+        std::string const fromPath = ChildPath(path, "from");
+        if (!value.contains("from")) errors.Fail(fromPath, "missing: the node that gives the points");
+        std::string const from = detail::RequireString(value.at("from"), fromPath, errors);
+        if (from.empty()) errors.Fail(fromPath, "this reward reads nothing: wire a block to it");
+        channel.block = ValueOf(from, fromPath, rewards.blocks, places, errors);
+        if (rewards.blocks[channel.block].entities)
+            errors.Fail(fromPath, "'" + from + "' gives a value for each entity: gather them first, e.g. with a set_sum");
+        outputs.push_back(channel.block);
+        rewards.channels.push_back(std::move(channel));
+    }
+    rewards.signals = SignalsRead(rewards.blocks, outputs, catalog, "rewards", "reward", errors);
+    for (SignalSpec const& signal : rewards.signals) rewards.inputs.push_back(InputOf(signal, task));
+    return rewards;
+}
+
 } // namespace
+
+bool Remembers(ComputeType type) noexcept
+{
+    return type == ComputeType::Delay || type == ComputeType::Change || type == ComputeType::Smooth || type == ComputeType::Total;
+}
 
 bool IsPolicyName(std::string const& name)
 {
@@ -574,10 +941,6 @@ ComputeSchema ParseCompute(std::string_view text, std::string_view sourceName, T
     Json const root = detail::ParseRootObject(text, errors);
     detail::RequireKnownKeys(root, {"schema", "signals", "observation", "rewards", "actions"}, "", errors);
     if (!root.contains("schema") || root.at("schema") != "ppokit.compute/1") errors.Fail("schema", "expected \"ppokit.compute/1\"");
-    for (char const* later : {"rewards", "actions"})
-        if (root.contains(later) && (!root.at(later).is_object() || !root.at(later).empty()))
-            errors.Fail(later, "this version computes observations only: remove this section");
-    if (native.maximumAgents > 1) errors.Fail("", "this version computes for one agent: task.json has a team");
     if (!root.contains("signals")) errors.Fail("signals", "missing: the signals the game describes");
     if (!root.contains("observation")) errors.Fail("observation", "missing required key");
 
@@ -586,7 +949,11 @@ ComputeSchema ParseCompute(std::string_view text, std::string_view sourceName, T
     Json const& zone = root.at("observation");
     detail::RequireObject(zone, "observation", errors);
     detail::RequireKnownKeys(zone, {"nodes", "edges", "groups"}, "observation", errors);
-    schema.blocks = ReadBlocks(zone, "observation", schema.catalog, errors);
+    SignalCatalog const readable = ObservationCatalog(schema.catalog, native);
+    schema.blocks = ReadBlocks(zone, "observation", {readable, "\"signal.<name>\" or \"previous.<action>\""}, errors);
+    for (ComputeBlock const& block : schema.blocks)
+        if (block.policy && native.maximumAgents > 1)
+            errors.Fail("observation.nodes." + block.name, "a frozen policy plays for one agent: task.json has a team");
 
     std::string const groupsPath = "observation.groups";
     if (!zone.contains("groups")) errors.Fail(groupsPath, "missing: the whole observation, in order, e.g. { \"flight\": \"native\" }");
@@ -604,13 +971,14 @@ ComputeSchema ParseCompute(std::string_view text, std::string_view sourceName, T
         std::string const path = ChildPath(groupsPath, name);
         if (!detail::IsIdentifier(name)) errors.Fail(path, "group names are identifiers (letters, digits, '_')");
         schema.groups.push_back(ReadGroup(name, value, path, schema.blocks, places, native, errors));
-        fields += schema.groups.back().fields.size();
+        fields += schema.groups.back().Size();
         // The rule of task.json: a value is known by its name alone.
         auto const written = std::find_if(native.observation.groups.begin(), native.observation.groups.end(),
             [&name](ObservationGroup const& candidate) { return candidate.name == name; });
         if (schema.groups.back().native && written != native.observation.groups.end() && !written->isSet)
             for (std::string const& feature : written->featureNames) takeName(feature, path);
-        for (ComputeField const& field : schema.groups.back().fields) takeName(field.name, ChildPath(ChildPath(path, "fields"), field.name));
+        for (ComputeField const& field : schema.groups.back().fields)
+            if (!schema.groups.back().entities) takeName(field.name, ChildPath(ChildPath(path, "fields"), field.name));
         if (fields > LargestValueCount) errors.Fail(path, "the computation gives more than " + std::to_string(LargestValueCount) + " values");
     }
     for (ObservationGroup const& group : native.observation.groups)
@@ -618,37 +986,104 @@ ComputeSchema ParseCompute(std::string_view text, std::string_view sourceName, T
             errors.Fail(groupsPath, "the game writes group '" + group.name + "' and it is not here: write \"" + group.name
                     + "\": \"native\" at its place, or compute it");
 
-    std::vector<bool> used(schema.blocks.size(), false);
-    for (ComputeBlock const& block : schema.blocks)
-        for (ComputePort const& port : block.ports)
-            if (port.source) used[*port.source] = true;
+    std::vector<std::size_t> outputs;
     for (ComputeGroup const& group : schema.groups)
-        for (ComputeField const& field : group.fields) used[field.block] = true;
-    std::set<std::size_t> read;
-    for (std::size_t block = 0; block < schema.blocks.size(); ++block)
+        for (ComputeField const& field : group.fields) outputs.push_back(field.block);
+    schema.signals = SignalsRead(schema.blocks, outputs, readable, "observation", "group", errors);
+    for (SignalSpec& signal : schema.signals)
     {
-        if (!used[block]) errors.Fail("observation.nodes." + schema.blocks[block].name, "output is not used by any node or group: wire it, or remove the block");
-        if (schema.blocks[block].type == ComputeType::Input) read.insert(schema.blocks[block].signal);
+        schema.inputs.push_back(InputOf(signal, native));
+        if (schema.inputs.back().moment == InputMoment::Now) signal.name = schema.inputs.back().name;
     }
-    std::map<std::size_t, std::size_t> place;
-    for (std::size_t const signal : read)
-    {
-        place[signal] = schema.signals.size();
-        schema.signals.push_back(schema.catalog.signals[signal]);
-    }
-    for (ComputeBlock& block : schema.blocks)
-        if (block.type == ComputeType::Input) block.signal = place.at(block.signal);
+    AddMemory(schema.blocks, schema.signals, schema.inputs);
+    if (root.contains("rewards")) schema.rewards = ReadRewards(root.at("rewards"), schema.catalog, native, errors);
+    if (root.contains("actions")) schema.actions = ReadActions(root.at("actions"), schema.catalog, native, errors);
     return schema;
+}
+
+namespace {
+
+void AddSignals(SignalCatalog& catalog, char const* moment, SignalCatalog const& game)
+{
+    for (SignalSpec signal : game.signals)
+    {
+        signal.name.insert(0, moment);
+        catalog.signals.push_back(std::move(signal));
+    }
+}
+
+void AddActions(SignalCatalog& catalog, char const* moment, TaskSchema const& task)
+{
+    for (ActionGroup const& group : task.actions)
+        for (std::string const& component : group.componentNames)
+        {
+            SignalSpec signal;
+            signal.name = moment + component;
+            // The choice of a categorical action is its number, from 0.
+            signal.kind = group.head == ActionHead::Bernoulli ? SignalKind::Flag : SignalKind::Number;
+            catalog.signals.push_back(std::move(signal));
+        }
+}
+
+void AddFlag(SignalCatalog& catalog, char const* name)
+{
+    SignalSpec signal;
+    signal.name = name;
+    signal.kind = SignalKind::Flag;
+    catalog.signals.push_back(std::move(signal));
+}
+
+} // namespace
+
+SignalCatalog ObservationCatalog(SignalCatalog const& game, TaskSchema const& task)
+{
+    SignalCatalog catalog;
+    AddSignals(catalog, "signal.", game);
+    AddActions(catalog, "previous.", task);
+    return catalog;
+}
+
+SignalCatalog ActionCatalog(SignalCatalog const& game, TaskSchema const& task)
+{
+    SignalCatalog catalog = ObservationCatalog(game, task);
+    AddActions(catalog, "action.", task);
+    AddFlag(catalog, "episode.start");
+    return catalog;
+}
+
+SignalCatalog RewardCatalog(SignalCatalog const& game, TaskSchema const& task)
+{
+    SignalCatalog catalog;
+    AddSignals(catalog, "before.", game);
+    AddSignals(catalog, "after.", game);
+    for (char const* moment : {"action.", "command.", "previous."}) AddActions(catalog, moment, task);
+    AddFlag(catalog, "end.terminated");
+    AddFlag(catalog, "end.truncated");
+    return catalog;
 }
 
 void RequireSignals(ComputeSchema const& compute, SignalCatalog const& library, std::string const& source)
 {
-    for (SignalSpec const& read : compute.signals)
+    std::vector<SignalSpec> signals;
+    auto const add = [&signals](std::vector<SignalSpec> const& read, std::vector<ZoneInput> const& inputs) {
+        for (std::size_t input = 0; input < inputs.size(); ++input)
+        {
+            if (!OfTheGame(inputs[input].moment)) continue;
+            signals.push_back(read[input]);
+            signals.back().name = inputs[input].name;
+        }
+    };
+    add(compute.signals, compute.inputs);
+    add(compute.rewards.signals, compute.rewards.inputs);
+    add(compute.actions.signals, compute.actions.inputs);
+    for (SignalSpec const& read : signals)
     {
         SignalSpec const* const described = library.Find(read.name);
         if (described == nullptr) throw std::runtime_error(source + ": the computation reads signal '" + read.name + "', which the game does not describe");
         if (described->SameAs(read)) continue;
-        std::string const what = described->kind != read.kind ? "kind" : described->size != read.size ? "size" : described->unit != read.unit ? "unit" : "names";
+        std::string const what = described->kind != read.kind ? "kind" : described->capacity != read.capacity ? "\"max\""
+            : read.capacity != 0 && described->names != read.names ? "names" : described->size != read.size ? "size" : described->unit != read.unit ? "unit"
+            : described->names != read.names ? "names" : "\"team\"";
         throw std::runtime_error(source + ": the " + what + " of signal '" + read.name + "' changed since the computation was written");
     }
 }

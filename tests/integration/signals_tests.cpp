@@ -10,6 +10,7 @@
 #include "ppokit/schema/compute_schema.hpp"
 #include "ppokit/schema/signal_catalog.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
@@ -17,6 +18,7 @@
 #include <filesystem>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <new>
 #include <string>
@@ -204,6 +206,40 @@ void TestHostSideChecks()
     CheckRefused([&] { SignalRow unknown(catalog, {"gone"}); }, {"gone"}, "a signal the game does not describe");
 }
 
+/** @brief A set as a library in C writes it: its values, and one byte for each entity. */
+void TestHostSideSets()
+{
+    auto const catalog = ppokit::schema::ParseSignalCatalog(R"({"schema": "ppokit.signals/1", "signals": [
+        {"name": "n", "kind": "number"}, {"name": "s", "kind": "set", "max": 3, "names": ["x", "y"]}]})", "signals");
+    SignalRow row(catalog, {"s", "n"}, 2);
+    std::uint8_t const both[]{1, 1};
+    auto const write = [&](std::vector<std::uint8_t> const& present, std::vector<double> const& values) {
+        row.Clear();
+        PpokitSignalBufferV1 const* const buffers = row.Buffers();
+        for (std::size_t agent = 0; agent < 2; ++agent)
+        {
+            auto const at = [&](PpokitSignalBufferV1 const& buffer) {
+                return reinterpret_cast<double*>(static_cast<unsigned char*>(buffer.values) + agent * buffer.rowBytes);
+            };
+            *at(buffers[0]) = 0.5;
+            std::copy(values.begin(), values.end(), at(buffers[1]));
+            std::copy(present.begin(), present.end(), buffers[1].present + agent * buffers[1].presentStride);
+        }
+    };
+    double const nan = std::numeric_limits<double>::quiet_NaN();
+    write({1, 0, 1}, {1, 2, nan, 9, 5, 6});
+    row.Collect(both);
+    std::vector<double> const expected{1, 2, 0, 0, 5, 6, 1, 0, 1, 0.5};
+    for (std::size_t agent = 0; agent < 2; ++agent)
+        Check(std::equal(expected.begin(), expected.end(), row.Row(agent)), "an entity that is not there gives 0, whatever was written");
+    write({1, 2, 0}, {1, 2, 3, 4});
+    CheckRefused([&] { row.Collect(both); }, {"'s' of agent 0", "2 for the presence of entity 1"}, "a presence of 2");
+    write({1, 0}, {1, 2});
+    CheckRefused([&] { row.Collect(both); }, {"'s'", "did not write"}, "a presence forgotten");
+    write({1, 1, 0}, {1, 2, 3});
+    CheckRefused([&] { row.Collect(both); }, {"'s'", "'y' for entity 1", "did not write"}, "a value forgotten");
+}
+
 void TestLibrariesWithoutSignals()
 {
     for (char const* path : {PPOKIT_PLAIN_C_GAME, PPOKIT_REACH_ENVIRONMENT})
@@ -229,8 +265,17 @@ void TestDescriptions()
         CheckRefused([&] { (void)ppokit::schema::ParseSignalCatalog("{\"schema\": \"ppokit.signals/1\", \"signals\": " + signals + "}", "lib"); },
             words, signals);
     };
-    for (char const* reserved : {"set", "image", "series", "text"})
+    for (char const* reserved : {"image", "series", "text"})
         refuse(R"([{"name": "camera", "kind": ")" + std::string(reserved) + R"(", "capacity": 3}])", {"camera", reserved, "this version"});
+    refuse(R"([{"name": "a", "kind": "set", "names": ["x"]}])", {"signals[0].max", "missing"});
+    refuse(R"([{"name": "a", "kind": "set", "max": 0, "names": ["x"]}])", {"signals[0].max"});
+    refuse(R"([{"name": "a", "kind": "set", "max": 4097, "names": ["x"]}])", {"signals[0].max"});
+    refuse(R"([{"name": "a", "kind": "set", "max": 2}])", {"signals[0].names", "missing"});
+    refuse(R"([{"name": "a", "kind": "set", "max": 2, "names": ["x", "x"]}])", {"signals[0].names[1]"});
+    refuse(R"([{"name": "a", "kind": "set", "max": 2, "names": ["x", "present"]}])", {"signals[0].names[1]", "take another name"});
+    refuse(R"([{"name": "a", "kind": "set", "max": 2, "names": ["x.y"]}])", {"signals[0].names[0]", "identifiers"});
+    refuse(R"([{"name": "a", "kind": "set", "max": 2, "names": ["x"], "unit": "m"}])", {"signals[0].unit"});
+    refuse(R"([{"name": "a", "kind": "number", "max": 2}])", {"signals[0].max"});
     refuse(R"([{"name": "a", "kind": "matrix"}])", {"signals[0].kind", "matrix"});
     refuse(R"([{"name": "a", "kind": "number"}, {"name": "a", "kind": "flag"}])", {"signals[1].name", "twice"});
     refuse(R"([{"name": "a b", "kind": "number"}])", {"signals[0].name"});
@@ -304,6 +349,7 @@ int main()
     TestGameWithSignals();
     TestFaultsOfAGame();
     TestHostSideChecks();
+    TestHostSideSets();
     TestLibrariesWithoutSignals();
     TestDescriptions();
     TestComputationOnAGame();

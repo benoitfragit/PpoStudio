@@ -30,6 +30,12 @@ FileTexts TextsOnDisk(std::vector<std::filesystem::path> const& files);
 /** @brief The texts of the .json files of `folder` (not of its subfolders); none when there is no such folder. */
 FileTexts JsonTextsOf(std::filesystem::path const& folder);
 
+/**
+ * @brief Adds a key and its text to project.json, whose text stays as it was written; nothing when the key is there.
+ * @throws std::runtime_error when the file cannot be read or written.
+ */
+void NameInProject(std::filesystem::path const& manifest, std::string const& key, std::string const& value);
+
 /** @brief Why a page with unsaved changes does not write over a file another program changed. */
 inline constexpr char ChangedOnDiskText[] = "the file changed on disk. Press Revert, then change it again.";
 

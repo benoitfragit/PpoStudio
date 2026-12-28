@@ -7,6 +7,7 @@
 #pragma once
 
 #include "settings_form.hpp"
+#include "stage_editor.hpp"
 #include "view_layout.hpp"
 
 #include "ppokit/editor/curriculum_document.hpp"
@@ -128,6 +129,12 @@ public:
     std::size_t CurriculumStageCount() const noexcept { return externalPlan_ ? externalPlan_->stages.size() : 0; }
     /** @brief Whether the Studio may change values of the curriculum the project declares. */
     bool CurriculumEditable() const noexcept;
+    /** @brief Names of the evaluation suites a stage may wait for: those that run during the training. */
+    void SetSuites(std::vector<std::string> suites) { suites_ = std::move(suites); }
+    /** @brief The controls that add, order and change the stages, for the tests. */
+    StageEditor const& Stages() const noexcept { return stageEditor_; }
+    /** @brief The curriculum as the page holds it, saved or not. */
+    nlohmann::ordered_json const& CurriculumDraft() const noexcept { return externalCurriculum_; }
     /** @brief Selects a stage of the curriculum ppokit-run executes, as a click on its button does. */
     void SelectCurriculumStage(std::size_t stage) noexcept;
     void DrawLearnerSettings() const;
@@ -170,8 +177,9 @@ private:
      *        (name and promotion are said above it), the whole entry for a list of gates.
      * @param entry The entry of the stage.
      * @param pointer JSON pointer of the entry in the curriculum file.
+     * @param editing Null when the stages cannot be changed here.
      */
-    void DrawStageEntry(nlohmann::ordered_json const& entry, nlohmann::ordered_json::json_pointer const& pointer);
+    void DrawStageEntry(nlohmann::ordered_json const& entry, nlohmann::ordered_json::json_pointer const& pointer, StageContext const* editing);
     /** @brief The values of the curriculum file that hold for every stage. */
     void DrawCurriculumRest();
     /** @brief What the last Save of the curriculum answered. */
@@ -191,7 +199,11 @@ private:
      * @param payload The "payload" of the stage.
      * @param pointer JSON pointer of the payload in the curriculum file.
      */
-    void DrawStagePayload(nlohmann::ordered_json const& payload, nlohmann::ordered_json::json_pointer const& pointer);
+    void DrawStagePayload(nlohmann::ordered_json const& payload, nlohmann::ordered_json::json_pointer const& pointer, StageContext const* editing);
+    /** @brief What the stage editor works on, in the common format while the page may be changed; nothing otherwise. */
+    std::optional<StageContext> Editing(std::size_t stage) const;
+    /** @brief Takes an edit of the stages when ppokit-run reads the result; Status() says why it does not. */
+    void TakeStageEdit(StageEdit edit);
     /** @brief Notes when the curriculum file was last written, for ReloadCurriculumIfChanged. */
     void RememberCurriculumFile();
     /** @brief Under the header of Environment: the search, the editable settings by group, then the whole file. */
@@ -237,8 +249,12 @@ private:
     /** @brief The plan ppokit-run reads from the curriculum file, or why it would refuse it. */
     std::optional<runtime::OrchestrationPlan> externalPlan_;
     std::string externalPlanError_;
+    StageEditor stageEditor_;
+    std::vector<std::string> suites_;
     /** @brief Stage shown on the page; the stage training is at until one is chosen. */
     std::optional<std::size_t> selectedStage_;
+    /** @brief The stage the last frame showed. */
+    std::size_t shownStage_ = 0;
     std::string externalProgressError_;
     /** @brief When the curriculum file read was last written; nothing when it could not be told. */
     std::optional<std::filesystem::file_time_type> externalWrittenAt_;

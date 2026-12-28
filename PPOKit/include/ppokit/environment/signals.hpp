@@ -23,8 +23,27 @@
  * }
  * @endcode
  *
+ * Things whose number changes are a set: a room for the most there can be, and the same named values for each.
+ *
+ * @code
+ * signals.Set("rocks", 12, {"x", "y"});
+ *
+ * auto rocks = out.Set("rocks");
+ * for (Rock const& rock : rocks_) rocks.Add({rock.x, rock.y});
+ * @endcode
+ *
  * Write repeats the names: an unknown name, another kind or another size stops the first step that meets it,
  * read or not. A signal that is read and that Write leaves out stops the step too, and is named.
+ *
+ * A team (Agents) writes the same signals for one agent at a time, and once those it shares:
+ *
+ * @code
+ * signals.Number("clock", "s").Team();
+ * signals.Number("fuel", "kg");
+ *
+ * void WriteTeam(ppokit::signals::Writer& out) const { out.Number("clock", clock_); }
+ * void Write(std::size_t agent, ppokit::signals::Writer& out) const { out.Number("fuel", planes_[agent].fuel); }
+ * @endcode
  */
 #pragma once
 
@@ -44,13 +63,14 @@
 
 namespace ppokit::signals {
 
-/** @brief What a signal holds. Sets, images, series and texts will follow; no game can describe one yet. */
+/** @brief What a signal holds. Images, series and texts will follow; no game can describe one yet. */
 enum class Kind : std::uint8_t
 {
     Number,
     Vector,
     Flag,
-    Category
+    Category,
+    Set
 };
 
 /** @brief The word of a kind, in the description and in the messages. */
@@ -64,6 +84,8 @@ inline char const* KindName(Kind kind) noexcept
         return "vector";
     case Kind::Flag:
         return "flag";
+    case Kind::Set:
+        return "set";
     case Kind::Category:
         break;
     }
@@ -84,6 +106,12 @@ public:
         help_ = std::move(text);
         return *this;
     }
+    /** @brief The same value for the whole team: WriteTeam writes it, once for all its agents. */
+    Entry& Team()
+    {
+        team_ = true;
+        return *this;
+    }
     /** @brief The names of the values of a vector, in order: one for each. */
     Entry& Names(std::initializer_list<char const*> values)
     {
@@ -95,6 +123,7 @@ public:
 
 private:
     friend class Catalog;
+    friend class SetWriter;
     friend class Writer;
     std::string name_;
     std::string unit_;
@@ -102,6 +131,7 @@ private:
     std::vector<std::string> names_;
     std::size_t size_;
     Kind kind_;
+    bool team_ = false;
 };
 
 /** @brief Filled by `static void Describe(Catalog&)`. The order of the calls is the order of the signals. */
@@ -126,8 +156,24 @@ public:
         entry.names_.assign(values.begin(), values.end());
         return entry;
     }
+    /** @brief At most `most` things, from none; each has one value, a `double`, for each name. */
+    Entry& Set(char const* name, std::size_t most, std::initializer_list<char const*> values)
+    {
+        if (most == 0 || values.size() == 0)
+            throw std::invalid_argument(std::string("signal '") + name + "': a set has room for one entity at least, and one value for each");
+        Entry& entry = Add(name, Kind::Set, most, "");
+        entry.names_.assign(values.begin(), values.end());
+        return entry;
+    }
 
     std::size_t Size() const noexcept { return entries_.size(); }
+
+    /** @brief For the SDK, when the class has no Agents. @throws std::invalid_argument naming a signal of a team. */
+    void RequireOneAgent() const
+    {
+        for (Entry const& entry : entries_)
+            if (entry.team_) throw std::invalid_argument("signal '" + entry.name_ + "' is for a team, and the class has no Agents: remove Team()");
+    }
 
     /** @brief The description "ppokit.signals/1"; empty without a signal. */
     std::string Json(bool beginStep) const
@@ -142,6 +188,7 @@ public:
             text += index == 0 ? "\n" : ",\n";
             text += "{\"name\":" + Quoted(entry.name_) + ",\"kind\":\"" + KindName(entry.kind_) + "\"";
             if (entry.kind_ == Kind::Vector) text += ",\"size\":" + std::to_string(entry.size_);
+            if (entry.kind_ == Kind::Set) text += ",\"max\":" + std::to_string(entry.size_);
             if (!entry.names_.empty())
             {
                 text += ",\"names\":[";
@@ -149,6 +196,7 @@ public:
                     text += (value == 0 ? "" : ",") + Quoted(entry.names_[value]);
                 text += "]";
             }
+            if (entry.team_) text += ",\"team\":true";
             if (!entry.unit_.empty()) text += ",\"unit\":" + Quoted(entry.unit_);
             if (!entry.help_.empty()) text += ",\"help\":" + Quoted(entry.help_);
             text += "}";
@@ -157,6 +205,7 @@ public:
     }
 
 private:
+    friend class SetWriter;
     friend class Writer;
 
     Entry& Add(char const* name, Kind kind, std::size_t size, char const* unit)
@@ -194,7 +243,35 @@ private:
     std::deque<Entry> entries_;
 };
 
-/** @brief Given to `void Write(Writer&) const`. Writing a signal nobody reads costs its name and nothing else. */
+class Writer;
+
+/** @brief The entities of one set, written in the order of their places. */
+class SetWriter final
+{
+public:
+    /** @brief One more entity, at the next place: its values in the order of the names, checked. */
+    void Add(std::initializer_list<double> values) { At(next_, values); }
+    /**
+     * @brief An entity that keeps its own place: those left out before it stay empty.
+     * @param place From 0, after the places already written.
+     */
+    void At(std::size_t place, std::initializer_list<double> values);
+
+private:
+    friend class Writer;
+    SetWriter(Writer const& writer, std::size_t signal, double* values, std::uint8_t* present)
+        : writer_(writer), signal_(signal), values_(values), present_(present)
+    {
+    }
+
+    Writer const& writer_;
+    std::size_t signal_;
+    double* values_;
+    std::uint8_t* present_;
+    std::size_t next_ = 0;
+};
+
+/** @brief Given to Write, and to WriteTeam. Writing a signal nobody reads costs its name and nothing else. */
 class Writer final
 {
 public:
@@ -240,7 +317,17 @@ public:
         if (place != nullptr) *static_cast<std::int32_t*>(place) = value;
     }
 
-    /** @brief For the SDK: nothing is written yet, and here is where to. */
+    /** @brief Empties the set, then takes its entities: `auto rocks = out.Set("rocks"); rocks.Add({x, y});` */
+    SetWriter Set(char const* name)
+    {
+        void* const place = Place(name, Kind::Set);
+        PpokitSignalBufferV1 const& buffer = buffers_[last_];
+        std::uint8_t* const present = place == nullptr ? nullptr : buffer.present + agent_ * buffer.presentStride;
+        for (std::size_t entity = 0; present != nullptr && entity < catalog_.entries_[last_].size_; ++entity) present[entity] = 0;
+        return SetWriter(*this, last_, static_cast<double*>(place), present);
+    }
+
+    /** @brief For the SDK: nothing is written yet, and here is where to. One agent writes all its signals from here to End. */
     void Begin(PpokitSignalBufferV1 const* buffers, std::size_t count)
     {
         RequireCount(count);
@@ -248,24 +335,45 @@ public:
         {
             if ((buffers[index].values != nullptr) != (wanted_[index] != 0))
                 Fail(catalog_.entries_[index].name_.c_str(), "is read without being selected, or selected without being read");
-            written_[index] = 0;
         }
         buffers_ = buffers;
-        last_ = count - 1;
+        Start(Part::One, 0);
     }
+    /** @brief For the SDK, after Begin: what comes until End is common to the team, then is that of one agent. */
+    void StartTeam() { Start(Part::Team, 0); }
+    void StartAgent(std::size_t agent) { Start(Part::Agent, agent); }
     /** @brief For the SDK: every signal that is read has a value of this step. @throws std::logic_error naming the first without. */
-    void End()
+    void End() const
     {
-        buffers_ = nullptr;
         for (std::size_t index = 0; index < written_.size(); ++index)
-            if (wanted_[index] != 0 && written_[index] == 0)
-                Fail(catalog_.entries_[index].name_.c_str(), "is described and read, but Write did not write it");
+            if (wanted_[index] != 0 && written_[index] == 0 && IsHere(catalog_.entries_[index]))
+                Fail(catalog_.entries_[index].name_.c_str(),
+                    std::string("is described and read, but ") + (part_ == Part::Team ? "WriteTeam" : "Write") + " did not write it");
     }
 
 private:
-    [[noreturn]] static void Fail(char const* name, std::string const& what)
+    friend class SetWriter;
+
+    /** @brief Whose signals are being written. */
+    enum class Part : std::uint8_t
     {
-        throw std::logic_error(std::string("signal '") + name + "' " + what);
+        One,
+        Team,
+        Agent
+    };
+
+    void Start(Part part, std::size_t agent)
+    {
+        part_ = part;
+        agent_ = agent;
+        last_ = written_.size() - 1;
+        for (std::uint8_t& written : written_) written = 0;
+    }
+    bool IsHere(Entry const& entry) const noexcept { return part_ == Part::One || entry.team_ == (part_ == Part::Team); }
+
+    [[noreturn]] void Fail(char const* name, std::string const& what) const
+    {
+        throw std::logic_error(std::string("signal '") + name + "' " + (part_ == Part::Agent ? "of agent " + std::to_string(agent_) + " " : "") + what);
     }
     void RequireCount(std::size_t count) const
     {
@@ -286,9 +394,13 @@ private:
         std::size_t const index = Find(name);
         Kind const described = catalog_.entries_[index].kind_;
         if (described != kind) Fail(name, std::string("is written as a ") + KindName(kind) + " and described as a " + KindName(described));
+        if (!IsHere(catalog_.entries_[index]))
+            Fail(name, part_ == Part::Team ? "is one of each agent: write it in Write(agent, out), or describe it with Team()"
+                                           : "is common to the team: write it in WriteTeam(out)");
         last_ = index;
         written_[index] = 1;
-        return buffers_[index].values;
+        PpokitSignalBufferV1 const& buffer = buffers_[index];
+        return buffer.values == nullptr ? nullptr : static_cast<unsigned char*>(buffer.values) + agent_ * buffer.rowBytes;
     }
 
     Catalog catalog_;
@@ -298,6 +410,24 @@ private:
     std::vector<std::uint8_t> written_;
     PpokitSignalBufferV1 const* buffers_ = nullptr;
     std::size_t last_ = 0;
+    std::size_t agent_ = 0;
+    Part part_ = Part::One;
 };
+
+inline void SetWriter::At(std::size_t place, std::initializer_list<double> values)
+{
+    Entry const& entry = writer_.catalog_.entries_[signal_];
+    if (place >= entry.size_)
+        writer_.Fail(entry.name_.c_str(), "is described for " + std::to_string(entry.size_) + " entities at most: one more is written");
+    if (place < next_) writer_.Fail(entry.name_.c_str(), "is written at place " + std::to_string(place) + " after a later one, or twice");
+    if (values.size() != entry.names_.size())
+        writer_.Fail(entry.name_.c_str(),
+            "is written with " + std::to_string(values.size()) + " values for an entity and described with " + std::to_string(entry.names_.size()));
+    next_ = place + 1;
+    if (values_ == nullptr) return;
+    double* to = values_ + place * values.size();
+    for (double const value : values) *to++ = value;
+    present_[place] = 1;
+}
 
 } // namespace ppokit::signals

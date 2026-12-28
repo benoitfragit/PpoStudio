@@ -1748,11 +1748,16 @@ void ComputesTheObservation(HeadlessImGui& imgui)
     Check(!view.Dirty() && HeadlessImGui::FrameText(view).find("Saved compute.json") != std::string::npos, "the page names the file it saved");
     Check(ReadFile(folder / "project.json") == "{\n  \"schema\": \"ppokit.project/1\",\n  \"compute\": \"compute.json\"\n}\n",
         "project.json names compute.json, and nothing else changes in it");
-    Check(ReadFile(folder / "network.json") == view.Document().GraphJson(), "the networks are kept");
+    Check(ReadFile(folder / "network.json") == ReadFile(source / "network.json"), "the networks keep their file, to the byte");
     std::string const saved = view.Document().ObservationJson();
     Check(saved == ReadFile(folder / "compute.json") && open().ObservationJson() == saved && open().Validate(game).valid,
         "the file read again is the same observation");
     Check(nlohmann::json::parse(open().LayoutJson()) == nlohmann::json::parse(view.Document().LayoutJson()), "with every block where it was left");
+
+    view.SetValues({{"place", {1.5, 9.0}}});
+    Check(HeadlessImGui::FrameText(view).find("1.5  9") != std::string::npos, "a block shows its value at the step chosen");
+    view.SetValues({});
+    Check(HeadlessImGui::FrameText(view).find("1.5  9") == std::string::npos && !view.Dirty(), "and nothing once the values are hidden");
 
     view.ShowGroup("observation.motion");
     Settle(imgui, view);
@@ -1780,6 +1785,98 @@ void ComputesTheObservation(HeadlessImGui& imgui)
     refused.Change("a group", [&game](editor::GraphDocument& document) { document.ComputeGroup("observation.motion", true, game); });
     Check(!refused.Save() && !std::filesystem::exists(folder / "compute.json") && !refused.ChangedOnDisk() && refused.Dirty(),
         "a save refused by project.json leaves no file");
+    std::filesystem::remove_all(folder);
+}
+
+/** @brief A reward made with the mouse: dragged from the panel, wired to a signal, weighted, saved; the other files keep their text. */
+void ComputesARewardWithTheMouse(HeadlessImGui& imgui)
+{
+    std::filesystem::path const source = PPOKIT_COMPUTED_FIXTURE;
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_studio_reward_tests";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    for (char const* file : {"network.json", "compute.json"}) std::filesystem::copy_file(source / file, folder / file);
+    std::ofstream(folder / "project.json") << "{ \"compute\": \"compute.json\" }\n";
+    std::string const taskText = ReadFile(source / "task.json");
+    schema::TaskSchema const game = schema::ParseTaskSchema(taskText, "task.json");
+    studio::GraphFiles const files{folder / "network.json", folder / "network.layout.json", folder / "compute.json", folder / "project.json"};
+    auto const open = [&] {
+        editor::GraphDocument document = editor::GraphDocument::Open(ReadFile(files.graph), ReadFile(files.layout));
+        document.OpenObservation(taskText, game, ReadFile(files.compute), ReadFile(files.layout));
+        return document;
+    };
+    std::string const network = ReadFile(files.graph);
+    std::string const compute = ReadFile(files.compute);
+    studio::GraphEditorView view(game, open(), files);
+    view.ShowNetwork(Network::Rewards);
+    Settle(imgui, view);
+    imgui.Chord(view, ImGuiKey_S);
+    Check(ReadFile(files.graph) == network && ReadFile(files.compute) == compute, "saving without a change keeps the files to the byte");
+
+    Click(imgui, view, view.LastHotspots().addBlock);
+    std::vector<std::string> families;
+    for (auto const& family : view.OfferedBlocks()) families.push_back(family.title);
+    Check(families.size() > 5 && families[0] == "Rewards" && families[1] == "Before the step" && families[2] == "After the step"
+            && families[3] == "Decided by the policy" && families[4] == "Received by the game" && families[5] == "Received at the step before"
+            && families[6] == "End of the episode",
+        "the panel offers a reward, then what it can read");
+    Drag(imgui, view, view.OfferCenter("New reward"), ImVec2(view.CanvasOrigin().x + 700.F, view.CanvasOrigin().y + 420.F));
+    Check(!view.LastValidation().valid && view.ValidationText().rfind("Reward reward_1, points: this reward reads nothing", 0) == 0,
+        "a new reward waits for its wire: " + view.ValidationText());
+    Drag(imgui, view, view.OfferCenter("after.speed"), ImVec2(view.CanvasOrigin().x + 300.F, view.CanvasOrigin().y + 420.F));
+    Drag(imgui, view, view.OutputCenter("speed"), view.InputCenter("reward.reward_1", editor::PointsPort));
+    Check(view.LastValidation().valid, "wired, it is a reward: " + view.LastValidation().message);
+    Settle(imgui, view);
+    DoubleClick(imgui, view, view.NodeCenter("reward.reward_1"));
+    Check(view.SettingsNode() == "reward.reward_1", "a double click opens its settings");
+    auto const type = [&](char const* item, char const* text) {
+        Click(imgui, view, view.ObservationSettings().Center(item));
+        imgui.Chord(view, ImGuiKey_A);
+        imgui.Type(view, text);
+        imgui.Press(view, ImGuiKey_Enter);
+        imgui.Frame(view);
+    };
+    type("weight", "0.25");
+    type("label", "Goes fast");
+    auto const channel = [&view] {
+        return nlohmann::ordered_json::parse(view.Document().ObservationJson()).at("rewards").at("channels").at("reward_1");
+    };
+    Check(channel() == nlohmann::ordered_json({{"from", "speed"}, {"weight", 0.25}, {"label", "Goes fast"}}), "its weight and its label are typed: " + channel().dump());
+    type("weight", "fast");
+    Check(channel().at("weight") == 0.25 && HeadlessImGui::FrameText(view).find("write one number") != std::string::npos, "a weight is a number");
+    imgui.Chord(view, ImGuiKey_S);
+    Check(!view.Dirty() && ReadFile(files.compute) == view.Document().ObservationJson() && ReadFile(files.graph) == network,
+        "Save writes compute.json, and the networks keep their text");
+    // The Task page saves another weight: the page takes it, with nothing to save.
+    std::string written = ReadFile(files.compute);
+    written.replace(written.find("0.25"), 4, "0.5");
+    std::ofstream(files.compute, std::ios::binary) << written;
+    view.TakeRewardWeight("reward_1", 0.5);
+    Check(!view.Dirty() && !view.ChangedOnDisk() && channel().at("weight") == 0.5, "a weight saved by another page is taken as saved");
+
+    // The actions of the same file: a limit between what the policy decides and what the game receives.
+    view.ShowNetwork(Network::Actions);
+    Settle(imgui, view);
+    Click(imgui, view, view.LastHotspots().addBlock);
+    families.clear();
+    for (auto const& family : view.OfferedBlocks()) families.push_back(family.title);
+    Check(families.size() > 4 && families[0] == "Signals" && std::find(families.begin(), families.end(), "Start of the episode") != families.end(),
+        "the panel offers what an action can read");
+    DoubleClick(imgui, view, view.NodeCenter("command.force"));
+    Click(imgui, view, view.ObservationSettings().Center("compute"));
+    Settle(imgui, view);
+    Check(!view.LastValidation().valid && view.ValidationText().rfind("Action force, value: ", 0) == 0, "an action waits for its wire: " + view.ValidationText());
+    view.Change("drew a limit", [](editor::GraphDocument& document) {
+        std::string const decided = document.AddSignal("action.force", {40, 40}, Network::Actions);
+        std::string const limit = document.AddComputation(ppokit::schema::ComputeType::Clamp, {260, 40}, Network::Actions);
+        document.Connect(Network::Actions, decided, limit, "value");
+        document.Connect(Network::Actions, limit, "command.force", editor::CommandPort);
+    });
+    Settle(imgui, view);
+    Check(view.LastValidation().valid, "wired, it is sent: " + view.LastValidation().message);
+    imgui.Chord(view, ImGuiKey_S);
+    Check(!view.Dirty() && ReadFile(files.compute).find("\"commands\"") != std::string::npos && ReadFile(files.compute).find("Goes fast") != std::string::npos,
+        "Save writes it beside the rewards");
     std::filesystem::remove_all(folder);
 }
 
@@ -1850,6 +1947,7 @@ int main(int argc, char** argv)
         TracksUnsavedChanges(imgui, blue);
         Saves(imgui, blue);
         ComputesTheObservation(imgui);
+        ComputesARewardWithTheMouse(imgui);
 #ifdef PPOKIT_TEST_COMPONENTS
         DrawsComponents(imgui);
 #endif

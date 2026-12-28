@@ -22,8 +22,10 @@ constexpr double FastestSpeed = 0.7;
 constexpr int EpisodeSteps = 24;
 #if defined(PPOKIT_BEACON_QUIET)
 constexpr std::size_t ObservationSize = 0;
+constexpr std::size_t RewardCount = 0;
 #else
 constexpr std::size_t ObservationSize = 3;
+constexpr std::size_t RewardCount = 1;
 #endif
 
 class Beacon final
@@ -59,21 +61,34 @@ public:
         Observe(observation);
     }
 
+#if defined(PPOKIT_BEACON_QUIET)
+    ppokit::runtime::StepEnd Step(float const* action, float* observation, float* /*world*/)
+    {
+        return Move(action, observation);
+    }
+#else
     ppokit::runtime::StepEnd Step(float const* action, float* observation, float* /*world*/, double* channels)
+    {
+        auto const end = Move(action, observation);
+        channels[0] = -weight_ * std::abs(beacon_ - cart_);
+        return end;
+    }
+
+    void SetWeights(double const* weights) { weight_ = weights[0]; }
+    void Weights(double* weights) const { weights[0] = weight_; }
+#endif
+
+private:
+    ppokit::runtime::StepEnd Move(float const* action, float* observation)
     {
         speed_ = std::clamp(speed_ + 0.2 * static_cast<double>(action[0]), -FastestSpeed, FastestSpeed);
         cart_ += speed_;
         ++step_;
-        channels[0] = -weight_ * std::abs(beacon_ - cart_);
         Observe(observation);
         if (std::abs(cart_) > 2.0 * Track) return ppokit::runtime::StepEnd::Terminated;
         return step_ == EpisodeSteps ? ppokit::runtime::StepEnd::Truncated : ppokit::runtime::StepEnd::Running;
     }
 
-    void SetWeights(double const* weights) { weight_ = weights[0]; }
-    void Weights(double* weights) const { weights[0] = weight_; }
-
-private:
     void Observe(float* observation) const
     {
         if constexpr (ObservationSize == 0) return;
@@ -86,10 +101,10 @@ private:
     double cart_ = 0.0;
     double beacon_ = 0.0;
     double speed_ = 0.0;
-    double weight_ = 1.0;
+    [[maybe_unused]] double weight_ = 1.0;
     int step_ = 0;
 };
 
 } // namespace
 
-PPOKIT_ENVIRONMENT(Beacon, "beacon", ObservationSize, 1, 1, 0)
+PPOKIT_ENVIRONMENT(Beacon, "beacon", ObservationSize, 1, RewardCount, 0)

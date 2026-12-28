@@ -7,14 +7,16 @@
 #include "ppokit/environment/environment_library.hpp"
 
 #include "ppokit/component/native_module.hpp"
-#include "ppokit/environment/episode_observation.hpp"
 #include "ppokit/environment/python_game.hpp"
+#include "ppokit/runtime/potential_shaping.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
 #include "python_environment.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <stdexcept>
 
 namespace ppokit::environment {
@@ -24,16 +26,6 @@ namespace {
 constexpr std::size_t ErrorCapacity = 1024;
 /** @brief Far above any description: a library that answers more is broken. */
 constexpr std::size_t LargestSignalDescription = std::size_t{16} << 20U;
-
-/** @brief Keep the public source and environment ABI unchanged for games that supply their own observations. */
-void ObserveAt(ObservationSource* source, EpisodeObservation::Phase phase, Environment& environment,
-    float const* written, std::uint8_t const* available, float* row)
-{
-    if (auto* episode = dynamic_cast<EpisodeObservation*>(source))
-        episode->ObserveAt(phase, environment, written, available, row);
-    else if (source)
-        source->Observe(environment, written, available, row);
-}
 
 /** @brief Finds one function of the C API, or says which is missing. */
 template<typename Function>
@@ -58,13 +50,15 @@ std::shared_ptr<EnvironmentLibrary const> EnvironmentLibrary::OpenFor(schema::Pr
 }
 
 std::shared_ptr<EnvironmentLibrary const> EnvironmentLibrary::OpenComputed(schema::Project const& project,
-    std::filesystem::path const& file, std::size_t observationSize, ObservationFactory factory)
+    std::filesystem::path const& file, ComputedSizes sizes, SourceFactory factory)
 {
     if (IsPythonGame(file))
         throw std::runtime_error(file.string() + ": a Python game describes no signals yet: remove \"compute\" from project.json");
     std::shared_ptr<EnvironmentLibrary> library = Load(file.string(), {}, project.environmentRunProfile);
-    library->info_.observationSize = static_cast<std::uint32_t>(observationSize);
-    library->observationFactory_ = std::move(factory);
+    library->info_.observationSize = static_cast<std::uint32_t>(sizes.observation);
+    library->info_.rewardChannels = static_cast<std::uint32_t>(sizes.rewardChannels);
+    library->computedChannels_ = std::move(sizes.channels);
+    library->sourceFactory_ = std::move(factory);
     return library;
 }
 
@@ -82,6 +76,7 @@ std::shared_ptr<EnvironmentLibrary> EnvironmentLibrary::Load(std::string const& 
     {
         library->OpenPython(reference, directory, requireRunProfile);
         library->writtenObservationSize_ = library->info_.observationSize;
+        library->writtenRewardChannels_ = library->info_.rewardChannels;
         return library;
     }
     library->path_ = component::ResolveNativeModule(reference, directory, "environment library");
@@ -92,6 +87,7 @@ std::shared_ptr<EnvironmentLibrary> EnvironmentLibrary::Load(std::string const& 
     Bind(module, "ppokit_environment_info", f.info, path);
     f.info(&library->info_);
     library->writtenObservationSize_ = library->info_.observationSize;
+    library->writtenRewardChannels_ = library->info_.rewardChannels;
     // The version first: a DLL of another ABI may lack functions of this one.
     if (library->info_.abi != PPOKIT_ENVIRONMENT_ABI)
     {
@@ -266,12 +262,23 @@ Environment::Environment(std::shared_ptr<EnvironmentLibrary const> library, std:
     {
         throw std::runtime_error(std::string("environment: ") + error.data());
     }
-    if (!library_->observationFactory_) return;
+    if (!library_->sourceFactory_) return;
     try
     {
-        source_ = library_->observationFactory_();
-        written_.resize(static_cast<std::size_t>(Info().agentCapacity) * library_->WrittenObservationSize());
+        source_ = library_->sourceFactory_();
+        std::size_t const agents = Info().agentCapacity;
+        written_.resize(agents * library_->WrittenObservationSize());
+        for (std::vector<std::uint8_t>* mask : {&present_, &acted_, &asked_}) mask->resize(agents);
         source_->Start(*this);
+        if (!library_->computedChannels_.empty())
+        {
+            weights_.resize(Info().rewardChannels);
+            points_.resize(agents * library_->computedChannels_.size());
+            Require(library_->Functions().weights(environment_, weights_.data()), "weights");
+            for (ComputedChannel const& computed : library_->computedChannels_)
+                if (computed.channel >= library_->WrittenRewardChannels()) weights_[computed.channel] = computed.weight;
+            SendWeights(weights_.data());
+        }
     }
     catch (...)
     {
@@ -286,9 +293,17 @@ float* Environment::Written(float* observations) noexcept
     return source_ ? written_.data() : observations;
 }
 
-void Environment::Observe(float* observations, std::uint8_t const* available)
+void Environment::Observe(float* observations, std::uint8_t const* available, StatePhase phase)
 {
-    if (source_) source_->Observe(*this, written_.data(), available, observations);
+    if (!source_) return;
+    present_.swap(acted_);
+    for (std::size_t agent = 0; agent < present_.size(); ++agent)
+    {
+        // The agent that plays alone is always there.
+        present_[agent] = available[agent] != 0 || present_.size() == 1 ? 1 : 0;
+        asked_[agent] = present_[agent] != 0 || (phase == StatePhase::Transition && !points_.empty() && acted_[agent] != 0) ? 1 : 0;
+    }
+    source_->Observe(phase, *this, written_.data(), present_.data(), asked_.data(), observations);
 }
 
 Environment::~Environment()
@@ -311,7 +326,8 @@ void Environment::Require(int code, char const* call) const
 void Environment::Reset(float* observations, std::uint8_t* available, float* world)
 {
     Require(library_->Functions().reset(environment_, Written(observations), available, world), "reset");
-    ObserveAt(source_.get(), EpisodeObservation::Phase::Reset, *this, written_.data(), available, observations);
+    if (source_) source_->NewEpisode();
+    Observe(observations, available, StatePhase::Reset);
 }
 
 void Environment::ResetEvaluation(std::uint32_t seed, std::uint32_t episode, std::uint32_t episodes,
@@ -320,7 +336,8 @@ void Environment::ResetEvaluation(std::uint32_t seed, std::uint32_t episode, std
     Require(library_->Functions().resetEvaluation(
                 environment_, seed, episode, episodes, Written(observations), available, world),
         "reset_evaluation");
-    ObserveAt(source_.get(), EpisodeObservation::Phase::Reset, *this, written_.data(), available, observations);
+    if (source_) source_->NewEpisode();
+    Observe(observations, available, StatePhase::Reset);
 }
 
 void Environment::ResetInference(std::uint32_t seed, std::uint32_t episode, std::uint32_t episodes,
@@ -329,13 +346,14 @@ void Environment::ResetInference(std::uint32_t seed, std::uint32_t episode, std:
     auto const reset = library_->Functions().resetInference;
     if (!reset) throw std::logic_error("project has no native inference reset");
     Require(reset(environment_, seed, episode, episodes, Written(observations), available, world), "reset_inference");
-    ObserveAt(source_.get(), EpisodeObservation::Phase::Reset, *this, written_.data(), available, observations);
+    if (source_) source_->NewEpisode();
+    Observe(observations, available, StatePhase::Reset);
 }
 
 void Environment::BeginStep(float* observations, std::uint8_t* available, float* world)
 {
     Require(library_->Functions().beginStep(environment_, Written(observations), available, world), "begin_step");
-    Observe(observations, available);
+    Observe(observations, available, StatePhase::Decision);
 }
 
 void Environment::EpisodeMetrics(double* metrics) const
@@ -348,25 +366,79 @@ runtime::StepEnd Environment::Step(float const* actions, float* observations, st
 {
     std::uint32_t end = 0;
     Require(library_->Functions().step(
-                environment_, actions, Written(observations), available, world, rewards, rewardChannels, &end),
+                environment_, source_ ? source_->Command(actions, present_.data()) : actions, Written(observations), available, world, rewards, rewardChannels, &end),
         "step");
-    ObserveAt(source_.get(), EpisodeObservation::Phase::Transition, *this, written_.data(), available, observations);
+    Observe(observations, available, StatePhase::Transition);
+    runtime::StepEnd ended = runtime::StepEnd::Running;
     switch (end)
     {
     case PPOKIT_STEP_RUNNING:
-        return runtime::StepEnd::Running;
+        break;
     case PPOKIT_STEP_TERMINATED:
-        return runtime::StepEnd::Terminated;
+        ended = runtime::StepEnd::Terminated;
+        break;
     case PPOKIT_STEP_TRUNCATED:
-        return runtime::StepEnd::Truncated;
+        ended = runtime::StepEnd::Truncated;
+        break;
     default:
         throw std::runtime_error("environment step: unknown end " + std::to_string(end));
     }
+    if (!points_.empty()) Reward(ended, rewards, rewardChannels);
+    return ended;
+}
+
+void Environment::Reward(runtime::StepEnd end, double* rewards, double* rewardChannels)
+{
+    std::size_t const written = library_->WrittenRewardChannels();
+    std::size_t const channels = weights_.size();
+    std::vector<ComputedChannel> const& computed = library_->computedChannels_;
+    std::size_t const agents = acted_.size();
+    // The library wrote rows of its own channels: from the last one, each takes its place among the wider rows.
+    for (std::size_t agent = agents; written != channels && --agent > 0;)
+        std::copy_backward(rewardChannels + agent * written, rewardChannels + (agent + 1) * written, rewardChannels + agent * channels + written);
+    for (std::size_t agent = 0; agent < agents; ++agent)
+    {
+        double const* const row = rewardChannels + agent * channels;
+        double given = 0.0;
+        double magnitude = 1.0;
+        for (std::size_t channel = 0; channel < written; ++channel)
+        {
+            given += row[channel];
+            magnitude += std::abs(row[channel]);
+        }
+        // A game that adds in float is as far from them as PotentialShaping allows. A game may bound its total: the bound would hold for its own rewards alone, without a word.
+        if (std::abs(given - rewards[agent]) > runtime::PotentialShaping::ChannelSumTolerance * magnitude)
+            throw std::runtime_error("the game bounds its total reward (" + std::to_string(rewards[agent]) + " for channels that add up to "
+                + std::to_string(given) + "): it cannot be mixed with rewards computed in Studio");
+    }
+    source_->Reward(acted_.data(), end, points_.data());
+    for (std::size_t agent = 0; agent < agents; ++agent)
+    {
+        double* const row = rewardChannels + agent * channels;
+        for (std::size_t index = 0; index < computed.size(); ++index)
+        {
+            std::size_t const channel = computed[index].channel;
+            row[channel] = acted_[agent] != 0 ? weights_[channel] * points_[agent * computed.size() + index] : 0.0;
+        }
+        double total = 0.0;
+        for (std::size_t channel = 0; channel < channels; ++channel) total += row[channel];
+        rewards[agent] = total;
+    }
+}
+
+void Environment::SendWeights(double const* weights)
+{
+    std::vector<double> sent(weights, weights + library_->WrittenRewardChannels());
+    for (ComputedChannel const& computed : library_->computedChannels_)
+        if (computed.channel < sent.size()) sent[computed.channel] = 0.0;
+    Require(library_->Functions().setWeights(environment_, sent.data()), "set_weights");
 }
 
 void Environment::Teacher(float* action)
 {
     if (!library_->HasTeacher()) throw std::logic_error("this environment has no teacher");
+    if (source_ && source_->ChangesActions())
+        throw std::runtime_error("the teacher gives what the game receives, but compute.json changes the actions: empty its \"actions\" to learn from the teacher");
     Require(library_->Functions().teacher(environment_, action), "teacher");
 }
 
@@ -386,12 +458,19 @@ void Environment::WriteSignals(std::uint8_t const* available, PpokitSignalBuffer
 
 void Environment::SetWeights(double const* weights)
 {
+    if (!points_.empty())
+    {
+        SendWeights(weights);
+        std::copy_n(weights, weights_.size(), weights_.begin());
+        return;
+    }
     Require(library_->Functions().setWeights(environment_, weights), "set_weights");
 }
 
 void Environment::Weights(double* weights) const
 {
     Require(library_->Functions().weights(environment_, weights), "weights");
+    for (ComputedChannel const& computed : library_->computedChannels_) weights[computed.channel] = weights_[computed.channel];
 }
 
 void Environment::SetLearning(bool learning)

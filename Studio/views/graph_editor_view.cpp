@@ -12,6 +12,7 @@
  */
 #include "graph_editor_view.hpp"
 
+#include "episode_values_panel.hpp"
 #include "file_dialogs.hpp"
 #include "studio_icons.hpp"
 #include "studio_theme.hpp"
@@ -51,6 +52,8 @@ constexpr float StatusLines = 3.5F;
 /** @brief Height of a block of the Blocks panel, and radius of its pins, in text lines. */
 constexpr float MiniBlockLines = 2.F;
 constexpr float MiniPinInLines = 0.2F;
+/** @brief Shortest move of a block that counts, in pixels. */
+constexpr float SmallestMove = 0.01F;
 /** @brief Distance to a wire under which a point is on it, in pixels. */
 constexpr float WireReach = 9.F;
 /** @brief Segments used to follow the curve of a wire when looking for the one under a point. */
@@ -323,6 +326,17 @@ bool OffersComponent(Network network, component::ComponentRef const& component) 
     return component.manifest->capabilities.observer == (network == Network::Observers);
 }
 
+/** @brief The family of an input of a drawing of compute.json: when it is read. */
+char const* MomentCategory(std::string const& input)
+{
+    static std::map<std::string, char const*> const categories{{"after", "After the step"}, {"before", "Before the step"},
+        {"action", "Decided by the policy"}, {"command", "Received by the game"}, {"previous", "Received at the step before"},
+        {"episode", "Start of the episode"}, {"end", "End of the episode"}};
+    std::size_t const dot = input.find('.');
+    auto const found = categories.find(dot == std::string::npos ? std::string() : input.substr(0, dot));
+    return found == categories.end() ? SignalCategory : found->second;
+}
+
 bool IsHead(schema::BlockType type) noexcept
 {
     return type == schema::BlockType::GaussianHead || type == schema::BlockType::BernoulliHead
@@ -335,7 +349,7 @@ bool IsHead(schema::BlockType type) noexcept
  */
 bool HasOutputPin(Network network, editor::EditorNode const& node, editor::BlockInfo const* info) noexcept
 {
-    if (network == Network::Observation)
+    if (editor::IsComputation(network))
     {
         return !editor::IsGroup(node);
     }
@@ -411,11 +425,14 @@ std::string ShapeText(editor::Validation const& validation, Network network, std
     {
         return {};
     }
-    if (network == Network::Observation)
+    if (editor::IsComputation(network))
     {
-        auto const values = validation.observationValues.find(node);
-        if (values == validation.observationValues.end()) return {};
-        return std::to_string(values->second.size()) + (values->second.size() == 1 ? " value" : " values");
+        auto const& known = validation.ValuesOf(network);
+        auto const values = known.find(node);
+        if (values == known.end()) return {};
+        std::string const count = std::to_string(values->second.size()) + (values->second.size() == 1 ? " value" : " values");
+        auto const set = validation.SetsOf(network).find(node);
+        return set == validation.SetsOf(network).end() ? count : std::to_string(set->second) + " x " + count;
     }
     auto const& shapes = network == Network::Actor ? validation.actorShapes : validation.criticShapes;
     auto const shape = shapes.find(node);
@@ -425,15 +442,16 @@ std::string ShapeText(editor::Validation const& validation, Network network, std
 /** @brief Whether the last validation knows the output of `node` as a set (a select reads what it gives). */
 bool GivesASet(editor::Validation const& validation, Network network, std::string const& node)
 {
+    if (editor::IsComputation(network)) return validation.SetsOf(network).count(node) != 0;
     auto const& shapes = network == Network::Critic ? validation.criticShapes : validation.actorShapes;
     auto const shape = shapes.find(node);
-    return network != Network::Observers && network != Network::Observation && shape != shapes.end() && shape->second.kind == graph::SignalKind::Set;
+    return network != Network::Observers && shape != shapes.end() && shape->second.kind == graph::SignalKind::Set;
 }
 
 /** @brief How to read the output of a node that lays it out ("8 filters x 36 positions"), or nothing. */
 std::string LayoutText(editor::Validation const& validation, Network network, std::string const& node)
 {
-    if (network == Network::Observers || network == Network::Observation)
+    if (network == Network::Observers || editor::IsComputation(network))
     {
         return {};
     }
@@ -541,10 +559,16 @@ GraphEditorView::GraphEditorView(schema::TaskSchema task, editor::GraphDocument 
     savedGraph_ = document_.GraphJson();
     savedLayout_ = document_.LayoutJson();
     savedObservation_ = document_.ObservationJson(false);
-    auto const& computed = document_.At(Network::Observation).nodes;
-    auto const group = std::find_if(computed.begin(), computed.end(),
-        [](editor::EditorNode const& node) { return node.type == editor::ComputedGroupType; });
-    if (computed.size() > ReadableNodes && group != computed.end()) shownGroup_ = group->name;
+    for (Network const network : {Network::Observation, Network::Rewards, Network::Actions})
+    {
+        auto const& computed = document_.At(network).nodes;
+        auto const group = std::find_if(computed.begin(), computed.end(),
+            [](editor::EditorNode const& node) {
+                return node.type == editor::ComputedGroupType || node.type == editor::ComputedRewardType
+                    || node.type == editor::ComputedCommandType;
+            });
+        if (computed.size() > ReadableNodes && group != computed.end()) shownGroups_[static_cast<std::size_t>(network)] = group->name;
+    }
     onDisk_ = ReadFiles();
 }
 
@@ -606,6 +630,30 @@ void GraphEditorView::DrawNetworkTabs()
         }
         ImGui::SameLine();
     }
+    if (document_.OffersRewards())
+    {
+        if (ToggleChip("Rewards", network_ == Network::Rewards, "The points the agent learns from."))
+        {
+            ShowNetwork(Network::Rewards);
+        }
+        ImGui::SameLine();
+    }
+    else if (network_ == Network::Rewards)
+    {
+        ShowNetwork(Network::Observation); // Undone: nothing is left to show there.
+    }
+    if (document_.OffersActions())
+    {
+        if (ToggleChip("Actions", network_ == Network::Actions, "What the game receives, from what the policy decides: a filter, a limit, a mix."))
+        {
+            ShowNetwork(Network::Actions);
+        }
+        ImGui::SameLine();
+    }
+    else if (network_ == Network::Actions)
+    {
+        ShowNetwork(Network::Observation); // Undone, or the actions of the game changed.
+    }
     if (ToggleChip("Actor", network_ == Network::Actor, "Policy network: reads the observation, ends in the action heads."))
     {
         ShowNetwork(Network::Actor);
@@ -626,7 +674,7 @@ void GraphEditorView::DrawNetworkTabs()
     DrawZoomControls();
     ImGui::SameLine(0.F, ImGui::GetFontSize());
     ImGui::AlignTextToFramePadding();
-    std::filesystem::path const& file = network_ == Network::Observation ? files_.compute : files_.graph;
+    std::filesystem::path const& file = editor::IsComputation(network_) ? files_.compute : files_.graph;
     ImGui::TextColored(MutedText, "%s", file.empty() ? "(unsaved graph)" : file.filename().string().c_str());
 }
 
@@ -662,7 +710,7 @@ void GraphEditorView::DrawToolbar()
         hotspots_.teamCritic = ItemCenter();
         ItemTooltip("What this critic sees of the whole team.");
     }
-    if (network_ == Network::Observation)
+    if (editor::IsComputation(network_))
     {
         ImGui::SameLine(0.F, ImGui::GetFontSize());
         DrawGroupChoice();
@@ -836,8 +884,8 @@ void GraphEditorView::FindShown()
 {
     hidden_.clear();
     editor::NetworkDocument const& drawing = document_.At(network_);
-    if (network_ != Network::Observation || shownGroup_.empty()) return;
-    if (FindNode(shownGroup_) == nullptr)
+    if (!editor::IsComputation(network_) || ShownGroup().empty()) return;
+    if (FindNode(ShownGroup()) == nullptr)
     {
         // Renamed, removed or undone: everything is shown again.
         ShowGroup({});
@@ -846,19 +894,19 @@ void GraphEditorView::FindShown()
     std::set<std::string> elsewhere;
     for (editor::EditorNode const& node : drawing.nodes)
     {
-        if (!editor::IsGroup(node) || node.name == shownGroup_) continue;
+        if (!editor::IsGroup(node) || node.name == ShownGroup()) continue;
         for (std::string& name : editor::NodesBehind(drawing, node.name)) elsewhere.insert(std::move(name));
     }
     // What feeds no group yet is being built: it stays in view.
-    for (std::string const& name : editor::NodesBehind(drawing, shownGroup_)) elsewhere.erase(name);
+    for (std::string const& name : editor::NodesBehind(drawing, ShownGroup())) elsewhere.erase(name);
     for (editor::EditorNode const& node : drawing.nodes) hidden_.push_back(elsewhere.count(node.name) != 0);
 }
 
 void GraphEditorView::ShowGroup(std::string group)
 {
-    if (group == shownGroup_) return;
-    shownGroup_ = std::move(group);
-    int const index = NetworkIndex(Network::Observation);
+    if (group == ShownGroup() || !editor::IsComputation(network_)) return;
+    int const index = NetworkIndex(network_);
+    shownGroups_[static_cast<std::size_t>(index)] = std::move(group);
     positionsStale_[index] = true;
     fitPending_[index] = true;
     extents_[index].known = false;
@@ -869,18 +917,24 @@ void GraphEditorView::ShowGroup(std::string group)
 
 void GraphEditorView::DrawGroupChoice()
 {
+    bool const rewards = network_ == Network::Rewards;
+    bool const actions = network_ == Network::Actions;
+    char const* const all = rewards ? "All rewards" : actions ? "All actions" : "All groups";
+    std::string const shown = ShownGroup();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * GroupChoiceInEms);
-    if (ImGui::BeginCombo("##group", shownGroup_.empty() ? "All groups" : editor::GroupName(shownGroup_).c_str()))
+    if (ImGui::BeginCombo("##group", shown.empty() ? all : editor::GroupName(shown).c_str()))
     {
-        if (ImGui::Selectable("All groups", shownGroup_.empty())) ShowGroup({});
-        for (editor::EditorNode const& node : document_.At(Network::Observation).nodes)
+        if (ImGui::Selectable(all, shown.empty())) ShowGroup({});
+        for (editor::EditorNode const& node : document_.At(network_).nodes)
         {
-            if (editor::IsGroup(node) && ImGui::Selectable(editor::GroupName(node.name).c_str(), node.name == shownGroup_)) ShowGroup(node.name);
+            if (editor::IsGroup(node) && ImGui::Selectable(editor::GroupName(node.name).c_str(), node.name == shown)) ShowGroup(node.name);
         }
         ImGui::EndCombo();
     }
     hotspots_.groupChoice = ItemCenter();
-    ItemTooltip("Show one group of the observation, with the blocks that compute it.");
+    ItemTooltip(rewards ? "Show one reward, with the blocks that compute it."
+            : actions   ? "Show one action, with the blocks that compute it."
+                        : "Show one group of the observation, with the blocks that compute it.");
 }
 
 void GraphEditorView::ApplySelectionRequests()
@@ -1176,7 +1230,7 @@ float GraphEditorView::Zoom() const noexcept
 void GraphEditorView::DrawNode(std::size_t index)
 {
     editor::EditorNode const& node = document_.At(network_).nodes[index];
-    bool const observation = network_ == Network::Observation;
+    bool const observation = editor::IsComputation(network_);
     editor::BlockInfo const* const info = observation ? nullptr : editor::FindBlock(node.type);
     bool const faulty = validation_.network == network_ && validation_.node == node.name;
     if (faulty)
@@ -1246,6 +1300,8 @@ void GraphEditorView::DrawNode(std::size_t index)
     {
         std::string const note = ObservationNote(node, game_);
         if (!note.empty()) ImGui::TextDisabled("%s", note.c_str());
+        auto const values = values_.find(node.name);
+        if (values != values_.end()) ImGui::TextColored(PrimaryAccent, "%s", ShortValues(values->second).c_str());
     }
     std::string const layout = LayoutText(validation_, network_, node.name);
     if (!layout.empty())
@@ -1310,7 +1366,8 @@ void GraphEditorView::TrackDrags()
         if (!Shown(index)) continue;
         ImVec2 const position = ImNodes::GetNodeGridSpacePos(static_cast<int>(index) + 1);
         editor::Position const stored = network.nodes[index].position;
-        if (position.x != stored.x * zoom || position.y != stored.y * zoom)
+        // A click alone moves a block by a rounding of its position: that is no move.
+        if (std::abs(position.x - stored.x * zoom) > SmallestMove || std::abs(position.y - stored.y * zoom) > SmallestMove)
         {
             document_.MoveNode(network_, network.nodes[index].name, {position.x / zoom, position.y / zoom});
         }
@@ -1640,7 +1697,7 @@ void GraphEditorView::SetCategoryCollapsed(std::string const& category, bool col
 
 std::vector<GraphEditorView::BlockOffer> GraphEditorView::Offers() const
 {
-    if (network_ == Network::Observation)
+    if (editor::IsComputation(network_))
     {
         return ObservationOffers();
     }
@@ -1687,22 +1744,24 @@ std::vector<GraphEditorView::BlockOffer> GraphEditorView::Offers() const
 std::vector<GraphEditorView::BlockOffer> GraphEditorView::ObservationOffers() const
 {
     std::vector<BlockOffer> offers;
-    // The library computes the observation of one agent.
-    if (game_.maximumAgents > 1) return offers;
-    for (schema::SignalSpec const& signal : document_.Signals().signals)
+    if (!document_.ComputationRefusal().empty()) return offers;
+    bool const rewards = network_ == Network::Rewards;
+    for (schema::SignalSpec const& signal : document_.InputsOf(network_).signals)
     {
         if (signal.kind == schema::SignalKind::Category) continue;
         BlockOffer offer;
-        offer.category = SignalCategory;
+        offer.category = MomentCategory(signal.name);
         offer.title = signal.name;
         offer.help = SignalText(signal);
         offer.signal = true;
         offer.output = true;
         offers.push_back(std::move(offer));
     }
-    if (offers.empty()) return offers;
     for (editor::ComputeInfo const& info : editor::ComputeCatalog())
     {
+        // A reward has "before" and "after" instead.
+        if (rewards && schema::Remembers(info.type)) continue;
+        if (info.type == schema::ComputeType::Policy && (network_ != Network::Observation || game_.maximumAgents > 1)) continue;
         BlockOffer offer;
         offer.category = info.category;
         offer.title = info.title;
@@ -1712,12 +1771,15 @@ std::vector<GraphEditorView::BlockOffer> GraphEditorView::ObservationOffers() co
         offer.output = true;
         offers.push_back(std::move(offer));
     }
+    // The game says which actions it has.
+    if (network_ == Network::Actions) return offers;
     BlockOffer group;
-    group.category = "Observation";
-    group.title = "New group";
-    group.help = "Values the networks can read together. Drop a wire on its + to add them.";
+    group.category = rewards ? "Rewards" : "Observation";
+    group.title = rewards ? "New reward" : "New group";
+    group.help = rewards ? "Points given at each step, multiplied by a weight." : "Values the networks can read together. Drop a wire on its + to add them.";
     group.input = true;
-    offers.push_back(std::move(group));
+    // First in the rewards, whose list of signals is twice as long.
+    offers.insert(rewards ? offers.begin() : offers.end(), std::move(group));
     return offers;
 }
 
@@ -1742,7 +1804,7 @@ std::vector<GraphEditorView::OfferedCategory> GraphEditorView::OfferedBlocks() c
     }
     bool const hasCustom = std::any_of(categories.begin(), categories.end(),
         [](OfferedCategory const& category) { return category.title == CustomCategory; });
-    if (search.empty() && !hasCustom && network_ != Network::Observation)
+    if (search.empty() && !hasCustom && !editor::IsComputation(network_))
     {
         // Listed even when empty: it is where a component library is added.
         categories.push_back({CustomCategory, false, {}});
@@ -1757,10 +1819,11 @@ std::vector<GraphEditorView::OfferedCategory> GraphEditorView::OfferedBlocks() c
 
 std::string GraphEditorView::AddOffered(BlockOffer const& offer, editor::Position position)
 {
-    if (network_ == Network::Observation)
+    if (editor::IsComputation(network_))
     {
-        if (offer.signal) return document_.AddSignal(offer.title, position);
-        return offer.computation ? document_.AddComputation(*offer.computation, position) : document_.AddGroup(position);
+        if (offer.signal) return document_.AddSignal(offer.title, position, network_);
+        if (offer.computation) return document_.AddComputation(*offer.computation, position, network_);
+        return network_ == Network::Rewards ? document_.AddReward(position) : document_.AddGroup(position);
     }
     if (offer.component != nullptr)
     {
@@ -1879,7 +1942,7 @@ void GraphEditorView::DrawPanel()
     if (page.kind == Panel::Settings)
     {
         editor::EditorNode const* const node = FindNode(page.node);
-        bool const observation = network_ == Network::Observation;
+        bool const observation = editor::IsComputation(network_);
         editor::BlockInfo const* const info = node != nullptr && !observation ? editor::FindBlock(node->type) : nullptr;
         title = observation && node != nullptr ? ObservationTitle(*node) : info != nullptr ? info->title : (node != nullptr ? node->type : page.node);
     }
@@ -1922,11 +1985,6 @@ void GraphEditorView::DrawPanel()
 
 void GraphEditorView::DrawBlocksPage()
 {
-    if (network_ == Network::Observation && game_.maximumAgents > 1)
-    {
-        MutedWrapped("Observation blocks, including frozen policies, require a single agent. This project has a team.");
-        return;
-    }
     ImGui::SetNextItemWidth(-std::numeric_limits<float>::min());
     ImGui::InputTextWithHint("##search", "Search blocks\xE2\x80\xA6", blockSearch_.data(), blockSearch_.size());
     std::vector<BlockOffer> const offers = Offers();
@@ -1941,6 +1999,7 @@ void GraphEditorView::DrawBlocksPage()
     {
         blocksScroll_ = ImGui::GetScrollY();
     }
+    if (offers.empty() && editor::IsComputation(network_)) MutedWrapped(document_.ComputationRefusal().c_str());
     for (OfferedCategory const& category : OfferedBlocks())
     {
         DrawCategoryTitle(category);
@@ -2049,10 +2108,10 @@ void GraphEditorView::DrawSettingsPage(PanelPage const& page)
     {
         return;
     }
-    editor::BlockInfo const* const info = network_ == Network::Observation ? nullptr : editor::FindBlock(node->type);
-    if (network_ == Network::Observation)
+    editor::BlockInfo const* const info = editor::IsComputation(network_) ? nullptr : editor::FindBlock(node->type);
+    if (editor::IsComputation(network_))
     {
-        std::string const help = ObservationHelp(*node, document_.Signals());
+        std::string const help = ObservationHelp(*node, document_.InputsOf(network_));
         if (!help.empty()) MutedWrapped(help.c_str());
     }
     else if (info != nullptr)
@@ -2075,14 +2134,14 @@ void GraphEditorView::DrawSettingsPage(PanelPage const& page)
 
 void GraphEditorView::DrawNodeEditing(editor::EditorNode const& node)
 {
-    bool const observation = network_ == Network::Observation;
+    bool const observation = editor::IsComputation(network_);
     std::string const shown = observation ? editor::GroupName(node.name) : node.name;
     if (std::string(renameBuffer_.data()) != shown && !ImGui::IsAnyItemActive())
     {
         CopyToBuffer(renameBuffer_, shown);
     }
     // The groups of the game have the names of task.json.
-    bool const named = observation && editor::IsGroup(node) && (node.type == editor::GameGroupType || editor::Replaces(node));
+    bool const named = observation && editor::IsGroup(node) && (document_.OwnedByGame(node) || (!editor::IsReward(node) && editor::Replaces(node)));
     ImGui::BeginDisabled(named);
     bool const rename = ImGui::InputText("Name", renameBuffer_.data(), renameBuffer_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::EndDisabled();
@@ -2090,16 +2149,15 @@ void GraphEditorView::DrawNodeEditing(editor::EditorNode const& node)
     {
         std::string const oldName = node.name;
         std::string const newName = renameBuffer_.data();
+        std::string const nodeName = observation ? editor::NodeCalled(node, newName) : newName;
         if (Apply("renamed " + shown + " to " + newName, [&]() { document_.RenameNode(network_, oldName, newName); }))
         {
             // The panel follows the block under its new name.
-            editor::EditorNode const* renamed = FindNode(newName);
-            if (renamed == nullptr) renamed = FindNode(editor::GroupNode(newName));
             for (PanelPage& page : pages_)
             {
                 if (page.kind == Panel::Settings && page.network == network_ && page.node == oldName)
                 {
-                    page.node = observation && editor::IsGroup(*renamed) ? editor::GroupNode(newName) : newName;
+                    page.node = nodeName;
                 }
             }
         }
@@ -2177,19 +2235,19 @@ void GraphEditorView::DrawNodeEditing(editor::EditorNode const& node)
 
 void GraphEditorView::DrawObservationSettings(editor::EditorNode const& node)
 {
-    if (node.type != editor::GameGroupType && !document_.OwnedByGame(node)) Explain("Press Enter to rename.");
+    if (!document_.OwnedByGame(node)) Explain("Press Enter to rename.");
     // A copy: an edit changes the nodes of the document.
     editor::EditorNode const drawn = node;
     ImGui::Spacing();
-    std::optional<ObservationPanel::Edit> const edit = observationPanel_.Draw(document_, validation_, game_, drawn);
+    std::optional<ObservationPanel::Edit> const edit = observationPanel_.Draw(document_, validation_, game_, drawn, network_);
     if (edit)
     {
         Apply(edit->description, [&]() { edit->change(document_); });
         return;
     }
-    if (drawn.type == editor::GameGroupType || document_.OwnedByGame(drawn)) return;
+    if (document_.OwnedByGame(drawn)) return;
     ImGui::Spacing();
-    if (ImGui::Button(editor::IsGroup(drawn) ? "Remove group" : "Remove block"))
+    if (ImGui::Button(editor::IsReward(drawn) ? "Remove reward" : editor::IsGroup(drawn) ? "Remove group" : "Remove block"))
     {
         SelectNode(drawn.name);
         RemoveSelection();
@@ -2737,11 +2795,15 @@ std::string GraphEditorView::ValidationText() const
     }
     // The block is named; its network too when it is not the one shown.
     std::string text = "Block " + validation_.node;
-    if (*validation_.network == Network::Observation)
+    if (editor::IsComputation(*validation_.network))
     {
-        bool const group = validation_.node.find('.') != std::string::npos;
-        text = (*validation_.network != network_ ? std::string(group ? "Observation, group " : "Observation, block ") : group ? "Group " : "Block ")
-            + editor::GroupName(validation_.node);
+        bool const rewards = *validation_.network == Network::Rewards;
+        bool const actions = *validation_.network == Network::Actions;
+        bool const end = validation_.node.find('.') != std::string::npos;
+        std::string kind = !end ? "block " : rewards ? "reward " : actions ? "action " : "group ";
+        if (*validation_.network != network_) kind = (rewards ? "Rewards, " : actions ? "Actions, " : "Observation, ") + kind;
+        else kind.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(kind.front())));
+        text = kind + editor::GroupName(validation_.node);
     }
     else if (*validation_.network != network_)
     {
@@ -2850,7 +2912,7 @@ void GraphEditorView::ShowProblem()
     }
     // The block among the others: what it should be wired to is in view too.
     ShowNetwork(*validation_.network);
-    if (network_ == Network::Observation) ShowGroup({});
+    if (editor::IsComputation(network_)) ShowGroup({});
     SelectNode(validation_.node);
     FitCanvas();
     auto const& nodes = document_.At(network_).nodes;
@@ -2947,6 +3009,9 @@ void GraphEditorView::SaveFromPage()
         // Said, and asked again: the network of the page replaces the one of the file.
         onDisk_ = std::move(theirs);
         refused_.reset();
+        savedGraph_.clear();
+        savedLayout_.clear();
+        savedObservation_.clear();
         Save();
         return;
     }
@@ -2979,15 +3044,16 @@ bool GraphEditorView::Save()
         std::string const graph = document_.GraphJson();
         std::string const layout = document_.LayoutJson();
         std::string const written = FilesToSave();
+        // A file whose content did not change keeps the text its author gave it.
+        auto const write = [](std::filesystem::path const& file, std::string const& text, std::string const& saved, char const* what) {
+            if (text == saved && std::filesystem::exists(file)) return;
+            artifacts::WriteFileAtomically(file, [&text](std::ostream& out) { out << text; }, artifacts::AtomicWriteOptions{}, what);
+        };
         // Commit the graphical sidecar first. If the semantic graph write fails, training
         // still sees its previous compatible graph; a newer layout is harmless.
-        artifacts::WriteFileAtomically(
-            files_.layout, [&layout](std::ostream& out) { out << layout; }, artifacts::AtomicWriteOptions{},
-            "PPOKit studio layout");
+        write(files_.layout, layout, savedLayout_, "PPOKit studio layout");
         SaveObservation();
-        artifacts::WriteFileAtomically(
-            files_.graph, [&graph](std::ostream& out) { out << graph; }, artifacts::AtomicWriteOptions{},
-            "PPOKit studio graph");
+        write(files_.graph, graph, savedGraph_, "PPOKit studio graph");
         savedGraph_ = graph;
         savedLayout_ = layout;
         savedObservation_ = document_.ObservationJson(false);
@@ -3079,8 +3145,24 @@ void GraphEditorView::SetTask(schema::TaskSchema task, std::string taskText)
     {
         document_.FollowTask(std::move(taskText), game_);
         positionsStale_[NetworkIndex(Network::Observation)] = true;
+        positionsStale_[NetworkIndex(Network::Rewards)] = true;
+        positionsStale_[NetworkIndex(Network::Actions)] = true;
     }
     Revalidate();
+}
+
+void GraphEditorView::TakeRewardWeight(std::string const& reward, double weight)
+{
+    document_.TakeRewardWeight(reward, weight);
+    nlohmann::ordered_json saved = nlohmann::ordered_json::parse(savedObservation_, nullptr, false);
+    if (saved.is_object() && saved.contains("rewards") && saved.at("rewards").at("channels").contains(reward))
+    {
+        saved.at("rewards").at("channels").at(reward)["weight"] = weight;
+        savedObservation_ = saved.dump(2) + "\n";
+    }
+    onDisk_ = ReadFiles();
+    Revalidate();
+    RefreshDirty();
 }
 
 void GraphEditorView::SetSignals(std::string const& description)
@@ -3148,7 +3230,7 @@ bool GraphEditorView::Apply(std::string description, Operation&& operation)
 
 std::vector<std::string> GraphEditorView::InputPortsOf(editor::EditorNode const& node) const
 {
-    if (network_ == Network::Observation)
+    if (editor::IsComputation(network_))
     {
         return editor::ObservationPorts(document_.At(network_), node);
     }

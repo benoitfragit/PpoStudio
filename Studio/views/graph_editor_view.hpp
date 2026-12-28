@@ -41,6 +41,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -167,6 +168,8 @@ public:
     void SetTask(schema::TaskSchema task, std::string taskText = {});
     /** @brief Takes the signals the game describes now. @throws schema::SchemaError. */
     void SetSignals(std::string const& description);
+    /** @brief The values written on the nodes of the observation, by name; none when empty. */
+    void SetValues(std::map<std::string, std::vector<double>> values) { values_ = std::move(values); }
     /** @brief The settings of a node of the observation, for headless input tests. */
     ObservationPanel const& ObservationSettings() const noexcept { return observationPanel_; }
     editor::GraphDocument const& Document() const noexcept { return document_; }
@@ -183,10 +186,12 @@ public:
      *        the canvas, with the block selected; its settings open when the problem names one of them.
      */
     void ShowProblem();
-    /** @brief Shows one group of the observation with the blocks that compute it; every group for an empty name. */
+    /** @brief Shows one group of the observation, one reward or one action, with the blocks that compute it; all of them for an empty name. */
     void ShowGroup(std::string group);
     /** @brief The node of the group shown; empty when all are. */
-    std::string const& ShownGroup() const noexcept { return shownGroup_; }
+    std::string const& ShownGroup() const noexcept { return shownGroups_[static_cast<std::size_t>(network_)]; }
+    /** @brief The weight of a reward of compute.json was just saved by another page: the drawing takes it as saved. */
+    void TakeRewardWeight(std::string const& reward, double weight);
     void SelectNetwork(editor::Network network) { ShowNetwork(network); }
     /** @brief Selects a block alone, as a click on it would. */
     void SelectNode(std::string name);
@@ -357,9 +362,9 @@ private:
     bool PageExists(PanelPage const& page) const;
     /** @brief Every block the panel can add to the network shown. */
     std::vector<BlockOffer> Offers() const;
-    /** @brief The signals, the computations and a new group; nothing when the game describes no signal. */
+    /** @brief The signals, the computations and, but for the actions, a new group or reward; nothing when the game describes no signal. */
     std::vector<BlockOffer> ObservationOffers() const;
-    /** @brief The choice of the group shown, in the toolbar of the observation. */
+    /** @brief The choice of the group, of the reward or of the action shown, in the toolbar. */
     void DrawGroupChoice();
     /** @brief Finds the nodes that only serve other groups than the one shown. */
     void FindShown();
@@ -520,6 +525,7 @@ private:
 
     /** @brief What the game writes: what the document computes the observation from. */
     schema::TaskSchema game_;
+    std::map<std::string, std::vector<double>> values_;
     /** @brief What the networks read: game_ when nothing is computed. */
     schema::TaskSchema task_;
     editor::GraphDocument document_;
@@ -536,14 +542,14 @@ private:
     bool fileAsked_ = false;
     bool fileRemoved_ = false;
     editor::Validation validation_;
-    /** @brief Actor, critic and observers each have their own canvas. */
-    static constexpr std::size_t NetworkCount = 4;
+    /** @brief Each drawing has its own canvas. */
+    static constexpr std::size_t NetworkCount = 6;
     editor::Network network_ = editor::Network::Actor;
     std::array<ImNodesEditorContext*, NetworkCount> contexts_{};
     /** @brief Positions must be pushed to imnodes (after open, add, undo...). */
-    std::array<bool, NetworkCount> positionsStale_{true, true, true, true};
+    std::array<bool, NetworkCount> positionsStale_{true, true, true, true, true, true};
     /** @brief Canvas zoom of each network (1 = 100 %). */
-    std::array<float, NetworkCount> zoom_{1.F, 1.F, 1.F, 1.F};
+    std::array<float, NetworkCount> zoom_{1.F, 1.F, 1.F, 1.F, 1.F, 1.F};
     /** @brief Extent of the drawn nodes, in canvas units at 100 %, from the last frame. */
     struct Extent final
     {
@@ -553,7 +559,7 @@ private:
     };
     std::array<Extent, NetworkCount> extents_{};
     /** @brief A fit waits for the node sizes of the next frame. */
-    std::array<bool, NetworkCount> fitPending_{true, true, true, true};
+    std::array<bool, NetworkCount> fitPending_{true, true, true, true, true, true};
     /** @brief Frames drawn since positions were last pushed to imnodes. */
     std::array<int, NetworkCount> settledFrames_{};
     /** @brief Size and top left corner of the canvas in pixels, from the last frame. */
@@ -585,7 +591,8 @@ private:
     TeamCriticPanel teamPanel_;
     ObservationPanel observationPanel_;
     MediaPanel mediaPanel_;
-    std::string shownGroup_;
+    /** @brief The group, the reward or the action shown alone in each drawing; empty for all. */
+    std::array<std::string, NetworkCount> shownGroups_;
     /** @brief One value per node of the network shown when some are hidden; empty otherwise. */
     std::vector<bool> hidden_;
     SelectPanel selectPanel_;

@@ -22,6 +22,9 @@
  * PPOKIT_ENVIRONMENT(Reach, "reach", Layout::Observation::Size, Layout::Action::Size, 3, 0)
  * @endcode
  *
+ * A game whose rewards are all made in Studio ("rewards": {} in task.json, 0 in PPOKIT_ENVIRONMENT) has neither
+ * SetWeights nor Weights, and its Step writes no reward: Step(float const* action, float* observation, float* world).
+ *
  * Optional members, for the evaluation suites (eval/):
  *
  * @code
@@ -75,13 +78,24 @@
  *     void Teacher(float* action);
  * @endcode
  *
- * Optional, for a single agent: the raw signals of the game, by name. The project computes from them what its
+ * Optional: the raw signals of the game, by name. The project computes from them what its
  * networks read; the game only says what exists and what it is worth now (ppokit/environment/signals.hpp).
  *
  * @code
  *     static void Describe(ppokit::signals::Catalog& signals);      // signals.Number("speed", "m/s");
  *     void Write(ppokit::signals::Writer& out) const;               // out.Number("speed", speed_);
  * @endcode
+ *
+ * A team writes them agent by agent, with the same calls; those described with Team() are written once:
+ *
+ * @code
+ *     void Write(std::size_t agent, ppokit::signals::Writer& out) const;
+ *     void WriteTeam(ppokit::signals::Writer& out) const;           // only with a signal of the team
+ * @endcode
+ *
+ * Write is called for the agents present and, after a step, for an agent this step has lost: its last state then
+ * counts in its reward. A team whose rewards are all made in Studio steps without a place for them:
+ * Step(float const* actions, float* observations, std::uint8_t* available, float* world).
  *
  * Optional, for a training run that steps several environments together (training.json
  * "environments"): a class whose objects share no state that Reset, BeginStep or Step changes
@@ -398,14 +412,71 @@ void ResetForEvaluation(Environment& environment, std::uint32_t seed, std::uint3
     }
 }
 
+/** @brief Whether Environment has SetWeights and Weights: a game whose rewards are all made in Studio needs neither. */
+template<typename Environment, typename = void>
+struct HasWeights : std::false_type
+{
+};
+template<typename Environment>
+struct HasWeights<Environment, std::void_t<decltype(std::declval<Environment&>().SetWeights(std::declval<double const*>())),
+                                   decltype(std::declval<Environment const&>().Weights(std::declval<double*>()))>> : std::true_type
+{
+};
+
+template<typename Environment>
+void SetWeightsOf(Environment& environment, double const* weights)
+{
+    if constexpr (HasWeights<Environment>::value) environment.SetWeights(weights);
+}
+
+template<typename Environment>
+void WeightsOf(Environment const& environment, double* weights)
+{
+    if constexpr (HasWeights<Environment>::value) environment.Weights(weights);
+}
+
+/** @brief Whether Environment steps without a place for its rewards: Step(action, observation, world). */
+template<typename Environment, typename = void>
+struct StepsWithoutRewards : std::false_type
+{
+};
+template<typename Environment>
+struct StepsWithoutRewards<Environment, std::void_t<decltype(std::declval<Environment&>().Step(std::declval<float const*>(),
+                                            std::declval<float*>(), std::declval<float*>()))>> : std::true_type
+{
+};
+
+/** @brief The same for a team: Step(actions, observations, available, world). */
+template<typename Environment, typename = void>
+struct TeamStepsWithoutRewards : std::false_type
+{
+};
+template<typename Environment>
+struct TeamStepsWithoutRewards<Environment,
+    std::void_t<decltype(std::declval<Environment&>().Step(std::declval<float const*>(), std::declval<float*>(),
+        std::declval<std::uint8_t*>(), std::declval<float*>()))>> : std::true_type
+{
+};
+
 /** @brief One step; a single agent's reward is the sum of its channels. */
 template<typename Environment>
 runtime::StepEnd StepAgents(Environment& environment, float const* actions, float* observations,
     std::uint8_t* available, float* world, double* rewards, double* rewardChannels, std::size_t channels)
 {
-    if constexpr (IsTeam<Environment>::value)
+    if constexpr (TeamStepsWithoutRewards<Environment>::value)
+    {
+        for (std::size_t agent = 0; agent < AgentCapacityOf<Environment>(); ++agent) rewards[agent] = 0.0;
+        return environment.Step(actions, observations, available, world);
+    }
+    else if constexpr (IsTeam<Environment>::value)
     {
         return environment.Step(actions, observations, available, world, rewards, rewardChannels);
+    }
+    else if constexpr (StepsWithoutRewards<Environment>::value)
+    {
+        rewards[0] = 0.0;
+        available[0] = 1;
+        return environment.Step(actions, observations, world);
     }
     else
     {
@@ -443,17 +514,40 @@ struct HasWrite<Environment, std::void_t<decltype(std::declval<Environment const
 {
 };
 
+/** @brief Whether a team has Write(agent, Writer&) const. */
+template<typename Environment, typename = void>
+struct HasAgentWrite : std::false_type
+{
+};
+template<typename Environment>
+struct HasAgentWrite<Environment,
+    std::void_t<decltype(std::declval<Environment const&>().Write(std::size_t{}, std::declval<signals::Writer&>()))>> : std::true_type
+{
+};
+
+/** @brief Whether a team has WriteTeam(Writer&) const. */
+template<typename Environment, typename = void>
+struct HasTeamWrite : std::false_type
+{
+};
+template<typename Environment>
+struct HasTeamWrite<Environment, std::void_t<decltype(std::declval<Environment const&>().WriteTeam(std::declval<signals::Writer&>()))>>
+    : std::true_type
+{
+};
+
 /** @brief The signals of Environment, in the order its class describes them; none without Describe. */
 template<typename Environment>
 signals::Catalog DescribeSignals()
 {
     // Describe alone turns the signals on: a game may have a Write of its own for something else.
-    static_assert(!HasDescribe<Environment>::value || HasWrite<Environment>::value,
+    static_assert(!HasDescribe<Environment>::value || IsTeam<Environment>::value || HasWrite<Environment>::value,
         "Describe(ppokit::signals::Catalog&) needs void Write(ppokit::signals::Writer&) const beside it");
-    static_assert(!(HasDescribe<Environment>::value && IsTeam<Environment>::value),
-        "signals are for one agent in this version: a team (Agents) cannot describe any yet");
+    static_assert(!HasDescribe<Environment>::value || !IsTeam<Environment>::value || HasAgentWrite<Environment>::value,
+        "a team (Agents) with Describe(ppokit::signals::Catalog&) needs void Write(std::size_t agent, ppokit::signals::Writer&) const beside it");
     signals::Catalog catalog;
     if constexpr (HasDescribe<Environment>::value) Environment::Describe(catalog);
+    if constexpr (!IsTeam<Environment>::value) catalog.RequireOneAgent();
     return catalog;
 }
 
@@ -565,14 +659,32 @@ int SelectSignals(PpokitEnvironment* opaque, std::uint8_t const* wanted, std::ui
 }
 
 template<typename Environment>
-int WriteSignals(PpokitEnvironment* opaque, PpokitSignalBufferV1 const* buffers, std::uint32_t count) noexcept
+int WriteSignals(PpokitEnvironment* opaque, [[maybe_unused]] std::uint8_t const* available, PpokitSignalBufferV1 const* buffers,
+    std::uint32_t count) noexcept
 {
     return Guarded<Environment>(opaque, [&](Environment& environment) {
         signals::Writer* const writer = reinterpret_cast<Handle<Environment>*>(opaque)->signals.get();
         if (writer == nullptr) throw std::logic_error("the signals are written before they were selected");
+        [[maybe_unused]] Environment const& state = environment;
         writer->Begin(buffers, count);
-        if constexpr (HasWrite<Environment>::value) static_cast<Environment const&>(environment).Write(*writer);
-        writer->End();
+        if constexpr (IsTeam<Environment>::value && HasAgentWrite<Environment>::value)
+        {
+            writer->StartTeam();
+            if constexpr (HasTeamWrite<Environment>::value) state.WriteTeam(*writer);
+            writer->End();
+            for (std::size_t agent = 0; agent < AgentCapacityOf<Environment>(); ++agent)
+            {
+                if (available[agent] == 0) continue;
+                writer->StartAgent(agent);
+                state.Write(agent, *writer);
+                writer->End();
+            }
+        }
+        else
+        {
+            if constexpr (HasWrite<Environment>::value) state.Write(*writer);
+            writer->End();
+        }
     });
 }
 
@@ -592,6 +704,11 @@ void Destroy(PpokitEnvironment* opaque) noexcept
 
 /** @brief Exports `Class` as this DLL's environment, with the sizes of its task. */
 #define PPOKIT_ENVIRONMENT(Class, TaskName, ObservationSize, ActionSize, RewardChannels, WorldSize)                \
+    static_assert((RewardChannels) == 0                                                                             \
+            || (ppokit::environment::sdk::HasWeights<Class>::value                                                  \
+                && !ppokit::environment::sdk::StepsWithoutRewards<Class>::value                                     \
+                && !ppokit::environment::sdk::TeamStepsWithoutRewards<Class>::value),                               \
+        "a game with rewards has SetWeights, Weights, and a Step that writes its rewards");                         \
     extern "C" PPOKIT_ENVIRONMENT_EXPORT void ppokit_environment_info(PpokitEnvironmentInfo* info)                   \
     {                                                                                                               \
         info->abi = PPOKIT_ENVIRONMENT_ABI;                                                                         \
@@ -678,13 +795,13 @@ void Destroy(PpokitEnvironment* opaque) noexcept
         PpokitEnvironment* environment, double const* weights)                                                      \
     {                                                                                                               \
         return ppokit::environment::sdk::Guarded<Class>(                                                            \
-            environment, [&](Class& self) { self.SetWeights(weights); });                                          \
+            environment, [&](Class& self) { ppokit::environment::sdk::SetWeightsOf(self, weights); });              \
     }                                                                                                               \
     extern "C" PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_weights(                                            \
         PpokitEnvironment const* environment, double* weights)                                                      \
     {                                                                                                               \
         return ppokit::environment::sdk::Guarded<Class>(const_cast<PpokitEnvironment*>(environment),               \
-            [&](Class& self) { self.Weights(weights); });                                                           \
+            [&](Class& self) { ppokit::environment::sdk::WeightsOf(self, weights); });                               \
     }                                                                                                               \
     extern "C" PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_has_teacher_v1(void)                               \
     {                                                                                                              \
@@ -706,9 +823,9 @@ void Destroy(PpokitEnvironment* opaque) noexcept
         return ppokit::environment::sdk::SelectSignals<Class>(environment, wanted, count);                         \
     }                                                                                                              \
     extern "C" PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_write_signals_v1(PpokitEnvironment* environment,   \
-        std::uint8_t const* /*available*/, PpokitSignalBufferV1 const* signals, std::uint32_t count)               \
+        std::uint8_t const* available, PpokitSignalBufferV1 const* signals, std::uint32_t count)                   \
     {                                                                                                              \
-        return ppokit::environment::sdk::WriteSignals<Class>(environment, signals, count);                         \
+        return ppokit::environment::sdk::WriteSignals<Class>(environment, available, signals, count);              \
     }                                                                                                              \
     extern "C" PPOKIT_ENVIRONMENT_EXPORT char const* ppokit_environment_error(PpokitEnvironment const* environment) \
     {                                                                                                               \

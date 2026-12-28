@@ -920,11 +920,15 @@ void ScenarioView::DrawCurriculumStages(std::optional<editor::CurriculumProgress
     // The stage training is at; none once the curriculum is completed, before any progress, or
     // when the curriculum starts again at the next Train (the status is then the one of the file as it was).
     bool const restarts = RestartsAtNextTrain();
-    std::optional<std::size_t> const current = !restarts && progress && !progress->completed && progress->index < stages.size()
-        ? std::optional<std::size_t>(progress->index) : std::nullopt;
+    // By its name: the stages of the page may have moved since the status was written.
+    auto const learned = std::find_if(stages.begin(), stages.end(),
+        [&progress](runtime::OrchestrationStage const& stage) { return progress && stage.name == progress->stage; });
+    std::optional<std::size_t> const current = !restarts && progress && !progress->completed && learned != stages.end()
+        ? std::optional<std::size_t>(static_cast<std::size_t>(learned - stages.begin())) : std::nullopt;
     // Shown first: the stage training is at, or the one the next Train starts again.
     std::size_t const first = restarts ? nextTrain_.index : current.value_or(0);
     std::size_t const selected = std::min(selectedStage_.value_or(first), stages.size() - 1);
+    shownStage_ = selected;
     // A stage being changed stays shown once it is saved, whatever stage the next Train starts at.
     if (externalDirty_) selectedStage_ = selected;
     ImGuiStyle const& style = ImGui::GetStyle();
@@ -954,6 +958,7 @@ void ScenarioView::DrawCurriculumStages(std::optional<editor::CurriculumProgress
             selectedStage_ = stage;
         }
     }
+    if (auto const context = Editing(selected)) stageEditor_.DrawAdd(*context);
     ImGui::Spacing();
     DrawCurriculumStage(selected, current == std::optional<std::size_t>(selected));
 }
@@ -974,8 +979,13 @@ void ScenarioView::DrawCurriculumStage(std::size_t stage, bool current)
         }
         Json::json_pointer const pointer = Json::json_pointer("/" + member.key()) / stage;
         ImGui::PushID(static_cast<int>(stage));
+        auto const context = Editing(stage);
+        if (context) stageEditor_.DrawIdentity(*context);
         DrawPromotionRule(stage, pointer);
-        DrawStageEntry(member.value()[stage], pointer);
+        if (context) stageEditor_.DrawRule(*context);
+        DrawStageEntry(member.value()[stage], pointer, context ? &*context : nullptr);
+        if (context) stageEditor_.DrawAddValue(*context);
+        if (context) stageEditor_.DrawShares(*context);
         ImGui::PopID();
         return;
     }
@@ -996,7 +1006,7 @@ void ScenarioView::DrawPromotionRule(std::size_t stage, Json::json_pointer const
         ImGui::PushTextWrapPos(0.F);
         ImGui::TextUnformatted(editor::PromotionRule(externalPlan_->stages[stage], last).c_str());
         ImGui::PopTextWrapPos();
-        if (externalDirty_)
+        if (externalDirty_ && !Editing(stage))
         {
             ImGui::SameLine();
             ImGui::TextColored(FaintText, "(as saved)");
@@ -1053,7 +1063,7 @@ void ScenarioView::DrawPromotionRule(std::size_t stage, Json::json_pointer const
     }
 }
 
-void ScenarioView::DrawStageEntry(Json const& entry, Json::json_pointer const& pointer)
+void ScenarioView::DrawStageEntry(Json const& entry, Json::json_pointer const& pointer, StageContext const* editing)
 {
     CurriculumAccess access(*this);
     auto const payload = entry.find("payload");
@@ -1073,13 +1083,14 @@ void ScenarioView::DrawStageEntry(Json const& entry, Json::json_pointer const& p
     {
         ImGui::TextColored(MutedText, "This stage sets");
         ImGui::PushID("payload");
-        DrawStagePayload(*payload, pointer / "payload");
+        DrawStagePayload(*payload, pointer / "payload", editing);
         ImGui::PopID();
     }
     Json others = Json::object();
     for (auto const& member : entry.items())
     {
-        if (member.key() != "name" && member.key() != "payload" && member.key() != "promotion")
+        bool const edited = editing != nullptr && (member.key() == "auto_advance" || member.key() == "rehearsal_weights"); // A control says it already.
+        if (!edited && member.key() != "name" && member.key() != "payload" && member.key() != "promotion")
         {
             others[member.key()] = member.value();
         }
@@ -1092,7 +1103,7 @@ void ScenarioView::DrawStageEntry(Json const& entry, Json::json_pointer const& p
     }
 }
 
-void ScenarioView::DrawStagePayload(Json const& payload, Json::json_pointer const& pointer)
+void ScenarioView::DrawStagePayload(Json const& payload, Json::json_pointer const& pointer, StageContext const* editing)
 {
     CurriculumAccess access(*this);
     float const em = ImGui::GetFontSize();
@@ -1137,11 +1148,12 @@ void ScenarioView::DrawStagePayload(Json const& payload, Json::json_pointer cons
                     DrawEditableSetting(externalCurriculum_, (where / end).to_string(), access, true);
                 }
             }
-            else
+            else if (editing == nullptr || !stageEditor_.DrawChoice(*editing, member.key()))
             {
                 ImGui::AlignTextToFramePadding();
                 DrawEditableSetting(externalCurriculum_, where.to_string(), access);
             }
+            if (editing != nullptr) stageEditor_.DrawValueActions(*editing, member.key());
             ImGui::PopID();
         }
         ImGui::EndTable();
@@ -1156,10 +1168,40 @@ void ScenarioView::DrawStagePayload(Json const& payload, Json::json_pointer cons
     }
 }
 
+std::optional<StageContext> ScenarioView::Editing(std::size_t stage) const
+{
+    if (!editor::IsCommonCurriculum(externalCurriculum_) || !CurriculumEditable() || !task_) return std::nullopt;
+    return StageContext{externalCurriculum_, *task_, suites_, stage};
+}
+
+void ScenarioView::TakeStageEdit(StageEdit edit)
+{
+    try
+    {
+        if (!edit.problem.empty()) throw std::invalid_argument(edit.problem);
+        // The page goes on with the plan ppokit-run would read from the draft.
+        ValidationFolder folder;
+        auto const candidate = folder.Path() / std::filesystem::u8path(project_.externalCurriculum).filename();
+        artifacts::WriteFileAtomically(candidate, [&edit](std::ostream& out) { out << edit.document.dump(2) << '\n'; },
+            artifacts::AtomicWriteOptions{}, "curriculum candidate");
+        externalPlan_ = runtime::LoadOrchestrationPlan(candidate);
+        externalCurriculum_ = std::move(edit.document);
+        externalDirty_ = externalCurriculum_ != savedExternalCurriculum_;
+        selectedStage_ = edit.stage;
+        status_.clear();
+    }
+    catch (std::exception const& error)
+    {
+        status_ = error.what();
+        statusIsError_ = true;
+    }
+}
+
 void ScenarioView::DrawCurriculumRest()
 {
     // What the file says for every stage: its values other than the list of stages. The
     // schema and the identifier of the common format are of no use to who trains.
+    auto const context = Editing(shownStage_);
     bool const common = editor::IsCommonCurriculum(externalCurriculum_);
     Json rest = Json::object();
     for (auto const& member : externalCurriculum_.items())
@@ -1168,16 +1210,19 @@ void ScenarioView::DrawCurriculumRest()
             && member.value().size() == externalPlan_->stages.size() && !member.value().empty()
             && member.value().front().is_object();
         bool const identity = common && (member.key() == "schema" || member.key() == "id");
-        if (!stages && !identity)
+        bool const replay = context && (member.key() == "rehearsal_every_blocks" || member.key() == "rehearsal_clock" || member.key() == "block_updates");
+        if (!stages && !identity && !replay)
         {
             rest[member.key()] = member.value();
         }
     }
-    if (rest.empty())
+    if (rest.empty() && !context)
     {
         return;
     }
     SectionHeader("For every stage");
+    if (context) stageEditor_.DrawRehearsal(*context);
+    if (rest.empty()) return;
     CurriculumAccess access(*this);
     ImGui::PushID("every-stage");
     DrawSettingsForm(rest, Json::json_pointer{}, &access, {}, false);
@@ -1220,9 +1265,9 @@ void ScenarioView::DrawCommonCurriculum()
         DrawCurriculumStages(progress);
         DrawCurriculumRest();
         ImGui::EndDisabled();
+        if (std::optional<StageEdit> edit = stageEditor_.TakeEdit()) TakeStageEdit(std::move(*edit));
     }
-    // Names, new stages and what the page does not edit are changed in the file itself; the
-    // page reads it again once it is written.
+    // What the page does not edit is changed in the file itself; the page reads it again once it is written.
     ImGui::Spacing();
     if (ImGui::TextLink("Open the file")) OpenWithDefaultProgram(source);
     ItemTooltip(source.lexically_normal().string().c_str());

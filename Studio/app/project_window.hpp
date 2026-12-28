@@ -238,9 +238,9 @@ public:
      */
     bool ChangeActionKind(std::string const& group, editor::ActionKind const& kind);
     /**
-     * @brief Changes the weight of a reward in task.json; the next Train takes it, resumed or not
-     *        (ppokit/editor/task_rewards.hpp).
-     * @return False, with the reason in Status(), when task.json was not changed.
+     * @brief Changes the weight of a reward in task.json, or in compute.json for a reward made there; the next Train
+     *        takes it, resumed or not (ppokit/editor/task_rewards.hpp).
+     * @return False, with the reason in Status(), when the file was not changed.
      */
     bool ChangeRewardWeight(std::string const& channel, double weight);
     /**
@@ -327,6 +327,8 @@ public:
     EvaluationView* Evaluation() noexcept { return evaluation_.get(); }
     /** @brief The Time machine page. */
     TimeMachineView& TimeMachine() noexcept { return timeMachine_; }
+    /** @brief The button "Create a curriculum", for the tests; (0, 0) when not drawn. */
+    ImVec2 CreateCurriculumCenter() const noexcept { return createCurriculumCenter_; }
     /** @brief The choices of the next launches ("Keep learning history", the training start...). */
     LaunchSettings& Launching() noexcept { return launchSettings_; }
 
@@ -576,6 +578,8 @@ private:
     void DrawSectionIssues();
     void DrawOverview();
     void DrawNetwork();
+    /** @brief Writes on the drawing the values of the step chosen on the Time machine page, when asked there. */
+    void DrawValuesOnNetwork();
     void DrawTraining();
     /**
      * @brief The Curriculum page: the curriculum the project declares; without one, what a
@@ -599,6 +603,8 @@ private:
     bool DrawCurriculumSwitch();
     /** @brief Switches the curriculum of the project on or off, and says what the next Train does. */
     void SwitchCurriculum(bool enabled);
+    /** @brief Gives the project a curriculum of one stage. */
+    void CreateCurriculum();
     void DrawEvaluation();
     void DrawTask();
     /** @brief "The agent sees": the groups of the observation, their size and what they hold. */
@@ -735,6 +741,7 @@ private:
     LaunchSettings launchSettings_;
     /** @brief The Time machine page: it reads the checkpoints folder, which a reload does not move. */
     TimeMachineView timeMachine_;
+    ImVec2 createCurriculumCenter_;
     /** @brief Why the viewer cannot open a replay (no viewer, no Visualiseur); empty when it can. And when it was checked. */
     std::string replayViewerProblem_;
     std::optional<std::chrono::steady_clock::time_point> replayViewerCheckedAt_;
@@ -799,8 +806,8 @@ private:
     bool gameClosedIsError_ = false;
     /** @brief A Train starts and has not said yet that its checkpoint holds the weights it was given. */
     bool weightsGiven_ = false;
-    /** @brief When the task.json the weights come from was written. */
-    std::filesystem::file_time_type taskWrittenAt_{};
+    /** @brief When each of the TaskFiles the weights come from was written. */
+    std::vector<std::filesystem::file_time_type> taskWrittenAt_;
     /** @brief PendingWeightsText(), read again with trainStart_. */
     std::string waitingWeights_;
     /** @brief The reward whose weight is being typed (none: empty), and what is typed. */

@@ -21,10 +21,12 @@ add_library(ppokit_editor STATIC
     documents/team_critic.cpp
     documents/evaluation_document.cpp
     documents/timeline_document.cpp
+    documents/episode_values.cpp
     documents/tune_document.cpp
     documents/seed_trial.cpp
     documents/train_settings_document.cpp
     documents/curriculum_document.cpp
+    documents/curriculum_stages.cpp
     training/settings_layout.cpp
     training/train_start.cpp
     training/live_weights.cpp

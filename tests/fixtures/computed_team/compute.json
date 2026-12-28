@@ -1,0 +1,89 @@
+{
+  "schema": "ppokit.compute/1",
+  "signals": {
+    "schema": "ppokit.signals/1",
+    "signals": [
+      { "name": "clock", "kind": "number", "team": true },
+      { "name": "place", "kind": "vector", "size": 2, "names": ["x", "y"], "unit": "km" },
+      { "name": "lost", "kind": "flag" },
+      { "name": "mates", "kind": "set", "max": 3, "names": ["x", "y"] },
+      { "name": "rocks", "kind": "set", "max": 5, "names": ["x", "y", "drift"], "team": true }
+    ]
+  },
+  "observation": {
+    "nodes": {
+      "place": { "type": "input", "from": "signal.place" },
+      "clock": { "type": "input", "from": "signal.clock" },
+      "scaled": { "type": "divide", "b": 4 },
+
+      "mates": { "type": "input", "from": "signal.mates" },
+      "toward": { "type": "subtract" },
+      "mates_scaled": { "type": "divide", "b": 4 },
+      "mates_gap": { "type": "length" },
+      "mate_count": { "type": "set_count" },
+      "mates_middle": { "type": "set_mean" },
+
+      "rocks": { "type": "input", "from": "signal.rocks" },
+      "rock_place": { "type": "select", "names": ["x", "y"] },
+      "aside": { "type": "subtract" },
+      "rock_gap": { "type": "length" },
+      "close": { "type": "less", "b": 1 },
+      "drift": { "type": "select", "indices": [2] },
+      "doubled": { "type": "multiply", "b": 2, "precision": "float" },
+      "bend": { "type": "tanh", "precision": "float" },
+      "nearest_gap": { "type": "set_min", "otherwise": 9 },
+      "sides": { "type": "abs" },
+      "widest": { "type": "set_max" },
+      "drifts": { "type": "set_sum" },
+      "nearest": { "type": "set_nearest" }
+    },
+    "edges": [
+      ["place", "scaled.a"],
+      ["mates", "toward.a"], ["place", "toward.b"], ["toward", "mates_scaled.a"], ["toward", "mates_gap"], ["mates", "mate_count"],
+      ["toward", "mates_middle"],
+      ["rocks", "rock_place"], ["rock_place", "aside.a"], ["place", "aside.b"], ["aside", "rock_gap"], ["rock_gap", "close.a"],
+      ["rocks", "drift"], ["drift", "doubled.a"], ["doubled", "bend"],
+      ["rock_gap", "nearest_gap"], ["aside", "sides"], ["sides", "widest"], ["drift", "drifts"],
+      ["aside", "nearest.value"], ["rock_gap", "nearest.distance"]
+    ],
+    "groups": {
+      "own": { "replaces": true, "fields": { "x": "scaled.0", "y": "scaled.1", "clock": "clock" } },
+      "mates": { "replaces": true, "fields": { "dx": "mates_scaled.x", "dy": "mates_scaled.y", "gap": "mates_gap", "seen": "mates.present" } },
+      "rocks": { "replaces": true, "fields": { "seen": "rocks.present", "dx": "aside.x", "dy": "aside.y", "close": "close", "bend": "bend" } },
+      "danger": { "replaces": true, "fields": { "mate_count": "mate_count", "mate_dx": "mates_middle.0", "rock_gap": "nearest_gap",
+        "rock_width": "widest.0", "rock_drift": "drifts", "rock_dy": "nearest.1" } }
+    }
+  },
+  "rewards": {
+    "nodes": {
+      "from": { "type": "input", "from": "before.place" },
+      "to": { "type": "input", "from": "after.place" },
+      "was": { "type": "length" },
+      "is": { "type": "length" },
+      "gained": { "type": "subtract" },
+      "lost": { "type": "input", "from": "after.lost" },
+      "wreck": { "type": "if", "then": -1, "else": 0 },
+      "push": { "type": "input", "from": "action.push" },
+      "turn": { "type": "input", "from": "action.turn" },
+      "push2": { "type": "multiply" },
+      "turn2": { "type": "multiply" },
+      "effort": { "type": "add" },
+      "mates": { "type": "input", "from": "after.mates" },
+      "toward": { "type": "subtract" },
+      "gap": { "type": "length" },
+      "crowded": { "type": "less", "b": 1.5 },
+      "crowd": { "type": "set_sum" }
+    },
+    "edges": [
+      ["from", "was"], ["to", "is"], ["was", "gained.a"], ["is", "gained.b"], ["lost", "wreck.condition"],
+      ["push", "push2.a"], ["push", "push2.b"], ["turn", "turn2.a"], ["turn", "turn2.b"], ["push2", "effort.a"], ["turn2", "effort.b"],
+      ["mates", "toward.a"], ["to", "toward.b"], ["toward", "gap"], ["gap", "crowded.a"], ["crowded", "crowd"]
+    ],
+    "channels": {
+      "Home": { "from": "gained", "replaces": true },
+      "Wreck": { "from": "wreck", "replaces": true },
+      "Crowd": { "from": "crowd", "replaces": true },
+      "Effort": { "from": "effort", "replaces": true }
+    }
+  }
+}

@@ -80,7 +80,8 @@ add_library(ppokit_engine STATIC src/schema/task_codegen.cpp src/schema/network_
     src/demonstrations/demonstrations.cpp
     src/schema/signal_catalog.cpp src/schema/compute_schema.cpp
     src/compute/signal_row.cpp src/compute/recipe.cpp src/compute/plan.cpp src/compute/project_task.cpp
-    src/compute/input_comparison.cpp src/compute/frozen_policy.cpp src/compute/policy_actor.cpp
+    src/compute/input_comparison.cpp src/compute/block_values.cpp src/compute/frozen_policy.cpp src/compute/policy_actor.cpp
+    src/view/value_trace.cpp
     src/ipc/control.cpp src/kernels/kernels.cpp src/kernels/kernels_baseline.cpp src/kernels/kernels_avx2.cpp
     src/kernels/kernels_avx512.cpp)
 # The loops of the blocks, once per vector length; the processor picks one when a program starts. MSVC

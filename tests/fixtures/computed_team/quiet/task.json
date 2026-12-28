@@ -1,0 +1,17 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "shoal",
+  "agents": { "min": 1, "max": 4 },
+  "observation": {},
+  "critic": {
+    "own": { "size": 8 },
+    "team_mean": { "size": 8 },
+    "team_max": { "size": 8 },
+    "living_fraction": { "size": 1 },
+    "team_fraction": { "size": 1 }
+  },
+  "actions": {
+    "move": { "head": "gaussian", "names": ["push", "turn"], "bounds": [-1, 1], "map": "clip" }
+  },
+  "rewards": {}
+}

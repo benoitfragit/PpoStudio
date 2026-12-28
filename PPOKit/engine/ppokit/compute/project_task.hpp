@@ -27,6 +27,9 @@ struct ProjectTask final
     schema::TaskSchema effective;
     /** @brief compute.json; nothing when the game writes the whole observation. */
     std::optional<schema::ComputeSchema> compute;
+
+    /** @brief The game does not receive the actions as they are decided. */
+    bool ChangesActions() const noexcept { return compute && !compute->actions.commands.empty(); }
 };
 
 /**

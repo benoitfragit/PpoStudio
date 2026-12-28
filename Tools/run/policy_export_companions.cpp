@@ -6,7 +6,7 @@
  */
 #include "policy_export_companions.hpp"
 
-#include "policy_export_observation.hpp"
+#include "policy_export_computation.hpp"
 
 #include "ppokit/heads/action_distribution.hpp"
 #include "ppokit/schema/action_commands.hpp"
@@ -25,7 +25,8 @@ namespace ppokit::tools {
 namespace {
 
 using detail::Decide;
-using detail::ObservationTestSequence;
+using detail::ComputationTests;
+using detail::ComputationTestSequence;
 using detail::PolicyTestSequence;
 using schema::BlockSpec;
 using schema::BlockType;
@@ -394,7 +395,7 @@ int @p_self_test(float* largest_difference)
     int failures;
     *largest_difference = 0.0f;
     failures = @p_test_refusals();
-@observe@call    return failures;
+@observe@order@call    return failures;
 }
 
 #ifndef @P_TEST_NO_MAIN
@@ -418,10 +419,10 @@ static int @p_test_observe(float* largest_difference)
     for (size_t row = 0U; row < @mU; ++row) {
         float observation[@P_OBSERVATION_SIZE];
         bool same;
-        for (size_t value = 0U; value < (size_t)@P_OBSERVATION_SIZE; ++value) {
+@before        for (size_t value = 0U; value < (size_t)@P_OBSERVATION_SIZE; ++value) {
             observation[value] = 0.0f;
         }
-        same = @p_observe(@p_test_signals[row], observation) == @P_OK;
+        same = @p_observe(@given@p_test_signals[row], observation) == @P_OK;
         for (size_t value = 0U; value < @nU; ++value) {
             const float expected = @p_test_computed[row][value];
             const float difference = fabsf(observation[@p_test_computed_at[value]] - expected);
@@ -440,6 +441,53 @@ static int @p_test_observe(float* largest_difference)
     *largest_difference = largest;
     return failures;
 }
+)";
+
+constexpr char TestCommand[] = R"(
+/* The commands of the training library, computed again: how many are refused or different. */
+static int @p_test_command(float* largest_difference)
+{
+    int failures = 0;
+    float largest = *largest_difference;
+    for (size_t row = 0U; row < @cU; ++row) {
+        float command[@P_ACTION_SIZE];
+        bool same;
+@start        same = @p_command(&state, @p_test_command_signals[row], @p_test_command_actions[row], command) == @P_OK;
+        for (size_t axis = 0U; axis < (size_t)@P_ACTION_SIZE; ++axis) {
+            const float expected = @p_test_commands[row][axis];
+            const float difference = fabsf(command[axis] - expected);
+            const float size = fabsf(expected);
+            if (!(difference <= (@P_TEST_TOLERANCE * ((size > 1.0f) ? size : 1.0f)))) {
+                same = false;
+            }
+            if (difference > largest) {
+                largest = difference;
+            }
+        }
+        if (!same) {
+            ++failures;
+        }
+    }
+    *largest_difference = largest;
+    return failures;
+}
+)";
+
+/** @brief The state of a row: that of a new episode, then the command of the step before when there was one. */
+constexpr char TestState[] = R"(        @p_state state;
+        @p_reset(&state);
+)";
+constexpr char TestPrevious[] = R"(        if (@p_test_@z_started[row]) {
+            for (size_t axis = 0U; axis < (size_t)@P_ACTION_SIZE; ++axis) {
+                state.command[axis] = @p_test_@z_previous[row][axis];
+            }
+            state.started = 1;
+        }
+)";
+/** @brief What the blocks kept, all zeros in a new episode. */
+constexpr char TestKept[] = R"(        for (size_t value = 0U; value < @kU; ++value) {
+            state.@a[value] = @p_test_@z_kept[row][value];
+        }
 )";
 
 std::string Grouped(std::uint64_t value)
@@ -527,15 +575,25 @@ PolicyTestSequence detail::DrawTestSequence(PolicyExportModel const& model, Deci
 }
 
 std::string detail::PolicyTestSource(PolicyExportModel const& model, std::string const& headerName,
-    PolicyTestSequence const& sequence, ObservationTestSequence const& computed)
+    PolicyTestSequence const& sequence, ComputationTests const& computed)
 {
     std::string const upper = UpperCase(model.prefix);
     // One pass: what is put in, such as a file name, is not looked at again.
-    std::string const rows = std::to_string(computed.steps);
+    std::string const rows = std::to_string(computed.observation.steps);
+    std::string const commandRows = std::to_string(computed.commands.steps);
+    ExportedInputs const inputs = model.computation == nullptr ? ExportedInputs{} : PlaceInputs(*model.computation);
+    auto const stateOf = [&](std::string const& zone, std::string const& array, bool remembers, std::size_t kept) {
+        std::string const text = std::string(TestState) + (remembers ? TestPrevious : "") + (kept != 0 ? TestKept : "");
+        return Replaced(Replaced(Replaced(Replaced(Replaced(text, "@a", array), "@k", std::to_string(kept)), "@z", zone), "@p", model.prefix), "@P", upper);
+    };
     std::map<std::string, std::string> const marks = {
-        {"@observe", computed.steps == 0 ? "" : "    failures += " + model.prefix + "_test_observe(largest_difference);\n"},
-        {"@rows", computed.steps == 0 ? "" : ", " + rows + " computed observations"}, {"@m", rows},
-        {"@n", std::to_string(computed.steps == 0 ? 0 : computed.values.size() / computed.steps)},
+        {"@observe", computed.observation.steps == 0 ? "" : "    failures += " + model.prefix + "_test_observe(largest_difference);\n"},
+        {"@rows", (computed.observation.steps == 0 ? "" : ", " + rows + " computed observations")
+                + (computed.commands.steps == 0 ? "" : ", " + commandRows + " computed commands")},
+        {"@m", rows}, {"@n", std::to_string(computed.observation.steps == 0 ? 0 : computed.observation.values.size() / computed.observation.steps)},
+        {"@order", computed.commands.steps == 0 ? "" : "    failures += " + model.prefix + "_test_command(largest_difference);\n"},
+        {"@c", commandRows}, {"@before", inputs.ObservationTakesState() ? stateOf("observe", "observed", inputs.ObservationReadsCommand(), inputs.observationKept) : ""},
+        {"@given", inputs.ObservationTakesState() ? "&state, " : ""}, {"@start", stateOf("command", "sent", inputs.ReadsCommand(), inputs.actionsKept)},
         {"@call", sequence.steps == 0 ? "" : "    failures += " + model.prefix + "_test_decisions(largest_difference);\n"},
         {"@h", headerName}, {"@t", StemOf(headerName) + "_test"}, {"@s", std::to_string(sequence.steps)},
         {"@e", std::to_string(sequence.episodeSteps)}, {"@p", model.prefix}, {"@P", upper}};
@@ -543,10 +601,11 @@ std::string detail::PolicyTestSource(PolicyExportModel const& model, std::string
         std::string expanded;
         while (!text.empty())
         {
-            auto const mark = std::find_if(marks.begin(), marks.end(),
+            // From the last one: "@call" is looked for before "@c".
+            auto const mark = std::find_if(marks.rbegin(), marks.rend(),
                 [text](auto const& item) { return text.substr(0, item.first.size()) == item.first; });
-            expanded += mark == marks.end() ? std::string(text.substr(0, 1)) : mark->second;
-            text.remove_prefix(mark == marks.end() ? 1 : mark->first.size());
+            expanded += mark == marks.rend() ? std::string(text.substr(0, 1)) : mark->second;
+            text.remove_prefix(mark == marks.rend() ? 1 : mark->first.size());
         }
         return expanded;
     };
@@ -564,17 +623,45 @@ std::string detail::PolicyTestSource(PolicyExportModel const& model, std::string
         }
         out << "};\n" << expand(TestReplay);
     }
-    if (computed.steps != 0)
+    // A row for each step: the signals, then what the state of the agent holds. An array of C has one value at least.
+    std::string const signalSize = inputs.signalSize == 0 ? "1" : upper + "_SIGNAL_SIZE";
+    auto const writeInputs = [&](std::string const& signals, std::string const& zone, ComputationTestSequence const& rowsOf, bool remembers, std::size_t kept) {
+        WriteTable(out, model.prefix + signals, signalSize, std::max<std::size_t>(inputs.signalSize, 1),
+            inputs.signalSize == 0 ? std::vector<double>(rowsOf.steps, 0.0) : rowsOf.signals);
+        if (kept != 0)
+        {
+            WriteTable(out, model.prefix + "_test_" + zone + "_kept", std::to_string(kept), kept, rowsOf.kept);
+        }
+        if (!remembers)
+        {
+            return;
+        }
+        WriteTable(out, model.prefix + "_test_" + zone + "_previous", upper + "_ACTION_SIZE", model.task->actionSize, rowsOf.previous);
+        out << "static const bool " << model.prefix << "_test_" << zone << "_started[" << rowsOf.steps << "] = {";
+        for (std::size_t row = 0; row < rowsOf.steps; ++row)
+        {
+            out << (row == 0 ? "" : ", ") << (rowsOf.started[row] ? "true" : "false");
+        }
+        out << "};\n";
+    };
+    if (computed.observation.steps != 0)
     {
-        std::vector<std::size_t> const places = WriteObservationSource(*model.computation, *model.task, model.prefix).places;
-        WriteTable(out, model.prefix + "_test_signals", upper + "_SIGNAL_SIZE", computed.signals.size() / computed.steps, computed.signals);
-        WriteTable(out, model.prefix + "_test_computed", std::to_string(places.size()), places.size(), computed.values);
+        std::vector<std::size_t> const places = ComputedPlaces(model.computation->observation, *model.task);
+        writeInputs("_test_signals", "observe", computed.observation, inputs.ObservationReadsCommand(), inputs.observationKept);
+        WriteTable(out, model.prefix + "_test_computed", std::to_string(places.size()), places.size(), computed.observation.values);
         out << "static const size_t " << model.prefix << "_test_computed_at[" << places.size() << "] = {";
         for (std::size_t value = 0; value < places.size(); ++value)
         {
             out << (value == 0 ? "" : value % ValuesPerLine == 0 ? ",\n    " : ", ") << places[value] << "U";
         }
         out << "};\n" << expand(TestObserve);
+    }
+    if (computed.commands.steps != 0)
+    {
+        writeInputs("_test_command_signals", "command", computed.commands, inputs.ReadsCommand(), inputs.actionsKept);
+        WriteTable(out, model.prefix + "_test_command_actions", upper + "_ACTION_SIZE", model.task->actionSize, computed.commands.actions);
+        WriteTable(out, model.prefix + "_test_commands", upper + "_ACTION_SIZE", model.task->actionSize, computed.commands.values);
+        out << expand(TestCommand);
     }
     out << expand(TestRefusal);
     return out.str();
@@ -591,7 +678,7 @@ std::vector<MisraDeviation> const& PolicyExportDeviations()
 }
 
 std::string detail::PolicyReport(PolicyExportModel const& model, std::string const& headerName,
-    PolicyExportCost const& cost, PolicyTestSequence const& sequence, ObservationTestSequence const& computed)
+    PolicyExportCost const& cost, PolicyTestSequence const& sequence, ComputationTests const& computed)
 {
     PolicyExportOperations const total = cost.Total();
     std::string const test = StemOf(headerName) + "_test.c";
@@ -626,21 +713,35 @@ std::string detail::PolicyReport(PolicyExportModel const& model, std::string con
             << " in `double` for the observation normalization: slower on a processor without\ndouble precision (a Cortex-M4, for instance)";
     }
     out << ".\n\n";
-    if (model.computation != nullptr)
+    bool const observes = model.computation != nullptr && !model.computation->observation.outputs.empty();
+    bool const commands = model.computation != nullptr && !model.computation->actions.outputs.empty();
+    auto const describe = [&out](PolicyExportOperations const& operations) {
+        out << ", in `double`: at most " << Grouped(operations.additions) << " additions, " << Grouped(operations.multiplications)
+            << " multiplications, " << Grouped(operations.divisions) << " divisions.\nLibrary calls: " << FunctionsOf(operations) << ".\n\n";
+    };
+    if (observes)
     {
-        out << "## The observation\n\n`" << model.prefix << "_observe` computes it from the signals of the game, in `double`: at most "
-            << Grouped(cost.observation.additions) << " additions, " << Grouped(cost.observation.multiplications) << " multiplications, "
-            << Grouped(cost.observation.divisions) << " divisions.\nLibrary calls: " << FunctionsOf(cost.observation) << ".\n\n";
+        out << "## The observation\n\n`" << model.prefix << "_observe` computes it from the signals of the game";
+        describe(cost.observation);
+    }
+    if (commands)
+    {
+        out << "## The commands\n\n`" << model.prefix << "_command` computes what the game receives from the action";
+        describe(cost.commands);
     }
     out << "## Check it on your board\n\n`" << test << "` ";
-    if (computed.steps != 0)
-    {
-        out << "computes " << computed.steps << " observations again from drawn signals, and compares them with those of the\ntraining library. It ";
-    }
-    else if (model.computation != nullptr)
-    {
-        out << "does not check `" << model.prefix << "_observe`: no signals drawn gave an observation to compare. It ";
-    }
+    auto const tell = [&](bool computes, std::size_t steps, std::string const& function, std::string const& what) {
+        if (computes && steps != 0)
+        {
+            out << "computes " << steps << " " << what << " again from drawn values, and compares them with those of the\ntraining library. It ";
+        }
+        else if (computes)
+        {
+            out << "does not check `" << model.prefix << function << "`: no values drawn gave " << what << " to compare. It ";
+        }
+    };
+    tell(observes, computed.observation.steps, "_observe", "observations");
+    tell(commands, computed.commands.steps, "_command", "commands");
     if (sequence.steps != 0)
     {
         out << "replays " << sequence.steps << " decisions of the training library, then checks that wrong observations are refused.\n";
