@@ -640,6 +640,10 @@ std::vector<std::size_t> ReadIndices(Json const& node, std::string const& path, 
         {
             errors.Fail(indexPath, "expected a non-negative integer");
         }
+        if (index.get<std::uint64_t>() >= LargestLayerSize)
+        {
+            errors.Fail(indexPath, "at most " + std::to_string(LargestLayerSize - 1));
+        }
         indices.push_back(index.get<std::size_t>());
     }
     return indices;

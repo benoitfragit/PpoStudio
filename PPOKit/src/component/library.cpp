@@ -79,9 +79,9 @@ std::vector<DimensionSpec> ReadShape(Json const& value, std::string const& sourc
         {
             shape.push_back({dimension.get<std::string>(), 0});
         }
-        else if (dimension.is_number_unsigned() && dimension.get<std::size_t>() > 0)
+        else if (dimension.is_number_unsigned() && dimension.get<std::uint64_t>() > 0)
         {
-            shape.push_back({{}, dimension.get<std::size_t>()});
+            shape.push_back({{}, schema::detail::CountOf<std::size_t>(dimension)});
         }
         else
         {
