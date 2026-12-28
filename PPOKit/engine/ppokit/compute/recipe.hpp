@@ -24,7 +24,8 @@ enum class TermKind : std::uint8_t
 {
     Signal,
     Constant,
-    Operation
+    Operation,
+    Policy
 };
 
 /** @brief One value of a computation. */
@@ -37,7 +38,7 @@ struct Term final
     /** @brief Terms before this one; only those the operation reads mean something. */
     std::array<std::uint32_t, 3> arguments{0, 0, 0};
     double constant = 0.0;
-    /** @brief Position in Recipe::signals, and which of its values. */
+    /** @brief Position in Recipe::signals or Recipe::policies, and which of its values. */
     std::uint32_t signal = 0;
     std::uint32_t component = 0;
     /** @brief The block it was written for: a position in Recipe::blocks. */
@@ -60,6 +61,14 @@ struct OutputGroup final
     std::size_t outputs = 0;
 };
 
+/** @brief One call per policy block, shared by every term that reads one of its outputs. */
+struct PolicyCall final
+{
+    schema::PolicySpec spec;
+    /** @brief Terms in the order of the model's observation. */
+    std::vector<std::uint32_t> inputs;
+};
+
 struct Recipe final
 {
     std::vector<schema::SignalSpec> signals;
@@ -68,6 +77,7 @@ struct Recipe final
     /** @brief The values computed, in the order of the observation, without those the game writes. */
     std::vector<Output> outputs;
     std::vector<OutputGroup> groups;
+    std::vector<PolicyCall> policies;
 
     std::uint32_t AddSignal(std::uint32_t signal, std::uint32_t component, std::uint32_t block);
     std::uint32_t AddConstant(double value, std::uint32_t block);

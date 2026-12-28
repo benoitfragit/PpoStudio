@@ -9,6 +9,7 @@
 #include "ppokit/compute/plan.hpp"
 #include "ppokit/compute/recipe.hpp"
 #include "ppokit/compute/signal_row.hpp"
+#include "ppokit/environment/episode_observation.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -37,7 +38,7 @@ struct Layout final
     std::shared_ptr<InputComparison> comparison;
 };
 
-class ComputedObservation final : public environment::ObservationSource
+class ComputedObservation final : public environment::EpisodeObservation
 {
 public:
     explicit ComputedObservation(std::shared_ptr<Layout const> layout)
@@ -51,14 +52,19 @@ public:
         environment.SelectSignals(signals_.Wanted(), signals_.Count());
     }
 
-    void Observe(environment::Environment& environment, float const* written, std::uint8_t const* available,
+    void ObserveAt(Phase phase, environment::Environment& environment, float const* written, std::uint8_t const* available,
         float* observation) override
     {
         signals_.Clear();
         environment.WriteSignals(available, signals_.Buffers(), signals_.Count());
         signals_.Collect();
-        runner_.Run(signals_.Values().data(), computed_.data());
-        if (layout_->comparison) layout_->comparison->Add(signals_.Values(), written, computed_);
+        // Step returns a row for observers and truncation. BeginStep may change it before the next decision.
+        // In that case preview the transition with the same memory and clock. Otherwise reuse the transition.
+        if (phase == Phase::Reset) runner_.Reset();
+        bool const reuse = phase == Phase::Decision && !layout_->catalog.beginStep && !layout_->plan->Source().policies.empty();
+        if (!reuse)
+            runner_.Run(signals_.Values().data(), computed_.data(), phase != Phase::Transition || !layout_->catalog.beginStep);
+        if (layout_->comparison) layout_->comparison->Add(signals_.Values(), written, computed_, runner_);
         for (Span const& span : layout_->spans)
             std::copy_n((span.native ? written : computed_.data()) + span.from, span.size, observation + span.to);
     }
@@ -107,7 +113,7 @@ std::shared_ptr<environment::EnvironmentLibrary const> OpenEnvironment(schema::P
 {
     if (!task.compute) return environment::EnvironmentLibrary::OpenFor(project, file);
     auto layout = std::make_shared<Layout>();
-    layout->plan = Plan::Compile(Expand(*task.compute));
+    layout->plan = Plan::Compile(Expand(*task.compute), project.root);
     layout->spans = SpansOf(task);
     layout->comparison = std::move(comparison);
     auto library = environment::EnvironmentLibrary::OpenComputed(project, file, task.effective.observation.size,

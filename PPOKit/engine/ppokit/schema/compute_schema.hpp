@@ -31,6 +31,7 @@
  * | Type | Ports | Gives |
  * |---|---|---|
  * | input | | "from": "signal.<name>" |
+ * | policy | observation groups of the frozen model | deterministic action components, in task order |
  * | concat | in1, in2... | their values, one after the other |
  * | select | value | "indices": the values kept, in this order |
  * | add, subtract, multiply, divide | a, b | a + b, a - b, a x b, a / b |
@@ -54,9 +55,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace ppokit::schema {
@@ -87,17 +90,37 @@ enum class ComputeType : std::uint8_t
     HyperbolicTangent,
     ArcTangent,
     Minimum,
-    Maximum
+    Maximum,
+    Policy
 };
 
 /** @brief The word of a type in compute.json. */
 char const* ComputeTypeName(ComputeType type) noexcept;
 /** @brief The type of a word; nothing for an unknown one. */
 std::optional<ComputeType> ComputeTypeFromName(std::string_view name) noexcept;
-/** @brief The input ports of a type; empty for an input, and for a concat, whose ports are in1, in2... */
+/** @brief The fixed input ports. A concat or a policy declares its own ports. */
 std::vector<std::string> ComputeInputPorts(ComputeType type);
 /** @brief Its ports take constants, and it has a precision. */
 bool TakesConstants(ComputeType type) noexcept;
+
+/** @brief A single portable folder name below policies/, never a moving reference. */
+bool IsPolicyName(std::string const& name);
+
+/** @brief The files and ordered interface of one frozen model. */
+struct PolicySpec final
+{
+    std::string model;
+    std::map<std::string, std::string> sha256;
+    /** @brief One port per observation group, in order, and its exact width. */
+    std::vector<std::pair<std::string, std::size_t>> inputs;
+    /** @brief Only groups that name their features. */
+    std::map<std::string, std::vector<std::string>> featureNames;
+    std::vector<std::string> outputs;
+    std::uint32_t every = 1;
+};
+
+/** @brief Validates one policy node before its ports have been wired in the editor. */
+PolicySpec ParsePolicy(std::string_view text);
 
 /** @brief What an input port reads: a block, or constants. */
 struct ComputePort final
@@ -123,6 +146,7 @@ struct ComputeBlock final
     std::size_t size = 1;
     /** @brief Its values are 0 or 1. */
     bool flag = false;
+    std::optional<PolicySpec> policy;
 };
 
 struct ComputeField final

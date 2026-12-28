@@ -2651,6 +2651,7 @@ int Export(int argc, char** argv)
     schema::TaskSchema const& task = projectTask.effective;
     std::optional<compute::Recipe> computation;
     if (projectTask.compute) computation = compute::Expand(*projectTask.compute);
+    if (computation) RequireExportableObservation(&*computation);
     schema::BlockGraphSchema const graphs = [&project, &task] {
         try
         {
