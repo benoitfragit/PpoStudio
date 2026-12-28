@@ -256,6 +256,12 @@ void Locate(std::string const& path, Validation& validation)
 {
     std::size_t const dot = path.find('.');
     std::string const head = path.substr(0, std::min(dot, path.find('[')));
+    if (head == "team_critic")
+    {
+        validation.teamCritic = true;
+        validation.field = dot == std::string::npos ? std::string() : path.substr(dot + 1);
+        return;
+    }
     for (Network const network : AllNetworks)
     {
         if (head == NetworkName(network))
@@ -479,6 +485,31 @@ std::vector<std::string> HeadActionLines(schema::TaskSchema const& task, schema:
     }
     return lines;
 }
+
+namespace {
+
+/** @brief The keys of a "team_critic" section in the order the parser reads them; null for an empty one. */
+Json InReadingOrder(Json const& section)
+{
+    std::vector<std::string> keys{"features", "pad_features"};
+    for (schema::TeamCriticPart const& part : schema::TeamCriticParts())
+    {
+        keys.emplace_back(part.key);
+    }
+    for (auto const& [key, value] : section.items())
+    {
+        // A key the parser does not know stays, to be reported.
+        if (std::find(keys.begin(), keys.end(), key) == keys.end()) keys.push_back(key);
+    }
+    Json ordered;
+    for (std::string const& key : keys)
+    {
+        if (section.contains(key)) ordered[key] = section.at(key);
+    }
+    return ordered;
+}
+
+} // namespace
 
 std::vector<std::string> InputChoices(schema::TaskSchema const& task, Network network)
 {
@@ -782,6 +813,33 @@ void GraphDocument::SetParameters(Network network, std::string const& name, nloh
     }
 }
 
+void GraphDocument::SetTeamCritic(nlohmann::ordered_json const& changes)
+{
+    if (!changes.is_null() && !changes.is_object())
+    {
+        throw std::invalid_argument("PPOKit editor: the changes of the team critic must be an object");
+    }
+    Json section = teamCritic_.is_object() && !changes.is_null() ? teamCritic_ : Json();
+    for (auto const& [key, value] : changes.items())
+    {
+        if (!value.is_null()) section[key] = value;
+        else if (section.is_object()) section.erase(key);
+    }
+    section = InReadingOrder(section);
+    if (section == teamCritic_)
+    {
+        return;
+    }
+    Record();
+    teamCritic_ = std::move(section);
+}
+
+std::vector<schema::TeamCriticBlock> GraphDocument::TeamCriticBlocks(schema::TaskSchema const& task) const
+{
+    return schema::TeamCriticBlocks(GraphJson(), "network.json", task,
+        directory_.empty() ? std::filesystem::current_path() : directory_);
+}
+
 void GraphDocument::Connect(Network network, std::string const& source, std::string const& target,
     std::string const& port)
 {
@@ -874,7 +932,7 @@ void RequireTeamCritic(schema::BlockGraphSchema const& graphs, schema::TaskSchem
     if (task.maximumAgents > 1 && !graphs.teamCritic)
     {
         throw schema::SchemaError("network.json", "team_critic",
-            "missing: it says what the critic of a team sees. It is not drawn here: write it in the file");
+            "missing: choose what the critic of a team sees (Critic, then Team critic)");
     }
 }
 

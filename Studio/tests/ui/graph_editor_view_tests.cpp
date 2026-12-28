@@ -1041,6 +1041,70 @@ void ShowsTheProblem(HeadlessImGui& imgui, schema::TaskSchema const& task)
 }
 
 /**
+ * @brief The critic of a team, chosen with the mouse only: "Show" beside the problem opens the panel,
+ *        the block then the groups are taken in their lists, and the network trains.
+ */
+void ChoosesTheTeamCritic(HeadlessImGui& imgui)
+{
+    using Panel = studio::GraphEditorView::Panel;
+    auto const task = schema::LoadTaskSchema(PPOKIT_TEAM_GRAPH "/task.json");
+    std::string const written = editor::GraphDocument::Open(ReadFile(PPOKIT_TEAM_GRAPH "/network.json")).GraphJson();
+    nlohmann::ordered_json network = nlohmann::ordered_json::parse(written);
+    network.erase("team_critic");
+    editor::GraphDocument document = editor::GraphDocument::Open(network.dump());
+    document.SetTeamCriticRequired(true);
+    studio::GraphEditorView view(task, std::move(document), {});
+    Settle(imgui, view);
+    Check(view.ShownPanel() == Panel::None && view.LastHotspots().teamCritic.x == 0.F,
+        "beside the actor, nothing speaks of the team critic");
+    view.ShowProblem();
+    Settle(imgui, view);
+    Check(view.ShownPanel() == Panel::Team, "Show opens what the critic of the team sees");
+    Click(imgui, view, view.LastHotspots().teamCritic);
+    Check(view.ShownPanel() == Panel::None, "its button closes it");
+    Click(imgui, view, view.LastHotspots().teamCritic);
+    Check(view.ShownPanel() == Panel::Team, "and opens it again");
+    Settle(imgui, view);
+
+    // Nothing can be given to a group before the block is known.
+    Click(imgui, view, view.TeamPanel().FieldCenter("own"));
+    Check(MenuEntry(0).x < 0.F, "the groups wait for the block");
+    // One block has the size of the groups; the groups are listed in the order of task.json.
+    std::pair<char const*, int> const choices[] = {
+        {"features", 0}, {"own", 0}, {"mean", 2}, {"max", 2}, {"living_fraction", 0}, {"team_fraction", 1}};
+    for (auto const& [field, row] : choices)
+    {
+        Click(imgui, view, view.TeamPanel().FieldCenter(field));
+        imgui.Frame(view);
+        Click(imgui, view, MenuEntry(row));
+        Settle(imgui, view);
+    }
+    // "mean" took critic.team_max by mistake; "max" takes it back, and "mean" is left to choose.
+    Check(view.Document().TeamCritic().value("max", "") == "critic.team_max"
+            && !view.Document().TeamCritic().contains("mean"),
+        "a group taken from another part leaves it without: " + view.Document().TeamCritic().dump());
+    Check(view.LastValidation().teamCritic && view.LastValidation().field == "mean", "which is the problem said");
+    Click(imgui, view, view.TeamPanel().FieldCenter("mean"));
+    imgui.Frame(view);
+    Click(imgui, view, MenuEntry(1));
+    Settle(imgui, view);
+    Check(view.LastValidation().valid, "the network trains: " + view.ValidationText());
+    Check(view.Document().GraphJson() == written, "the file is the one written by hand");
+    for (int step = 0; step < 7; ++step) imgui.Chord(view, ImGuiKey_Z);
+    Check(view.Document().TeamCritic().is_null() && !view.Dirty(), "Ctrl+Z undoes each choice");
+    imgui.Chord(view, ImGuiKey_Y);
+    Check(view.Document().TeamCritic().value("features", "") == "embed", "Ctrl+Y makes it again");
+
+    view.SetReadOnly("compiled");
+    Settle(imgui, view);
+    std::string const before = view.Document().GraphJson();
+    Click(imgui, view, view.TeamPanel().FieldCenter("own"));
+    Check(MenuEntry(0).x < 0.F && view.Document().GraphJson() == before, "a network to read only is not changed here");
+    view.ShowNetwork(Network::Actor);
+    Check(view.ShownPanel() == Panel::None, "the panel stays with the critic");
+}
+
+/**
  * @brief The Blocks panel: its families and its search; a block dropped on the canvas is
  *        added, dropped on a wire it is inserted between the two blocks; each is one undo step.
  */
@@ -1349,6 +1413,7 @@ int main()
         KeyboardUndoRedo(imgui, blue);
         RemovesBlocksAndWires(imgui, blue);
         ShowsTheProblem(imgui, blue);
+        ChoosesTheTeamCritic(imgui);
         AddsBlocksFromThePanel(imgui, blue);
         NavigatesThePanel(imgui, blue);
         TracksUnsavedChanges(imgui, blue);
