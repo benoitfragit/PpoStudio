@@ -141,7 +141,51 @@ A group whose fields read a set is a set for the networks, as in `task.json`. A 
 An empty place gives 0: what the game left there is never read. A group of the game is replaced by a set of the same `max`, with its
 presence at the same place. A reward reads a gathered value.
 
-### Keeping a model
+### Blocks that remember
+
+| Block | Gives |
+|---|---|
+| `delay` | the value `"steps"` steps before: 1 when it is not written, 256 at most |
+| `change` | the value less the one of the step before |
+| `smooth` | `"keep"` x what it gave the step before + (1 - `keep`) x the value |
+| `total` | the sum of the value since the start of the episode |
+
+- One step of the game is one step of theirs. Each agent has its own memory; an agent that comes back starts again.
+- They start from the first value they read: a `delay` gives it until it has seen enough steps, a `change` gives 0.
+- They work in the observation and in the actions. A reward has `before` and `after` instead. A set is gathered first: an entity may change place.
+- The export computes them too: `<prefix>_observe(&state, signals, observation)` is then called once per step, before `<prefix>_act`.
+
+### Use a trained model as an observation
+
+In **Network → Observation**, drag **Frozen policy** from **Models** onto the drawing. Choose the actor file
+(`policy.ppokit`), check the proposed folder containing its task and network, and give the copy a name.
+**Copy and add** imports the model. Cancel leaves the drawing alone. Undo removes the block in one step.
+The files stay available for Redo and other blocks.
+
+- Wire one vector to each input group. The inspector shows the fields in the order the model learned them.
+  Use **Concat** to assemble a group. If the model has its own `compute.json`, supply its *computed observation*
+  at these ports. Its file defines the layout and identity, and the block does not run that computation again.
+- The output vector follows the action names of the model, in order. Connect it to a group's **+**,
+  take one component with **Select**, or use it in another calculation. A field can read `helper.0` directly.
+  These are the bits of `Policy::Act(observation, action, true)`, before command mapping by the game.
+  The actor reads its saved normalization, masks and activity rules. Training the project never updates it.
+- **Every** defaults to 1. With 3 the model decides at steps 0, 3, 6 and so on. In between, its last outputs
+  and memory stay fixed. Each environment and block has its own memory and counter. Reset clears both.
+  Reading the transition and then the next decision advances the model just once per game step.
+
+Studio writes a `policy` node with `model` (a folder identifier), `inputs` (ordered group names, each with its list
+of fields or its width), `outputs` (the ordered action names), optional `every` (a positive integer) and `sha256`.
+The last object holds the lowercase SHA-256 of each file by name. Studio takes the computation named in the
+source project's manifest, or `compute.json` in a standalone model folder. The copy in `policies/<model>/` contains
+`policy.ppokit`, `network.json`, `task.json` and, when present, `compute.json`. A missing, changed or unpinned
+model file stops loading. Restore the exact file or import under a new name. The digests, wiring and cadence
+are part of the computation's identity. No reference follows the latest training.
+
+Single agent only. A model cannot contain or take input from another policy. Models requiring entity sets
+or external component libraries, training checkpoints and C export of this block are refused.
+Existing computations need no edits. To return to an earlier model, restore the computation it learned on.
+
+### Keep a model when changing how the observation is made
 
 To go on from a model that learned on the observation of the game:
 
@@ -206,6 +250,8 @@ An input reads `action.<name>`, `previous.<name>`, `signal.<name>` or `episode.s
 - A model belongs to its commands, as to its observation. With `"actions"`, a teacher of the game is refused.
 - `ppokit-run export` writes `<prefix>_command(&state, signals, action, command)`, after `<prefix>_act`: send the command, not the action. The state
   keeps the last command until `<prefix>_reset`.
+
+A frozen policy is read by the observation alone, and by one agent.
 
 Not yet: images, Python games and `ppokit::host::Agent`. Each is refused with its reason.
 

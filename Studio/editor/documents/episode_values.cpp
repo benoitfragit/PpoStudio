@@ -180,6 +180,7 @@ void DrawingValues::Follow(std::string const& compute, schema::TaskSchema const&
     values_.reset();
     groups_.clear();
     places_.clear();
+    policies_.clear();
     if (compute.empty()) return;
     try
     {
@@ -192,6 +193,8 @@ void DrawingValues::Follow(std::string const& compute, schema::TaskSchema const&
             place += column.size;
         }
         groups_ = schema.groups;
+        for (schema::ComputeBlock const& block : schema.blocks)
+            if (block.policy) policies_.emplace_back(block.name, block.size);
     }
     catch (std::exception const&)
     {
@@ -231,7 +234,15 @@ std::map<std::string, std::vector<double>> DrawingValues::At(EpisodeRecording co
         signals.insert(signals.end(), values.begin(), values.end());
     }
     std::vector<double> computed(values_->Size());
-    values_->Observe(signals, computed.data());
+    std::vector<double> policies;
+    for (auto const& [name, size] : policies_)
+    {
+        // Running it again would take its memory: what it gave then is what the recording says.
+        RecordedColumn const* const column = recording.Find(ValueSection::Block, name);
+        std::vector<double> const values = column != nullptr && column->size == size ? recorded(*column) : std::vector<double>(size, Nothing);
+        policies.insert(policies.end(), values.begin(), values.end());
+    }
+    values_->Observe(signals, computed.data(), policies);
     std::size_t block = 0;
     for (compute::ValueColumn const& column : values_->Columns())
     {

@@ -134,13 +134,17 @@ public:
         return ChangesActions() ? sent_.data() : actions;
     }
 
-    void Observe(environment::Environment& environment, float const* written, std::uint8_t const* available, std::uint8_t const* asked,
-        float* observations) override
+    void Observe(environment::StatePhase phase, environment::Environment& environment, float const* written, std::uint8_t const* available,
+        std::uint8_t const* asked, float* observations) override
     {
         if (!layout_->rewardInputs.empty()) before_ = signals_.Values();
         signals_.Clear();
         environment.WriteSignals(asked, signals_.Buffers(), signals_.Count());
         signals_.Collect(asked);
+        // Step returns a state for observers and truncation. BeginStep may change it before the next decision: the frozen
+        // policies then give a preview of it, with the same memory and clock. Otherwise the decision reads what the step computed.
+        bool const changes = layout_->catalog.beginStep;
+        bool const reuse = phase == environment::StatePhase::Decision && !changes && !layout_->observation->Source().policies.empty();
         for (std::size_t agent = 0; agent < layout_->agents; ++agent)
         {
             float const* const own = written + agent * layout_->written;
@@ -156,8 +160,10 @@ public:
                         Gather(layout_->observationInputs, agent, runtime::StepEnd::Running, observationRead_);
                         read = observationRead_.data();
                     }
-                    observation_.Run(read, observed_.data(), observationKept_.data() + agent * observation_.KeptSize());
-                    if (layout_->comparison) layout_->comparison->Add(read, own, observed_);
+                    if (!reuse)
+                        observation_.Run(read, observed_.data(), observationKept_.data() + agent * observation_.KeptSize(),
+                            phase != environment::StatePhase::Transition || !changes);
+                    if (layout_->comparison) layout_->comparison->Add(read, own, observed_, observation_);
                 });
             present_[agent] = available[agent];
             float* const observation = observations + agent * layout_->observationSize;
@@ -187,6 +193,7 @@ public:
     }
     std::vector<double> const* ActionInputs() const noexcept override { return Recorded(actionRead_); }
     std::vector<double> const* RewardInputs() const noexcept override { return Recorded(rewardRead_); }
+    std::vector<double> PolicyValues() const override { return observation_.PolicyValues(); }
 
 private:
     std::vector<double> const* Recorded(std::vector<double> const& values) const noexcept
@@ -214,6 +221,8 @@ private:
         std::size_t const row = agent * layout_->axes.size();
         for (std::size_t axis = 0; axis < layout_->axes.size(); ++axis) command_[row + axis] = layout_->axes[axis].start;
         started_[agent] = 0;
+        // Frozen policies are for an agent alone.
+        observation_.Reset();
         auto const clear = [agent](std::vector<double>& memory, std::size_t size) {
             std::fill_n(memory.begin() + static_cast<std::ptrdiff_t>(agent * size), size, 0.0);
         };
@@ -396,7 +405,7 @@ std::shared_ptr<environment::EnvironmentLibrary const> OpenEnvironment(schema::P
     auto layout = std::make_shared<Layout>();
     layout->spans = SpansOf(task);
     layout->comparison = std::move(comparison);
-    layout->observation = Plan::Compile(Expand(compute));
+    layout->observation = Plan::Compile(Expand(compute), project.root);
     layout->actions = Plan::Compile(ExpandActions(compute.actions));
     layout->rewards = Plan::Compile(ExpandRewards(compute.rewards));
     layout->axes = AxesOf(task.effective);

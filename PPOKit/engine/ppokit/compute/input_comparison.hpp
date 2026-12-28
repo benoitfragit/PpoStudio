@@ -19,6 +19,8 @@
 
 namespace ppokit::compute {
 
+class Runner;
+
 /** @brief Given to OpenEnvironment; one environment at a time. */
 class InputComparison final
 {
@@ -34,7 +36,7 @@ public:
      * @param signals The row the computation read. @param written The row of the game. @param computed The computed values.
      * @throws std::runtime_error at the first value whose bits differ, naming it, with both values.
      */
-    void Add(double const* signals, float const* written, std::vector<float> const& computed);
+    void Add(double const* signals, float const* written, std::vector<float> const& computed, Runner const& runner);
 
     std::uint64_t States() const noexcept { return states_; }
     /** @brief "goal.climb_error: 'climb' never took its \"else\"": empty when every side was played. */

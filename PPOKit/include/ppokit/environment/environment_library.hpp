@@ -55,6 +55,9 @@ struct EnvironmentFunctions final
 
 class Environment;
 
+/** @brief Which state is observed: the first of an episode, the one a step has reached, or the one the next decision reads. */
+enum class StatePhase { Reset, Transition, Decision };
+
 /**
  * @brief Makes the observation, the commands and the rewards of one environment out of what its library writes. ppokit-run gives one.
  * @details Every buffer has EnvironmentLibrary::Info().agentCapacity rows; a mask has one byte per agent.
@@ -80,8 +83,8 @@ public:
      * @param asked Those whose signals are read: the agents present, and one the step has just lost, for its reward.
      * @param observations Receives EnvironmentLibrary::Info().observationSize values for each agent.
      */
-    virtual void Observe(Environment& environment, float const* written, std::uint8_t const* available, std::uint8_t const* asked,
-        float* observations) = 0;
+    virtual void Observe(StatePhase phase, Environment& environment, float const* written, std::uint8_t const* available,
+        std::uint8_t const* asked, float* observations) = 0;
     /**
      * @brief The points of the step that led to the last state observed, from the one observed before it.
      * @param acted The agents of the step: another gets no points. @param points Receives one value per ComputedChannel for each agent, before its weight.
@@ -93,6 +96,8 @@ public:
     virtual std::vector<double> const* ObservationInputs() const noexcept { return nullptr; }
     virtual std::vector<double> const* ActionInputs() const noexcept { return nullptr; }
     virtual std::vector<double> const* RewardInputs() const noexcept { return nullptr; }
+    /** @brief What the frozen policies of the observation gave, one after the other. */
+    virtual std::vector<double> PolicyValues() const { return {}; }
 };
 
 /** @brief A reward channel that a StateSource computes, for each agent. */
@@ -252,8 +257,8 @@ private:
     void Require(int code, char const* call) const;
     /** @brief Where the library writes its row: `observations`, or written_ when the observation is computed. */
     float* Written(float* observations) noexcept;
-    /** @param stepped The state a step has reached: the agents that acted in it are still read. */
-    void Observe(float* observations, std::uint8_t const* available, bool stepped = false);
+    /** @param phase After a step, the agents that acted in it are still read. */
+    void Observe(float* observations, std::uint8_t const* available, StatePhase phase);
     /** @brief Adds the computed rewards to those of the library, which has given the first channels. */
     void Reward(runtime::StepEnd end, double* rewards, double* rewardChannels);
     /** @brief The weights the library is to use: 0 for a channel that is computed in its place. */

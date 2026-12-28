@@ -2657,6 +2657,7 @@ int Export(int argc, char** argv)
     schema::TaskSchema const& task = projectTask.effective;
     std::optional<PolicyExportComputation> computation;
     if (projectTask.compute) computation = ExportedComputation(*projectTask.compute);
+    if (computation) RequireExportableObservation(&*computation);
     schema::BlockGraphSchema const graphs = [&project, &task] {
         try
         {

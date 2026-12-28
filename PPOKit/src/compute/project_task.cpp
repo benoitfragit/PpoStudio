@@ -7,6 +7,7 @@
 #include "ppokit/compute/project_task.hpp"
 
 #include "../schema/json_validation.hpp"
+#include "ppokit/compute/frozen_policy.hpp"
 #include "ppokit/compute/recipe.hpp"
 
 #include <string>
@@ -36,6 +37,7 @@ ProjectTask Read(std::filesystem::path const& root, std::string const& computeFi
         return task;
     }
     task.compute = schema::ParseCompute(schema::detail::ReadTextFile(root / computeFile), computeFile, task.native);
+    VerifyPolicies(root, *task.compute);
     task.effective = EffectiveTask(text, computeFile, *task.compute);
     return task;
 }

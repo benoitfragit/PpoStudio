@@ -55,9 +55,9 @@ std::size_t SizeOf(std::vector<schema::SignalSpec> const& signals)
     return size;
 }
 
-void Write(Recipe const& recipe, double const* signals, double* row)
+void Write(Recipe const& recipe, double const* signals, double* row, std::vector<double> const& policies = {})
 {
-    std::vector<double> const values = Evaluate(recipe, signals);
+    std::vector<double> const values = Evaluate(recipe, signals, policies);
     for (std::vector<std::uint32_t> const& block : recipe.values)
         for (std::uint32_t const term : block) *row++ = values[term];
 }
@@ -114,11 +114,11 @@ std::vector<double> BlockValues::SignalsOf(std::vector<double> const& read, std:
     return values;
 }
 
-void BlockValues::Observe(std::vector<double> const& signals, double* row) const
+void BlockValues::Observe(std::vector<double> const& signals, double* row, std::vector<double> const& policies) const
 {
     RequireSize(signals, signalSize_);
     // The observation reads the first ones.
-    Write(observation_, signals.data(), std::copy(signals.begin(), signals.end(), row));
+    Write(observation_, signals.data(), std::copy(signals.begin(), signals.end(), row), policies);
 }
 
 void BlockValues::Act(std::vector<double> const& read, double* row) const

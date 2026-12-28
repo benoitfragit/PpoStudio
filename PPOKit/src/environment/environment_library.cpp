@@ -293,7 +293,7 @@ float* Environment::Written(float* observations) noexcept
     return source_ ? written_.data() : observations;
 }
 
-void Environment::Observe(float* observations, std::uint8_t const* available, bool stepped)
+void Environment::Observe(float* observations, std::uint8_t const* available, StatePhase phase)
 {
     if (!source_) return;
     present_.swap(acted_);
@@ -301,9 +301,9 @@ void Environment::Observe(float* observations, std::uint8_t const* available, bo
     {
         // The agent that plays alone is always there.
         present_[agent] = available[agent] != 0 || present_.size() == 1 ? 1 : 0;
-        asked_[agent] = present_[agent] != 0 || (stepped && !points_.empty() && acted_[agent] != 0) ? 1 : 0;
+        asked_[agent] = present_[agent] != 0 || (phase == StatePhase::Transition && !points_.empty() && acted_[agent] != 0) ? 1 : 0;
     }
-    source_->Observe(*this, written_.data(), present_.data(), asked_.data(), observations);
+    source_->Observe(phase, *this, written_.data(), present_.data(), asked_.data(), observations);
 }
 
 Environment::~Environment()
@@ -327,7 +327,7 @@ void Environment::Reset(float* observations, std::uint8_t* available, float* wor
 {
     Require(library_->Functions().reset(environment_, Written(observations), available, world), "reset");
     if (source_) source_->NewEpisode();
-    Observe(observations, available);
+    Observe(observations, available, StatePhase::Reset);
 }
 
 void Environment::ResetEvaluation(std::uint32_t seed, std::uint32_t episode, std::uint32_t episodes,
@@ -337,7 +337,7 @@ void Environment::ResetEvaluation(std::uint32_t seed, std::uint32_t episode, std
                 environment_, seed, episode, episodes, Written(observations), available, world),
         "reset_evaluation");
     if (source_) source_->NewEpisode();
-    Observe(observations, available);
+    Observe(observations, available, StatePhase::Reset);
 }
 
 void Environment::ResetInference(std::uint32_t seed, std::uint32_t episode, std::uint32_t episodes,
@@ -347,13 +347,13 @@ void Environment::ResetInference(std::uint32_t seed, std::uint32_t episode, std:
     if (!reset) throw std::logic_error("project has no native inference reset");
     Require(reset(environment_, seed, episode, episodes, Written(observations), available, world), "reset_inference");
     if (source_) source_->NewEpisode();
-    Observe(observations, available);
+    Observe(observations, available, StatePhase::Reset);
 }
 
 void Environment::BeginStep(float* observations, std::uint8_t* available, float* world)
 {
     Require(library_->Functions().beginStep(environment_, Written(observations), available, world), "begin_step");
-    Observe(observations, available);
+    Observe(observations, available, StatePhase::Decision);
 }
 
 void Environment::EpisodeMetrics(double* metrics) const
@@ -368,7 +368,7 @@ runtime::StepEnd Environment::Step(float const* actions, float* observations, st
     Require(library_->Functions().step(
                 environment_, source_ ? source_->Command(actions, present_.data()) : actions, Written(observations), available, world, rewards, rewardChannels, &end),
         "step");
-    Observe(observations, available, true);
+    Observe(observations, available, StatePhase::Transition);
     runtime::StepEnd ended = runtime::StepEnd::Running;
     switch (end)
     {

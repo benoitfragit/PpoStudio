@@ -42,7 +42,7 @@ void ValueRecorder::Decide(environment::Environment const& environment)
 {
     std::fill(row_.begin(), row_.end(), std::numeric_limits<double>::quiet_NaN());
     environment::StateSource const& source = SourceOf(environment);
-    values_.Observe(values_.SignalsOf(Require(source.ObservationInputs()), Require(source.Signals())), row_.data());
+    values_.Observe(values_.SignalsOf(Require(source.ObservationInputs()), Require(source.Signals())), row_.data(), source.PolicyValues());
 }
 
 void ValueRecorder::Close(environment::Environment const& environment, bool ended)

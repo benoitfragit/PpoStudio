@@ -56,6 +56,7 @@ public:
 
 private:
     std::optional<Edit> DrawSignal(editor::GraphDocument const& document, editor::EditorNode const& node);
+    std::optional<Edit> DrawPolicy(editor::EditorNode const& node);
     std::optional<Edit> DrawPorts(editor::GraphDocument const& document, editor::EditorNode const& node);
     std::optional<Edit> DrawGroup(editor::GraphDocument const& document, editor::Validation const& validation,
         schema::TaskSchema const& game, editor::EditorNode const& node);

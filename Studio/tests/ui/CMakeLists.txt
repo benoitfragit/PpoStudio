@@ -15,6 +15,7 @@ target_compile_definitions(PPOKitStudioViewTests PRIVATE
     PPOKIT_TEST_COMPONENTS="$<TARGET_FILE:ppokit_test_components>")
 add_dependencies(PPOKitStudioViewTests ppokit_test_components)
 add_test(NAME PPOKitStudioViewTests COMMAND PPOKitStudioViewTests)
+add_test(NAME PPOKitStudioPolicyTests COMMAND PPOKitStudioViewTests --frozen-policy)
 # The dashboard runs headless too, on a journal written like a live run.
 add_executable(PPOKitStudioDashboardTests training_dashboard_view_tests.cpp)
 target_link_libraries(PPOKitStudioDashboardTests PRIVATE ppokit_studio_view)

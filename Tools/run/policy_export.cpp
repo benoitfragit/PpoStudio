@@ -2357,12 +2357,19 @@ std::vector<std::string> UnsupportedExportBlocks(schema::BlockNetworkSpec const&
     return unsupported;
 }
 
+void RequireExportableObservation(PolicyExportComputation const* computation)
+{
+    if (computation && !computation->observation.policies.empty())
+        throw PolicyExportError("export: C export does not support a frozen policy block in compute.json");
+}
+
 std::string GeneratePolicyHeader(PolicyExportModel const& model)
 {
     if (model.task == nullptr || model.actor == nullptr || model.graph == nullptr)
     {
         throw std::invalid_argument("policy export: a task, an actor and its graph are required");
     }
+    RequireExportableObservation(model.computation);
     RequirePrefix(model.prefix);
     RequireExportable(*model.actor);
     return HeaderWriter(model).Write();
@@ -2374,6 +2381,7 @@ PolicyExportFiles ExportPolicy(PolicyExportSetup const& setup, std::string const
     {
         throw std::invalid_argument("policy export: a task and its networks are required");
     }
+    RequireExportableObservation(setup.computation);
     RequirePrefix(setup.prefix);
     RequireExportable(setup.graphs->actor);
     return setup.task->maximumAgents > 1 ? ExportTeam(setup, headerName) : ExportSingle(setup, headerName);

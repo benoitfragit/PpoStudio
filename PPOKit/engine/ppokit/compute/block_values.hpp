@@ -57,8 +57,11 @@ public:
      * @throws std::invalid_argument for another number of values, as the three calls below.
      */
     std::vector<double> SignalsOf(std::vector<double> const& read, std::vector<double> const& signals) const;
-    /** @brief Writes the signals, given as SignalsOf, and the blocks of the observation in their columns of `row`. */
-    void Observe(std::vector<double> const& signals, double* row) const;
+    /**
+     * @brief Writes the signals, given as SignalsOf, and the blocks of the observation in their columns of `row`.
+     * @param policies environment::StateSource::PolicyValues. Without them, what a frozen policy gives is not a number.
+     */
+    void Observe(std::vector<double> const& signals, double* row, std::vector<double> const& policies = {}) const;
     /** @brief Writes the blocks of the actions. @param read environment::StateSource::ActionInputs. */
     void Act(std::vector<double> const& read, double* row) const;
     /** @brief Writes the blocks of the rewards. @param read environment::StateSource::RewardInputs. */

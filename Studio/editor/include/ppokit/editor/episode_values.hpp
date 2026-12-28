@@ -123,6 +123,8 @@ private:
     std::string text_;
     std::string problem_;
     std::optional<compute::BlockValues> values_;
+    /** @brief The frozen policies of the drawing, and how many values each gives. */
+    std::vector<std::pair<std::string, std::size_t>> policies_;
     std::vector<schema::ComputeGroup> groups_;
     /** @brief Place of each block in a row of values_. */
     std::vector<std::size_t> places_;

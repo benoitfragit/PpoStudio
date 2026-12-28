@@ -129,6 +129,8 @@ struct PolicyExportComputation final
 };
 
 PolicyExportComputation ExportedComputation(schema::ComputeSchema const& compute);
+/** @brief Refuses a frozen policy before anything is read or written. */
+void RequireExportableObservation(PolicyExportComputation const* computation);
 
 /** @brief A loaded actor and what surrounds it: everything the generated header is made from. */
 struct PolicyExportModel final

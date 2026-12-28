@@ -34,7 +34,7 @@ struct Rule final
 {
     ComputeType type;
     char const* name;
-    /** @brief Empty for an input and for a concat, whose ports are in1, in2... */
+    /** @brief Empty for an input or a block that declares its own ports. */
     std::vector<char const*> ports;
     /** @brief It computes: its ports take constants, and it has a precision. */
     bool computes;
@@ -59,7 +59,7 @@ std::vector<Rule> const& Rules()
         {ComputeType::Logarithm, "log", {"value"}, true}, {ComputeType::Dot, "dot", {"a", "b"}, true},
         {ComputeType::Delay, "delay", {"value"}, true}, {ComputeType::Change, "change", {"value"}, true},
         {ComputeType::Smooth, "smooth", {"value"}, true}, {ComputeType::Total, "total", {"value"}, true},
-        {ComputeType::SetPresent, "set_present", {"value"}, false},
+        {ComputeType::Policy, "policy", {}, false}, {ComputeType::SetPresent, "set_present", {"value"}, false},
         {ComputeType::SetCount, "set_count", {"value"}, false}, {ComputeType::SetSum, "set_sum", {"value"}, true},
         {ComputeType::SetMean, "set_mean", {"value"}, true}, {ComputeType::SetMinimum, "set_min", {"value"}, true},
         {ComputeType::SetMaximum, "set_max", {"value"}, true}, {ComputeType::SetNearest, "set_nearest", {"value", "distance"}, true}};
@@ -114,6 +114,68 @@ void ReadInput(Json const& node, std::string const& path, Sources const& sources
     block.names = signal->names;
 }
 
+std::vector<std::string> PolicyNames(Json const& array, std::string const& path, ErrorReporter const& errors)
+{
+    if (!array.is_array() || array.empty() || array.size() > LargestValueCount)
+        errors.Fail(path, "expected a non-empty list of at most " + std::to_string(LargestValueCount) + " names");
+    std::vector<std::string> names;
+    std::set<std::string> seen;
+    for (Json const& item : array)
+    {
+        std::string const place = path + "[" + std::to_string(names.size()) + "]";
+        names.push_back(detail::RequireIdentifier(item, place, errors));
+        if (!seen.insert(names.back()).second) errors.Fail(place, "duplicate name '" + names.back() + "'");
+    }
+    return names;
+}
+
+/** @brief The declared ports let the editor check a drawing without loading weights. Opening the project checks the files. */
+PolicySpec ReadPolicy(Json const& node, std::string const& path, ErrorReporter const& errors)
+{
+    detail::RequireKnownKeys(node, {"type", "model", "sha256", "inputs", "outputs", "every"}, path, errors);
+    for (char const* key : {"model", "sha256", "inputs", "outputs"})
+        if (!node.contains(key)) errors.Fail(ChildPath(path, key), "missing required key for a frozen policy");
+    PolicySpec policy;
+    policy.model = detail::RequireString(node.at("model"), path + ".model", errors);
+    if (!IsPolicyName(policy.model))
+        errors.Fail(path + ".model", "expected a folder identifier under policies/, never a path, device name or 'latest'");
+    if (node.contains("every"))
+        policy.every = static_cast<std::uint32_t>(detail::RequireSize(node.at("every"), path + ".every",
+            std::numeric_limits<std::uint32_t>::max(), errors));
+
+    Json const& files = node.at("sha256");
+    detail::RequireObject(files, path + ".sha256", errors);
+    detail::RequireKnownKeys(files, {"policy.ppokit", "network.json", "task.json", "compute.json"}, path + ".sha256", errors);
+    for (char const* file : {"policy.ppokit", "network.json", "task.json"})
+        if (!files.contains(file)) errors.Fail(path + ".sha256." + file, "missing SHA-256 of the frozen policy file");
+    for (auto const& [file, value] : files.items())
+    {
+        std::string const key = path + ".sha256." + file;
+        std::string const digest = detail::RequireString(value, key, errors);
+        if (digest.size() != 64 || digest.find_first_not_of("0123456789abcdef") != std::string::npos)
+            errors.Fail(key, "expected SHA-256 as 64 lowercase hexadecimal digits");
+        policy.sha256.emplace(file, digest);
+    }
+
+    policy.outputs = PolicyNames(node.at("outputs"), path + ".outputs", errors);
+    std::size_t remaining = LargestValueCount - policy.outputs.size();
+    Json const& inputs = node.at("inputs");
+    detail::RequireObject(inputs, path + ".inputs", errors);
+    if (inputs.empty() || inputs.size() > LargestValueCount)
+        errors.Fail(path + ".inputs", "expected the observation groups of the frozen policy, in order");
+    for (auto const& [group, values] : inputs.items())
+    {
+        std::string const key = path + ".inputs." + group;
+        if (!detail::IsIdentifier(group)) errors.Fail(key, "observation group names must be identifiers");
+        if (values.is_array()) policy.featureNames.emplace(group, PolicyNames(values, key, errors));
+        std::size_t const size = values.is_array() ? values.size() : detail::RequireSize(values, key, LargestValueCount, errors);
+        if (size > remaining) errors.Fail(key, "the policy holds more than " + std::to_string(LargestValueCount) + " values");
+        remaining -= size;
+        policy.inputs.emplace_back(group, size);
+    }
+    return policy;
+}
+
 /** @brief A block without its wires: its ports hold their constants. */
 ComputeBlock ReadBlock(std::string const& name, Json const& node, std::string const& path, Sources const& sources,
     ErrorReporter const& errors)
@@ -135,6 +197,13 @@ ComputeBlock ReadBlock(std::string const& name, Json const& node, std::string co
     if (block.type == ComputeType::Input)
     {
         ReadInput(node, path, sources, block, errors);
+        return block;
+    }
+    if (block.type == ComputeType::Policy)
+    {
+        block.policy = ReadPolicy(node, path, errors);
+        block.size = block.policy->outputs.size();
+        for (auto const& input : block.policy->inputs) block.ports.push_back({input.first, std::nullopt, {}});
         return block;
     }
     std::set<std::string> keys{"type"};
@@ -348,6 +417,7 @@ void InferSize(ComputeBlock& block, std::vector<ComputeBlock> const& blocks, std
     for (ComputePort const& port : block.ports)
     {
         std::string const portPath = ChildPath(path, port.name);
+        if (!port.source && block.policy) errors.Fail(portPath, "wire this observation group to the frozen policy");
         if (!port.source && port.constants.empty()) errors.Fail(portPath, "this port reads nothing: give it an edge or a constant");
         wired = wired || port.source;
         sizes.push_back(port.source ? blocks[*port.source].size : port.constants.size());
@@ -372,6 +442,9 @@ void InferSize(ComputeBlock& block, std::vector<ComputeBlock> const& blocks, std
         errors.Fail(path, "remembers one value, and an entity may change its place at any step: gather the set first, e.g. with a set_mean");
     switch (block.type)
     {
+    case ComputeType::Policy:
+        for (std::size_t port = 0; port < sizes.size(); ++port) requireSize(port, block.policy->inputs[port].second);
+        break;
     case ComputeType::Concat:
         block.size = total;
         block.flag = flags;
@@ -472,6 +545,8 @@ std::vector<ComputeBlock> ReadBlocks(Json const& zone, std::string const& zonePa
         if (!detail::IsIdentifier(name)) errors.Fail(path, "node names are identifiers (letters, digits, '_')");
         index[name] = written.size();
         written.push_back(ReadBlock(name, node, path, sources, errors));
+        if (written.back().policy && zonePath != "observation")
+            errors.Fail(path, "a frozen policy is read by the observation alone: show its values there");
     }
     ReadEdges(zone, zonePath, index, written, errors);
 
@@ -479,13 +554,22 @@ std::vector<ComputeBlock> ReadBlocks(Json const& zone, std::string const& zonePa
     std::vector<std::size_t> place(written.size());
     for (std::size_t position = 0; position < order.size(); ++position) place[order[position]] = position;
     std::vector<ComputeBlock> blocks;
+    std::vector<bool> readsPolicy;
     std::size_t budget = 0;
     for (std::size_t const from : order)
     {
         ComputeBlock block = std::move(written[from]);
+        std::string const path = ChildPath(nodesPath, block.name);
+        bool upstream = false;
         for (ComputePort& port : block.ports)
-            if (port.source) port.source = place[*port.source];
-        InferSize(block, blocks, ChildPath(nodesPath, block.name), budget, errors);
+        {
+            if (!port.source) continue;
+            port.source = place[*port.source];
+            upstream = upstream || readsPolicy[*port.source];
+        }
+        if (block.policy && upstream) errors.Fail(path, "a frozen policy cannot read another policy, even through other blocks");
+        readsPolicy.push_back(upstream || block.policy.has_value());
+        InferSize(block, blocks, path, budget, errors);
         blocks.push_back(std::move(block));
     }
     return blocks;
@@ -806,6 +890,25 @@ bool Remembers(ComputeType type) noexcept
     return type == ComputeType::Delay || type == ComputeType::Change || type == ComputeType::Smooth || type == ComputeType::Total;
 }
 
+bool IsPolicyName(std::string const& name)
+{
+    if (!detail::IsIdentifier(name)) return false;
+    std::string lower = name;
+    for (char& c : lower)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    if (lower == "latest" || lower == "con" || lower == "prn" || lower == "aux" || lower == "nul") return false;
+    return !(lower.size() == 4 && (lower.compare(0, 3, "com") == 0 || lower.compare(0, 3, "lpt") == 0)
+        && lower[3] >= '1' && lower[3] <= '9');
+}
+
+PolicySpec ParsePolicy(std::string_view text)
+{
+    ErrorReporter const errors("compute.json");
+    Json const node = detail::ParseRootObject(text, errors);
+    if (!node.contains("type") || node.at("type") != "policy") errors.Fail("type", "expected a policy block");
+    return ReadPolicy(node, "policy", errors);
+}
+
 char const* ComputeTypeName(ComputeType type) noexcept
 {
     for (Rule const& rule : Rules())
@@ -848,6 +951,9 @@ ComputeSchema ParseCompute(std::string_view text, std::string_view sourceName, T
     detail::RequireKnownKeys(zone, {"nodes", "edges", "groups"}, "observation", errors);
     SignalCatalog const readable = ObservationCatalog(schema.catalog, native);
     schema.blocks = ReadBlocks(zone, "observation", {readable, "\"signal.<name>\" or \"previous.<action>\""}, errors);
+    for (ComputeBlock const& block : schema.blocks)
+        if (block.policy && native.maximumAgents > 1)
+            errors.Fail("observation.nodes." + block.name, "a frozen policy plays for one agent: task.json has a team");
 
     std::string const groupsPath = "observation.groups";
     if (!zone.contains("groups")) errors.Fail(groupsPath, "missing: the whole observation, in order, e.g. { \"flight\": \"native\" }");
