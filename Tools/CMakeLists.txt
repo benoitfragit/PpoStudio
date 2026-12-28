@@ -5,7 +5,8 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
 
 # --- ppokit::tools policy export : a trained actor as one self-contained C99 header ---
 # (run/include/ppokit/tools/policy_export.hpp, `ppokit-run export`).
-add_library(ppokit_policy_export STATIC run/policy_export.cpp run/policy_export_companions.cpp)
+add_library(ppokit_policy_export STATIC run/policy_export.cpp run/policy_export_companions.cpp
+    run/policy_export_observation.cpp)
 add_library(PPOKit::PolicyExport ALIAS ppokit_policy_export)
 target_include_directories(ppokit_policy_export PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/run/include")
 target_compile_features(ppokit_policy_export PUBLIC cxx_std_17)

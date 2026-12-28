@@ -23,6 +23,7 @@
 #include "ppokit/tools/policy_export.hpp"
 
 #include "ppokit/artifacts/sha256.hpp"
+#include "ppokit/compute/plan.hpp"
 #include "ppokit/graph/graph_learner.hpp"
 #include "ppokit/graph/team_graph_learner.hpp"
 #include "ppokit/heads/action_distribution.hpp"
@@ -37,6 +38,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -1139,6 +1141,191 @@ void BluePatrolAttention(bool compiler)
         "blue_attention: the BluePatrol attention actor is exported whole");
 }
 
+constexpr char CraneNetworks[] = R"({
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "axes": { "type": "input", "from": "observation.axes" },
+      "target": { "type": "input", "from": "observation.target" },
+      "both": { "type": "concat" },
+      "seen": { "type": "mlp", "layers": 1, "width": 8, "activation": "tanh" },
+      "motors": { "type": "gaussian_head" }
+    },
+    "edges": [ ["axes", "both.in1"], ["target", "both.in2"], ["both", "seen"], ["seen", "motors"] ]
+  },
+  "critic": {
+    "nodes": { "axes": { "type": "input", "from": "observation.axes" }, "value": { "type": "value" } },
+    "edges": [ ["axes", "value"] ]
+  }
+})";
+
+/** @brief Every operation of the table, in both precisions, on the first signal of `recipe`: one more group of `task`. */
+void AddEveryOperation(compute::Recipe& recipe, schema::TaskSchema& task)
+{
+    using compute::Operation;
+    std::size_t added = 0;
+    for (bool const single : {false, true})
+    {
+        auto const read = [&](std::uint32_t term) { return single ? recipe.Add(Operation::ToSingle, true, 0, term) : term; };
+        std::uint32_t const a = read(recipe.AddSignal(0, 0, 0));
+        std::uint32_t const b = read(recipe.AddSignal(0, 1, 0));
+        std::uint32_t const c = read(recipe.AddConstant(-0.75, 0));
+        for (Operation const operation : {
+#define X(name, word, count, precision, code) Operation::name,
+                 PPOKIT_COMPUTE_OPERATIONS(X)
+#undef X
+             })
+        {
+            std::uint32_t first = a;
+            if (operation == Operation::ArcSine) first = recipe.Add(Operation::Sine, single, 0, a);
+            if (operation == Operation::SquareRoot) first = recipe.Add(Operation::Absolute, single, 0, a);
+            bool const clamp = operation == Operation::Clamp;
+            recipe.outputs.push_back({"every.value", recipe.Add(operation, single, 0, first, clamp ? c : b, clamp ? b : c), 0});
+            ++added;
+        }
+    }
+    recipe.groups.push_back({"every", false, added});
+    schema::ObservationGroup group;
+    group.name = "every";
+    group.offset = task.observation.size;
+    group.features = added;
+    task.observation.groups.push_back(group);
+    task.observation.size += added;
+}
+
+/** @brief A flag and a category that go to the observation as they are. */
+void AddWholeSignals(compute::Recipe& recipe, schema::TaskSchema& task)
+{
+    std::uint32_t const first = static_cast<std::uint32_t>(recipe.signals.size());
+    recipe.signals.push_back({"lamp", schema::SignalKind::Flag, 1, "", "", {}});
+    recipe.signals.push_back({"mode", schema::SignalKind::Category, 1, "", "", {"idle", "slow", "fast"}});
+    recipe.outputs.push_back({"whole.lamp", recipe.AddSignal(first, 0, 0), 0});
+    recipe.outputs.push_back({"whole.mode", recipe.AddSignal(first + 1, 0, 0), 0});
+    recipe.groups.push_back({"whole", false, 2});
+    schema::ObservationGroup group;
+    group.name = "whole";
+    group.offset = task.observation.size;
+    group.features = 2;
+    task.observation.groups.push_back(group);
+    task.observation.size += 2;
+}
+
+/** @brief Every group left to the game: the header is the one of a project without computation. */
+void NothingToCompute()
+{
+    fs::path const fixture = PPOKIT_COMPUTE_FIXTURE;
+    TestProject project(WriteProject("crane_native", TextOf(fixture / "task.json"), CraneNetworks));
+    compute::Recipe const recipe;
+    tools::PolicyExportSetup setup = project.Setup(TrainSingle(project, Folder("native"), AsDrawn), "native");
+    std::string const without = tools::ExportPolicy(setup, "policy.h").header;
+    setup.computation = &recipe;
+    Check(!Contains(without, "_observe(") && tools::ExportPolicy(setup, "policy.h").header == without, "nothing to compute: no function for it");
+}
+
+/** @brief The program that computes a file of observations from a file of signals; a refused row stays at zero. */
+constexpr char ObserveSource[] = R"(#define CRANE_IMPLEMENTATION
+#include "policy.h"
+#include <stdio.h>
+
+int main(int argc, char** argv)
+{
+    double signals[CRANE_SIGNAL_SIZE];
+    FILE* in;
+    FILE* out;
+    if (argc != 3) return 2;
+    in = fopen(argv[1], "rb");
+    out = fopen(argv[2], "wb");
+    if (in == 0 || out == 0) return 3;
+    while (fread(signals, sizeof(double), CRANE_SIGNAL_SIZE, in) == CRANE_SIGNAL_SIZE) {
+        float observation[CRANE_OBSERVATION_SIZE] = {0.0f};
+        (void)crane_observe(signals, observation);
+        if (fwrite(observation, sizeof(float), CRANE_OBSERVATION_SIZE, out) != CRANE_OBSERVATION_SIZE) return 4;
+    }
+    fclose(in);
+    return fclose(out) == 0 ? 0 : 5;
+}
+)";
+
+/** @brief A computed observation: the header gives the bits of compute::Runner, and refuses what it refuses. */
+void ComputedObservation(bool compiler)
+{
+    constexpr std::size_t Rows = 20000;
+    constexpr std::size_t Numbers = 23;
+    constexpr std::size_t Signals = Numbers + 2; // a flag, then a category of three names
+    fs::path const fixture = PPOKIT_COMPUTE_FIXTURE;
+    TestProject project(WriteProject("crane_project", TextOf(fixture / "task.json"), CraneNetworks));
+    compute::Recipe recipe = compute::Expand(schema::ParseCompute(TextOf(fixture / "compute.json"), "compute.json", project.task));
+    AddEveryOperation(recipe, project.task);
+    AddWholeSignals(recipe, project.task);
+    fs::path const folder = Folder("crane");
+    tools::PolicyExportSetup setup = project.Setup(TrainSingle(project, folder, AsDrawn), "crane");
+    setup.computation = &recipe;
+    tools::PolicyExportFiles const files = tools::ExportPolicy(setup, "policy.h");
+    Check(Contains(files.header, "#define CRANE_SIGNAL_SIZE 25\n") && Contains(files.header, "[10] target.place.north  (m)")
+            && !Contains(files.header, "Write these groups yourself") && Contains(files.report, "## The observation"),
+        "crane: the header names the signals it reads");
+    ProveCompanions("crane", folder, "crane", files, compiler);
+    if (!compiler)
+    {
+        return;
+    }
+    Check(Contains(TextOf(folder / "policy_test.c.log"), ", 16 computed observations"), "crane: the self test computes observations");
+    compute::Runner runner(compute::Plan::Compile(recipe));
+    std::mt19937_64 engine(7);
+    std::vector<double> signals;
+    std::vector<float> expected;
+    std::size_t refused = 0;
+    for (std::size_t row = 0; row < Rows; ++row)
+    {
+        std::size_t const first = signals.size();
+        double const scale = std::pow(10.0, static_cast<double>(engine() % 7) - 3.0);
+        for (std::size_t value = 0; value < Numbers; ++value)
+        {
+            double const drawn = scale * (static_cast<double>(engine() >> 11U) * 0x1p-52 - 1.0);
+            std::uint64_t const special = engine() % 200;
+            bool const absent = special == 2 && row % 8 == 0;
+            signals.push_back(special == 0 ? 0.0 : special == 1 ? -0.0 : absent ? std::numeric_limits<double>::quiet_NaN() : drawn);
+        }
+        // What compute::SignalRow refuses before the computation: 7 of 40 rows hold one.
+        std::array<double, 5> const wrong{2.0, 0.5, -1.0, std::numeric_limits<double>::quiet_NaN(), 3.0};
+        std::uint64_t const which = engine() % 40;
+        double const flag = which < 4 ? wrong[which] : static_cast<double>(engine() % 2);
+        double const category = which >= 4 && which < 7 ? wrong[which - 2] : static_cast<double>(engine() % 3);
+        signals.push_back(flag);
+        signals.push_back(category);
+        std::vector<float> values(project.task.observation.size, 0.F);
+        if (which < 7)
+        {
+            ++refused;
+            expected.insert(expected.end(), values.begin(), values.end());
+            continue;
+        }
+        try
+        {
+            runner.Run(signals.data() + first, values.data());
+        }
+        catch (std::runtime_error const&)
+        {
+            ++refused;
+        }
+        expected.insert(expected.end(), values.begin(), values.end());
+    }
+    Check(refused > 100 && refused < Rows / 2, "crane: rows of both kinds are drawn, " + std::to_string(refused) + " refused");
+    {
+        std::ofstream out(folder / "signals.bin", std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<char const*>(signals.data()), static_cast<std::streamsize>(signals.size() * sizeof(double)));
+    }
+    WriteText(folder / "observe.c", ObserveSource);
+    auto const quoted = [&folder](char const* file) { return "\"" + (folder / file).string() + "\""; };
+    std::string const compile = std::string("\"") + PPOKIT_C_COMPILER + "\" " PPOKIT_C_FLAGS " " + StrictFlags + " -o "
+        + quoted("observe_program") + " " + quoted("observe.c") + " -lm > " + quoted("observe.log") + " 2>&1";
+    bool const compiled = std::system(compile.c_str()) == 0;
+    Check(compiled, "crane: the computation compiles with strict warnings: " + TextOf(folder / "observe.log"));
+    std::string const run = quoted("observe_program") + " " + quoted("signals.bin") + " " + quoted("observed.bin");
+    Check(compiled && std::system(run.c_str()) == 0 && SameBits(ReadFloats(folder / "observed.bin"), expected),
+        "crane: the header computes the observations of the library, bit for bit, on " + std::to_string(Rows) + " rows");
+}
+
 std::string ExportError(tools::PolicyExportSetup const& setup)
 {
     try
@@ -1210,6 +1397,8 @@ int main()
         ColumnsOfSets(compiler);
         ActorOfATeam(compiler);
         BluePatrolAttention(compiler);
+        ComputedObservation(compiler);
+        NothingToCompute();
         WrongObservationsAreRefused(compiler);
         ANormalizationFarFromZeroIsReplayed(compiler);
         AnOverflowDoesNotEnterTheSelfTest(compiler);

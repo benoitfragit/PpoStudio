@@ -36,13 +36,17 @@ std::string Text(float value)
 
 } // namespace
 
-InputComparison::InputComparison(ProjectTask const& task)
+InputComparison::InputComparison(ProjectTask const& task) : InputComparison(task, true) {}
+
+InputComparison InputComparison::SidesOnly(ProjectTask const& task) { return InputComparison(task, false); }
+
+InputComparison::InputComparison(ProjectTask const& task, bool compares)
 {
     if (!task.compute) throw std::runtime_error("nothing is computed in this project");
     recipe_ = Expand(*task.compute);
     for (schema::ComputeGroup const& group : task.compute->groups)
     {
-        if (group.native) continue;
+        if (group.native || !compares) continue;
         if (!group.replaces)
             throw std::runtime_error("the group '" + group.name + "' is not one of the game: a model that never saw it cannot be kept");
         auto const& written = task.native.observation.groups;

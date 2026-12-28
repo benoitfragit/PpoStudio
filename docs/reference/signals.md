@@ -74,6 +74,9 @@ The kinds `set`, `image`, `series` and `text` are reserved. They are refused by 
 - In Studio, Network then Observation draws this file: "Computed here" takes a group over, the signals are in the Blocks panel, Save writes
   `compute.json` and names it in `project.json`.
 - `groups` is the whole observation, in order. A group of the game stays with `"native"`; a computed one takes its place with `"replaces": true`.
+- A game may write no observation at all: `"observation": {}` in `task.json`, `0` as the observation size of `PPOKIT_ENVIRONMENT`, and
+  `Reset` and `Step` leave `observation` alone. Every group is then computed. The project needs its `compute.json` to train.
+  An action `mask`, or an action that is active under a condition, reads what the game writes: such a group stays in `task.json`, `"native"`.
 - A field reads a block of one value, or one value of a vector: `"velocity.2"` is its third value.
 - `train`, `eval` and `play` give the computed values to the networks. `task.json` still says what the game writes.
 - A model belongs to its computation: another one, even of the same sizes, is refused. PPOStudio before this version refuses the project.
@@ -91,7 +94,13 @@ training. The copy is kept only if every value has the same
 bits as the one the game writes. The sides of the calculation that these games never played are listed, and refused unless
 `--accept-unseen` is given: nothing was compared there.
 
-Not yet: teams, sets of entities, images, rewards, actions, Python games, `ppokit::host::Agent`, and `export`. Each is refused with its reason.
+When the game no longer writes its observation, name the project the model comes from, built as it was: `--former OLD`. Both games then play
+side by side with the same decisions, and must show the same bits and end together.
+
+`ppokit-run export` writes the calculation too: `<prefix>_observe(signals, observation)`, before `<prefix>_act`. The top of the header lists the
+signals to give, in `double`, and the groups the program still writes itself. The test beside it checks both functions.
+
+Not yet: teams, sets of entities, images, rewards, actions, Python games and `ppokit::host::Agent`. Each is refused with its reason.
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit
 SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

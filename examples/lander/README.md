@@ -5,6 +5,9 @@ choice, and a picture shows it play.
 [Write your own game](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/write-your-own-game) explains
 each file and how to make it yours.
 
+`environment.cpp` describes what the game knows. `compute.json` makes what the agent sees from it: Studio draws it, in Network then
+Observation, without building the game again.
+
 In this folder, with PPOStudio installed in `$HOME/ppostudio`:
 
 ```sh

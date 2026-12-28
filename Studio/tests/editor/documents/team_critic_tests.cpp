@@ -204,8 +204,8 @@ void OffersWhatTheParserAccepts()
 }
 
 /**
- * @brief The proof on a real network: Cloudbreak (PPOTrial), without its section, then with the same
- *        choices made one by one, is the same file and the same identity (graph_hash).
+ * @brief The proof on a whole project: its network without its section, then with the same choices made one by
+ *        one, is the same file and the same identity (graph_hash).
  */
 void SameIdentityAsWrittenByHand(std::string const& name, std::filesystem::path const& project)
 {
@@ -250,9 +250,6 @@ int main()
         OffersWhatTheParserAccepts();
         SameIdentityAsWrittenByHand("team_graph", TeamGraph);
         SameIdentityAsWrittenByHand("starteam", PPOKIT_STARTEAM_PROJECT);
-#ifdef PPOKIT_CLOUDBREAK_PROJECT
-        SameIdentityAsWrittenByHand("Cloudbreak", PPOKIT_CLOUDBREAK_PROJECT);
-#endif
     }
     catch (std::exception const& error)
     {

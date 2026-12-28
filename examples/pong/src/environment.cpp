@@ -104,6 +104,23 @@ public:
         return outcome.end;
     }
 
+    /** @brief What the game knows, in its own units: Studio can draw an observation from it. */
+    static void Describe(ppokit::signals::Catalog& signals)
+    {
+        signals.Vector("ball.position", 2).Names({"x", "y"});
+        signals.Vector("ball.speed", 2, "per step").Names({"x", "y"});
+        signals.Number("paddle.x");
+    }
+
+    void Write(ppokit::signals::Writer& out) const
+    {
+        double const position[]{task_.BallX(), task_.BallY()};
+        double const speed[]{task_.BallSpeedX(), task_.BallSpeedY()};
+        out.Vector("ball.position", position, 2);
+        out.Vector("ball.speed", speed, 2);
+        out.Number("paddle.x", task_.PaddleX());
+    }
+
     /** @brief Apply task.json reward-channel weights. */
     void SetWeights(double const* weights)
     {

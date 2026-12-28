@@ -5,6 +5,7 @@
  * @brief The operations against the same C++, the plans against their recipe, the hash, the refusals, the allocations.
  */
 #include "ppokit/compute/plan.hpp"
+#include "ppokit/compute/project_task.hpp"
 #include "ppokit/schema/compute_schema.hpp"
 
 #include <nlohmann/json.hpp>
@@ -14,6 +15,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -94,14 +96,17 @@ T Direct(Operation operation, T a, T b, T c)
         return a > c ? c : a;
     case Operation::Choose: return a != T(0) ? b : c;
     case Operation::ToSingle: return static_cast<float>(a);
+    case Operation::ArcTangent: return std::atan2(a, b);
+    case Operation::Minimum: return std::min(a, b);
+    case Operation::Maximum: return std::max(a, b);
     }
     return a;
 }
 
-constexpr std::array<Operation, 19> All{Operation::Negate, Operation::Absolute, Operation::SquareRoot, Operation::Sine, Operation::Cosine,
+constexpr std::array<Operation, 22> All{Operation::Negate, Operation::Absolute, Operation::SquareRoot, Operation::Sine, Operation::Cosine,
     Operation::ArcSine, Operation::HyperbolicTangent, Operation::Add, Operation::Subtract, Operation::Multiply, Operation::Divide,
     Operation::Remainder, Operation::CopySign, Operation::Less, Operation::LessEqual, Operation::Greater, Operation::Clamp, Operation::Choose,
-    Operation::ToSingle};
+    Operation::ToSingle, Operation::ArcTangent, Operation::Minimum, Operation::Maximum};
 
 /** @brief `operation` alone in a plan, on three signals. */
 compute::Recipe Alone(Operation operation, bool single)
@@ -183,6 +188,8 @@ void TestOperations()
     gives(Operation::SquareRoot, -1, 0, 0, nan, "sqrt(-1)");
     gives(Operation::SquareRoot, -0.0, 0, 0, -0.0, "sqrt(-0)");
     gives(Operation::ArcSine, 1.5, 0, 0, nan, "asin(1.5)");
+    gives(Operation::ArcTangent, 0, 0, 0, 0, "atan2(0, 0)");
+    gives(Operation::Minimum, nan, 1, 0, nan, "the first side stays when one is NaN");
     gives(Operation::Remainder, 2.5, 1, 0, 0.5, "2.5 is nearer to 2, which is even");
     gives(Operation::Remainder, 1.5, 1, 0, -0.5, "1.5 is nearer to 2, which is even");
     gives(Operation::Remainder, 1, 0, 0, nan, "remainder by 0");
@@ -421,6 +428,7 @@ void TestReader()
     node("speed", {{"type", "input"}, {"from", "signal.sped"}}, {"nodes.speed.from", "sped"});
     node("speed", {{"type", "input"}, {"from", "speed"}}, {"nodes.speed.from"});
     node("speed", {{"type", "input"}, {"from", "signal.phase"}}, {"nodes.speed.from", "category"});
+    node("scaled", {{"type", "range"}, {"minimum", 60}, {"maximum", 1e39}, {"precision", "float"}}, {"nodes.scaled.maximum", "too large", "float"});
     node("bent", {{"type", "gru"}}, {"nodes.bent.type", "gru", "soft_saturate"});
     node("bent", {{"type", "soft_saturate"}, {"limit", 2}}, {"nodes.bent.limit", "unknown key"});
     node("bent", {{"type", "soft_saturate"}, {"precision", "half"}}, {"nodes.bent.precision"});
@@ -561,6 +569,33 @@ void TestNotFinite()
     Check(out[1] == 54.F, "the next state is computed as if nothing had happened");
 }
 
+/** @brief A game that writes no observation: the whole of it is computed, under the names compute.json gives. */
+void TestNothingWritten()
+{
+    Json game = Json::parse(SmallTask);
+    game["observation"] = Json::object();
+    Json file = Json::parse(SmallCompute);
+    file["observation"]["groups"] = Json::parse(R"({"flight": {"fields": {"speed": "bent", "turn": "chosen"}}})");
+    std::filesystem::path const root = std::filesystem::temp_directory_path() / "ppokit_compute_nothing_written";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root);
+    auto const write = [&root](char const* name, Json const& value) { std::ofstream(root / name) << value.dump(); };
+    write("task.json", game);
+    write("compute.json", file);
+    write("project.json", Json{{"compute", "compute.json"}});
+    schema::TaskSchema const native = schema::LoadTaskSchema(root / "task.json");
+    Check(native.observation.size == 0 && native.observation.groups.empty(), "the game writes nothing");
+    schema::TaskSchema const task = compute::LoadEffectiveTask(root);
+    Check(task.observation.size == 2 && task.observation.groups.size() == 1 && task.observation.groups[0].name == "flight",
+        "the agent sees what is computed");
+    file["observation"]["groups"]["flight"]["replaces"] = true;
+    write("compute.json", file);
+    CheckRefused([&] { (void)compute::LoadEffectiveTask(root); }, {"flight"}, "nothing to replace");
+    write("project.json", Json::object());
+    CheckRefused([&] { (void)compute::LoadEffectiveTask(root); }, {"observation", "at least one group", "compute"}, "nobody makes the observation");
+    std::filesystem::remove_all(root);
+}
+
 void TestAllocations()
 {
     compute::Runner runner(compute::Plan::Compile(compute::Expand(schema::ParseCompute(Crane().dump(), "compute.json", CraneTask()))));
@@ -596,6 +631,7 @@ int main()
     TestReader();
     TestNotFinite();
     TestHash();
+    TestNothingWritten();
     TestAllocations();
     std::cout << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;

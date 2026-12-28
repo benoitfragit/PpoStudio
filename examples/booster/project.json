@@ -8,6 +8,7 @@
     "evaluate": ["eval", "--project", "{project}"],
     "inference": ["play", "--project", "{project}"]
   },
+  "compute": "compute.json",
   "libraries": { "environment": "booster_environment", "network": "ppokit_graph_network" },
   "externalCurriculum": "curriculum.json",
   "externalCurriculumProgress": "checkpoints/curriculum-status.json"

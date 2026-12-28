@@ -79,6 +79,12 @@ add_library(beacon_environment SHARED support/environments/beacon_environment.cp
 target_link_libraries(beacon_environment PRIVATE PPOKit::Core)
 ppokit_bind_task_contract(TARGET beacon_environment TASK fixtures/computed/task.json)
 set_target_properties(beacon_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
+# The same game, which leaves the whole observation to compute.json.
+add_library(quiet_beacon_environment SHARED support/environments/beacon_environment.cpp)
+target_link_libraries(quiet_beacon_environment PRIVATE PPOKit::Core)
+target_compile_definitions(quiet_beacon_environment PRIVATE PPOKIT_BEACON_QUIET)
+ppokit_bind_task_contract(TARGET quiet_beacon_environment TASK fixtures/computed/quiet/task.json)
+set_target_properties(quiet_beacon_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
 # A team environment (three agent rows, two agents present) for ppokit-run's team loop.
 add_library(team_line_environment SHARED support/environments/team_line_environment.cpp)
 target_link_libraries(team_line_environment PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)

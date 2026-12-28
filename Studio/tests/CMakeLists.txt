@@ -109,11 +109,6 @@ target_compile_definitions(PPOKitTeamCriticTests PRIVATE
     PPOKIT_CORRIDOR_TASK="${_fixtures}/corridor/task.json"
     PPOKIT_TEAM_GRAPH_PROJECT="${_fixtures}/team_graph"
     PPOKIT_STARTEAM_PROJECT="${PROJECT_SOURCE_DIR}/examples/starteam")
-if (PPOSTUDIO_PPOTRIAL_DIR)
-    # The network of a shipped team, when the caller has it.
-    target_compile_definitions(PPOKitTeamCriticTests PRIVATE
-        PPOKIT_CLOUDBREAK_PROJECT="${PPOSTUDIO_PPOTRIAL_DIR}/Examples/Cloudbreak/projects/Cloudbreak")
-endif()
 add_test(NAME PPOKitTeamCriticTests COMMAND PPOKitTeamCriticTests)
 
 if (PPOSTUDIO_BUILD_DESKTOP)

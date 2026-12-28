@@ -36,7 +36,7 @@ public:
     }
 
     /** @brief Starts a game: a random height and a random speed. */
-    void Reset(float* observation, float* world)
+    void Reset(float* /*observation*/, float* world)
     {
         height_ = std::uniform_real_distribution<double>(0.6, 1.0)(random_);
         speed_ = std::uniform_real_distribution<double>(-0.015, 0.0)(random_);
@@ -44,11 +44,11 @@ public:
         motor_ = false;
         landed_ = false;
         steps_ = 0;
-        Observe(observation, world);
+        Show(world);
     }
 
     /** @brief Plays one step: apply the action, move the world, give the rewards, say if it is over. */
-    StepEnd Step(float const* action, float* observation, float* world, double* rewards)
+    StepEnd Step(float const* action, float* /*observation*/, float* world, double* rewards)
     {
         motor_ = action[0] > 0.5F && fuel_ > 0.0;
         speed_ += motor_ ? MotorPower - Gravity : -Gravity;
@@ -67,7 +67,7 @@ public:
         rewards[1] = weights_[1] * (lost ? -1.0 : (touched && !landed_ ? speed_ / HardestImpact : 0.0));
         rewards[2] = weights_[2] * (motor_ ? -0.002 : 0.0);
 
-        Observe(observation, world);
+        Show(world);
         if (touched || lost)
         {
             return StepEnd::Terminated; // The game is over: won or lost.
@@ -80,6 +80,23 @@ public:
     {
         metrics[0] = landed_ ? 1.0 : 0.0;
         metrics[1] = std::abs(speed_);
+    }
+
+    /** @brief What the game knows, in its own units. compute.json makes what the agent sees from it: draw it in Studio. */
+    static void Describe(ppokit::signals::Catalog& signals)
+    {
+        signals.Number("height").Help("0 on the ground, 1 at the top of the picture");
+        signals.Number("speed", "per step").Help("Negative when it falls");
+        signals.Number("fuel").Help("1 for a full tank");
+        signals.Flag("motor");
+    }
+
+    void Write(ppokit::signals::Writer& out) const
+    {
+        out.Number("height", height_);
+        out.Number("speed", speed_);
+        out.Number("fuel", fuel_);
+        out.Flag("motor", motor_);
     }
 
     /** @brief The weights of the rewards: PPOStudio reads and changes them. */
@@ -95,12 +112,9 @@ private:
     static constexpr double Ceiling = 1.2;
     static constexpr int StepLimit = 400;
 
-    /** @brief What the agent sees, brought near [-1, 1]; and what the picture shows. */
-    void Observe(float* observation, float* world) const
+    /** @brief What the picture shows. */
+    void Show(float* world) const
     {
-        observation[0] = static_cast<float>(height_);
-        observation[1] = static_cast<float>(speed_ / 0.05);
-        observation[2] = static_cast<float>(fuel_);
         if (world != nullptr) // Null when nobody watches.
         {
             world[0] = static_cast<float>(height_);

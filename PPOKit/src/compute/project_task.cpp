@@ -25,7 +25,13 @@ ProjectTask Read(std::filesystem::path const& root, std::string const& computeFi
     ProjectTask task;
     task.native = schema::ParseTaskSchema(text, file.filename().string());
     task.effective = task.native;
-    if (computeFile.empty()) return task;
+    if (computeFile.empty())
+    {
+        if (task.native.observation.groups.empty())
+            throw schema::SchemaError(file.filename().string()
+                + ": observation: expected at least one group, or a computation of it (\"compute\" in project.json)");
+        return task;
+    }
     task.compute = schema::ParseCompute(schema::detail::ReadTextFile(root / computeFile), computeFile, task.native);
     task.effective = EffectiveTask(text, computeFile, *task.compute);
     return task;

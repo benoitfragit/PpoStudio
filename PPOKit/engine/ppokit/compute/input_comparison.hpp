@@ -25,6 +25,9 @@ public:
     /** @throws std::runtime_error when a computed group does not replace one of the game: there is nothing to compare. */
     explicit InputComparison(ProjectTask const& task);
 
+    /** @brief Another game writes the observation: Add only follows the sides, and never reads `written`. */
+    static InputComparison SidesOnly(ProjectTask const& task);
+
     /**
      * @brief One state.
      * @param signals The row the computation read. @param written The row of the game. @param computed The computed values.
@@ -37,6 +40,8 @@ public:
     std::vector<std::string> Unseen() const;
 
 private:
+    InputComparison(ProjectTask const& task, bool compares);
+
     Recipe recipe_;
     /** @brief For each output, its place in the row of the game. */
     std::vector<std::size_t> places_;

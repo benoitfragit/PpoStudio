@@ -5,6 +5,9 @@ the guide that writes this game from an empty folder: at night, a flash shows th
 ship flies through them from memory. Its network has an LSTM. `without_lstm/network.json` is the same network without it,
 to compare.
 
+`environment.cpp` describes what the game knows. `compute.json` makes what the agent sees from it: Studio draws it, in Network then
+Observation, without building the game again.
+
 In this folder, with PPOStudio installed in `$HOME/ppostudio`:
 
 ```sh

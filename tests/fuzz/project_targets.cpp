@@ -8,6 +8,7 @@
 
 #include "ppokit/component/library.hpp"
 #include "ppokit/compute/plan.hpp"
+#include "ppokit/compute/project_task.hpp"
 #include "ppokit/demonstrations/demonstrations.hpp"
 #include "ppokit/eval/evaluation.hpp"
 #include "ppokit/runtime/curriculum.hpp"
@@ -32,6 +33,8 @@ std::vector<schema::TaskSchema> Tasks()
 {
     std::vector<schema::TaskSchema> tasks;
     for (std::string const& content : FilesNamed("task.json")) tasks.push_back(schema::ParseTaskSchema(content, "task.json"));
+    // What compute.json makes the networks see, for the games that write no observation.
+    for (char const* game : {"cart", "lander", "booster", "storm"}) tasks.push_back(compute::LoadEffectiveTask(Sources() / "examples" / game));
     return tasks;
 }
 

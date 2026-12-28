@@ -1,0 +1,7 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "beacon",
+  "observation": {},
+  "actions": { "push": { "head": "gaussian", "names": ["force"], "bounds": [-1, 1], "map": "clip" } },
+  "rewards": { "Near": { "weight": 1.0 } }
+}

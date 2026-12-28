@@ -317,7 +317,8 @@ InputLayout ReadInputLayout(Json const& value, std::string const& path, ErrorRep
 {
     bool const normalizable = path == "observation";
     RequireObject(value, path, errors);
-    if (value.empty())
+    // A game that writes no observation: project.json names the computation that makes it (LoadProjectTask requires it).
+    if (value.empty() && path != "observation")
     {
         errors.Fail(path, "expected at least one group");
     }
@@ -460,7 +461,8 @@ void ReadCategories(ActionGroup& group, Json const& value, InputLayout const& ob
         [&maskName](ObservationGroup const& candidate) { return candidate.name == maskName; });
     if (mask == observation.groups.end() || mask->isSet)
     {
-        errors.Fail(path + ".mask", "'" + maskName + "' is not a plain observation group");
+        errors.Fail(path + ".mask", "'" + maskName + "' is not a plain observation group"
+                + std::string(observation.groups.empty() ? " that the game writes: a mask needs one, even when compute.json makes the others" : ""));
     }
     if (mask->normalization.mode != core::ObservationNormalization::None)
     {
