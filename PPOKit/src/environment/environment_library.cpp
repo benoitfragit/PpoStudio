@@ -7,6 +7,7 @@
 #include "ppokit/environment/environment_library.hpp"
 
 #include "ppokit/component/native_module.hpp"
+#include "ppokit/environment/episode_observation.hpp"
 #include "ppokit/environment/python_game.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/schema/task_schema.hpp"
@@ -23,6 +24,16 @@ namespace {
 constexpr std::size_t ErrorCapacity = 1024;
 /** @brief Far above any description: a library that answers more is broken. */
 constexpr std::size_t LargestSignalDescription = std::size_t{16} << 20U;
+
+/** @brief Keep the public source and environment ABI unchanged for games that supply their own observations. */
+void ObserveAt(ObservationSource* source, EpisodeObservation::Phase phase, Environment& environment,
+    float const* written, std::uint8_t const* available, float* row)
+{
+    if (auto* episode = dynamic_cast<EpisodeObservation*>(source))
+        episode->ObserveAt(phase, environment, written, available, row);
+    else if (source)
+        source->Observe(environment, written, available, row);
+}
 
 /** @brief Finds one function of the C API, or says which is missing. */
 template<typename Function>
@@ -300,7 +311,7 @@ void Environment::Require(int code, char const* call) const
 void Environment::Reset(float* observations, std::uint8_t* available, float* world)
 {
     Require(library_->Functions().reset(environment_, Written(observations), available, world), "reset");
-    Observe(observations, available);
+    ObserveAt(source_.get(), EpisodeObservation::Phase::Reset, *this, written_.data(), available, observations);
 }
 
 void Environment::ResetEvaluation(std::uint32_t seed, std::uint32_t episode, std::uint32_t episodes,
@@ -309,7 +320,7 @@ void Environment::ResetEvaluation(std::uint32_t seed, std::uint32_t episode, std
     Require(library_->Functions().resetEvaluation(
                 environment_, seed, episode, episodes, Written(observations), available, world),
         "reset_evaluation");
-    Observe(observations, available);
+    ObserveAt(source_.get(), EpisodeObservation::Phase::Reset, *this, written_.data(), available, observations);
 }
 
 void Environment::ResetInference(std::uint32_t seed, std::uint32_t episode, std::uint32_t episodes,
@@ -318,7 +329,7 @@ void Environment::ResetInference(std::uint32_t seed, std::uint32_t episode, std:
     auto const reset = library_->Functions().resetInference;
     if (!reset) throw std::logic_error("project has no native inference reset");
     Require(reset(environment_, seed, episode, episodes, Written(observations), available, world), "reset_inference");
-    Observe(observations, available);
+    ObserveAt(source_.get(), EpisodeObservation::Phase::Reset, *this, written_.data(), available, observations);
 }
 
 void Environment::BeginStep(float* observations, std::uint8_t* available, float* world)
@@ -339,7 +350,7 @@ runtime::StepEnd Environment::Step(float const* actions, float* observations, st
     Require(library_->Functions().step(
                 environment_, actions, Written(observations), available, world, rewards, rewardChannels, &end),
         "step");
-    Observe(observations, available);
+    ObserveAt(source_.get(), EpisodeObservation::Phase::Transition, *this, written_.data(), available, observations);
     switch (end)
     {
     case PPOKIT_STEP_RUNNING:

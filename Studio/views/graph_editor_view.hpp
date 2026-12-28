@@ -27,6 +27,7 @@
 
 #include "media_panel.hpp"
 #include "observation_panel.hpp"
+#include "policy_picker.hpp"
 #include "select_panel.hpp"
 #include "team_critic_panel.hpp"
 
@@ -247,7 +248,7 @@ public:
      *        would. On a wire, a block with an input and an output is inserted between the two
      *        blocks the wire joins; the whole is one undo step.
      * @param canvasPoint Point of the canvas, in pixels from its top left corner.
-     * @return Name of the new block; empty when the panel offers no such block or the network is read only.
+     * @return Name of the new block. Empty on refusal, or while a frozen policy waits for the model picker.
      */
     std::string DropBlock(std::string const& title, ImVec2 canvasPoint);
 
@@ -273,6 +274,7 @@ public:
         ImVec2 useFile{};
         ImVec2 teamCritic{};
         ImVec2 groupChoice{};
+        PolicyPicker::Hotspots policy{};
     };
     Hotspots const& LastHotspots() const noexcept { return hotspots_; }
 
@@ -365,6 +367,8 @@ private:
     bool Shown(std::size_t index) const { return index >= hidden_.size() || !hidden_[index]; }
     /** @brief The settings of a node of the observation, under its name. */
     void DrawObservationSettings(editor::EditorNode const& node);
+    /** @brief Import first, then add a complete policy block with one undo step. */
+    void DrawPolicyDrop();
     /** @brief The files of the page, as they are on disk. */
     editor::FileTexts ReadFiles() const;
     /** @brief The wire drawn under a point of the screen, if any. */
@@ -520,6 +524,13 @@ private:
     schema::TaskSchema task_;
     editor::GraphDocument document_;
     GraphFiles files_;
+    struct PolicyDrop final
+    {
+        editor::Position position;
+        std::optional<std::size_t> wire;
+        PolicyPicker picker;
+    };
+    std::optional<PolicyDrop> policyDrop_;
     /** @brief The file changed and the page has changes to save (WatchFile). */
     bool theirs_ = false;
     bool fileAsked_ = false;

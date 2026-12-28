@@ -6,6 +6,7 @@
  */
 #include "ppokit/editor/graph_document.hpp"
 
+#include "ppokit/compute/frozen_policy.hpp"
 #include "ppokit/compute/project_task.hpp"
 #include "ppokit/editor/observation_graph.hpp"
 
@@ -948,7 +949,8 @@ void GraphDocument::ConnectObservation(std::string const& source, std::string co
     EditorNode& node = RequireNode(Network::Observation, target);
     if (!IsGroup(node))
     {
-        node.parameters.erase(port);
+        // A policy may have an input group named "model", "inputs", "every", etc.
+        if (node.type != schema::ComputeTypeName(schema::ComputeType::Policy)) node.parameters.erase(port);
         DropWire(observation_, target, port);
         observation_.edges.push_back({source, target, port});
         return;
@@ -1096,7 +1098,11 @@ Validation GraphDocument::Validate(schema::TaskSchema const& game) const
         try
         {
             if (!computed.empty())
-                validation.computedTask = compute::EffectiveTask(taskText_, "compute.json", schema::ParseCompute(computed, "compute.json", game));
+            {
+                auto const parsed = schema::ParseCompute(computed, "compute.json", game);
+                compute::VerifyPolicies(directory_, parsed);
+                validation.computedTask = compute::EffectiveTask(taskText_, "compute.json", parsed);
+            }
         }
         catch (schema::SchemaError const& error)
         {

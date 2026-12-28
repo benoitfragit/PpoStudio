@@ -544,6 +544,56 @@ void TestReader()
     Check(!compute::ComputationHash(compute::Expand(nothing)), "no computation, no hash");
 }
 
+/** @brief Two scalar ports and a two-value decision. No file is opened by the schema reader. */
+void TestPolicyContract()
+{
+    Json file = Json::parse(R"({"schema":"ppokit.compute/1",
+        "signals":{"schema":"ppokit.signals/1","signals":[{"name":"x","kind":"number"},{"name":"y","kind":"number"}]},
+        "observation":{"nodes":{"x":{"type":"input","from":"signal.x"},"y":{"type":"input","from":"signal.y"},
+            "gate":{"type":"policy","model":"gate_v1","inputs":{"left":["distance"],"right":1},"outputs":["open","close"]}},
+            "edges":[["x","gate.left"],["y","gate.right"]],"groups":{"controls":{"fields":{"answer":"gate.0"}}}}})");
+    for (char const* name : {"policy.ppokit", "network.json", "task.json", "compute.json"})
+        file["observation"]["nodes"]["gate"]["sha256"][name] = std::string(64, 'a');
+    auto const draft = schema::ParsePolicy(file["observation"]["nodes"]["gate"].dump());
+    Check(draft.every == 1 && draft.inputs.size() == 2 && draft.outputs.size() == 2, "policy ports before wiring");
+    CheckRefused([] { (void)schema::ParsePolicy(R"({"type":"input"})"); }, {"type", "policy"}, "wrong draft type");
+    std::uint64_t const original = HashOf(file, {});
+    auto const changed = [&](auto edit) {
+        Json copy = file;
+        Json& drawing = copy["observation"];
+        edit(drawing["nodes"]["gate"], drawing);
+        return HashOf(copy, {});
+    };
+    Check(changed([](Json& node, Json&) { node["every"] = 1; node["model"] = "copy"; }) == original, "pins identify a policy");
+    Check(changed([](Json& node, Json&) { node["every"] = 2; }) != original, "policy cadence counts");
+    for (char const* name : {"policy.ppokit", "network.json", "task.json", "compute.json"})
+        Check(changed([&](Json& node, Json&) { node["sha256"][name] = std::string(64, 'b'); }) != original,
+            std::string("policy hash includes ") + name);
+    Check(changed([](Json&, Json& d) { std::swap(d["edges"][0][0], d["edges"][1][0]); }) != original, "policy input order counts");
+    Check(changed([](Json&, Json& d) { d["groups"]["controls"]["fields"]["answer"] = "gate.1"; }) != original,
+        "the selected policy output counts");
+
+    auto const refuse = [&](auto edit, char const* detail) {
+        CheckRefused([&] { (void)changed(edit); }, {"observation.nodes.", detail}, detail);
+    };
+    for (char const* model : {"latest", "LaTeSt", "../other", "x\\y"})
+        refuse([&](Json& node, Json&) { node["model"] = model; }, "gate.model");
+    for (Json const& every : Json::array({0, -1, 1.5, 4294967296ULL}))
+        refuse([&](Json& node, Json&) { node["every"] = every; }, "gate.every");
+    refuse([](Json& node, Json&) { node["sha256"].erase("policy.ppokit"); }, "sha256.policy.ppokit");
+    refuse([](Json& node, Json&) { node["sha256"]["task.json"] = std::string(64, 'z'); }, "sha256.task.json");
+    refuse([](Json& node, Json&) { node["inputs"]["right"] = 2; }, "2 values are expected");
+    refuse([](Json& node, Json& d) {
+        Json const copy = node;
+        d["nodes"]["via"] = {{"type", "abs"}};
+        d["nodes"]["again"] = copy;
+        d["nodes"]["again"]["inputs"] = {{"both", 2}};
+        d["edges"].push_back({"gate", "via"});
+        d["edges"].push_back({"via", "again"});
+        d["groups"]["controls"]["fields"]["answer"] = "again.0";
+    }, "cannot read another policy");
+}
+
 void TestNotFinite()
 {
     schema::TaskSchema const task = schema::ParseTaskSchema(SmallTask, "task.json");
@@ -631,6 +681,7 @@ int main()
     TestReader();
     TestNotFinite();
     TestHash();
+    TestPolicyContract();
     TestNothingWritten();
     TestAllocations();
     std::cout << checks << " checks, " << failures << " failures\n";

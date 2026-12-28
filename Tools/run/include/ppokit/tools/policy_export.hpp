@@ -98,6 +98,9 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+/** @brief Refuse stateful observations before reading the outer policy or writing any C files. */
+void RequireExportableObservation(compute::Recipe const* computation);
+
 /** @brief Prefix of the generated names when none is given: `policy_act`, `POLICY_IMPLEMENTATION`. */
 inline constexpr char DefaultPolicyExportPrefix[] = "policy";
 

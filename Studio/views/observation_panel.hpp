@@ -54,6 +54,7 @@ public:
     ImVec2 Center(std::string const& item) const;
 
 private:
+    std::optional<Edit> DrawPolicy(editor::EditorNode const& node);
     std::optional<Edit> DrawSignal(schema::SignalCatalog const& signals, editor::EditorNode const& node);
     std::optional<Edit> DrawPorts(editor::GraphDocument const& document, editor::EditorNode const& node);
     std::optional<Edit> DrawGroup(editor::GraphDocument const& document, editor::Validation const& validation,

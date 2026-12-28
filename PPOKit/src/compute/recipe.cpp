@@ -10,6 +10,7 @@
 
 #include <cstring>
 #include <limits>
+#include <set>
 #include <stdexcept>
 
 namespace ppokit::compute {
@@ -74,6 +75,22 @@ public:
             return each([&](std::size_t k) {
                 return recipe_.AddSignal(static_cast<std::uint32_t>(block_.signal), static_cast<std::uint32_t>(k), name_);
             });
+        case ComputeType::Policy:
+        {
+            std::uint32_t const index = static_cast<std::uint32_t>(recipe_.policies.size());
+            PolicyCall& call = recipe_.policies.emplace_back();
+            call.spec = *block_.policy;
+            for (Values const& port : in) call.inputs.insert(call.inputs.end(), port.begin(), port.end());
+            return each([&](std::size_t k) {
+                Term term;
+                term.kind = TermKind::Policy;
+                term.signal = index;
+                term.component = static_cast<std::uint32_t>(k);
+                term.block = name_;
+                recipe_.terms.push_back(term);
+                return static_cast<std::uint32_t>(recipe_.terms.size() - 1);
+            });
+        }
         case ComputeType::Concat:
         {
             Values all;
@@ -207,6 +224,21 @@ std::string Bits(double value)
     return std::to_string(bits);
 }
 
+/** @brief Hash the entire call once even when many outputs are read. The folder name is not part of its identity. */
+std::string PolicyDigest(PolicyCall const& call, std::vector<std::string> const& digests)
+{
+    std::string canonical = "policy/1 ";
+    Append(canonical, std::to_string(call.spec.every));
+    for (auto const& [file, hash] : call.spec.sha256)
+    {
+        Append(canonical, file);
+        Append(canonical, hash);
+    }
+    canonical += " inputs ";
+    for (std::uint32_t const input : call.inputs) Append(canonical, digests[input]);
+    return artifacts::Sha256Hex(canonical);
+}
+
 } // namespace
 
 std::uint32_t Recipe::AddSignal(std::uint32_t signal, std::uint32_t component, std::uint32_t block)
@@ -267,6 +299,7 @@ std::optional<std::uint64_t> ComputationHash(Recipe const& recipe)
     if (recipe.outputs.empty()) return std::nullopt;
     std::vector<std::string> digests;
     digests.reserve(recipe.terms.size());
+    std::vector<std::string> policies(recipe.policies.size());
     for (Term const& term : recipe.terms)
     {
         std::string canonical;
@@ -287,6 +320,13 @@ std::optional<std::uint64_t> ComputationHash(Recipe const& recipe)
         case TermKind::Constant:
             canonical = "constant " + Bits(term.constant);
             break;
+        case TermKind::Policy:
+        {
+            std::string& digest = policies[term.signal];
+            if (digest.empty()) digest = PolicyDigest(recipe.policies[term.signal], digests);
+            canonical = "policy " + digest + " value " + std::to_string(term.component);
+            break;
+        }
         case TermKind::Operation:
             canonical = std::string(OperationName(term.operation)) + (term.single ? " float" : " double");
             for (std::size_t index = 0; index < ArgumentCount(term.operation); ++index) canonical += " " + digests[term.arguments[index]];
@@ -295,6 +335,8 @@ std::optional<std::uint64_t> ComputationHash(Recipe const& recipe)
         digests.push_back(artifacts::Sha256Hex(canonical));
     }
     std::string canonical = "ppokit.compute/1";
+    // Every policy runs, even one whose outputs a later select drops. Keep their pins independent of drawing order.
+    for (std::string const& digest : std::set<std::string>(policies.begin(), policies.end())) canonical += " policy " + digest;
     std::size_t output = 0;
     for (OutputGroup const& group : recipe.groups)
     {

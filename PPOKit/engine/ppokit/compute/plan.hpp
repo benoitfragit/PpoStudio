@@ -6,15 +6,19 @@
  */
 #pragma once
 
+#include "ppokit/compute/policy_actor.hpp"
 #include "ppokit/compute/recipe.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace ppokit::compute {
+
+class Runner;
 
 /** @brief One step of a plan, on registers. */
 struct Instruction final
@@ -28,7 +32,9 @@ struct Instruction final
         /** @brief Skips `out` instructions. */
         Jump,
         /** @brief Skips `out` instructions when a is 0. */
-        JumpIfZero
+        JumpIfZero,
+        /** @brief Writes all outputs of policy a, starting at register out. */
+        Policy
     };
     Code code = Code::Compute;
     Operation operation = Operation::Negate;
@@ -47,7 +53,7 @@ struct Instruction final
 class Plan final
 {
 public:
-    static std::shared_ptr<Plan const> Compile(Recipe recipe);
+    static std::shared_ptr<Plan const> Compile(Recipe recipe, std::filesystem::path const& project = {});
 
     /** @brief Values of the signals, in the order of Recipe::signals. */
     std::size_t SignalSize() const noexcept { return signalSize_; }
@@ -62,8 +68,14 @@ private:
     Plan() = default;
 
     /** @brief Why output `output` is not finite: the block it comes from, and the signals that block depends on. */
-    std::string Explain(double const* signals, std::size_t output) const;
+    std::string Explain(double const* signals, Output const& wanted, Runner const& runner) const;
 
+    struct Policy final
+    {
+        std::shared_ptr<PolicyActor const> initial;
+        std::vector<std::uint32_t> inputs;
+    };
+    std::vector<Policy> policies_;
     Recipe recipe_;
     std::size_t signalSize_ = 0;
     /** @brief The signals, then the constants, then one register per value. */
@@ -72,7 +84,7 @@ private:
     std::vector<std::uint32_t> outputs_;
 };
 
-/** @brief The registers of one environment. Used by one thread at a time; it remembers nothing from one run to the next. */
+/** @brief The registers of one environment. Owns its policies, their memories and their clocks. */
 class Runner final
 {
 public:
@@ -81,12 +93,29 @@ public:
     /**
      * @brief Computes one state.
      * @param signals Plan::SignalSize() values.
+     * @param advance False previews a transition without updating the memory or the clock.
      * @param out Receives Plan::OutputSize() values, rounded to `float`; untouched on failure.
      * @throws std::runtime_error when a value is not finite, naming the block and the signals it comes from.
      */
-    void Run(double const* signals, float* out);
+    void Run(double const* signals, float* out, bool advance = true);
+    /** @brief Start a new episode. The first state always makes a decision. */
+    void Reset();
+    /** @brief The actual values of a policy, for diagnostics without a second inference. */
+    float PolicyValue(Term const& term) const { return policies_[term.signal].output[term.component]; }
+    bool Evaluated(std::size_t call) const { return policies_[call].evaluated; }
 
 private:
+    struct State final
+    {
+        std::unique_ptr<PolicyActor> actor;
+        std::vector<float> input;
+        std::vector<float> output;
+        std::uint32_t remaining = 0;
+        bool evaluated = false;
+    };
+    void Decide(std::uint32_t call, std::uint32_t out);
+
+    std::vector<State> policies_;
     std::shared_ptr<Plan const> plan_;
     std::vector<double> registers_;
 };

@@ -6,6 +6,8 @@
  */
 #include "ppokit/compute/plan.hpp"
 
+#include "ppokit/compute/frozen_policy.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -41,7 +43,7 @@ private:
         std::uint64_t bits = 0;
         std::array<std::uint32_t, 3> reads{0, 0, 0};
         if (term.kind == TermKind::Constant) std::memcpy(&bits, &term.constant, sizeof bits);
-        if (term.kind == TermKind::Signal) reads = {term.signal, term.component, 0};
+        if (term.kind == TermKind::Signal || term.kind == TermKind::Policy) reads = {term.signal, term.component, 0};
         if (term.kind == TermKind::Operation)
         {
             for (std::size_t index = 0; index < ArgumentCount(term.operation); ++index) reads[index] = same_[term.arguments[index]];
@@ -61,6 +63,7 @@ private:
     /** @brief Whether a term always holds a `float` value. */
     static bool IsSingle(Term const& term) noexcept
     {
+        if (term.kind == TermKind::Policy) return true;
         if (term.kind == TermKind::Constant) return static_cast<double>(static_cast<float>(term.constant)) == term.constant;
         return term.kind == TermKind::Operation && (term.single || term.operation == Operation::ToSingle);
     }
@@ -107,9 +110,14 @@ public:
             }
             for (std::size_t argument = 0; argument < ArgumentCount(term.operation); ++argument) Read(term.arguments[argument], own);
         }
+        // A policy advances on the game clock, even when a choice hides its output. Emit it once for all components.
         for (std::size_t index = 0; index < terms_.size(); ++index)
-            if (region_[index] != None && terms_[index].kind == TermKind::Operation)
+        {
+            if (terms_[index].kind == TermKind::Policy && terms_[index].component == 0)
+                regions_[0].terms.push_back(static_cast<std::uint32_t>(index));
+            else if (region_[index] != None && terms_[index].kind == TermKind::Operation)
                 regions_[region_[index]].terms.push_back(static_cast<std::uint32_t>(index));
+        }
         Write(0);
     }
     std::vector<Instruction> Take() { return std::move(code_); }
@@ -140,6 +148,11 @@ private:
         {
             Term const& term = terms_[index];
             std::uint32_t const out = registers_[index];
+            if (term.kind == TermKind::Policy)
+            {
+                code_.push_back({Instruction::Code::Policy, {}, false, out, term.signal});
+                continue;
+            }
             if (term.operation != Operation::Choose)
             {
                 code_.push_back({Instruction::Code::Compute, term.operation, term.single, out, registers_[term.arguments[0]],
@@ -176,7 +189,7 @@ std::string Text(double value)
 
 } // namespace
 
-std::shared_ptr<Plan const> Plan::Compile(Recipe recipe)
+std::shared_ptr<Plan const> Plan::Compile(Recipe recipe, std::filesystem::path const& project)
 {
     std::shared_ptr<Plan> const plan(new Plan());
     std::vector<std::uint32_t> firstOfSignal;
@@ -205,6 +218,18 @@ std::shared_ptr<Plan const> Plan::Compile(Recipe recipe)
         outputs.push_back(simple.Of(output.term));
         plan->outputs_.push_back(registers[outputs.back()]);
     }
+    for (PolicyCall const& call : recipe.policies)
+    {
+        Policy policy;
+        policy.initial = LoadFrozenPolicy(project, call.spec);
+        for (std::uint32_t const input : call.inputs)
+        {
+            // Like an observation field, each input has to be ready in the outer region.
+            outputs.push_back(simple.Of(input));
+            policy.inputs.push_back(registers[simple.Of(input)]);
+        }
+        plan->policies_.push_back(std::move(policy));
+    }
     plan->code_ = Emitter(terms, registers, outputs).Take();
     plan->recipe_ = std::move(recipe);
     return plan;
@@ -217,7 +242,7 @@ std::vector<std::string> Plan::SignalNames() const
     return names;
 }
 
-std::string Plan::Explain(double const* signals, std::size_t output) const
+std::string Plan::Explain(double const* signals, Output const& wanted, Runner const& runner) const
 {
     // The recipe again, as it was written: the plan no longer knows which block asked for a value.
     std::vector<Term> const& terms = recipe_.terms;
@@ -235,12 +260,13 @@ std::string Plan::Explain(double const* signals, std::size_t output) const
         auto const& a = term.arguments;
         if (term.kind == TermKind::Constant)
             values[index] = term.constant;
+        else if (term.kind == TermKind::Policy)
+            values[index] = runner.PolicyValue(term);
         else if (term.kind == TermKind::Signal)
             values[index] = signals[first[term.signal] + term.component];
         else
             values[index] = Apply(term.operation, term.single, values[a[0]], values[a[1]], values[a[2]]);
     }
-    Output const& wanted = recipe_.outputs[output];
     std::string message = "observation '" + wanted.name + "' is not finite: ";
     std::uint32_t origin = wanted.term;
     if (std::isfinite(values[origin]))
@@ -275,6 +301,8 @@ std::string Plan::Explain(double const* signals, std::size_t output) const
         if (!read[index]) continue;
         Term const& term = terms[index];
         if (term.kind == TermKind::Signal) named.emplace_back(term.signal, term.component);
+        if (term.kind == TermKind::Policy)
+            for (auto const input : recipe_.policies[term.signal].inputs) read[input] = true;
         if (term.kind != TermKind::Operation) continue;
         for (std::size_t argument = 0; argument < ArgumentCount(term.operation); ++argument) read[term.arguments[argument]] = true;
     }
@@ -292,9 +320,50 @@ std::string Plan::Explain(double const* signals, std::size_t output) const
     return named.size() > Shown ? message + " and " + std::to_string(named.size() - Shown) + " others" : message;
 }
 
-Runner::Runner(std::shared_ptr<Plan const> plan) : plan_(std::move(plan)), registers_(plan_->registers_) {}
+Runner::Runner(std::shared_ptr<Plan const> plan) : plan_(std::move(plan)), registers_(plan_->registers_)
+{
+    for (auto const& policy : plan_->policies_)
+    {
+        State state;
+        state.actor = std::make_unique<PolicyActor>(*policy.initial);
+        state.input.resize(policy.inputs.size());
+        state.output.resize(policy.initial->Task().actionSize);
+        policies_.push_back(std::move(state));
+    }
+}
 
-void Runner::Run(double const* signals, float* out)
+void Runner::Reset()
+{
+    for (auto& state : policies_)
+    {
+        state.actor->Reset();
+        state.remaining = 0;
+    }
+}
+
+void Runner::Decide(std::uint32_t call, std::uint32_t out)
+{
+    State& state = policies_[call];
+    state.evaluated = state.remaining == 0;
+    if (!state.evaluated) return;
+    auto const& inputs = plan_->policies_[call].inputs;
+    for (std::size_t i = 0; i < inputs.size(); ++i)
+    {
+        state.input[i] = static_cast<float>(registers_[inputs[i]]);
+        if (!std::isfinite(state.input[i]))
+        {
+            auto const& recipe = plan_->recipe_;
+            auto const term = recipe.policies[call].inputs[i];
+            Output const input{"policy " + recipe.policies[call].spec.model + " input " + std::to_string(i),
+                term, recipe.terms[term].block};
+            throw std::runtime_error(plan_->Explain(registers_.data(), input, *this));
+        }
+    }
+    state.actor->Decide(state.input.data(), state.output.data());
+    std::copy(state.output.begin(), state.output.end(), registers_.begin() + out);
+}
+
+void Runner::Run(double const* signals, float* out, bool advance)
 {
     Plan const& plan = *plan_;
     double* const r = registers_.data();
@@ -306,6 +375,9 @@ void Runner::Run(double const* signals, float* out)
         Instruction const& step = code[at];
         switch (step.code)
         {
+        case Instruction::Code::Policy:
+            Decide(step.a, step.out);
+            break;
         case Instruction::Code::Compute:
             r[step.out] = Apply(step.operation, step.single, r[step.a], r[step.b], r[step.c]);
             break;
@@ -322,7 +394,23 @@ void Runner::Run(double const* signals, float* out)
     }
     std::size_t const outputs = plan.outputs_.size();
     for (std::size_t output = 0; output < outputs; ++output)
-        if (!std::isfinite(static_cast<float>(r[plan.outputs_[output]]))) throw std::runtime_error(plan.Explain(signals, output));
+        if (!std::isfinite(static_cast<float>(r[plan.outputs_[output]])))
+            throw std::runtime_error(plan.Explain(signals, plan.recipe_.outputs[output], *this));
+    // A refused row and a preview must leave every actor and every clock at the same tick.
+    if (advance)
+    {
+        for (std::size_t call = 0; call < policies_.size(); ++call)
+        {
+            State& state = policies_[call];
+            if (state.evaluated)
+            {
+                state.actor->Advance();
+                state.remaining = plan.recipe_.policies[call].spec.every - 1;
+            }
+            else
+                --state.remaining;
+        }
+    }
     for (std::size_t output = 0; output < outputs; ++output) out[output] = static_cast<float>(r[plan.outputs_[output]]);
 }
 

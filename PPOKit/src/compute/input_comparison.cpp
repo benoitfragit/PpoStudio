@@ -6,6 +6,8 @@
  */
 #include "ppokit/compute/input_comparison.hpp"
 
+#include "ppokit/compute/plan.hpp"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -65,7 +67,8 @@ InputComparison::InputComparison(ProjectTask const& task, bool compares)
     sides_.resize(recipe_.terms.size());
 }
 
-void InputComparison::Add(std::vector<double> const& signals, float const* written, std::vector<float> const& computed)
+void InputComparison::Add(std::vector<double> const& signals, float const* written, std::vector<float> const& computed,
+    Runner const& runner)
 {
     ++states_;
     for (std::size_t output = 0; output < places_.size(); ++output)
@@ -80,7 +83,8 @@ void InputComparison::Add(std::vector<double> const& signals, float const* writt
     {
         Term const& term = terms[index];
         auto const& a = term.arguments;
-        values_[index] = term.kind == TermKind::Constant ? term.constant
+        values_[index] = term.kind == TermKind::Policy ? runner.PolicyValue(term)
+            : term.kind == TermKind::Constant ? term.constant
             : term.kind == TermKind::Signal
             ? signals[firstOfSignal_[term.signal] + term.component]
             : Apply(term.operation, term.single, values_[a[0]], values_[a[1]], values_[a[2]]);
@@ -91,7 +95,10 @@ void InputComparison::Add(std::vector<double> const& signals, float const* writt
     for (std::size_t index = terms.size(); index-- > 0;)
     {
         Term const& term = terms[index];
-        if (reached_[index] == 0 || term.kind != TermKind::Operation) continue;
+        if (reached_[index] == 0) continue;
+        if (term.kind == TermKind::Policy && runner.Evaluated(term.signal))
+            for (auto const input : recipe_.policies[term.signal].inputs) reached_[input] = 1;
+        if (term.kind != TermKind::Operation) continue;
         auto const& a = term.arguments;
         if (term.operation == Operation::Choose)
         {
@@ -122,7 +129,10 @@ std::vector<std::string> InputComparison::Unseen() const
         for (std::size_t index = output.term + 1; index-- > 0;)
         {
             Term const& term = terms[index];
-            if (!read[index] || term.kind != TermKind::Operation) continue;
+            if (!read[index]) continue;
+            if (term.kind == TermKind::Policy)
+                for (auto const input : recipe_.policies[term.signal].inputs) read[input] = true;
+            if (term.kind != TermKind::Operation) continue;
             for (std::size_t argument = 0; argument < ArgumentCount(term.operation); ++argument) read[term.arguments[argument]] = true;
             std::vector<char const*> missing;
             // A choice made by a comparison says it once, where the comparison is.
