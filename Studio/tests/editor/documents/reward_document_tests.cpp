@@ -102,14 +102,6 @@ void NothingNew()
     Check(document.OffersRewards() && document.ObservationJson().empty() && document.LayoutJson() == layout,
         "with signals the rewards are offered, and nothing is to save yet");
     Check(document.At(Network::Rewards).nodes.size() == 1 && document.OwnedByGame(*Node(document, "reward.Near")), "the reward of the game is shown");
-
-    schema::TaskSchema several = Game;
-    several.maximumAgents = 2;
-    editor::GraphDocument mates = Open();
-    mates.FollowTask(TaskText, several);
-    Check(Refusal([&] { mates.AddReward({}); }).find("not for a team") != std::string::npos, "a team is refused, with the reason");
-    Check(Refusal([&] { mates.ComputeReward("reward.Near", true); }).find("not for a team") != std::string::npos, "for a reward of the game too");
-    Check(mates.ObservationJson().empty(), "and nothing changed");
 }
 
 /** @brief Every gesture of the page: signals before and after the step, the action and the end, to rewards. */

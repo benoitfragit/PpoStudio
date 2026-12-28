@@ -12,20 +12,38 @@
 namespace ppokit::compute {
 namespace {
 
+/** @brief The names of the values of each entity, one entity after the other: "2.x". */
+std::vector<std::string> NamesOfPlaces(std::size_t capacity, std::vector<std::string> const& each)
+{
+    std::vector<std::string> names;
+    for (std::size_t entity = 0; entity < capacity; ++entity)
+        for (std::string const& name : each) names.push_back(std::to_string(entity) + "." + name);
+    return names;
+}
+
 ValueColumn ColumnOf(schema::SignalSpec const& signal)
 {
+    if (signal.kind == schema::SignalKind::Set)
+    {
+        std::vector<std::string> names = NamesOfPlaces(signal.capacity, signal.names);
+        std::vector<std::string> const present = NamesOfPlaces(signal.capacity, {"present"});
+        names.insert(names.end(), present.begin(), present.end());
+        return {ValueKind::Signal, signal.name, signal.size, std::move(names), signal.unit};
+    }
     return {ValueKind::Signal, signal.name, signal.size, signal.size > 1 ? signal.names : std::vector<std::string>{}, signal.unit};
 }
 
 void AddBlocks(Recipe const& recipe, std::vector<schema::ComputeBlock> const& blocks, ValueKind kind, std::vector<ValueColumn>& columns)
 {
-    for (schema::ComputeBlock const& block : blocks)
+    for (std::size_t place = 0; place < blocks.size(); ++place)
     {
+        schema::ComputeBlock const& block = blocks[place];
         ValueColumn column;
         if (block.type == schema::ComputeType::Input) column = ColumnOf(recipe.signals[block.signal]);
+        if (block.entities) column.names = block.names.size() == block.size ? NamesOfPlaces(block.capacity, block.names) : std::vector<std::string>{};
         column.kind = kind;
         column.name = block.name;
-        column.size = block.size;
+        column.size = recipe.values[place].size();
         columns.push_back(std::move(column));
     }
 }
@@ -79,7 +97,7 @@ BlockValues::BlockValues(schema::ComputeSchema const& compute)
     auto const blocks = [this](Recipe const& recipe, std::vector<schema::ComputeBlock> const& written, ValueKind kind) {
         std::size_t const first = size_;
         AddBlocks(recipe, written, kind, columns_);
-        for (schema::ComputeBlock const& block : written) size_ += block.size;
+        for (std::vector<std::uint32_t> const& values : recipe.values) size_ += values.size();
         return first;
     };
     blocks(observation_, compute.blocks, ValueKind::Observation);

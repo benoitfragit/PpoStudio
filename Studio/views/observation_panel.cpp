@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -83,6 +84,7 @@ editor::EditorEdge const* WireOn(editor::NetworkDocument const& drawing, std::st
 /** @brief "bent, airspeed" for a value of a vector, "speed" for a single one. */
 std::string SourceText(editor::EditorEdge const& wire, std::map<std::string, std::vector<std::string>> const& known)
 {
+    if (!wire.column.empty()) return wire.source + ", " + wire.column;
     if (!wire.value) return wire.source;
     auto const values = known.find(wire.source);
     bool const named = values != known.end() && *wire.value < values->second.size() && !values->second[*wire.value].empty();
@@ -134,7 +136,13 @@ std::string ObservationNote(EditorNode const& node, schema::TaskSchema const& ga
 std::string SignalText(schema::SignalSpec const& signal)
 {
     std::string text = signal.kind == schema::SignalKind::Flag ? "true or false" : signal.unit;
-    if (signal.size > 1)
+    if (signal.kind == schema::SignalKind::Set)
+    {
+        std::string names;
+        for (std::string const& name : signal.names) names += (names.empty() ? "" : ", ") + name;
+        text = "Up to " + Count(signal.capacity, "entity", "entities") + ", each with " + names + (text.empty() ? "" : " (" + text + ")");
+    }
+    else if (signal.size > 1)
     {
         text += (text.empty() ? "" : ", ") + Count(signal.size, "value", "values");
         std::string names;
@@ -212,7 +220,7 @@ std::optional<ObservationPanel::Edit> ObservationPanel::DrawSignal(schema::Signa
     {
         for (schema::SignalSpec const& signal : signals.signals)
         {
-            if (signal.kind == schema::SignalKind::Category || signal.kind == schema::SignalKind::Set) continue;
+            if (signal.kind == schema::SignalKind::Category) continue;
             if (ImGui::Selectable(signal.name.c_str(), signal.name == current) && signal.name != current)
             {
                 edit = Edit{"changed " + node.name, [network = network_, name = node.name, from = (signal.name.find('.') != std::string::npos ? "" : SignalPrefix) + signal.name](editor::GraphDocument& document) {
@@ -231,7 +239,19 @@ std::optional<ObservationPanel::Edit> ObservationPanel::DrawPorts(editor::GraphD
 {
     std::optional<Edit> edit;
     std::optional<schema::ComputeType> const type = schema::ComputeTypeFromName(node.type);
-    if (!type || !schema::TakesConstants(*type)) return edit;
+    if (!type) return edit;
+    if (node.parameters.contains("otherwise"))
+    {
+        std::optional<std::string> const typed = DrawText("Otherwise", "otherwise", editor::ConstantText(node, "otherwise"));
+        ItemTooltip("What it gives when there is nobody.");
+        if (typed)
+            edit = Edit{"changed " + node.name, [network = network_, name = node.name, typed = *typed](editor::GraphDocument& changed) {
+                std::optional<Json> const number = editor::ParseConstants(typed);
+                if (!number || !number->is_number()) throw std::invalid_argument("otherwise: write one number, such as 100");
+                changed.SetParameter(network, name, "otherwise", *number);
+            }};
+    }
+    if (!schema::TakesConstants(*type)) return edit;
     editor::NetworkDocument const& drawing = document.At(network_);
     for (std::string const& port : schema::ComputeInputPorts(*type))
     {
@@ -290,11 +310,13 @@ std::optional<ObservationPanel::Edit> ObservationPanel::DrawSelection(editor::Gr
         MutedWrapped("Wire a vector to it, then choose its values here.");
         return std::nullopt;
     }
+    std::vector<std::string> received;
+    for (editor::FeatureName const& name : names) received.push_back(name.name);
     std::optional<std::vector<std::size_t>> const chosen =
-        selectPanel_.Draw(node.name, names, editor::SelectedIndices(node).value_or(std::vector<std::size_t>{}));
+        selectPanel_.Draw(node.name, names, editor::KeptValues(node, received).value_or(std::vector<std::size_t>{}));
     if (!chosen) return std::nullopt;
     return Edit{"changed " + node.name, [network = network_, name = node.name, indices = *chosen](editor::GraphDocument& changed) {
-        changed.SetParameter(network, name, "indices", indices);
+        changed.SetParameters(network, name, Json{{"indices", indices}, {"names", nullptr}});
     }};
 }
 
@@ -393,12 +415,9 @@ std::optional<ObservationPanel::Edit> ObservationPanel::DrawGroup(editor::GraphD
         }
         Note(id);
     };
-    // A team reads what the game writes, in its order.
-    ImGui::BeginDisabled(game.maximumAgents > 1);
     move("earlier", ImGuiDir_Up, false);
     ImGui::SameLine(0.F, ImGui::GetStyle().ItemInnerSpacing.x);
     move("later", ImGuiDir_Down, true);
-    ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Place in the observation");
@@ -407,7 +426,7 @@ std::optional<ObservationPanel::Edit> ObservationPanel::DrawGroup(editor::GraphD
     if (written != nullptr)
     {
         bool computed = node.type == editor::ComputedGroupType;
-        bool const possible = computed || (!written->isSet && game.maximumAgents == 1 && !document.Signals().signals.empty());
+        bool const possible = computed || !document.Signals().signals.empty();
         ImGui::BeginDisabled(!possible);
         if (ImGui::Checkbox("Computed here", &computed))
         {
@@ -417,9 +436,7 @@ std::optional<ObservationPanel::Edit> ObservationPanel::DrawGroup(editor::GraphD
         Note("compute");
         ImGui::EndDisabled();
         ItemTooltip(possible ? "Off: the game writes these values itself."
-                : written->isSet ? "A set of entities is written by the game in this version."
-                : game.maximumAgents > 1 ? "The observation of a team is written by the game in this version."
-                                         : "The game describes no signals to compute from.");
+                                     : "The game describes no signals to compute from.");
     }
     ImGui::Spacing();
     std::vector<std::string> const names = node.type == editor::ComputedGroupType ? editor::FieldsOf(node)
@@ -484,6 +501,31 @@ std::optional<ObservationPanel::Edit> ObservationPanel::DrawFields(editor::Graph
         editor::EditorEdge const* const wire = WireOn(drawing, node.name, field);
         if (!named) ImGui::SameLine();
         if (wire == nullptr) ImGui::TextColored(HealthColor(editor::Health::Watch), "reads nothing");
+        else if (validation.observationSets.count(wire->source) != 0)
+        {
+            // Which value of each entity, or whether there is one.
+            std::vector<std::string> columns = validation.observationValues.at(wire->source);
+            bool const alone = columns.size() == 1;
+            std::string const read = wire->value && *wire->value < columns.size() ? columns[*wire->value]
+                : wire->column.empty() && alone                                  ? columns.front()
+                                                                                 : wire->column;
+            columns.emplace_back(editor::PresentColumn);
+            ImGui::SetNextItemWidth(-std::numeric_limits<float>::min());
+            if (ImGui::BeginCombo("##column", (wire->source + ", " + read).c_str()))
+            {
+                for (std::string const& column : columns)
+                {
+                    if (!ImGui::Selectable(column.c_str(), column == read) || column == read) continue;
+                    std::string const written = alone && column != editor::PresentColumn ? std::string() : column;
+                    edit = Edit{"changed " + field, [name = node.name, field, written](editor::GraphDocument& changed) {
+                        changed.ChooseColumn(name, field, written);
+                    }};
+                }
+                ImGui::EndCombo();
+            }
+            Note("column " + field);
+            ItemTooltip("Which value of each entity, or \"present\": 1 where there is one.");
+        }
         else ImGui::TextColored(MutedText, "%s", SourceText(*wire, validation.observationValues).c_str());
         ImGui::PopID();
     }

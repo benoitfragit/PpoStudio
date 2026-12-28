@@ -104,7 +104,6 @@ add_executable(PPOKitObservationDocumentTests editor/documents/observation_docum
 target_link_libraries(PPOKitObservationDocumentTests PRIVATE PPOKit::Editor)
 target_compile_definitions(PPOKitObservationDocumentTests PRIVATE
     PPOKIT_COMPUTED_FIXTURE="${_fixtures}/computed"
-    PPOKIT_COMPUTED_TEAM_FIXTURE="${_fixtures}/computed_team"
     PPOKIT_COMPUTE_FIXTURE="${_fixtures}/compute/compute.json")
 add_test(NAME PPOKitObservationDocumentTests COMMAND PPOKitObservationDocumentTests)
 # The rewards of the same file, and the weights saved in it.
@@ -117,6 +116,11 @@ add_executable(PPOKitActionDocumentTests editor/documents/action_document_tests.
 target_link_libraries(PPOKitActionDocumentTests PRIVATE PPOKit::Editor)
 target_compile_definitions(PPOKitActionDocumentTests PRIVATE PPOKIT_COMPUTED_FIXTURE="${_fixtures}/computed")
 add_test(NAME PPOKitActionDocumentTests COMMAND PPOKitActionDocumentTests)
+# A team, and its sets of entities.
+add_executable(PPOKitSetDocumentTests editor/documents/set_document_tests.cpp)
+target_link_libraries(PPOKitSetDocumentTests PRIVATE PPOKit::Editor)
+target_compile_definitions(PPOKitSetDocumentTests PRIVATE PPOKIT_COMPUTED_TEAM_FIXTURE="${_fixtures}/computed_team")
+add_test(NAME PPOKitSetDocumentTests COMMAND PPOKitSetDocumentTests)
 
 # The "team_critic" section made by choices: the same file and the same identity as written by hand.
 add_executable(PPOKitTeamCriticTests editor/documents/team_critic_tests.cpp)

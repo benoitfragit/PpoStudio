@@ -429,7 +429,9 @@ std::string ShapeText(editor::Validation const& validation, Network network, std
         auto const& known = validation.ValuesOf(network);
         auto const values = known.find(node);
         if (values == known.end()) return {};
-        return std::to_string(values->second.size()) + (values->second.size() == 1 ? " value" : " values");
+        std::string const count = std::to_string(values->second.size()) + (values->second.size() == 1 ? " value" : " values");
+        auto const set = validation.SetsOf(network).find(node);
+        return set == validation.SetsOf(network).end() ? count : std::to_string(set->second) + " x " + count;
     }
     auto const& shapes = network == Network::Actor ? validation.actorShapes : validation.criticShapes;
     auto const shape = shapes.find(node);
@@ -439,9 +441,10 @@ std::string ShapeText(editor::Validation const& validation, Network network, std
 /** @brief Whether the last validation knows the output of `node` as a set (a select reads what it gives). */
 bool GivesASet(editor::Validation const& validation, Network network, std::string const& node)
 {
+    if (editor::IsComputation(network)) return validation.SetsOf(network).count(node) != 0;
     auto const& shapes = network == Network::Critic ? validation.criticShapes : validation.actorShapes;
     auto const shape = shapes.find(node);
-    return network != Network::Observers && !editor::IsComputation(network) && shape != shapes.end() && shape->second.kind == graph::SignalKind::Set;
+    return network != Network::Observers && shape != shapes.end() && shape->second.kind == graph::SignalKind::Set;
 }
 
 /** @brief How to read the output of a node that lays it out ("8 filters x 36 positions"), or nothing. */
@@ -1738,7 +1741,7 @@ std::vector<GraphEditorView::BlockOffer> GraphEditorView::ObservationOffers() co
     bool const rewards = network_ == Network::Rewards;
     for (schema::SignalSpec const& signal : document_.InputsOf(network_).signals)
     {
-        if (signal.kind == schema::SignalKind::Category || signal.kind == schema::SignalKind::Set) continue;
+        if (signal.kind == schema::SignalKind::Category) continue;
         BlockOffer offer;
         offer.category = MomentCategory(signal.name);
         offer.title = signal.name;

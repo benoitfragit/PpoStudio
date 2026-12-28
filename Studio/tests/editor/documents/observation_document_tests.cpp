@@ -339,21 +339,6 @@ void NamedInTheProject()
     std::filesystem::remove_all(folder);
 }
 
-void SetsAreRefused()
-{
-    std::filesystem::path const team = PPOKIT_COMPUTED_TEAM_FIXTURE;
-    std::string refusal;
-    try
-    {
-        (void)editor::ReadObservation(ReadText(team / "compute.json"), {});
-    }
-    catch (schema::SchemaError const& error)
-    {
-        refusal = error.what();
-    }
-    Check(refusal.find("'mates' is a set") != std::string::npos, "a set is not drawn, nor lost by a Save: " + refusal);
-}
-
 } // namespace
 
 int main()
@@ -369,7 +354,6 @@ int main()
         SignalsThatChange();
         OneWireOfTwo();
         NamedInTheProject();
-        SetsAreRefused();
     }
     catch (std::exception const& error)
     {

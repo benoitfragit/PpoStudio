@@ -68,7 +68,26 @@ std::vector<ComputeInfo> MakeCatalog()
             "Gives \"then\" where the condition is true and \"else\" where it is not. The condition is a flag: of the game, or "
             "from Less than or Greater than.",
             Json::object()},
+        {ComputeType::SetNearest, "Sets", "Nearest",
+            "The values of the entity whose distance is the smallest: give it the distances, from a Length for example. "
+            "\"Otherwise\" is what it gives when there is nobody.", Json{{"otherwise", 0}}},
+        {ComputeType::SetCount, "Sets", "How many", "How many entities are there.", Json::object()},
+        {ComputeType::SetSum, "Sets", "Sum", "The sum over the entities; 0 when there is nobody.", Json::object()},
+        {ComputeType::SetMean, "Sets", "Mean", "The mean over the entities, or \"otherwise\" when there is nobody.", Json{{"otherwise", 0}}},
+        {ComputeType::SetMinimum, "Sets", "Smallest",
+            "The smallest value over the entities, or \"otherwise\" when there is nobody: for a distance, one that says far, since 0 is a contact.",
+            Json{{"otherwise", 0}}},
+        {ComputeType::SetMaximum, "Sets", "Largest", "The largest value over the entities, or \"otherwise\" when there is nobody.",
+            Json{{"otherwise", 0}}},
+        {ComputeType::SetPresent, "Sets", "Who is there", "One flag for each place of the set: 1 where there is an entity.", Json::object()},
     };
+}
+
+/** @brief It makes values of the agent out of the entities of a set. */
+bool Gathers(ComputeType type) noexcept
+{
+    return type == ComputeType::SetPresent || type == ComputeType::SetCount || type == ComputeType::SetSum || type == ComputeType::SetMean
+        || type == ComputeType::SetMinimum || type == ComputeType::SetMaximum || type == ComputeType::SetNearest;
 }
 
 /** @brief The port an edge without a name goes to: the only one left without a constant; empty when there is a choice. */
@@ -101,7 +120,7 @@ EditorNode GameGroup(std::string const& name)
     return node;
 }
 
-/** @brief The wire that "node", or "node.2" for one value of a vector, says; nothing when it says no such thing. */
+/** @brief The wire that "node", "node.2" for one value of a vector or "node.x" for one of a set, says; nothing when it says no such thing. */
 std::optional<EditorEdge> ReadSource(Json const& written, std::string const& target, std::string const& port)
 {
     std::string const from = written.is_string() ? written.get<std::string>() : std::string();
@@ -109,10 +128,10 @@ std::optional<EditorEdge> ReadSource(Json const& written, std::string const& tar
     std::size_t const dot = from.find('.');
     EditorEdge edge{from.substr(0, dot), target, port, std::nullopt};
     if (dot == std::string::npos) return edge;
-    std::string const digits = from.substr(dot + 1);
-    bool const number = !digits.empty() && digits.size() < 8 && digits.find_first_not_of("0123456789") == std::string::npos;
-    if (!number) return std::nullopt; // Not a value: the port is left open, and says so.
-    edge.value = std::stoul(digits);
+    std::string const part = from.substr(dot + 1);
+    if (part.empty()) return std::nullopt; // Not a value: the port is left open, and says so.
+    if (part.size() < 8 && part.find_first_not_of("0123456789") == std::string::npos) edge.value = std::stoul(part);
+    else edge.column = part;
     return edge;
 }
 
@@ -121,7 +140,8 @@ std::string WriteSource(NetworkDocument const& drawing, std::string const& targe
 {
     std::string source;
     for (EditorEdge const& edge : drawing.edges)
-        if (edge.target == target && edge.port == port) source = edge.value ? edge.source + "." + std::to_string(*edge.value) : edge.source;
+        if (edge.target == target && edge.port == port)
+            source = edge.value ? edge.source + "." + std::to_string(*edge.value) : edge.column.empty() ? edge.source : edge.source + "." + edge.column;
     return source;
 }
 
@@ -169,22 +189,6 @@ void ReadBlocks(Json const& zone, NetworkDocument& drawing)
         EditorNode const* const node = Find(drawing, target);
         std::string const port = dot != std::string::npos ? written.substr(dot + 1) : node != nullptr ? OnlyOpenPort(*node) : std::string();
         drawing.edges.push_back({edge[0].get<std::string>(), target, port, std::nullopt});
-    }
-}
-
-/** @brief Saving a set as a drawing without sets would lose what its values read. */
-void RefuseSets(Json const& root)
-{
-    if (!root.contains("signals")) return;
-    schema::SignalCatalog const signals = schema::ParseSignalCatalog(root.at("signals").dump(), "compute.json");
-    Json const nodes = root.at("observation").value("nodes", Json::object());
-    for (schema::SignalSpec const& signal : signals.signals)
-    {
-        if (signal.kind != schema::SignalKind::Set) continue;
-        for (auto const& [name, node] : nodes.items())
-            if (node.is_object() && node.value("from", Json()) == Json("signal." + signal.name))
-                throw schema::SchemaError("compute.json", "observation.nodes." + name,
-                    "signal '" + signal.name + "' is a set: Studio does not draw sets yet");
     }
 }
 
@@ -237,6 +241,27 @@ public:
         return values;
     }
 
+    /** @brief The places of the set a node gives; nothing when it gives values of the agent, or is not known yet. */
+    std::optional<std::size_t> PlacesOf(std::string const& name)
+    {
+        if (!Of(name)) return std::nullopt;
+        // A node whose values are known has no cycle behind it.
+        if (auto const known = places_.find(name); known != places_.end()) return known->second;
+        EditorNode const& node = *Find(drawing_, name);
+        std::optional<ComputeType> const type = schema::ComputeTypeFromName(node.type);
+        std::optional<std::size_t> places;
+        if (type == ComputeType::Input)
+        {
+            schema::SignalSpec const& signal = *InputRead(inputs_, node.parameters.at("from").get<std::string>());
+            if (signal.kind == schema::SignalKind::Set) places = signal.capacity;
+        }
+        else if (type && !Gathers(*type))
+            for (EditorEdge const& edge : drawing_.edges)
+                if (edge.target == name && !places) places = PlacesOf(edge.source);
+        places_[name] = places;
+        return places;
+    }
+
 private:
     std::optional<std::vector<std::string>> At(EditorNode const& node, std::string const& port)
     {
@@ -255,8 +280,8 @@ private:
             auto const from = node.parameters.find("from");
             std::string const written = from != node.parameters.end() && from->is_string() ? from->get<std::string>() : std::string();
             schema::SignalSpec const* const signal = InputRead(inputs_, written);
-            if (signal == nullptr || signal->kind == schema::SignalKind::Category
-                || signal->kind == schema::SignalKind::Set) return std::nullopt;
+            if (signal == nullptr || signal->kind == schema::SignalKind::Category) return std::nullopt;
+            if (signal->kind == schema::SignalKind::Set) return signal->names;
             if (signal->size == 1) return Names{signal->name.substr(signal->name.rfind('.') + 1)};
             return signal->names.empty() ? Names(signal->size) : signal->names;
         }
@@ -280,8 +305,9 @@ private:
         if (type == ComputeType::Select)
         {
             std::optional<Names> const input = At(node, "value");
-            std::optional<std::vector<std::size_t>> const kept = SelectedIndices(node);
-            if (!input || !kept) return std::nullopt;
+            if (!input) return std::nullopt;
+            std::optional<std::vector<std::size_t>> const kept = KeptValues(node, *input);
+            if (!kept) return std::nullopt;
             Names names;
             for (std::size_t const index : *kept)
             {
@@ -290,6 +316,14 @@ private:
             }
             return names;
         }
+        if (type == ComputeType::SetPresent)
+        {
+            std::optional<std::size_t> places;
+            for (EditorEdge const& edge : drawing_.edges)
+                if (edge.target == node.name) places = PlacesOf(edge.source);
+            return places ? std::optional(Names(*places)) : std::nullopt;
+        }
+        if (type == ComputeType::SetCount) return At(node, "value") ? std::optional(Names{node.name}) : std::nullopt;
         // The widest port gives the names: a constant serves every value of a vector.
         std::optional<Names> widest;
         for (std::string const& port : schema::ComputeInputPorts(type))
@@ -307,6 +341,7 @@ private:
     NetworkDocument const& drawing_;
     schema::SignalCatalog const& inputs_;
     std::map<std::string, std::optional<std::vector<std::string>>> known_;
+    std::map<std::string, std::optional<std::size_t>> places_;
     std::set<std::string> visiting_;
 };
 
@@ -472,7 +507,6 @@ NetworkDocument ReadObservation(std::string_view text, std::vector<std::string> 
         Json const root = ReadRoot(text);
         if (root.contains("observation") && root.at("observation").is_object())
         {
-            RefuseSets(root);
             ReadBlocks(root.at("observation"), drawing);
             ReadGroups(root.at("observation"), drawing);
         }
@@ -654,6 +688,30 @@ std::map<std::string, std::vector<std::string>> ObservationValues(
     for (EditorNode const& node : drawing.nodes)
         if (std::optional<std::vector<std::string>> names = values.Of(node.name)) given[node.name] = std::move(*names);
     return given;
+}
+
+std::map<std::string, std::size_t> ObservationSets(NetworkDocument const& drawing, schema::SignalCatalog const& inputs)
+{
+    Values values(drawing, inputs);
+    std::map<std::string, std::size_t> sets;
+    for (EditorNode const& node : drawing.nodes)
+        if (std::optional<std::size_t> const places = values.PlacesOf(node.name)) sets[node.name] = *places;
+    return sets;
+}
+
+std::optional<std::vector<std::size_t>> KeptValues(EditorNode const& node, std::vector<std::string> const& received)
+{
+    auto const names = node.parameters.find("names");
+    if (names == node.parameters.end()) return SelectedIndices(node);
+    if (!names->is_array()) return std::nullopt;
+    std::vector<std::size_t> kept;
+    for (Json const& name : *names)
+    {
+        auto const place = name.is_string() ? std::find(received.begin(), received.end(), name.get<std::string>()) : received.end();
+        if (place == received.end()) return std::nullopt;
+        kept.push_back(static_cast<std::size_t>(place - received.begin()));
+    }
+    return kept;
 }
 
 schema::SignalSpec const* InputRead(schema::SignalCatalog const& inputs, std::string_view from)

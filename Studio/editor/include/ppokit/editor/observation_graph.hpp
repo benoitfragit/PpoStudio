@@ -31,6 +31,8 @@ inline constexpr char const* ComputedGroupType = "group";
 inline constexpr char const* GameGroupType = "game";
 /** @brief The port of a new group that takes one more value, or every value of a vector. */
 inline constexpr char const* MorePort = "+";
+/** @brief What a set says of each place beside its columns: 1 where there is an entity. */
+inline constexpr char const* PresentColumn = "present";
 /** @brief The type of a reward computed here: its parameters are those of compute.json, but "from", its wire. */
 inline constexpr char const* ComputedRewardType = "reward";
 /** @brief The type of a reward that the game gives. */
@@ -134,6 +136,10 @@ void FollowActions(NetworkDocument& drawing, std::vector<std::string> const& gam
  */
 std::map<std::string, std::vector<std::string>> ObservationValues(
     NetworkDocument const& drawing, schema::SignalCatalog const& inputs);
+/** @brief The nodes that give a set of entities, with its places: the values of ObservationValues are those of each entity. */
+std::map<std::string, std::size_t> ObservationSets(NetworkDocument const& drawing, schema::SignalCatalog const& inputs);
+/** @brief What a select keeps, by number or by name, among the values it receives; nothing for a list to repair. */
+std::optional<std::vector<std::size_t>> KeptValues(EditorNode const& node, std::vector<std::string> const& received);
 /** @brief What an input reads, in the catalog of its drawing: "signal.speed", "previous.push"; null when there is no such thing. */
 schema::SignalSpec const* InputRead(schema::SignalCatalog const& inputs, std::string_view from);
 

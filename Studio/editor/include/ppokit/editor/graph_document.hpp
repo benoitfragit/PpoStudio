@@ -81,6 +81,8 @@ struct EditorEdge final
     std::string port;
     /** @brief In a group of the observation: which value of a vector the port takes, from 0. */
     std::optional<std::size_t> value = std::nullopt;
+    /** @brief The same for a set of entities, by its name: "x", or PresentColumn. Empty for another source. */
+    std::string column = {};
 };
 
 /** @brief Nodes (in file order) and wires of one network. */
@@ -123,6 +125,14 @@ struct Validation final
     std::map<std::string, std::vector<std::string>> rewardValues;
     /** @brief The same for the actions. */
     std::map<std::string, std::vector<std::string>> actionValues;
+    /** @brief The nodes of these three drawings that give a set, with its places: their values are those of each entity. */
+    std::map<std::string, std::size_t> observationSets;
+    std::map<std::string, std::size_t> rewardSets;
+    std::map<std::string, std::size_t> actionSets;
+    std::map<std::string, std::size_t> const& SetsOf(Network drawing) const noexcept
+    {
+        return drawing == Network::Rewards ? rewardSets : drawing == Network::Actions ? actionSets : observationSets;
+    }
     /** @brief Those of one drawing of compute.json. */
     std::map<std::string, std::vector<std::string>> const& ValuesOf(Network drawing) const noexcept
     {
@@ -266,10 +276,9 @@ public:
     std::string AddGroup(Position position);
     /**
      * @brief Computes a group the game writes, or gives it back to the game (its wires go).
-     * @throws std::invalid_argument for a set of entities, which is not computed yet.
      */
     void ComputeGroup(std::string const& node, bool computed, schema::TaskSchema const& game);
-    /** @brief Adds a reward of weight 1 after the others; returns the name of its node. @throws std::invalid_argument for a team. */
+    /** @brief Adds a reward of weight 1 after the others; returns the name of its node. @throws std::invalid_argument for a game without signals. */
     std::string AddReward(Position position);
     /**
      * @brief Computes a reward the game gives, or leaves it to the game (its wire goes). Its label and its weight
@@ -288,6 +297,8 @@ public:
     /** @brief Renames a value of a group with its wire. @throws std::invalid_argument for a name taken or not an identifier. */
     void RenameField(std::string const& node, std::string const& field, std::string const& newName);
     void RemoveField(std::string const& node, std::string const& field);
+    /** @brief A value of a group reads another column of the set it is wired to, or PresentColumn. */
+    void ChooseColumn(std::string const& node, std::string const& field, std::string const& column);
     /** @brief Moves a value of a group to another place. */
     void MoveField(std::string const& node, std::size_t from, std::size_t to);
 
@@ -441,6 +452,10 @@ private:
     GraphDocument Holding(Snapshot const& snapshot) const;
     /** @brief The wires of one gesture: every value of a vector goes to its own port of a group. */
     void ConnectObservation(std::string const& source, std::string const& target, std::string const& port);
+    /** @brief The wires of a set dropped on a group: its columns, and who is there in a new group. */
+    void ConnectSet(std::string const& source, EditorNode& group, std::string const& port, std::vector<std::string> const& columns);
+    /** @brief The value of a group that says which entities are there; nothing in a group of values of the agent. */
+    std::optional<std::string> PresenceOf(std::string const& group) const;
     /** @brief The names of the values of every group but `group`: one name is one value of the observation. */
     std::set<std::string> ValuesBeside(std::string const& group) const;
     /** @brief A computed group, or std::invalid_argument. */

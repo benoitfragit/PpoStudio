@@ -185,11 +185,11 @@ void DrawingValues::Follow(std::string const& compute, schema::TaskSchema const&
     {
         schema::ComputeSchema const schema = schema::ParseCompute(compute, "compute.json", game);
         values_.emplace(schema);
-        std::size_t place = values_->SignalSize();
-        for (schema::ComputeBlock const& block : schema.blocks)
+        std::size_t place = 0;
+        for (compute::ValueColumn const& column : values_->Columns())
         {
-            places_.push_back(place);
-            place += block.size;
+            if (column.kind == compute::ValueKind::Observation) places_.push_back(place);
+            place += column.size;
         }
         groups_ = schema.groups;
     }
@@ -244,7 +244,9 @@ std::map<std::string, std::vector<double>> DrawingValues::At(EpisodeRecording co
         std::vector<double>& values = drawn[GroupNode(group.name)];
         if (!group.native)
         {
-            for (schema::ComputeField const& field : group.fields) values.push_back(static_cast<double>(static_cast<float>(computed[places_[field.block]])));
+            for (std::size_t entity = 0; entity < (group.entities ? group.capacity : 1); ++entity)
+                for (schema::ComputeField const& field : group.fields)
+                    values.push_back(static_cast<double>(static_cast<float>(computed[places_[field.block] + entity])));
         }
         else if (RecordedColumn const* const column = recording.Find(ValueSection::Input, group.name))
         {
