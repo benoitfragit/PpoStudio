@@ -33,12 +33,18 @@ std::string Exact(float value)
     return editor::GeneralText(value, std::numeric_limits<float>::max_digits10);
 }
 
-/** @brief The path and the date of a file: another text when the file was written again. */
+/** @brief Include the size because two writes can have the same timestamp. */
 std::string Stamp(fs::path const& file)
 {
     std::error_code error;
     auto const time = fs::last_write_time(file, error);
-    return file.u8string() + "|" + (error ? std::string("none") : std::to_string(time.time_since_epoch().count())) + "\n";
+    if (error)
+    {
+        return file.u8string() + "|none\n";
+    }
+    auto const size = fs::file_size(file, error);
+    return file.u8string() + "|" + std::to_string(time.time_since_epoch().count()) + "|"
+        + (error ? "none" : std::to_string(size)) + "\n";
 }
 
 } // namespace
