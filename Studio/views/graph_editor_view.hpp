@@ -25,6 +25,7 @@
  */
 #pragma once
 
+#include "select_panel.hpp"
 #include "team_critic_panel.hpp"
 
 #include "ppokit/editor/file_texts.hpp"
@@ -197,6 +198,8 @@ public:
     void ToggleTeamPanel();
     /** @brief The fields of the Team critic panel, for headless input tests. */
     TeamCriticPanel const& TeamPanel() const noexcept { return teamPanel_; }
+    /** @brief The choice by name of the Select block shown, for headless input tests. */
+    SelectPanel& SelectionPanel() noexcept { return selectPanel_; }
     /** @brief Shows the settings of a block in the panel, as a double-click on it would. */
     void OpenSettings(std::string name);
     /**
@@ -345,6 +348,8 @@ private:
     /** @brief The node `name` of the network shown, or null. */
     editor::EditorNode const* FindNode(std::string const& name) const;
     void DrawParameters(editor::EditorNode const& node);
+    /** @brief What a Select block keeps: by name when task.json names its input, by number otherwise. */
+    void DrawSelection(editor::EditorNode const& node);
     /** @brief Activation of a layer (dense, mlp, entity encoder, convolution). */
     void DrawActivation(editor::EditorNode const& node);
     /** @brief Step buttons of a whole-number field (click, Ctrl + click) and the largest value it applies. */
@@ -531,6 +536,7 @@ private:
     /** @brief Pages of the panel: the last one is shown, the ones before are where Back returns. */
     std::vector<PanelPage> pages_;
     TeamCriticPanel teamPanel_;
+    SelectPanel selectPanel_;
     /** @brief The choices of the Team critic panel, read when it is drawn after a change. */
     std::optional<editor::TeamCriticForm> teamForm_;
     /** @brief Search text, folded families and scroll of the Blocks page: kept while the settings are shown. */
@@ -555,7 +561,8 @@ private:
     /** @brief The file of another program the Save of the page has just refused to overwrite. */
     std::optional<editor::FileTexts> refused_;
     std::array<char, 64> renameBuffer_{};
-    std::array<char, 256> indicesBuffer_{};
+    /** @brief Long enough for the numbers of thousands of values: a shorter one cut the list it shows. */
+    std::array<char, 32768> indicesBuffer_{};
     /** @brief A number typed in the inspector and not applied yet: its field is still being edited. */
     struct PendingNumber final
     {

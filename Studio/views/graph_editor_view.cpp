@@ -1986,25 +1986,7 @@ void GraphEditorView::DrawParameters(editor::EditorNode const& node)
     }
     if (info->type == schema::BlockType::Select)
     {
-        std::string const current = FormatIndices(node.parameters.value("indices", nlohmann::ordered_json::array()));
-        if (std::string(indicesBuffer_.data()) != current && !ImGui::IsAnyItemActive())
-        {
-            CopyToBuffer(indicesBuffer_, current);
-        }
-        if (ImGui::InputText("Indices", indicesBuffer_.data(), indicesBuffer_.size(),
-                ImGuiInputTextFlags_EnterReturnsTrue))
-        {
-            std::optional<nlohmann::ordered_json> const indices = ParseIndices(indicesBuffer_.data());
-            if (indices)
-            {
-                setParameter("indices", *indices);
-            }
-            else
-            {
-                message_ = "Indices: write non-negative integers separated by commas, e.g. 0, 3, 4";
-            }
-        }
-        Explain("Features kept from the input vector, in output order, e.g. 0, 3, 4. Press Enter to apply.");
+        DrawSelection(node);
     }
     if (info->type == schema::BlockType::MaskedAttention)
     {
@@ -2019,6 +2001,41 @@ void GraphEditorView::DrawParameters(editor::EditorNode const& node)
     {
         DrawShare(node);
     }
+}
+
+void GraphEditorView::DrawSelection(editor::EditorNode const& node)
+{
+    std::string const name = node.name;
+    auto const setIndices = [&](nlohmann::ordered_json const& indices) {
+        Apply("changed " + name, [&]() { document_.SetParameter(network_, name, "indices", indices); });
+    };
+    std::vector<editor::FeatureName> const names = editor::InputFeatureNames(document_, task_, network_, name);
+    std::optional<std::vector<std::size_t>> const kept = editor::SelectedIndices(node);
+    if (!names.empty() && kept)
+    {
+        std::optional<std::vector<std::size_t>> const chosen = selectPanel_.Draw(name, names, *kept);
+        if (chosen) setIndices(*chosen);
+        return;
+    }
+    // Nothing names the values: they are chosen by number.
+    std::string const current = FormatIndices(node.parameters.value("indices", nlohmann::ordered_json::array()));
+    if (std::string(indicesBuffer_.data()) != current && !ImGui::IsAnyItemActive())
+    {
+        CopyToBuffer(indicesBuffer_, current);
+    }
+    if (ImGui::InputText("Indices", indicesBuffer_.data(), indicesBuffer_.size(), ImGuiInputTextFlags_EnterReturnsTrue))
+    {
+        std::optional<nlohmann::ordered_json> const indices = ParseIndices(indicesBuffer_.data());
+        if (indices)
+        {
+            setIndices(*indices);
+        }
+        else
+        {
+            message_ = "Indices: write non-negative integers separated by commas, e.g. 0, 3, 4";
+        }
+    }
+    Explain("Features kept from the input vector, in output order, e.g. 0, 3, 4. Press Enter to apply.");
 }
 
 void GraphEditorView::DrawActivation(editor::EditorNode const& node)

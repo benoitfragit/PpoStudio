@@ -1105,6 +1105,87 @@ void ChoosesTheTeamCritic(HeadlessImGui& imgui)
 }
 
 /**
+ * @brief A Select block whose input has names: boxes, a search, an order changed with the arrows or by
+ *        dragging; the file keeps numbers. Without names, the field of numbers is there as before.
+ */
+void ChoosesValuesByName(HeadlessImGui& imgui)
+{
+    auto const task = schema::ParseTaskSchema(R"({ "schema": "ppokit.task/1", "name": "t", "namespace": "t",
+      "observation": { "flight": { "fields": ["airspeed", "altitude", "climb", "heading_sin", "heading_cos"] },
+                       "lidar": { "size": 6 } },
+      "actions": { "u": { "head": "gaussian", "names": ["x"], "bounds": [-1, 1], "map": "clip" } },
+      "rewards": { "r": { "weight": 1 } } })", "task.json");
+    editor::GraphDocument document;
+    std::string const input = document.AddNode(Network::Actor, schema::BlockType::Input, {40, 60});
+    document.SetParameter(Network::Actor, input, "from", "observation.flight");
+    std::string const select = document.AddNode(Network::Actor, schema::BlockType::Select, {330, 60});
+    document.SetParameter(Network::Actor, select, "indices", nlohmann::ordered_json::array({4, 0}));
+    document.Connect(Network::Actor, input, select, "");
+    studio::GraphEditorView view(task, std::move(document), {});
+    view.OpenSettings(select);
+    Settle(imgui, view);
+    auto const indices = [&view]() { return view.Document().At(Network::Actor).nodes[1].parameters.at("indices").dump(); };
+    std::string const text = imgui.FrameText(view);
+    Check(text.find("heading_cos") != std::string::npos && text.find("Indices") == std::string::npos,
+        "the values are shown by name, not by number");
+    Check(indices() == "[4,0]" && !view.Dirty(), "showing them changes nothing");
+
+    studio::SelectPanel& panel = view.SelectionPanel();
+    Click(imgui, view, panel.BoxCenter("climb"));
+    Check(indices() == "[4,0,2]", "a box checked adds its value at the end: " + indices());
+    Click(imgui, view, panel.KeptCenter(2, "up"));
+    Check(indices() == "[4,2,0]", "an arrow moves it: " + indices());
+    Click(imgui, view, panel.KeptCenter(0, "up"));
+    Check(indices() == "[4,2,0]", "the first one cannot go higher");
+    Click(imgui, view, panel.BoxCenter("heading_cos"));
+    Check(indices() == "[2,0]", "a box unchecked takes its value away, the order stays: " + indices());
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(indices() == "[4,2,0]", "one undo brings it back in its place");
+
+    // The last one is dragged onto the first.
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 const from = panel.KeptRow(2);
+    ImVec2 const onto = panel.KeptRow(0);
+    io.AddMousePosEvent(from.x, from.y);
+    imgui.Frame(view);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    imgui.Frame(view);
+    for (float const part : {0.3F, 0.6F, 1.F})
+    {
+        io.AddMousePosEvent(from.x + (onto.x - from.x) * part, from.y + (onto.y - from.y) * part);
+        imgui.Frame(view);
+    }
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    imgui.Frame(view);
+    imgui.Frame(view);
+    Check(indices() == "[0,4,2]", "a value dragged takes the place it is dropped on: " + indices());
+
+    // A value kept twice, or outside the input, is taken away by its cross alone.
+    view.Change("twice", [&](editor::GraphDocument& changed) {
+        changed.SetParameter(Network::Actor, select, "indices", nlohmann::ordered_json::array({0, 9, 0}));
+    });
+    Settle(imgui, view);
+    Check(imgui.FrameText(view).find("9 (not in the input)") != std::string::npos, "a value outside the input is shown");
+    Click(imgui, view, panel.KeptCenter(1, "remove"));
+    Click(imgui, view, panel.KeptCenter(1, "remove"));
+    Check(indices() == "[0]" && panel.KeptCenter(0, "remove").x == 0.F, "a cross removes its row only: " + indices());
+    Click(imgui, view, panel.BoxCenter("airspeed"));
+    Settle(imgui, view);
+    Check(indices() == "[]" && view.LastValidation().node == select, "an empty choice is said: " + view.ValidationText());
+    panel.SetSearch("HEAD");
+    Settle(imgui, view);
+    Check(panel.BoxCenter("altitude").x == 0.F && panel.BoxCenter("heading_sin").x > 0.F, "the search keeps what it names");
+    Click(imgui, view, panel.BoxCenter("heading_sin"));
+    Check(indices() == "[3]", "and its boxes are the right values: " + indices());
+
+    view.Change("input", [&](editor::GraphDocument& changed) {
+        changed.SetParameter(Network::Actor, input, "from", "observation.lidar");
+    });
+    Settle(imgui, view);
+    Check(imgui.FrameText(view).find("Indices") != std::string::npos, "an input without names keeps the field of numbers");
+}
+
+/**
  * @brief The Blocks panel: its families and its search; a block dropped on the canvas is
  *        added, dropped on a wire it is inserted between the two blocks; each is one undo step.
  */
@@ -1414,6 +1495,7 @@ int main()
         RemovesBlocksAndWires(imgui, blue);
         ShowsTheProblem(imgui, blue);
         ChoosesTheTeamCritic(imgui);
+        ChoosesValuesByName(imgui);
         AddsBlocksFromThePanel(imgui, blue);
         NavigatesThePanel(imgui, blue);
         TracksUnsavedChanges(imgui, blue);
