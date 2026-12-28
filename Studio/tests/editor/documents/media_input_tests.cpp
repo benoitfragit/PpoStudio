@@ -140,6 +140,25 @@ void KeepsPixelLayout(schema::TaskSchema const& task)
         "12 x 2 x 2 would change the pixel layout of " + first + ": " + reason);
 }
 
+/** @brief A Conv 1D would read 12 pooled maps of 2 x 2 as three lines of 16 positions. */
+void KeepsLineLayout(schema::TaskSchema const& task)
+{
+    auto document = GraphDocument::Open(Graph);
+    auto const scan = document.AddNode(Network::Actor, schema::BlockType::Conv1d, {});
+    document.SetParameter(Network::Actor, scan, "channels", 3);
+    document.Connect(Network::Actor, "read", scan, "");
+    document.Connect(Network::Actor, scan, "small", "");
+    Check(document.Validate(task).valid, "the convolution reads three lines of 16 positions");
+    MediaInput image;
+    image.channels = 3;
+    image.height = image.width = 4;
+    image.filters = 12;
+    image.pool = true;
+    auto const reason = Refused(document, task, image);
+    Check(reason.find(scan) != std::string::npos && reason.find("line") != std::string::npos,
+        "explain the existing line layout of " + scan + ": " + reason);
+}
+
 /** @brief Both dense layers still give four values. Only one would now read 20 instead of 48. */
 void ExplainsSharedInputs(schema::TaskSchema const& task)
 {
@@ -273,6 +292,7 @@ int main()
         auto const task = ppokit::schema::ParseTaskSchema(Task, "task.json");
         Image(task);
         KeepsPixelLayout(task);
+        KeepsLineLayout(task);
         ExplainsSharedInputs(task);
         Video(task);
         Text(task);
