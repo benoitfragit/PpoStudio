@@ -20,6 +20,7 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 RUN = NETWORK = None
 
@@ -395,6 +396,40 @@ def meet(place):
         for ending in ("raise SystemExit(0)", "import os; os._exit(0)"):
             self.game(LINE, ("        self.steps += 1\n", f"        self.steps += 1\n        {ending}\n"))
             self.refuses("SystemExit" if "System" in ending else "ended unexpectedly")
+
+    def test_whatever_the_game_gives_the_program_ends_by_itself(self):
+        """Each thing a game gives is replaced by values nobody expects: learned from or refused, never a crash or an endless wait."""
+        values = ("None", "'text'", "float('nan')", "-1e300", "2 ** 70", "[]", "{'won': [1], 'pace': 'fast'}", "object()",
+                  "numpy.zeros((3, 4))", "numpy.array(['a', 'b'])", "numpy.zeros(0)", "numpy.full(2, 1e39)")
+        shown, first = "numpy.array([self.place, self.pace])", "        return numpy.array([self.place, self.pace]), {}"
+        places = {first: ("        return VALUE", "        return VALUE, {}", f"        return {shown}, VALUE"),
+                  f"return ({shown}, 1.0": (f"return VALUE if self.steps == 3 else ({shown}, 1.0",
+                                            f"return (VALUE if self.steps == 3 else {shown}, 1.0"),
+                  "1.0 if won else -1.0": ("VALUE if self.steps == 3 else 1.0 if won else -1.0",),
+                  "won or lost,\n": ("VALUE if self.steps == 3 else won or lost,\n",),
+                  '{"won": won, "pace": self.pace}': ("VALUE",), "action_space = Discrete(2)": ("action_space = VALUE",),
+                  "observation_space = Box(-1.0, 1.0, 2)": ("observation_space = VALUE",), "    return Line(pace)": ("    return VALUE",)}
+        games = [(new, LINE.replace(old, new)) for old, news in places.items() for new in
+                 (new.replace("VALUE", value) for new in news for value in values)]
+
+        def play(number):
+            project = self.project.parent / f"strange {number}"
+            shutil.copytree(self.project, project)
+            (project / "game.py").write_text(games[number][1], encoding="utf-8")
+            done = subprocess.run([RUN, "train", "--project", str(project), "--updates", "1"], stdin=subprocess.DEVNULL,
+                                  env=dict(os.environ, PPOSTUDIO_PYTHON=sys.executable), timeout=120, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+            shutil.rmtree(project)
+            return done.returncode, done.stdout
+
+        with ThreadPoolExecutor(os.cpu_count() or 2) as pool:
+            for (line, game), (code, text) in zip(games, pool.map(play, range(len(games)))):
+                with self.subTest(line=line):
+                    self.assertNotEqual(game, LINE)
+                    self.assertIn(code, (0, 1), text)
+                    # A refusal says what the program was doing; a reward too large for the network, that the update is undone.
+                    if code:
+                        self.assertRegex(text, "ppokit-run: |Update 1 failed: ")
 
     def test_the_current_folder_does_not_replace_the_standard_modules(self):
         """A json.py where the program is started is not the worker's; the modules beside the game still are the game's."""

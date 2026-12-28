@@ -6,6 +6,8 @@
  */
 #include "ppokit/runtime/curriculum.hpp"
 
+#include "ppokit/schema/json_count.hpp"
+
 #include "../schema/json_validation.hpp"
 
 #include <algorithm>
@@ -25,6 +27,7 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 using schema::detail::ChildPath;
+using schema::detail::CountOf;
 using schema::detail::ErrorReporter;
 using schema::detail::RequireString;
 
@@ -350,6 +353,25 @@ OrchestrationPlan ReadQuotas(Json const& root, ErrorReporter const& errors)
     return plan;
 }
 
+/**
+ * @brief The count `key` of a saved state.
+ * @throws std::invalid_argument for a number that is no count: the state is refused as that of another plan is.
+ */
+template <typename Count>
+Count SavedCount(Json const& state, char const* key)
+{
+    Json const& value = state.at(key);
+    try
+    {
+        return CountOf<Count>(value);
+    }
+    catch (Json::type_error const&)
+    {
+        if (!value.is_number()) throw;
+        throw std::invalid_argument(std::string("PPOKit curriculum: saved ") + key + " is not a count");
+    }
+}
+
 } // namespace
 
 CurriculumEngine::CurriculumEngine(OrchestrationPlan plan) : plan_(std::move(plan))
@@ -536,12 +558,13 @@ void CurriculumEngine::Restore(std::size_t stage, std::size_t episodes, std::siz
         throw std::invalid_argument("PPOKit curriculum: saved stage cannot have an episode window");
     if (criterion.source == PromotionSource::Episode && episodes >= criterion.window)
         throw std::invalid_argument("PPOKit curriculum: saved episode window already reached its decision boundary");
+    // It checks its own numbers: before any change.
+    window_.Restore(episodes, successes);
     stage_ = stage;
     stageStartUpdate_ = stageStartUpdate;
     lastUpdate_ = lastUpdate;
     skippedUpdates_ = skippedUpdates;
     completed_ = completed;
-    window_.Restore(episodes, successes);
     SelectActiveStage(lastUpdate_);
 }
 
@@ -619,18 +642,21 @@ void CurriculumEngine::RestoreJson(std::string const& text)
     Json const state = Json::parse(text);
     if (!state.is_object() || state.value("schema", std::string()) != "ppokit.curriculum-state/2")
         throw std::invalid_argument("PPOKit curriculum: not a curriculum state v2");
-    if (state.at("plan").get<std::uint64_t>() != Fingerprint())
+    if (SavedCount<std::uint64_t>(state, "plan") != Fingerprint())
         throw std::invalid_argument("PPOKit curriculum: saved state belongs to another curriculum plan");
     auto const stage = StageIndex(state.at("stage").get<std::string>());
     if (!stage) throw std::invalid_argument("PPOKit curriculum: saved stage is absent from the plan");
-    Restore(*stage, state.at("episodes").get<std::size_t>(), state.at("successes").get<std::size_t>(),
-        state.at("stage_start_update").get<std::uint64_t>(), state.at("last_update").get<std::uint64_t>(),
-        state.at("completed").get<bool>(), state.value("skipped_updates", std::uint64_t{}));
+    // Everything is read and checked on a copy: a refused state leaves the running engine as it was.
+    CurriculumEngine restored(*this);
+    restored.Restore(*stage, SavedCount<std::size_t>(state, "episodes"), SavedCount<std::size_t>(state, "successes"),
+        SavedCount<std::uint64_t>(state, "stage_start_update"), SavedCount<std::uint64_t>(state, "last_update"),
+        state.at("completed").get<bool>(), state.contains("skipped_updates") ? SavedCount<std::uint64_t>(state, "skipped_updates") : 0);
     std::string const savedActive = state.at("active_stage").get<std::string>();
-    if (savedActive != ActiveStageName() && !LegacyActiveStage(savedActive))
+    if (savedActive != restored.ActiveStageName() && !restored.LegacyActiveStage(savedActive))
         throw std::invalid_argument("PPOKit curriculum: saved active rehearsal stage is inconsistent");
-    lastReason_ = state.value("reason", std::string{});
-    lastEvaluation_ = state.value("evaluation", std::string{});
+    restored.lastReason_ = state.value("reason", std::string{});
+    restored.lastEvaluation_ = state.value("evaluation", std::string{});
+    *this = std::move(restored);
 }
 
 std::string CurriculumEngine::StatusJson() const

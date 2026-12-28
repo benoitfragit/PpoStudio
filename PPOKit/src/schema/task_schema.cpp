@@ -86,7 +86,7 @@ std::optional<std::size_t> ReadMaskFeature(Json const& set, ObservationGroup con
         }
         errors.Fail(maskPath, "'" + mask.get<std::string>() + "' is not a feature of this set");
     }
-    if (mask.is_number_unsigned() && mask.get<std::size_t>() < group.features)
+    if (mask.is_number_unsigned() && mask.get<std::uint64_t>() < group.features)
     {
         return mask.get<std::size_t>();
     }
@@ -250,7 +250,7 @@ GroupNormalization ReadNormalization(Json const& value, ObservationGroup const& 
                 }
                 feature = static_cast<std::size_t>(found - group.featureNames.begin());
             }
-            else if (item.is_number_unsigned())
+            else if (item.is_number_unsigned() && item.get<std::uint64_t>() < group.features)
             {
                 feature = item.get<std::size_t>();
             }

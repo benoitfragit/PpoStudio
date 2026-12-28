@@ -1,0 +1,2 @@
+
+{"schema":"ppokit.reward-probe/1","episodes":50000,"longest_episode":450,"reached_time_limit":false,"channels":[{"name":"Hit","steps":2830123,"end_steps":50000,"given":14961,"given_at_the_end":35,"most_times":5,"episodes":11549,"not_finite":0,"points":14961.0,"points_at_the_end":35.0,"least":1.0,"most":1.0,"potential":false},{"name":"Miss","steps":2830123,"end_steps":50000,"given":49965,"given_at_the_end":49965,"most_times":1,"episodes":49965,"not_finite":0,"points":-49965.0,"points_at_the_end":-49965.0,"least":-1.0,"most":-1.0,"potential":false}]}

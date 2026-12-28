@@ -365,7 +365,7 @@ void ImpossibleValues(schema::TaskSchema const& flight)
             "edges": [["in", "trunk"], ["trunk", "head"]]}, "critic": {}})";
     };
     std::string const wide = Replace(graph(R"("log_std": "parameter")"), R"("width": 4)", R"("width": 18446744073709551615)");
-    ExpectError(wide, flight, "a width no memory holds", "actor.nodes.trunk: this block is too large");
+    ExpectError(wide, flight, "a width no memory holds", "actor.nodes.trunk.width: at most 1048576");
     ExpectError(graph(R"("log_std": 3)"), flight, "log_std as a number", "actor.nodes.head.log_std: expected a text");
     ExpectError(graph(R"("log_std": "state", "log_std_min": -1e300, "log_std_max": 2)"), flight, "a minimum beyond a float",
         "actor.nodes.head.log_std_min: expected a finite number");
@@ -619,6 +619,10 @@ void Errors(schema::TaskSchema const& task, std::string const& text)
             "actor.nodes.red_max.mode: expected \"mean\" or \"max\""},
         {"unknown key", Replace(text, R"("type": "mlp", "layers": 2, "width": 64,)", R"("type": "mlp", "depth": 2, "width": 64,)"),
             "actor.nodes.trunk"},
+        {"layers", Replace(text, R"("type": "mlp", "layers": 2, "width": 64,)", R"("type": "mlp", "layers": 4294967296, "width": 64,)"),
+            "actor.nodes.trunk.layers: at most 1024"},
+        {"width", Replace(text, R"("type": "mlp", "layers": 2, "width": 64,)", R"("type": "mlp", "layers": 2, "width": 4294967296,)"),
+            "actor.nodes.trunk.width: at most 1048576"},
         {"select index", Replace(Replace(text, R"("context":        { "type": "input", "from": "observation.patrol" },)",
                                   R"("context_all":   { "type": "input", "from": "observation.patrol" },
                                      "context":       { "type": "select", "indices": [0, 10] },)"),

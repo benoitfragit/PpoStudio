@@ -782,7 +782,8 @@ void ImprovesACopy(fs::path const& root)
     WriteJson(root / "weights.json", weights);
     std::string const weighted = " --reward-weights \"" + (root / "weights.json").string() + "\"";
     Check(Run("demonstrate --episodes 10 --name weighted" + weighted + at).code == 0, "a recording with other weights");
-    for (auto const& [name, weight] : ReadJson(folder / "weighted.json").at("reward_weights").items())
+    Json const counted = ReadJson(folder / "weighted.json").at("reward_weights");
+    for (auto const& [name, weight] : counted.items())
         Check(weight == 3.5, "which it says: " + name);
     fs::remove(folder / "weighted.csv");
     fs::remove(folder / "weighted.json");

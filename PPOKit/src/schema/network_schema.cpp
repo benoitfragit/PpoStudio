@@ -23,7 +23,9 @@ using detail::IsQualifiedName;
 using detail::Json;
 using detail::RequireKnownKeys;
 using detail::RequireObject;
-using detail::RequirePositiveInteger;
+using detail::LargestLayerCount;
+using detail::LargestLayerSize;
+using detail::RequireSize;
 
 /** @brief Format identifier accepted in the "schema" key. */
 constexpr char const* NetworkSchemaVersion = "ppokit.graph/1";
@@ -105,8 +107,8 @@ void ReadHidden(Json const& network, MlpSpec& mlp, std::string const& path, Erro
     {
         errors.Fail(hiddenPath, "expected { \"layers\": ..., \"width\": ... } (one width for every hidden layer)");
     }
-    mlp.hiddenLayers = RequirePositiveInteger(hidden.at("layers"), hiddenPath + ".layers", errors);
-    mlp.width = RequirePositiveInteger(hidden.at("width"), hiddenPath + ".width", errors);
+    mlp.hiddenLayers = RequireSize(hidden.at("layers"), hiddenPath + ".layers", LargestLayerCount, errors);
+    mlp.width = RequireSize(hidden.at("width"), hiddenPath + ".width", LargestLayerSize, errors);
 }
 
 ActorSpec ReadActor(Json const& value, TaskSchema const& task, ErrorReporter const& errors)

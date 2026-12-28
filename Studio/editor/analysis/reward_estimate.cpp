@@ -7,6 +7,7 @@
 #include "ppokit/editor/reward_estimate.hpp"
 
 #include "ppokit/artifacts/atomic_file.hpp"
+#include "ppokit/schema/json_count.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -19,6 +20,7 @@
 
 namespace ppokit::editor {
 namespace {
+using schema::detail::CountOf;
 
 constexpr char Schema[] = "ppokit.reward-probe/1";
 /** @brief Share of the steps from which a reward counts as given at every step. */
@@ -93,20 +95,20 @@ RewardProbe ParseRewardProbe(std::string const& text)
         nlohmann::json const document = nlohmann::json::parse(text);
         if (document.at("schema") != Schema) throw std::runtime_error("unknown schema");
         RewardProbe probe;
-        probe.episodes = document.at("episodes").get<std::size_t>();
-        probe.longestEpisode = document.at("longest_episode").get<std::size_t>();
+        probe.episodes = CountOf<std::size_t>(document.at("episodes"));
+        probe.longestEpisode = CountOf<std::size_t>(document.at("longest_episode"));
         probe.reachedTimeLimit = document.at("reached_time_limit").get<bool>();
         for (nlohmann::json const& channel : document.at("channels"))
         {
             RewardSample sample;
             sample.name = channel.at("name").get<std::string>();
-            sample.steps = channel.at("steps").get<std::size_t>();
-            sample.given = channel.at("given").get<std::size_t>();
-            sample.givenAtTheEnd = channel.at("given_at_the_end").get<std::size_t>();
-            sample.endSteps = channel.at("end_steps").get<std::size_t>();
-            sample.mostTimes = channel.at("most_times").get<std::size_t>();
-            sample.episodes = channel.at("episodes").get<std::size_t>();
-            sample.notFinite = channel.at("not_finite").get<std::size_t>();
+            sample.steps = CountOf<std::size_t>(channel.at("steps"));
+            sample.given = CountOf<std::size_t>(channel.at("given"));
+            sample.givenAtTheEnd = CountOf<std::size_t>(channel.at("given_at_the_end"));
+            sample.endSteps = CountOf<std::size_t>(channel.at("end_steps"));
+            sample.mostTimes = CountOf<std::size_t>(channel.at("most_times"));
+            sample.episodes = CountOf<std::size_t>(channel.at("episodes"));
+            sample.notFinite = CountOf<std::size_t>(channel.at("not_finite"));
             sample.points = channel.at("points").get<double>();
             sample.pointsAtTheEnd = channel.at("points_at_the_end").get<double>();
             sample.least = channel.at("least").get<double>();

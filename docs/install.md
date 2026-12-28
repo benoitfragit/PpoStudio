@@ -91,6 +91,7 @@ Add an option to the first `cmake` line, for example `-DPPOSTUDIO_BUILD_TESTS=ON
 | `PPOSTUDIO_BUILD_DESKTOP` | ON | `ppokit-studio` and `ppokit-viewer` (ImGui, raylib) |
 | `PPOSTUDIO_BUILD_GAMES` | ON | the included [Pong example](../examples/pong), and installs the other examples |
 | `PPOSTUDIO_BUILD_TESTS` | OFF | unit and integration tests; run them with `ctest --test-dir build --output-on-failure` |
+| `PPOSTUDIO_BUILD_FUZZERS` | OFF | with the tests and Clang, `ppokit-fuzz`: [look for files that break a reader](reference/fuzzing.md) |
 | `PPOSTUDIO_BUILD_DOCS` | OFF | these pages and the C++ reference as HTML (needs Doxygen), in `share/doc/PPOStudio/html` |
 
 The CI checks Windows x64 with MSVC, and Linux with GCC in 64 bits and in 32 bits (without the desktop programs). The packages to

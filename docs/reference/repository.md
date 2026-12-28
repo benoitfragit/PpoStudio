@@ -24,7 +24,7 @@ something, read [AGENTS.md](../../AGENTS.md), the rules of the contributors.
 | [examples/walker](../../examples/walker) | A MuJoCo robot that learns to walk and to run, explained in [Teach a robot to walk](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/walking-robot). It downloads MuJoCo for itself and is never built with PPOStudio |
 | [examples/flappy](../../examples/flappy), [examples/flappyteam](../../examples/flappyteam) | Flappy Bird, a game in Python, for one bird then for two, explained in [Teach an AI to play Flappy Bird](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/python-games) |
 | [examples/apex](../../examples/apex) | A racing car, a game in Python, explained in [Teach an AI to drive a racing car](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/car-racing). The CI does not install its game: after a change, run `tests/car_racing_guide.py` |
-| [tests](../../tests) | [Integration tests](../../tests/integration), [the audit](audit.md) of a package, [shared data](../../tests/fixtures), [helpers](../../tests/support) and [CTest setup](../../tests/cmake) |
+| [tests](../../tests) | [Integration tests](../../tests/integration), [the audit](audit.md) of a package, [the damaged files](fuzzing.md), [shared data](../../tests/fixtures), [helpers](../../tests/support) and [CTest setup](../../tests/cmake) |
 | [cmake](../../cmake) | Dependencies and installation |
 | [packaging](../../packaging/README.md) | The packages people download, and how a version is published |
 | [docs](../README.md) | Technical documentation and [project status](../PROGRESS.md) |

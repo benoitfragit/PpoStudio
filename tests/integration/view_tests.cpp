@@ -86,6 +86,10 @@ void Frames()
     damaged[0] = 'X';
     Check(!view::ReadFrame(damaged.data(), damaged.size()), "a datagram that is not a frame is refused");
     Check(writer.Write(1, 5, values) == 0, "more agents than planned are not written");
+    std::size_t const nobody = writer.Write(10, 0, values);
+    std::optional<view::Frame> const deserted = view::ReadFrame(writer.Data(), nobody);
+    Check(deserted && deserted->agents == 0 && deserted->ports.size() == 2 && deserted->ports[0].values.empty(),
+        "a frame without agents reads back");
 }
 
 /** @brief Runs of zeros are counted, short ones kept; what does not describe the bytes is refused. */

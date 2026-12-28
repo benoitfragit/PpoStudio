@@ -6,6 +6,7 @@
  */
 #include "ppokit/component/library.hpp"
 #include "ppokit/component/native_module.hpp"
+#include "ppokit/schema/json_count.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -78,9 +79,9 @@ std::vector<DimensionSpec> ReadShape(Json const& value, std::string const& sourc
         {
             shape.push_back({dimension.get<std::string>(), 0});
         }
-        else if (dimension.is_number_unsigned() && dimension.get<std::size_t>() > 0)
+        else if (dimension.is_number_unsigned() && dimension.get<std::uint64_t>() > 0)
         {
-            shape.push_back({{}, dimension.get<std::size_t>()});
+            shape.push_back({{}, schema::detail::CountOf<std::size_t>(dimension)});
         }
         else
         {
@@ -214,7 +215,7 @@ Manifest ParseManifest(std::string_view json, std::string const& source)
     }
     Manifest manifest;
     manifest.name = root.value("name", std::string());
-    manifest.version = root.value("version", 0U);
+    manifest.version = schema::detail::CountOr(root, "version", std::uint32_t{0});
     if (manifest.name.empty() || manifest.version == 0)
     {
         Fail(source, "the manifest needs a name and a version above 0");

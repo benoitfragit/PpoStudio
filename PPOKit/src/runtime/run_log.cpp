@@ -7,6 +7,7 @@
 #include "ppokit/runtime/run_log.hpp"
 
 #include "ppokit/artifacts/atomic_file.hpp"
+#include "ppokit/schema/json_count.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
 #include <nlohmann/json.hpp>
@@ -22,6 +23,7 @@ namespace ppokit::runtime {
 namespace {
 
 using Json = nlohmann::ordered_json;
+using schema::detail::CountOf;
 
 constexpr char const* RunLogSchemaVersion = "ppokit.run/1";
 
@@ -125,12 +127,12 @@ void ReadEvent(Json const& event, RunLog& log, bool first)
     if (kind == "update")
     {
         UpdateRecord record;
-        record.update = event.at("update").get<std::uint64_t>();
+        record.update = CountOf<std::uint64_t>(event.at("update"));
         record.elapsedSeconds = ReadNumber(event.at("elapsed_s"));
         record.ppo = ReadValues(event.at("ppo"));
         if (event.contains("timing")) record.timing = ReadValues(event.at("timing"));
-        record.rewards.steps = event.at("steps").get<std::size_t>();
-        record.rewards.episodes = event.at("episodes").get<std::size_t>();
+        record.rewards.steps = CountOf<std::size_t>(event.at("steps"));
+        record.rewards.episodes = CountOf<std::size_t>(event.at("episodes"));
         record.rewards.episodeReturnMean = ReadNumber(event.at("episode_return_mean"));
         Json const& rewards = event.at("rewards");
         for (RunChannel const& channel : log.header.channels)
@@ -152,7 +154,7 @@ void ReadEvent(Json const& event, RunLog& log, bool first)
             optional("abs_step_mean", summary.absoluteStepMean);
             optional("discounted_episode_mean", summary.discountedEpisodeMean);
             optional("return_correlation", summary.returnCorrelation);
-            if (entry.contains("non_finite")) summary.nonFinite = entry.at("non_finite").get<std::size_t>();
+            if (entry.contains("non_finite")) summary.nonFinite = CountOf<std::size_t>(entry.at("non_finite"));
             record.rewards.analyzed = record.rewards.analyzed && entry.contains("active_share");
             record.rewards.channels.push_back(summary);
         }
@@ -163,7 +165,7 @@ void ReadEvent(Json const& event, RunLog& log, bool first)
     if (kind == "weights")
     {
         WeightChange change;
-        change.fromUpdate = event.at("from_update").get<std::uint64_t>();
+        change.fromUpdate = CountOf<std::uint64_t>(event.at("from_update"));
         change.previous = ReadNumbers(event.at("previous"));
         change.weights = ReadNumbers(event.at("weights"));
         if (change.weights.size() != log.header.channels.size())
@@ -176,14 +178,14 @@ void ReadEvent(Json const& event, RunLog& log, bool first)
     if (kind == "probes")
     {
         ProbeRecord record;
-        record.update = event.at("update").get<std::uint64_t>();
+        record.update = CountOf<std::uint64_t>(event.at("update"));
         record.network = event.at("network").get<std::string>();
         for (Json const& entry : event.at("blocks"))
         {
             BlockProbe probe;
             probe.block = entry.at("block").get<std::string>();
             probe.type = entry.at("type").get<std::string>();
-            probe.samples = entry.at("samples").get<std::size_t>();
+            probe.samples = CountOf<std::size_t>(entry.at("samples"));
             probe.mean = ReadNumber(entry.at("mean"));
             probe.deviation = ReadNumber(entry.at("std"));
             probe.minimum = ReadNumber(entry.at("min"));
@@ -200,9 +202,9 @@ void ReadEvent(Json const& event, RunLog& log, bool first)
     if (kind == "evaluation")
     {
         EvaluationRecord record;
-        record.update = event.at("update").get<std::uint64_t>();
+        record.update = CountOf<std::uint64_t>(event.at("update"));
         record.suite = event.at("suite").get<std::string>();
-        record.episodes = event.at("episodes").get<std::size_t>();
+        record.episodes = CountOf<std::size_t>(event.at("episodes"));
         record.passed = event.at("passed").get<bool>();
         record.promoted = event.at("promoted").get<bool>();
         record.goalReached = event.value("goal_reached", record.passed);
@@ -220,8 +222,8 @@ bool KeptByResume(Json const& event, std::uint64_t update)
 {
     std::string const kind = event.at("event").get<std::string>();
     if (kind == "start") return true;
-    if (kind == "weights") return event.at("from_update").get<std::uint64_t>() <= update + 1;
-    return event.at("update").get<std::uint64_t>() <= update;
+    if (kind == "weights") return CountOf<std::uint64_t>(event.at("from_update")) <= update + 1;
+    return CountOf<std::uint64_t>(event.at("update")) <= update;
 }
 
 /**

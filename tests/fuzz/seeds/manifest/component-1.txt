@@ -1,0 +1,3 @@
+{"schema": "ppokit.component/1", "name": "track", "version": 1, "ports": [{"name": "x", "direction": "in", "dtype": "f32", "shape": ["N", "F"], "mask": "m"}, {"name": "m", "direction": "in", "dtype": "bool", "shape": ["N"]}, {"name": "y", "direction": "out", "dtype": "f32", "shape": ["F", 4]}], "capabilities": {"differentiable": true, "batch": true}, "config": {"gain": {"type": "float", "range": [0, 2], "default": 1.0}, "n": {"type": "int", "range": [1, 8], "default": 2}, "on": {"type": "bool", "default": true}}}
+%%
+{"gain":0.5,"n":3,"on":false}

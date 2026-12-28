@@ -8,6 +8,7 @@
 #include "ppokit/runtime/run_state.hpp"
 
 #include "ppokit/artifacts/atomic_file.hpp"
+#include "ppokit/schema/json_count.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -22,6 +23,7 @@ namespace ppokit::runtime {
 namespace {
 
 using Json = nlohmann::json;
+using schema::detail::CountOf;
 
 constexpr char const* StateSchema = "ppokit.environment_state/1";
 constexpr char const* StateExtension = ".json";
@@ -42,7 +44,7 @@ SavedTrainingState ReadStateFile(std::filesystem::path const& file)
         {
             throw std::runtime_error("not an environment state (schema " + root.at("schema").dump() + ")");
         }
-        SavedTrainingState saved{root.at("update").get<std::uint64_t>(), root.at("state").get<std::string>()};
+        SavedTrainingState saved{CountOf<std::uint64_t>(root.at("update")), root.at("state").get<std::string>()};
         if (file.stem().string() != std::to_string(saved.update))
         {
             throw std::runtime_error("holds the state of update " + std::to_string(saved.update));

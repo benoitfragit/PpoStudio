@@ -341,6 +341,8 @@ void EpisodeMetrics()
         "unknown metric 'landed.rate'", "a gate on an undeclared metric is refused");
     ExpectError(R"({ "schema": "ppokit.eval/1", "suite": "s", "seeds": { "first": 1 }, "episodes": 1 })",
         "needs", "a range without count is refused");
+    ExpectError(R"({ "schema": "ppokit.eval/1", "suite": "s", "seeds": { "first": 1, "count": 2000000000 }, "episodes": 1 })",
+        "seeds.count: at most 16777216 seeds", "a count that would fill the memory is refused");
 }
 
 int main()

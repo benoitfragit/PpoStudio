@@ -95,6 +95,11 @@ void ReportsFaultyKeys()
     ExpectError(Graph(R"({"model": "mlp"})", Mlp), task, "actor.hidden: missing", "missing hidden layers");
     ExpectError(Graph(R"({"model": "mlp", "hidden": {"layers": 2, "width": 0}})", Mlp), task,
         "actor.hidden.width: expected a positive integer", "zero width");
+    ExpectError(Graph(R"({"model": "mlp", "hidden": {"layers": 4294967296, "width": 8}})", Mlp), task,
+        "actor.hidden.layers: at most 1024", "more layers than the memory holds");
+    // One more than 32 bits hold: a 32-bit program must not read 1.
+    ExpectError(Graph(R"({"model": "mlp", "hidden": {"layers": 4294967297, "width": 8}})", Mlp), task,
+        "actor.hidden.layers: at most 1024", "a number of 33 bits");
     ExpectError(Graph(R"({"model": "mlp", "hidden": {"layers": 2, "width": 8}, "activation": "gelu"})", Mlp), task,
         "actor.activation: expected \"tanh\", \"relu\" or \"identity\"", "unsupported activation");
     ExpectError(Graph(Mlp, R"({"model": "mlp", "input": "critic", "hidden": {"layers": 1, "width": 8}})"), task,

@@ -9,6 +9,7 @@
 #include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/runtime/run_state.hpp"
 #include "ppokit/runtime/writer_lock.hpp"
+#include "ppokit/schema/json_count.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -25,6 +26,7 @@ namespace {
 
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
+using schema::detail::CountOf;
 constexpr char Schema[] = "ppokit.generation/2";
 constexpr char Manifest[] = "generation.json";
 constexpr char ReadyFolder[] = ".publication-ready";
@@ -119,7 +121,7 @@ void RecoverPublicationUnlocked(schema::Project const& project)
     std::string const policyDigest = record.at("policy_sha256").get<std::string>();
     CheckFile(pending / "training", trainingDigest);
     CheckFile(pending / "policy", policyDigest);
-    auto const update = record.at("update").get<std::uint64_t>();
+    auto const update = CountOf<std::uint64_t>(record.at("update"));
     SaveTrainingState(root, update, record.at("state").get<std::string>());
     Install(pending / "training", project.LatestCheckpoint(), trainingDigest);
     Install(pending / "policy", project.TrainingPolicy(), policyDigest);
@@ -266,8 +268,8 @@ std::optional<PublishedGeneration> ReadPublicationManifest(schema::Project const
     auto const record = Read(root / Manifest);
     if (fs::exists(root / ReadyFolder)) throw std::runtime_error("training generation publication in progress");
     if (record.at("destinations") != Destinations(project)) throw std::runtime_error("generation outputs have changed");
-    return PublishedGeneration{record.at("update").get<std::uint64_t>(), record.at("training_sha256").get<std::string>(),
-        record.at("policy_sha256").get<std::string>(), record.at("state").get<std::string>(),
+    return PublishedGeneration{CountOf<std::uint64_t>(record.at("update")),
+        record.at("training_sha256").get<std::string>(), record.at("policy_sha256").get<std::string>(), record.at("state").get<std::string>(),
         record.at("reward_weights").get<std::vector<double>>(),
         record.value(PendingCampaigns, std::vector<std::string>{})};
 }

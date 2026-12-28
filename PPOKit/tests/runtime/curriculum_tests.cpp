@@ -562,6 +562,40 @@ void PromotionStatesResumeExactly()
         "a 0.4.0 state resumes on the active stage the schedule gives");
     Check(RefusesState(plan, WithActiveStage(atPromotion, "third")),
         "a saved active stage that is neither the scheduled one nor the promoted one is refused");
+    // A refused state, whatever its fault, leaves the engine that runs as it was.
+    CurriculumEngine running(plan);
+    running.RecordUpdate(3);
+    std::string const beforeRefusal = running.StateJson();
+    auto const withText = [&atPromotion](std::string const& from, std::string const& to) {
+        std::string state = atPromotion;
+        return state.replace(state.find(from), from.size(), to);
+    };
+    for (std::string const& refused : {WithActiveStage(atPromotion, "third"), withText("\"reason\":", "\"reason\":7,\"was\":"),
+             withText("\"last_update\":8", "\"last_update\":-8"), withText("\"last_update\":8", "\"last_update\":1e300")})
+    {
+        bool threw = false;
+        try
+        {
+            running.RestoreJson(refused);
+        }
+        catch (std::exception const&)
+        {
+            threw = true;
+        }
+        Check(threw && running.StateJson() == beforeRefusal, "a refused state leaves the curriculum as it was");
+    }
+    Check(RefusesState(plan, withText("\"last_update\":8", "\"last_update\":-8")),
+        "a negative count is refused as another plan is: --restart-curriculum starts again from it");
+    bool refusedNumbers = false;
+    try
+    {
+        running.Restore(0, 1, 2, 0, 5);
+    }
+    catch (std::invalid_argument const&)
+    {
+        refusedNumbers = true;
+    }
+    Check(refusedNumbers && running.StateJson() == beforeRefusal, "refused numbers leave the curriculum as it was");
     promoted.RecordUpdate(9);
     std::string const afterPromotion = promoted.StateJson();
     Check(promoted.ActiveStageName() == "first" && RefusesState(plan, WithActiveStage(afterPromotion, "second")),

@@ -1,0 +1,395 @@
+{
+ "schema": "ppokit.tune/1",
+ "suite": "pong_validation",
+ "rank_by": "success.rate",
+ "prefer": "higher",
+ "rank_order": [
+  "failed",
+  "mean",
+  "mean_return"
+ ],
+ "resolution": 0.03125,
+ "budget_updates": 4,
+ "seeds": [
+  1,
+  2
+ ],
+ "rung_updates": [
+  1,
+  2,
+  4
+ ],
+ "continuation": "resume",
+ "state": "complete",
+ "rungs": [
+  {
+   "rung": 1,
+   "updates": 1,
+   "candidates": [
+    "current",
+    "lr_high",
+    "epochs_high",
+    "lr_low",
+    "clip_low",
+    "minibatch_low",
+    "epochs_low",
+    "minibatch_high",
+    "gamma_short",
+    "lambda_low",
+    "entropy_low",
+    "entropy_high",
+    "clip_high",
+    "lambda_high",
+    "gamma_long"
+   ],
+   "kept": [
+    "current",
+    "lr_high",
+    "epochs_high",
+    "lr_low",
+    "clip_low",
+    "minibatch_low"
+   ]
+  },
+  {
+   "rung": 2,
+   "updates": 2,
+   "candidates": [
+    "current",
+    "lr_high",
+    "epochs_high",
+    "lr_low",
+    "clip_low",
+    "minibatch_low"
+   ],
+   "kept": [
+    "current",
+    "lr_high"
+   ]
+  },
+  {
+   "rung": 3,
+   "updates": 4,
+   "candidates": [
+    "current",
+    "lr_high"
+   ],
+   "kept": []
+  }
+ ],
+ "candidates": [
+  {
+   "name": "current",
+   "intent": "The settings of training.json, unchanged",
+   "rank": 1,
+   "settings": {},
+   "changes": [],
+   "rungs": [
+    {
+     "rung": 1,
+     "updates": 1,
+     "scores": [
+      {
+       "seed": 1,
+       "score": 0.0,
+       "mean_return": -0.625
+      },
+      {
+       "seed": 2,
+       "score": 0.0,
+       "mean_return": -0.78125
+      }
+     ],
+     "mean": 0.0,
+     "evaluated": 2,
+     "failed": 0,
+     "mean_return": -0.703125,
+     "rank": 10,
+     "kept": true
+    },
+    {
+     "rung": 2,
+     "updates": 2,
+     "scores": [
+      {
+       "seed": 1,
+       "score": 0.0,
+       "mean_return": -0.4375
+      },
+      {
+       "seed": 2,
+       "score": 0.0,
+       "mean_return": -0.78125
+      }
+     ],
+     "mean": 0.0,
+     "evaluated": 2,
+     "failed": 0,
+     "mean_return": -0.609375,
+     "rank": 2,
+     "kept": true
+    },
+    {
+     "rung": 3,
+     "updates": 4,
+     "scores": [
+      {
+       "seed": 1,
+       "score": 0.0,
+       "mean_return": -0.625
+      },
+      {
+       "seed": 2,
+       "score": 0.0,
+       "mean_return": -0.78125
+      }
+     ],
+     "mean": 0.0,
+     "evaluated": 2,
+     "failed": 0,
+     "mean_return": -0.703125,
+     "rank": 1,
+     "kept": false
+    }
+   ]
+  },
+  {
+   "name": "lr_high",
+   "intent": "Larger learning steps: faster, less stable",
+   "rank": 2,
+   "settings": {
+    "actor_learning_rate": 0.0009,
+    "critic_learning_rate": 0.003
+   },
+   "changes": [
+    {
+     "parameter": "actor_learning_rate",
+     "from": 0.0003,
+     "to": 0.0009
+    },
+    {
+     "parameter": "critic_learning_rate",
+     "from": 0.001,
+     "to": 0.003
+    }
+   ],
+   "rungs": [
+    {
+     "rung": 1,
+     "updates": 1,
+     "scores": [
+      {
+       "seed": 1,
+       "score": 0.0,
+       "mean_return": -0.53125
+      },
+      {
+       "seed": 2,
+       "score": 0.0,
+       "mean_return": -0.78125
+      }
+     ],
+     "mean": 0.0,
+     "evaluated": 2,
+     "failed": 0,
+     "mean_return": -0.65625,
+     "rank": 3,
+     "kept": true
+    },
+    {
+     "rung": 2,
+     "updates": 2,
+     "scores": [
+      {
+       "seed": 1,
+       "score": 0.0,
+       "mean_return": -0.625
+      },
+      {
+       "seed": 2,
+       "score": 0.0625,
+       "mean_return": 0.125
+      }
+     ],
+     "mean": 0.03125,
+     "evaluated": 2,
+     "failed": 0,
+     "mean_return": -0.25,
+     "rank": 1,
+     "kept": true
+    },
+    {
+     "rung": 3,
+     "updates": 4,
+     "scores": [
+      {
+       "seed": 1,
+       "score": 0.0,
+       "mean_return": -0.75
+      },
+      {
+       "seed": 2,
+       "score": 0.0,
+       "mean_return": -0.65625
+      }
+     ],
+     "mean": 0.0,
+     "evaluated": 2,
+     "failed": 0,
+     "mean_return": -0.703125,
+     "rank": 2,
+     "kept": false
+    }
+   ]
+  },
+  {
+   "name": "epochs_high",
+   "intent": "More passes over each rollout",
+   "rank": 3,
+   "settings": {
+    "epochs": 8
+   },
+   "changes": [
+    {
+     "parameter": "epochs",
+     "from": 4,
+     "to": 8
+    }
+   ],
+   "rungs": [
+    {
+     "rung": 1,
+     "updates": 1,
+     "scores": [
+      {
+       "seed": 1,
+       "score": 0.0,
+       "mean_return": -0.46875
+      },
+      {
+       "seed": 2,
+       "score": 0.0,
+       "mean_return": -0.78125
+      }
+     ],
+     "mean": 0.0,
+     "evaluated": 2,
+     "failed": 0,
+     "mean_return": -0.625,
+     "rank": 1,
+     "kept": true
+    },
+    {
+     "rung": 2,
+     "updates": 2,
+     "scores": [
+      {
+       "seed": 1,
+       "score": 0.0,
+       "mean_return": -0.46875
+      },
+      {
+       "seed": 2,
+       "score": 0.0,
+       "mean_return": -0.78125
+      }
+     ],
+     "mean": 0.0,
+     "evaluated": 2,
+     "failed": 0,
+     "mean_return": -0.625,
+     "rank": 3,
+     "kept": false
+    }
+   ]
+  },
+  {
+   "name": "lr_low",
+   "intent": "Smaller learning steps: slower, steadier",
+   "rank": 4,
+   "settings": {
+    "actor_learning_rate": 9e-05,
+    "critic_learning_rate": 0.0003
+   },
+   "changes": [
+    {
+     "parameter": "actor_learning_rate",
+     "from": 0.0003,
+     "to": 9e-05
+    },
+    {
+     "parameter": "critic_learning_rate",
+     "from": 0.001,
+     "to": 0.0003
+    }
+   ],
+   "rungs": [
+    {
+     "rung": 1,
+     "updates": 1,
+     "scores": [
+      {
+       "seed": 1,
+       "score": 0.0,
+       "mean_return": -0.5
+      },
+      {
+       "seed": 2,
+       "score": 0.0,
+       "mean_return": -0.78125
+      }
+     ],
+     "mean": 0.0,
+     "evaluated": 2,
+     "failed": 0,
+     "mean_return": -0.640625,
+     "rank": 2,
+     "kept": true
+    },
+    {
+     "rung": 2,
+     "updates": 2,
+     "scores": [
+      {
+       "seed": 1,
+       "score": 0.0,
+       "mean_return": -0.59375
+      },
+      {
+       "seed": 2,
+       "score": 0.0,
+       "mean_return": -0.78125
+      }
+     ],
+     "mean": 0.0,
+     "evaluated": 2,
+     "failed": 0,
+     "mean_return": -0.6875,
+     "rank": 4,
+     "kept": false
+    }
+   ]
+  }
+ ],
+ "winner": {
+  "name": "current",
+  "score": 0.0,
+  "updates": 4,
+  "changes": [],
+  "current_score": 0.0,
+  "current_updates": 4
+ },
+ "winner_is_current": true,
+ "challenger": "lr_high",
+ "difference": 0.0,
+ "margin": 0.03125,
+ "inputs": {
+  "training_sha256": "b645cb935787dae13d3eba6b916a5fda4374340a86cffd7e17c09bd7739f0180",
+  "task_sha256": "c64914762b6364eb042d52153d45b7156df6533e6bd089def1061f6f1cc4242d",
+  "network_sha256": "9532d9a7ac9c55924697ff2a1a12260c96f820388146b486ad1954d589241a7b",
+  "suite_sha256": "2fc7ce29dd7ebf8c5445a60f8f682b933bc3db2c7cfd3dbeaaf7048566ef7776",
+  "project_sha256": "bdb921b968d547e8e61c63a89e7de0d819b1d3ed522d13a15f04201ab7bc475f",
+  "curriculum_sha256": "0deb720201156d9095ea77e93f0ea7148b8365db62bf1c4f229979fd424c5d77",
+  "environment_sha256": "0c8c16f3d2965dd5ea6728dab4122d01a052890d326fb12a0454930152a76883"
+ }
+}

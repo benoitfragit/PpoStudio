@@ -388,6 +388,11 @@ void IndexIsACache(fs::path const& root)
     Check(UpdatesOf(runtime::ReadHistory(checkpoints)) == Updates{0, 5, 10, 15}, "a damaged index is ignored");
     WriteText(indexFile, R"({"schema":"ppokit.history/9","every":5,"keep":8,"snapshots":[]})");
     Check(UpdatesOf(runtime::ReadHistory(checkpoints)) == Updates{0, 5, 10, 15}, "an index of another schema is ignored");
+    for (char const* every : {"-5", "1e300", "5.5"})
+    {
+        WriteText(indexFile, std::string(R"({"schema":"ppokit.history/1","every":)") + every + R"(,"keep":8,"snapshots":[]})");
+        Check(UpdatesOf(runtime::ReadHistory(checkpoints)) == Updates{0, 5, 10, 15}, std::string("an index with an update of ") + every + " is ignored");
+    }
 
     // An index that lists a snapshot whose folder is gone, or misses one, is out of date.
     Snapshot(checkpoints, 20, "policy-20", settings);

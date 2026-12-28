@@ -1,0 +1,2 @@
+Model BEST /a/b.ppokit sha256 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa update 12
+update 4: mean return -0.6875, not passed

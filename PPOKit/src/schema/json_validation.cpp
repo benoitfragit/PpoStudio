@@ -7,8 +7,10 @@
 #include "json_validation.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <vector>
 
 namespace ppokit::schema::detail {
@@ -179,11 +181,26 @@ std::string RequireIdentifier(Json const& value, std::string const& path, ErrorR
 
 std::size_t RequirePositiveInteger(Json const& value, std::string const& path, ErrorReporter const& errors)
 {
-    if (!value.is_number_unsigned() || value.get<std::size_t>() == 0)
+    // Read in 64 bits: in a 32-bit program, 4294967297 would become 1.
+    std::uint64_t const number = value.is_number_unsigned() ? value.get<std::uint64_t>() : 0;
+    if (number == 0)
     {
         errors.Fail(path, "expected a positive integer");
     }
+    if (number > std::numeric_limits<std::size_t>::max())
+    {
+        errors.Fail(path, "at most " + std::to_string(std::numeric_limits<std::size_t>::max()));
+    }
     return value.get<std::size_t>();
+}
+
+std::size_t RequireSize(Json const& value, std::string const& path, std::size_t largest, ErrorReporter const& errors)
+{
+    if (value.is_number_unsigned() && value.get<std::uint64_t>() > largest)
+    {
+        errors.Fail(path, "at most " + std::to_string(largest));
+    }
+    return RequirePositiveInteger(value, path, errors);
 }
 
 double RequireFiniteNumber(Json const& value, std::string const& path, ErrorReporter const& errors)
