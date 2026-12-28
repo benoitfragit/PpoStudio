@@ -204,7 +204,7 @@ An input reads `action.<name>`, `previous.<name>`, `signal.<name>` or `episode.s
 - The observation can show `previous.<name>`: without it, the policy does not see what a filter remembers.
 - A model belongs to its commands, as to its observation. With `"actions"`, a teacher of the game and `ppokit-run export` are refused.
 
-Not yet: a set in Studio, a set or the actions in an exported header, images, Python games and `ppokit::host::Agent`. Each is refused with its reason.
+Not yet: a set or the actions in an exported header, images, Python games and `ppokit::host::Agent`. Each is refused with its reason.
 
 ## The values of an episode
 
