@@ -78,6 +78,9 @@ add_library(ppokit_engine STATIC src/schema/task_codegen.cpp src/schema/network_
     src/schema/block_graph_schema.cpp src/runtime/run_log.cpp src/runtime/run_state.cpp src/runtime/writer_lock.cpp
     src/runtime/observers.cpp src/runtime/publication.cpp src/runtime/step_pool.cpp src/runtime/history.cpp
     src/demonstrations/demonstrations.cpp
+    src/schema/signal_catalog.cpp src/schema/compute_schema.cpp
+    src/compute/signal_row.cpp src/compute/recipe.cpp src/compute/plan.cpp src/compute/project_task.cpp
+    src/compute/input_comparison.cpp
     src/ipc/control.cpp src/kernels/kernels.cpp src/kernels/kernels_baseline.cpp src/kernels/kernels_avx2.cpp
     src/kernels/kernels_avx512.cpp)
 # The loops of the blocks, once per vector length; the processor picks one when a program starts. MSVC
@@ -89,6 +92,10 @@ endif()
 target_include_directories(ppokit_engine PUBLIC "${PPOKIT_ENGINE_DIR}")
 target_link_libraries(ppokit_engine PUBLIC PPOKit::Core PPOKit::Schema PPOKit::Training PPOKit::Artifacts PPOKit::Live
     Threads::Threads PRIVATE nlohmann_json::nlohmann_json)
+
+# The environment of a project that computes its observation: for the programs, not for the network library.
+add_library(ppokit_computed_environment STATIC src/compute/computed_environment.cpp)
+target_link_libraries(ppokit_computed_environment PUBLIC ppokit_engine PPOKit::Network)
 
 # --- ppokit_graph_network : the compiled engine, behind C functions ----------
 # One graph backend for all declarative projects, and the agent of PPOKit::Host.

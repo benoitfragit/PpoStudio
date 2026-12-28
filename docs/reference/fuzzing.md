@@ -23,7 +23,7 @@ A target is one reader, and what it promises. The files are in [tests/fuzz](../.
 
 | File | Targets | Promises, besides a clean refusal |
 |---|---|---|
-| [project_targets.cpp](../../tests/fuzz/project_targets.cpp) | the files of a project, curricula, demonstrations | a refused state leaves the curriculum as it was; accepted demonstrations are finite and complete |
+| [project_targets.cpp](../../tests/fuzz/project_targets.cpp) | the files of a project, curricula, demonstrations, the signals of a game and what is computed from them | a refused state leaves the curriculum as it was; accepted demonstrations are finite and complete; an accepted computation gives finite values |
 | [record_targets.cpp](../../tests/fuzz/record_targets.cpp) | journals, history, live frames, replays, X-rays | a frame holds the values it announces |
 | [studio_targets.cpp](../../tests/fuzz/studio_targets.cpp) | what Studio opens, edits and reads from the programs | saved twice, a network is the same file; undo undoes; the training reads what Studio writes |
 | [learner_targets.cpp](../../tests/fuzz/learner_targets.cpp) | `resume_*`: a damaged training file; `learn_*`: a network nobody drew. PPO, LSTM, DQN, SAC, MAPPO, and the copy of a teacher for `resume_` | a refused file leaves the learner as it was; actions are finite; saved and read again, a learner plays the same |

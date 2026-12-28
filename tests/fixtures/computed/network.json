@@ -1,0 +1,21 @@
+{
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "motion": { "type": "input", "from": "observation.motion" },
+      "trunk": { "type": "mlp", "layers": 1, "width": 8, "activation": "tanh" },
+      "push": { "type": "gaussian_head" }
+    },
+    "edges": [ ["motion", "trunk"], ["trunk", "push"] ]
+  },
+  "critic": {
+    "nodes": {
+      "clock": { "type": "input", "from": "observation.clock" },
+      "motion": { "type": "input", "from": "observation.motion" },
+      "both": { "type": "concat" },
+      "trunk": { "type": "mlp", "layers": 1, "width": 8, "activation": "tanh" },
+      "value": { "type": "value" }
+    },
+    "edges": [ ["clock", "both.in1"], ["motion", "both.in2"], ["both", "trunk"], ["trunk", "value"] ]
+  }
+}

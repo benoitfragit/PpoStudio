@@ -1069,6 +1069,7 @@ std::uint64_t SemanticHash(TaskSchema const& schema)
     {
         fields.push_back(rule.second);
     }
+    if (schema.computation) fields.push_back(Json::array({"computation", *schema.computation}));
     return HashCanonical(fields.dump());
 }
 

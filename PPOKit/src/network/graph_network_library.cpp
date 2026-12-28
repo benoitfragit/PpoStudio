@@ -10,6 +10,8 @@
  */
 #include "ppokit/network/network_abi.h"
 
+#include "ppokit/compute/project_task.hpp"
+
 #if !defined(PPOKIT_DYNAMIC_GRAPH)
 #include PPOKIT_TASK_LAYOUT
 #endif
@@ -69,14 +71,15 @@ ProjectNetworks ReadProject(std::filesystem::path const& folder, std::uint64_t e
     files.root = folder;
     ProjectNetworks project;
     project.folder = folder;
-    project.task = ppokit::schema::LoadTaskSchema(files.Task());
+    project.task = ppokit::compute::LoadEffectiveTask(folder);
     if (ppokit::schema::SemanticHash(project.task) != expectedContract)
     {
 #if defined(PPOKIT_DYNAMIC_GRAPH)
-        throw std::runtime_error(files.Task().string() + ": bound graph task contract differs from task.json");
+        throw std::runtime_error(files.Task().string() + ": bound graph task contract differs from task.json and from the \"compute\" of project.json, the only manifest the networks read");
 #else
         throw std::runtime_error(files.Task().string() + " is not the task this network DLL was built for ("
-            + std::string(Layout::Name) + "): rebuild the DLL");
+            + std::string(Layout::Name) + "): rebuild the DLL"
+            + (project.task.computation ? ". A compiled network cannot read a computed observation (\"compute\" in project.json)" : ""));
 #endif
     }
     if ((project.task.maximumAgents > 1) != team)

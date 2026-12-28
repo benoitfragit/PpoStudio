@@ -16,7 +16,7 @@
  * ppokit-run play  --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE] [--realtime [--step-seconds S]]
  * ppokit-run timeline --project DIR [--suite NAME] [--episodes E] [--xray]
  * ppokit-run improve --project DIR [--algorithm sac|ppo] [--settings FILE] [--best | --policy FILE]
- * ppokit-run transfer --project DIR --from FILE
+ * ppokit-run transfer --project DIR --from FILE [--same-inputs [--episodes N] [--accept-unseen]]
  * ppokit-run bench --project DIR [--updates N] [--threads auto|N] [--json FILE]
  * @endverbatim
  *
@@ -42,6 +42,12 @@
  * starting point on purpose: the project's training checkpoint (or policy, for a policy
  * artifact) becomes a copy of FILE under this project's contract, tensors unchanged, checked
  * by loading it. Nothing is overwritten.
+ *
+ * transfer --same-inputs: the project now computes the observation the game used to write
+ * (project.json "compute"), and FILE learned on the game's. The agent plays every stage of the
+ * curriculum, then again with its actions disturbed; the copy is kept only when each value
+ * computed had the bits of the one the game wrote, and every side of the computation was played.
+ * --accept-unseen keeps it although some sides were not.
  *
  * The libraries are named in project.json ("libraries": {"environment": ..., "network": ...})
  * and found in the project folder or among the libraries the build registered.
@@ -109,6 +115,7 @@
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/component/native_module.hpp"
+#include "ppokit/compute/computed_environment.hpp"
 #include "ppokit/demonstrations/demonstrations.hpp"
 #include "ppokit/environment/environment_library.hpp"
 #include "ppokit/environment/python_game.hpp"
@@ -246,6 +253,9 @@ struct Options final
     std::string curriculumObjectiveLayout;
     /** @brief transfer: the checkpoint of another environment to start from. */
     fs::path from;
+    /** @brief transfer: the checkpoint read the observation of the game, which compute.json now computes. */
+    bool sameInputs = false;
+    bool acceptUnseen = false;
     /** @brief improve: the algorithm that goes on, and a training.json that holds its settings. */
     std::string improveAlgorithm;
     fs::path improveSettings;
@@ -377,12 +387,14 @@ constexpr OptionScope OptionScopes[] = {
     {"--name", DemonstrateCommand},
     {"--environment-state", EvalCommand | PlayCommand},
     {"--suite", EvalCommand | PlayCommand | TimelineCommand},
-    {"--episodes", PlayCommand | TimelineCommand | DemonstrateCommand},
+    {"--episodes", PlayCommand | TimelineCommand | DemonstrateCommand | TransferCommand},
     {"--realtime", PlayCommand},
     {"--step-seconds", PlayCommand},
     {"--replay", EvalCommand},
     {"--xray", EvalCommand | TimelineCommand},
     {"--from", TransferCommand},
+    {"--same-inputs", TransferCommand},
+    {"--accept-unseen", TransferCommand},
     {"--algorithm", ImproveCommand},
     {"--settings", ImproveCommand},
     {"--json", BenchCommand},
@@ -453,6 +465,14 @@ Options ParseOptions(int argc, char** argv)
         else if (argument == "--teacher")
         {
             options.teacher = true;
+        }
+        else if (argument == "--same-inputs")
+        {
+            options.sameInputs = true;
+        }
+        else if (argument == "--accept-unseen")
+        {
+            options.acceptUnseen = true;
         }
         else if (argument == "--replay")
         {
@@ -639,6 +659,8 @@ Options ParseOptions(int argc, char** argv)
     if (options.model == "BEST") options.best = true;
     if (options.command == "transfer" && options.from.empty())
         throw UsageError("transfer takes --from FILE");
+    if (!options.sameInputs && (options.acceptUnseen || (options.command == "transfer" && options.episodes)))
+        throw UsageError("--accept-unseen and --episodes go with transfer --same-inputs");
     if (options.xray && options.command == "eval" && !options.replay)
         throw UsageError("--xray goes with --replay: the X-ray is recorded beside the replay");
     if (options.historyKeep && options.historyEvery == 0)
@@ -677,6 +699,7 @@ void PrintUsage(std::ostream& stream)
               "  xray-shift  see how decisions change when one input moves\n"
               "  bench       where the time goes\n"
               "  transfer    start from the weights of another project\n"
+              "  signals     what the game describes, to compute observations from\n"
               "  export      the trained agent as one C header\n\n";
     stream << "ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N] [--fresh | --resume] [--until-passed SUITE]\n"
               "                 [--evaluate-every N] [--max-seconds S] [--threads auto|N] [--probe-every N] [--reward-weights FILE]\n"
@@ -689,7 +712,7 @@ void PrintUsage(std::ostream& stream)
               "ppokit-run demonstrate --project DIR [--episodes N] [--seed S] [--name NAME] [--best | --model ROLE | --policy FILE] [--reward-weights FILE]\n"
               "ppokit-run improve --project DIR [--algorithm sac|ppo] [--settings FILE] [--best | --policy FILE] [--reward-weights FILE]\n"
               "ppokit-run timeline --project DIR [--suite NAME] [--episodes E] [--xray]\n"
-              "ppokit-run transfer --project DIR --from FILE\n"
+              "ppokit-run transfer --project DIR --from FILE [--same-inputs [--episodes N] [--accept-unseen]]\n"
               "ppokit-run bench --project DIR [--updates N] [--threads auto|N] [--json FILE]\n"
               "train, eval, play, timeline, demonstrate, improve: [--control PORT/SESSION] from the Studio\n";
     tools::PrintToolUsage(stream);
@@ -817,7 +840,8 @@ RunSetup Prepare(Options& options)
     fs::path const environment = RequireLibrary(setup.project, setup.project.environmentLibrary, "environment");
     // Component libraries of network.json (the Visualiseurs) may be named like the project's libraries.
     component::SetKnownModules(schema::ReadProgramRegistry(PPOKIT_PROGRAM_REGISTRY));
-    setup.task = schema::LoadTaskSchema(setup.project.Task());
+    compute::ProjectTask const task = compute::LoadProjectTask(setup.project);
+    setup.task = task.effective;
     // A team's networks may live entirely in their DLL: network.json then only adds observers, if any.
     if (fs::exists(setup.project.Network()))
     {
@@ -831,13 +855,14 @@ RunSetup Prepare(Options& options)
         setup.environments = setup.plan.Environments();
         setup.rolloutSteps = setup.plan.RolloutSteps();
     }
-    setup.environment = environment::EnvironmentLibrary::OpenFor(setup.project, environment);
+    setup.environment = compute::OpenEnvironment(setup.project, task, environment);
     setup.network = network::NetworkLibrary::Open(
         RequireLibrary(setup.project, setup.project.networkLibrary, "network").string(), {}, &setup.task);
     PpokitEnvironmentInfo const& world = setup.environment->Info();
     PpokitNetworkInfo const& networks = setup.network->Info();
     std::size_t const worldSize = setup.task.world ? setup.task.world->size : 0;
     bool const fits = world.task && networks.task && setup.task.name == world.task && setup.task.name == networks.task
+        && setup.environment->WrittenObservationSize() == task.native.observation.size
         && world.observationSize == setup.task.observation.size && world.actionSize == setup.task.actionSize
         && world.rewardChannels == setup.task.rewards.size() && world.worldSize == worldSize
         && networks.observationSize == world.observationSize && networks.actionSize == world.actionSize
@@ -848,9 +873,9 @@ RunSetup Prepare(Options& options)
         throw std::runtime_error("the environment (" + std::string(world.task ? world.task : "<unnamed>") + "), the networks ("
             + std::string(networks.task ? networks.task : "<unnamed>") + ") and task.json do not have the same sizes or agents: rebuild the libraries");
     }
-    auto const taskContract = schema::SemanticHash(setup.task);
-    setup.environment->VerifyTaskContract(taskContract);
-    setup.network->VerifyTaskContract(taskContract);
+    // The game is built for task.json, the networks for what compute.json makes of it.
+    setup.environment->VerifyTaskContract(schema::SemanticHash(task.native));
+    setup.network->VerifyTaskContract(schema::SemanticHash(setup.task));
     if (setup.project.environmentRunProfile)
         setup.profile = setup.environment->RunProfile(setup.project.root, 0);
     setup.references = schema::LoadPolicyReferences(setup.project.root);
@@ -4849,6 +4874,82 @@ int Timeline(RunSetup const& setup, Options const& options, ipc::Worker* control
  * @brief Makes a checkpoint of another environment this project's starting point, on
  *        purpose: copied under this project's contract, then loaded to check it fits.
  */
+/** @brief The actions of another actor, moved away from what it learned so that the game shows more of its states. */
+class DisturbedActor final : public Actor
+{
+public:
+    DisturbedActor(Actor& actor, schema::TaskSchema const& task) : actor_(actor), task_(task), random_(20'261'228), moves_(task.actionSize) {}
+    void Act(StepSignals& signals) override
+    {
+        actor_.Act(signals);
+        if (step_++ % HeldSteps == 0)
+            for (double& move : moves_) move = 3.0 * (static_cast<double>(random_()) / 4294967295.0) - 1.5;
+        // A choice may be forbidden in a state: only the continuous actions move.
+        for (schema::ActionGroup const& group : task_.actions)
+            if (group.head == schema::ActionHead::Gaussian)
+                for (std::size_t axis = group.offset; axis < group.offset + group.componentNames.size(); ++axis)
+                    signals.action[axis] += static_cast<float>(moves_[axis] * 0.5 * (group.upperBound - group.lowerBound));
+    }
+    void StartEpisode() override { actor_.StartEpisode(); }
+
+private:
+    static constexpr std::size_t HeldSteps = 20;
+    Actor& actor_;
+    schema::TaskSchema const& task_;
+    std::mt19937 random_;
+    std::vector<double> moves_;
+    std::size_t step_ = 0;
+};
+
+/**
+ * @brief Plays `policy` in the game with both observations side by side.
+ * @throws std::runtime_error when a value differs, or when a side of the computation was not played and nobody accepted it.
+ */
+void RequireSameInputs(RunSetup const& setup, Options const& options, fs::path const& policy)
+{
+    compute::ProjectTask const task = compute::LoadProjectTask(setup.project);
+    auto const comparison = std::make_shared<compute::InputComparison>(task);
+    auto const library = compute::OpenEnvironment(setup.project, task,
+        RequireLibrary(setup.project, setup.project.environmentLibrary, "environment"), comparison);
+    std::unique_ptr<Actor> const agent = OpenActor(setup, policy, artifacts::Sha256OfFile(policy));
+    DisturbedActor disturbed(*agent, setup.task);
+    std::vector<runtime::OrchestrationStage> stages(1);
+    if (setup.project.HasDeclaredCurriculum())
+        stages = runtime::LoadOrchestrationPlan(setup.project.root / setup.project.externalCurriculum).stages;
+    constexpr std::uint64_t EpisodesPerStage = 10;
+    auto const episodes = static_cast<std::uint32_t>(options.episodes.value_or(EpisodesPerStage));
+    runtime::ObserverSet observers(setup.task, {}, library->Info().agentCapacity, setup.settings.seed);
+    StepSignals signals(library->Info(), setup.task);
+    for (runtime::OrchestrationStage const& stage : stages)
+    {
+        // A game may prepare its training episodes otherwise than its evaluations: both are compared.
+        for (unsigned round = 0; round < 4; ++round)
+        {
+            Actor& actor = round % 2 == 0 ? *agent : static_cast<Actor&>(disturbed);
+            bool const learning = round >= 2;
+            std::uint32_t const seed = setup.settings.seed + 15'485'863U;
+            environment::Environment environment(library, setup.project.root, seed);
+            environment.SetLearning(learning);
+            if (!stage.name.empty()) environment.ApplyCurriculumStage(stage.name, stage.payload);
+            for (std::uint32_t episode = 0; episode < episodes; ++episode)
+            {
+                if (learning) signals.Reset(environment);
+                else environment.ResetEvaluation(seed + episode, episode, episodes, signals.current.data(),
+                    signals.currentAvailable.data(), signals.World());
+                (void)PlayEpisode(environment, actor, signals, observers, Pace{}, nullptr);
+            }
+        }
+    }
+    std::cout << "The computed observation has the same bits as the game's on " << comparison->States() << " states.\n";
+    std::vector<std::string> const unseen = comparison->Unseen();
+    if (unseen.empty()) return;
+    std::cout << "Never played, so not compared:\n";
+    for (std::string const& side : unseen) std::cout << "  " << side << '\n';
+    if (!options.acceptUnseen)
+        throw std::runtime_error("transfer --same-inputs: the computation has " + std::to_string(unseen.size())
+            + " sides that these games never played (above). More --episodes may play them; --accept-unseen keeps the model without that proof");
+}
+
 int Transfer(RunSetup const& setup, Options const& options)
 {
     fs::path const source = options.from.is_absolute() ? options.from : fs::current_path() / options.from;
@@ -4859,7 +4960,31 @@ int Transfer(RunSetup const& setup, Options const& options)
     if (fs::exists(target) || fs::exists(setup.project.Checkpoints() / ".publication-ready"))
         throw std::runtime_error("nothing is overwritten: transfer destination is already in use: " + target.string());
     std::string const& contract = setup.task.contract;
-    artifacts::RetargetArtifact(source, target, contract);
+    std::optional<std::uint64_t> semantics;
+    if (options.sameInputs)
+    {
+        if (setup.project.compute.empty())
+            throw std::runtime_error("--same-inputs is for a project that computes its observation: project.json has no \"compute\"");
+        if (header.identity.semanticHash != schema::SemanticHash(schema::LoadTaskSchema(setup.project.Task())))
+            throw std::runtime_error(source.string() + ": it was not trained on the observation this game writes: --same-inputs has nothing to compare");
+        semantics = schema::SemanticHash(setup.task);
+        // Compared under another name: a program stopped before the end leaves no model that looks approved.
+        fs::path const candidate = fs::path(target).concat(".unproven");
+        std::error_code ignored;
+        fs::remove(candidate, ignored);
+        try
+        {
+            artifacts::RetargetArtifact(source, candidate, contract, semantics);
+            RequireSameInputs(setup, options, candidate);
+        }
+        catch (...)
+        {
+            fs::remove(candidate, ignored);
+            throw;
+        }
+        fs::remove(candidate, ignored);
+    }
+    artifacts::RetargetArtifact(source, target, contract, semantics);
     try
     {
         if (training)

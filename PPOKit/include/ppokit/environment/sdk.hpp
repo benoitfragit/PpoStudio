@@ -75,6 +75,14 @@
  *     void Teacher(float* action);
  * @endcode
  *
+ * Optional, for a single agent: the raw signals of the game, by name. The project computes from them what its
+ * networks read; the game only says what exists and what it is worth now (ppokit/environment/signals.hpp).
+ *
+ * @code
+ *     static void Describe(ppokit::signals::Catalog& signals);      // signals.Number("speed", "m/s");
+ *     void Write(ppokit::signals::Writer& out) const;               // out.Number("speed", speed_);
+ * @endcode
+ *
  * Optional, for a training run that steps several environments together (training.json
  * "environments"): a class whose objects share no state that Reset, BeginStep or Step changes
  * (no global, no mutable static, no library that is not thread-safe) says so, and ppokit-run
@@ -87,6 +95,7 @@
 #pragma once
 
 #include "ppokit/environment/environment_abi.h"
+#include "ppokit/environment/signals.hpp"
 #include "ppokit/runtime/step_end.hpp"
 
 #include <cstddef>
@@ -412,6 +421,42 @@ runtime::StepEnd StepAgents(Environment& environment, float const* actions, floa
     }
 }
 
+/** @brief Whether Environment has a static Describe(Catalog&). */
+template<typename Environment, typename = void>
+struct HasDescribe : std::false_type
+{
+};
+template<typename Environment>
+struct HasDescribe<Environment, std::void_t<decltype(Environment::Describe(std::declval<signals::Catalog&>()))>>
+    : std::true_type
+{
+};
+
+/** @brief Whether Environment has Write(Writer&) const. */
+template<typename Environment, typename = void>
+struct HasWrite : std::false_type
+{
+};
+template<typename Environment>
+struct HasWrite<Environment, std::void_t<decltype(std::declval<Environment const&>().Write(std::declval<signals::Writer&>()))>>
+    : std::true_type
+{
+};
+
+/** @brief The signals of Environment, in the order its class describes them; none without Describe. */
+template<typename Environment>
+signals::Catalog DescribeSignals()
+{
+    // Describe alone turns the signals on: a game may have a Write of its own for something else.
+    static_assert(!HasDescribe<Environment>::value || HasWrite<Environment>::value,
+        "Describe(ppokit::signals::Catalog&) needs void Write(ppokit::signals::Writer&) const beside it");
+    static_assert(!(HasDescribe<Environment>::value && IsTeam<Environment>::value),
+        "signals are for one agent in this version: a team (Agents) cannot describe any yet");
+    signals::Catalog catalog;
+    if constexpr (HasDescribe<Environment>::value) Environment::Describe(catalog);
+    return catalog;
+}
+
 /** @brief Writes the episode metrics when the class reports some. */
 template<typename Environment>
 void WriteEpisodeMetrics(Environment const& environment, double* metrics)
@@ -428,6 +473,8 @@ struct Handle final
 {
     std::unique_ptr<Environment> environment;
     std::string error;
+    /** @brief Set by the selection of the signals; null while nobody reads any. */
+    std::unique_ptr<signals::Writer> signals;
 };
 
 inline void CopyError(std::string const& message, char* error, std::size_t errorSize) noexcept
@@ -486,6 +533,46 @@ int Step(PpokitEnvironment* opaque, float const* actions, float* observations, s
     return Guarded<Environment>(opaque, [&](Environment& environment) {
         *end = static_cast<std::uint32_t>(
             StepAgents(environment, actions, observations, available, world, rewards, rewardChannels, channels));
+    });
+}
+
+template<typename Environment>
+int DescribeSignalsJson(char* json, std::size_t capacity, std::size_t* size, char* error, std::size_t errorSize) noexcept
+{
+    try
+    {
+        WriteTrainingState(DescribeSignals<Environment>().Json(HasBeginStep<Environment>::value), json, capacity, size);
+        return 0;
+    }
+    catch (std::exception const& failure)
+    {
+        CopyError(failure.what(), error, errorSize);
+    }
+    catch (...)
+    {
+        CopyError("unknown exception", error, errorSize);
+    }
+    return 1;
+}
+
+template<typename Environment>
+int SelectSignals(PpokitEnvironment* opaque, std::uint8_t const* wanted, std::uint32_t count) noexcept
+{
+    return Guarded<Environment>(opaque, [&](Environment&) {
+        reinterpret_cast<Handle<Environment>*>(opaque)->signals =
+            std::make_unique<signals::Writer>(DescribeSignals<Environment>(), wanted, count);
+    });
+}
+
+template<typename Environment>
+int WriteSignals(PpokitEnvironment* opaque, PpokitSignalBufferV1 const* buffers, std::uint32_t count) noexcept
+{
+    return Guarded<Environment>(opaque, [&](Environment& environment) {
+        signals::Writer* const writer = reinterpret_cast<Handle<Environment>*>(opaque)->signals.get();
+        if (writer == nullptr) throw std::logic_error("the signals are written before they were selected");
+        writer->Begin(buffers, count);
+        if constexpr (HasWrite<Environment>::value) static_cast<Environment const&>(environment).Write(*writer);
+        writer->End();
     });
 }
 
@@ -607,6 +694,21 @@ void Destroy(PpokitEnvironment* opaque) noexcept
     {                                                                                                              \
         return ppokit::environment::sdk::Guarded<Class>(                                                           \
             environment, [&](Class& self) { ppokit::environment::sdk::AskTeacher(self, actions); });               \
+    }                                                                                                              \
+    extern "C" PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_describe_signals_v1(char const*, char* json,       \
+        std::size_t capacity, std::size_t* size, char* error, std::size_t errorSize)                               \
+    {                                                                                                              \
+        return ppokit::environment::sdk::DescribeSignalsJson<Class>(json, capacity, size, error, errorSize);       \
+    }                                                                                                              \
+    extern "C" PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_select_signals_v1(                                 \
+        PpokitEnvironment* environment, std::uint8_t const* wanted, std::uint32_t count)                           \
+    {                                                                                                              \
+        return ppokit::environment::sdk::SelectSignals<Class>(environment, wanted, count);                         \
+    }                                                                                                              \
+    extern "C" PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_write_signals_v1(PpokitEnvironment* environment,   \
+        std::uint8_t const* /*available*/, PpokitSignalBufferV1 const* signals, std::uint32_t count)               \
+    {                                                                                                              \
+        return ppokit::environment::sdk::WriteSignals<Class>(environment, signals, count);                         \
     }                                                                                                              \
     extern "C" PPOKIT_ENVIRONMENT_EXPORT char const* ppokit_environment_error(PpokitEnvironment const* environment) \
     {                                                                                                               \

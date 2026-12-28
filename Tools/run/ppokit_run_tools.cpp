@@ -36,6 +36,7 @@
 #include "ppokit/editor/settings_layout.hpp"
 #include "ppokit/editor/training_lock.hpp"
 #include "ppokit/editor/tune_document.hpp"
+#include "ppokit/environment/environment_library.hpp"
 #include "ppokit/environment/python_game.hpp"
 #include "ppokit/eval/evaluation.hpp"
 #include "ppokit/runtime/publication.hpp"
@@ -44,6 +45,7 @@
 #include "ppokit/eval/best_store.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/project.hpp"
+#include "ppokit/schema/signal_catalog.hpp"
 #include "ppokit/schema/task_schema.hpp"
 #include "ppokit/schema/train_schema.hpp"
 #include "ppokit/tools/policy_export.hpp"
@@ -747,6 +749,7 @@ std::vector<NamedFile> FilesNamedBy(schema::Project const& project)
     add("settings", project.settings);
     add("learnerSettings", project.learnerSettings);
     add("externalCurriculum", project.externalCurriculum);
+    add("compute", project.compute);
     return named;
 }
 
@@ -2641,6 +2644,11 @@ int Export(int argc, char** argv)
         throw ToolUsageError("export --model is BEST or LATEST");
     }
     schema::Project const project = schema::LoadProject(folder);
+    if (!project.compute.empty())
+    {
+        // Without the calculation, the header would expect values the device does not have.
+        throw std::runtime_error("export: " + project.compute + " computes the observation of this project, and the export does not write it yet");
+    }
     // Component libraries of network.json (the Visualiseurs) may be registered by the build.
     component::SetKnownModules(KnownPrograms());
     schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
@@ -2802,6 +2810,33 @@ int XrayShift(int argc, char** argv)
     return 0;
 }
 
+/**
+ * @brief `ppokit-run signals --project DIR`: what the game describes, on one line. Studio reads it here, in another
+ *        process: a game that crashes does not take the editor with it, and its library stays free to be built.
+ */
+int Signals(int argc, char** argv)
+{
+    fs::path folder;
+    for (int index = 2; index < argc; ++index)
+    {
+        std::string const argument = argv[index];
+        if (argument == "--project") folder = Value(argc, argv, index, argument);
+        else throw ToolUsageError("unknown argument '" + argument + "'");
+    }
+    if (folder.empty()) throw ToolUsageError("signals takes --project DIR");
+    schema::Project const project = schema::LoadProject(folder);
+    RequireBuilt(project);
+    fs::path const file = schema::FindLibrary(project, project.environmentLibrary, KnownPrograms());
+    if (file.empty()) throw std::runtime_error("the environment library '" + project.environmentLibrary + "' was not found");
+    std::string text;
+    if (!environment::IsPythonGame(file)) text = environment::EnvironmentLibrary::OpenFor(project, file)->DescribeSignals(project.root);
+    // Read as the training reads it: a faulty description is refused here, with the same words.
+    (void)schema::ParseSignalCatalog(text, file.filename().string());
+    Json const described = text.empty() ? Json{{"schema", "ppokit.signals/1"}, {"signals", Json::array()}} : Json::parse(text);
+    std::cout << described.dump() << '\n';
+    return 0;
+}
+
 /** @brief `ppokit-run demonstrations --project DIR` (demonstration_tools.hpp). */
 int Demonstrations(int argc, char** argv)
 {
@@ -2862,7 +2897,8 @@ bool IsTool(int argc, char** argv)
     if (argc < 2) return false;
     std::string const command = argv[1];
     return command == "compare" || command == "rewards" || command == "report" || command == "sweep" || command == "export"
-        || command == "tune" || command == "xray-shift" || command == "xray-audit" || command == "demonstrations";
+        || command == "tune" || command == "xray-shift" || command == "xray-audit" || command == "demonstrations"
+        || command == "signals";
 }
 
 int RunTool(int argc, char** argv)
@@ -2876,6 +2912,7 @@ int RunTool(int argc, char** argv)
     if (command == "xray-shift") return XrayShift(argc, argv);
     if (command == "tune") return Tune(argc, argv);
     if (command == "demonstrations") return Demonstrations(argc, argv);
+    if (command == "signals") return Signals(argc, argv);
     return Sweep(argc, argv);
 }
 
@@ -2893,7 +2930,8 @@ void PrintToolUsage(std::ostream& stream)
               "ppokit-run export --project DIR --output FILE.h [--model BEST|LATEST | --policy FILE] [--name PREFIX]\n"
               "ppokit-run tune --project DIR [--budget-updates N] [--parallel P] [--seeds S] [--suite NAME] [--rank-by METRIC]\n"
               "ppokit-run tune --project DIR --apply\n"
-              "ppokit-run demonstrations --project DIR\n";
+              "ppokit-run demonstrations --project DIR\n"
+              "ppokit-run signals --project DIR\n";
 }
 
 } // namespace ppokit::tools

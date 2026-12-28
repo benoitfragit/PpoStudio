@@ -1,0 +1,12 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "harbour_crane",
+  "observation": {
+    "axes": { "fields": ["slew", "luff", "rope", "sway"] },
+    "load": { "fields": ["roll_sin", "roll_cos", "swing"] },
+    "target": { "fields": ["turn_sin", "turn_cos", "distance", "way_forward", "way_right", "way_up"] },
+    "wind": { "fields": ["gust", "push_forward", "push_right", "push_up"] }
+  },
+  "actions": { "motors": { "head": "gaussian", "names": ["slew", "luff", "hoist"], "bounds": [-1, 1] } },
+  "rewards": { "Placed": { "weight": 1.0 } }
+}

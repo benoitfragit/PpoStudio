@@ -65,6 +65,20 @@ add_library(strict_game_environment SHARED support/environments/strict_game_envi
 target_link_libraries(strict_game_environment PRIVATE PPOKit::Core)
 ppokit_bind_task_contract(TARGET strict_game_environment TASK fixtures/tasks/strict_game_task.json)
 set_target_properties(strict_game_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
+# A game that describes signals; a library written without the SDK, which has none; and one with a part of the functions.
+add_library(signal_game_environment SHARED support/environments/signal_game_environment.cpp)
+add_library(plain_c_environment SHARED support/environments/plain_c_environment.cpp)
+add_library(partial_signals_environment SHARED support/environments/plain_c_environment.cpp)
+target_compile_definitions(partial_signals_environment PRIVATE PPOKIT_TEST_PARTIAL_SIGNALS=1)
+foreach(_game signal_game_environment plain_c_environment partial_signals_environment)
+    target_link_libraries(${_game} PRIVATE PPOKit::Core)
+    set_target_properties(${_game} PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
+endforeach()
+# A game whose observation tests/fixtures/computed/compute.json computes again from its signals.
+add_library(beacon_environment SHARED support/environments/beacon_environment.cpp)
+target_link_libraries(beacon_environment PRIVATE PPOKit::Core)
+ppokit_bind_task_contract(TARGET beacon_environment TASK fixtures/computed/task.json)
+set_target_properties(beacon_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
 # A team environment (three agent rows, two agents present) for ppokit-run's team loop.
 add_library(team_line_environment SHARED support/environments/team_line_environment.cpp)
 target_link_libraries(team_line_environment PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)

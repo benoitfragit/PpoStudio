@@ -18,6 +18,7 @@
 
 #include "ppokit/graph/graph.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
+#include "ppokit/schema/compute_schema.hpp"
 
 #include <cstddef>
 #include <filesystem>
@@ -39,12 +40,14 @@ enum class Network : std::uint8_t
     Critic,
     /** @brief Input nodes reading the signals of a step, wired to observer components. */
     Observers,
+    /** @brief What the networks see, computed from the signals of the game: compute.json (observation_graph.hpp). */
+    Observation,
 };
 
 /** @brief Every section of a graph file, in display order. */
 inline constexpr Network AllNetworks[] = {Network::Actor, Network::Critic, Network::Observers};
 
-/** @brief "actor", "critic" or "observers". */
+/** @brief "actor", "critic", "observers" or "observation". */
 char const* NetworkName(Network network) noexcept;
 
 /** @brief Position of a node on the canvas, in canvas units. */
@@ -71,6 +74,8 @@ struct EditorEdge final
     std::string target;
     /** @brief Input port of the target; empty for the single port "in". */
     std::string port;
+    /** @brief In a group of the observation: which value of a vector the port takes, from 0. */
+    std::optional<std::size_t> value = std::nullopt;
 };
 
 /** @brief Nodes (in file order) and wires of one network. */
@@ -107,6 +112,10 @@ struct Validation final
      */
     std::map<std::string, std::string> actorLayouts;
     std::map<std::string, std::string> criticLayouts;
+    /** @brief The names of the values each node of the observation gives, where they are known, valid or not. */
+    std::map<std::string, std::vector<std::string>> observationValues;
+    /** @brief What the networks read when compute.json computes it and is valid. */
+    std::optional<schema::TaskSchema> computedTask;
 };
 
 /** @brief Palette entry of the editor: a block type, its default parameters and its help. */
@@ -194,6 +203,53 @@ public:
     NetworkDocument const& At(Network network) const noexcept;
 
     /**
+     * @brief Opens what the project computes from the signals of the game, beside its networks.
+     * @param taskText task.json: what the game writes. @param game The same, read.
+     * @param computeText compute.json, or empty when the project computes nothing yet.
+     * @param layoutText The layout file of the networks, which holds these positions too.
+     * @throws schema::SchemaError for unreadable JSON or another schema version.
+     */
+    void OpenObservation(std::string taskText, schema::TaskSchema const& game, std::string_view computeText,
+        std::string_view layoutText = {});
+    /** @brief Whether OpenObservation was called: the document shows what the networks see. */
+    bool HasObservation() const noexcept { return !taskText_.empty(); }
+    /** @brief Takes a task.json read again: its groups are followed, what is computed stays. */
+    void FollowTask(std::string taskText, schema::TaskSchema const& game);
+    /**
+     * @brief compute.json; empty while the networks read what the game writes and there is no such file.
+     * @param withSignals False to leave out the description of the game, which is not a change of the user.
+     */
+    std::string ObservationJson(bool withSignals = true) const;
+    /** @brief compute.json was written: from now on ObservationJson always says what it must hold, after an undo too. */
+    void KeepObservationFile();
+    /** @brief A signal that is read has another unit, size or names than in compute.json: the file must be written again. */
+    bool SignalsChanged() const;
+    /** @brief Whether a node is a group of the game, computed here or not: its name and its place are those of task.json. */
+    bool OwnedByGame(EditorNode const& node) const;
+    /** @brief The signals the game describes: the copy of compute.json until the library says it (SetSignals). */
+    schema::SignalCatalog const& Signals() const noexcept { return signals_; }
+    /** @brief What the library describes now. @throws schema::SchemaError; the former description is then kept. */
+    void SetSignals(std::string const& description);
+    /** @brief Adds an input that reads a signal, named after it; returns its name. */
+    std::string AddSignal(std::string const& signal, Position position);
+    /** @brief Adds a computation with its default settings; returns its name. */
+    std::string AddComputation(schema::ComputeType type, Position position);
+    /** @brief Adds an empty group at the end of the observation; returns the name of its node. */
+    std::string AddGroup(Position position);
+    /**
+     * @brief Computes a group the game writes, or gives it back to the game (its wires go).
+     * @throws std::invalid_argument for a set of entities, which is not computed yet.
+     */
+    void ComputeGroup(std::string const& node, bool computed, schema::TaskSchema const& game);
+    /** @brief Moves a group one place earlier or later in the observation. */
+    void MoveGroup(std::string const& node, bool later);
+    /** @brief Renames a value of a group with its wire. @throws std::invalid_argument for a name taken or not an identifier. */
+    void RenameField(std::string const& node, std::string const& field, std::string const& newName);
+    void RemoveField(std::string const& node, std::string const& field);
+    /** @brief Moves a value of a group to another place. */
+    void MoveField(std::string const& node, std::size_t from, std::size_t to);
+
+    /**
      * @brief Adds a block with its default parameters and a free name such as "dense_2".
      * @return The name of the new node.
      */
@@ -217,9 +273,18 @@ public:
     void SetParameters(Network network, std::string const& name, nlohmann::ordered_json const& changes);
     /**
      * @brief Wires `source` to `target.port`, replacing the wire already on that port.
+     * @details In the observation, a wire takes the place of a constant, and a vector dropped on a group fills one
+     *          port per value, from this one on; MorePort adds the values it brings.
      * @param port Input port; empty for the single port "in".
+     * @throws std::invalid_argument for a vector with more values than the group has ports left.
      */
     void Connect(Network network, std::string const& source, std::string const& target, std::string const& port);
+    /**
+     * @brief Puts a block with an input and an output on a wire. In the observation, on every wire that goes from
+     *        the same block to the same group: a vector stays whole.
+     * @param port Input port of `node`.
+     */
+    void InsertOnWire(Network network, std::size_t edge, std::string const& node, std::string const& port);
     /** @brief Removes the wire on `target.port`, if any. */
     void Disconnect(Network network, std::string const& target, std::string const& port);
     /** @brief First free numbered port (in1, in2...) of a concatenation, for a new wire. */
@@ -301,6 +366,8 @@ private:
         NetworkDocument observers;
         std::vector<std::string> components;
         nlohmann::ordered_json teamCritic;
+        NetworkDocument observation;
+        std::vector<std::string> gameGroups;
     };
 
     NetworkDocument& Mutable(Network network) noexcept;
@@ -318,6 +385,16 @@ private:
     Snapshot Current() const;
     void Restore(Snapshot const& snapshot);
     void PlaceUnpositioned(Network network, std::vector<bool> const& positioned);
+    /** @brief Gives the nodes of a section their saved positions, and a place to the others. */
+    void Place(Network network, nlohmann::ordered_json const& layout);
+    /** @brief Follows gameGroups_ in a drawing made when they were `former`. */
+    void FollowGroups(std::vector<std::string> const& former);
+    /** @brief A document that holds `snapshot`, to compare what it would save. */
+    GraphDocument Holding(Snapshot const& snapshot) const;
+    /** @brief The wires of one gesture: every value of a vector goes to its own port of a group. */
+    void ConnectObservation(std::string const& source, std::string const& target, std::string const& port);
+    /** @brief A computed group, or std::invalid_argument. */
+    EditorNode& RequireComputed(std::string const& node);
 
     NetworkDocument actor_;
     NetworkDocument critic_;
@@ -328,6 +405,17 @@ private:
     bool teamCriticRequired_ = false;
     /** @brief graph.json "initialization", kept as written (absent: uniform). */
     nlohmann::ordered_json initialization_;
+    NetworkDocument observation_;
+    /** @brief task.json, for the groups of the observation; empty without OpenObservation. */
+    std::string taskText_;
+    /** @brief The groups of the game, in its order: what the networks read when nothing is computed. */
+    std::vector<std::string> gameGroups_;
+    /** @brief compute.json exists: it is written even when it no longer computes anything. */
+    bool computeFile_ = false;
+    schema::SignalCatalog signals_;
+    /** @brief The signals as compute.json describes them. */
+    schema::SignalCatalog writtenSignals_;
+    nlohmann::ordered_json signalText_;
     std::filesystem::path directory_;
     std::vector<Snapshot> undo_;
     std::vector<Snapshot> redo_;

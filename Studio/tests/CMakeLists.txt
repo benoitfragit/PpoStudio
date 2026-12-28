@@ -94,6 +94,14 @@ add_executable(PPOKitFeatureNamesTests editor/documents/feature_names_tests.cpp)
 target_link_libraries(PPOKitFeatureNamesTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitFeatureNamesTests COMMAND PPOKitFeatureNamesTests)
 
+# compute.json drawn by gestures: the same contract as written by hand.
+add_executable(PPOKitObservationDocumentTests editor/documents/observation_document_tests.cpp)
+target_link_libraries(PPOKitObservationDocumentTests PRIVATE PPOKit::Editor)
+target_compile_definitions(PPOKitObservationDocumentTests PRIVATE
+    PPOKIT_COMPUTED_FIXTURE="${_fixtures}/computed"
+    PPOKIT_COMPUTE_FIXTURE="${_fixtures}/compute/compute.json")
+add_test(NAME PPOKitObservationDocumentTests COMMAND PPOKitObservationDocumentTests)
+
 # The "team_critic" section made by choices: the same file and the same identity as written by hand.
 add_executable(PPOKitTeamCriticTests editor/documents/team_critic_tests.cpp)
 target_link_libraries(PPOKitTeamCriticTests PRIVATE PPOKit::Editor)

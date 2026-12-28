@@ -59,6 +59,11 @@ schema::Project OpenProject(fs::path const& folder)
 
 schema::TaskSchema LoadTask(schema::Project const& project)
 {
+    if (!project.compute.empty())
+    {
+        throw std::invalid_argument(project.Manifest().string()
+            + ": \"compute\": ppokit::host::Agent receives the observation from the program, which has no signals to compute it from");
+    }
     schema::TaskSchema task = schema::LoadTaskSchema(project.Task());
     if (task.maximumAgents > 1)
     {

@@ -142,11 +142,12 @@ void RequireCompatible(ArtifactIdentity const& saved, ArtifactIdentity const& cu
 /**
  * @brief Writes `target`: the artifact `source` with its contract replaced by `contract`,
  *        its tensors byte for byte (an explicit transfer to another environment).
+ * @param semanticHash Replaces the identity of the task as well, once its inputs were found the same; nothing: kept.
  * @throws std::runtime_error when `target` exists (nothing is overwritten) or `source`
  *         cannot be read.
  */
 void RetargetArtifact(std::filesystem::path const& source, std::filesystem::path const& target,
-    std::string const& contract);
+    std::string const& contract, std::optional<std::uint64_t> semanticHash = std::nullopt);
 
 /** @brief The current UTC date and time, as written in headers. */
 std::string UtcNow();

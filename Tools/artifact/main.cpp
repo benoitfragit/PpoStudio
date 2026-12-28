@@ -14,6 +14,7 @@
  */
 #include "ppokit/algorithms/registry.hpp"
 #include "ppokit/artifacts/artifact.hpp"
+#include "ppokit/compute/project_task.hpp"
 #include "ppokit/graph/graph_learner.hpp"
 #include "ppokit/graph/team_graph_learner.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
@@ -118,7 +119,9 @@ void Load(std::filesystem::path const& path, ppokit::artifacts::ArtifactKind kin
 
 int Check(std::filesystem::path const& path, std::filesystem::path const& taskPath, std::filesystem::path const& graphPath)
 {
-    auto const task = ppokit::schema::LoadTaskSchema(taskPath);
+    // The task.json of a project: its networks read what the project computes.
+    auto const task = taskPath.filename() == "task.json" ? ppokit::compute::LoadEffectiveTask(taskPath.parent_path())
+                                                         : ppokit::schema::LoadTaskSchema(taskPath);
     auto const graphs = ppokit::schema::LoadBlockGraph(graphPath, task);
     auto const header = ppokit::artifacts::ReadArtifactHeader(path);
     try
