@@ -2,7 +2,11 @@
   "schema": "ppokit.task/1",
   "name": "starbot",
   "namespace": "starbot",
-  "observation": {},
+  "observation": {
+    "robot": { "fields": ["robot_x", "robot_y"] },
+    "star": { "fields": ["star_dx", "star_dy"] },
+    "door": { "fields": ["door_dy"] }
+  },
   "actions": {
     "move": { "head": "categorical", "names": ["direction"], "categories": 4 }
   },

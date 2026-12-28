@@ -133,7 +133,7 @@ class Reader:
 
     def steps_2_to_4_the_game(self):
         self.write("task.json", *self.guide.under("2. ", "json"))
-        self.write("environment.cpp", "".join(text for piece in range(1, 10)
+        self.write("environment.cpp", "".join(text for piece in range(1, 9)
                                               for text in self.guide.under(self.piece(piece), "cpp")))
         self.write("CMakeLists.txt", *self.guide.under("4. ", "cmake"))
         self.build(first=True)
@@ -144,9 +144,6 @@ class Reader:
 
     def steps_5_to_8_the_project(self):
         self.write("project.json", *self.guide.under("5. ", "json"))
-        compute, named = self.guide.under("Draw what the agent sees", "json")
-        self.write("compute.json", compute)
-        add_before_last_brace(self.work / "project.json", named)
         self.write("network.json", *self.guide.under("What Studio wrote", "json"))
         self.write("training.json", *self.guide.under("7. ", "json"))
         validation, confirmation = self.guide.under("8. ", "json")
