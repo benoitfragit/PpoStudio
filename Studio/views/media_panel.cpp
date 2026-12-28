@@ -109,6 +109,7 @@ bool MediaPanel::Draw(schema::ObservationGroup const& group, editor::Network net
         if (ImGui::InputInt("Categories", &settings_.categories)) refusal_.clear();
         if (ImGui::InputInt("Vector width", &settings_.embeddingWidth)) refusal_.clear();
         MutedWrapped("One ID per position, starting at 0. For UTF-8 use 257 categories: byte + 1, with 0 for padding. Padding is learned too.");
+        MutedWrapped("Each position learns its own vectors: keep texts short, with a fixed layout.");
     }
     else if (DrawPixels(settings_))
         refusal_.clear();
