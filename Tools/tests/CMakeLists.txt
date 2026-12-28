@@ -49,6 +49,7 @@ target_compile_definitions(PPOKitPolicyExportTests PRIVATE
     PPOKIT_REACH_DIR="${_ppokit_reach}"
     PPOKIT_PONG_DIR="${_pong}"
     PPOKIT_COMPUTE_FIXTURE="${_fixtures}/compute"
+    PPOKIT_COMPUTED_TEAM_FIXTURE="${_fixtures}/computed_team"
     PPOKIT_TEAM_GRAPH_PROJECT="${_fixtures}/team_graph"
     PPOKIT_ATTENTION_TASK="${_fixtures}/blue_patrol/task.json"
     PPOKIT_ATTENTION_GRAPH="${_fixtures}/blue_attention/graph.json")

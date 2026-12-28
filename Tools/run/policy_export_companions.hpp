@@ -37,15 +37,15 @@ struct PolicyTestSequence final
  */
 PolicyTestSequence DrawTestSequence(PolicyExportModel const& model, Decide const& decide);
 
-struct ObservationTestSequence;
+struct ComputationTests;
 
 /** @brief The C99 source of the test; `headerName` is what it includes. */
 std::string PolicyTestSource(PolicyExportModel const& model, std::string const& headerName,
-    PolicyTestSequence const& sequence, ObservationTestSequence const& computed);
+    PolicyTestSequence const& sequence, ComputationTests const& computed);
 
 /** @brief The Markdown report of an export. */
 std::string PolicyReport(PolicyExportModel const& model, std::string const& headerName, PolicyExportCost const& cost,
-    PolicyTestSequence const& sequence, ObservationTestSequence const& computed);
+    PolicyTestSequence const& sequence, ComputationTests const& computed);
 
 // Shared with the writer of the header (policy_export.cpp).
 std::string AsFloating(std::string text);

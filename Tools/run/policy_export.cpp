@@ -12,7 +12,7 @@
 #include "ppokit/tools/policy_export.hpp"
 
 #include "policy_export_companions.hpp"
-#include "policy_export_observation.hpp"
+#include "policy_export_computation.hpp"
 
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/sha256.hpp"
@@ -704,8 +704,7 @@ public:
         EmitAction();
         if (model_.computation != nullptr)
         {
-            observation_ = detail::WriteObservationSource(*model_.computation, *model_.task, lower_);
-            cost_.observation = observation_.operations;
+            WriteComputations(*model_.computation);
         }
         CountSurroundings();
         std::ostringstream header;
@@ -1510,8 +1509,9 @@ private:
     void CountSurroundings()
     {
         cost_.stateBytes = std::max<std::size_t>(memorySize_, 1) * FloatBytes;
+        cost_.stateBytes += inputs_.Remembers() ? model_.task->actionSize * FloatBytes + IndexBytes : 0;
         cost_.stackBytes += (memorySize_ + model_.task->actionSize) * FloatBytes;
-        cost_.constantBytes += observation_.places.size() * IndexBytes;
+        cost_.constantBytes += computedAt_.size() * IndexBytes;
         cost_.constantBytes += model_.task->actionSize * FloatBytes;
         if (squashed_ != 0)
         {
@@ -1536,6 +1536,114 @@ private:
 
     bool Normalized() const noexcept { return model_.normalizer != nullptr && model_.normalizer->Enabled(); }
 
+    // --- compute.json ------------------------------------------------------------------------
+
+    void WriteComputations(PolicyExportComputation const& computation)
+    {
+        inputs_ = detail::PlaceInputs(computation);
+        if (!computation.observation.outputs.empty())
+        {
+            observation_ = detail::WriteComputation(computation.observation, inputs_.observation, inputs_, lower_);
+            computedAt_ = detail::ComputedPlaces(computation.observation, *model_.task);
+        }
+        if (!computation.actions.outputs.empty())
+        {
+            commands_ = detail::WriteComputation(computation.actions, inputs_.actions, inputs_, lower_);
+            for (std::size_t const axis : computation.commands)
+            {
+                usesClip_ = usesClip_ || BoundsOf(axis) != nullptr;
+            }
+        }
+        cost_.observation = observation_.operations;
+        cost_.commands = commands_.operations;
+    }
+
+    bool Observes() const noexcept { return observation_.outputs != 0; }
+    bool Commands() const noexcept { return commands_.outputs != 0; }
+    bool Computes() const noexcept { return Observes() || Commands(); }
+
+    /** @brief The bounds the game would keep the component `axis` within, or null. */
+    schema::ActionGroup const* BoundsOf(std::size_t axis) const
+    {
+        schema::ActionGroup const* const clipped = detail::ClippedGroup(*model_.task, axis);
+        return clipped != nullptr ? clipped : detail::TanhGroup(*model_.task, axis);
+    }
+
+    std::string ObserveSignature() const
+    {
+        return "int " + lower_ + "_observe(" + (inputs_.ObservationRemembers() ? "const " + lower_ + "_state* state, " : "")
+            + "const double* signals, float* observation)";
+    }
+
+    std::string CommandSignature() const
+    {
+        return "int " + lower_ + "_command(" + lower_ + "_state* state, const double* signals, const float* action, float* command)";
+    }
+
+    std::string ObserveDeclaration() const
+    {
+        return Observes() ? "/* The observation of a decision, computed from " + upper_ + "_SIGNAL_SIZE values of the game. Returns\n   " + upper_
+                + "_BAD_INPUT, and writes nothing, when a computed value is not a finite number"
+                + (observation_.checks.empty() ? "" : ",\n   or when a flag, a category or a presence is not one of its whole numbers") + ". */\n"
+                + ObserveSignature() + ";\n\n"
+            : "";
+    }
+
+    std::string CommandDeclaration() const
+    {
+        return Commands() ? "/* What to send to the game: the action of " + lower_ + "_act, as compute.json changes it. `command` may be the\n"
+                "   same array. Returns " + upper_ + "_BAD_INPUT for an action or a computed value that is not a finite number"
+                + (commands_.checks.empty() ? "" : ",\n   or a flag, a category or a presence that is not one of its whole numbers")
+                + ": the command is then\n   neutral, and the state unchanged. */\n" + CommandSignature() + ";\n\n"
+            : "";
+    }
+
+    /** @brief The computation, then its values at their places: compute::Runner::Run. */
+    void WriteObserve(std::ostream& out) const
+    {
+        std::size_t const size = computedAt_.size();
+        out << "/* Where each computed value goes in the observation. */\n"
+            << "static const size_t " << Name("computed_at") << "[" << size << "] = {";
+        for (std::size_t value = 0; value < size; ++value)
+        {
+            out << (value % LiteralsPerLine == 0 ? "\n    " : " ") << Count(computedAt_[value]) << (value + 1 == size ? "" : ",");
+        }
+        out << "\n};\n\n" << ObserveSignature() << "\n{\n    int status = " << upper_ << "_BAD_INPUT;\n"
+            << (observation_.readsSignals ? "" : "    (void)signals;\n") << observation_.statements << "    if (" << observation_.checks
+            << Name("finite") << "(computed, " << Count(size) << ")) {\n"
+            << "        for (size_t value = 0U; value < " << Count(size) << "; ++value) {\n"
+            << "            observation[" << Name("computed_at") << "[value]] = computed[value];\n        }\n"
+            << "        status = " << upper_ << "_OK;\n    }\n    return status;\n}\n\n";
+    }
+
+    /** @brief What the environment of the training sends to the game: compute/computed_environment.cpp. */
+    void WriteCommand(std::ostream& out) const
+    {
+        std::string const bytes = Count(model_.task->actionSize) + " * sizeof(float)";
+        out << CommandSignature() << "\n{\n    int status = " << upper_ << "_BAD_INPUT;\n"
+            << (inputs_.Remembers() ? "" : "    (void)state;\n") << (commands_.readsSignals ? "" : "    (void)signals;\n") << commands_.statements
+            << "    if (" << commands_.checks << Name("finite") << "(action, " << Count(model_.task->actionSize) << ") && " << Name("finite")
+            << "(computed, " << Count(commands_.outputs) << ")) {\n"
+            << "        float sent[" << upper_ << "_ACTION_SIZE];\n        (void)memcpy(sent, action, " << bytes << ");\n";
+        for (std::size_t value = 0; value < commands_.outputs; ++value)
+        {
+            std::size_t const axis = model_.computation->commands[value];
+            std::string const computed = "computed[" + Count(value) + "]";
+            schema::ActionGroup const* const bounds = BoundsOf(axis);
+            out << "        sent[" << Count(axis) << "] = "
+                << (bounds == nullptr ? computed
+                                      : Name("clip") + "(" + computed + ", " + detail::PolicyFloatLiteral(detail::ClipBound(bounds->lowerBound), "a bound")
+                               + ", " + detail::PolicyFloatLiteral(detail::ClipBound(bounds->upperBound), "a bound") + ")")
+                << ";\n";
+        }
+        if (inputs_.Remembers())
+        {
+            out << "        (void)memcpy(state->command, sent, " << bytes << ");\n        state->started = 1;\n";
+        }
+        out << "        (void)memcpy(command, sent, " << bytes << ");\n        status = " << upper_ << "_OK;\n    } else {\n"
+            << "        (void)memcpy(command, " << Name("neutral") << ", " << bytes << ");\n    }\n    return status;\n}\n\n";
+    }
+
     // --- Assembly ----------------------------------------------------------------------------
 
     void WriteIntroduction(std::ostream& out) const
@@ -1552,6 +1660,7 @@ private:
             << " * then, with one " << lower_ << "_state per agent:\n"
             << " *     " << lower_ << "_reset(&state);                       at the start of every episode\n"
             << ObserveUse() << " *     " << lower_ << "_act(&state, observation, action);    once per step\n"
+            << CommandUse()
             << " * The action is the deterministic one (the mode of the distribution), as ppokit-run play.\n"
             << " * Needs the C99 standard headers only (link with -lm); allocates nothing.\n *\n"
             << " * " << lower_ << "_act returns " << upper_ << "_OK, or refuses what the training refuses and says why: then\n"
@@ -1571,29 +1680,38 @@ private:
         out << " */\n";
     }
 
-    bool Computes() const noexcept { return model_.computation != nullptr; }
-
     std::string ObserveUse() const
     {
-        return Computes() ? " *     " + lower_ + "_observe(signals, observation);        once per step, from the values below\n" : "";
+        return Observes() ? " *     " + lower_ + "_observe(" + (inputs_.ObservationRemembers() ? "&state, " : "")
+                + "signals, observation);        once per step, from the values below\n"
+            : "";
     }
 
-    /** @brief The values to read in the game, when the header computes the observation from them. */
+    std::string CommandUse() const
+    {
+        return Commands() ? " *     " + lower_ + "_command(&state, signals, action, command);    then send the command, not the action\n" : "";
+    }
+
+    /** @brief The values to read in the game, when the header computes something from them. */
     void WriteSignalNames(std::ostream& out) const
     {
         if (!Computes())
         {
             return;
         }
-        out << " * Signals: " << observation_.signals << " values, in double, for " << lower_ << "_observe.\n" << observation_.signalNames;
+        out << " * Signals: " << inputs_.signalSize << " values, in double.\n" << detail::DescribeSignals(inputs_);
+        if (std::any_of(inputs_.signals.begin(), inputs_.signals.end(), [](schema::SignalSpec const& signal) { return signal.kind == schema::SignalKind::Set; }))
+        {
+            out << " * An entity that is not present is not read: leave any number at its place.\n";
+        }
         std::string kept;
-        for (compute::OutputGroup const& group : model_.computation->groups)
+        for (compute::OutputGroup const& group : model_.computation->observation.groups)
         {
             kept += group.native ? (kept.empty() ? "" : ", ") + InComment(group.name) : "";
         }
-        if (!kept.empty())
+        if (Observes() && !kept.empty())
         {
-            out << " * It writes the computed values of the observation. Write these groups yourself: " << kept << ".\n";
+            out << " * " << lower_ << "_observe writes the computed values of the observation. Write these groups yourself: " << kept << ".\n";
         }
         out << " *\n";
     }
@@ -1693,7 +1811,7 @@ private:
             << "#ifndef " << upper_ << "_POLICY_H\n#define " << upper_ << "_POLICY_H\n\n"
             << "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n"
             << "/* Values of an observation, of an action, and of the memory of the recurrent blocks. */\n"
-            << (Computes() ? "#define " + upper_ + "_SIGNAL_SIZE " + std::to_string(observation_.signals) + "\n" : "")
+            << (Computes() ? "#define " + upper_ + "_SIGNAL_SIZE " + std::to_string(inputs_.signalSize) + "\n" : "")
             << "#define " << upper_ << "_OBSERVATION_SIZE " << model_.task->observation.size << "\n"
             << "#define " << upper_ << "_ACTION_SIZE " << model_.task->actionSize << "\n"
             << "#define " << upper_ << "_MEMORY_SIZE " << memorySize_ << "\n\n"
@@ -1705,45 +1823,20 @@ private:
             << "#define " << upper_ << "_OK 0\n"
             << "#define " << upper_ << "_BAD_INPUT 1\n"
             << "#define " << upper_ << "_BAD_OUTPUT 2\n\n"
-            << "/* What the policy remembers from one step to the next (nothing for a policy without memory). */\n"
-            << "typedef struct " << lower_ << "_state {\n    float memory[" << std::max<std::size_t>(memorySize_, 1)
-            << "];\n} " << lower_ << "_state;\n\n"
+            << "/* What the policy remembers from one step to the next (nothing for a policy without memory)"
+            << (inputs_.Remembers() ? ",\n   then the last command sent and whether there was one in this episode" : "") << ". */\n"
+            << "typedef struct " << lower_ << "_state {\n    float memory[" << std::max<std::size_t>(memorySize_, 1) << "];\n"
+            << (inputs_.Remembers() ? "    float command[" + std::to_string(model_.task->actionSize) + "];\n    int started;\n" : "") << "} " << lower_ << "_state;\n\n"
             << "/* Forgets the episode: call it before the first step of every episode. */\n"
             << "void " << lower_ << "_reset(" << lower_ << "_state* state);\n\n"
             << ObserveDeclaration() << "/* One decision: reads " << upper_ << "_OBSERVATION_SIZE values, writes " << upper_
             << "_ACTION_SIZE values, returns\n   " << upper_ << "_OK or why it refused. */\n"
             << "int " << lower_ << "_act(" << lower_ << "_state* state, const float* observation, float* action);\n\n"
+            << CommandDeclaration()
             << "/* In the test file written beside this header, for a program that compiles it too: the number of\n"
                "   checks that failed, and the largest difference on a continuous action. */\n"
             << "int " << lower_ << "_self_test(float* largest_difference);\n\n"
             << "#ifdef __cplusplus\n}\n#endif\n\n#endif /* " << upper_ << "_POLICY_H */\n\n";
-    }
-
-    std::string ObserveSignature() const { return "int " + lower_ + "_observe(const double* signals, float* observation)"; }
-
-    std::string ObserveDeclaration() const
-    {
-        return Computes() ? "/* The observation of a decision, computed from " + upper_ + "_SIGNAL_SIZE values of the game. Returns\n   " + upper_
-                + "_BAD_INPUT, and writes nothing, when a computed value is not a finite number"
-                + (observation_.checks.empty() ? "" : ",\n   or when a flag or a category is not one of its whole numbers") + ". */\n" + ObserveSignature() + ";\n\n"
-            : "";
-    }
-
-    /** @brief The computation, then its values at their places: compute::Runner::Run. */
-    void WriteObserve(std::ostream& out) const
-    {
-        std::size_t const size = observation_.places.size();
-        out << observation_.helper << "/* Where each computed value goes in the observation. */\n"
-            << "static const size_t " << Name("computed_at") << "[" << size << "] = {";
-        for (std::size_t value = 0; value < size; ++value)
-        {
-            out << (value % LiteralsPerLine == 0 ? "\n    " : " ") << Count(observation_.places[value]) << (value + 1 == size ? "" : ",");
-        }
-        out << "\n};\n\n" << ObserveSignature() << "\n{\n    int status = " << upper_ << "_BAD_INPUT;\n" << (observation_.signals == 0 ? "    (void)signals;\n" : "")
-            << observation_.statements << "    if (" << observation_.checks << Name("finite") << "(computed, " << Count(size) << ")) {\n"
-            << "        for (size_t value = 0U; value < " << Count(size) << "; ++value) {\n"
-            << "            observation[" << Name("computed_at") << "[value]] = computed[value];\n        }\n"
-            << "        status = " << upper_ << "_OK;\n    }\n    return status;\n}\n\n";
     }
 
     std::string Helpers() const
@@ -1874,10 +1967,16 @@ private:
         }
         out << "};\n\n"
             << "void " << lower_ << "_reset(" << lower_ << "_state* state)\n{\n"
-            << "    (void)memset(state->memory, 0, sizeof(state->memory));\n}\n\n";
-        if (Computes())
+            << "    (void)memset(state->memory, 0, sizeof(state->memory));\n"
+            << (inputs_.Remembers() ? "    (void)memcpy(state->command, " + Name("neutral") + ", sizeof(state->command));\n    state->started = 0;\n" : "")
+            << "}\n\n" << detail::ComputationHelpers(observation_, commands_, lower_);
+        if (Observes())
         {
             WriteObserve(out);
+        }
+        if (Commands())
+        {
+            WriteCommand(out);
         }
         WriteAct(out);
         out << ContractionRestore << "\n#endif /* " << upper_ << "_IMPLEMENTATION_DONE */\n#endif /* "
@@ -1889,8 +1988,10 @@ private:
     {
         std::string const actionBytes = Count(model_.task->actionSize) + " * sizeof(float)";
         std::string const memoryBytes = Count(memorySize_) + " * sizeof(float)";
+        // Without computed commands, the game receives this action.
+        bool const records = inputs_.Remembers() && !Commands();
         out << "int " << lower_ << "_act(" << lower_ << "_state* state, const float* observation, float* action)\n{\n"
-            << "    int status = " << upper_ << "_OK;\n" << (memorySize_ == 0 ? "    (void)state;\n" : "")
+            << "    int status = " << upper_ << "_OK;\n" << (memorySize_ == 0 && !records ? "    (void)state;\n" : "")
             << "    if (!" << Name("finite") << "(observation, " << Count(model_.task->observation.size) << ")) {\n"
             << "        status = " << upper_ << "_BAD_INPUT;\n    } else {\n" << Indent << "bool finite = true;\n"
             << Indent << "float chosen[" << upper_ << "_ACTION_SIZE];\n";
@@ -1925,6 +2026,10 @@ private:
         {
             out << Indent << "    (void)memcpy(state->memory, memory, " << memoryBytes << ");\n";
         }
+        if (records)
+        {
+            out << Indent << "    (void)memcpy(state->command, chosen, " << actionBytes << ");\n" << Indent << "    state->started = 1;\n";
+        }
         out << Indent << "}\n";
         out << "    }\n    if (status != " << upper_ << "_OK) {\n"
             << "        (void)memcpy(action, " << Name("neutral") << ", " << actionBytes << ");\n";
@@ -1943,7 +2048,11 @@ private:
     /** @brief Values of the memory given to the recurrent blocks so far: the place of the next one. */
     std::size_t memorySize_ = 0;
     PolicyExportCost cost_;
-    detail::ObservationSource observation_;
+    /** @brief What compute.json computes; without outputs, nothing. */
+    detail::ExportedInputs inputs_;
+    detail::ComputationSource observation_;
+    detail::ComputationSource commands_;
+    std::vector<std::size_t> computedAt_;
     bool usesDense_ = false;
     bool usesLayerNorm_ = false;
     bool usesEmbedding_ = false;
@@ -1999,8 +2108,10 @@ PolicyExportModel ModelOf(PolicyExportSetup const& setup)
     model.policySha256 = artifacts::Sha256OfFile(setup.policyFile);
     model.update = artifacts::ReadArtifactHeader(setup.policyFile).updates;
     model.prefix = setup.prefix;
-    // Every group left "native": there is nothing to compute.
-    model.computation = setup.computation != nullptr && !setup.computation->outputs.empty() ? setup.computation : nullptr;
+    // Every group left "native" and no command: there is nothing to compute.
+    PolicyExportComputation const* const computation = setup.computation;
+    bool const computes = computation != nullptr && !(computation->observation.outputs.empty() && computation->actions.outputs.empty());
+    model.computation = computes ? computation : nullptr;
     return model;
 }
 
@@ -2015,10 +2126,14 @@ PolicyExportFiles FilesOf(PolicyExportModel const& model, std::string const& hea
     files.header = writer.Write();
     files.cost = writer.Cost();
     detail::PolicyTestSequence const sequence = detail::DrawTestSequence(model, decide);
-    detail::ObservationTestSequence computed;
-    if (model.computation != nullptr)
+    detail::ComputationTests computed;
+    if (model.computation != nullptr && !model.computation->observation.outputs.empty())
     {
-        computed = detail::DrawObservationSequence(*model.computation);
+        computed.observation = detail::DrawObservationSequence(*model.computation, *model.task);
+    }
+    if (model.computation != nullptr && !model.computation->actions.outputs.empty())
+    {
+        computed.commands = detail::DrawCommandSequence(*model.computation, *model.task);
     }
     files.testDecisions = sequence.steps;
     files.test = detail::PolicyTestSource(model, headerName, sequence, computed);
@@ -2202,6 +2317,20 @@ bool IsPolicyExportPrefix(std::string_view prefix) noexcept
         }
     }
     return true;
+}
+
+PolicyExportComputation ExportedComputation(schema::ComputeSchema const& compute)
+{
+    PolicyExportComputation computation;
+    computation.observation = compute::Expand(compute);
+    computation.observationInputs = compute.inputs;
+    computation.actions = compute::ExpandActions(compute.actions);
+    computation.actionInputs = compute.actions.inputs;
+    for (schema::ComputeCommand const& command : compute.actions.commands)
+    {
+        computation.commands.push_back(command.component);
+    }
+    return computation;
 }
 
 std::vector<std::string> UnsupportedExportBlocks(schema::BlockNetworkSpec const& actor)

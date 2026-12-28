@@ -159,7 +159,8 @@ When the game no longer writes its observation, name the project the model comes
 side by side with the same decisions, and must show the same bits and end together.
 
 `ppokit-run export` writes the calculation too: `<prefix>_observe(signals, observation)`, before `<prefix>_act`. The top of the header lists the
-signals to give, in `double`, and the groups the program still writes itself. The test beside it checks both functions.
+signals to give, in `double`, and the groups the program still writes itself. For a set, it lists the values of each place, then who is there; an
+empty place is not read. The test beside it checks both functions.
 
 ## Rewards computed from them
 
@@ -202,9 +203,11 @@ An input reads `action.<name>`, `previous.<name>`, `signal.<name>` or `episode.s
   game as it is; a choice (a category, a decision) cannot be changed.
 - For the first action of an agent, `previous` is 0, or the nearest bound, and `episode.start` is 1. An agent that comes back starts again.
 - The observation can show `previous.<name>`: without it, the policy does not see what a filter remembers.
-- A model belongs to its commands, as to its observation. With `"actions"`, a teacher of the game and `ppokit-run export` are refused.
+- A model belongs to its commands, as to its observation. With `"actions"`, a teacher of the game is refused.
+- `ppokit-run export` writes `<prefix>_command(&state, signals, action, command)`, after `<prefix>_act`: send the command, not the action. The state
+  keeps the last command until `<prefix>_reset`.
 
-Not yet: a set or the actions in an exported header, images, Python games and `ppokit::host::Agent`. Each is refused with its reason.
+Not yet: images, Python games and `ppokit::host::Agent`. Each is refused with its reason.
 
 ## The values of an episode
 

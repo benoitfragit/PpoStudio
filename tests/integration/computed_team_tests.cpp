@@ -340,11 +340,11 @@ void NothingWritten(fs::path const& work)
     Check(wrong == 0, "and has the values of the game that writes them");
 }
 
-/** @brief One agent of a team is exported with its computation, when it reads no set. */
+/** @brief One agent of a team is exported with its computation, sets included. */
 void Exports(fs::path const& work)
 {
-    Outcome const refused = RunOn("export", work / "learn_computed", "--output \"" + (work / "refused.h").string() + "\"");
-    Check(refused.code != 0 && refused.output.find("signal 'mates' is a set of entities") != std::string::npos, "a set is not exported:\n" + refused.output);
+    Outcome const sets = RunOn("export", work / "learn_computed", "--output \"" + (work / "sets.h").string() + "\"");
+    Check(sets.code == 0 && ReadFile(work / "sets.h").find("] mates[2].present  (0 or 1)") != std::string::npos, "its sets are exported:\n" + sets.output);
     fs::path const root = MakeProject(work, "export", true);
     Json compute = Json::parse(ReadFile(root / "compute.json"));
     Json& zone = compute["observation"];

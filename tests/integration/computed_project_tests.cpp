@@ -445,7 +445,10 @@ void Commands(fs::path const& work)
     Outcome const played = RunOn("play", root, "--episodes 1");
     Check(played.code == 0, "it plays:\n" + played.output);
     Outcome const exported = RunOn("export", root, "--output \"" + (work / "command.h").string() + "\"");
-    Check(exported.code != 0 && exported.output.find("changes the actions") != std::string::npos, "the export says what it cannot write:\n" + exported.output);
+    std::string const header = ReadFile(work / "command.h");
+    Check(exported.code == 0 && header.find("int policy_command(policy_state* state, const double* signals, const float* action, float* command)") != std::string::npos
+            && header.find("policy_observe(&state, signals, observation)") != std::string::npos,
+        "the export writes the commands, and the observation that reads the last one:\n" + exported.output);
     fs::create_directories(without / "checkpoints");
     fs::copy_file(root / "checkpoints/policy.ppokit", without / "checkpoints/policy.ppokit");
     Check(RunOn("play", without, "--episodes 1").code != 0, "and the model is refused without them");

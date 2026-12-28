@@ -2655,10 +2655,8 @@ int Export(int argc, char** argv)
     component::SetKnownModules(KnownPrograms());
     compute::ProjectTask const projectTask = compute::LoadProjectTask(project);
     schema::TaskSchema const& task = projectTask.effective;
-    if (projectTask.ChangesActions())
-        throw std::runtime_error("export: compute.json changes the actions before the game receives them, and a header does not write that yet");
-    std::optional<compute::Recipe> computation;
-    if (projectTask.compute) computation = compute::Expand(*projectTask.compute);
+    std::optional<PolicyExportComputation> computation;
+    if (projectTask.compute) computation = ExportedComputation(*projectTask.compute);
     schema::BlockGraphSchema const graphs = [&project, &task] {
         try
         {
@@ -2674,7 +2672,6 @@ int Export(int argc, char** argv)
     PolicyExportSetup setup;
     setup.task = &task;
     setup.graphs = &graphs;
-    if (computation && computation->outputs.empty()) computation.reset(); // every group is left to the game
     setup.computation = computation ? &*computation : nullptr;
     if (fs::exists(project.Training()))
     {
@@ -2701,11 +2698,13 @@ int Export(int argc, char** argv)
     WriteText(test, files.test, "test of the exported policy");
     WriteText(report, files.report, "report of the exported policy");
     std::string const guard = UpperCase(setup.prefix);
+    bool const observes = computation && !computation->observation.outputs.empty();
     std::cout << "Exported " << setup.policyFile.string() << " (task '" << task.name << "', " << task.observation.size
               << " observations, " << task.actionSize << " actions) to " << output.string() << ".\n"
               << "Use it: #define " << guard << "_IMPLEMENTATION in one source file, include the header, then "
-              << setup.prefix << "_reset(&state)" << (computation ? ", " + setup.prefix + "_observe(signals, observation)" : std::string())
-              << " and " << setup.prefix << "_act(&state, observation, action).\n"
+              << setup.prefix << "_reset(&state)" << (observes ? ", " + setup.prefix + "_observe" : std::string())
+              << (projectTask.ChangesActions() ? ", " : " and ") << setup.prefix << "_act"
+              << (projectTask.ChangesActions() ? " and " + setup.prefix + "_command" : std::string()) << ": its first lines show how.\n"
               << "Memory: " << files.cost.constantBytes << " bytes of constants, " << files.cost.stateBytes
               << " per agent, " << files.cost.stackBytes << " of arrays on the stack. Details: " << report.string() << ".\n"
               << "Check it on the machine that will run it: " << test.string() << ".\n";

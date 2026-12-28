@@ -1215,10 +1215,10 @@ void NothingToCompute()
 {
     fs::path const fixture = PPOKIT_COMPUTE_FIXTURE;
     TestProject project(WriteProject("crane_native", TextOf(fixture / "task.json"), CraneNetworks));
-    compute::Recipe const recipe;
+    tools::PolicyExportComputation const computation;
     tools::PolicyExportSetup setup = project.Setup(TrainSingle(project, Folder("native"), AsDrawn), "native");
     std::string const without = tools::ExportPolicy(setup, "policy.h").header;
-    setup.computation = &recipe;
+    setup.computation = &computation;
     Check(!Contains(without, "_observe(") && tools::ExportPolicy(setup, "policy.h").header == without, "nothing to compute: no function for it");
 }
 
@@ -1259,7 +1259,9 @@ void ComputedObservation(bool compiler)
     AddWholeSignals(recipe, project.task);
     fs::path const folder = Folder("crane");
     tools::PolicyExportSetup setup = project.Setup(TrainSingle(project, folder, AsDrawn), "crane");
-    setup.computation = &recipe;
+    tools::PolicyExportComputation computation;
+    computation.observation = recipe;
+    setup.computation = &computation;
     tools::PolicyExportFiles const files = tools::ExportPolicy(setup, "policy.h");
     Check(Contains(files.header, "#define CRANE_SIGNAL_SIZE 25\n") && Contains(files.header, "[10] target.place.north  (m)")
             && !Contains(files.header, "Write these groups yourself") && Contains(files.report, "## The observation"),
@@ -1324,6 +1326,207 @@ void ComputedObservation(bool compiler)
     std::string const run = quoted("observe_program") + " " + quoted("signals.bin") + " " + quoted("observed.bin");
     Check(compiled && std::system(run.c_str()) == 0 && SameBits(ReadFloats(folder / "observed.bin"), expected),
         "crane: the header computes the observations of the library, bit for bit, on " + std::to_string(Rows) + " rows");
+}
+
+constexpr char ShoalNetworks[] = R"({
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "own": { "type": "input", "from": "observation.own" },
+      "danger": { "type": "input", "from": "observation.danger" },
+      "memory": { "type": "input", "from": "observation.memory" },
+      "both": { "type": "concat" },
+      "seen": { "type": "mlp", "layers": 1, "width": 8, "activation": "tanh" },
+      "helm": { "type": "gaussian_head" }
+    },
+    "edges": [ ["own", "both.in1"], ["danger", "both.in2"], ["memory", "both.in3"], ["both", "seen"], ["seen", "helm"] ]
+  },
+  "critic": {
+    "nodes": { "own": { "type": "input", "from": "observation.own" }, "value": { "type": "value" } },
+    "edges": [ ["own", "value"] ]
+  }
+})";
+
+/** @brief A push that is filtered and starts at once, a turn that depends on the rocks. */
+constexpr char ShoalActions[] = R"({
+  "nodes": {
+    "wanted": { "type": "input", "from": "action.push" }, "last": { "type": "input", "from": "previous.push" },
+    "first": { "type": "input", "from": "episode.start" }, "kept": { "type": "multiply", "b": 0.75 },
+    "new": { "type": "multiply", "b": 0.5 }, "mixed": { "type": "add" }, "sent": { "type": "if" },
+    "rocks": { "type": "input", "from": "signal.rocks" }, "drift": { "type": "select", "names": ["drift"] },
+    "most": { "type": "set_max", "otherwise": -3 }, "lost": { "type": "input", "from": "signal.lost" },
+    "turn": { "type": "input", "from": "action.turn" }, "more": { "type": "add" }, "turned": { "type": "subtract" }
+  },
+  "edges": [
+    ["last", "kept.a"], ["wanted", "new.a"], ["kept", "mixed.a"], ["new", "mixed.b"],
+    ["first", "sent.condition"], ["wanted", "sent.then"], ["mixed", "sent.else"],
+    ["rocks", "drift"], ["drift", "most"], ["turn", "more.a"], ["most", "more.b"], ["more", "turned.a"], ["lost", "turned.b"]
+  ],
+  "commands": { "push": "sent", "turn": "turned" }
+})";
+
+/** @brief The program that plays a file of steps: the start of an episode, the signals and the action of each. */
+constexpr char PlaySource[] = R"(#define SHOAL_IMPLEMENTATION
+#include "policy.h"
+#include <stdio.h>
+
+int main(int argc, char** argv)
+{
+    double row[1 + SHOAL_SIGNAL_SIZE + SHOAL_ACTION_SIZE];
+    shoal_state state;
+    FILE* in;
+    FILE* out;
+    if (argc != 3) return 2;
+    in = fopen(argv[1], "rb");
+    out = fopen(argv[2], "wb");
+    if (in == 0 || out == 0) return 3;
+    shoal_reset(&state);
+    while (fread(row, sizeof(row), 1, in) == 1) {
+        float observation[SHOAL_OBSERVATION_SIZE] = {0.0f};
+        float action[SHOAL_ACTION_SIZE];
+        for (int axis = 0; axis < SHOAL_ACTION_SIZE; ++axis) action[axis] = (float)row[1 + SHOAL_SIGNAL_SIZE + axis];
+        if (row[0] > 0.0) shoal_reset(&state);
+        (void)shoal_observe(&state, row + 1, observation);
+        (void)shoal_command(&state, row + 1, action, action);
+        if (fwrite(observation, sizeof(observation), 1, out) != 1 || fwrite(action, sizeof(action), 1, out) != 1) return 4;
+    }
+    fclose(in);
+    return fclose(out) == 0 ? 0 : 5;
+}
+)";
+
+/** @brief Sets of entities and commands with a memory: the header plays episodes as the library computes them. */
+void SetsAndCommands(bool compiler)
+{
+    constexpr int Steps = 20000;
+    fs::path const fixture = PPOKIT_COMPUTED_TEAM_FIXTURE;
+    nlohmann::ordered_json task = nlohmann::ordered_json::parse(TextOf(fixture / "task.json"));
+    task.erase("agents"); // One boat: its actor would be the same in a team.
+    task.erase("critic");
+    nlohmann::ordered_json file = nlohmann::ordered_json::parse(TextOf(fixture / "compute.json"));
+    file["observation"]["nodes"]["pushed"] = {{"type", "input"}, {"from", "previous.push"}};
+    file["observation"]["groups"]["memory"] = {{"fields", {{"push", "pushed"}}}};
+    file["actions"] = nlohmann::ordered_json::parse(ShoalActions);
+    file.erase("rewards");
+    schema::TaskSchema const native = schema::ParseTaskSchema(task.dump(), "task.json");
+    schema::ComputeSchema const parsed = schema::ParseCompute(file.dump(), "compute.json", native);
+    // The task of the networks, with the group the game does not write.
+    task["observation"]["memory"] = {{"fields", {"push"}}};
+    TestProject const project(WriteProject("shoal_project", task.dump(), ShoalNetworks));
+    fs::path const folder = Folder("shoal");
+    tools::PolicyExportComputation const computation = tools::ExportedComputation(parsed);
+    tools::PolicyExportSetup setup = project.Setup(TrainSingle(project, folder, AsDrawn), "shoal");
+    setup.computation = &computation;
+    tools::PolicyExportFiles const files = tools::ExportPolicy(setup, "policy.h");
+    Check(Contains(files.header, "] rocks[4].present  (0 or 1)") && Contains(files.header, "shoal_observe(&state, signals, observation)")
+            && Contains(files.header, "shoal_command(&state, signals, action, command)") && Contains(files.report, "## The commands"),
+        "shoal: the header names the entities and shows how to use the commands");
+    ProveCompanions("shoal", folder, "shoal", files, compiler);
+    if (!compiler)
+    {
+        return;
+    }
+    Check(Contains(TextOf(folder / "policy_test.c.log"), ", 16 computed observations, 16 computed commands"), "shoal: the self test computes both");
+
+    // The signals of the game in the order of the header: those of the observation, then the one only the actions read.
+    std::vector<schema::SignalSpec> signals;
+    std::map<std::string, std::size_t> first;
+    std::size_t size = 0;
+    for (char const* name : {"clock", "place", "mates", "rocks", "lost"})
+    {
+        signals.push_back(*parsed.catalog.Find(name));
+        first[name] = size;
+        size += signals.back().size;
+    }
+    Check(Contains(files.header, "#define SHOAL_SIGNAL_SIZE " + std::to_string(size) + "\n"), "shoal: every signal is asked for once");
+    compute::Runner observe(compute::Plan::Compile(computation.observation));
+    compute::Runner command(compute::Plan::Compile(computation.actions));
+    std::mt19937_64 engine(11);
+    auto const uniform = [&engine] { return static_cast<double>(engine() >> 11U) * 0x1p-53; };
+    std::vector<double> played;
+    std::vector<float> expected;
+    std::array<float, 2> last{};
+    bool started = false;
+    int refused = 0;
+    int alone = 0;
+    for (int step = 0; step < Steps; ++step)
+    {
+        bool const start = step == 0 || engine() % 25 == 0;
+        std::vector<double> row;
+        bool valid = true;
+        for (schema::SignalSpec const& signal : signals)
+        {
+            std::size_t const at = row.size();
+            for (std::size_t value = 0; value < signal.size; ++value) row.push_back(8.0 * uniform() - 4.0);
+            if (signal.kind == schema::SignalKind::Flag) row[at] = engine() % 2 == 0 ? 1.0 : 0.0;
+            std::size_t const width = signal.names.size();
+            std::uint64_t const crowd = engine() % 4;
+            int there = 0;
+            for (std::size_t entity = 0; entity < signal.capacity; ++entity)
+            {
+                bool const present = engine() % 3 < crowd;
+                there += present ? 1 : 0;
+                row[at + signal.capacity * width + entity] = present ? 1.0 : 0.0;
+                // What is left at an empty place must not be read.
+                for (std::size_t value = 0; !present && value < width; ++value) row[at + entity * width + value] = std::numeric_limits<double>::quiet_NaN();
+            }
+            alone += signal.capacity != 0 && there == 0 ? 1 : 0;
+            if (signal.name == "rocks" && engine() % 50 == 0)
+            {
+                row[at + signal.capacity * width] = 0.5;
+                valid = false;
+            }
+        }
+        std::array<float, 2> const action{static_cast<float>(2.0 * uniform() - 1.0), static_cast<float>(2.0 * uniform() - 1.0)};
+        played.push_back(start ? 1.0 : 0.0);
+        played.insert(played.end(), row.begin(), row.end());
+        played.insert(played.end(), action.begin(), action.end());
+        if (start)
+        {
+            last = {};
+            started = false;
+        }
+        auto const gather = [&](std::vector<schema::SignalSpec> const& specs, std::vector<schema::ZoneInput> const& inputs) {
+            std::vector<double> read;
+            for (std::size_t input = 0; input < inputs.size(); ++input)
+            {
+                if (inputs[input].moment == schema::InputMoment::Now)
+                    for (std::size_t value = 0; value < specs[input].size; ++value) read.push_back(row[first.at(inputs[input].name) + value]);
+                else if (inputs[input].moment == schema::InputMoment::Start)
+                    read.push_back(started ? 0.0 : 1.0);
+                else
+                    read.push_back(static_cast<double>((inputs[input].moment == schema::InputMoment::Action ? action : last)[inputs[input].component]));
+            }
+            return read;
+        };
+        std::vector<float> observation(project.task.observation.size, 0.F);
+        std::array<float, 2> sent{};
+        if (valid)
+        {
+            observe.Run(gather(parsed.signals, parsed.inputs).data(), observation.data());
+            command.Run(gather(parsed.actions.signals, parsed.actions.inputs).data(), sent.data());
+            for (float& value : sent) value = std::clamp(value, -1.F, 1.F);
+            last = sent;
+            started = true;
+        }
+        refused += valid ? 0 : 1;
+        expected.insert(expected.end(), observation.begin(), observation.end());
+        expected.insert(expected.end(), sent.begin(), sent.end());
+    }
+    Check(refused > 100 && alone > 1000, "shoal: refused steps and empty sets are played");
+    {
+        std::ofstream out(folder / "steps.bin", std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<char const*>(played.data()), static_cast<std::streamsize>(played.size() * sizeof(double)));
+    }
+    WriteText(folder / "play.c", PlaySource);
+    auto const quoted = [&folder](char const* name) { return "\"" + (folder / name).string() + "\""; };
+    std::string const compile = std::string("\"") + PPOKIT_C_COMPILER + "\" " PPOKIT_C_FLAGS " " + StrictFlags + " -o " + quoted("play_program") + " "
+        + quoted("play.c") + " -lm > " + quoted("play.log") + " 2>&1";
+    bool const compiled = std::system(compile.c_str()) == 0;
+    Check(compiled, "shoal: the computations compile with strict warnings: " + TextOf(folder / "play.log"));
+    std::string const run = quoted("play_program") + " " + quoted("steps.bin") + " " + quoted("played.bin");
+    Check(compiled && std::system(run.c_str()) == 0 && SameBits(ReadFloats(folder / "played.bin"), expected),
+        "shoal: the header gives the observations and the commands of the library, bit for bit, on " + std::to_string(Steps) + " steps");
 }
 
 std::string ExportError(tools::PolicyExportSetup const& setup)
@@ -1398,6 +1601,7 @@ int main()
         ActorOfATeam(compiler);
         BluePatrolAttention(compiler);
         ComputedObservation(compiler);
+        SetsAndCommands(compiler);
         NothingToCompute();
         WrongObservationsAreRefused(compiler);
         ANormalizationFarFromZeroIsReplayed(compiler);
