@@ -2,9 +2,7 @@
   "schema": "ppokit.task/1",
   "name": "cart",
   "namespace": "cart",
-  "observation": {
-    "cart": { "fields": ["position", "speed"] }
-  },
+  "observation": {},
   "actions": {
     "push": { "head": "gaussian", "names": ["push"], "bounds": [-1, 1], "map": "clip" }
   },

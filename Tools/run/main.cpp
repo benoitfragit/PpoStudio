@@ -16,7 +16,7 @@
  * ppokit-run play  --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE] [--realtime [--step-seconds S]]
  * ppokit-run timeline --project DIR [--suite NAME] [--episodes E] [--xray]
  * ppokit-run improve --project DIR [--algorithm sac|ppo] [--settings FILE] [--best | --policy FILE]
- * ppokit-run transfer --project DIR --from FILE [--same-inputs [--episodes N] [--accept-unseen]]
+ * ppokit-run transfer --project DIR --from FILE [--same-inputs [--former DIR] [--episodes N] [--accept-unseen]]
  * ppokit-run bench --project DIR [--updates N] [--threads auto|N] [--json FILE]
  * @endverbatim
  *
@@ -48,6 +48,8 @@
  * curriculum, then again with its actions disturbed; the copy is kept only when each value
  * computed had the bits of the one the game wrote, and every side of the computation was played.
  * --accept-unseen keeps it although some sides were not.
+ * --former DIR: the game does not write that observation any more. The project FILE comes from, built, plays the same
+ * games beside this one, and both must show the same bits and end together.
  *
  * The libraries are named in project.json ("libraries": {"environment": ..., "network": ...})
  * and found in the project folder or among the libraries the build registered.
@@ -255,6 +257,8 @@ struct Options final
     fs::path from;
     /** @brief transfer: the checkpoint read the observation of the game, which compute.json now computes. */
     bool sameInputs = false;
+    /** @brief transfer --same-inputs: the project the model comes from, when this game no longer writes what it saw. */
+    fs::path former;
     bool acceptUnseen = false;
     /** @brief improve: the algorithm that goes on, and a training.json that holds its settings. */
     std::string improveAlgorithm;
@@ -394,6 +398,7 @@ constexpr OptionScope OptionScopes[] = {
     {"--xray", EvalCommand | TimelineCommand},
     {"--from", TransferCommand},
     {"--same-inputs", TransferCommand},
+    {"--former", TransferCommand},
     {"--accept-unseen", TransferCommand},
     {"--algorithm", ImproveCommand},
     {"--settings", ImproveCommand},
@@ -615,6 +620,10 @@ Options ParseOptions(int argc, char** argv)
         {
             options.from = argv[++index];
         }
+        else if (argument == "--former")
+        {
+            options.former = argv[++index];
+        }
         else if (argument == "--algorithm")
         {
             options.improveAlgorithm = argv[++index];
@@ -659,8 +668,8 @@ Options ParseOptions(int argc, char** argv)
     if (options.model == "BEST") options.best = true;
     if (options.command == "transfer" && options.from.empty())
         throw UsageError("transfer takes --from FILE");
-    if (!options.sameInputs && (options.acceptUnseen || (options.command == "transfer" && options.episodes)))
-        throw UsageError("--accept-unseen and --episodes go with transfer --same-inputs");
+    if (!options.sameInputs && (options.acceptUnseen || !options.former.empty() || (options.command == "transfer" && options.episodes)))
+        throw UsageError("--former, --accept-unseen and --episodes go with transfer --same-inputs");
     if (options.xray && options.command == "eval" && !options.replay)
         throw UsageError("--xray goes with --replay: the X-ray is recorded beside the replay");
     if (options.historyKeep && options.historyEvery == 0)
@@ -712,7 +721,7 @@ void PrintUsage(std::ostream& stream)
               "ppokit-run demonstrate --project DIR [--episodes N] [--seed S] [--name NAME] [--best | --model ROLE | --policy FILE] [--reward-weights FILE]\n"
               "ppokit-run improve --project DIR [--algorithm sac|ppo] [--settings FILE] [--best | --policy FILE] [--reward-weights FILE]\n"
               "ppokit-run timeline --project DIR [--suite NAME] [--episodes E] [--xray]\n"
-              "ppokit-run transfer --project DIR --from FILE [--same-inputs [--episodes N] [--accept-unseen]]\n"
+              "ppokit-run transfer --project DIR --from FILE [--same-inputs [--former DIR] [--episodes N] [--accept-unseen]]\n"
               "ppokit-run bench --project DIR [--updates N] [--threads auto|N] [--json FILE]\n"
               "train, eval, play, timeline, demonstrate, improve: [--control PORT/SESSION] from the Studio\n";
     tools::PrintToolUsage(stream);
@@ -4901,6 +4910,75 @@ private:
     std::size_t step_ = 0;
 };
 
+/** @brief The project a model comes from, whose game wrote or computed what this model saw. */
+struct FormerGame final
+{
+    schema::Project project;
+    compute::ProjectTask task;
+    std::shared_ptr<environment::EnvironmentLibrary const> library;
+
+    explicit FormerGame(fs::path const& folder)
+        : project(schema::LoadProject(folder)), task(compute::LoadProjectTask(project)),
+          library(compute::OpenEnvironment(project, task, RequireLibrary(project, project.environmentLibrary, "environment")))
+    {
+    }
+};
+
+/** @brief The network reads and commands the same thing in both tasks, whatever makes the observation. */
+bool SameConvention(schema::TaskSchema former, schema::TaskSchema task)
+{
+    former.computation = task.computation;
+    return schema::SemanticHash(former) == schema::SemanticHash(task);
+}
+
+/** @brief One of the two games of a comparison, with an agent of its own. */
+struct ComparedGame final
+{
+    ComparedGame(std::shared_ptr<environment::EnvironmentLibrary const> const& library, fs::path const& root, std::uint32_t seed,
+        schema::TaskSchema const& task, Actor& played)
+        : environment(library, root, seed), signals(library->Info(), task), observers(task, {}, library->Info().agentCapacity, seed), actor(played)
+    {
+    }
+
+    environment::Environment environment;
+    StepSignals signals;
+    runtime::ObserverSet observers;
+    Actor& actor;
+};
+
+/** @throws std::runtime_error at the first value of the observation whose bits differ. */
+void RequireSameRow(std::vector<float> const& former, std::vector<float> const& now, std::uint64_t state)
+{
+    for (std::size_t value = 0; value < former.size(); ++value)
+        if (std::memcmp(&former[value], &now[value], sizeof(float)) != 0)
+            throw std::runtime_error("the value " + std::to_string(value) + " of the observation differs at state " + std::to_string(state)
+                + ": the former game shows " + std::to_string(former[value]) + ", this one " + std::to_string(now[value]));
+}
+
+/** @brief One episode of both games, already reset, with the same decisions. */
+void PlayBeside(ComparedGame& former, ComparedGame& now, std::uint64_t& states)
+{
+    for (ComparedGame* game : {&former, &now})
+    {
+        game->actor.Enter(game->environment, game->signals);
+        game->actor.StartEpisode();
+    }
+    RequireSameRow(former.signals.current, now.signals.current, ++states);
+    for (std::uint64_t step = 0;; ++step)
+    {
+        if (step == MaximumEvaluationSteps) throw std::runtime_error("an episode exceeded " + std::to_string(MaximumEvaluationSteps) + " steps");
+        former.actor.Act(former.signals);
+        now.actor.Act(now.signals);
+        runtime::StepEnd const end = former.signals.Step(former.environment, former.observers);
+        if (now.signals.Step(now.environment, now.observers) != end)
+            throw std::runtime_error("one of the two games ends alone after state " + std::to_string(states));
+        RequireSameRow(former.signals.observation, now.signals.observation, ++states);
+        if (runtime::EndsEpisode(end)) return;
+        former.signals.Advance();
+        now.signals.Advance();
+    }
+}
+
 /**
  * @brief Plays `policy` in the game with both observations side by side.
  * @throws std::runtime_error when a value differs, or when a side of the computation was not played and nobody accepted it.
@@ -4908,11 +4986,17 @@ private:
 void RequireSameInputs(RunSetup const& setup, Options const& options, fs::path const& policy)
 {
     compute::ProjectTask const task = compute::LoadProjectTask(setup.project);
-    auto const comparison = std::make_shared<compute::InputComparison>(task);
+    std::optional<FormerGame> const former = options.former.empty() ? std::nullopt : std::make_optional<FormerGame>(options.former);
+    auto const comparison = std::make_shared<compute::InputComparison>(
+        former ? compute::InputComparison::SidesOnly(task) : compute::InputComparison(task));
     auto const library = compute::OpenEnvironment(setup.project, task,
         RequireLibrary(setup.project, setup.project.environmentLibrary, "environment"), comparison);
     std::unique_ptr<Actor> const agent = OpenActor(setup, policy, artifacts::Sha256OfFile(policy));
     DisturbedActor disturbed(*agent, setup.task);
+    std::unique_ptr<Actor> const formerAgent = former ? OpenActor(setup, policy, artifacts::Sha256OfFile(policy)) : nullptr;
+    std::optional<DisturbedActor> formerDisturbed;
+    if (former) formerDisturbed.emplace(*formerAgent, setup.task);
+    std::uint64_t states = 0;
     std::vector<runtime::OrchestrationStage> stages(1);
     if (setup.project.HasDeclaredCurriculum())
         stages = runtime::LoadOrchestrationPlan(setup.project.root / setup.project.externalCurriculum).stages;
@@ -4928,6 +5012,28 @@ void RequireSameInputs(RunSetup const& setup, Options const& options, fs::path c
             Actor& actor = round % 2 == 0 ? *agent : static_cast<Actor&>(disturbed);
             bool const learning = round >= 2;
             std::uint32_t const seed = setup.settings.seed + 15'485'863U;
+            if (former)
+            {
+                ComparedGame before(former->library, former->project.root, seed, former->task.effective,
+                    round % 2 == 0 ? *formerAgent : static_cast<Actor&>(*formerDisturbed));
+                ComparedGame now(library, setup.project.root, seed, setup.task, actor);
+                for (ComparedGame* game : {&before, &now})
+                {
+                    game->environment.SetLearning(learning);
+                    if (!stage.name.empty()) game->environment.ApplyCurriculumStage(stage.name, stage.payload);
+                }
+                for (std::uint32_t episode = 0; episode < episodes; ++episode)
+                {
+                    for (ComparedGame* game : {&before, &now})
+                    {
+                        if (learning) game->signals.Reset(game->environment);
+                        else game->environment.ResetEvaluation(seed + episode, episode, episodes, game->signals.current.data(),
+                            game->signals.currentAvailable.data(), game->signals.World());
+                    }
+                    PlayBeside(before, now, states);
+                }
+                continue;
+            }
             environment::Environment environment(library, setup.project.root, seed);
             environment.SetLearning(learning);
             if (!stage.name.empty()) environment.ApplyCurriculumStage(stage.name, stage.payload);
@@ -4940,7 +5046,8 @@ void RequireSameInputs(RunSetup const& setup, Options const& options, fs::path c
             }
         }
     }
-    std::cout << "The computed observation has the same bits as the game's on " << comparison->States() << " states.\n";
+    std::cout << "The computed observation has the same bits as the " << (former ? "former " : "") << "game's on "
+              << (former ? states : comparison->States()) << " states.\n";
     std::vector<std::string> const unseen = comparison->Unseen();
     if (unseen.empty()) return;
     std::cout << "Never played, so not compared:\n";
@@ -4965,8 +5072,14 @@ int Transfer(RunSetup const& setup, Options const& options)
     {
         if (setup.project.compute.empty())
             throw std::runtime_error("--same-inputs is for a project that computes its observation: project.json has no \"compute\"");
-        if (header.identity.semanticHash != schema::SemanticHash(schema::LoadTaskSchema(setup.project.Task())))
-            throw std::runtime_error(source.string() + ": it was not trained on the observation this game writes: --same-inputs has nothing to compare");
+        schema::TaskSchema const seen = options.former.empty() ? schema::LoadTaskSchema(setup.project.Task())
+                                                               : compute::LoadProjectTask(schema::LoadProject(options.former)).effective;
+        if (header.identity.semanticHash != schema::SemanticHash(seen))
+            throw std::runtime_error(source.string() + (options.former.empty()
+                ? ": it was not trained on the observation this game writes. --former DIR compares with the project it comes from"
+                : ": it was not trained on the observation of " + options.former.string()));
+        if (!options.former.empty() && !SameConvention(seen, setup.task))
+            throw std::runtime_error("the observation or the actions of " + options.former.string() + " are not those of this project");
         semantics = schema::SemanticHash(setup.task);
         // Compared under another name: a program stopped before the end leaves no model that looks approved.
         fs::path const candidate = fs::path(target).concat(".unproven");

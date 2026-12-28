@@ -12,6 +12,7 @@
 #include "ppokit/tools/policy_export.hpp"
 
 #include "policy_export_companions.hpp"
+#include "policy_export_observation.hpp"
 
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/sha256.hpp"
@@ -35,6 +36,7 @@ namespace {
 
 using detail::AsFloating;
 using detail::InComment;
+using detail::PolicyDoubleLiteral;
 using detail::Replaced;
 using detail::UpperCase;
 
@@ -619,18 +621,6 @@ constexpr char ContractionRestore[] = R"(
 
 // --- Literals and names ----------------------------------------------------------------------
 
-/** @brief A C literal that reads back as the finite double `value`. */
-std::string DoubleLiteral(double value, std::string const& what)
-{
-    if (!std::isfinite(value))
-    {
-        throw PolicyExportError("export: " + what + " is not a finite number");
-    }
-    char text[64];
-    std::snprintf(text, sizeof(text), "%.*g", DoubleDigits, value);
-    return AsFloating(text);
-}
-
 bool IsSetBlock(BlockSpec const& block) noexcept
 {
     return block.output.kind == graph::SignalKind::Set;
@@ -712,6 +702,11 @@ public:
             EmitBlock(index);
         }
         EmitAction();
+        if (model_.computation != nullptr)
+        {
+            observation_ = detail::WriteObservationSource(*model_.computation, *model_.task, lower_);
+            cost_.observation = observation_.operations;
+        }
         CountSurroundings();
         std::ostringstream header;
         WriteIntroduction(header);
@@ -1290,7 +1285,7 @@ private:
         }
         heads::ComponentActivity const& activity = found->second;
         return "(double)observation[" + Count(activity.feature) + "] " + (activity.above ? ">" : "<=") + " "
-            + DoubleLiteral(activity.threshold, "an activity threshold");
+            + PolicyDoubleLiteral(activity.threshold, "an activity threshold");
     }
 
     static std::string LowerBound(schema::ActionGroup const& group)
@@ -1516,6 +1511,7 @@ private:
     {
         cost_.stateBytes = std::max<std::size_t>(memorySize_, 1) * FloatBytes;
         cost_.stackBytes += (memorySize_ + model_.task->actionSize) * FloatBytes;
+        cost_.constantBytes += observation_.places.size() * IndexBytes;
         cost_.constantBytes += model_.task->actionSize * FloatBytes;
         if (squashed_ != 0)
         {
@@ -1555,7 +1551,7 @@ private:
             << " *     #include \"this header\"\n"
             << " * then, with one " << lower_ << "_state per agent:\n"
             << " *     " << lower_ << "_reset(&state);                       at the start of every episode\n"
-            << " *     " << lower_ << "_act(&state, observation, action);    once per step\n"
+            << ObserveUse() << " *     " << lower_ << "_act(&state, observation, action);    once per step\n"
             << " * The action is the deterministic one (the mode of the distribution), as ppokit-run play.\n"
             << " * Needs the C99 standard headers only (link with -lm); allocates nothing.\n *\n"
             << " * " << lower_ << "_act returns " << upper_ << "_OK, or refuses what the training refuses and says why: then\n"
@@ -1568,10 +1564,38 @@ private:
             << " * Clang and MSVC; with another compiler, or a build that asks for the fusion (-ffp-contract=fast),\n"
             << " * pass -ffp-contract=off or its equivalent. GCC may round a function of a constant better than\n"
             << " * the library does: -fno-builtin removes this last difference.\n *\n";
+        WriteSignalNames(out);
         WriteObservationNames(out);
         WriteActionNames(out);
         WriteNormalizationNote(out);
         out << " */\n";
+    }
+
+    bool Computes() const noexcept { return model_.computation != nullptr; }
+
+    std::string ObserveUse() const
+    {
+        return Computes() ? " *     " + lower_ + "_observe(signals, observation);        once per step, from the values below\n" : "";
+    }
+
+    /** @brief The values to read in the game, when the header computes the observation from them. */
+    void WriteSignalNames(std::ostream& out) const
+    {
+        if (!Computes())
+        {
+            return;
+        }
+        out << " * Signals: " << observation_.signals << " values, in double, for " << lower_ << "_observe.\n" << observation_.signalNames;
+        std::string kept;
+        for (compute::OutputGroup const& group : model_.computation->groups)
+        {
+            kept += group.native ? (kept.empty() ? "" : ", ") + InComment(group.name) : "";
+        }
+        if (!kept.empty())
+        {
+            out << " * It writes the computed values of the observation. Write these groups yourself: " << kept << ".\n";
+        }
+        out << " *\n";
     }
 
     void WriteObservationNames(std::ostream& out) const
@@ -1669,6 +1693,7 @@ private:
             << "#ifndef " << upper_ << "_POLICY_H\n#define " << upper_ << "_POLICY_H\n\n"
             << "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n"
             << "/* Values of an observation, of an action, and of the memory of the recurrent blocks. */\n"
+            << (Computes() ? "#define " + upper_ + "_SIGNAL_SIZE " + std::to_string(observation_.signals) + "\n" : "")
             << "#define " << upper_ << "_OBSERVATION_SIZE " << model_.task->observation.size << "\n"
             << "#define " << upper_ << "_ACTION_SIZE " << model_.task->actionSize << "\n"
             << "#define " << upper_ << "_MEMORY_SIZE " << memorySize_ << "\n\n"
@@ -1685,13 +1710,40 @@ private:
             << "];\n} " << lower_ << "_state;\n\n"
             << "/* Forgets the episode: call it before the first step of every episode. */\n"
             << "void " << lower_ << "_reset(" << lower_ << "_state* state);\n\n"
-            << "/* One decision: reads " << upper_ << "_OBSERVATION_SIZE values, writes " << upper_
+            << ObserveDeclaration() << "/* One decision: reads " << upper_ << "_OBSERVATION_SIZE values, writes " << upper_
             << "_ACTION_SIZE values, returns\n   " << upper_ << "_OK or why it refused. */\n"
             << "int " << lower_ << "_act(" << lower_ << "_state* state, const float* observation, float* action);\n\n"
             << "/* In the test file written beside this header, for a program that compiles it too: the number of\n"
                "   checks that failed, and the largest difference on a continuous action. */\n"
             << "int " << lower_ << "_self_test(float* largest_difference);\n\n"
             << "#ifdef __cplusplus\n}\n#endif\n\n#endif /* " << upper_ << "_POLICY_H */\n\n";
+    }
+
+    std::string ObserveSignature() const { return "int " + lower_ + "_observe(const double* signals, float* observation)"; }
+
+    std::string ObserveDeclaration() const
+    {
+        return Computes() ? "/* The observation of a decision, computed from " + upper_ + "_SIGNAL_SIZE values of the game. Returns\n   " + upper_
+                + "_BAD_INPUT, and writes nothing, when a computed value is not a finite number"
+                + (observation_.checks.empty() ? "" : ",\n   or when a flag or a category is not one of its whole numbers") + ". */\n" + ObserveSignature() + ";\n\n"
+            : "";
+    }
+
+    /** @brief The computation, then its values at their places: compute::Runner::Run. */
+    void WriteObserve(std::ostream& out) const
+    {
+        std::size_t const size = observation_.places.size();
+        out << observation_.helper << "/* Where each computed value goes in the observation. */\n"
+            << "static const size_t " << Name("computed_at") << "[" << size << "] = {";
+        for (std::size_t value = 0; value < size; ++value)
+        {
+            out << (value % LiteralsPerLine == 0 ? "\n    " : " ") << Count(observation_.places[value]) << (value + 1 == size ? "" : ",");
+        }
+        out << "\n};\n\n" << ObserveSignature() << "\n{\n    int status = " << upper_ << "_BAD_INPUT;\n" << (observation_.signals == 0 ? "    (void)signals;\n" : "")
+            << observation_.statements << "    if (" << observation_.checks << Name("finite") << "(computed, " << Count(size) << ")) {\n"
+            << "        for (size_t value = 0U; value < " << Count(size) << "; ++value) {\n"
+            << "            observation[" << Name("computed_at") << "[value]] = computed[value];\n        }\n"
+            << "        status = " << upper_ << "_OK;\n    }\n    return status;\n}\n\n";
     }
 
     std::string Helpers() const
@@ -1753,21 +1805,21 @@ private:
     std::string CenterLiteral(std::size_t value) const
     {
         std::size_t const feature = TransformOf(value);
-        return DoubleLiteral(feature == core::ObservationNormalizationSpec::Raw ? 0.0 : model_.normalizer->Center(feature),
+        return PolicyDoubleLiteral(feature == core::ObservationNormalizationSpec::Raw ? 0.0 : model_.normalizer->Center(feature),
             "a normalization center");
     }
 
     std::string ScaleLiteral(std::size_t value) const
     {
         std::size_t const feature = TransformOf(value);
-        return DoubleLiteral(feature == core::ObservationNormalizationSpec::Raw ? 1.0 : model_.normalizer->Scale(feature),
+        return PolicyDoubleLiteral(feature == core::ObservationNormalizationSpec::Raw ? 1.0 : model_.normalizer->Scale(feature),
             "a normalization scale");
     }
 
     std::string ClipLiteral(std::size_t value) const
     {
         std::size_t const feature = TransformOf(value);
-        return DoubleLiteral(
+        return PolicyDoubleLiteral(
             feature == core::ObservationNormalizationSpec::Raw ? 0.0 : model_.normalizer->Spec().features[feature].clip,
             "a normalization clip");
     }
@@ -1823,6 +1875,10 @@ private:
         out << "};\n\n"
             << "void " << lower_ << "_reset(" << lower_ << "_state* state)\n{\n"
             << "    (void)memset(state->memory, 0, sizeof(state->memory));\n}\n\n";
+        if (Computes())
+        {
+            WriteObserve(out);
+        }
         WriteAct(out);
         out << ContractionRestore << "\n#endif /* " << upper_ << "_IMPLEMENTATION_DONE */\n#endif /* "
             << upper_ << "_IMPLEMENTATION */\n";
@@ -1887,6 +1943,7 @@ private:
     /** @brief Values of the memory given to the recurrent blocks so far: the place of the next one. */
     std::size_t memorySize_ = 0;
     PolicyExportCost cost_;
+    detail::ObservationSource observation_;
     bool usesDense_ = false;
     bool usesLayerNorm_ = false;
     bool usesEmbedding_ = false;
@@ -1942,6 +1999,8 @@ PolicyExportModel ModelOf(PolicyExportSetup const& setup)
     model.policySha256 = artifacts::Sha256OfFile(setup.policyFile);
     model.update = artifacts::ReadArtifactHeader(setup.policyFile).updates;
     model.prefix = setup.prefix;
+    // Every group left "native": there is nothing to compute.
+    model.computation = setup.computation != nullptr && !setup.computation->outputs.empty() ? setup.computation : nullptr;
     return model;
 }
 
@@ -1956,9 +2015,14 @@ PolicyExportFiles FilesOf(PolicyExportModel const& model, std::string const& hea
     files.header = writer.Write();
     files.cost = writer.Cost();
     detail::PolicyTestSequence const sequence = detail::DrawTestSequence(model, decide);
+    detail::ObservationTestSequence computed;
+    if (model.computation != nullptr)
+    {
+        computed = detail::DrawObservationSequence(*model.computation);
+    }
     files.testDecisions = sequence.steps;
-    files.test = detail::PolicyTestSource(model, headerName, sequence);
-    files.report = detail::PolicyReport(model, headerName, files.cost, sequence);
+    files.test = detail::PolicyTestSource(model, headerName, sequence, computed);
+    files.report = detail::PolicyReport(model, headerName, files.cost, sequence, computed);
     return files;
 }
 
@@ -2053,6 +2117,17 @@ std::string detail::PolicyFloatLiteral(float value, std::string const& what)
         throw PolicyExportError("export: " + what + ": the literal " + text + " does not read back as the same float");
     }
     return detail::AsFloating(text) + "f";
+}
+
+std::string detail::PolicyDoubleLiteral(double value, std::string const& what)
+{
+    if (!std::isfinite(value))
+    {
+        throw PolicyExportError("export: " + what + " is not a finite number");
+    }
+    char text[64];
+    std::snprintf(text, sizeof(text), "%.*g", DoubleDigits, value);
+    return AsFloating(text);
 }
 
 std::string detail::Replaced(std::string text, std::string const& mark, std::string const& by)

@@ -41,16 +41,16 @@ public:
     }
 
     /** @brief A flight of the training: a new start each time. */
-    void Reset(float* observation, float* world) { Start(seeds_(), observation, world); }
+    void Reset(float* /*observation*/, float* world) { Start(seeds_(), world); }
 
     /** @brief A flight of an exam: its start depends on the seed and on its place, on nothing else. */
-    void ResetEvaluation(std::uint32_t seed, std::uint32_t episode, std::uint32_t /*episodes*/, float* observation, float* world)
+    void ResetEvaluation(std::uint32_t seed, std::uint32_t episode, std::uint32_t /*episodes*/, float* /*observation*/, float* world)
     {
-        Start(1000003ULL * seed + episode, observation, world);
+        Start(1000003ULL * seed + episode, world);
     }
 
     /** @brief One decision, 0.2 s of flight: move the booster, give the rewards, say if it is over. */
-    StepEnd Step(float const* action, float* observation, float* world, double* rewards)
+    StepEnd Step(float const* action, float* /*observation*/, float* world, double* rewards)
     {
         double const motor = 0.95 * static_cast<double>(static_cast<int>(action[0])); // times its weight: 0, 0.95 or 1.9
         double const steer = 18.0 * static_cast<double>(static_cast<int>(action[1]) - 1); // -18, 0 or 18 degrees/s2
@@ -81,7 +81,7 @@ public:
         rewards[1] = weights_[1] * (over && !caught_ ? -2.0 - std::min(12.0, 0.5 * harm) : 0.0);
         rewards[2] = weights_[2] * Path();
 
-        Show(observation, world);
+        Show(world);
         if (over) return StepEnd::Terminated;
         return steps_ == StepLimit ? StepEnd::Truncated : StepEnd::Running;
     }
@@ -92,6 +92,29 @@ public:
         metrics[1] = std::abs(side_);
         metrics[2] = std::abs(speed_);
         metrics[3] = 100.0 * fuel_ / Tank;
+    }
+
+    /** @brief What the game knows, in its own units. compute.json makes what the agent sees from it: draw it in Studio. */
+    static void Describe(ppokit::signals::Catalog& signals)
+    {
+        signals.Vector("position", 2, "m").Names({"side", "height"}).Help("From the middle of the arms");
+        signals.Vector("speed", 2, "m/s").Names({"side", "vertical"}).Help("Vertical: negative when it falls");
+        signals.Number("tilt", "degrees").Help("From upright, positive to the right");
+        signals.Number("tilt_rate", "degrees/s");
+        signals.Number("thrust").Help("Times its weight");
+        signals.Number("fuel", "s").Help("Seconds of motor left, at a thrust equal to the weight");
+    }
+
+    void Write(ppokit::signals::Writer& out) const
+    {
+        double const position[]{side_, height_};
+        double const speed[]{sideSpeed_, speed_};
+        out.Vector("position", position, 2);
+        out.Vector("speed", speed, 2);
+        out.Number("tilt", tilt_);
+        out.Number("tilt_rate", tiltRate_);
+        out.Number("thrust", thrust_);
+        out.Number("fuel", fuel_);
     }
 
     void SetWeights(double const* weights) { std::copy_n(weights, weights_.size(), weights_.begin()); }
@@ -167,7 +190,7 @@ private:
         return low + (high - low) * static_cast<double>(random_() >> 11U) * (1.0 / 9007199254740992.0);
     }
 
-    void Start(std::uint64_t seed, float* observation, float* world)
+    void Start(std::uint64_t seed, float* world)
     {
         random_.seed(seed);
         double const way = Between(-1.0, 1.0) < 0.0 ? -1.0 : 1.0;
@@ -203,20 +226,12 @@ private:
         time_ = 0.0;
         end_ = 0.0;
         caught_ = false;
-        Show(observation, world);
+        Show(world);
     }
 
     /** @brief What the agent sees, brought near [-1, 1]; and what the picture shows. */
-    void Show(float* observation, float* world) const
+    void Show(float* world) const
     {
-        observation[0] = static_cast<float>(std::clamp(side_ / 40.0, -2.0, 2.0));
-        observation[1] = static_cast<float>(std::sqrt(std::max(height_, 0.0)) / 20.0);
-        observation[2] = static_cast<float>(sideSpeed_ / 10.0);
-        observation[3] = static_cast<float>(speed_ / 30.0);
-        observation[4] = static_cast<float>(tilt_ / 45.0);
-        observation[5] = static_cast<float>(tiltRate_ / 30.0);
-        observation[6] = static_cast<float>(thrust_ / 2.0);
-        observation[7] = static_cast<float>(fuel_ / Tank);
         if (world == nullptr) return; // Nobody watches.
         std::array<double, WorldSize> const shown{
             side_, height_, sideSpeed_, speed_, tilt_, tiltRate_, thrust_, wind_, end_, time_, fuel_ / Tank};

@@ -6,6 +6,8 @@
  */
 #include "policy_export_companions.hpp"
 
+#include "policy_export_observation.hpp"
+
 #include "ppokit/heads/action_distribution.hpp"
 #include "ppokit/schema/action_commands.hpp"
 
@@ -16,12 +18,14 @@
 #include <random>
 #include <sstream>
 #include <string_view>
+#include <type_traits>
 
 namespace ppokit::tools {
 
 namespace {
 
 using detail::Decide;
+using detail::ObservationTestSequence;
 using detail::PolicyTestSequence;
 using schema::BlockSpec;
 using schema::BlockType;
@@ -272,15 +276,20 @@ bool Varies(std::vector<float> const& actions, std::size_t size)
     return false;
 }
 
+std::string Literal(float value) { return detail::PolicyFloatLiteral(value, "the test"); }
+std::string Literal(double value) { return detail::PolicyDoubleLiteral(value, "the test"); }
+
+template<typename Value>
 void WriteTable(std::ostream& out, std::string const& name, std::string const& rowSize, std::size_t columns,
-    std::vector<float> const& values)
+    std::vector<Value> const& values)
 {
-    out << "static const float " << name << "[" << TestSteps << "][" << rowSize << "] = {";
+    out << "static const " << (std::is_same_v<Value, float> ? "float " : "double ") << name << "[" << values.size() / columns << "][" << rowSize
+        << "] = {";
     for (std::size_t index = 0; index < values.size(); ++index)
     {
         std::size_t const column = index % columns;
         out << (column == 0 ? "\n    {" : "") << (column != 0 && column % ValuesPerLine == 0 ? "\n     " : "")
-            << (column == 0 ? "" : " ") << detail::PolicyFloatLiteral(values[index], "the test")
+            << (column == 0 ? "" : " ") << Literal(values[index])
             << (column + 1 < columns ? "," : index + 1 < values.size() ? "}," : "}");
     }
     out << "\n};\n";
@@ -385,7 +394,7 @@ int @p_self_test(float* largest_difference)
     int failures;
     *largest_difference = 0.0f;
     failures = @p_test_refusals();
-@call    return failures;
+@observe@call    return failures;
 }
 
 #ifndef @P_TEST_NO_MAIN
@@ -393,11 +402,44 @@ int main(void)
 {
     float difference = 0.0f;
     const int failures = @p_self_test(&difference);
-    (void)printf("%s: @s decisions and 2 refusals, %d failed, largest difference %g\n",
+    (void)printf("%s: @s decisions@rows and 2 refusals, %d failed, largest difference %g\n",
         (failures == 0) ? "OK" : "FAILED", failures, (double)difference);
     return (failures == 0) ? 0 : 1;
 }
 #endif
+)";
+
+constexpr char TestObserve[] = R"(
+/* The observations of the training library, computed again: how many are refused or different. */
+static int @p_test_observe(float* largest_difference)
+{
+    int failures = 0;
+    float largest = *largest_difference;
+    for (size_t row = 0U; row < @mU; ++row) {
+        float observation[@P_OBSERVATION_SIZE];
+        bool same;
+        for (size_t value = 0U; value < (size_t)@P_OBSERVATION_SIZE; ++value) {
+            observation[value] = 0.0f;
+        }
+        same = @p_observe(@p_test_signals[row], observation) == @P_OK;
+        for (size_t value = 0U; value < @nU; ++value) {
+            const float expected = @p_test_computed[row][value];
+            const float difference = fabsf(observation[@p_test_computed_at[value]] - expected);
+            const float size = fabsf(expected);
+            if (!(difference <= (@P_TEST_TOLERANCE * ((size > 1.0f) ? size : 1.0f)))) {
+                same = false;
+            }
+            if (difference > largest) {
+                largest = difference;
+            }
+        }
+        if (!same) {
+            ++failures;
+        }
+    }
+    *largest_difference = largest;
+    return failures;
+}
 )";
 
 std::string Grouped(std::uint64_t value)
@@ -485,11 +527,15 @@ PolicyTestSequence detail::DrawTestSequence(PolicyExportModel const& model, Deci
 }
 
 std::string detail::PolicyTestSource(PolicyExportModel const& model, std::string const& headerName,
-    PolicyTestSequence const& sequence)
+    PolicyTestSequence const& sequence, ObservationTestSequence const& computed)
 {
     std::string const upper = UpperCase(model.prefix);
     // One pass: what is put in, such as a file name, is not looked at again.
+    std::string const rows = std::to_string(computed.steps);
     std::map<std::string, std::string> const marks = {
+        {"@observe", computed.steps == 0 ? "" : "    failures += " + model.prefix + "_test_observe(largest_difference);\n"},
+        {"@rows", computed.steps == 0 ? "" : ", " + rows + " computed observations"}, {"@m", rows},
+        {"@n", std::to_string(computed.steps == 0 ? 0 : computed.values.size() / computed.steps)},
         {"@call", sequence.steps == 0 ? "" : "    failures += " + model.prefix + "_test_decisions(largest_difference);\n"},
         {"@h", headerName}, {"@t", StemOf(headerName) + "_test"}, {"@s", std::to_string(sequence.steps)},
         {"@e", std::to_string(sequence.episodeSteps)}, {"@p", model.prefix}, {"@P", upper}};
@@ -518,6 +564,18 @@ std::string detail::PolicyTestSource(PolicyExportModel const& model, std::string
         }
         out << "};\n" << expand(TestReplay);
     }
+    if (computed.steps != 0)
+    {
+        std::vector<std::size_t> const places = WriteObservationSource(*model.computation, *model.task, model.prefix).places;
+        WriteTable(out, model.prefix + "_test_signals", upper + "_SIGNAL_SIZE", computed.signals.size() / computed.steps, computed.signals);
+        WriteTable(out, model.prefix + "_test_computed", std::to_string(places.size()), places.size(), computed.values);
+        out << "static const size_t " << model.prefix << "_test_computed_at[" << places.size() << "] = {";
+        for (std::size_t value = 0; value < places.size(); ++value)
+        {
+            out << (value == 0 ? "" : value % ValuesPerLine == 0 ? ",\n    " : ", ") << places[value] << "U";
+        }
+        out << "};\n" << expand(TestObserve);
+    }
     out << expand(TestRefusal);
     return out.str();
 }
@@ -533,7 +591,7 @@ std::vector<MisraDeviation> const& PolicyExportDeviations()
 }
 
 std::string detail::PolicyReport(PolicyExportModel const& model, std::string const& headerName,
-    PolicyExportCost const& cost, PolicyTestSequence const& sequence)
+    PolicyExportCost const& cost, PolicyTestSequence const& sequence, ObservationTestSequence const& computed)
 {
     PolicyExportOperations const total = cost.Total();
     std::string const test = StemOf(headerName) + "_test.c";
@@ -567,7 +625,22 @@ std::string detail::PolicyReport(PolicyExportModel const& model, std::string con
         out << ", except " << Grouped(cost.doubleOperations)
             << " in `double` for the observation normalization: slower on a processor without\ndouble precision (a Cortex-M4, for instance)";
     }
-    out << ".\n\n## Check it on your board\n\n`" << test << "` ";
+    out << ".\n\n";
+    if (model.computation != nullptr)
+    {
+        out << "## The observation\n\n`" << model.prefix << "_observe` computes it from the signals of the game, in `double`: at most "
+            << Grouped(cost.observation.additions) << " additions, " << Grouped(cost.observation.multiplications) << " multiplications, "
+            << Grouped(cost.observation.divisions) << " divisions.\nLibrary calls: " << FunctionsOf(cost.observation) << ".\n\n";
+    }
+    out << "## Check it on your board\n\n`" << test << "` ";
+    if (computed.steps != 0)
+    {
+        out << "computes " << computed.steps << " observations again from drawn signals, and compares them with those of the\ntraining library. It ";
+    }
+    else if (model.computation != nullptr)
+    {
+        out << "does not check `" << model.prefix << "_observe`: no signals drawn gave an observation to compare. It ";
+    }
     if (sequence.steps != 0)
     {
         out << "replays " << sequence.steps << " decisions of the training library, then checks that wrong observations are refused.\n";

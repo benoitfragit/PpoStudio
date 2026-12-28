@@ -2,9 +2,7 @@
   "schema": "ppokit.task/1",
   "name": "lander",
   "namespace": "lander",
-  "observation": {
-    "ship": { "fields": ["height", "speed", "fuel"] }
-  },
+  "observation": {},
   "actions": {
     "motor": { "head": "categorical", "names": ["motor"], "categories": 2 }
   },

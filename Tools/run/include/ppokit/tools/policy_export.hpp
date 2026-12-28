@@ -52,6 +52,11 @@
  * the block (PolicyExportError). The critic is never exported: a team exports the actor one
  * agent runs, with one state per agent.
  *
+ * A project that computes its observation (compute.json) exports the computation too: `<prefix>_observe` turns
+ * the signals of the game, named in the header, into the observation `<prefix>_act` takes. It repeats the
+ * operations of ppokit/compute/operations.hpp in their order and their precision, and leaves alone the groups the
+ * game writes itself.
+ *
  * Refusals: `<prefix>_act` refuses what the training refuses and returns why: an observation value
  * that is not finite, a value of an embedding that is not the number of a category, a mask that
  * allows no category (`_BAD_INPUT`), a head output that is not finite (`_BAD_OUTPUT`). The action
@@ -66,6 +71,7 @@
  */
 #pragma once
 
+#include "ppokit/compute/recipe.hpp"
 #include "ppokit/core/observation_normalizer.hpp"
 #include "ppokit/core/ppo_settings.hpp"
 #include "ppokit/graph/graph.hpp"
@@ -122,6 +128,8 @@ struct PolicyExportModel final
     heads::ActionHeads heads;
     /** @brief The normalization of the model, with its published statistics; null: none. */
     core::ObservationNormalizer const* normalizer = nullptr;
+    /** @brief What computes the observation from the signals of the game; null: the game writes it. */
+    compute::Recipe const* computation = nullptr;
     /** @brief Identity written in the header: SHA-256 of the policy file and its update. */
     std::string policySha256;
     std::uint64_t update = 0;
@@ -164,6 +172,8 @@ struct PolicyExportCost final
     std::vector<Block> blocks;
     /** @brief Operations in double: those of the observation normalization. */
     std::uint64_t doubleOperations = 0;
+    /** @brief The computation of the observation, in `<prefix>_observe`: in double too. */
+    PolicyExportOperations observation;
     /** @brief Constant tables (they can stay in flash), the state of one agent, the arrays of one decision. */
     std::uint64_t constantBytes = 0;
     std::uint64_t stateBytes = 0;
@@ -206,9 +216,11 @@ std::vector<MisraDeviation> const& PolicyExportDeviations();
 /** @brief A project and one of its policy files: what `ppokit-run export` exports. */
 struct PolicyExportSetup final
 {
-    /** @brief task.json and network.json of the project; must outlive the call only. */
+    /** @brief What the networks read and network.json; must outlive the call only. */
     schema::TaskSchema const* task = nullptr;
     schema::BlockGraphSchema const* graphs = nullptr;
+    /** @brief compute.json of the project, which gives `task` its observation; null without one. */
+    compute::Recipe const* computation = nullptr;
     /** @brief PPO settings of training.json (defaults without one), as the network DLL reads them. */
     core::PpoSettings settings;
     /** @brief training.json "sequence_length"; used to build a team learner with memory. */

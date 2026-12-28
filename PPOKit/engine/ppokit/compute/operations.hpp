@@ -26,6 +26,8 @@
  * | less, less_equal, greater | 1 or 0 | 0 as soon as one side is NaN |
  * | clamp | b when a < b, else c when c < a, else a | NaN stays NaN; b wins when b > c |
  * | choose | b when a is not 0, else c | the side that is not chosen is not computed |
+ * | atan2 | the angle whose sine goes with a and cosine with b, in [-pi, pi] | 0 for 0 and 0; the sign of a zero counts |
+ * | minimum, maximum | the smaller, the larger, as std::min and std::max | a when one side is NaN |
  * | to_single | a rounded to the nearest `float`, in both precisions | an infinity beyond the largest one |
  */
 #pragma once
@@ -57,7 +59,10 @@ namespace ppokit::compute {
     X(Greater, "greater", 2, Exact, a > b ? 1 : 0)                                                                     \
     X(Clamp, "clamp", 3, Exact, a < b ? b : (c < a ? c : a))                                                           \
     X(Choose, "choose", 3, Exact, a != 0 ? b : c)                                                                      \
-    X(ToSingle, "to_single", 1, Exact, static_cast<double>(static_cast<float>(a)))
+    X(ToSingle, "to_single", 1, Exact, static_cast<double>(static_cast<float>(a)))                       \
+    X(ArcTangent, "atan2", 2, Function, std::atan2(a, b))                                                              \
+    X(Minimum, "minimum", 2, Exact, b < a ? b : a)                                                                     \
+    X(Maximum, "maximum", 2, Exact, a < b ? b : a)
 
 enum class Operation : std::uint8_t
 {
@@ -123,7 +128,7 @@ inline double ApplyDouble(Operation operation, double a, double b, double c) noe
 }
 
 /** @brief The functions of the C++ library, on `float`; only for those of the table marked Function. */
-inline double ApplyFloatFunction(Operation operation, float a) noexcept
+inline double ApplyFloatFunction(Operation operation, float a, float b) noexcept
 {
     switch (operation)
     {
@@ -135,6 +140,8 @@ inline double ApplyFloatFunction(Operation operation, float a) noexcept
         return std::asin(a);
     case Operation::HyperbolicTangent:
         return std::tanh(a);
+    case Operation::ArcTangent:
+        return std::atan2(a, b);
     default:
         return a;
     }
@@ -148,7 +155,7 @@ inline double ApplySingle(Operation operation, double a, double b, double c) noe
 #define X(name, word, count, single, code)                                                                             \
     case Operation::name:                                                                                              \
         if constexpr (std::is_same_v<detail::single, detail::Function>)                                                \
-            return ApplyFloatFunction(operation, static_cast<float>(a));                                               \
+            return ApplyFloatFunction(operation, static_cast<float>(a), static_cast<float>(b));                        \
         else if constexpr (std::is_same_v<detail::single, detail::Rounded>)                                            \
             return static_cast<double>(static_cast<float>(code));                                                      \
         else                                                                                                           \

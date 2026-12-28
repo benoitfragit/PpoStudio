@@ -24,6 +24,7 @@
 
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/artifacts/sha256.hpp"
+#include "ppokit/compute/project_task.hpp"
 #include "ppokit/component/native_module.hpp"
 #include "ppokit/editor/curriculum_document.hpp"
 #include "ppokit/editor/number_text.hpp"
@@ -2644,14 +2645,12 @@ int Export(int argc, char** argv)
         throw ToolUsageError("export --model is BEST or LATEST");
     }
     schema::Project const project = schema::LoadProject(folder);
-    if (!project.compute.empty())
-    {
-        // Without the calculation, the header would expect values the device does not have.
-        throw std::runtime_error("export: " + project.compute + " computes the observation of this project, and the export does not write it yet");
-    }
     // Component libraries of network.json (the Visualiseurs) may be registered by the build.
     component::SetKnownModules(KnownPrograms());
-    schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
+    compute::ProjectTask const projectTask = compute::LoadProjectTask(project);
+    schema::TaskSchema const& task = projectTask.effective;
+    std::optional<compute::Recipe> computation;
+    if (projectTask.compute) computation = compute::Expand(*projectTask.compute);
     schema::BlockGraphSchema const graphs = [&project, &task] {
         try
         {
@@ -2667,6 +2666,8 @@ int Export(int argc, char** argv)
     PolicyExportSetup setup;
     setup.task = &task;
     setup.graphs = &graphs;
+    if (computation && computation->outputs.empty()) computation.reset(); // every group is left to the game
+    setup.computation = computation ? &*computation : nullptr;
     if (fs::exists(project.Training()))
     {
         schema::TrainingPlan const plan = schema::LoadTrainingPlan(project.Training());
@@ -2695,7 +2696,8 @@ int Export(int argc, char** argv)
     std::cout << "Exported " << setup.policyFile.string() << " (task '" << task.name << "', " << task.observation.size
               << " observations, " << task.actionSize << " actions) to " << output.string() << ".\n"
               << "Use it: #define " << guard << "_IMPLEMENTATION in one source file, include the header, then "
-              << setup.prefix << "_reset(&state) and " << setup.prefix << "_act(&state, observation, action).\n"
+              << setup.prefix << "_reset(&state)" << (computation ? ", " + setup.prefix + "_observe(signals, observation)" : std::string())
+              << " and " << setup.prefix << "_act(&state, observation, action).\n"
               << "Memory: " << files.cost.constantBytes << " bytes of constants, " << files.cost.stateBytes
               << " per agent, " << files.cost.stackBytes << " of arrays on the stack. Details: " << report.string() << ".\n"
               << "Check it on the machine that will run it: " << test.string() << ".\n";

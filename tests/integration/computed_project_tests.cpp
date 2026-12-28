@@ -195,6 +195,74 @@ void SameRowsAndNewGroups(fs::path const& work)
     Check(placed, "the groups follow the order of compute.json, those of the game included");
 }
 
+/** @brief A game that writes no observation: the agent sees the computed groups, and nothing works without them. */
+/** @brief A model that learned when the game wrote its observation goes on in the project whose game writes none. */
+void AModelOfTheFormerGame(fs::path const& work, std::string const& quietProject)
+{
+    fs::path const before = MakeProject(work, "before", false);
+    fs::path const after = MakeProject(work, "after", true);
+    WriteFile(after / "project.json", quietProject);
+    std::string const allComputed = Replaced(ReadFile(after / "compute.json"), R"("clock": "native",
+      "motion": { "replaces": true, "fields")", R"("motion": { "fields")");
+    WriteFile(after / "compute.json", allComputed);
+    fs::copy_file(fs::path(PPOKIT_COMPUTED_FIXTURE) / "quiet/task.json", after / "task.json", fs::copy_options::overwrite_existing);
+    for (fs::path const& project : {before, after})
+        WriteFile(project / "network.json", Replaced(ReadFile(project / "network.json"), "observation.clock", "observation.motion"));
+    // The former game shows its clock too: another observation, so another agent.
+    Check(RunOn("train", before, "--updates 1").code == 0, "the former game trains");
+    std::string const from = "--same-inputs --from \"" + (before / "checkpoints/latest.ppokit").string() + "\"";
+    Outcome const alone = RunOn("transfer", after, from);
+    Check(alone.code != 0 && alone.output.find("--former") != std::string::npos, "it says how to compare:\n" + alone.output);
+    Outcome const other = RunOn("transfer", after, from + " --former \"" + before.string() + "\"");
+    Check(other.code != 0 && other.output.find("are not those of this project") != std::string::npos, "another observation is refused:\n" + other.output);
+    // One block more: another computation of the same bits.
+    fs::path const same = MakeProject(work, "same", true);
+    for (char const* file : {"project.json", "task.json", "network.json"}) WriteFile(same / file, ReadFile(after / file));
+    WriteFile(same / "compute.json", Replaced(Replaced(Replaced(allComputed,
+        "\"drift\": { \"type\": \"sin\" }", "\"drift\": { \"type\": \"sin\" }, \"held\": { \"type\": \"clamp\", \"minimum\": -50, \"maximum\": 50 }"),
+        "[\"speed\", \"drift\"]", "[\"speed\", \"drift\"], [\"drift\", \"held\"]"), "\"drift\": \"drift\"", "\"drift\": \"held\""));
+    Outcome const learned = RunOn("train", same, "--updates 2");
+    Check(learned.code == 0, "the former project trains:\n" + learned.output);
+    fs::path const model = same / "checkpoints/latest.ppokit";
+    std::string const pair = "--same-inputs --from \"" + model.string() + "\" --former \"" + same.string() + "\"";
+    Outcome const moved = RunOn("transfer", after, pair);
+    Check(moved.code == 0 && moved.output.find("the former game's") != std::string::npos, "both games show the same bits:\n" + moved.output);
+    Check(moved.code == 0 && Weights(after / "checkpoints/latest.ppokit") == Weights(model), "the weights are kept to the byte");
+    fs::path const wrong = MakeProject(work, "after_wrong", true);
+    for (char const* file : {"project.json", "task.json", "network.json"}) WriteFile(wrong / file, ReadFile(after / file));
+    WriteFile(wrong / "compute.json", Replaced(allComputed, "\"b\": 3 }", "\"b\": 3.0000001 }"));
+    Outcome const differs = RunOn("transfer", wrong, pair);
+    Check(differs.code != 0 && differs.output.find("of the observation differs at state") != std::string::npos, "another computation is refused:\n" + differs.output);
+    Check(!fs::exists(wrong / "checkpoints/latest.ppokit"), "and leaves no copy of it");
+}
+
+void NothingWritten(fs::path const& work)
+{
+    fs::path const native = MakeProject(work, "loud", false);
+    fs::path const quiet = MakeProject(work, "quiet", true);
+    fs::copy_file(fs::path(PPOKIT_COMPUTED_FIXTURE) / "quiet/task.json", quiet / "task.json", fs::copy_options::overwrite_existing);
+    std::string const project = Replaced(ReadFile(quiet / "project.json"), fs::path(PPOKIT_BEACON_GAME).generic_string(),
+        fs::path(PPOKIT_QUIET_BEACON_GAME).generic_string());
+    WriteFile(quiet / "project.json", project);
+    WriteFile(quiet / "compute.json", Replaced(ReadFile(quiet / "compute.json"), R"("clock": "native",
+      "motion": { "replaces": true, "fields")", R"("motion": { "fields")"));
+    WriteFile(quiet / "network.json", Replaced(ReadFile(quiet / "network.json"), "observation.clock", "observation.motion"));
+    std::vector<float> const written = Rows(native);
+    std::vector<float> const made = Rows(quiet);
+    bool same = made.size() / 2 == written.size() / 3;
+    for (std::size_t row = 0; same && row < made.size() / 2; ++row)
+        same = std::memcmp(&written[row * 3 + 1], &made[row * 2], 2 * sizeof(float)) == 0;
+    Check(same, "a game that writes nothing gives the same computed values");
+    Outcome const learned = RunOn("train", quiet, "--updates 2");
+    Check(learned.code == 0, "it trains:\n" + learned.output);
+    Outcome const played = RunOn("play", quiet, "--episodes 1");
+    Check(played.code == 0, "it plays:\n" + played.output);
+    AModelOfTheFormerGame(work, project);
+    WriteFile(quiet / "project.json", Replaced(project, R"(, "compute": "compute.json")", ""));
+    Outcome const blind = RunOn("train", quiet, "--updates 1");
+    Check(blind.code != 0 && blind.output.find("a computation of it") != std::string::npos, "without compute.json it says what is missing:\n" + blind.output);
+}
+
 void SameWeights(fs::path const& work)
 {
     fs::path const native = MakeProject(work, "learn_native", false);
@@ -268,7 +336,9 @@ void SameWeights(fs::path const& work)
     Check(accepted.code == 0, "unless accepted:\n" + accepted.output);
 
     Outcome const exported = RunOn("export", computed, "--output \"" + (work / "agent.h").string() + "\"");
-    Check(exported.code != 0 && exported.output.find("compute.json") != std::string::npos, "export says it cannot:\n" + exported.output);
+    Check(exported.code == 0 && ReadFile(work / "agent.h").find("int policy_observe(const double* signals, float* observation)") != std::string::npos
+            && ReadFile(work / "agent.h").find("Write these groups yourself: clock.") != std::string::npos,
+        "the export computes the observation, and says which groups it leaves to the program:\n" + exported.output);
 }
 
 void Refusals(fs::path const& work)
@@ -319,6 +389,7 @@ int main()
     try
     {
         SameRowsAndNewGroups(work);
+        NothingWritten(work);
         SameWeights(work);
         Refusals(work);
         TellsItsSignals(work);

@@ -2,11 +2,7 @@
   "schema": "ppokit.task/1",
   "name": "storm",
   "namespace": "storm",
-  "observation": {
-    "ship": { "fields": ["place", "speed"] },
-    "wall": { "fields": ["distance"] },
-    "flash": { "fields": ["light", "gap_1", "gap_2", "gap_3"] }
-  },
+  "observation": {},
   "actions": {
     "steer": { "head": "categorical", "names": ["direction"], "categories": 3 }
   },

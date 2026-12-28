@@ -4,11 +4,13 @@
  * @file tests/support/environments/beacon_environment.cpp
  * @brief A cart that joins a beacon. It writes its observation, and describes the values it is made of: what
  *        tests/fixtures/computed/compute.json computes must be the same bits (computed_project_tests.cpp).
+ *        With PPOKIT_BEACON_QUIET it is the game that writes no observation: it only describes its values.
  */
 #include "ppokit/environment/sdk.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <random>
@@ -18,6 +20,11 @@ namespace {
 constexpr double Track = 3.0;
 constexpr double FastestSpeed = 0.7;
 constexpr int EpisodeSteps = 24;
+#if defined(PPOKIT_BEACON_QUIET)
+constexpr std::size_t ObservationSize = 0;
+#else
+constexpr std::size_t ObservationSize = 3;
+#endif
 
 class Beacon final
 {
@@ -69,6 +76,7 @@ public:
 private:
     void Observe(float* observation) const
     {
+        if constexpr (ObservationSize == 0) return;
         observation[0] = static_cast<float>(static_cast<double>(step_) / EpisodeSteps);
         observation[1] = static_cast<float>((beacon_ - cart_) / Track);
         observation[2] = static_cast<float>(std::sin(speed_));
@@ -84,4 +92,4 @@ private:
 
 } // namespace
 
-PPOKIT_ENVIRONMENT(Beacon, "beacon", 3, 1, 1, 0)
+PPOKIT_ENVIRONMENT(Beacon, "beacon", ObservationSize, 1, 1, 0)

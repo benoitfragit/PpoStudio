@@ -121,12 +121,13 @@ add_test(NAME PPOKitSignalsTests COMMAND PPOKitSignalsTests)
 add_executable(PPOKitComputedProjectTests integration/computed_project_tests.cpp)
 ppokit_use_utf8_paths(PPOKitComputedProjectTests)
 target_link_libraries(PPOKitComputedProjectTests PRIVATE ppokit_computed_environment)
-add_dependencies(PPOKitComputedProjectTests ppokit-run ppokit-artifact ppokit_graph_network beacon_environment plain_c_environment)
+add_dependencies(PPOKitComputedProjectTests ppokit-run ppokit-artifact ppokit_graph_network beacon_environment quiet_beacon_environment plain_c_environment)
 target_compile_definitions(PPOKitComputedProjectTests PRIVATE
     PPOKIT_ARTIFACT="$<TARGET_FILE:ppokit-artifact>"
     PPOKIT_RUN="$<TARGET_FILE:ppokit-run>"
     PPOKIT_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>"
     PPOKIT_BEACON_GAME="$<TARGET_FILE:beacon_environment>"
+    PPOKIT_QUIET_BEACON_GAME="$<TARGET_FILE:quiet_beacon_environment>"
     PPOKIT_PLAIN_C_GAME="$<TARGET_FILE:plain_c_environment>"
     PPOKIT_COMPUTED_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/computed")
 add_test(NAME PPOKitComputedProjectTests COMMAND PPOKitComputedProjectTests)

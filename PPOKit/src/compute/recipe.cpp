@@ -94,6 +94,20 @@ public:
             return direct(Operation::Cosine);
         case ComputeType::ArcSine:
             return direct(Operation::ArcSine);
+        case ComputeType::Add:
+            return direct(Operation::Add);
+        case ComputeType::Absolute:
+            return direct(Operation::Absolute);
+        case ComputeType::SquareRoot:
+            return direct(Operation::SquareRoot);
+        case ComputeType::HyperbolicTangent:
+            return direct(Operation::HyperbolicTangent);
+        case ComputeType::ArcTangent:
+            return direct(Operation::ArcTangent);
+        case ComputeType::Minimum:
+            return direct(Operation::Minimum);
+        case ComputeType::Maximum:
+            return direct(Operation::Maximum);
         case ComputeType::Clamp:
             return direct(Operation::Clamp);
         case ComputeType::Less:

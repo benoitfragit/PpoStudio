@@ -33,7 +33,10 @@
  * | input | | "from": "signal.<name>" |
  * | concat | in1, in2... | their values, one after the other |
  * | select | value | "indices": the values kept, in this order |
- * | subtract, multiply, divide | a, b | a - b, a x b, a / b |
+ * | add, subtract, multiply, divide | a, b | a + b, a - b, a x b, a / b |
+ * | min, max | a, b | the smaller, the larger |
+ * | abs, sqrt, tanh | value | |
+ * | atan2 | y, x | the angle of the direction (x, y), in [-pi, pi] |
  * | sin, cos, asin | value | |
  * | clamp | value, minimum, maximum | |
  * | less, greater | a, b | a flag |
@@ -77,7 +80,14 @@ enum class ComputeType : std::uint8_t
     Range,
     SoftSaturate,
     WrapAngle,
-    ToBodyFrame
+    ToBodyFrame,
+    Add,
+    Absolute,
+    SquareRoot,
+    HyperbolicTangent,
+    ArcTangent,
+    Minimum,
+    Maximum
 };
 
 /** @brief The word of a type in compute.json. */

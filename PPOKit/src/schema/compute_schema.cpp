@@ -12,6 +12,8 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -49,7 +51,11 @@ std::vector<Rule> const& Rules()
         {ComputeType::If, "if", {"condition", "then", "else"}, true}, {ComputeType::Length, "length", {"value"}, true},
         {ComputeType::Range, "range", {"value", "minimum", "maximum"}, true},
         {ComputeType::SoftSaturate, "soft_saturate", {"value"}, true}, {ComputeType::WrapAngle, "wrap_angle", {"value"}, true},
-        {ComputeType::ToBodyFrame, "to_body_frame", {"vector", "roll", "pitch", "heading"}, true}};
+        {ComputeType::ToBodyFrame, "to_body_frame", {"vector", "roll", "pitch", "heading"}, true},
+        {ComputeType::Add, "add", {"a", "b"}, true}, {ComputeType::Absolute, "abs", {"value"}, true},
+        {ComputeType::SquareRoot, "sqrt", {"value"}, true}, {ComputeType::HyperbolicTangent, "tanh", {"value"}, true},
+        {ComputeType::ArcTangent, "atan2", {"y", "x"}, true}, {ComputeType::Minimum, "min", {"a", "b"}, true},
+        {ComputeType::Maximum, "max", {"a", "b"}, true}};
     return rules;
 }
 
@@ -120,6 +126,10 @@ ComputeBlock ReadBlock(std::string const& name, Json const& node, std::string co
         Json const& precision = node.at("precision");
         if (precision != "float" && precision != "double") errors.Fail(ChildPath(path, "precision"), "expected \"double\" or \"float\"");
         block.single = precision == "float";
+        for (ComputePort const& port : block.ports)
+            for (double const constant : port.constants)
+                if (block.single && std::fabs(constant) > static_cast<double>(std::numeric_limits<float>::max()))
+                    errors.Fail(ChildPath(path, port.name), "too large for \"precision\": \"float\"");
     }
     if (block.type == ComputeType::Select)
     {
