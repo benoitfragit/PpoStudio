@@ -16,6 +16,7 @@ add_library(ppokit_editor STATIC
     project/task_rewards.cpp
     documents/feature_names.cpp
     documents/graph_document.cpp
+    documents/observation_graph.cpp
     documents/team_critic.cpp
     documents/evaluation_document.cpp
     documents/timeline_document.cpp

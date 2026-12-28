@@ -183,6 +183,83 @@ std::filesystem::path CopyReach(std::filesystem::path const& into)
     return into;
 }
 
+/** @brief The whole text of a file. */
+std::string ReadText(std::filesystem::path const& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    std::stringstream text;
+    text << file.rdbuf();
+    return text.str();
+}
+
+/** @brief The observation computed in the window: read from the game, saved, trained, and kept when its file goes. */
+void ComputedObservation(std::filesystem::path const& folder)
+{
+    std::filesystem::create_directories(folder);
+    std::filesystem::path const source = std::filesystem::path(PPOKIT_FIXTURES) / "computed";
+    for (char const* file : {"task.json", "network.json", "training.json"}) std::filesystem::copy_file(source / file, folder / file);
+    std::ofstream(folder / "compute.json") << "mine";
+    schema::Project project;
+    project.root = folder;
+    project.name = "beacon";
+    project.environmentLibrary = PPOKIT_BEACON_GAME;
+    project.networkLibrary = PPOKIT_GRAPH_NETWORK;
+    project.program.executable = "ppokit-run";
+    project.program.train = schema::ProjectCommandLine{{}, {"train", "--project", "{project}", "--updates", "1"}};
+    schema::SaveProject(project);
+
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(studio::ProjectWindow::Section::Network);
+    auto const until = [&window](std::function<bool()> const& reached) {
+        for (int frame = 0; frame < 1000 && !reached(); ++frame)
+        {
+            Frame(window);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return reached();
+    };
+    Frame(window);
+    Check(window.Network() != nullptr && until([&] { return window.Network()->Document().Signals().signals.size() == 3; }),
+        "the signals are asked to the game");
+    if (window.Network() == nullptr) return;
+    // A setting of the training waits to be saved all along.
+    window.Training()->Document().Set(core::PpoParameter::Epochs, 3.0);
+    window.Network()->Change("computes a group", [](editor::GraphDocument& document) {
+        std::string const place = document.AddSignal("place", {});
+        std::string const group = document.AddGroup({});
+        document.Connect(editor::Network::Observation, place, group, editor::MorePort);
+        document.SetParameter(editor::Network::Actor, "motion", "from", group);
+    });
+    Frame(window);
+    Check(window.Network()->LastValidation().valid, "a network reads the group computed: " + window.Network()->LastValidation().message);
+    Check(window.Network()->Save() && ReadText(folder / "compute.json") == "mine" && std::filesystem::exists(folder / "compute-2.json"),
+        "a file of that name that the project does not read is left alone");
+    Check(schema::LoadProject(folder).compute == "compute-2.json", "and the project names its own");
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    Frame(window);
+    Frame(window);
+    Check(window.Training()->Dirty(), "the setting still waits");
+    Check(window.Launch(schema::ProjectCommand::Train), "the project trains at once: " + window.Status());
+    WaitForProgram(window);
+    Check(ConsoleHas(window, "< exit code 0"), "to the end: " + ConsoleText(window));
+
+    window.Show(studio::ProjectWindow::Section::Network);
+    std::filesystem::remove(folder / "compute-2.json");
+    Check(until([&] { return window.Network() != nullptr && window.Network()->Dirty(); })
+            && !window.Network()->Document().ObservationJson().empty(),
+        "a compute.json removed outside leaves the drawing, to be saved");
+    Check(window.Network()->Save() && std::filesystem::exists(folder / "compute-2.json"), "one Save writes it again");
+
+    std::filesystem::remove(folder / "compute-2.json");
+    studio::ProjectWindow again(folder, {RunnerProgram()});
+    again.Show(studio::ProjectWindow::Section::Network);
+    std::string page;
+    Frame(again);
+    Frame(again, &page);
+    Check(again.Network() == nullptr && page.find("compute-2.json is missing") != std::string::npos,
+        "a project whose computation is missing says so: " + page);
+}
+
 /** @brief The settings that the user chooses reach the actual program arguments. */
 void LaunchChoices()
 {
@@ -668,15 +745,6 @@ void NetworkIssueFollowsTheEdits(std::filesystem::path const& into)
     Frame(window);
     Check(HoverMenuEntry(window, Section::Network).find("cannot train") == std::string::npos,
         "and so is the message of the menu entry");
-}
-
-/** @brief The whole text of a file. */
-std::string ReadText(std::filesystem::path const& path)
-{
-    std::ifstream file(path, std::ios::binary);
-    std::stringstream text;
-    text << file.rdbuf();
-    return text.str();
 }
 
 /** @brief Ctrl+Z on the page shown. */
@@ -4127,6 +4195,7 @@ int Run()
     OverviewAfterTraining(root / "overview");
     NetworkIssueFollowsTheEdits(root / "network_issue");
     BrokenNetworkIsNeverSavedByALaunch(root / "broken_network");
+    ComputedObservation(root / "computed_observation");
     LeavingAsksAboutTheNetwork(root / "leaving");
 #if defined(PPOKIT_FLIGHT_ENVIRONMENT)
     FlightScenarioEditing(root / "flight_editor");

@@ -12,6 +12,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <imnodes.h>
+#include <nlohmann/json.hpp>
 
 #include <cmath>
 #include <filesystem>
@@ -1538,6 +1539,107 @@ void Saves(HeadlessImGui& imgui, schema::TaskSchema const& task)
     std::filesystem::remove_all(folder);
 }
 
+/** @brief The mouse held from one point of the screen to another. */
+void Drag(HeadlessImGui& imgui, studio::GraphEditorView& view, ImVec2 from, ImVec2 to)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(from.x, from.y);
+    imgui.Frame(view);
+    imgui.Frame(view);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    imgui.Frame(view);
+    for (int step = 1; step <= 6; ++step)
+    {
+        float const share = static_cast<float>(step) / 6.F;
+        io.AddMousePosEvent(from.x + (to.x - from.x) * share, from.y + (to.y - from.y) * share);
+        imgui.Frame(view);
+    }
+    imgui.Frame(view);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    imgui.Frame(view);
+    imgui.Frame(view);
+}
+
+/**
+ * @brief The observation computed with the mouse: a group the game wrote is taken over, a signal is dragged from
+ *        the panel and wired to it, saved, taken back, and saved again.
+ */
+void ComputesTheObservation(HeadlessImGui& imgui)
+{
+    std::filesystem::path const source = PPOKIT_COMPUTED_FIXTURE;
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_studio_observation_tests";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    std::filesystem::copy_file(source / "network.json", folder / "network.json");
+    std::ofstream(folder / "project.json") << "{\n  \"schema\": \"ppokit.project/1\"\n}\n";
+    std::string const taskText = ReadFile(source / "task.json");
+    schema::TaskSchema const game = schema::ParseTaskSchema(taskText, "task.json");
+    auto const open = [&] {
+        editor::GraphDocument document = editor::GraphDocument::Open(ReadFile(folder / "network.json"), ReadFile(folder / "network.layout.json"));
+        document.OpenObservation(taskText, game, ReadFile(folder / "compute.json"), ReadFile(folder / "network.layout.json"));
+        return document;
+    };
+    std::string const signals = nlohmann::ordered_json::parse(ReadFile(source / "compute.json")).at("signals").dump();
+    studio::GraphFiles const files{folder / "network.json", folder / "network.layout.json", folder / "compute.json", folder / "project.json"};
+    studio::GraphEditorView view(game, open(), files);
+    view.SetSignals(signals);
+    view.ShowNetwork(Network::Observation);
+    Settle(imgui, view);
+    Check(view.LastValidation().valid && !view.Dirty(), "what the game writes is shown, and nothing is to save");
+
+    DoubleClick(imgui, view, view.NodeCenter("observation.motion"));
+    Click(imgui, view, view.ObservationSettings().Center("compute"));
+    Check(!view.LastValidation().valid && view.LastValidation().field == "gap", "a group taken over waits for its wires");
+    Click(imgui, view, view.LastHotspots().addBlock);
+    Check(view.OfferedBlocks().front().title == "Signals"
+            && view.OfferedBlocks().front().blocks == (std::vector<std::string>{"place", "speed", "near"}),
+        "the signals of the game come first");
+    ImVec2 const free(view.CanvasOrigin().x + 420.F, view.CanvasOrigin().y + 420.F);
+    Drag(imgui, view, view.OfferCenter("place"), free);
+    Check(view.Document().At(Network::Observation).nodes.size() == 3, "a signal dragged from the panel is added");
+    Drag(imgui, view, view.OutputCenter("place"), view.InputCenter("observation.motion", "gap"));
+    Check(view.Document().At(Network::Observation).edges.size() == 2 && view.LastValidation().valid,
+        "one wire gives its two values to the group: " + view.LastValidation().message);
+    Check(view.FilesToSave() == "compute.json", "only the observation is to save: " + view.FilesToSave());
+    imgui.Chord(view, ImGuiKey_S);
+    Check(!view.Dirty() && HeadlessImGui::FrameText(view).find("Saved compute.json") != std::string::npos, "the page names the file it saved");
+    Check(ReadFile(folder / "project.json") == "{\n  \"schema\": \"ppokit.project/1\",\n  \"compute\": \"compute.json\"\n}\n",
+        "project.json names compute.json, and nothing else changes in it");
+    Check(ReadFile(folder / "network.json") == view.Document().GraphJson(), "the networks are kept");
+    std::string const saved = view.Document().ObservationJson();
+    Check(saved == ReadFile(folder / "compute.json") && open().ObservationJson() == saved && open().Validate(game).valid,
+        "the file read again is the same observation");
+    Check(nlohmann::json::parse(open().LayoutJson()) == nlohmann::json::parse(view.Document().LayoutJson()), "with every block where it was left");
+
+    view.ShowGroup("observation.motion");
+    Settle(imgui, view);
+    Check(view.NodeCenter("place").x > 0.F && view.NodeCenter("observation.clock").x == 0.F, "a group is shown with its blocks alone");
+    view.ShowGroup("");
+    Settle(imgui, view);
+
+    // Everything taken back after a save: the training must not go on with the file saved before.
+    auto const nativeMotion = [](editor::GraphDocument const& document) {
+        nlohmann::ordered_json const observation = nlohmann::ordered_json::parse(document.ObservationJson()).at("observation");
+        return observation.at("groups").at("motion") == "native" && observation.at("nodes").empty();
+    };
+    for (int undo = 0; undo < 8; ++undo) imgui.Chord(view, ImGuiKey_Z);
+    Check(view.Dirty() && view.LastValidation().valid && nativeMotion(view.Document()), "undone, the game writes every group again");
+    imgui.Chord(view, ImGuiKey_S);
+    Check(!view.Dirty() && nativeMotion(open()) && open().Validate(game).valid,
+        "and the file says so");
+
+    // project.json cannot take the name: nothing is left behind, and nobody else is accused.
+    std::filesystem::remove(folder / "compute.json");
+    std::filesystem::remove(folder / "network.layout.json");
+    std::ofstream(folder / "project.json") << "{";
+    studio::GraphEditorView refused(game, open(), files);
+    refused.SetSignals(signals);
+    refused.Change("a group", [&game](editor::GraphDocument& document) { document.ComputeGroup("observation.motion", true, game); });
+    Check(!refused.Save() && !std::filesystem::exists(folder / "compute.json") && !refused.ChangedOnDisk() && refused.Dirty(),
+        "a save refused by project.json leaves no file");
+    std::filesystem::remove_all(folder);
+}
+
 } // namespace
 
 #ifdef PPOKIT_TEST_COMPONENTS
@@ -1597,6 +1699,7 @@ int main()
         NavigatesThePanel(imgui, blue);
         TracksUnsavedChanges(imgui, blue);
         Saves(imgui, blue);
+        ComputesTheObservation(imgui);
 #ifdef PPOKIT_TEST_COMPONENTS
         DrawsComponents(imgui);
 #endif

@@ -18,6 +18,7 @@
 #include "studio_theme.hpp"
 
 #include "ppokit/component/native_module.hpp"
+#include "ppokit/compute/project_task.hpp"
 #include "ppokit/editor/recent_projects.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/schema/task_schema.hpp"
@@ -50,7 +51,8 @@ constexpr int WindowHeight = 920;
 
 int Check(std::filesystem::path const& taskPath, std::filesystem::path const& networkPath)
 {
-    auto const task = ppokit::schema::LoadTaskSchema(taskPath);
+    auto const task = taskPath.filename() == "task.json" ? ppokit::compute::LoadEffectiveTask(taskPath.parent_path())
+                                                         : ppokit::schema::LoadTaskSchema(taskPath);
     auto const validation = ppokit::studio::OpenGraphDocument(networkPath, {}).Validate(task);
     std::cout << (validation.valid ? "valid: " + networkPath.string() : validation.message) << '\n';
     return validation.valid ? 0 : 1;

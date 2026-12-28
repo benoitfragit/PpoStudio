@@ -1,0 +1,102 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+/**
+ * @file include/ppokit/editor/observation_graph.hpp
+ * @brief compute.json as a drawing: the signals of the game, the blocks that compute, and the observation groups.
+ * @details It is a NetworkDocument like the networks (Network::Observation of GraphDocument). The groups of the
+ * observation are nodes too, named as the inputs of the networks read them ("observation.flight"), which no block of
+ * the file can be called. A group computed here has one input port per value; a group of the game has none.
+ */
+#pragma once
+
+#include "ppokit/editor/graph_document.hpp"
+#include "ppokit/schema/compute_schema.hpp"
+
+#include <filesystem>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+namespace ppokit::editor {
+
+/** @brief The type of a group whose values are computed: parameters "fields" (names) and "replaces". */
+inline constexpr char const* ComputedGroupType = "group";
+/** @brief The type of a group that the game writes. */
+inline constexpr char const* GameGroupType = "game";
+/** @brief The port of a new group that takes one more value, or every value of a vector. */
+inline constexpr char const* MorePort = "+";
+
+/** @brief Palette entry of a computation. */
+struct ComputeInfo final
+{
+    schema::ComputeType type;
+    char const* category;
+    char const* title;
+    char const* help;
+    nlohmann::ordered_json defaults;
+};
+
+/** @brief Every computation but the input, which is offered as the signals of the game, in palette order. */
+std::vector<ComputeInfo> const& ComputeCatalog();
+/** @brief Palette entry of a type name, or null. */
+ComputeInfo const* FindComputation(std::string_view typeName);
+
+bool IsGroup(EditorNode const& node) noexcept;
+/** @brief "observation.flight" as "flight"; any other name unchanged. */
+std::string GroupName(std::string const& node);
+/** @brief "flight" as "observation.flight". */
+std::string GroupNode(std::string const& group);
+/** @brief The names of the values of a computed group, in order. */
+std::vector<std::string> FieldsOf(EditorNode const& group);
+/** @brief Whether the game writes this group too. */
+bool Replaces(EditorNode const& group);
+
+/** @brief A group and every node its values come from, the nearest to the signals first, in the order of its values. */
+std::vector<std::string> NodesBehind(NetworkDocument const& drawing, std::string const& group);
+
+/** @brief The input ports drawn for a node: with a free one at the end where one more value can be wired. */
+std::vector<std::string> ObservationPorts(NetworkDocument const& drawing, EditorNode const& node);
+
+/**
+ * @brief Reads compute.json as drawn, valid or not; without one, the groups of the game.
+ * @param text compute.json, or empty. @param game The groups the game writes, in order.
+ * @throws schema::SchemaError for unreadable JSON or another schema.
+ */
+NetworkDocument ReadObservation(std::string_view text, std::vector<std::string> const& game);
+
+/** @brief compute.json; "signals" is the description of the game it keeps. */
+nlohmann::ordered_json WriteObservation(NetworkDocument const& drawing, nlohmann::ordered_json const& signals);
+
+/**
+ * @brief Whether the networks read something else than what the game writes: a value computed, or another order.
+ * @param game The groups the game writes, in order.
+ */
+bool ChangesObservation(NetworkDocument const& drawing, std::vector<std::string> const& game);
+
+/** @brief Adds the groups the game writes now and removes those it no longer writes. */
+void FollowGame(NetworkDocument& drawing, std::vector<std::string> const& game);
+
+/**
+ * @brief The values each node gives, by name: "airspeed", or empty for a value without a name. A node whose values
+ *        cannot be known yet (a port that reads nothing, a cycle) is absent.
+ */
+std::map<std::string, std::vector<std::string>> ObservationValues(NetworkDocument const& drawing, schema::SignalCatalog const& signals);
+
+/** @brief What a block without a wire on `port` reads there: "60", or "60, 480"; empty when nothing is written. */
+std::string ConstantText(EditorNode const& node, std::string const& port);
+/** @brief The same on a block, in a few characters: "0.349066", or "8 numbers". */
+std::string ShortConstantText(EditorNode const& node, std::string const& port);
+/** @brief Reads "60" or "60, 480"; nothing when it is not a list of numbers. */
+std::optional<nlohmann::ordered_json> ParseConstants(std::string const& text);
+
+/**
+ * @brief Names compute.json in project.json when it names none; the rest of the file keeps its text.
+ * @throws std::runtime_error when project.json cannot be read or written.
+ */
+void DeclareCompute(std::filesystem::path const& manifest, std::string const& file);
+
+} // namespace ppokit::editor

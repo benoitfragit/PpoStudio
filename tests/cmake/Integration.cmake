@@ -106,6 +106,31 @@ target_compile_definitions(PPOKitRewardProbeTests PRIVATE
     PPOKIT_STRICT_GAME_ENVIRONMENT="$<TARGET_FILE:strict_game_environment>")
 add_test(NAME PPOKitRewardProbeTests COMMAND PPOKitRewardProbeTests)
 
+# --- The signals of a game, from its class to the row a computation reads ----------------
+add_executable(PPOKitSignalsTests integration/signals_tests.cpp)
+target_link_libraries(PPOKitSignalsTests PRIVATE ppokit_engine PPOKit::Network)
+add_dependencies(PPOKitSignalsTests signal_game_environment plain_c_environment partial_signals_environment reach_test_environment)
+target_compile_definitions(PPOKitSignalsTests PRIVATE
+    PPOKIT_SIGNAL_GAME="$<TARGET_FILE:signal_game_environment>"
+    PPOKIT_PLAIN_C_GAME="$<TARGET_FILE:plain_c_environment>"
+    PPOKIT_PARTIAL_SIGNALS_GAME="$<TARGET_FILE:partial_signals_environment>"
+    PPOKIT_REACH_ENVIRONMENT="$<TARGET_FILE:reach_test_environment>")
+add_test(NAME PPOKitSignalsTests COMMAND PPOKitSignalsTests)
+
+# --- A project whose observation is computed: the same rows, the same weights --------------
+add_executable(PPOKitComputedProjectTests integration/computed_project_tests.cpp)
+ppokit_use_utf8_paths(PPOKitComputedProjectTests)
+target_link_libraries(PPOKitComputedProjectTests PRIVATE ppokit_computed_environment)
+add_dependencies(PPOKitComputedProjectTests ppokit-run ppokit-artifact ppokit_graph_network beacon_environment plain_c_environment)
+target_compile_definitions(PPOKitComputedProjectTests PRIVATE
+    PPOKIT_ARTIFACT="$<TARGET_FILE:ppokit-artifact>"
+    PPOKIT_RUN="$<TARGET_FILE:ppokit-run>"
+    PPOKIT_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>"
+    PPOKIT_BEACON_GAME="$<TARGET_FILE:beacon_environment>"
+    PPOKIT_PLAIN_C_GAME="$<TARGET_FILE:plain_c_environment>"
+    PPOKIT_COMPUTED_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/computed")
+add_test(NAME PPOKitComputedProjectTests COMMAND PPOKitComputedProjectTests)
+
 # --- Games written in Python: their test needs a Python with numpy, as those games do ----
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if (Python3_FOUND)

@@ -7,12 +7,15 @@
 #include "fuzz_target.hpp"
 
 #include "ppokit/component/library.hpp"
+#include "ppokit/compute/plan.hpp"
 #include "ppokit/demonstrations/demonstrations.hpp"
 #include "ppokit/eval/evaluation.hpp"
 #include "ppokit/runtime/curriculum.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
+#include "ppokit/schema/compute_schema.hpp"
 #include "ppokit/schema/policy_reference.hpp"
 #include "ppokit/schema/project.hpp"
+#include "ppokit/schema/signal_catalog.hpp"
 #include "ppokit/schema/task_codegen.hpp"
 #include "ppokit/schema/train_schema.hpp"
 
@@ -20,6 +23,7 @@
 #include <cmath>
 #include <exception>
 #include <new>
+#include <utility>
 
 namespace ppokit::fuzz {
 namespace {
@@ -183,6 +187,38 @@ void ReadDemonstrations(std::string const& content)
     (void)demonstrations::CountChoices(shown, task);
 }
 
+/** @brief The text a library gives: each signal that is accepted has values, and is found by its name. */
+void ReadSignals(std::string const& content)
+{
+    schema::SignalCatalog const catalog = schema::ParseSignalCatalog(content, "signals");
+    for (schema::SignalSpec const& signal : catalog.signals)
+        if (signal.size == 0 || catalog.Find(signal.name) != &signal) Broken("an accepted signal has values and a name of its own");
+}
+
+/** @brief An accepted computation is compiled and run: it gives finite values, the same twice, or names what is not. */
+void ReadCompute(std::string const& content)
+{
+    static schema::TaskSchema const task = schema::LoadTaskSchema(Sources() / "tests/fixtures/compute/task.json");
+    compute::Recipe recipe = compute::Expand(schema::ParseCompute(content, "compute.json", task));
+    if (compute::ComputationHash(recipe).has_value() != !recipe.outputs.empty()) Broken("a computation has a hash");
+    auto const plan = compute::Plan::Compile(std::move(recipe));
+    compute::Runner runner(plan);
+    std::vector<double> signals(plan->SignalSize());
+    std::vector<float> first(plan->OutputSize());
+    std::vector<float> second(plan->OutputSize());
+    for (std::size_t index = 0; index < signals.size(); ++index) signals[index] = 0.25 * static_cast<double>(index % 7) - 0.5;
+    runner.Run(signals.data(), first.data());
+    runner.Run(signals.data(), second.data());
+    for (std::size_t index = 0; index < first.size(); ++index)
+        if (!std::isfinite(first[index]) || first[index] != second[index]) Broken("a computation gives finite values, the same twice");
+}
+
+/** @brief The one of the task that ReadCompute reads: each compute.json goes with its own task.json. */
+std::vector<std::string> Computations()
+{
+    return {ReadFile(Sources() / "tests/fixtures/compute/compute.json")};
+}
+
 } // namespace
 
 std::vector<Target> ProjectTargets()
@@ -197,6 +233,8 @@ std::vector<Target> ProjectTargets()
         {"manifest", ReadManifest, [] { return Seeds("manifest"); }, 3000},
         {"curriculum", ReadCurriculum, Curricula, 800},
         {"demonstrations", ReadDemonstrations, ShownFiles, 3000},
+        {"signals", ReadSignals, [] { return Seeds("signals"); }, 3000},
+        {"compute", ReadCompute, Computations, 1500},
     };
 }
 

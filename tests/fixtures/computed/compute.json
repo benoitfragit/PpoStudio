@@ -1,0 +1,30 @@
+{
+  "schema": "ppokit.compute/1",
+  "signals": {
+    "schema": "ppokit.signals/1",
+    "signals": [
+      { "name": "place", "kind": "vector", "size": 2, "names": ["cart", "beacon"], "unit": "m" },
+      { "name": "speed", "kind": "number", "unit": "m/s" },
+      { "name": "near", "kind": "flag" }
+    ]
+  },
+  "observation": {
+    "nodes": {
+      "place": { "type": "input", "from": "signal.place" },
+      "speed": { "type": "input", "from": "signal.speed" },
+      "cart": { "type": "select", "indices": [0] },
+      "beacon": { "type": "select", "indices": [1] },
+      "distance": { "type": "subtract" },
+      "gap": { "type": "divide", "b": 3 },
+      "drift": { "type": "sin" }
+    },
+    "edges": [
+      ["place", "cart"], ["place", "beacon"], ["beacon", "distance.a"], ["cart", "distance.b"],
+      ["distance", "gap.a"], ["speed", "drift"]
+    ],
+    "groups": {
+      "clock": "native",
+      "motion": { "replaces": true, "fields": { "gap": "gap", "drift": "drift" } }
+    }
+  }
+}

@@ -23,6 +23,7 @@
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/component/native_module.hpp"
+#include "ppokit/compute/project_task.hpp"
 #include "ppokit/core/imitation_settings.hpp"
 #include "ppokit/eval/best_store.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
@@ -287,6 +288,8 @@ constexpr float RewardEstimateWidthInEms = 4.F;
 constexpr double FadedShare = 0.1;
 constexpr char RewardEstimateTitle[] = "Seen from the start";
 /** @brief The random play lasts two seconds; past this, the game does not answer. */
+/** @brief How the answer of `ppokit-run signals` starts: a game may print before it. */
+constexpr char SignalLine[] = R"({"schema":"ppokit.signals/1")";
 constexpr auto RewardProbeTimeout = std::chrono::seconds(15);
 /** @brief Lines kept of a game that prints a lot: the measure is on one of the last. */
 constexpr std::ptrdiff_t RewardProbeLinesKept = 1000;
@@ -475,8 +478,7 @@ void ProjectWindow::Open()
     {
         try
         {
-            taskOnDisk_ = editor::TextsOnDisk({project_.Task()});
-            task_ = schema::LoadTaskSchema(project_.Task());
+            ReadTask();
             // The training settings read without the task did not know whether it is a team.
             if (training_ && !training_->Dirty()) training_.reset();
         }
@@ -495,8 +497,21 @@ void ProjectWindow::Open()
         {
             editor::GraphDocument document = OpenGraphDocument(project_.Network(), project_.NetworkLayout());
             document.SetTeamCriticRequired(ReadsNetworkFile());
-            network_ = std::make_unique<GraphEditorView>(*task_, std::move(document),
-                GraphFiles{project_.Network(), project_.NetworkLayout()});
+            GraphFiles files{project_.Network(), project_.NetworkLayout(), {}, {}};
+            // A program with its own trainer reads the observation of its game, whatever is computed here.
+            if (ReadsNetworkFile())
+            {
+                files.compute = project_.root / (project_.compute.empty() ? "compute.json" : project_.compute);
+                // A file of that name the project does not read is not ours to replace.
+                for (int copy = 2; project_.compute.empty() && std::filesystem::exists(files.compute); ++copy)
+                {
+                    files.compute = project_.root / ("compute-" + std::to_string(copy) + ".json");
+                }
+                files.project = project_.Manifest();
+                OpenObservation(document, files);
+            }
+            network_ = std::make_unique<GraphEditorView>(gameTask_, std::move(document), std::move(files));
+            if (!signalText_.empty()) TakeSignals();
             network_->SetComponentFolder(project_.Components());
             if (!project_.networkEditable)
             {
@@ -524,6 +539,7 @@ void ProjectWindow::Open()
             std::vector<std::filesystem::path> files{
                 project_.Training(), project_.Task(), project_.Network(), project_.Evaluations(), project_.root / "project.json"};
             if (!project_.externalCurriculum.empty()) files.push_back(project_.root / project_.externalCurriculum);
+            if (!project_.compute.empty()) files.push_back(project_.root / project_.compute);
             // A rebuilt game or network is another project too.
             for (std::string const& library : {project_.environmentLibrary, project_.networkLibrary})
                 for (std::filesystem::path const& file : schema::LocalLibraryFiles(project_, library)) files.push_back(file);
@@ -568,7 +584,7 @@ bool ProjectWindow::DropPagesOfChangedFiles()
     // First: the pages below may all be forgotten, and the drawing with them.
     if (network_ && (!network_->Dirty() || network_->FileRemoved()) && network_->ChangedOnDisk())
     {
-        if (!std::filesystem::exists(project_.Network()) && project_.networkEditable)
+        if (network_->FileMissing() && project_.networkEditable)
         {
             network_->KeepWithoutFile(); // The drawing on the page may be the last copy.
         }
@@ -579,7 +595,13 @@ bool ProjectWindow::DropPagesOfChangedFiles()
         }
     }
     if (ReadChangedProject()) return true;
-    if (task_ && editor::TextsOnDisk({project_.Task()}) != taskOnDisk_ && !scenario_.Dirty() && !SameTaskOnDisk())
+    // The page of the networks has just saved what it computes: it holds it already.
+    if (task_ && network_ && !network_->ChangedOnDisk() && OnlyComputeChanged())
+    {
+        TakeTask();
+        return dropped;
+    }
+    if (task_ && editor::TextsOnDisk(TaskFiles()) != taskOnDisk_ && !scenario_.Dirty() && !SameTaskOnDisk())
     {
         // Every page holds the task it was built for.
         if (!Unsaved())
@@ -607,7 +629,10 @@ bool ProjectWindow::DropPagesOfChangedFiles()
 bool ProjectWindow::ReadChangedProject()
 {
     editor::FileTexts texts = editor::TextsOnDisk({project_.Manifest()});
-    if (texts == projectOnDisk_ || Unsaved()) return false;
+    if (texts == projectOnDisk_) return false;
+    // The computation just saved by the page of the networks: no page is forgotten, unsaved changes can wait.
+    bool const computes = OnlyNamesCompute(texts);
+    if (!computes && Unsaved()) return false;
     projectOnDisk_ = std::move(texts);
     schema::Project changed;
     try
@@ -621,6 +646,12 @@ bool ProjectWindow::ReadChangedProject()
         projectError_ = error.what();
         return true;
     }
+    if (computes)
+    {
+        // Written by the page of the networks when the first value was computed.
+        project_ = std::move(changed);
+        return false;
+    }
     project_ = std::move(changed);
     ForgetPages();
     dashboard_.reset();
@@ -631,18 +662,50 @@ bool ProjectWindow::ReadChangedProject()
     return true;
 }
 
+std::vector<std::filesystem::path> ProjectWindow::TaskFiles() const
+{
+    std::vector<std::filesystem::path> files{project_.Task()};
+    if (!project_.compute.empty()) files.push_back(project_.root / project_.compute);
+    return files;
+}
+
+bool ProjectWindow::OnlyComputeChanged() const
+{
+    editor::FileTexts const texts = editor::TextsOnDisk(TaskFiles());
+    if (texts == taskOnDisk_ || project_.compute.empty()) return false;
+    auto const now = texts.find(project_.Task());
+    auto const before = taskOnDisk_.find(project_.Task());
+    return now != texts.end() && before != taskOnDisk_.end() && now->second == before->second;
+}
+
+bool ProjectWindow::OnlyNamesCompute(editor::FileTexts const& manifest) const
+{
+    if (!project_.compute.empty() || !network_ || network_->ChangedOnDisk() || manifest.empty() || projectOnDisk_.empty()) return false;
+    nlohmann::ordered_json now = nlohmann::ordered_json::parse(manifest.begin()->second, nullptr, false);
+    if (!now.is_object() || now.erase("compute") == 0) return false;
+    return now == nlohmann::ordered_json::parse(projectOnDisk_.begin()->second, nullptr, false);
+}
+
 bool ProjectWindow::SameTaskOnDisk()
 {
-    editor::FileTexts texts = editor::TextsOnDisk({project_.Task()});
+    editor::FileTexts texts = editor::TextsOnDisk(TaskFiles());
     try
     {
         (void)schema::LoadTaskSchema(project_.Task());
         // ReadRewardWeights takes the weights alone; anything else is another task for the pages.
-        if (texts.empty() || taskOnDisk_.empty()
-            || WithoutRewardWeights(texts.begin()->second) != WithoutRewardWeights(taskOnDisk_.begin()->second))
+        auto const now = texts.find(project_.Task());
+        auto const before = taskOnDisk_.find(project_.Task());
+        if (now == texts.end() || before == taskOnDisk_.end()
+            || WithoutRewardWeights(now->second) != WithoutRewardWeights(before->second))
         {
             return false;
         }
+        // What is computed may have changed with the weights.
+        auto rest = texts;
+        auto former = taskOnDisk_;
+        rest.erase(project_.Task());
+        former.erase(project_.Task());
+        if (rest != former) return false;
     }
     catch (std::exception const&)
     {
@@ -1974,7 +2037,7 @@ bool ProjectWindow::RefuseBrokenNetwork(char const* refused)
         std::optional<schema::TaskSchema> task;
         try
         {
-            task = schema::LoadTaskSchema(project_.Task());
+            task = compute::LoadProjectTask(project_).effective;
         }
         catch (std::exception const&)
         {
@@ -2964,7 +3027,7 @@ ProjectWindow::LeaveQuestion ProjectWindow::UnsavedQuestion() const
     {
         std::size_t const count = std::max<std::size_t>(1, network_->UnsavedChanges().size());
         std::string line = std::to_string(count) + (count == 1 ? " change to " : " changes to ")
-            + project_.Network().filename().string() + (count == 1 ? " is not saved" : " are not saved");
+            + network_->FilesToSave() + (count == 1 ? " is not saved" : " are not saved");
         std::string const changes = network_->UnsavedChangesText();
         question.lines.push_back(line + (changes.empty() ? "." : ": " + changes + "."));
         if (!network_->LastValidation().valid)
@@ -3167,6 +3230,7 @@ void ProjectWindow::OpenCurriculum()
 
 void ProjectWindow::DrawNetwork()
 {
+    ReadSignals();
     ViewHeader("Network", "The blocks that turn what the agent sees into actions.\n"
                           "Drag from pin to pin to connect. Double-click a block for its settings. Del removes.");
     if (network_)
@@ -3369,7 +3433,8 @@ void ProjectWindow::DrawTraining()
 std::string const& ProjectWindow::TaskText() const
 {
     static std::string const none;
-    return taskOnDisk_.empty() ? none : taskOnDisk_.begin()->second;
+    auto const task = taskOnDisk_.find(project_.Task());
+    return task == taskOnDisk_.end() ? none : task->second;
 }
 
 std::vector<editor::ReadinessProblem> ProjectWindow::ProblemsOfAlgorithm() const
@@ -3474,13 +3539,96 @@ void ProjectWindow::Repair(editor::ReadinessFix fix)
     Report("Network changed: Save or Train writes it, Ctrl+Z on the Network page undoes it.", false);
 }
 
+void ProjectWindow::ReadTask()
+{
+    taskOnDisk_ = editor::TextsOnDisk(TaskFiles());
+    gameTask_ = schema::LoadTaskSchema(project_.Task());
+    gameContract_ = schema::SemanticHash(gameTask_);
+    try
+    {
+        task_ = compute::LoadProjectTask(project_).effective;
+    }
+    catch (std::exception const&)
+    {
+        // A computation saved unfinished: the page of the networks says what it lacks, the others show the game.
+        task_ = gameTask_;
+    }
+}
+
 void ProjectWindow::TakeTask()
 {
-    taskOnDisk_ = editor::TextsOnDisk({project_.Task()});
-    task_ = schema::LoadTaskSchema(project_.Task());
-    if (network_) network_->SetTask(*task_);
+    ReadTask();
+    if (network_) network_->SetTask(gameTask_, TaskText());
     if (training_) training_->SetTask(*task_);
     overviewReadAt_.reset();
+}
+
+void ProjectWindow::OpenObservation(editor::GraphDocument& document, GraphFiles const& files) const
+{
+    editor::FileTexts const texts = editor::TextsOnDisk({files.graph, files.layout, files.compute});
+    auto const textOf = [&texts](std::filesystem::path const& file) {
+        auto const found = texts.find(file);
+        return found == texts.end() ? std::string() : found->second;
+    };
+    if (!project_.compute.empty() && texts.count(files.compute) == 0)
+        throw std::runtime_error(project_.compute + " is missing, and project.json names it");
+    // A compute.json that project.json does not name is not read by the training.
+    document.OpenObservation(TaskText(), gameTask_, project_.compute.empty() ? std::string() : textOf(files.compute), textOf(files.layout));
+}
+
+void ProjectWindow::TakeSignals()
+{
+    try
+    {
+        network_->SetSignals(signalText_);
+    }
+    catch (std::exception const&)
+    {
+        // Another version of the game: the signals that compute.json keeps stay on the page.
+    }
+}
+
+void ProjectWindow::ReadSignals()
+{
+    if (signalsRun_)
+    {
+        for (std::string& line : signalsProcess_.TakeLines())
+            if (line.rfind(SignalLine, 0) == 0) signalsLine_ = std::move(line);
+        if (signalsProcess_.Running())
+        {
+            if (std::chrono::steady_clock::now() - signalsStarted_ > RewardProbeTimeout) signalsProcess_.Kill();
+            return;
+        }
+        for (std::string& line : signalsProcess_.TakeLines())
+            if (line.rfind(SignalLine, 0) == 0) signalsLine_ = std::move(line);
+        signalsRun_ = false;
+        if (signalsLine_.empty()) return;
+        signalText_ = std::move(signalsLine_);
+        if (network_ && network_->Document().HasObservation()) TakeSignals();
+        return;
+    }
+    auto const now = std::chrono::steady_clock::now();
+    if (signalsCheckedAt_ && now - *signalsCheckedAt_ < ReadAgainPeriod) return;
+    signalsCheckedAt_ = now;
+    if (notBuilt_ || !network_ || !network_->Document().HasObservation()) return;
+    std::filesystem::path const library = schema::FindLibrary(project_, project_.environmentLibrary, programs_);
+    std::filesystem::path const program = schema::FindProgram(project_, schema::ProjectCommand::Train, programs_);
+    std::error_code error;
+    auto const builtAt = std::filesystem::last_write_time(library, error);
+    if (program.empty() || error || signalsOf_ == builtAt) return;
+    signalsOf_ = builtAt;
+    signalsLine_.clear();
+    try
+    {
+        std::filesystem::path const project = project_.manifestName.empty() ? project_.root : project_.Manifest();
+        signalsProcess_.Start(program, {"signals", "--project", project.u8string()}, project_.root);
+        signalsStarted_ = now;
+        signalsRun_ = true;
+    }
+    catch (std::exception const&)
+    {
+        // As for the rewards: what cannot be read is not shown, and Train says why.
+    }
 }
 
 bool ProjectWindow::TakeTaskChangedOutside()
@@ -3488,7 +3636,7 @@ bool ProjectWindow::TakeTaskChangedOutside()
     schema::TaskSchema changed;
     try
     {
-        changed = schema::LoadTaskSchema(project_.Task());
+        changed = compute::LoadProjectTask(project_).effective;
     }
     catch (std::exception const&)
     {
@@ -3525,12 +3673,12 @@ void ProjectWindow::NoteCompiledContract()
     // Changed twice without a build between: the library still has the first contract.
     if (error || compiledAt_ == builtAt) return;
     compiledAt_ = builtAt;
-    compiledContract_ = schema::SemanticHash(*task_);
+    compiledContract_ = gameContract_;
 }
 
 bool ProjectWindow::EnvironmentOutdated() const
 {
-    if (!compiledAt_ || !task_ || schema::SemanticHash(*task_) == compiledContract_) return false;
+    if (!compiledAt_ || !task_ || gameContract_ == compiledContract_) return false;
     std::filesystem::path const library = CompiledEnvironment();
     std::error_code error;
     return !library.empty() && std::filesystem::last_write_time(library, error) == *compiledAt_ && !error;

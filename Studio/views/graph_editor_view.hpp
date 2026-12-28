@@ -25,6 +25,7 @@
  */
 #pragma once
 
+#include "observation_panel.hpp"
 #include "select_panel.hpp"
 #include "team_critic_panel.hpp"
 
@@ -54,6 +55,10 @@ struct GraphFiles final
     std::filesystem::path graph;
     /** @brief Layout sidecar; LayoutPathFor(graph) by default. */
     std::filesystem::path layout;
+    /** @brief compute.json, written once the observation is computed; empty for a drawing without an observation. */
+    std::filesystem::path compute;
+    /** @brief project.json, where Save names compute.json. */
+    std::filesystem::path project;
 };
 
 /** @brief "graph_blocks.json" -> "graph_blocks.layout.json". */
@@ -70,7 +75,7 @@ class GraphEditorView final
 {
 public:
     /**
-     * @param task Task the graph must fit (inputs and heads).
+     * @param task Task the graph must fit (inputs and heads): what the game writes, when the document holds the observation.
      * @param document Graph to edit.
      * @param files Where Save writes; an empty graph path disables saving.
      */
@@ -92,7 +97,7 @@ public:
     /** @brief The network or its layout differs from what was last saved (or opened). */
     bool Dirty() const noexcept { return dirty_; }
     /** @brief Whether another program changed or removed the network file since it was opened or saved here. */
-    bool ChangedOnDisk() const { return editor::TextsOnDisk({files_.graph}) != onDisk_; }
+    bool ChangedOnDisk() const { return ReadFiles() != onDisk_; }
     /**
      * @brief Looks whether the file changed while the page has changes to save: the page then offers
      *        to take the file, unless it was removed. Called now and then, not at every frame: it reads the file.
@@ -100,6 +105,8 @@ public:
     void WatchFile() { theirs_ = dirty_ && std::filesystem::exists(files_.graph) && ChangedOnDisk(); }
     /** @brief The file was removed under a saved page: the drawing stays, to be saved again. */
     void KeepWithoutFile();
+    /** @brief Whether the network, or the compute.json that was read with it, is not there any more. */
+    bool FileMissing() const;
     /** @brief Whether the only thing to save is the file removed by another program. */
     bool FileRemoved() const noexcept { return fileRemoved_; }
     /** @brief What the page says under its status, until its next change or save. */
@@ -113,6 +120,8 @@ public:
     std::vector<std::string> const& UnsavedChanges() const noexcept { return changes_; }
     /** @brief UnsavedChanges on one line, a change repeated in a row said once ("added GRU, changed mlp_1"). */
     std::string UnsavedChangesText() const;
+    /** @brief The files the next Save changes ("network.json", "compute.json and network.json"). */
+    std::string FilesToSave() const;
 
     /** @brief Shows the actor, the critic or the observers; the panel leaves the settings of the other network. */
     void ShowNetwork(editor::Network network);
@@ -153,15 +162,15 @@ public:
      */
     void Change(std::string const& what, std::function<void(editor::GraphDocument&)> const& change);
     /** @brief Takes the task read again from its file; the drawing and its history stay. */
-    void SetTask(schema::TaskSchema task);
+    void SetTask(schema::TaskSchema task, std::string taskText = {});
+    /** @brief Takes the signals the game describes now. @throws schema::SchemaError. */
+    void SetSignals(std::string const& description);
+    /** @brief The settings of a node of the observation, for headless input tests. */
+    ObservationPanel const& ObservationSettings() const noexcept { return observationPanel_; }
     editor::GraphDocument const& Document() const noexcept { return document_; }
     editor::Validation const& LastValidation() const noexcept { return validation_; }
     /** @brief Validates the network again: a library it names may have been built since. */
-    void Revalidate()
-    {
-        validation_ = document_.Validate(task_);
-        teamForm_.reset();
-    }
+    void Revalidate();
     /**
      * @brief What keeps the network from training, as a sentence ("Block gru_1, in: input port
      *        is not wired."); empty when it validates.
@@ -172,6 +181,10 @@ public:
      *        the canvas, with the block selected; its settings open when the problem names one of them.
      */
     void ShowProblem();
+    /** @brief Shows one group of the observation with the blocks that compute it; every group for an empty name. */
+    void ShowGroup(std::string group);
+    /** @brief The node of the group shown; empty when all are. */
+    std::string const& ShownGroup() const noexcept { return shownGroup_; }
     void SelectNetwork(editor::Network network) { ShowNetwork(network); }
     /** @brief Selects a block alone, as a click on it would. */
     void SelectNode(std::string name);
@@ -239,6 +252,9 @@ public:
 
     /** @brief Middle of the title of a block in the last Draw, in screen pixels, for headless input tests. */
     ImVec2 NodeCenter(std::string const& name) const;
+    /** @brief The pins of a block in the last Draw, in screen pixels; zero when not drawn. */
+    ImVec2 OutputCenter(std::string const& name) const;
+    ImVec2 InputCenter(std::string const& name, std::string const& port) const;
     /** @brief Middle of a wire in the last Draw, in pixels from the top left corner of the canvas. */
     ImVec2 WireMiddle(std::size_t edge) const;
     /** @brief Middle of the block `title` of the Blocks panel in the last Draw, in screen pixels; zero when not drawn. */
@@ -255,6 +271,7 @@ public:
         ImVec2 close{};
         ImVec2 useFile{};
         ImVec2 teamCritic{};
+        ImVec2 groupChoice{};
     };
     Hotspots const& LastHotspots() const noexcept { return hotspots_; }
 
@@ -285,6 +302,9 @@ private:
         std::optional<schema::BlockType> type;
         /** @brief Component of a library; null for a built-in type. */
         component::ComponentRef const* component = nullptr;
+        /** @brief In the observation: a signal of the game, a computation, or neither for a new group. */
+        bool signal = false;
+        std::optional<schema::ComputeType> computation;
         /** @brief Whether the block takes an input and gives an output: the pins of its drawing. */
         bool input = false;
         bool output = false;
@@ -334,6 +354,18 @@ private:
     bool PageExists(PanelPage const& page) const;
     /** @brief Every block the panel can add to the network shown. */
     std::vector<BlockOffer> Offers() const;
+    /** @brief The signals, the computations and a new group; nothing when the game describes no signal. */
+    std::vector<BlockOffer> ObservationOffers() const;
+    /** @brief The choice of the group shown, in the toolbar of the observation. */
+    void DrawGroupChoice();
+    /** @brief Finds the nodes that only serve other groups than the one shown. */
+    void FindShown();
+    /** @brief Whether the node at `index` is drawn. */
+    bool Shown(std::size_t index) const { return index >= hidden_.size() || !hidden_[index]; }
+    /** @brief The settings of a node of the observation, under its name. */
+    void DrawObservationSettings(editor::EditorNode const& node);
+    /** @brief The files of the page, as they are on disk. */
+    editor::FileTexts ReadFiles() const;
     /** @brief The wire drawn under a point of the screen, if any. */
     std::optional<std::size_t> WireAt(ImVec2 screenPoint) const;
     /**
@@ -481,6 +513,9 @@ private:
     void UseLibrary(std::filesystem::path const& library);
     void DrawComponentParameters(editor::EditorNode const& node);
 
+    /** @brief What the game writes: what the document computes the observation from. */
+    schema::TaskSchema game_;
+    /** @brief What the networks read: game_ when nothing is computed. */
     schema::TaskSchema task_;
     editor::GraphDocument document_;
     GraphFiles files_;
@@ -490,13 +525,13 @@ private:
     bool fileRemoved_ = false;
     editor::Validation validation_;
     /** @brief Actor, critic and observers each have their own canvas. */
-    static constexpr std::size_t NetworkCount = 3;
+    static constexpr std::size_t NetworkCount = 4;
     editor::Network network_ = editor::Network::Actor;
     std::array<ImNodesEditorContext*, NetworkCount> contexts_{};
     /** @brief Positions must be pushed to imnodes (after open, add, undo...). */
-    std::array<bool, NetworkCount> positionsStale_{true, true, true};
+    std::array<bool, NetworkCount> positionsStale_{true, true, true, true};
     /** @brief Canvas zoom of each network (1 = 100 %). */
-    std::array<float, NetworkCount> zoom_{1.F, 1.F, 1.F};
+    std::array<float, NetworkCount> zoom_{1.F, 1.F, 1.F, 1.F};
     /** @brief Extent of the drawn nodes, in canvas units at 100 %, from the last frame. */
     struct Extent final
     {
@@ -506,7 +541,7 @@ private:
     };
     std::array<Extent, NetworkCount> extents_{};
     /** @brief A fit waits for the node sizes of the next frame. */
-    std::array<bool, NetworkCount> fitPending_{true, true, true};
+    std::array<bool, NetworkCount> fitPending_{true, true, true, true};
     /** @brief Frames drawn since positions were last pushed to imnodes. */
     std::array<int, NetworkCount> settledFrames_{};
     /** @brief Size and top left corner of the canvas in pixels, from the last frame. */
@@ -536,6 +571,10 @@ private:
     /** @brief Pages of the panel: the last one is shown, the ones before are where Back returns. */
     std::vector<PanelPage> pages_;
     TeamCriticPanel teamPanel_;
+    ObservationPanel observationPanel_;
+    std::string shownGroup_;
+    /** @brief One value per node of the network shown when some are hidden; empty otherwise. */
+    std::vector<bool> hidden_;
     SelectPanel selectPanel_;
     /** @brief The choices of the Team critic panel, read when it is drawn after a change. */
     std::optional<editor::TeamCriticForm> teamForm_;
@@ -553,8 +592,13 @@ private:
     /** @brief The network and its layout as last saved (or opened). */
     std::string savedGraph_;
     std::string savedLayout_;
+    std::string savedObservation_;
     /** @brief The Save of the page: a second one replaces the file another program changed, as its message says. */
     void SaveFromPage();
+    /** @brief Writes compute.json and names it in project.json; writes nothing while the game writes every group. */
+    void SaveObservation();
+    /** @brief The file another program changed. */
+    std::string ChangedFile() const;
 
     /** @brief The network file as opened or saved last. */
     editor::FileTexts onDisk_;

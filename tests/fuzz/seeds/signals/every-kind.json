@@ -1,0 +1,6 @@
+{"schema":"ppokit.signals/1","begin_step":true,"signals":[
+{"name":"flight.speed","kind":"number","unit":"m/s","help":"Air speed"},
+{"name":"flight.velocity","kind":"vector","size":3,"names":["north","east","up"],"unit":"m/s"},
+{"name":"gear_down","kind":"flag"},
+{"name":"phase","kind":"category","names":["taxi","climb","cruise"]}
+]}

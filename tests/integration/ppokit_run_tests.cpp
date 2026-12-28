@@ -167,7 +167,7 @@ void FlagsWithoutValueEndTheCommandLine()
 void OptionsBelongToTheirCommands()
 {
     std::vector<std::pair<std::string, std::string>> const refused{
-        {"eval --episodes 500", "--episodes applies only to play, timeline and demonstrate"},
+        {"eval --episodes 500", "--episodes applies only to play, timeline, transfer and demonstrate"},
         {"eval --realtime", "--realtime applies only to play"},
         {"eval --step-seconds 0.1", "--step-seconds applies only to play"},
         {"eval --updates 5", "--updates applies only to train and bench"},
@@ -176,7 +176,7 @@ void OptionsBelongToTheirCommands()
         {"play --evaluate-every 5", "--evaluate-every applies only to train"},
         {"play --until-passed s", "--until-passed applies only to train"},
         {"train --suite s", "--suite applies only to eval, play and timeline"},
-        {"train --episodes 5", "--episodes applies only to play, timeline and demonstrate"},
+        {"train --episodes 5", "--episodes applies only to play, timeline, transfer and demonstrate"},
         {"train --realtime", "--realtime applies only to play"},
         {"timeline --curriculum-stage no_such_stage", "--curriculum-stage applies only to train, eval and play"},
         {"timeline --best", "--best applies only to eval, play, demonstrate and improve"},
@@ -901,10 +901,10 @@ void CopiesATeacher(fs::path const& root)
     // Recorded before task.json changed: said, not refused.
     Json origin = ReadJson(folder / "teacher.json");
     std::string const contract = origin.at("task_hash");
-    Check(!Contains(Run("demonstrations" + at).output, "recorded before task.json changed"), "nothing changed: nothing is said");
+    Check(!Contains(Run("demonstrations" + at).output, "recorded before task.json or the computed observation changed"), "nothing changed: nothing is said");
     origin["task_hash"] = "0000000000000000";
     WriteJson(folder / "teacher.json", origin);
-    Check(Contains(Run("demonstrations" + at).output, "recorded before task.json changed"), "a recording of another task.json is told");
+    Check(Contains(Run("demonstrations" + at).output, "recorded before task.json or the computed observation changed"), "a recording of another task.json is told");
     origin["task_hash"] = contract;
     WriteJson(folder / "teacher.json", origin);
 

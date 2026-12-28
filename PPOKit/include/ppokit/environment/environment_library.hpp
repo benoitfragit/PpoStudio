@@ -11,8 +11,10 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace ppokit::schema {
 struct Project;
@@ -43,8 +45,29 @@ struct EnvironmentFunctions final
     /** @brief Null together in a library without a teacher. */
     decltype(&ppokit_environment_has_teacher_v1) hasTeacher = nullptr;
     decltype(&ppokit_environment_teacher_v1) teacher = nullptr;
+    /** @brief Null together in a library that knows nothing of signals. */
+    decltype(&ppokit_environment_describe_signals_v1) describeSignals = nullptr;
+    decltype(&ppokit_environment_select_signals_v1) selectSignals = nullptr;
+    decltype(&ppokit_environment_write_signals_v1) writeSignals = nullptr;
     decltype(&ppokit_environment_error) error = nullptr;
     decltype(&ppokit_environment_destroy) destroy = nullptr;
+};
+
+class Environment;
+
+/** @brief Makes the observation of one environment out of what its library writes. ppokit-run gives one. */
+class ObservationSource
+{
+public:
+    virtual ~ObservationSource() = default;
+    /** @brief Once, before the first reset: chooses the signals. */
+    virtual void Start(Environment& environment) = 0;
+    /**
+     * @brief The observation of the present state.
+     * @param written The row the library wrote. @param available One byte per agent.
+     * @param observation Receives EnvironmentLibrary::Info().observationSize values.
+     */
+    virtual void Observe(Environment& environment, float const* written, std::uint8_t const* available, float* observation) = 0;
 };
 
 /** @brief A loaded environment DLL; it stays loaded while an environment uses it. */
@@ -72,11 +95,28 @@ public:
     /** @brief Whether the environment knows a controller that Environment::Teacher can ask. */
     bool HasTeacher() const noexcept;
 
+    /**
+     * @brief The signals the environment describes, the JSON text "ppokit.signals/1"; empty when it describes none.
+     * @throws std::runtime_error with the reason of the library, or when it has only a part of the three functions.
+     */
+    std::string DescribeSignals(std::filesystem::path const& project) const;
+
     /** @brief Check the immutable semantic identity of the loaded module against task.json. */
     void VerifyTaskContract(std::uint64_t expected) const;
 
     /** @brief Opens `file`, the environment of `project`: a DLL, or a Python file of its folder. @throws like Open. */
     static std::shared_ptr<EnvironmentLibrary const> OpenFor(schema::Project const& project, std::filesystem::path const& file);
+
+    /** @brief One source for each environment. */
+    using ObservationFactory = std::function<std::unique_ptr<ObservationSource>()>;
+    /**
+     * @brief OpenFor, for a project whose observation is computed: its environments give rows of `observationSize`
+     *        values made by `factory`, and Info() says so.
+     */
+    static std::shared_ptr<EnvironmentLibrary const> OpenComputed(schema::Project const& project,
+        std::filesystem::path const& file, std::size_t observationSize, ObservationFactory factory);
+    /** @brief The values the library itself writes: Info().observationSize without a computation. */
+    std::size_t WrittenObservationSize() const noexcept { return writtenObservationSize_; }
 
     ~EnvironmentLibrary();
     EnvironmentLibrary(EnvironmentLibrary const&) = delete;
@@ -88,6 +128,8 @@ public:
 
 private:
     EnvironmentLibrary() = default;
+    static std::shared_ptr<EnvironmentLibrary> Load(std::string const& reference,
+        std::filesystem::path const& directory, bool requireRunProfile);
     /** @brief The Python file of a project instead of a DLL: its sizes are those of the task.json beside it. */
     void OpenPython(std::string const& reference, std::filesystem::path const& directory, bool requireRunProfile);
 
@@ -98,6 +140,9 @@ private:
     /** @brief A Python game: the name and the identity of its task (no DLL holds them). */
     std::string pythonTask_;
     std::uint64_t pythonContract_ = 0;
+    std::size_t writtenObservationSize_ = 0;
+    ObservationFactory observationFactory_;
+    friend class Environment;
 };
 
 /** @brief One environment of a project. Every call throws the DLL's reason. */
@@ -132,6 +177,16 @@ public:
         double* rewards, double* rewardChannels);
     /** @brief What the teacher would give Step now; once before each step. @throws std::logic_error without a teacher. */
     void Teacher(float* action);
+    /**
+     * @brief Which signals WriteSignals will be asked for: one byte per signal described, before the first reset.
+     * @throws std::logic_error for a library without signals.
+     */
+    void SelectSignals(std::uint8_t const* wanted, std::size_t count);
+    /**
+     * @brief Writes the signals of the present state, one buffer per signal described (see the ABI).
+     * @throws std::runtime_error naming a selected signal that the environment did not write.
+     */
+    void WriteSignals(std::uint8_t const* available, PpokitSignalBufferV1 const* signals, std::size_t count);
     void SetWeights(double const* weights);
     void Weights(double* weights) const;
     /** @brief Whether the episodes that follow feed a learner (train) or only play (see the ABI). */
@@ -146,9 +201,15 @@ public:
 
 private:
     void Require(int code, char const* call) const;
+    /** @brief Where the library writes its row: `observations`, or written_ when the observation is computed. */
+    float* Written(float* observations) noexcept;
+    void Observe(float* observations, std::uint8_t const* available);
 
     std::shared_ptr<EnvironmentLibrary const> library_;
     PpokitEnvironment* environment_ = nullptr;
+    /** @brief Null when the library writes the observation. */
+    std::unique_ptr<ObservationSource> source_;
+    std::vector<float> written_;
 };
 
 } // namespace ppokit::environment

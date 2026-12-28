@@ -379,6 +379,19 @@ private:
     std::string const& TaskText() const;
     /** @brief Takes task.json as the studio just wrote it, without forgetting any page. */
     void TakeTask();
+    /** @brief task_ as the networks read it, with what compute.json computes, and the contract the game is built for. */
+    void ReadTask();
+    /** @brief task.json, and compute.json when project.json names it. */
+    std::vector<std::filesystem::path> TaskFiles() const;
+    /** @brief Whether compute.json changed since ReadTask, and task.json did not. */
+    bool OnlyComputeChanged() const;
+    /** @brief Whether `manifest` is the project.json read, with "compute" added by the page of the networks. */
+    bool OnlyNamesCompute(editor::FileTexts const& manifest) const;
+    /** @brief Gives the document what the project computes. @throws schema::SchemaError. */
+    void OpenObservation(editor::GraphDocument& document, GraphFiles const& files) const;
+    /** @brief Asks the game for its signals, once for each build, and takes the answer. */
+    void ReadSignals();
+    void TakeSignals();
     /** @brief task.json changed outside while other changes wait to be saved: takes it when the network still fits it. */
     bool TakeTaskChangedOutside();
     /** @brief The algorithm of the training checkpoint; empty: none, or not known. */
@@ -923,6 +936,18 @@ private:
     std::string actionMapAfter_;
     /** @brief The contract the environment was compiled with, and when; unset while nothing was changed here. */
     std::uint64_t compiledContract_ = 0;
+    /** @brief The contract of task.json as it is now. */
+    std::uint64_t gameContract_ = 0;
+    /** @brief task.json: what the game writes, when task_ is what the networks read. */
+    schema::TaskSchema gameTask_;
+    /** @brief `ppokit-run signals`, once for each build of the library, and its last answer. */
+    editor::Process signalsProcess_;
+    std::chrono::steady_clock::time_point signalsStarted_{};
+    std::optional<std::chrono::steady_clock::time_point> signalsCheckedAt_;
+    std::optional<std::filesystem::file_time_type> signalsOf_;
+    std::string signalsLine_;
+    std::string signalText_;
+    bool signalsRun_ = false;
     std::optional<std::filesystem::file_time_type> compiledAt_;
     /** @brief EnvironmentOutdated() when the launch buttons were last read, to say when the build is done. */
     bool environmentOutdated_ = false;

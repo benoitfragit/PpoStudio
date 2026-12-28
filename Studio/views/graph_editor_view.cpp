@@ -18,6 +18,7 @@
 #include "view_layout.hpp"
 
 #include "ppokit/artifacts/atomic_file.hpp"
+#include "ppokit/editor/observation_graph.hpp"
 
 #include <imgui.h>
 #include <imnodes.h>
@@ -63,6 +64,12 @@ constexpr char NodeMenu[] = "block-menu";
 constexpr float SettingNameInEms = 6.5F;
 /** @brief Family of the blocks that come from component libraries. */
 constexpr char CustomCategory[] = "Custom";
+/** @brief The family of the signals of the game, first in the panel of the observation. */
+constexpr char SignalCategory[] = "Signals";
+/** @brief Width of the choice of a group of the observation, in font sizes. */
+constexpr float GroupChoiceInEms = 11.F;
+/** @brief Beyond, the observation opens on its first group: the whole would be too small to read. */
+constexpr std::size_t ReadableNodes = 30;
 /** @brief Arrow of a wire in the list of changes ("a → b"). */
 constexpr char Arrow[] = " \xE2\x86\x92 ";
 constexpr float NodeTextWidth = 190.F;
@@ -325,8 +332,12 @@ bool IsHead(schema::BlockType type) noexcept
  * @brief Whether a node draws an output pin: heads and observer components have none; in
  *        the observers canvas only input nodes feed others.
  */
-bool HasOutputPin(Network network, editor::BlockInfo const* info) noexcept
+bool HasOutputPin(Network network, editor::EditorNode const& node, editor::BlockInfo const* info) noexcept
 {
+    if (network == Network::Observation)
+    {
+        return !editor::IsGroup(node);
+    }
     if (network == Network::Observers)
     {
         return info != nullptr && info->type == schema::BlockType::Input;
@@ -399,6 +410,12 @@ std::string ShapeText(editor::Validation const& validation, Network network, std
     {
         return {};
     }
+    if (network == Network::Observation)
+    {
+        auto const values = validation.observationValues.find(node);
+        if (values == validation.observationValues.end()) return {};
+        return std::to_string(values->second.size()) + (values->second.size() == 1 ? " value" : " values");
+    }
     auto const& shapes = network == Network::Actor ? validation.actorShapes : validation.criticShapes;
     auto const shape = shapes.find(node);
     return shape == shapes.end() ? std::string() : graph::Describe(shape->second);
@@ -409,13 +426,13 @@ bool GivesASet(editor::Validation const& validation, Network network, std::strin
 {
     auto const& shapes = network == Network::Critic ? validation.criticShapes : validation.actorShapes;
     auto const shape = shapes.find(node);
-    return network != Network::Observers && shape != shapes.end() && shape->second.kind == graph::SignalKind::Set;
+    return network != Network::Observers && network != Network::Observation && shape != shapes.end() && shape->second.kind == graph::SignalKind::Set;
 }
 
 /** @brief How to read the output of a node that lays it out ("8 filters x 36 positions"), or nothing. */
 std::string LayoutText(editor::Validation const& validation, Network network, std::string const& node)
 {
-    if (network == Network::Observers)
+    if (network == Network::Observers || network == Network::Observation)
     {
         return {};
     }
@@ -504,7 +521,7 @@ std::filesystem::path LayoutPathFor(std::filesystem::path const& graph)
 }
 
 GraphEditorView::GraphEditorView(schema::TaskSchema task, editor::GraphDocument document, GraphFiles files)
-    : task_(std::move(task)), document_(std::move(document)), files_(std::move(files))
+    : game_(std::move(task)), task_(game_), document_(std::move(document)), files_(std::move(files))
 {
     if (files_.layout.empty() && !files_.graph.empty())
     {
@@ -516,11 +533,16 @@ GraphEditorView::GraphEditorView(schema::TaskSchema task, editor::GraphDocument 
     }
     // Ctrl+click on a wire detaches it (then it is removed, see HandleWiring).
     ImNodes::GetIO().LinkDetachWithModifierClick.Modifier = &ImGui::GetIO().KeyCtrl;
-    validation_ = document_.Validate(task_);
+    Revalidate();
     // The document as opened is the saved one: nothing is to save until it changes.
     savedGraph_ = document_.GraphJson();
     savedLayout_ = document_.LayoutJson();
-    onDisk_ = editor::TextsOnDisk({files_.graph});
+    savedObservation_ = document_.ObservationJson(false);
+    auto const& computed = document_.At(Network::Observation).nodes;
+    auto const group = std::find_if(computed.begin(), computed.end(),
+        [](editor::EditorNode const& node) { return node.type == editor::ComputedGroupType; });
+    if (computed.size() > ReadableNodes && group != computed.end()) shownGroup_ = group->name;
+    onDisk_ = ReadFiles();
 }
 
 GraphEditorView::~GraphEditorView()
@@ -572,6 +594,14 @@ void GraphEditorView::Draw()
 
 void GraphEditorView::DrawNetworkTabs()
 {
+    if (document_.HasObservation())
+    {
+        if (ToggleChip("Observation", network_ == Network::Observation, "What the networks see, from the signals of the game."))
+        {
+            ShowNetwork(Network::Observation);
+        }
+        ImGui::SameLine();
+    }
     if (ToggleChip("Actor", network_ == Network::Actor, "Policy network: reads the observation, ends in the action heads."))
     {
         ShowNetwork(Network::Actor);
@@ -592,7 +622,8 @@ void GraphEditorView::DrawNetworkTabs()
     DrawZoomControls();
     ImGui::SameLine(0.F, ImGui::GetFontSize());
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(MutedText, "%s", files_.graph.empty() ? "(unsaved graph)" : files_.graph.filename().string().c_str());
+    std::filesystem::path const& file = network_ == Network::Observation ? files_.compute : files_.graph;
+    ImGui::TextColored(MutedText, "%s", file.empty() ? "(unsaved graph)" : file.filename().string().c_str());
 }
 
 void GraphEditorView::DrawToolbar()
@@ -626,6 +657,11 @@ void GraphEditorView::DrawToolbar()
         ImGui::PopStyleColor();
         hotspots_.teamCritic = ItemCenter();
         ItemTooltip("What this critic sees of the whole team.");
+    }
+    if (network_ == Network::Observation)
+    {
+        ImGui::SameLine(0.F, ImGui::GetFontSize());
+        DrawGroupChoice();
     }
     ImGui::SameLine(0.F, ImGui::GetFontSize());
     if (IconButton("undo", StudioIcon::Undo, "Undo (Ctrl+Z)", editable && document_.CanUndo()))
@@ -721,6 +757,7 @@ void GraphEditorView::DrawCanvas()
     PushZoom(zoom);
     ImNodes::BeginNodeEditor();
     editor::NetworkDocument const& network = document_.At(network_);
+    FindShown();
     if (positionsStale_[networkIndex])
     {
         settledFrames_[networkIndex] = 0;
@@ -728,7 +765,7 @@ void GraphEditorView::DrawCanvas()
         for (std::size_t index = 0; index < network.nodes.size(); ++index)
         {
             editor::Position const position = network.nodes[index].position;
-            ImNodes::SetNodeGridSpacePos(static_cast<int>(index) + 1, ImVec2(position.x * zoom, position.y * zoom));
+            if (Shown(index)) ImNodes::SetNodeGridSpacePos(static_cast<int>(index) + 1, ImVec2(position.x * zoom, position.y * zoom));
         }
         positionsStale_[networkIndex] = false;
     }
@@ -737,7 +774,7 @@ void GraphEditorView::DrawCanvas()
     pins_.titles.assign(network.nodes.size(), ImVec2());
     for (std::size_t index = 0; index < network.nodes.size(); ++index)
     {
-        DrawNode(index);
+        if (Shown(index)) DrawNode(index);
     }
     for (std::size_t edge = 0; edge < network.edges.size(); ++edge)
     {
@@ -748,7 +785,8 @@ void GraphEditorView::DrawCanvas()
         auto const target = std::find_if(pins_.inputs.begin(), pins_.inputs.end(), [&](PinMap::Input const& pin) {
             return network.nodes[pin.node].name == wire.target && pin.port == port;
         });
-        if (source == network.nodes.end() || target == pins_.inputs.end())
+        if (source == network.nodes.end() || target == pins_.inputs.end()
+            || !Shown(static_cast<std::size_t>(source - network.nodes.begin())))
         {
             continue; // A wire to a missing node or port: reported by the validation, not drawable.
         }
@@ -790,6 +828,57 @@ void GraphEditorView::DrawCanvas()
     }
 }
 
+void GraphEditorView::FindShown()
+{
+    hidden_.clear();
+    editor::NetworkDocument const& drawing = document_.At(network_);
+    if (network_ != Network::Observation || shownGroup_.empty()) return;
+    if (FindNode(shownGroup_) == nullptr)
+    {
+        // Renamed, removed or undone: everything is shown again.
+        ShowGroup({});
+        return;
+    }
+    std::set<std::string> elsewhere;
+    for (editor::EditorNode const& node : drawing.nodes)
+    {
+        if (!editor::IsGroup(node) || node.name == shownGroup_) continue;
+        for (std::string& name : editor::NodesBehind(drawing, node.name)) elsewhere.insert(std::move(name));
+    }
+    // What feeds no group yet is being built: it stays in view.
+    for (std::string const& name : editor::NodesBehind(drawing, shownGroup_)) elsewhere.erase(name);
+    for (editor::EditorNode const& node : drawing.nodes) hidden_.push_back(elsewhere.count(node.name) != 0);
+}
+
+void GraphEditorView::ShowGroup(std::string group)
+{
+    if (group == shownGroup_) return;
+    shownGroup_ = std::move(group);
+    int const index = NetworkIndex(Network::Observation);
+    positionsStale_[index] = true;
+    fitPending_[index] = true;
+    extents_[index].known = false;
+    ImNodes::EditorContextSet(contexts_[index]);
+    ImNodes::ClearNodeSelection();
+    ImNodes::ClearLinkSelection();
+}
+
+void GraphEditorView::DrawGroupChoice()
+{
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * GroupChoiceInEms);
+    if (ImGui::BeginCombo("##group", shownGroup_.empty() ? "All groups" : editor::GroupName(shownGroup_).c_str()))
+    {
+        if (ImGui::Selectable("All groups", shownGroup_.empty())) ShowGroup({});
+        for (editor::EditorNode const& node : document_.At(Network::Observation).nodes)
+        {
+            if (editor::IsGroup(node) && ImGui::Selectable(editor::GroupName(node.name).c_str(), node.name == shownGroup_)) ShowGroup(node.name);
+        }
+        ImGui::EndCombo();
+    }
+    hotspots_.groupChoice = ItemCenter();
+    ItemTooltip("Show one group of the observation, with the blocks that compute it.");
+}
+
 void GraphEditorView::ApplySelectionRequests()
 {
     // imnodes knows a block or a wire once it has drawn it: a selection asked before waits for this frame.
@@ -798,7 +887,7 @@ void GraphEditorView::ApplySelectionRequests()
     {
         auto const node = std::find_if(network.nodes.begin(), network.nodes.end(),
             [this](editor::EditorNode const& candidate) { return candidate.name == *nodeSelectRequest_; });
-        if (node != network.nodes.end())
+        if (node != network.nodes.end() && Shown(static_cast<std::size_t>(node - network.nodes.begin())))
         {
             ImNodes::ClearNodeSelection();
             ImNodes::ClearLinkSelection();
@@ -870,7 +959,8 @@ bool GraphEditorView::WireEnds(std::size_t edge, ImVec2& start, ImVec2& end) con
         return pin.node < network.nodes.size() && network.nodes[pin.node].name == wire.target && pin.port == port;
     });
     std::size_t const sourceIndex = static_cast<std::size_t>(source - network.nodes.begin());
-    if (source == network.nodes.end() || target == pins_.inputs.end() || sourceIndex >= pins_.outputs.size())
+    if (source == network.nodes.end() || target == pins_.inputs.end() || sourceIndex >= pins_.outputs.size()
+        || !Shown(sourceIndex))
     {
         return false; // Not drawn: a wire to a missing block or port, or a frame not drawn yet.
     }
@@ -922,6 +1012,26 @@ ImVec2 GraphEditorView::NodeCenter(std::string const& name) const
         {
             return pins_.titles[index];
         }
+    }
+    return ImVec2();
+}
+
+ImVec2 GraphEditorView::OutputCenter(std::string const& name) const
+{
+    editor::NetworkDocument const& network = document_.At(network_);
+    for (std::size_t index = 0; index < network.nodes.size() && index < pins_.outputs.size(); ++index)
+    {
+        if (network.nodes[index].name == name) return pins_.outputs[index];
+    }
+    return ImVec2();
+}
+
+ImVec2 GraphEditorView::InputCenter(std::string const& name, std::string const& port) const
+{
+    editor::NetworkDocument const& network = document_.At(network_);
+    for (PinMap::Input const& input : pins_.inputs)
+    {
+        if (input.port == port && input.node < network.nodes.size() && network.nodes[input.node].name == name) return input.position;
     }
     return ImVec2();
 }
@@ -998,6 +1108,7 @@ void GraphEditorView::MeasureNodes(bool settled)
     Extent extent;
     for (std::size_t index = 0; index < count; ++index)
     {
+        if (!Shown(index)) continue;
         int const id = static_cast<int>(index) + 1;
         ImVec2 const position = ImNodes::GetNodeGridSpacePos(id);
         ImVec2 const size = ImNodes::GetNodeDimensions(id);
@@ -1061,7 +1172,8 @@ float GraphEditorView::Zoom() const noexcept
 void GraphEditorView::DrawNode(std::size_t index)
 {
     editor::EditorNode const& node = document_.At(network_).nodes[index];
-    editor::BlockInfo const* const info = editor::FindBlock(node.type);
+    bool const observation = network_ == Network::Observation;
+    editor::BlockInfo const* const info = observation ? nullptr : editor::FindBlock(node.type);
     bool const faulty = validation_.network == network_ && validation_.node == node.name;
     if (faulty)
     {
@@ -1072,9 +1184,13 @@ void GraphEditorView::DrawNode(std::size_t index)
     ImNodes::SetNodeDraggable(static_cast<int>(index) + 1, !ReadOnly());
     ImNodes::BeginNode(static_cast<int>(index) + 1);
     ImNodes::BeginNodeTitleBar();
-    ImGui::TextUnformatted(node.name.c_str());
-    component::ComponentRef const* const component = info == nullptr ? FindComponent(node.type) : nullptr;
-    if (info != nullptr)
+    ImGui::TextUnformatted(observation ? editor::GroupName(node.name).c_str() : node.name.c_str());
+    component::ComponentRef const* const component = info == nullptr && !observation ? FindComponent(node.type) : nullptr;
+    if (observation)
+    {
+        ImGui::TextDisabled("%s", ObservationTitle(node).c_str());
+    }
+    else if (info != nullptr)
     {
         ImGui::TextDisabled("%s", info->title);
     }
@@ -1101,13 +1217,16 @@ void GraphEditorView::DrawNode(std::size_t index)
         ImNodes::PushColorStyle(ImNodesCol_Pin, PinColor(pin, index));
         ImNodes::BeginInputAttribute(pin, set ? ImNodesPinShape_QuadFilled : ImNodesPinShape_CircleFilled);
         bool const faultyPort = faulty && validation_.field == port;
+        // A constant is read on the block, where a wire would bring a value.
+        std::string const constant = observation ? editor::ShortConstantText(node, port) : std::string();
+        std::string const label = constant.empty() ? port : port + " = " + constant;
         if (faultyPort)
         {
-            ImGui::TextColored(FaultText(), "%s", port.c_str());
+            ImGui::TextColored(FaultText(), "%s", label.c_str());
         }
         else
         {
-            ImGui::TextUnformatted(port.c_str());
+            ImGui::TextUnformatted(label.c_str());
         }
         ImNodes::EndInputAttribute();
         ImNodes::PopColorStyle();
@@ -1119,12 +1238,17 @@ void GraphEditorView::DrawNode(std::size_t index)
         std::string const from = node.parameters.value("from", "");
         ImGui::TextDisabled("%s", from.empty() ? "(choose a group)" : from.c_str());
     }
+    if (observation)
+    {
+        std::string const note = ObservationNote(node, game_);
+        if (!note.empty()) ImGui::TextDisabled("%s", note.c_str());
+    }
     std::string const layout = LayoutText(validation_, network_, node.name);
     if (!layout.empty())
     {
         ImGui::TextDisabled("%s", layout.c_str());
     }
-    if (HasOutputPin(network_, info))
+    if (HasOutputPin(network_, node, info))
     {
         std::string const shape = ShapeText(validation_, network_, node.name);
         ImNodes::PushColorStyle(ImNodesCol_Pin, PinColor(OutputPinBase + static_cast<int>(index), index));
@@ -1136,7 +1260,7 @@ void GraphEditorView::DrawNode(std::size_t index)
         ImNodes::PopColorStyle();
         pins_.outputs[index].y = ItemCenter().y;
     }
-    else
+    else if (!observation)
     {
         std::string const shape = ShapeText(validation_, network_, node.name);
         ImGui::TextDisabled("-> %s", shape.empty() ? "output" : shape.c_str());
@@ -1179,6 +1303,7 @@ void GraphEditorView::TrackDrags()
     float const zoom = zoom_[networkIndex];
     for (std::size_t index = 0; index < network.nodes.size() && !positionsStale_[networkIndex]; ++index)
     {
+        if (!Shown(index)) continue;
         ImVec2 const position = ImNodes::GetNodeGridSpacePos(static_cast<int>(index) + 1);
         editor::Position const stored = network.nodes[index].position;
         if (position.x != stored.x * zoom || position.y != stored.y * zoom)
@@ -1452,7 +1577,7 @@ std::string GraphEditorView::BackLabel() const
         PanelPage const& page = pages_[index - 1];
         if (PageExists(page))
         {
-            return page.kind == Panel::Settings ? page.node : (page.kind == Panel::Team ? "Team critic" : "Blocks");
+            return page.kind == Panel::Settings ? editor::GroupName(page.node) : (page.kind == Panel::Team ? "Team critic" : "Blocks");
         }
     }
     return {};
@@ -1508,6 +1633,10 @@ void GraphEditorView::SetCategoryCollapsed(std::string const& category, bool col
 
 std::vector<GraphEditorView::BlockOffer> GraphEditorView::Offers() const
 {
+    if (network_ == Network::Observation)
+    {
+        return ObservationOffers();
+    }
     std::vector<BlockOffer> offers;
     for (editor::BlockInfo const& info : editor::BlockCatalog())
     {
@@ -1521,7 +1650,7 @@ std::vector<GraphEditorView::BlockOffer> GraphEditorView::Offers() const
         offer.help = info.help;
         offer.type = info.type;
         offer.input = info.type != schema::BlockType::Input;
-        offer.output = HasOutputPin(network_, &info);
+        offer.output = HasOutputPin(network_, {}, &info);
         offers.push_back(std::move(offer));
     }
     for (editor::ComponentLibrary const& library : libraries_)
@@ -1548,6 +1677,43 @@ std::vector<GraphEditorView::BlockOffer> GraphEditorView::Offers() const
     return offers;
 }
 
+std::vector<GraphEditorView::BlockOffer> GraphEditorView::ObservationOffers() const
+{
+    std::vector<BlockOffer> offers;
+    // The library computes the observation of one agent.
+    if (game_.maximumAgents > 1) return offers;
+    for (schema::SignalSpec const& signal : document_.Signals().signals)
+    {
+        if (signal.kind == schema::SignalKind::Category) continue;
+        BlockOffer offer;
+        offer.category = SignalCategory;
+        offer.title = signal.name;
+        offer.help = SignalText(signal);
+        offer.signal = true;
+        offer.output = true;
+        offers.push_back(std::move(offer));
+    }
+    if (offers.empty()) return offers;
+    for (editor::ComputeInfo const& info : editor::ComputeCatalog())
+    {
+        BlockOffer offer;
+        offer.category = info.category;
+        offer.title = info.title;
+        offer.help = info.help;
+        offer.computation = info.type;
+        offer.input = true;
+        offer.output = true;
+        offers.push_back(std::move(offer));
+    }
+    BlockOffer group;
+    group.category = "Observation";
+    group.title = "New group";
+    group.help = "Values the networks can read together. Drop a wire on its + to add them.";
+    group.input = true;
+    offers.push_back(std::move(group));
+    return offers;
+}
+
 std::vector<GraphEditorView::OfferedCategory> GraphEditorView::OfferedBlocks() const
 {
     std::string const search = blockSearch_.data();
@@ -1569,7 +1735,7 @@ std::vector<GraphEditorView::OfferedCategory> GraphEditorView::OfferedBlocks() c
     }
     bool const hasCustom = std::any_of(categories.begin(), categories.end(),
         [](OfferedCategory const& category) { return category.title == CustomCategory; });
-    if (search.empty() && !hasCustom)
+    if (search.empty() && !hasCustom && network_ != Network::Observation)
     {
         // Listed even when empty: it is where a component library is added.
         categories.push_back({CustomCategory, false, {}});
@@ -1584,6 +1750,11 @@ std::vector<GraphEditorView::OfferedCategory> GraphEditorView::OfferedBlocks() c
 
 std::string GraphEditorView::AddOffered(BlockOffer const& offer, editor::Position position)
 {
+    if (network_ == Network::Observation)
+    {
+        if (offer.signal) return document_.AddSignal(offer.title, position);
+        return offer.computation ? document_.AddComputation(*offer.computation, position) : document_.AddGroup(position);
+    }
     if (offer.component != nullptr)
     {
         return document_.AddComponentNode(network_, *offer.component, position);
@@ -1628,8 +1799,7 @@ std::string GraphEditorView::DropBlock(std::string const& title, ImVec2 canvasPo
             document_.Grouped([&]() {
                 added = AddOffered(*offer, position);
                 std::vector<std::string> const ports = InputPortsOf(*FindNode(added));
-                document_.Connect(network_, joined.source, added, StoredPort(ports.front()));
-                document_.Connect(network_, added, joined.target, joined.port);
+                document_.InsertOnWire(network_, *wire, added, StoredPort(ports.front()));
             });
         });
     }
@@ -1659,8 +1829,9 @@ void GraphEditorView::DrawPanel()
     if (page.kind == Panel::Settings)
     {
         editor::EditorNode const* const node = FindNode(page.node);
-        editor::BlockInfo const* const info = node != nullptr ? editor::FindBlock(node->type) : nullptr;
-        title = info != nullptr ? info->title : (node != nullptr ? node->type : page.node);
+        bool const observation = network_ == Network::Observation;
+        editor::BlockInfo const* const info = node != nullptr && !observation ? editor::FindBlock(node->type) : nullptr;
+        title = observation && node != nullptr ? ObservationTitle(*node) : info != nullptr ? info->title : (node != nullptr ? node->type : page.node);
     }
     ImGui::AlignTextToFramePadding();
     TitleText(title.c_str());
@@ -1823,8 +1994,13 @@ void GraphEditorView::DrawSettingsPage(PanelPage const& page)
     {
         return;
     }
-    editor::BlockInfo const* const info = editor::FindBlock(node->type);
-    if (info != nullptr)
+    editor::BlockInfo const* const info = network_ == Network::Observation ? nullptr : editor::FindBlock(node->type);
+    if (network_ == Network::Observation)
+    {
+        std::string const help = ObservationHelp(*node, document_.Signals());
+        if (!help.empty()) MutedWrapped(help.c_str());
+    }
+    else if (info != nullptr)
     {
         MutedWrapped(info->help);
     }
@@ -1844,25 +2020,39 @@ void GraphEditorView::DrawSettingsPage(PanelPage const& page)
 
 void GraphEditorView::DrawNodeEditing(editor::EditorNode const& node)
 {
-    if (std::string(renameBuffer_.data()) != node.name && !ImGui::IsAnyItemActive())
+    bool const observation = network_ == Network::Observation;
+    std::string const shown = observation ? editor::GroupName(node.name) : node.name;
+    if (std::string(renameBuffer_.data()) != shown && !ImGui::IsAnyItemActive())
     {
-        CopyToBuffer(renameBuffer_, node.name);
+        CopyToBuffer(renameBuffer_, shown);
     }
-    if (ImGui::InputText("Name", renameBuffer_.data(), renameBuffer_.size(), ImGuiInputTextFlags_EnterReturnsTrue))
+    // The groups of the game have the names of task.json.
+    bool const named = observation && editor::IsGroup(node) && (node.type == editor::GameGroupType || editor::Replaces(node));
+    ImGui::BeginDisabled(named);
+    bool const rename = ImGui::InputText("Name", renameBuffer_.data(), renameBuffer_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::EndDisabled();
+    if (rename)
     {
         std::string const oldName = node.name;
         std::string const newName = renameBuffer_.data();
-        if (Apply("renamed " + oldName + " to " + newName, [&]() { document_.RenameNode(network_, oldName, newName); }))
+        if (Apply("renamed " + shown + " to " + newName, [&]() { document_.RenameNode(network_, oldName, newName); }))
         {
             // The panel follows the block under its new name.
+            editor::EditorNode const* renamed = FindNode(newName);
+            if (renamed == nullptr) renamed = FindNode(editor::GroupNode(newName));
             for (PanelPage& page : pages_)
             {
                 if (page.kind == Panel::Settings && page.network == network_ && page.node == oldName)
                 {
-                    page.node = newName;
+                    page.node = observation && editor::IsGroup(*renamed) ? editor::GroupNode(newName) : newName;
                 }
             }
         }
+        return;
+    }
+    if (observation)
+    {
+        DrawObservationSettings(node);
         return;
     }
     Explain("Identifier used in network.json and in error messages. Press Enter to rename.");
@@ -1910,6 +2100,27 @@ void GraphEditorView::DrawNodeEditing(editor::EditorNode const& node)
         RemoveSelection();
     }
     ItemTooltip("Remove this block and its connections.");
+}
+
+void GraphEditorView::DrawObservationSettings(editor::EditorNode const& node)
+{
+    if (node.type != editor::GameGroupType && !document_.OwnedByGame(node)) Explain("Press Enter to rename.");
+    // A copy: an edit changes the nodes of the document.
+    editor::EditorNode const drawn = node;
+    ImGui::Spacing();
+    std::optional<ObservationPanel::Edit> const edit = observationPanel_.Draw(document_, validation_, game_, drawn);
+    if (edit)
+    {
+        Apply(edit->description, [&]() { edit->change(document_); });
+        return;
+    }
+    if (drawn.type == editor::GameGroupType || document_.OwnedByGame(drawn)) return;
+    ImGui::Spacing();
+    if (ImGui::Button(editor::IsGroup(drawn) ? "Remove group" : "Remove block"))
+    {
+        SelectNode(drawn.name);
+        RemoveSelection();
+    }
 }
 
 void GraphEditorView::DrawParameters(editor::EditorNode const& node)
@@ -2453,7 +2664,13 @@ std::string GraphEditorView::ValidationText() const
     }
     // The block is named; its network too when it is not the one shown.
     std::string text = "Block " + validation_.node;
-    if (*validation_.network != network_)
+    if (*validation_.network == Network::Observation)
+    {
+        bool const group = validation_.node.find('.') != std::string::npos;
+        text = (*validation_.network != network_ ? std::string(group ? "Observation, group " : "Observation, block ") : group ? "Group " : "Block ")
+            + editor::GroupName(validation_.node);
+    }
+    else if (*validation_.network != network_)
     {
         text = *validation_.network == Network::Critic ? "Critic, block " + validation_.node
             : (*validation_.network == Network::Actor ? "Actor, block " + validation_.node
@@ -2560,6 +2777,7 @@ void GraphEditorView::ShowProblem()
     }
     // The block among the others: what it should be wired to is in view too.
     ShowNetwork(*validation_.network);
+    if (network_ == Network::Observation) ShowGroup({});
     SelectNode(validation_.node);
     FitCanvas();
     auto const& nodes = document_.At(network_).nodes;
@@ -2632,6 +2850,15 @@ std::string GraphEditorView::UnsavedChangesText() const
     return text;
 }
 
+std::string GraphEditorView::FilesToSave() const
+{
+    std::string const graph = files_.graph.filename().string();
+    std::string const observation = document_.ObservationJson(false);
+    if (observation.empty() || (observation == savedObservation_ && !document_.SignalsChanged())) return graph;
+    std::string const compute = files_.compute.filename().string();
+    return document_.GraphJson() == savedGraph_ ? compute : compute + " and " + graph;
+}
+
 void GraphEditorView::SaveFromPage()
 {
     if (ReadOnly() || !ChangedOnDisk())
@@ -2641,7 +2868,7 @@ void GraphEditorView::SaveFromPage()
         Save();
         return;
     }
-    editor::FileTexts theirs = editor::TextsOnDisk({files_.graph});
+    editor::FileTexts theirs = ReadFiles();
     if (refused_ == theirs)
     {
         // Said, and asked again: the network of the page replaces the one of the file.
@@ -2663,30 +2890,33 @@ bool GraphEditorView::Save()
     }
     if (ChangedOnDisk())
     {
-        message_ = "Not saved: " + files_.graph.filename().string() + " changed on disk. Save again to replace it.";
+        message_ = "Not saved: " + ChangedFile() + " changed on disk. Save again to replace it.";
         return false;
     }
     try
     {
         std::string const graph = document_.GraphJson();
         std::string const layout = document_.LayoutJson();
+        std::string const written = FilesToSave();
         // Commit the graphical sidecar first. If the semantic graph write fails, training
         // still sees its previous compatible graph; a newer layout is harmless.
         artifacts::WriteFileAtomically(
             files_.layout, [&layout](std::ostream& out) { out << layout; }, artifacts::AtomicWriteOptions{},
             "PPOKit studio layout");
+        SaveObservation();
         artifacts::WriteFileAtomically(
             files_.graph, [&graph](std::ostream& out) { out << graph; }, artifacts::AtomicWriteOptions{},
             "PPOKit studio graph");
         savedGraph_ = graph;
         savedLayout_ = layout;
-        onDisk_ = editor::TextsOnDisk({files_.graph});
+        savedObservation_ = document_.ObservationJson(false);
+        onDisk_ = ReadFiles();
         dirty_ = false;
         theirs_ = false;
         fileRemoved_ = false;
         changes_.clear();
         undoneChanges_.clear();
-        message_ = "Saved " + files_.graph.filename().string()
+        message_ = "Saved " + written
             + (validation_.valid ? "" : " as a draft: it cannot train until its problem is fixed.");
         return true;
     }
@@ -2697,14 +2927,63 @@ bool GraphEditorView::Save()
     }
 }
 
+void GraphEditorView::SaveObservation()
+{
+    std::string const observation = document_.ObservationJson();
+    if (observation.empty()) return;
+    bool const existed = std::filesystem::exists(files_.compute);
+    if (!existed || document_.SignalsChanged() || document_.ObservationJson(false) != savedObservation_)
+    {
+        artifacts::WriteFileAtomically(files_.compute, [&observation](std::ostream& out) { out << observation; },
+            artifacts::AtomicWriteOptions{}, "PPOKit studio observation");
+    }
+    try
+    {
+        editor::DeclareCompute(files_.project, files_.compute.filename().string());
+    }
+    catch (...)
+    {
+        // A file that nothing names would be left behind, and the next page would not read it.
+        std::error_code ignored;
+        if (!existed) std::filesystem::remove(files_.compute, ignored);
+        throw;
+    }
+    onDisk_ = ReadFiles();
+    document_.KeepObservationFile();
+    savedObservation_ = document_.ObservationJson(false);
+}
+
+std::string GraphEditorView::ChangedFile() const
+{
+    editor::FileTexts const now = ReadFiles();
+    auto const same = [&](std::filesystem::path const& file) {
+        auto const then = onDisk_.find(file);
+        auto const found = now.find(file);
+        return then == onDisk_.end() ? found == now.end() : found != now.end() && found->second == then->second;
+    };
+    return (same(files_.graph) ? files_.compute : files_.graph).filename().string();
+}
+
+bool GraphEditorView::FileMissing() const
+{
+    return !std::filesystem::exists(files_.graph)
+        || (!files_.compute.empty() && onDisk_.count(files_.compute) != 0 && !std::filesystem::exists(files_.compute));
+}
+
 void GraphEditorView::KeepWithoutFile()
 {
-    onDisk_.clear();
-    savedGraph_.clear();
-    changes_ = {files_.graph.filename().string() + " was removed"};
+    std::string removed = files_.compute.filename().string();
+    if (!std::filesystem::exists(files_.graph))
+    {
+        removed = files_.graph.filename().string();
+        savedGraph_.clear();
+    }
+    else savedObservation_.clear();
+    onDisk_ = ReadFiles();
+    changes_ = {removed + " was removed"};
     RefreshDirty();
     fileRemoved_ = true;
-    message_ = files_.graph.filename().string() + " was removed: the drawing is kept. Save writes it again.";
+    message_ = removed + " was removed: the drawing is kept. Save writes it again.";
 }
 
 void GraphEditorView::Change(std::string const& what, std::function<void(editor::GraphDocument&)> const& change)
@@ -2712,23 +2991,54 @@ void GraphEditorView::Change(std::string const& what, std::function<void(editor:
     if (!ReadOnly()) (void)Apply(what, [&]() { change(document_); });
 }
 
-void GraphEditorView::SetTask(schema::TaskSchema task)
+void GraphEditorView::SetTask(schema::TaskSchema task, std::string taskText)
 {
-    task_ = std::move(task);
+    game_ = std::move(task);
+    if (document_.HasObservation())
+    {
+        document_.FollowTask(std::move(taskText), game_);
+        positionsStale_[NetworkIndex(Network::Observation)] = true;
+    }
     Revalidate();
+}
+
+void GraphEditorView::SetSignals(std::string const& description)
+{
+    document_.SetSignals(description);
+    Revalidate();
+    if (!document_.SignalsChanged() || dirty_) return;
+    dirty_ = true;
+    changes_ = {"the game changed its signals"};
+}
+
+void GraphEditorView::Revalidate()
+{
+    validation_ = document_.Validate(game_);
+    // While a computation is not finished, the networks are drawn on the last one that was.
+    if (validation_.computedTask) task_ = *validation_.computedTask;
+    else if (document_.ObservationJson(false).empty()) task_ = game_;
+    teamForm_.reset();
+}
+
+editor::FileTexts GraphEditorView::ReadFiles() const
+{
+    std::vector<std::filesystem::path> files{files_.graph};
+    if (!files_.compute.empty()) files.push_back(files_.compute);
+    return editor::TextsOnDisk(files);
 }
 
 void GraphEditorView::Changed()
 {
     fileRemoved_ = false;
     Revalidate();
-    positionsStale_ = {true, true, true};
+    positionsStale_.fill(true);
     RefreshDirty();
 }
 
 void GraphEditorView::RefreshDirty()
 {
-    dirty_ = document_.GraphJson() != savedGraph_ || document_.LayoutJson() != savedLayout_;
+    dirty_ = document_.GraphJson() != savedGraph_ || document_.LayoutJson() != savedLayout_
+        || document_.ObservationJson(false) != savedObservation_ || document_.SignalsChanged();
     if (!dirty_)
     {
         // Back to what was saved: nothing is left to save, whatever the path taken.
@@ -2757,6 +3067,10 @@ bool GraphEditorView::Apply(std::string description, Operation&& operation)
 
 std::vector<std::string> GraphEditorView::InputPortsOf(editor::EditorNode const& node) const
 {
+    if (network_ == Network::Observation)
+    {
+        return editor::ObservationPorts(document_.At(network_), node);
+    }
     std::optional<schema::BlockType> const type = schema::BlockTypeFromName(node.type);
     if (!type)
     {

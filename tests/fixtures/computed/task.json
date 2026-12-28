@@ -1,0 +1,10 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "beacon",
+  "observation": {
+    "clock": { "fields": ["elapsed"] },
+    "motion": { "fields": ["gap", "drift"] }
+  },
+  "actions": { "push": { "head": "gaussian", "names": ["force"], "bounds": [-1, 1], "map": "clip" } },
+  "rewards": { "Near": { "weight": 1.0 } }
+}

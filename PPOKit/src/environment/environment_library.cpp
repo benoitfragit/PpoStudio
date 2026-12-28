@@ -21,6 +21,8 @@ namespace ppokit::environment {
 namespace {
 
 constexpr std::size_t ErrorCapacity = 1024;
+/** @brief Far above any description: a library that answers more is broken. */
+constexpr std::size_t LargestSignalDescription = std::size_t{16} << 20U;
 
 /** @brief Finds one function of the C API, or says which is missing. */
 template<typename Function>
@@ -44,13 +46,31 @@ std::shared_ptr<EnvironmentLibrary const> EnvironmentLibrary::OpenFor(schema::Pr
         python ? project.root : std::filesystem::path(), project.environmentRunProfile);
 }
 
+std::shared_ptr<EnvironmentLibrary const> EnvironmentLibrary::OpenComputed(schema::Project const& project,
+    std::filesystem::path const& file, std::size_t observationSize, ObservationFactory factory)
+{
+    if (IsPythonGame(file))
+        throw std::runtime_error(file.string() + ": a Python game describes no signals yet: remove \"compute\" from project.json");
+    std::shared_ptr<EnvironmentLibrary> library = Load(file.string(), {}, project.environmentRunProfile);
+    library->info_.observationSize = static_cast<std::uint32_t>(observationSize);
+    library->observationFactory_ = std::move(factory);
+    return library;
+}
+
 std::shared_ptr<EnvironmentLibrary const> EnvironmentLibrary::Open(std::string const& reference,
+    std::filesystem::path const& directory, bool requireRunProfile)
+{
+    return Load(reference, directory, requireRunProfile);
+}
+
+std::shared_ptr<EnvironmentLibrary> EnvironmentLibrary::Load(std::string const& reference,
     std::filesystem::path const& directory, bool requireRunProfile)
 {
     std::shared_ptr<EnvironmentLibrary> library(new EnvironmentLibrary());
     if (IsPythonGame(reference))
     {
         library->OpenPython(reference, directory, requireRunProfile);
+        library->writtenObservationSize_ = library->info_.observationSize;
         return library;
     }
     library->path_ = component::ResolveNativeModule(reference, directory, "environment library");
@@ -60,6 +80,7 @@ std::shared_ptr<EnvironmentLibrary const> EnvironmentLibrary::Open(std::string c
     EnvironmentFunctions& f = library->functions_;
     Bind(module, "ppokit_environment_info", f.info, path);
     f.info(&library->info_);
+    library->writtenObservationSize_ = library->info_.observationSize;
     // The version first: a DLL of another ABI may lack functions of this one.
     if (library->info_.abi != PPOKIT_ENVIRONMENT_ABI)
     {
@@ -96,6 +117,12 @@ std::shared_ptr<EnvironmentLibrary const> EnvironmentLibrary::Open(std::string c
     f.hasTeacher = reinterpret_cast<decltype(f.hasTeacher)>(
         component::NativeSymbol(module, "ppokit_environment_has_teacher_v1"));
     f.teacher = reinterpret_cast<decltype(f.teacher)>(component::NativeSymbol(module, "ppokit_environment_teacher_v1"));
+    f.describeSignals = reinterpret_cast<decltype(f.describeSignals)>(
+        component::NativeSymbol(module, "ppokit_environment_describe_signals_v1"));
+    f.selectSignals = reinterpret_cast<decltype(f.selectSignals)>(
+        component::NativeSymbol(module, "ppokit_environment_select_signals_v1"));
+    f.writeSignals = reinterpret_cast<decltype(f.writeSignals)>(
+        component::NativeSymbol(module, "ppokit_environment_write_signals_v1"));
     return library;
 }
 
@@ -143,6 +170,28 @@ bool EnvironmentLibrary::HasTeacher() const noexcept
 {
     if (functions_.teacher == nullptr) return false;
     return !pythonTask_.empty() || (functions_.hasTeacher != nullptr && functions_.hasTeacher() == 1);
+}
+
+std::string EnvironmentLibrary::DescribeSignals(std::filesystem::path const& project) const
+{
+    EnvironmentFunctions const& f = functions_;
+    if (f.describeSignals == nullptr && f.selectSignals == nullptr && f.writeSignals == nullptr) return {};
+    if (f.describeSignals == nullptr || f.selectSignals == nullptr || f.writeSignals == nullptr)
+        throw std::runtime_error(path_.string()
+            + ": the three functions of the signals (describe, select, write) are exported together, or none of them");
+    std::string const folder = project.string();
+    std::array<char, ErrorCapacity> error{};
+    std::size_t size = 0;
+    if (f.describeSignals(folder.c_str(), nullptr, 0, &size, error.data(), error.size()) != 0)
+        throw std::runtime_error(path_.string() + ": signals: " + error.data());
+    if (size > LargestSignalDescription)
+        throw std::runtime_error(path_.string() + ": signals: a description of " + std::to_string(size) + " bytes");
+    std::string json(size, '\0');
+    std::size_t written = size;
+    if (size > 0 && f.describeSignals(folder.c_str(), json.data(), json.size(), &written, error.data(), error.size()) != 0)
+        throw std::runtime_error(path_.string() + ": signals: " + error.data());
+    if (written != size) throw std::runtime_error(path_.string() + ": signals: their description changed between two calls");
+    return json;
 }
 
 bool EnvironmentLibrary::CanEditScenario(std::string const& pointer) const noexcept
@@ -206,6 +255,29 @@ Environment::Environment(std::shared_ptr<EnvironmentLibrary const> library, std:
     {
         throw std::runtime_error(std::string("environment: ") + error.data());
     }
+    if (!library_->observationFactory_) return;
+    try
+    {
+        source_ = library_->observationFactory_();
+        written_.resize(static_cast<std::size_t>(Info().agentCapacity) * library_->WrittenObservationSize());
+        source_->Start(*this);
+    }
+    catch (...)
+    {
+        // The destructor does not run when a constructor throws.
+        library_->Functions().destroy(environment_);
+        throw;
+    }
+}
+
+float* Environment::Written(float* observations) noexcept
+{
+    return source_ ? written_.data() : observations;
+}
+
+void Environment::Observe(float* observations, std::uint8_t const* available)
+{
+    if (source_) source_->Observe(*this, written_.data(), available, observations);
 }
 
 Environment::~Environment()
@@ -227,15 +299,17 @@ void Environment::Require(int code, char const* call) const
 
 void Environment::Reset(float* observations, std::uint8_t* available, float* world)
 {
-    Require(library_->Functions().reset(environment_, observations, available, world), "reset");
+    Require(library_->Functions().reset(environment_, Written(observations), available, world), "reset");
+    Observe(observations, available);
 }
 
 void Environment::ResetEvaluation(std::uint32_t seed, std::uint32_t episode, std::uint32_t episodes,
     float* observations, std::uint8_t* available, float* world)
 {
     Require(library_->Functions().resetEvaluation(
-                environment_, seed, episode, episodes, observations, available, world),
+                environment_, seed, episode, episodes, Written(observations), available, world),
         "reset_evaluation");
+    Observe(observations, available);
 }
 
 void Environment::ResetInference(std::uint32_t seed, std::uint32_t episode, std::uint32_t episodes,
@@ -243,12 +317,14 @@ void Environment::ResetInference(std::uint32_t seed, std::uint32_t episode, std:
 {
     auto const reset = library_->Functions().resetInference;
     if (!reset) throw std::logic_error("project has no native inference reset");
-    Require(reset(environment_, seed, episode, episodes, observations, available, world), "reset_inference");
+    Require(reset(environment_, seed, episode, episodes, Written(observations), available, world), "reset_inference");
+    Observe(observations, available);
 }
 
 void Environment::BeginStep(float* observations, std::uint8_t* available, float* world)
 {
-    Require(library_->Functions().beginStep(environment_, observations, available, world), "begin_step");
+    Require(library_->Functions().beginStep(environment_, Written(observations), available, world), "begin_step");
+    Observe(observations, available);
 }
 
 void Environment::EpisodeMetrics(double* metrics) const
@@ -261,8 +337,9 @@ runtime::StepEnd Environment::Step(float const* actions, float* observations, st
 {
     std::uint32_t end = 0;
     Require(library_->Functions().step(
-                environment_, actions, observations, available, world, rewards, rewardChannels, &end),
+                environment_, actions, Written(observations), available, world, rewards, rewardChannels, &end),
         "step");
+    Observe(observations, available);
     switch (end)
     {
     case PPOKIT_STEP_RUNNING:
@@ -280,6 +357,20 @@ void Environment::Teacher(float* action)
 {
     if (!library_->HasTeacher()) throw std::logic_error("this environment has no teacher");
     Require(library_->Functions().teacher(environment_, action), "teacher");
+}
+
+void Environment::SelectSignals(std::uint8_t const* wanted, std::size_t count)
+{
+    auto const select = library_->Functions().selectSignals;
+    if (select == nullptr) throw std::logic_error("this environment describes no signal");
+    Require(select(environment_, wanted, static_cast<std::uint32_t>(count)), "select_signals");
+}
+
+void Environment::WriteSignals(std::uint8_t const* available, PpokitSignalBufferV1 const* signals, std::size_t count)
+{
+    auto const write = library_->Functions().writeSignals;
+    if (write == nullptr) throw std::logic_error("this environment describes no signal");
+    Require(write(environment_, available, signals, static_cast<std::uint32_t>(count)), "write_signals");
 }
 
 void Environment::SetWeights(double const* weights)

@@ -5,12 +5,13 @@ set(_ppokit_blue "${PROJECT_SOURCE_DIR}/tests/fixtures/blue_patrol")
 set(_ppokit_blue_task "${_ppokit_blue}/task.json")
 # The view runs headless: ImGui and imnodes frames without a renderer.
 add_executable(PPOKitStudioViewTests graph_editor_view_tests.cpp)
-target_link_libraries(PPOKitStudioViewTests PRIVATE ppokit_studio_view)
+target_link_libraries(PPOKitStudioViewTests PRIVATE ppokit_studio_view nlohmann_json::nlohmann_json)
 target_compile_definitions(PPOKitStudioViewTests PRIVATE
     PPOKIT_BLUE_TASK="${_ppokit_blue_task}"
     PPOKIT_BLUE_GRAPH_BLOCKS="${_ppokit_blue}/graph_blocks.json"
     PPOKIT_CORRIDOR_TASK="${PROJECT_SOURCE_DIR}/tests/fixtures/corridor/task.json"
     PPOKIT_TEAM_GRAPH="${PROJECT_SOURCE_DIR}/tests/fixtures/team_graph"
+    PPOKIT_COMPUTED_FIXTURE="${PROJECT_SOURCE_DIR}/tests/fixtures/computed"
     PPOKIT_TEST_COMPONENTS="$<TARGET_FILE:ppokit_test_components>")
 add_dependencies(PPOKitStudioViewTests ppokit_test_components)
 add_test(NAME PPOKitStudioViewTests COMMAND PPOKitStudioViewTests)
@@ -52,8 +53,10 @@ target_compile_definitions(PPOKitStudioProjectTests PRIVATE
     PPOKIT_REACH_NETWORK="$<TARGET_FILE:reach_network>"
     PPOKIT_RUN_PROGRAM="$<TARGET_FILE:ppokit-run>"
     PPOKIT_TEST_COMPONENTS="$<TARGET_FILE:ppokit_test_components>"
+    PPOKIT_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>"
+    PPOKIT_BEACON_GAME="$<TARGET_FILE:beacon_environment>"
     PPOKIT_TEST_VIEW="$<TARGET_FILE:ppokit_test_view>")
-add_dependencies(PPOKitStudioProjectTests ppokit-run reach_environment reach_network ppokit_test_components
+add_dependencies(PPOKitStudioProjectTests ppokit_graph_network beacon_environment ppokit-run reach_environment reach_network ppokit_test_components
     ppokit_test_view)
 if (PPOSTUDIO_PPOTRIAL_DIR)
     # With a PPOTrial checkout (optional), its projects are also opened read-only by the navigation tests.

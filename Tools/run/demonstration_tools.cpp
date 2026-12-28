@@ -6,6 +6,7 @@
  */
 #include "demonstration_tools.hpp"
 
+#include "ppokit/compute/project_task.hpp"
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
 
@@ -117,7 +118,7 @@ void PrintDemonstrations(std::ostream& stream, demonstrations::Demonstrations co
         }
         stream << '\n';
         if (RecordedWithAnotherTask(file.path, task))
-            stream << "    recorded before task.json changed: if the change touches what the agent sees or commands, record it again.\n";
+            stream << "    recorded before task.json or the computed observation changed: if the change touches what the agent sees or commands, record it again.\n";
         if (!file.namesEpisodes)
             stream << "    no column 'episode': all its lines are read as one episode. Add that column if it holds several.\n";
         if (!file.tellsRewards && file.withoutRewards.rfind("line ", 0) == 0)
@@ -145,7 +146,7 @@ void PrintDemonstrations(std::ostream& stream, demonstrations::Demonstrations co
 
 int CheckDemonstrations(schema::Project const& project)
 {
-    schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
+    schema::TaskSchema const task = compute::LoadProjectTask(project).effective;
     if (demonstrations::DemonstrationFiles(project.root).empty())
     {
         std::cout << "No demonstration yet. Record the teacher of the project, or a trained agent:\n"

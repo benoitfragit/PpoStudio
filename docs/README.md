@@ -10,6 +10,7 @@ These pages are for those who change PPOStudio. The user documentation is on [th
 | how to add a learning algorithm, and how the processor is used | [Algorithms and computation](reference/algorithms.md) |
 | what is checked before a version is published | [The audit](reference/audit.md) |
 | how damaged files are tried, and the sanitizers | [Damaged files and sanitizers](reference/fuzzing.md) |
+| how a game describes and writes its signals | [The signals of a game](reference/signals.md) |
 | what works today, and the known limits | [Current state](PROGRESS.md) |
 | what changed in each version | [Releases](releases) |
 | how the packages are made and published | [The download packages](../packaging/README.md) |
