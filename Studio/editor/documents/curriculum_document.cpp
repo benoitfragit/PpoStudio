@@ -165,8 +165,7 @@ std::string ValueProblem(schema::ScenarioParameter const& parameter, SettingsJso
     case schema::ParameterType::Bool:
         return value.is_boolean() ? std::string() : "the task takes yes or no";
     case schema::ParameterType::Enum:
-        // The environment reads a list of names as it likes.
-        if (value.is_string() && !parameter.EnumIndex(value.get<std::string>())) return "the task has no such name";
+        // Names are not edited in the Studio: the environment reads them.
         return {};
     case schema::ParameterType::Float:
     case schema::ParameterType::Int:
@@ -201,16 +200,25 @@ std::string SetWords(schema::ScenarioParameter const& parameter, SettingsJson co
     return "to " + CompactValue(value);
 }
 
-/** @brief Whether a stage of the document a candidate was edited from sets `key` to `value`: stages may have moved since. */
-bool WasSaved(SettingsJson const* saved, std::string const& key, SettingsJson const& value)
+/** @brief What the document a candidate was edited from holds for `key` in the payload of `stage`; nullptr when it has none. */
+SettingsJson const* SavedStageValue(SettingsJson const* saved, std::size_t stage, std::string const& key)
 {
-    if (saved == nullptr || !saved->is_object()) return false;
+    if (saved == nullptr || !saved->is_object())
+    {
+        return nullptr;
+    }
     auto const stages = saved->find("stages");
-    if (stages == saved->end() || !stages->is_array()) return false;
-    return std::any_of(stages->begin(), stages->end(), [&](SettingsJson const& stage) {
-        auto const payload = stage.is_object() ? stage.find("payload") : stage.end();
-        return stage.is_object() && payload != stage.end() && payload->is_object() && payload->contains(key) && payload->at(key) == value;
-    });
+    if (stages == saved->end() || !stages->is_array() || stage >= stages->size() || !(*stages)[stage].is_object())
+    {
+        return nullptr;
+    }
+    auto const payload = (*stages)[stage].find("payload");
+    if (payload == (*stages)[stage].end() || !payload->is_object())
+    {
+        return nullptr;
+    }
+    auto const value = payload->find(key);
+    return value == payload->end() ? nullptr : &*value;
 }
 
 /** @brief "stage 2 (trio)". */
@@ -421,7 +429,8 @@ std::string CurriculumFileProblem(std::filesystem::path const& file, schema::Tas
                 // Not declared by the task: only the environment knows what it makes of it.
                 continue;
             }
-            if (WasSaved(saved, member.key(), member.value()))
+            SettingsJson const* const former = SavedStageValue(saved, index, member.key());
+            if (former != nullptr && *former == member.value())
             {
                 // As the file had it: PPOKit never reads it, the environment says what it makes of it.
                 continue;

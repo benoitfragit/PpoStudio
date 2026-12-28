@@ -2,7 +2,11 @@
   "schema": "ppokit.task/1",
   "name": "booster",
   "namespace": "booster",
-  "observation": {},
+  "observation": {
+    "position": { "fields": ["side", "height"] },
+    "speed": { "fields": ["side_speed", "vertical_speed"] },
+    "body": { "fields": ["tilt", "tilt_rate", "thrust", "fuel"] }
+  },
   "actions": {
     "engine": { "head": "categorical", "names": ["engine"], "categories": 3 },
     "steer": { "head": "categorical", "names": ["steer"], "categories": 3 }

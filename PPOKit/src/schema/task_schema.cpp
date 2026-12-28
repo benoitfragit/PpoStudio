@@ -317,8 +317,7 @@ InputLayout ReadInputLayout(Json const& value, std::string const& path, ErrorRep
 {
     bool const normalizable = path == "observation";
     RequireObject(value, path, errors);
-    // A game that writes no observation: project.json names the computation that makes it (LoadProjectTask requires it).
-    if (value.empty() && path != "observation")
+    if (value.empty())
     {
         errors.Fail(path, "expected at least one group");
     }
@@ -461,8 +460,7 @@ void ReadCategories(ActionGroup& group, Json const& value, InputLayout const& ob
         [&maskName](ObservationGroup const& candidate) { return candidate.name == maskName; });
     if (mask == observation.groups.end() || mask->isSet)
     {
-        errors.Fail(path + ".mask", "'" + maskName + "' is not a plain observation group"
-                + std::string(observation.groups.empty() ? " that the game writes: a mask needs one, even when compute.json makes the others" : ""));
+        errors.Fail(path + ".mask", "'" + maskName + "' is not a plain observation group");
     }
     if (mask->normalization.mode != core::ObservationNormalization::None)
     {
@@ -627,7 +625,10 @@ void ReadActions(Json const& value, TaskSchema& schema, ErrorReporter const& err
 void ReadRewards(Json const& value, TaskSchema& schema, ErrorReporter const& errors)
 {
     RequireObject(value, "rewards", errors);
-    // Empty for a game that gives no reward: project.json names the computation that does (LoadProjectTask requires it).
+    if (value.empty())
+    {
+        errors.Fail("rewards", "expected at least one reward channel");
+    }
     for (auto const& item : value.items())
     {
         std::string const path = "rewards." + item.key();
@@ -1068,7 +1069,6 @@ std::uint64_t SemanticHash(TaskSchema const& schema)
     {
         fields.push_back(rule.second);
     }
-    if (schema.computation) fields.push_back(Json::array({"computation", *schema.computation}));
     return HashCanonical(fields.dump());
 }
 

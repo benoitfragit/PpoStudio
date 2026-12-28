@@ -381,8 +381,6 @@ Demonstrations LoadDemonstrations(std::filesystem::path const& root, schema::Tas
 {
     if (task.maximumAgents > 1)
         throw std::runtime_error("learning by imitation is for one agent, and this task is a team (task.json \"agents\")");
-    if (task.observation.size == 0)
-        throw std::runtime_error("learning by imitation needs an observation, and this project has none yet: draw it in Studio, Network then Observation");
     std::vector<std::filesystem::path> const files = DemonstrationFiles(root);
     if (files.empty())
     {

@@ -286,7 +286,7 @@ void RequireCompatible(ArtifactIdentity const& saved, ArtifactIdentity const& cu
     }
     if (saved.semanticHash && current.semanticHash && saved.semanticHash != current.semanticHash)
     {
-        reasons.emplace_back("policy semantics differ (observation convention or computation, action mapping, bounds or masks)");
+        reasons.emplace_back("policy semantics differ (observation convention, action mapping, bounds or masks)");
     }
     if (saved.normalizationHash != current.normalizationHash)
     {
@@ -334,7 +334,7 @@ void RequireCompatible(ArtifactIdentity const& saved, ArtifactIdentity const& cu
 }
 
 void RetargetArtifact(std::filesystem::path const& source, std::filesystem::path const& target,
-    std::string const& contract, std::optional<std::uint64_t> semanticHash)
+    std::string const& contract)
 {
     if (std::filesystem::exists(target))
     {
@@ -348,7 +348,6 @@ void RetargetArtifact(std::filesystem::path const& source, std::filesystem::path
     }
     ArtifactHeader header = ParseHeaderLine(line, source.filename().string());
     header.identity.contract = contract;
-    if (semanticHash) header.identity.semanticHash = semanticHash;
     std::string const body((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
     WriteFileAtomically(
         target, [&](std::ostream& out) { out << HeaderLine(header) << body; }, AtomicWriteOptions::Binary(),

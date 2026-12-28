@@ -238,9 +238,9 @@ public:
      */
     bool ChangeActionKind(std::string const& group, editor::ActionKind const& kind);
     /**
-     * @brief Changes the weight of a reward in task.json, or in compute.json for a reward made there; the next Train
-     *        takes it, resumed or not (ppokit/editor/task_rewards.hpp).
-     * @return False, with the reason in Status(), when the file was not changed.
+     * @brief Changes the weight of a reward in task.json; the next Train takes it, resumed or not
+     *        (ppokit/editor/task_rewards.hpp).
+     * @return False, with the reason in Status(), when task.json was not changed.
      */
     bool ChangeRewardWeight(std::string const& channel, double weight);
     /**
@@ -327,8 +327,6 @@ public:
     EvaluationView* Evaluation() noexcept { return evaluation_.get(); }
     /** @brief The Time machine page. */
     TimeMachineView& TimeMachine() noexcept { return timeMachine_; }
-    /** @brief The button "Create a curriculum", for the tests; (0, 0) when not drawn. */
-    ImVec2 CreateCurriculumCenter() const noexcept { return createCurriculumCenter_; }
     /** @brief The choices of the next launches ("Keep learning history", the training start...). */
     LaunchSettings& Launching() noexcept { return launchSettings_; }
 
@@ -381,19 +379,6 @@ private:
     std::string const& TaskText() const;
     /** @brief Takes task.json as the studio just wrote it, without forgetting any page. */
     void TakeTask();
-    /** @brief task_ as the networks read it, with what compute.json computes, and the contract the game is built for. */
-    void ReadTask();
-    /** @brief task.json, and compute.json when project.json names it. */
-    std::vector<std::filesystem::path> TaskFiles() const;
-    /** @brief Whether compute.json changed since ReadTask, and task.json did not. */
-    bool OnlyComputeChanged() const;
-    /** @brief Whether `manifest` is the project.json read, with "compute" added by the page of the networks. */
-    bool OnlyNamesCompute(editor::FileTexts const& manifest) const;
-    /** @brief Gives the document what the project computes. @throws schema::SchemaError. */
-    void OpenObservation(editor::GraphDocument& document, GraphFiles const& files) const;
-    /** @brief Asks the game for its signals, once for each build, and takes the answer. */
-    void ReadSignals();
-    void TakeSignals();
     /** @brief task.json changed outside while other changes wait to be saved: takes it when the network still fits it. */
     bool TakeTaskChangedOutside();
     /** @brief The algorithm of the training checkpoint; empty: none, or not known. */
@@ -578,8 +563,6 @@ private:
     void DrawSectionIssues();
     void DrawOverview();
     void DrawNetwork();
-    /** @brief Writes on the drawing the values of the step chosen on the Time machine page, when asked there. */
-    void DrawValuesOnNetwork();
     void DrawTraining();
     /**
      * @brief The Curriculum page: the curriculum the project declares; without one, what a
@@ -603,8 +586,6 @@ private:
     bool DrawCurriculumSwitch();
     /** @brief Switches the curriculum of the project on or off, and says what the next Train does. */
     void SwitchCurriculum(bool enabled);
-    /** @brief Gives the project a curriculum of one stage. */
-    void CreateCurriculum();
     void DrawEvaluation();
     void DrawTask();
     /** @brief "The agent sees": the groups of the observation, their size and what they hold. */
@@ -741,7 +722,6 @@ private:
     LaunchSettings launchSettings_;
     /** @brief The Time machine page: it reads the checkpoints folder, which a reload does not move. */
     TimeMachineView timeMachine_;
-    ImVec2 createCurriculumCenter_;
     /** @brief Why the viewer cannot open a replay (no viewer, no Visualiseur); empty when it can. And when it was checked. */
     std::string replayViewerProblem_;
     std::optional<std::chrono::steady_clock::time_point> replayViewerCheckedAt_;
@@ -806,8 +786,8 @@ private:
     bool gameClosedIsError_ = false;
     /** @brief A Train starts and has not said yet that its checkpoint holds the weights it was given. */
     bool weightsGiven_ = false;
-    /** @brief When each of the TaskFiles the weights come from was written. */
-    std::vector<std::filesystem::file_time_type> taskWrittenAt_;
+    /** @brief When the task.json the weights come from was written. */
+    std::filesystem::file_time_type taskWrittenAt_{};
     /** @brief PendingWeightsText(), read again with trainStart_. */
     std::string waitingWeights_;
     /** @brief The reward whose weight is being typed (none: empty), and what is typed. */
@@ -943,18 +923,6 @@ private:
     std::string actionMapAfter_;
     /** @brief The contract the environment was compiled with, and when; unset while nothing was changed here. */
     std::uint64_t compiledContract_ = 0;
-    /** @brief The contract of task.json as it is now. */
-    std::uint64_t gameContract_ = 0;
-    /** @brief task.json: what the game writes, when task_ is what the networks read. */
-    schema::TaskSchema gameTask_;
-    /** @brief `ppokit-run signals`, once for each build of the library, and its last answer. */
-    editor::Process signalsProcess_;
-    std::chrono::steady_clock::time_point signalsStarted_{};
-    std::optional<std::chrono::steady_clock::time_point> signalsCheckedAt_;
-    std::optional<std::filesystem::file_time_type> signalsOf_;
-    std::string signalsLine_;
-    std::string signalText_;
-    bool signalsRun_ = false;
     std::optional<std::filesystem::file_time_type> compiledAt_;
     /** @brief EnvironmentOutdated() when the launch buttons were last read, to say when the build is done. */
     bool environmentOutdated_ = false;

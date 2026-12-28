@@ -5,8 +5,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
 
 # --- ppokit::tools policy export : a trained actor as one self-contained C99 header ---
 # (run/include/ppokit/tools/policy_export.hpp, `ppokit-run export`).
-add_library(ppokit_policy_export STATIC run/policy_export.cpp run/policy_export_companions.cpp
-    run/policy_export_computation.cpp)
+add_library(ppokit_policy_export STATIC run/policy_export.cpp run/policy_export_companions.cpp)
 add_library(PPOKit::PolicyExport ALIAS ppokit_policy_export)
 target_include_directories(ppokit_policy_export PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/run/include")
 target_compile_features(ppokit_policy_export PUBLIC cxx_std_17)
@@ -36,18 +35,18 @@ target_compile_definitions(ppokit-new PRIVATE PPOSTUDIO_VERSION="${PROJECT_VERSI
 # Decision X-ray: ppokit.xray/1 files (PPOKit/engine/ppokit/view/xray.hpp, header-only + nlohmann_json), the host-side
 # shadow of a played policy (run/xray_probe.*) and the viewer's panel model (Viewer/xray/xray_panel.cpp).
 # ppokit-run links PPOKit::XrayProbe for `eval --replay --xray` and `timeline --xray`.
-add_library(ppokit_xray_probe STATIC run/assistant_xray.cpp run/xray_probe.cpp run/xray_shift.cpp run/value_recorder.cpp)
+add_library(ppokit_xray_probe STATIC run/assistant_xray.cpp run/xray_probe.cpp run/xray_shift.cpp)
 add_library(PPOKit::XrayProbe ALIAS ppokit_xray_probe)
 target_include_directories(ppokit_xray_probe PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/run")
 target_compile_features(ppokit_xray_probe PUBLIC cxx_std_17)
 # PPOKit::Editor: the command the assistant prints is quoted as the Console of Studio quotes its own.
 target_link_libraries(ppokit_xray_probe PUBLIC PPOKit::Schema PPOKit::Core PPOKit::Training PPOKit::Artifacts
-    PPOKit::Editor PPOKit::Network nlohmann_json::nlohmann_json)
+    PPOKit::Editor nlohmann_json::nlohmann_json)
 
 # ppokit-run: trains, evaluates and plays a project from its environment and network DLLs.
 add_executable(ppokit-run run/main.cpp run/demonstration_tools.cpp run/improve_tools.cpp run/ppokit_run_tools.cpp run/reward_probe.cpp run/stop_request.cpp)
 ppokit_use_utf8_paths(ppokit-artifact ppokit-codegen ppokit-new ppokit-run)
-target_link_libraries(ppokit-run PRIVATE ppokit_computed_environment nlohmann_json::nlohmann_json PPOKit::Network PPOKit::Live PPOKit::Training PPOKit::Schema
+target_link_libraries(ppokit-run PRIVATE nlohmann_json::nlohmann_json PPOKit::Network PPOKit::Live PPOKit::Training PPOKit::Schema
     PPOKit::Editor PPOKit::XrayProbe PPOKit::PolicyExport PPOKit::Scaffold)
 target_compile_definitions(ppokit-run PRIVATE PPOKIT_PROGRAM_REGISTRY="${PPOSTUDIO_PROGRAM_REGISTRY}"
     PPOSTUDIO_VERSION="${PROJECT_VERSION}")

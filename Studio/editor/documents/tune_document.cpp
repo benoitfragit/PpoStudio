@@ -515,7 +515,6 @@ constexpr char SuiteDigestKey[] = "suite_sha256";
 constexpr char ProjectDigestKey[] = "project_sha256";
 constexpr char CurriculumDigestKey[] = "curriculum_sha256";
 constexpr char EnvironmentDigestKey[] = "environment_sha256";
-constexpr char ComputeDigestKey[] = "compute_sha256";
 
 Json InputsJson(std::optional<TuneInputs> const& inputs)
 {
@@ -525,7 +524,6 @@ Json InputsJson(std::optional<TuneInputs> const& inputs)
     if (inputs->project) json[ProjectDigestKey] = *inputs->project;
     if (inputs->curriculum) json[CurriculumDigestKey] = *inputs->curriculum;
     if (inputs->environment) json[EnvironmentDigestKey] = *inputs->environment;
-    if (inputs->compute) json[ComputeDigestKey] = *inputs->compute;
     return json;
 }
 
@@ -544,7 +542,7 @@ std::optional<TuneInputs> ReadInputs(Json const& root)
     return TuneInputs{inputs.at(TrainingDigestKey).get<std::string>(), inputs.at(TaskDigestKey).get<std::string>(),
         inputs.at(NetworkDigestKey).get<std::string>(), inputs.at(SuiteDigestKey).get<std::string>(),
         OptionalDigest(inputs, ProjectDigestKey), OptionalDigest(inputs, CurriculumDigestKey),
-        OptionalDigest(inputs, EnvironmentDigestKey), OptionalDigest(inputs, ComputeDigestKey)};
+        OptionalDigest(inputs, EnvironmentDigestKey)};
 }
 
 /** @brief The fields of a summary whose schema was checked; throws on a missing or mistyped one. */
@@ -971,7 +969,6 @@ void RequireSameInputs(schema::Project const& project, TuneDocument const& docum
         : Changed(then.project, now.project)                   ? "project.json"
         : Changed(then.curriculum, now.curriculum)             ? "the curriculum file"
         : Changed(then.environment, now.environment)           ? "the environment library"
-        : Changed(then.compute, now.compute)                   ? project.compute
                                                                : std::string();
     if (!changed.empty())
     {
@@ -1202,11 +1199,9 @@ TuneInputs TuneInputsOf(schema::Project const& project, TuneDocument const& docu
     };
     std::string const curriculum =
         project.externalCurriculum.empty() ? std::string() : FileDigest(project.root / project.externalCurriculum, KeepAll);
-    std::optional<std::string> compute;
-    if (!project.compute.empty()) compute = FileDigest(project.root / project.compute, KeepAll);
     return TuneInputs{FileDigest(project.Training(), searched), FileDigest(project.Task(), KeepAll),
         FileDigest(project.Network(), KeepAll), SuiteIdentity(project, document.suite),
-        FileDigest(project.Manifest(), KeepAll), curriculum, EnvironmentDigest(project, knownPrograms), compute};
+        FileDigest(project.Manifest(), KeepAll), curriculum, EnvironmentDigest(project, knownPrograms)};
 }
 
 std::string TuneSummaryText(TuneDocument const& document)

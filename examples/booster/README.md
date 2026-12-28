@@ -31,8 +31,7 @@ that the training never used: between 98 and 100% for the eight seeds we tried.
 
 | File | Contents |
 |---|---|
-| `environment.cpp` | the physics, the values it describes, the rewards and the four stages of the curriculum |
-| `compute.json` | what the AI sees, made from these values: Studio draws it, in Network then Observation |
+| `environment.cpp` | the physics, the rewards and the four stages of the curriculum |
 | `curriculum.json` | from the last metres to the whole flight, with rehearsals so that nothing is forgotten |
 | `visualiser.cpp` | the 3D picture, drawn with triangles |
 | `network.json` | the actor and the critic: two layers of 64 |

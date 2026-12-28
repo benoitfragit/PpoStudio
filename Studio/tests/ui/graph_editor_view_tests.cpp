@@ -9,12 +9,9 @@
  */
 #include "graph_editor_view.hpp"
 
-#include "ppokit/graph/graph_learner.hpp"
-
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <imnodes.h>
-#include <nlohmann/json.hpp>
 
 #include <cmath>
 #include <filesystem>
@@ -71,8 +68,7 @@ public:
     HeadlessImGui& operator=(HeadlessImGui const&) = delete;
 
     /** @brief One full frame of the editor in a full-screen window. */
-    template <typename View>
-    static void Frame(View& view)
+    static void Frame(studio::GraphEditorView& view)
     {
         ImGui::NewFrame();
         ImGui::SetNextWindowPos(ImVec2(0.F, 0.F));
@@ -269,11 +265,7 @@ void DrawsConvolution(HeadlessImGui& imgui, schema::TaskSchema const& task)
     Check(view.LastValidation().actorLayouts.count(scan) == 1
             && view.LastValidation().actorLayouts.at(scan) == "8 filters x 61 positions",
         "the view knows how to read the output of the Conv 1D");
-    view.OpenSettings(lidar);
-    imgui.Frame(view);
-    Check(imgui.FrameText(view).find("Image, video or text...") != std::string::npos,
-        "a plain observation input offers the media settings");
-    Check(view.Document().GraphJson() == graph, "opening input and convolution settings does not modify the graph");
+    Check(view.Document().GraphJson() == graph, "drawing a Conv 1D and its settings does not modify the graph");
 
     auto broken = editor::GraphDocument::Open(graph);
     broken.SetParameter(Network::Actor, scan, "channels", 2);
@@ -899,62 +891,6 @@ void Settle(HeadlessImGui& imgui, studio::GraphEditorView& view)
     }
 }
 
-/** @brief Open the media settings by keyboard, without assuming a panel position or font size. */
-ImGuiID OpenMedia(HeadlessImGui& imgui, studio::GraphEditorView& view)
-{
-    view.OpenSettings("read");
-    Settle(imgui, view);
-    for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
-    {
-        if (!window->Active || std::string(window->Name).find("block-panel") == std::string::npos) continue;
-        ImGui::ActivateItemByID(ImHashStr("Image, video or text...", 0, window->ID));
-        break;
-    }
-    Settle(imgui, view);
-    auto const& popups = ImGui::GetCurrentContext()->OpenPopupStack;
-    if (popups.empty() || !popups.back().Window) throw std::runtime_error("the media panel did not open");
-    return popups.back().Window->ID;
-}
-
-constexpr char MediaGraph[] = R"({
-    "schema":"ppokit.graph/2",
-    "actor":{"nodes":{"read":{"type":"input","from":"observation.own"},
-                      "ids":{"type":"embedding","categories":4,"width":2},"policy":{"type":"gaussian_head"}},
-             "edges":[["read","ids"],["ids","policy"]]},
-    "critic":{"nodes":{"read":{"type":"input","from":"observation.own"},"score":{"type":"value"}},
-              "edges":[["read","score"]]}
-})";
-
-void KeepsRefusedMediaSettings(HeadlessImGui& imgui, schema::TaskSchema const& task)
-{
-    studio::GraphEditorView view(task, editor::GraphDocument::Open(MediaGraph), {});
-    auto const popup = OpenMedia(imgui, view);
-    ImGui::ActivateItemByID(ImHashStr("+", 0, ImHashStr("Filters", 0, popup)));
-    Settle(imgui, view);
-    Check(imgui.FrameText(view).find("63 outputs") != std::string::npos, "nine filters on seven values");
-    ImGui::ActivateItemByID(ImHashStr("Insert blocks", 0, popup));
-    Settle(imgui, view);
-    auto const text = imgui.FrameText(view);
-    Check(!view.Dirty() && text.find("embedding already reads") != std::string::npos
-            && text.find("63 outputs") != std::string::npos && text.find("Insert blocks") != std::string::npos,
-        "a refusal keeps the panel open with the chosen filters and the reason");
-    imgui.Press(view, ImGuiKey_Escape);
-}
-
-void NamesMediaNetwork(HeadlessImGui& imgui, schema::TaskSchema const& task)
-{
-    studio::GraphEditorView view(task, editor::GraphDocument::Open(MediaGraph), {});
-    for (auto network : {Network::Actor, Network::Critic})
-    {
-        view.SelectNetwork(network);
-        OpenMedia(imgui, view);
-        auto const text = imgui.FrameText(view);
-        Check(text.find(network == Network::Actor ? "Actor only" : "Critic only") != std::string::npos,
-            "the media panel names the only network it changes");
-        imgui.Press(view, ImGuiKey_Escape);
-    }
-}
-
 std::size_t NodeCount(studio::GraphEditorView const& view)
 {
     return view.Document().At(Network::Actor).nodes.size();
@@ -1102,245 +1038,6 @@ void ShowsTheProblem(HeadlessImGui& imgui, schema::TaskSchema const& task)
     Settle(imgui, chain);
     Check(chain.ShownPanel() == studio::GraphEditorView::Panel::Settings && chain.SettingsNode() == "input_1",
         "a setting that is named opens the settings of its block");
-}
-
-/**
- * @brief The critic of a team, chosen with the mouse only: "Show" beside the problem opens the panel,
- *        the block then the groups are taken in their lists, and the network trains.
- */
-void ChoosesTheTeamCritic(HeadlessImGui& imgui)
-{
-    using Panel = studio::GraphEditorView::Panel;
-    auto const task = schema::LoadTaskSchema(PPOKIT_TEAM_GRAPH "/task.json");
-    std::string const written = editor::GraphDocument::Open(ReadFile(PPOKIT_TEAM_GRAPH "/network.json")).GraphJson();
-    nlohmann::ordered_json network = nlohmann::ordered_json::parse(written);
-    network.erase("team_critic");
-    editor::GraphDocument document = editor::GraphDocument::Open(network.dump());
-    document.SetTeamCriticRequired(true);
-    studio::GraphEditorView view(task, std::move(document), {});
-    Settle(imgui, view);
-    Check(view.ShownPanel() == Panel::None && view.LastHotspots().teamCritic.x == 0.F,
-        "beside the actor, nothing speaks of the team critic");
-    view.ShowProblem();
-    Settle(imgui, view);
-    Check(view.ShownPanel() == Panel::Team, "Show opens what the critic of the team sees");
-    Click(imgui, view, view.LastHotspots().teamCritic);
-    Check(view.ShownPanel() == Panel::None, "its button closes it");
-    Click(imgui, view, view.LastHotspots().teamCritic);
-    Check(view.ShownPanel() == Panel::Team, "and opens it again");
-    Settle(imgui, view);
-
-    // Nothing can be given to a group before the block is known.
-    Click(imgui, view, view.TeamPanel().FieldCenter("own"));
-    Check(MenuEntry(0).x < 0.F, "the groups wait for the block");
-    // One block has the size of the groups; the groups are listed in the order of task.json.
-    std::pair<char const*, int> const choices[] = {
-        {"features", 0}, {"own", 0}, {"mean", 2}, {"max", 2}, {"living_fraction", 0}, {"team_fraction", 1}};
-    for (auto const& [field, row] : choices)
-    {
-        Click(imgui, view, view.TeamPanel().FieldCenter(field));
-        imgui.Frame(view);
-        Click(imgui, view, MenuEntry(row));
-        Settle(imgui, view);
-    }
-    // "mean" took critic.team_max by mistake; "max" takes it back, and "mean" is left to choose.
-    Check(view.Document().TeamCritic().value("max", "") == "critic.team_max"
-            && !view.Document().TeamCritic().contains("mean"),
-        "a group taken from another part leaves it without: " + view.Document().TeamCritic().dump());
-    Check(view.LastValidation().teamCritic && view.LastValidation().field == "mean", "which is the problem said");
-    Click(imgui, view, view.TeamPanel().FieldCenter("mean"));
-    imgui.Frame(view);
-    Click(imgui, view, MenuEntry(1));
-    Settle(imgui, view);
-    Check(view.LastValidation().valid, "the network trains: " + view.ValidationText());
-    Check(view.Document().GraphJson() == written, "the file is the one written by hand");
-    for (int step = 0; step < 7; ++step) imgui.Chord(view, ImGuiKey_Z);
-    Check(view.Document().TeamCritic().is_null() && !view.Dirty(), "Ctrl+Z undoes each choice");
-    imgui.Chord(view, ImGuiKey_Y);
-    Check(view.Document().TeamCritic().value("features", "") == "embed", "Ctrl+Y makes it again");
-
-    // What no field can hold goes with its own button.
-    view.Change("odd", [&written](editor::GraphDocument& changed) {
-        changed.SetTeamCritic(nlohmann::ordered_json::parse(written).at("team_critic"));
-        changed.SetTeamCritic({{"pad_features", "yes"}, {"colour", 1}});
-    });
-    for (char const* key : {"colour", "pad_features"})
-    {
-        Settle(imgui, view);
-        Check(!view.LastValidation().valid && imgui.FrameText(view).find(key) != std::string::npos,
-            std::string(key) + " is shown as a problem");
-        Click(imgui, view, view.TeamPanel().FieldCenter(std::string("remove ") + key));
-    }
-    Settle(imgui, view);
-    Check(view.LastValidation().valid, "a section with refused settings is repaired with the mouse: " + view.ValidationText());
-
-    view.SetReadOnly("compiled");
-    Settle(imgui, view);
-    std::string const before = view.Document().GraphJson();
-    Click(imgui, view, view.TeamPanel().FieldCenter("own"));
-    Check(MenuEntry(0).x < 0.F && view.Document().GraphJson() == before, "a network to read only is not changed here");
-    view.ShowNetwork(Network::Actor);
-    Check(view.ShownPanel() == Panel::None, "the panel stays with the critic");
-}
-
-/**
- * @brief A Select block whose input has names: boxes, a search, an order changed with the arrows or by
- *        dragging; the file keeps numbers. Without names, the field of numbers is there as before.
- */
-void ChoosesValuesByName(HeadlessImGui& imgui)
-{
-    auto const task = schema::ParseTaskSchema(R"({ "schema": "ppokit.task/1", "name": "t", "namespace": "t",
-      "observation": { "flight": { "fields": ["airspeed", "altitude", "climb", "heading_sin", "heading_cos"] },
-                       "lidar": { "size": 6 } },
-      "actions": { "u": { "head": "gaussian", "names": ["x"], "bounds": [-1, 1], "map": "clip" } },
-      "rewards": { "r": { "weight": 1 } } })", "task.json");
-    editor::GraphDocument document;
-    std::string const input = document.AddNode(Network::Actor, schema::BlockType::Input, {40, 60});
-    document.SetParameter(Network::Actor, input, "from", "observation.flight");
-    std::string const select = document.AddNode(Network::Actor, schema::BlockType::Select, {330, 60});
-    document.SetParameter(Network::Actor, select, "indices", nlohmann::ordered_json::array({4, 0}));
-    document.Connect(Network::Actor, input, select, "");
-    studio::GraphEditorView view(task, std::move(document), {});
-    view.OpenSettings(select);
-    Settle(imgui, view);
-    auto const indices = [&view]() { return view.Document().At(Network::Actor).nodes[1].parameters.at("indices").dump(); };
-    std::string const text = imgui.FrameText(view);
-    Check(text.find("heading_cos") != std::string::npos && text.find("Indices") == std::string::npos,
-        "the values are shown by name, not by number");
-    Check(indices() == "[4,0]" && !view.Dirty(), "showing them changes nothing");
-
-    studio::SelectPanel& panel = view.SelectionPanel();
-    Click(imgui, view, panel.BoxCenter("climb"));
-    Check(indices() == "[4,0,2]", "a box checked adds its value at the end: " + indices());
-    Click(imgui, view, panel.KeptCenter(2, "up"));
-    Check(indices() == "[4,2,0]", "an arrow moves it: " + indices());
-    Click(imgui, view, panel.KeptCenter(0, "up"));
-    Check(indices() == "[4,2,0]", "the first one cannot go higher");
-    Click(imgui, view, panel.BoxCenter("heading_cos"));
-    Check(indices() == "[2,0]", "a box unchecked takes its value away, the order stays: " + indices());
-    imgui.Chord(view, ImGuiKey_Z);
-    Check(indices() == "[4,2,0]", "one undo brings it back in its place");
-
-    // The last one is dragged onto the first.
-    ImGuiIO& io = ImGui::GetIO();
-    ImVec2 const from = panel.KeptRow(2);
-    ImVec2 const onto = panel.KeptRow(0);
-    io.AddMousePosEvent(from.x, from.y);
-    imgui.Frame(view);
-    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-    imgui.Frame(view);
-    for (float const part : {0.3F, 0.6F, 1.F})
-    {
-        io.AddMousePosEvent(from.x + (onto.x - from.x) * part, from.y + (onto.y - from.y) * part);
-        imgui.Frame(view);
-    }
-    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-    imgui.Frame(view);
-    imgui.Frame(view);
-    Check(indices() == "[0,4,2]", "a value dragged takes the place it is dropped on: " + indices());
-
-    // A value kept twice, or outside the input, is taken away by its cross alone.
-    view.Change("twice", [&](editor::GraphDocument& changed) {
-        changed.SetParameter(Network::Actor, select, "indices", nlohmann::ordered_json::array({0, 9, 0}));
-    });
-    Settle(imgui, view);
-    Check(imgui.FrameText(view).find("9 (not in the input)") != std::string::npos, "a value outside the input is shown");
-    Click(imgui, view, panel.KeptCenter(1, "remove"));
-    Click(imgui, view, panel.KeptCenter(1, "remove"));
-    Check(indices() == "[0]" && panel.KeptCenter(0, "remove").x == 0.F, "a cross removes its row only: " + indices());
-    Click(imgui, view, panel.BoxCenter("airspeed"));
-    Settle(imgui, view);
-    Check(indices() == "[]" && view.LastValidation().node == select, "an empty choice is said: " + view.ValidationText());
-    panel.SetSearch("HEAD");
-    Settle(imgui, view);
-    Check(panel.BoxCenter("altitude").x == 0.F && panel.BoxCenter("heading_sin").x > 0.F, "the search keeps what it names");
-    Click(imgui, view, panel.BoxCenter("heading_sin"));
-    Check(indices() == "[3]", "and its boxes are the right values: " + indices());
-
-    view.Change("input", [&](editor::GraphDocument& changed) {
-        changed.SetParameter(Network::Actor, input, "from", "observation.lidar");
-    });
-    Settle(imgui, view);
-    Check(imgui.FrameText(view).find("Indices") != std::string::npos, "an input without names keeps the field of numbers");
-}
-
-/** @brief A select on a set: its columns are chosen once, by name, and the node gives the same entities. */
-void ChoosesColumnsOfASet(HeadlessImGui& imgui)
-{
-    auto const task = schema::ParseTaskSchema(R"({ "schema": "ppokit.task/1", "name": "t", "namespace": "t",
-      "observation": { "own": { "fields": ["speed"] },
-                       "mates": { "set": { "capacity": 3, "mask": "last", "fields": ["north", "east", "speed", "present"] } } },
-      "actions": { "u": { "head": "gaussian", "names": ["x"], "bounds": [-1, 1], "map": "clip" } },
-      "rewards": { "r": { "weight": 1 } } })", "task.json");
-    editor::GraphDocument document;
-    auto const add = [&](Network network, schema::BlockType type, float x) { return document.AddNode(network, type, {x, 60}); };
-    std::string const mates = add(Network::Actor, schema::BlockType::Input, 40);
-    document.SetParameter(Network::Actor, mates, "from", "observation.mates");
-    std::string const select = add(Network::Actor, schema::BlockType::Select, 230);
-    std::string const pool = add(Network::Actor, schema::BlockType::MaskedPool, 420);
-    std::string const head = add(Network::Actor, schema::BlockType::GaussianHead, 610);
-    document.Connect(Network::Actor, mates, select, "");
-    document.Connect(Network::Actor, select, pool, "");
-    document.Connect(Network::Actor, pool, head, "");
-    std::string const own = add(Network::Critic, schema::BlockType::Input, 40);
-    document.SetParameter(Network::Critic, own, "from", "observation.own");
-    document.Connect(Network::Critic, own, add(Network::Critic, schema::BlockType::Value, 230), "");
-    studio::GraphEditorView view(task, std::move(document), {});
-    view.OpenSettings(select);
-    Settle(imgui, view);
-    Check(view.LastValidation().valid, "a select on a set is valid: " + view.ValidationText());
-    Click(imgui, view, view.SelectionPanel().BoxCenter("speed"));
-    Click(imgui, view, view.SelectionPanel().BoxCenter("north"));
-    Settle(imgui, view);
-    Check(view.Document().At(Network::Actor).nodes[1].parameters.at("indices").dump() == "[2]"
-            && view.LastValidation().actorShapes.at(select) == graph::Shape::Set(3, 1),
-        "its columns are chosen by name and its output is a set of the same entities");
-    Check(view.LastValidation().valid && imgui.FrameText(view).find("set[3 x 1]") != std::string::npos,
-        "the presence may be left out: " + view.ValidationText());
-
-    // The columns of a set without names are chosen by number, and it is not called a vector.
-    auto unnamed = task;
-    unnamed.observation.groups[1].featureNames.clear();
-    view.SetTask(unnamed);
-    Settle(imgui, view);
-    std::string const text = imgui.FrameText(view);
-    Check(text.find("Indices") != std::string::npos && text.find("input vector") == std::string::npos,
-        "the field of numbers speaks of a vector and of a set");
-    view.Change("empty", [&](editor::GraphDocument& changed) {
-        changed.SetParameter(Network::Actor, select, "indices", nlohmann::ordered_json::array());
-    });
-    Settle(imgui, view);
-    Check(!view.LastValidation().valid && view.ValidationText().find("vector") == std::string::npos,
-        "and so does the problem: " + view.ValidationText());
-}
-
-/** @brief A long input: only the rows in view are drawn, and the last one is reached by the search. */
-void DrawsOnlyTheRowsInView(HeadlessImGui& imgui)
-{
-    constexpr std::size_t Count = 3000;
-    std::vector<editor::FeatureName> names;
-    std::vector<std::size_t> indices;
-    for (std::size_t index = 0; index < Count; ++index)
-    {
-        names.push_back({"value" + std::to_string(index), false});
-        indices.push_back(index);
-    }
-    struct Page final
-    {
-        studio::SelectPanel panel;
-        std::vector<editor::FeatureName> const& names;
-        std::vector<std::size_t> const& indices;
-        void Draw() { panel.Draw("select", names, indices); }
-    } page{{}, names, indices};
-    imgui.Frame(page);
-    imgui.Frame(page);
-    Check(page.panel.KeptRow(0).x > 0.F && page.panel.BoxCenter("value0").x > 0.F, "the first rows are drawn");
-    Check(page.panel.KeptRow(Count - 1).x == 0.F && page.panel.BoxCenter("value2999").x == 0.F,
-        "the rows out of view are not");
-    page.panel.SetSearch("value2999");
-    imgui.Frame(page);
-    imgui.Frame(page);
-    Check(page.panel.BoxCenter("value2999").x > 0.F, "the search brings the last one");
 }
 
 /**
@@ -1601,285 +1298,6 @@ void Saves(HeadlessImGui& imgui, schema::TaskSchema const& task)
     std::filesystem::remove_all(folder);
 }
 
-/** @brief The mouse held from one point of the screen to another. */
-void Drag(HeadlessImGui& imgui, studio::GraphEditorView& view, ImVec2 from, ImVec2 to)
-{
-    ImGuiIO& io = ImGui::GetIO();
-    io.AddMousePosEvent(from.x, from.y);
-    imgui.Frame(view);
-    imgui.Frame(view);
-    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-    imgui.Frame(view);
-    for (int step = 1; step <= 6; ++step)
-    {
-        float const share = static_cast<float>(step) / 6.F;
-        io.AddMousePosEvent(from.x + (to.x - from.x) * share, from.y + (to.y - from.y) * share);
-        imgui.Frame(view);
-    }
-    imgui.Frame(view);
-    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-    imgui.Frame(view);
-    imgui.Frame(view);
-}
-
-/** @brief A small synthetic two-port model. Neither "model" nor "in" may be mistaken for editor metadata. */
-void DrawsFrozenPolicy(HeadlessImGui& imgui)
-{
-    namespace fs = std::filesystem;
-    fs::path const root = fs::temp_directory_path() / "ppokit_ui_frozen_policy";
-    fs::path const source = root / "Filter";
-    fs::remove_all(root);
-    fs::create_directories(source);
-    std::string const taskText = R"({"schema":"ppokit.task/1","name":"knobs",
-        "observation":{"model":{"fields":["left","right"]},"in":{"size":1}},
-        "actions":{"knobs":{"head":"gaussian","names":["gain","bias"],"bounds":[-1,1],"map":"clip"}},
-        "rewards":{"fit":{}}})";
-    std::string const graphText = R"({"schema":"ppokit.graph/2",
-        "actor":{"nodes":{"x":{"type":"input","from":"observation.model"},"y":{"type":"gaussian_head"}},"edges":[["x","y"]]},
-        "critic":{"nodes":{"x":{"type":"input","from":"observation.in"},"y":{"type":"value"}},"edges":[["x","y"]]}})";
-    auto const game = schema::ParseTaskSchema(taskText, "task.json");
-    auto const graphs = schema::ParseBlockGraph(graphText, "network.json", game);
-    std::ofstream(source / "task.json") << taskText;
-    std::ofstream(source / "network.json") << graphText;
-    graph::GraphLearnerCore learner(schema::BuildGraph(graphs.actor), schema::BuildGraph(graphs.critic),
-        schema::MakePolicyLayout(graphs, game), {}, game.observation.size, game.actionSize);
-    learner.SavePolicy(source / "policy.ppokit", schema::ArtifactIdentityOf(game, graphs));
-    std::ofstream(root / "project.json") << R"({"schema":"ppokit.project/1"})";
-    auto doc = editor::GraphDocument::Open(graphText);
-    doc.OpenObservation(taskText, game, {}, {});
-    doc.SetSignals(R"({"schema":"ppokit.signals/1","signals":[{"name":"pair","kind":"vector","size":2},{"name":"delta","kind":"number"}]})");
-    doc.AddSignal("pair", {10, 10});
-    doc.AddSignal("delta", {10, 315});
-    doc.MoveNode(Network::Observation, "observation.model", {780, 10});
-    doc.MoveNode(Network::Observation, "observation.in", {780, 315});
-    doc.ComputeGroup("observation.model", true, game);
-    std::string const before = doc.ObservationJson();
-    studio::GraphEditorView view(game, std::move(doc), {root / "network.json", {}, root / "compute.json", root / "project.json"});
-    view.ShowNetwork(Network::Observation);
-    view.ToggleBlocksPanel();
-    Settle(imgui, view);
-    auto const drop = [&] {
-        Drag(imgui, view, view.OfferCenter("Frozen policy"), ImVec2(view.CanvasOrigin().x + 380.F, view.CanvasOrigin().y + 90.F));
-        Settle(imgui, view);
-    };
-    drop();
-    imgui.Press(view, ImGuiKey_Escape);
-    Check(!view.Dirty() && !fs::exists(root / "policies"), "cancel a drop without touching the model or drawing");
-    drop();
-    Click(imgui, view, view.LastHotspots().policy.firstEntry); // Filter/
-    Click(imgui, view, view.LastHotspots().policy.firstEntry); // policy.ppokit
-    Click(imgui, view, view.LastHotspots().policy.copy);
-    Settle(imgui, view);
-    std::string const block = view.SettingsNode();
-    Check(!block.empty() && fs::exists(root / "policies/Filter/policy.ppokit"), "drop, choose, copy and inspect a policy");
-    if (block.empty()) return;
-    std::string const panel = imgui.FrameText(view);
-    Check(panel.find("left, right") != std::string::npos && panel.find("gain, bias") != std::string::npos,
-        "the settings show the names of the inputs and outputs");
-    Click(imgui, view, view.ObservationSettings().Center("every"));
-    imgui.Type(view, "3");
-    imgui.Press(view, ImGuiKey_Enter);
-    Check(view.Document().At(Network::Observation).nodes.back().parameters.at("every") == 3, "the inspector applies Every");
-    imgui.Chord(view, ImGuiKey_Z);
-    imgui.Chord(view, ImGuiKey_Z);
-    Check(view.Document().ObservationJson() == before, "one undo removes the whole imported block");
-    imgui.Chord(view, ImGuiKey_Y);
-    Settle(imgui, view);
-    Drag(imgui, view, view.OutputCenter("pair"), view.InputCenter(block, "model"));
-    Drag(imgui, view, view.OutputCenter("delta"), view.InputCenter(block, "in"));
-    Drag(imgui, view, view.OutputCenter(block), view.InputCenter("observation.model", "left"));
-    Check(view.LastValidation().valid, "wire both groups in task order and both outputs together: " + view.LastValidation().message);
-    imgui.Chord(view, ImGuiKey_Z);
-    Check(view.Document().At(Network::Observation).edges.size() == 2, "one gesture undoes both outputs");
-    imgui.Chord(view, ImGuiKey_Y);
-    std::ofstream(root / "policies/Filter/task.json", std::ios::app) << " ";
-    Check(!view.Save() && !fs::exists(root / "compute.json"), "a changed pinned file is caught before saving");
-    fs::copy_file(source / "task.json", root / "policies/Filter/task.json", fs::copy_options::overwrite_existing);
-    Check(view.Save(), "the repaired frozen policy can be saved");
-    auto reopened = studio::OpenGraphDocument(root / "network.json", root / "network.layout.json");
-    reopened.OpenObservation(taskText, game, ReadFile(root / "compute.json"), {});
-    Check(reopened.Validate(game).valid && reopened.ObservationJson() == view.Document().ObservationJson(),
-        "the policy and its ordered ports reopen identically");
-    fs::remove_all(root);
-}
-
-/**
- * @brief The observation computed with the mouse: a group the game wrote is taken over, a signal is dragged from
- *        the panel and wired to it, saved, taken back, and saved again.
- */
-void ComputesTheObservation(HeadlessImGui& imgui)
-{
-    std::filesystem::path const source = PPOKIT_COMPUTED_FIXTURE;
-    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_studio_observation_tests";
-    std::filesystem::remove_all(folder);
-    std::filesystem::create_directories(folder);
-    std::filesystem::copy_file(source / "network.json", folder / "network.json");
-    std::ofstream(folder / "project.json") << "{\n  \"schema\": \"ppokit.project/1\"\n}\n";
-    std::string const taskText = ReadFile(source / "task.json");
-    schema::TaskSchema const game = schema::ParseTaskSchema(taskText, "task.json");
-    auto const open = [&] {
-        editor::GraphDocument document = editor::GraphDocument::Open(ReadFile(folder / "network.json"), ReadFile(folder / "network.layout.json"));
-        document.OpenObservation(taskText, game, ReadFile(folder / "compute.json"), ReadFile(folder / "network.layout.json"));
-        return document;
-    };
-    std::string const signals = nlohmann::ordered_json::parse(ReadFile(source / "compute.json")).at("signals").dump();
-    studio::GraphFiles const files{folder / "network.json", folder / "network.layout.json", folder / "compute.json", folder / "project.json"};
-    studio::GraphEditorView view(game, open(), files);
-    view.SetSignals(signals);
-    view.ShowNetwork(Network::Observation);
-    Settle(imgui, view);
-    Check(view.LastValidation().valid && !view.Dirty(), "what the game writes is shown, and nothing is to save");
-
-    DoubleClick(imgui, view, view.NodeCenter("observation.motion"));
-    Click(imgui, view, view.ObservationSettings().Center("compute"));
-    Check(!view.LastValidation().valid && view.LastValidation().field == "gap", "a group taken over waits for its wires");
-    Click(imgui, view, view.LastHotspots().addBlock);
-    Check(view.OfferedBlocks().front().title == "Signals"
-            && view.OfferedBlocks().front().blocks == (std::vector<std::string>{"place", "speed", "near"}),
-        "the signals of the game come first");
-    ImVec2 const free(view.CanvasOrigin().x + 420.F, view.CanvasOrigin().y + 420.F);
-    Drag(imgui, view, view.OfferCenter("place"), free);
-    Check(view.Document().At(Network::Observation).nodes.size() == 3, "a signal dragged from the panel is added");
-    Drag(imgui, view, view.OutputCenter("place"), view.InputCenter("observation.motion", "gap"));
-    Check(view.Document().At(Network::Observation).edges.size() == 2 && view.LastValidation().valid,
-        "one wire gives its two values to the group: " + view.LastValidation().message);
-    Check(view.FilesToSave() == "compute.json", "only the observation is to save: " + view.FilesToSave());
-    imgui.Chord(view, ImGuiKey_S);
-    Check(!view.Dirty() && HeadlessImGui::FrameText(view).find("Saved compute.json") != std::string::npos, "the page names the file it saved");
-    Check(ReadFile(folder / "project.json") == "{\n  \"schema\": \"ppokit.project/1\",\n  \"compute\": \"compute.json\"\n}\n",
-        "project.json names compute.json, and nothing else changes in it");
-    Check(ReadFile(folder / "network.json") == ReadFile(source / "network.json"), "the networks keep their file, to the byte");
-    std::string const saved = view.Document().ObservationJson();
-    Check(saved == ReadFile(folder / "compute.json") && open().ObservationJson() == saved && open().Validate(game).valid,
-        "the file read again is the same observation");
-    Check(nlohmann::json::parse(open().LayoutJson()) == nlohmann::json::parse(view.Document().LayoutJson()), "with every block where it was left");
-
-    view.SetValues({{"place", {1.5, 9.0}}});
-    Check(HeadlessImGui::FrameText(view).find("1.5  9") != std::string::npos, "a block shows its value at the step chosen");
-    view.SetValues({});
-    Check(HeadlessImGui::FrameText(view).find("1.5  9") == std::string::npos && !view.Dirty(), "and nothing once the values are hidden");
-
-    view.ShowGroup("observation.motion");
-    Settle(imgui, view);
-    Check(view.NodeCenter("place").x > 0.F && view.NodeCenter("observation.clock").x == 0.F, "a group is shown with its blocks alone");
-    view.ShowGroup("");
-    Settle(imgui, view);
-
-    // Everything taken back after a save: the training must not go on with the file saved before.
-    auto const nativeMotion = [](editor::GraphDocument const& document) {
-        nlohmann::ordered_json const observation = nlohmann::ordered_json::parse(document.ObservationJson()).at("observation");
-        return observation.at("groups").at("motion") == "native" && observation.at("nodes").empty();
-    };
-    for (int undo = 0; undo < 8; ++undo) imgui.Chord(view, ImGuiKey_Z);
-    Check(view.Dirty() && view.LastValidation().valid && nativeMotion(view.Document()), "undone, the game writes every group again");
-    imgui.Chord(view, ImGuiKey_S);
-    Check(!view.Dirty() && nativeMotion(open()) && open().Validate(game).valid,
-        "and the file says so");
-
-    // project.json cannot take the name: nothing is left behind, and nobody else is accused.
-    std::filesystem::remove(folder / "compute.json");
-    std::filesystem::remove(folder / "network.layout.json");
-    std::ofstream(folder / "project.json") << "{";
-    studio::GraphEditorView refused(game, open(), files);
-    refused.SetSignals(signals);
-    refused.Change("a group", [&game](editor::GraphDocument& document) { document.ComputeGroup("observation.motion", true, game); });
-    Check(!refused.Save() && !std::filesystem::exists(folder / "compute.json") && !refused.ChangedOnDisk() && refused.Dirty(),
-        "a save refused by project.json leaves no file");
-    std::filesystem::remove_all(folder);
-}
-
-/** @brief A reward made with the mouse: dragged from the panel, wired to a signal, weighted, saved; the other files keep their text. */
-void ComputesARewardWithTheMouse(HeadlessImGui& imgui)
-{
-    std::filesystem::path const source = PPOKIT_COMPUTED_FIXTURE;
-    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_studio_reward_tests";
-    std::filesystem::remove_all(folder);
-    std::filesystem::create_directories(folder);
-    for (char const* file : {"network.json", "compute.json"}) std::filesystem::copy_file(source / file, folder / file);
-    std::ofstream(folder / "project.json") << "{ \"compute\": \"compute.json\" }\n";
-    std::string const taskText = ReadFile(source / "task.json");
-    schema::TaskSchema const game = schema::ParseTaskSchema(taskText, "task.json");
-    studio::GraphFiles const files{folder / "network.json", folder / "network.layout.json", folder / "compute.json", folder / "project.json"};
-    auto const open = [&] {
-        editor::GraphDocument document = editor::GraphDocument::Open(ReadFile(files.graph), ReadFile(files.layout));
-        document.OpenObservation(taskText, game, ReadFile(files.compute), ReadFile(files.layout));
-        return document;
-    };
-    std::string const network = ReadFile(files.graph);
-    std::string const compute = ReadFile(files.compute);
-    studio::GraphEditorView view(game, open(), files);
-    view.ShowNetwork(Network::Rewards);
-    Settle(imgui, view);
-    imgui.Chord(view, ImGuiKey_S);
-    Check(ReadFile(files.graph) == network && ReadFile(files.compute) == compute, "saving without a change keeps the files to the byte");
-
-    Click(imgui, view, view.LastHotspots().addBlock);
-    std::vector<std::string> families;
-    for (auto const& family : view.OfferedBlocks()) families.push_back(family.title);
-    Check(families.size() > 5 && families[0] == "Rewards" && families[1] == "Before the step" && families[2] == "After the step"
-            && families[3] == "Decided by the policy" && families[4] == "Received by the game" && families[5] == "Received at the step before"
-            && families[6] == "End of the episode",
-        "the panel offers a reward, then what it can read");
-    Drag(imgui, view, view.OfferCenter("New reward"), ImVec2(view.CanvasOrigin().x + 700.F, view.CanvasOrigin().y + 420.F));
-    Check(!view.LastValidation().valid && view.ValidationText().rfind("Reward reward_1, points: this reward reads nothing", 0) == 0,
-        "a new reward waits for its wire: " + view.ValidationText());
-    Drag(imgui, view, view.OfferCenter("after.speed"), ImVec2(view.CanvasOrigin().x + 300.F, view.CanvasOrigin().y + 420.F));
-    Drag(imgui, view, view.OutputCenter("speed"), view.InputCenter("reward.reward_1", editor::PointsPort));
-    Check(view.LastValidation().valid, "wired, it is a reward: " + view.LastValidation().message);
-    Settle(imgui, view);
-    DoubleClick(imgui, view, view.NodeCenter("reward.reward_1"));
-    Check(view.SettingsNode() == "reward.reward_1", "a double click opens its settings");
-    auto const type = [&](char const* item, char const* text) {
-        Click(imgui, view, view.ObservationSettings().Center(item));
-        imgui.Chord(view, ImGuiKey_A);
-        imgui.Type(view, text);
-        imgui.Press(view, ImGuiKey_Enter);
-        imgui.Frame(view);
-    };
-    type("weight", "0.25");
-    type("label", "Goes fast");
-    auto const channel = [&view] {
-        return nlohmann::ordered_json::parse(view.Document().ObservationJson()).at("rewards").at("channels").at("reward_1");
-    };
-    Check(channel() == nlohmann::ordered_json({{"from", "speed"}, {"weight", 0.25}, {"label", "Goes fast"}}), "its weight and its label are typed: " + channel().dump());
-    type("weight", "fast");
-    Check(channel().at("weight") == 0.25 && HeadlessImGui::FrameText(view).find("write one number") != std::string::npos, "a weight is a number");
-    imgui.Chord(view, ImGuiKey_S);
-    Check(!view.Dirty() && ReadFile(files.compute) == view.Document().ObservationJson() && ReadFile(files.graph) == network,
-        "Save writes compute.json, and the networks keep their text");
-    // The Task page saves another weight: the page takes it, with nothing to save.
-    std::string written = ReadFile(files.compute);
-    written.replace(written.find("0.25"), 4, "0.5");
-    std::ofstream(files.compute, std::ios::binary) << written;
-    view.TakeRewardWeight("reward_1", 0.5);
-    Check(!view.Dirty() && !view.ChangedOnDisk() && channel().at("weight") == 0.5, "a weight saved by another page is taken as saved");
-
-    // The actions of the same file: a limit between what the policy decides and what the game receives.
-    view.ShowNetwork(Network::Actions);
-    Settle(imgui, view);
-    Click(imgui, view, view.LastHotspots().addBlock);
-    families.clear();
-    for (auto const& family : view.OfferedBlocks()) families.push_back(family.title);
-    Check(families.size() > 4 && families[0] == "Signals" && std::find(families.begin(), families.end(), "Start of the episode") != families.end(),
-        "the panel offers what an action can read");
-    DoubleClick(imgui, view, view.NodeCenter("command.force"));
-    Click(imgui, view, view.ObservationSettings().Center("compute"));
-    Settle(imgui, view);
-    Check(!view.LastValidation().valid && view.ValidationText().rfind("Action force, value: ", 0) == 0, "an action waits for its wire: " + view.ValidationText());
-    view.Change("drew a limit", [](editor::GraphDocument& document) {
-        std::string const decided = document.AddSignal("action.force", {40, 40}, Network::Actions);
-        std::string const limit = document.AddComputation(ppokit::schema::ComputeType::Clamp, {260, 40}, Network::Actions);
-        document.Connect(Network::Actions, decided, limit, "value");
-        document.Connect(Network::Actions, limit, "command.force", editor::CommandPort);
-    });
-    Settle(imgui, view);
-    Check(view.LastValidation().valid, "wired, it is sent: " + view.LastValidation().message);
-    imgui.Chord(view, ImGuiKey_S);
-    Check(!view.Dirty() && ReadFile(files.compute).find("\"commands\"") != std::string::npos && ReadFile(files.compute).find("Goes fast") != std::string::npos,
-        "Save writes it beside the rewards");
-    std::filesystem::remove_all(folder);
-}
-
 } // namespace
 
 #ifdef PPOKIT_TEST_COMPONENTS
@@ -1909,16 +1327,11 @@ void DrawsComponents(HeadlessImGui& imgui)
 }
 #endif
 
-int main(int argc, char** argv)
+int main()
 {
     try
     {
         HeadlessImGui imgui;
-        if (argc == 2 && std::string(argv[1]) == "--frozen-policy")
-        {
-            DrawsFrozenPolicy(imgui);
-            return failures == 0 ? 0 : 1;
-        }
         auto const blue = schema::LoadTaskSchema(PPOKIT_BLUE_TASK);
         DrawsTheBlueGraph(imgui, blue);
         ZoomsAndFits(imgui, blue);
@@ -1926,8 +1339,6 @@ int main(int argc, char** argv)
         PlacesWithoutOverlap();
         DrawsErrors(imgui, blue);
         DrawsConvolution(imgui, blue);
-        KeepsRefusedMediaSettings(imgui, blue);
-        NamesMediaNetwork(imgui, blue);
         DrawsGridConvolution(imgui, blue);
         TypesConvolutionCounts(imgui, blue);
         TypesTheGridOfAConvolution(imgui, blue);
@@ -1938,16 +1349,10 @@ int main(int argc, char** argv)
         KeyboardUndoRedo(imgui, blue);
         RemovesBlocksAndWires(imgui, blue);
         ShowsTheProblem(imgui, blue);
-        ChoosesTheTeamCritic(imgui);
-        ChoosesValuesByName(imgui);
-        ChoosesColumnsOfASet(imgui);
-        DrawsOnlyTheRowsInView(imgui);
         AddsBlocksFromThePanel(imgui, blue);
         NavigatesThePanel(imgui, blue);
         TracksUnsavedChanges(imgui, blue);
         Saves(imgui, blue);
-        ComputesTheObservation(imgui);
-        ComputesARewardWithTheMouse(imgui);
 #ifdef PPOKIT_TEST_COMPONENTS
         DrawsComponents(imgui);
 #endif

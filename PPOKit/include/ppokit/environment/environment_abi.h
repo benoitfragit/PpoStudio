@@ -57,11 +57,6 @@
  * for its agent. ppokit-run then plays it, scores it, or records what it does for a policy to
  * learn from ("algorithm": "imitation"). A library without the two functions of the teacher
  * stays valid: it has none. The SDK writes them for a class that has Teacher(float*).
- *
- * Signals, optional: the raw values of the game, by name, from which the project computes what its
- * networks read. The three functions of the signals come together or not at all; a library without
- * them stays valid: it describes none. The game does not say what a signal is for. The SDK writes
- * them for a class that has Describe and Write (ppokit/environment/signals.hpp).
  */
 #ifndef PPOKIT_ENVIRONMENT_ABI_H
 #define PPOKIT_ENVIRONMENT_ABI_H
@@ -208,56 +203,6 @@ PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_has_teacher_v1(void);
  *        the unit of the environment, within the bounds of task.json. One agent only.
  */
 PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_teacher_v1(PpokitEnvironment* environment, float* actions);
-/**
- * @brief Optional: where the caller wants one signal. The caller owns the memory; the environment keeps no pointer.
- * @details A number and a vector are written as `double`, a flag as one `uint8_t` (0 or 1), a category as one
- *          `int32_t` (its index). A set is written as its values, "max" entities of one `double` for each of the
- *          "names", entity after entity, and in `present` one byte per entity: 1 where there is one, else 0 and its
- *          values are not read. Images, series and texts are reserved: no version of the engine reads them yet.
- */
-typedef struct PpokitSignalBufferV1
-{
-    /** @brief NULL when nobody reads this signal: the environment need not compute it. */
-    void* values;
-    /** @brief For a set, one byte per entity; NULL for the other kinds. */
-    uint8_t* present;
-    /** @brief Bytes from one agent to the next; 0 for a signal the whole team shares ("team": true in the description). */
-    size_t rowBytes;
-    /** @brief The same for `present`. */
-    size_t presentStride;
-} PpokitSignalBufferV1;
-/**
- * @brief Optional: the signals of the environments of this DLL, a JSON text "ppokit.signals/1"
- *        (docs/reference/signals.md). Needs no environment.
- * @param project Project folder.
- * @param json Receives the text when `capacity` is enough; may be NULL when `capacity` is 0.
- * @param capacity Bytes of `json`.
- * @param size Receives the size of the text in bytes (no terminating zero); 0 when there is no signal.
- * @param error Receives the reason of a failure; may be NULL.
- * @param errorSize Bytes of `error`.
- */
-PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_describe_signals_v1(const char* project, char* json, size_t capacity,
-    size_t* size, char* error, size_t errorSize);
-/**
- * @brief Optional: which signals will be read, once after create and before the first reset.
- * @param wanted One byte per signal, in the order of the description: 1 when it will be read.
- * @param count The number of signals described.
- */
-PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_select_signals_v1(PpokitEnvironment* environment, const uint8_t* wanted,
-    uint32_t count);
-/**
- * @brief Optional: writes the signals of the present state. Called after a reset, after a step (the state that
- *        ends an episode included) and after begin_step. "begin_step": true in the description tells that
- *        begin_step changes them.
- * @details Changes nothing in the environment: two calls in a row write the same values. A wanted signal that is
- *          not written is a failure whose text names it: its buffer never passes for a new value.
- * @param available One byte per agent: the rows to write, the others being left alone. The agents present, as the
- *        last call wrote them, and after a step those that acted in it and are gone: their rows get the state in
- *        which they left, which their reward reads. A signal of the team is written even when no agent is present.
- * @param signals One buffer per signal, in the order of the description.
- */
-PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_write_signals_v1(PpokitEnvironment* environment,
-    const uint8_t* available, const PpokitSignalBufferV1* signals, uint32_t count);
 PPOKIT_ENVIRONMENT_EXPORT const char* ppokit_environment_error(const PpokitEnvironment* environment);
 PPOKIT_ENVIRONMENT_EXPORT void ppokit_environment_destroy(PpokitEnvironment* environment);
 

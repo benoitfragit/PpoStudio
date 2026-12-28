@@ -14,19 +14,13 @@ add_library(ppokit_editor STATIC
     project/algorithm_readiness.cpp
     project/task_actions.cpp
     project/task_rewards.cpp
-    documents/feature_names.cpp
     documents/graph_document.cpp
-    documents/media_input.cpp
-    documents/observation_graph.cpp
-    documents/team_critic.cpp
     documents/evaluation_document.cpp
     documents/timeline_document.cpp
-    documents/episode_values.cpp
     documents/tune_document.cpp
     documents/seed_trial.cpp
     documents/train_settings_document.cpp
     documents/curriculum_document.cpp
-    documents/curriculum_stages.cpp
     training/settings_layout.cpp
     training/train_start.cpp
     training/live_weights.cpp

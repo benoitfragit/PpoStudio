@@ -8,7 +8,6 @@
     "evaluate": ["eval", "--project", "{project}"],
     "inference": ["play", "--project", "{project}"]
   },
-  "compute": "compute.json",
   "libraries": {
     "environment": "cart_environment",
     "network": "ppokit_graph_network"

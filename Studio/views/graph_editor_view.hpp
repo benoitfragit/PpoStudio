@@ -9,7 +9,6 @@
  * parser as training, so the status line says exactly whether the graph will train.
  *
  * Gestures:
- * - "Team critic", beside the critic of a team, opens what this critic sees (team_critic_panel.hpp).
  * - "+ Add block" opens and closes the Blocks panel; a block is dragged from it onto the
  *   canvas, or onto a wire to be inserted between the two blocks the wire joins.
  * - Dragging from a pin to another pin wires (the dashed "+" pin of a concatenation adds a
@@ -25,12 +24,6 @@
  */
 #pragma once
 
-#include "media_panel.hpp"
-#include "observation_panel.hpp"
-#include "policy_picker.hpp"
-#include "select_panel.hpp"
-#include "team_critic_panel.hpp"
-
 #include "ppokit/editor/file_texts.hpp"
 #include "ppokit/editor/graph_document.hpp"
 #include "ppokit/schema/task_schema.hpp"
@@ -41,7 +34,6 @@
 #include <cstddef>
 #include <filesystem>
 #include <functional>
-#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -58,10 +50,6 @@ struct GraphFiles final
     std::filesystem::path graph;
     /** @brief Layout sidecar; LayoutPathFor(graph) by default. */
     std::filesystem::path layout;
-    /** @brief compute.json, written once the observation is computed; empty for a drawing without an observation. */
-    std::filesystem::path compute;
-    /** @brief project.json, where Save names compute.json. */
-    std::filesystem::path project;
 };
 
 /** @brief "graph_blocks.json" -> "graph_blocks.layout.json". */
@@ -78,7 +66,7 @@ class GraphEditorView final
 {
 public:
     /**
-     * @param task Task the graph must fit (inputs and heads): what the game writes, when the document holds the observation.
+     * @param task Task the graph must fit (inputs and heads).
      * @param document Graph to edit.
      * @param files Where Save writes; an empty graph path disables saving.
      */
@@ -100,7 +88,7 @@ public:
     /** @brief The network or its layout differs from what was last saved (or opened). */
     bool Dirty() const noexcept { return dirty_; }
     /** @brief Whether another program changed or removed the network file since it was opened or saved here. */
-    bool ChangedOnDisk() const { return ReadFiles() != onDisk_; }
+    bool ChangedOnDisk() const { return editor::TextsOnDisk({files_.graph}) != onDisk_; }
     /**
      * @brief Looks whether the file changed while the page has changes to save: the page then offers
      *        to take the file, unless it was removed. Called now and then, not at every frame: it reads the file.
@@ -108,8 +96,6 @@ public:
     void WatchFile() { theirs_ = dirty_ && std::filesystem::exists(files_.graph) && ChangedOnDisk(); }
     /** @brief The file was removed under a saved page: the drawing stays, to be saved again. */
     void KeepWithoutFile();
-    /** @brief Whether the network, or the compute.json that was read with it, is not there any more. */
-    bool FileMissing() const;
     /** @brief Whether the only thing to save is the file removed by another program. */
     bool FileRemoved() const noexcept { return fileRemoved_; }
     /** @brief What the page says under its status, until its next change or save. */
@@ -123,8 +109,6 @@ public:
     std::vector<std::string> const& UnsavedChanges() const noexcept { return changes_; }
     /** @brief UnsavedChanges on one line, a change repeated in a row said once ("added GRU, changed mlp_1"). */
     std::string UnsavedChangesText() const;
-    /** @brief The files the next Save changes ("network.json", "compute.json and network.json"). */
-    std::string FilesToSave() const;
 
     /** @brief Shows the actor, the critic or the observers; the panel leaves the settings of the other network. */
     void ShowNetwork(editor::Network network);
@@ -165,17 +149,11 @@ public:
      */
     void Change(std::string const& what, std::function<void(editor::GraphDocument&)> const& change);
     /** @brief Takes the task read again from its file; the drawing and its history stay. */
-    void SetTask(schema::TaskSchema task, std::string taskText = {});
-    /** @brief Takes the signals the game describes now. @throws schema::SchemaError. */
-    void SetSignals(std::string const& description);
-    /** @brief The values written on the nodes of the observation, by name; none when empty. */
-    void SetValues(std::map<std::string, std::vector<double>> values) { values_ = std::move(values); }
-    /** @brief The settings of a node of the observation, for headless input tests. */
-    ObservationPanel const& ObservationSettings() const noexcept { return observationPanel_; }
+    void SetTask(schema::TaskSchema task);
     editor::GraphDocument const& Document() const noexcept { return document_; }
     editor::Validation const& LastValidation() const noexcept { return validation_; }
     /** @brief Validates the network again: a library it names may have been built since. */
-    void Revalidate();
+    void Revalidate() { validation_ = document_.Validate(task_); }
     /**
      * @brief What keeps the network from training, as a sentence ("Block gru_1, in: input port
      *        is not wired."); empty when it validates.
@@ -186,12 +164,6 @@ public:
      *        the canvas, with the block selected; its settings open when the problem names one of them.
      */
     void ShowProblem();
-    /** @brief Shows one group of the observation, one reward or one action, with the blocks that compute it; all of them for an empty name. */
-    void ShowGroup(std::string group);
-    /** @brief The node of the group shown; empty when all are. */
-    std::string const& ShownGroup() const noexcept { return shownGroups_[static_cast<std::size_t>(network_)]; }
-    /** @brief The weight of a reward of compute.json was just saved by another page: the drawing takes it as saved. */
-    void TakeRewardWeight(std::string const& reward, double weight);
     void SelectNetwork(editor::Network network) { ShowNetwork(network); }
     /** @brief Selects a block alone, as a click on it would. */
     void SelectNode(std::string name);
@@ -206,20 +178,12 @@ public:
         None,
         Blocks,
         Settings,
-        /** @brief What the critic of a team sees (the "team_critic" section). */
-        Team,
     };
     Panel ShownPanel() const noexcept;
     /** @brief The block whose settings the panel shows; empty unless ShownPanel is Settings. */
     std::string SettingsNode() const;
     /** @brief Opens the Blocks panel, or closes the panel when it shows the Blocks: the "+ Add block" button. */
     void ToggleBlocksPanel();
-    /** @brief Shows the critic and what it sees of the team, or closes the panel when it shows it: the "Team critic" button. */
-    void ToggleTeamPanel();
-    /** @brief The fields of the Team critic panel, for headless input tests. */
-    TeamCriticPanel const& TeamPanel() const noexcept { return teamPanel_; }
-    /** @brief The choice by name of the Select block shown, for headless input tests. */
-    SelectPanel& SelectionPanel() noexcept { return selectPanel_; }
     /** @brief Shows the settings of a block in the panel, as a double-click on it would. */
     void OpenSettings(std::string name);
     /**
@@ -253,15 +217,12 @@ public:
      *        would. On a wire, a block with an input and an output is inserted between the two
      *        blocks the wire joins; the whole is one undo step.
      * @param canvasPoint Point of the canvas, in pixels from its top left corner.
-     * @return Name of the new block. Empty on refusal, or while a frozen policy waits for the model picker.
+     * @return Name of the new block; empty when the panel offers no such block or the network is read only.
      */
     std::string DropBlock(std::string const& title, ImVec2 canvasPoint);
 
     /** @brief Middle of the title of a block in the last Draw, in screen pixels, for headless input tests. */
     ImVec2 NodeCenter(std::string const& name) const;
-    /** @brief The pins of a block in the last Draw, in screen pixels; zero when not drawn. */
-    ImVec2 OutputCenter(std::string const& name) const;
-    ImVec2 InputCenter(std::string const& name, std::string const& port) const;
     /** @brief Middle of a wire in the last Draw, in pixels from the top left corner of the canvas. */
     ImVec2 WireMiddle(std::size_t edge) const;
     /** @brief Middle of the block `title` of the Blocks panel in the last Draw, in screen pixels; zero when not drawn. */
@@ -277,9 +238,6 @@ public:
         ImVec2 back{};
         ImVec2 close{};
         ImVec2 useFile{};
-        ImVec2 teamCritic{};
-        ImVec2 groupChoice{};
-        PolicyPicker::Hotspots policy{};
     };
     Hotspots const& LastHotspots() const noexcept { return hotspots_; }
 
@@ -310,15 +268,12 @@ private:
         std::optional<schema::BlockType> type;
         /** @brief Component of a library; null for a built-in type. */
         component::ComponentRef const* component = nullptr;
-        /** @brief In the observation: a signal of the game, a computation, or neither for a new group. */
-        bool signal = false;
-        std::optional<schema::ComputeType> computation;
         /** @brief Whether the block takes an input and gives an output: the pins of its drawing. */
         bool input = false;
         bool output = false;
     };
 
-    /** @brief One page of the panel: the Blocks, the settings of a block, or the team critic. */
+    /** @brief One page of the panel: the Blocks, or the settings of a block. */
     struct PanelPage final
     {
         Panel kind = Panel::Blocks;
@@ -354,28 +309,12 @@ private:
     void DrawMiniBlock(BlockOffer const& offer, std::size_t index);
     /** @brief The settings of the block of the page shown. */
     void DrawSettingsPage(PanelPage const& page);
-    /** @brief What the critic of a team sees, and the choices of its fields. */
-    void DrawTeamPage();
     /** @brief The page the panel shows, after the pages of removed blocks are dropped; null when closed. */
     PanelPage const* CurrentPage();
     /** @brief Whether the block of a settings page still exists. */
     bool PageExists(PanelPage const& page) const;
     /** @brief Every block the panel can add to the network shown. */
     std::vector<BlockOffer> Offers() const;
-    /** @brief The signals, the computations and, but for the actions, a new group or reward; nothing when the game describes no signal. */
-    std::vector<BlockOffer> ObservationOffers() const;
-    /** @brief The choice of the group, of the reward or of the action shown, in the toolbar. */
-    void DrawGroupChoice();
-    /** @brief Finds the nodes that only serve other groups than the one shown. */
-    void FindShown();
-    /** @brief Whether the node at `index` is drawn. */
-    bool Shown(std::size_t index) const { return index >= hidden_.size() || !hidden_[index]; }
-    /** @brief The settings of a node of the observation, under its name. */
-    void DrawObservationSettings(editor::EditorNode const& node);
-    /** @brief Import first, then add a complete policy block with one undo step. */
-    void DrawPolicyDrop();
-    /** @brief The files of the page, as they are on disk. */
-    editor::FileTexts ReadFiles() const;
     /** @brief The wire drawn under a point of the screen, if any. */
     std::optional<std::size_t> WireAt(ImVec2 screenPoint) const;
     /**
@@ -390,8 +329,6 @@ private:
     /** @brief The node `name` of the network shown, or null. */
     editor::EditorNode const* FindNode(std::string const& name) const;
     void DrawParameters(editor::EditorNode const& node);
-    /** @brief What a Select block keeps: by name when task.json names its input, by number otherwise. */
-    void DrawSelection(editor::EditorNode const& node);
     /** @brief Activation of a layer (dense, mlp, entity encoder, convolution). */
     void DrawActivation(editor::EditorNode const& node);
     /** @brief Step buttons of a whole-number field (click, Ctrl + click) and the largest value it applies. */
@@ -523,33 +460,22 @@ private:
     void UseLibrary(std::filesystem::path const& library);
     void DrawComponentParameters(editor::EditorNode const& node);
 
-    /** @brief What the game writes: what the document computes the observation from. */
-    schema::TaskSchema game_;
-    std::map<std::string, std::vector<double>> values_;
-    /** @brief What the networks read: game_ when nothing is computed. */
     schema::TaskSchema task_;
     editor::GraphDocument document_;
     GraphFiles files_;
-    struct PolicyDrop final
-    {
-        editor::Position position;
-        std::optional<std::size_t> wire;
-        PolicyPicker picker;
-    };
-    std::optional<PolicyDrop> policyDrop_;
     /** @brief The file changed and the page has changes to save (WatchFile). */
     bool theirs_ = false;
     bool fileAsked_ = false;
     bool fileRemoved_ = false;
     editor::Validation validation_;
-    /** @brief Each drawing has its own canvas. */
-    static constexpr std::size_t NetworkCount = 6;
+    /** @brief Actor, critic and observers each have their own canvas. */
+    static constexpr std::size_t NetworkCount = 3;
     editor::Network network_ = editor::Network::Actor;
     std::array<ImNodesEditorContext*, NetworkCount> contexts_{};
     /** @brief Positions must be pushed to imnodes (after open, add, undo...). */
-    std::array<bool, NetworkCount> positionsStale_{true, true, true, true, true, true};
+    std::array<bool, NetworkCount> positionsStale_{true, true, true};
     /** @brief Canvas zoom of each network (1 = 100 %). */
-    std::array<float, NetworkCount> zoom_{1.F, 1.F, 1.F, 1.F, 1.F, 1.F};
+    std::array<float, NetworkCount> zoom_{1.F, 1.F, 1.F};
     /** @brief Extent of the drawn nodes, in canvas units at 100 %, from the last frame. */
     struct Extent final
     {
@@ -559,7 +485,7 @@ private:
     };
     std::array<Extent, NetworkCount> extents_{};
     /** @brief A fit waits for the node sizes of the next frame. */
-    std::array<bool, NetworkCount> fitPending_{true, true, true, true, true, true};
+    std::array<bool, NetworkCount> fitPending_{true, true, true};
     /** @brief Frames drawn since positions were last pushed to imnodes. */
     std::array<int, NetworkCount> settledFrames_{};
     /** @brief Size and top left corner of the canvas in pixels, from the last frame. */
@@ -588,16 +514,6 @@ private:
     std::optional<std::size_t> wireSelectRequest_;
     /** @brief Pages of the panel: the last one is shown, the ones before are where Back returns. */
     std::vector<PanelPage> pages_;
-    TeamCriticPanel teamPanel_;
-    ObservationPanel observationPanel_;
-    MediaPanel mediaPanel_;
-    /** @brief The group, the reward or the action shown alone in each drawing; empty for all. */
-    std::array<std::string, NetworkCount> shownGroups_;
-    /** @brief One value per node of the network shown when some are hidden; empty otherwise. */
-    std::vector<bool> hidden_;
-    SelectPanel selectPanel_;
-    /** @brief The choices of the Team critic panel, read when it is drawn after a change. */
-    std::optional<editor::TeamCriticForm> teamForm_;
     /** @brief Search text, folded families and scroll of the Blocks page: kept while the settings are shown. */
     std::array<char, 64> blockSearch_{};
     std::set<std::string> collapsedCategories_{"Custom"};
@@ -612,21 +528,15 @@ private:
     /** @brief The network and its layout as last saved (or opened). */
     std::string savedGraph_;
     std::string savedLayout_;
-    std::string savedObservation_;
     /** @brief The Save of the page: a second one replaces the file another program changed, as its message says. */
     void SaveFromPage();
-    /** @brief Writes compute.json and names it in project.json; writes nothing while the game writes every group. */
-    void SaveObservation();
-    /** @brief The file another program changed. */
-    std::string ChangedFile() const;
 
     /** @brief The network file as opened or saved last. */
     editor::FileTexts onDisk_;
     /** @brief The file of another program the Save of the page has just refused to overwrite. */
     std::optional<editor::FileTexts> refused_;
     std::array<char, 64> renameBuffer_{};
-    /** @brief Long enough for the numbers of thousands of values: a shorter one cut the list it shows. */
-    std::array<char, 32768> indicesBuffer_{};
+    std::array<char, 256> indicesBuffer_{};
     /** @brief A number typed in the inspector and not applied yet: its field is still being edited. */
     struct PendingNumber final
     {

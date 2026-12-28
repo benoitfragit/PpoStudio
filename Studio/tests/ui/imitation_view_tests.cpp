@@ -64,7 +64,7 @@ std::filesystem::path CopyCart(std::filesystem::path const& into)
 {
     std::filesystem::remove_all(into);
     std::filesystem::create_directories(into);
-    for (char const* file : {"project.json", "task.json", "compute.json", "network.json", "training.json"})
+    for (char const* file : {"project.json", "task.json", "network.json", "training.json"})
         std::filesystem::copy_file(std::filesystem::path(PPOKIT_CART_PROJECT) / file, into / file);
     return into;
 }

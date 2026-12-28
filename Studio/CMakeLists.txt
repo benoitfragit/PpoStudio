@@ -16,17 +16,10 @@ add_library(ppokit_studio_view STATIC
     app/file_dialogs.cpp
     views/overview_view.cpp
     views/graph_editor_view.cpp
-    views/media_panel.cpp
-    views/select_panel.cpp
-    views/observation_panel.cpp
-    views/policy_picker.cpp
-    views/team_critic_panel.cpp
     views/scenario_view.cpp
-    views/stage_editor.cpp
     views/evaluation_view.cpp
     views/time_machine_view.cpp
     views/input_shift_panel.cpp
-    views/episode_values_panel.cpp
     training/training_dashboard_view.cpp
     training/train_settings_view.cpp
     training/launch_settings.cpp

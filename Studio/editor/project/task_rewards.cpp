@@ -8,7 +8,6 @@
 
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/runtime/publication.hpp"
-#include "ppokit/schema/compute_schema.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -78,70 +77,33 @@ std::vector<double> TrainedWeights(schema::Project const& project, schema::TaskS
     return {};
 }
 
-/** @brief The entry of a reward among `rewards`, with its weight changed. */
-void SetWeight(OrderedJson& rewards, std::string const& source, std::string const& channel, double weight)
-{
-    if (!rewards.is_object() || !rewards.contains(channel) || !rewards.at(channel).is_object())
-        throw std::runtime_error(source + ": no reward '" + channel + "'");
-    if (!std::isfinite(weight)) throw std::runtime_error(source + ": the weight of '" + channel + "' must be a finite number");
-    rewards.at(channel)["weight"] = weight;
-}
-
-/** @brief The rewards compute.json gives; not an object when it has none. */
-OrderedJson ComputedRewards(OrderedJson const& document)
-{
-    OrderedJson const zone = document.is_object() ? document.value("rewards", OrderedJson()) : OrderedJson();
-    return zone.is_object() ? zone.value("channels", OrderedJson()) : OrderedJson();
-}
-
-/** @brief Whether both texts hold the same JSON: numbers compare as numbers, 1 is 1.0. */
-bool SameJson(std::string const& left, std::string const& right)
-{
-    return OrderedJson::parse(left, nullptr, false) == OrderedJson::parse(right, nullptr, false);
-}
-
 } // namespace
 
 std::string WithRewardWeight(std::string const& taskText, std::string const& source, std::string const& channel, double weight)
 {
     OrderedJson document = OrderedJson::parse(taskText, nullptr, false);
-    OrderedJson none;
-    SetWeight(document.is_object() && document.contains("rewards") ? document.at("rewards") : none, source, channel, weight);
+    if (!document.is_object() || !document.contains("rewards") || !document.at("rewards").is_object()
+        || !document.at("rewards").contains(channel) || !document.at("rewards").at(channel).is_object())
+    {
+        throw std::runtime_error(source + ": no reward '" + channel + "'");
+    }
+    if (!std::isfinite(weight))
+    {
+        throw std::runtime_error(source + ": the weight of '" + channel + "' must be a finite number");
+    }
+    document.at("rewards").at(channel)["weight"] = weight;
     std::string text = document.dump(2) + "\n";
     // The parser of ppokit-run decides: a task it refuses is never returned.
     (void)schema::ParseTaskSchema(text, source);
     return text;
 }
 
-std::string WithComputedRewardWeight(std::string const& computeText, std::string const& source, std::string const& channel, double weight,
-    schema::TaskSchema const& task)
-{
-    OrderedJson document = OrderedJson::parse(computeText, nullptr, false);
-    OrderedJson channels = ComputedRewards(document);
-    SetWeight(channels, source, channel, weight);
-    document.at("rewards")["channels"] = std::move(channels);
-    std::string text = document.dump(2) + "\n";
-    (void)schema::ParseCompute(text, source, task);
-    return text;
-}
-
-bool WeightInCompute(schema::Project const& project, std::string const& channel)
-{
-    std::error_code error;
-    if (project.compute.empty() || !fs::is_regular_file(project.root / project.compute, error)) return false;
-    OrderedJson const rewards = ComputedRewards(OrderedJson::parse(ReadText(project.root / project.compute), nullptr, false));
-    return rewards.is_object() && rewards.contains(channel) && rewards.at(channel).is_object()
-        && rewards.at(channel).value("replaces", OrderedJson(false)) != OrderedJson(true);
-}
-
 void SaveRewardWeight(schema::Project const& project, std::string const& channel, double weight)
 {
-    bool const computed = WeightInCompute(project, channel);
-    fs::path const file = computed ? project.root / project.compute : project.Task();
+    fs::path const file = project.Task();
     std::string const current = ReadText(file);
     std::string const source = file.filename().u8string();
-    std::string const changed = computed ? WithComputedRewardWeight(current, source, channel, weight, schema::LoadTaskSchema(project.Task()))
-                                         : WithRewardWeight(current, source, channel, weight);
+    std::string const changed = WithRewardWeight(current, source, channel, weight);
     std::error_code error;
     if (fs::exists(project.LatestCheckpoint(), error))
     {
@@ -150,7 +112,7 @@ void SaveRewardWeight(schema::Project const& project, std::string const& channel
         if (std::find(waiting.begin(), waiting.end(), OrderedJson(channel)) == waiting.end()) waiting.push_back(channel);
         WriteText(WaitingFile(project), waiting.dump() + "\n");
     }
-    if (!SameJson(changed, current)) WriteText(file, changed);
+    WriteText(file, changed);
 }
 
 std::vector<RewardWeightChange> RewardWeightChanges(schema::Project const& project, schema::TaskSchema const& task, bool fresh)

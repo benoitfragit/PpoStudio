@@ -8,6 +8,5 @@
     "evaluate": ["eval", "--project", "{project}"],
     "inference": ["play", "--project", "{project}", "--realtime", "--step-seconds", "0.1"]
   },
-  "compute": "compute.json",
   "libraries": { "environment": "storm_environment", "network": "ppokit_graph_network" }
 }

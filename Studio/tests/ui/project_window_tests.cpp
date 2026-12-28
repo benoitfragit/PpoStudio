@@ -183,154 +183,6 @@ std::filesystem::path CopyReach(std::filesystem::path const& into)
     return into;
 }
 
-/** @brief The whole text of a file. */
-std::string ReadText(std::filesystem::path const& path)
-{
-    std::ifstream file(path, std::ios::binary);
-    std::stringstream text;
-    text << file.rdbuf();
-    return text.str();
-}
-
-/** @brief The observation computed in the window: read from the game, saved, trained, and kept when its file goes. */
-void ComputedObservation(std::filesystem::path const& folder)
-{
-    std::filesystem::create_directories(folder);
-    std::filesystem::path const source = std::filesystem::path(PPOKIT_FIXTURES) / "computed";
-    for (char const* file : {"task.json", "network.json", "training.json"}) std::filesystem::copy_file(source / file, folder / file);
-    std::ofstream(folder / "compute.json") << "mine";
-    schema::Project project;
-    project.root = folder;
-    project.name = "beacon";
-    project.environmentLibrary = PPOKIT_BEACON_GAME;
-    project.networkLibrary = PPOKIT_GRAPH_NETWORK;
-    project.program.executable = "ppokit-run";
-    project.program.train = schema::ProjectCommandLine{{}, {"train", "--project", "{project}", "--updates", "1"}};
-    schema::SaveProject(project);
-
-    studio::ProjectWindow window(folder, {RunnerProgram()});
-    window.Show(studio::ProjectWindow::Section::Network);
-    auto const until = [&window](std::function<bool()> const& reached) {
-        for (int frame = 0; frame < 1000 && !reached(); ++frame)
-        {
-            Frame(window);
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        return reached();
-    };
-    Frame(window);
-    Check(window.Network() != nullptr && until([&] { return window.Network()->Document().Signals().signals.size() == 3; }),
-        "the signals are asked to the game");
-    if (window.Network() == nullptr) return;
-    // A setting of the training waits to be saved all along.
-    window.Training()->Document().Set(core::PpoParameter::Epochs, 3.0);
-    window.Network()->Change("computes a group", [](editor::GraphDocument& document) {
-        std::string const place = document.AddSignal("place", {});
-        std::string const group = document.AddGroup({});
-        document.Connect(editor::Network::Observation, place, group, editor::MorePort);
-        document.SetParameter(editor::Network::Actor, "motion", "from", group);
-    });
-    Frame(window);
-    Check(window.Network()->LastValidation().valid, "a network reads the group computed: " + window.Network()->LastValidation().message);
-    Check(window.Network()->Save() && ReadText(folder / "compute.json") == "mine" && std::filesystem::exists(folder / "compute-2.json"),
-        "a file of that name that the project does not read is left alone");
-    Check(schema::LoadProject(folder).compute == "compute-2.json", "and the project names its own");
-    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
-    Frame(window);
-    Frame(window);
-    Check(window.Training()->Dirty(), "the setting still waits");
-    Check(window.Launch(schema::ProjectCommand::Train), "the project trains at once: " + window.Status());
-    WaitForProgram(window);
-    Check(ConsoleHas(window, "< exit code 0"), "to the end: " + ConsoleText(window));
-
-    window.Show(studio::ProjectWindow::Section::Network);
-    std::filesystem::remove(folder / "compute-2.json");
-    Check(until([&] { return window.Network() != nullptr && window.Network()->Dirty(); })
-            && !window.Network()->Document().ObservationJson().empty(),
-        "a compute.json removed outside leaves the drawing, to be saved");
-    Check(window.Network()->Save() && std::filesystem::exists(folder / "compute-2.json"), "one Save writes it again");
-
-    std::filesystem::remove(folder / "compute-2.json");
-    studio::ProjectWindow again(folder, {RunnerProgram()});
-    again.Show(studio::ProjectWindow::Section::Network);
-    std::string page;
-    Frame(again);
-    Frame(again, &page);
-    Check(again.Network() == nullptr && page.find("compute-2.json is missing") != std::string::npos,
-        "a project whose computation is missing says so: " + page);
-}
-
-/** @brief A reward made in the window: listed and weighted with those of the game, trained, and weighted again during a training. */
-void ComputedRewards(std::filesystem::path const& folder)
-{
-    std::filesystem::create_directories(folder);
-    std::filesystem::path const source = std::filesystem::path(PPOKIT_FIXTURES) / "computed";
-    for (char const* file : {"task.json", "network.json", "training.json"}) std::filesystem::copy_file(source / file, folder / file);
-    schema::Project project;
-    project.root = folder;
-    project.name = "beacon";
-    project.environmentLibrary = PPOKIT_BEACON_GAME;
-    project.networkLibrary = PPOKIT_GRAPH_NETWORK;
-    project.program.executable = "ppokit-run";
-    project.program.train = schema::ProjectCommandLine{{}, {"train", "--project", "{project}", "--updates", "2"}};
-    schema::SaveProject(project);
-    std::string const task = ReadText(folder / "task.json");
-
-    studio::ProjectWindow window(folder, {RunnerProgram()});
-    window.Show(studio::ProjectWindow::Section::Network);
-    std::string text;
-    auto const until = [&](std::function<bool()> const& reached) {
-        for (int frame = 0; frame < 1000 && !reached(); ++frame)
-        {
-            Frame(window, &text);
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        return reached();
-    };
-    Frame(window);
-    Check(window.Network() != nullptr && until([&] { return window.Network()->Document().OffersRewards(); }), "the rewards are offered once the game says its signals");
-    if (window.Network() == nullptr) return;
-    window.Network()->Change("a reward", [](editor::GraphDocument& document) {
-        std::string const reward = document.AddReward({});
-        document.Connect(editor::Network::Rewards, document.AddSignal("after.speed", {}, editor::Network::Rewards), reward, editor::PointsPort);
-        document.SetParameters(editor::Network::Rewards, reward, {{"label", "Goes fast"}, {"weight", 2}});
-        document.RenameNode(editor::Network::Rewards, reward, "Fast");
-    });
-    Check(window.Network()->Save(), "it is saved");
-    window.Show(studio::ProjectWindow::Section::Task);
-    Check(until([&] { return text.find("Goes fast") != std::string::npos && text.find("Seen from the start") != std::string::npos; }),
-        "the Task page lists it with those of the game, and estimates it: " + text);
-    Check(text.find("Near") < text.find("Goes fast"), "after them");
-    Check(window.ChangeRewardWeight("Fast", 0.5) && ReadText(folder / "task.json") == task
-            && ReadText(folder / "compute.json").find("\"weight\": 0.5") != std::string::npos,
-        "its weight is saved in compute.json: " + window.Status());
-    Check(!window.Network()->Dirty() && !window.Network()->ChangedOnDisk(), "and the page of the networks has it");
-    std::string const compute = ReadText(folder / "compute.json");
-    Check(window.ChangeRewardWeight("Near", 3.0) && ReadText(folder / "compute.json") == compute && ReadText(folder / "task.json") != task,
-        "the one of the game in task.json: " + window.Status());
-    window.Network()->Change("a new name", [](editor::GraphDocument& document) { document.RenameNode(editor::Network::Rewards, "reward.Fast", "Quick"); });
-    Check(!window.ChangeRewardWeight("Fast", 1.0) && window.Status().find("renamed") != std::string::npos && ReadText(folder / "compute.json") == compute,
-        "a weight the unsaved drawing would lose is refused: " + window.Status());
-    window.Network()->Change("back", [](editor::GraphDocument& document) { document.Undo(); });
-    Check(!window.Network()->Dirty(), "undone, nothing is to save");
-    auto const inForce = [&] {
-        auto const log = runtime::LoadRunLog(window.Project().Journal());
-        std::vector<double> weights;
-        for (runtime::RunChannel const& channel : log.header.channels) weights.push_back(channel.weight);
-        return log.weightChanges.empty() ? weights : log.weightChanges.back().weights;
-    };
-    auto const train = [&] {
-        Check(window.Launch(schema::ProjectCommand::Train), "Train starts: " + window.Status());
-        WaitForProgram(window);
-        Check(ConsoleHas(window, "< exit code 0"), "to the end: " + ConsoleText(window));
-    };
-    train();
-    Check(inForce() == std::vector<double>{3.0, 0.5}, "the training has the weights of both files, in the order of the page");
-    Check(window.ChangeRewardWeight("Fast", 0.25), "changed again: " + window.Status());
-    train();
-    Check(inForce() == std::vector<double>{3.0, 0.25}, "a resumed training takes it");
-}
-
 /** @brief The settings that the user chooses reach the actual program arguments. */
 void LaunchChoices()
 {
@@ -816,6 +668,15 @@ void NetworkIssueFollowsTheEdits(std::filesystem::path const& into)
     Frame(window);
     Check(HoverMenuEntry(window, Section::Network).find("cannot train") == std::string::npos,
         "and so is the message of the menu entry");
+}
+
+/** @brief The whole text of a file. */
+std::string ReadText(std::filesystem::path const& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    std::stringstream text;
+    text << file.rdbuf();
+    return text.str();
 }
 
 /** @brief Ctrl+Z on the page shown. */
@@ -2003,11 +1864,11 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
         "the stages ppokit-run goes through are a row of buttons; before a training none is marked: " + page);
     Check(page.find("Moves on when { 80 } % of { 50 } episodes succeed.") != std::string::npos
             && page.find("This stage sets") != std::string::npos
-            && page.find("| Start distance | from { 0.2 } to { 0.5 }") != std::string::npos
+            && page.find("| Start distance | from { 0.2 } to { 0.5 } |") != std::string::npos
             && page.find("{ 1.5 }") == std::string::npos && page.find("| Source |") == std::string::npos,
         "the selected stage says its promotion rule as a sentence and shows only what it sets: the two ends of a "
         "range the task declares read \"from\" and \"to\": " + page);
-    Check(page.find("Schema") == std::string::npos
+    Check(page.find("For every stage") == std::string::npos && page.find("Schema") == std::string::npos
             && page.find("ppokit.curriculum/1") == std::string::npos && page.find("| Id |") == std::string::npos
             && page.find("reach-distance") == std::string::npos,
         "what only the file format needs (its schema, its id) is not on the page: " + page);
@@ -2051,7 +1912,7 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
         "nothing follows the last stage: its rule says what completes the curriculum: " + page);
     Check(page.find("[ 1  near ] \xE2\x86\x92 [ 2  far \xC2\xB7 now ]") != std::string::npos
             && page.find("Stage 2 \xC2\xB7 far training is at this stage") != std::string::npos
-            && page.find("| Start distance | from { 0.5 } to { 1.5 }") != std::string::npos && page.find("{ 0.2 }") == std::string::npos,
+            && page.find("| Start distance | from { 0.5 } to { 1.5 } |") != std::string::npos && page.find("{ 0.2 }") == std::string::npos,
         "the stage training is at is marked in the row and shown first: " + page);
     {
         studio::ProjectWindow window(folder, {RunnerProgram()});
@@ -2061,7 +1922,7 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
         std::string chosen;
         Frame(window, &chosen);
         Check(chosen.find("Stage 1 \xC2\xB7 near") != std::string::npos
-                && chosen.find("| Start distance | from { 0.2 } to { 0.5 }") != std::string::npos
+                && chosen.find("| Start distance | from { 0.2 } to { 0.5 } |") != std::string::npos
                 && chosen.find("Moves on when { 80 } % of { 50 } episodes succeed.") != std::string::npos
                 && chosen.find("training is at this stage") == std::string::npos,
             "another stage can be looked at: " + chosen);
@@ -2148,7 +2009,7 @@ void CommonCurriculumEditing(std::filesystem::path const& folder)
     std::string page;
     Frame(window, &page);
     Check(page.find("Moves on when { 90 } % of { 40 } episodes succeed.") != std::string::npos
-            && page.find("| Start distance | from { 0.2 } to { 0.6 }") != std::string::npos,
+            && page.find("| Start distance | from { 0.2 } to { 0.6 } |") != std::string::npos,
         "the page shows the changed values, the threshold in percent: " + page);
     Check(ReadOrderedJson(file) == original, "nothing is written before Save");
     Click(window, studio::ViewActionCenter(1));
@@ -2172,14 +2033,14 @@ void CommonCurriculumEditing(std::filesystem::path const& folder)
     window.Scenario().SelectCurriculumStage(1);
     Frame(window, &page);
     Check(page.find("Not saved: Stage 'far' sets Start distance from 0.5 to 9") != std::string::npos
-            && page.find("| Start distance | from { 0.5 } to { 9 }") != std::string::npos,
+            && page.find("| Start distance | from { 0.5 } to { 9 } |") != std::string::npos,
         "the page says why, with the value still there to correct: " + page);
     Check(!window.Launch(schema::ProjectCommand::Train) && !window.Running()
             && window.Status().find("Not saved: Stage 'far' sets Start distance") == 0,
         "Train does not start on a curriculum that was refused: " + window.Status());
     Click(window, studio::ViewActionCenter(0));
     Frame(window, &page);
-    Check(!window.Unsaved() && page.find("| Start distance | from { 0.5 } to { 1.5 }") != std::string::npos
+    Check(!window.Unsaved() && page.find("| Start distance | from { 0.5 } to { 1.5 } |") != std::string::npos
             && ViewText(page).find("Not saved") == std::string::npos,
         "Revert, in the header of the page, comes back to the saved file: " + page);
     Check(window.Status().empty(), "and the status line no longer says \"Not saved\": " + window.Status());
@@ -2816,7 +2677,7 @@ void TeamWithoutItsCritic(std::filesystem::path const& into)
 
 /**
  * @brief ppokit-run runs the curriculum file project.json declares and no other: without one
- *        the page only offers to create it, and a training.json that holds stages is refused as ppokit-run
+ *        the page says so, and a training.json that holds stages is refused as ppokit-run
  *        refuses it, with where they go.
  */
 void NoCurriculumUnderTheRunner(std::filesystem::path const& folder)
@@ -2828,8 +2689,8 @@ void NoCurriculumUnderTheRunner(std::filesystem::path const& folder)
         schema::SaveProject(project);
     }
     std::string page = CurriculumPage(folder);
-    Check(page.find("Create a curriculum") != std::string::npos && page.find("Use a curriculum") == std::string::npos,
-        "a ppokit-run project without a declared curriculum is offered one: " + page);
+    Check(page.find("Curriculum") == std::string::npos && page.find("The agent sees") != std::string::npos,
+        "a ppokit-run project without a declared curriculum has no Curriculum page: " + page);
     {
         // The details of the Task page list what a stage could set: the link to the Curriculum
         // page is offered only where that page exists.
@@ -2857,69 +2718,6 @@ void NoCurriculumUnderTheRunner(std::filesystem::path const& folder)
         Check(window.Training() == nullptr, "and the file ppokit-run would refuse is not offered for editing");
     }
     Check(ReadOrderedJson(folder / "training.json") == training, "and they are left as they are in the file");
-}
-
-/** @brief A curriculum made with the mouse alone, in a project that has none: created, given two stages, ordered, saved. */
-void CurriculumFromNothing(std::filesystem::path const& folder)
-{
-    CopyReach(folder);
-    std::filesystem::remove(folder / "curriculum.json");
-    {
-        auto project = schema::LoadProject(folder);
-        project.externalCurriculum.clear();
-        project.externalCurriculumProgress.clear();
-        schema::SaveProject(project);
-    }
-    using Section = studio::ProjectWindow::Section;
-    studio::ProjectWindow window(folder, {RunnerProgram()});
-    window.Show(Section::Curriculum);
-    Frame(window);
-    Frame(window);
-    Click(window, window.CreateCurriculumCenter());
-    std::string page;
-    Frame(window, &page);
-    auto const file = [&] { return ReadOrderedJson(folder / "curriculum.json"); };
-    Check(schema::LoadProject(folder).RunsCommonCurriculum() && file().at("stages").size() == 1 && page.find("[x] Use a curriculum") != std::string::npos,
-        "Create a curriculum gives one of one stage: " + page);
-    Check(!window.Unsaved(), "and it is saved");
-
-    studio::ScenarioView& view = window.Scenario();
-    auto const click = [&](char const* control) {
-        Frame(window);
-        Check(view.Stages().Center(control).x > 0.F, std::string("the page has the control ") + control);
-        Click(window, view.Stages().Center(control));
-    };
-    auto const stages = [&]() -> nlohmann::ordered_json const& { return view.CurriculumDraft().at("stages"); };
-    click("add");
-    Check(stages().size() == 2 && window.Unsaved(), "+ Stage adds one, to be saved");
-    click("copy");
-    Check(stages().size() == 3 && stages()[2].at("name") == "stage_3", "Copy adds the same after it: " + view.CurriculumDraft().dump());
-    click("name");
-    ImGui::GetIO().AddInputCharactersUTF8("far");
-    Frame(window);
-    ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
-    Frame(window);
-    ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
-    Frame(window);
-    std::string const named = stages()[2].at("name").get<std::string>();
-    Check(named.find("far") != std::string::npos, "its name is typed on the page: " + named);
-    click("earlier");
-    Check(stages()[1].at("name") == named, "Earlier moves it");
-    click("remove start_distance");
-    Check(stages()[1].at("payload").empty() && !stages()[2].at("payload").empty(), "a value is removed from the stage shown alone");
-    click("replay");
-    Check(view.Stages().Center("shares").x > 0.F, "the stage shown stays shown");
-    Check(view.CurriculumDraft().value("rehearsal_every_blocks", 0) == 4, "former stages are replayed");
-    click("shares");
-    Check(stages()[1].contains("rehearsal_weights"), "or in the way of one stage");
-    click("advance");
-    Check(stages()[1].value("auto_advance", true) == false, "a stage may wait");
-    Check(file().at("stages").size() == 1, "nothing is written before Save");
-    Check(view.Save() && file() == view.CurriculumDraft() && !window.Unsaved(), "Save writes them all: " + view.Status());
-    click("remove");
-    Check(stages().size() == 2, "Remove takes the stage shown");
-    Click(window, studio::ViewActionCenter(0));
-    Check(stages().size() == 3 && !window.Unsaved(), "Revert puts it back");
 }
 
 void Launches(studio::ProjectWindow& window)
@@ -3960,12 +3758,8 @@ void ShippedProjectNavigation()
             && rendered.find("It is rewarded for") != std::string::npos, project.name + ": the task is visible");
         window.Show(Section::Environment);
         Frame(window, &rendered);
-        // Its Save, and either the settings to edit or the reason why there are none.
-        Check(window.Shown() == Section::Environment && rendered.find("[ Revert ] [ Save ]") != std::string::npos
-                && (rendered.find("Find a setting") != std::string::npos
-                    || (rendered.find("Read only") != std::string::npos
-                        && rendered.find("the scenario is read-only") != std::string::npos)),
-            project.name + ": the Environment view edits the settings, or says why it cannot: " + rendered);
+        Check(rendered.find("What the simulation does in each episode.") != std::string::npos,
+            project.name + ": the Environment view says what it is for");
         window.Scenario().SetWholeFileShown(true);
         Frame(window, &rendered);
         Check(rendered.find("Environment module") != std::string::npos
@@ -3974,20 +3768,15 @@ void ShippedProjectNavigation()
         window.Show(Section::Curriculum);
         Frame(window, &rendered);
         if (!project.externalCurriculum.empty())
-            // The last stage does not move on: it completes the curriculum.
-            Check(window.Shown() == Section::Curriculum && project.RunsCommonCurriculum()
-                && std::filesystem::exists(project.root / project.externalCurriculum)
-                && rendered.find("[x] Use a curriculum") != std::string::npos && rendered.find("[ 1  ") != std::string::npos
-                && (rendered.find("Moves on when") != std::string::npos
-                    || rendered.find("The curriculum is completed when") != std::string::npos)
-                && rendered.find("Open the file") != std::string::npos,
-                project.name + ": common external curriculum source is visible and executable: " + rendered);
+            Check(rendered.find("Use a curriculum") != std::string::npos && rendered.find("[ 1  ") != std::string::npos
+                && rendered.find("Moves on when") != std::string::npos
+                && rendered.find(std::filesystem::path(project.externalCurriculum).filename().string()) != std::string::npos
+                && rendered.find("Studio, CLI and CI execute this schedule") != std::string::npos,
+                project.name + ": common external curriculum source is visible and executable");
         else
-            // Without a curriculum the page is not offered: the task is shown in its place.
-            Check(window.Shown() == Section::Task && rendered.find("The agent sees") != std::string::npos
-                && rendered.find("Settings Curriculum") == std::string::npos
-                && rendered.find("Use a curriculum") == std::string::npos,
-                project.name + ": a project without a curriculum offers no Curriculum page: " + rendered);
+            Check(rendered.find("This project declares no curriculum") != std::string::npos
+                || rendered.find("This project has no curriculum") != std::string::npos,
+                project.name + ": curriculum availability is explicit: " + rendered);
         Check(!window.Unsaved(), project.name + ": inspection does not change settings");
     }
 }
@@ -4134,7 +3923,7 @@ void BlueScenarioEditing(std::filesystem::path const& into)
     std::string const countLabel = ppokit::editor::FieldCaption("activeCount");
     std::string text;
     Frame(page, &text);
-    Check(text.find("[ Revert ] [ Save ]") != std::string::npos && text.find(teamTitle) != std::string::npos
+    Check(text.find("What the simulation does in each episode.") != std::string::npos && text.find(teamTitle) != std::string::npos
             && text.find(countLabel) != std::string::npos,
         "the Environment page lists the settings the environment lets edit, by group: " + text);
     Check(text.find("unsaved") == std::string::npos && text.find("Reset") == std::string::npos
@@ -4315,7 +4104,6 @@ int Run()
     CurriculumWrittenLater(root / "curriculum_written_later");
     TeamWithoutItsCritic(root / "team_without_its_critic");
     NoCurriculumUnderTheRunner(root / "no_curriculum");
-    CurriculumFromNothing(root / "curriculum_from_nothing");
     ActionKindEditing(root / "action_kind");
     TimeMachineFromTraining(root / "time_machine", programs);
 #if defined(PPOKIT_TEST_VIEW) && !defined(_WIN32)
@@ -4330,8 +4118,6 @@ int Run()
     OverviewAfterTraining(root / "overview");
     NetworkIssueFollowsTheEdits(root / "network_issue");
     BrokenNetworkIsNeverSavedByALaunch(root / "broken_network");
-    ComputedObservation(root / "computed_observation");
-    ComputedRewards(root / "computed_rewards");
     LeavingAsksAboutTheNetwork(root / "leaving");
 #if defined(PPOKIT_FLIGHT_ENVIRONMENT)
     FlightScenarioEditing(root / "flight_editor");

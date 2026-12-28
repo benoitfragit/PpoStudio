@@ -257,7 +257,7 @@ Project LoadProject(std::filesystem::path const& input)
     Json const document = detail::ParseRootObject(detail::ReadTextFile(manifest), errors);
     detail::RequireKnownKeys(
         document, {"schema", "name", "program", "settings", "networkEditable", "journal", "libraries", "checkpoints", "runProfile",
-            "learnerSettings", "controlProtocol", "externalCurriculum", "externalCurriculumProgress", "curriculumEnabled", "compute"},
+            "learnerSettings", "controlProtocol", "externalCurriculum", "externalCurriculumProgress", "curriculumEnabled"},
         "", errors);
     if (!document.contains("schema") || document.at("schema") != ProjectSchema)
     {
@@ -341,10 +341,6 @@ Project LoadProject(std::filesystem::path const& input)
             errors.Fail("curriculumEnabled", "requires externalCurriculum, the curriculum ppokit-run executes");
         project.curriculumEnabled = document.at("curriculumEnabled").get<bool>();
     }
-    project.compute = RelativeFile(document, "compute", "compute.json", errors);
-    // The copies of the project (sweep, tune, bench) hold its folder alone.
-    for (auto const& part : std::filesystem::path(project.compute))
-        if (part == "..") errors.Fail("compute", "must stay inside the project folder");
     project.journal = RelativeFile(document, "journal", "checkpoints/latest/metrics.jsonl", errors);
     if (document.contains("networkEditable"))
     {
@@ -377,7 +373,6 @@ void SaveProject(Project const& project)
         WriteCommand(program, "inference", project.program.inference);
         document["program"] = program;
     }
-    if (!project.compute.empty()) document["compute"] = project.compute;
     if (!project.settings.empty())
     {
         document["settings"] = project.settings;

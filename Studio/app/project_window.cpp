@@ -14,18 +14,15 @@
 
 #include "ppokit/editor/console_lines.hpp"
 #include "ppokit/editor/curriculum_document.hpp"
-#include "ppokit/editor/curriculum_stages.hpp"
 #include "ppokit/editor/graph_document.hpp"
 #include "ppokit/editor/learning_guide.hpp"
 #include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/task_actions.hpp"
-#include "ppokit/editor/observation_graph.hpp"
 #include "ppokit/editor/task_rewards.hpp"
 #include "ppokit/editor/tune_document.hpp"
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/component/native_module.hpp"
-#include "ppokit/compute/project_task.hpp"
 #include "ppokit/core/imitation_settings.hpp"
 #include "ppokit/eval/best_store.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
@@ -92,19 +89,13 @@ std::vector<std::string> NetworkComponents(std::filesystem::path const& network)
     return components;
 }
 
-/**
- * @brief The text of a task.json, or of a compute.json, as JSON, without the weights of its rewards, its order kept
- *        (it is that of the values); discarded when it does not read.
- */
+/** @brief The text of a task.json as JSON, without the weights of its rewards, its order kept (it is that of the values); discarded when it does not read. */
 nlohmann::ordered_json WithoutRewardWeights(std::string const& task)
 {
     nlohmann::ordered_json json = nlohmann::ordered_json::parse(task, nullptr, false);
     if (json.is_object() && json.contains("rewards") && json.at("rewards").is_object())
     {
-        nlohmann::ordered_json& rewards = json.at("rewards");
-        bool const computed = json.contains("schema") && json.at("schema") == "ppokit.compute/1";
-        if (computed && !rewards.contains("channels")) return json;
-        for (nlohmann::ordered_json& reward : computed ? rewards.at("channels") : rewards)
+        for (nlohmann::ordered_json& reward : json.at("rewards"))
         {
             if (reward.is_object()) reward.erase("weight");
         }
@@ -296,8 +287,6 @@ constexpr float RewardEstimateWidthInEms = 4.F;
 constexpr double FadedShare = 0.1;
 constexpr char RewardEstimateTitle[] = "Seen from the start";
 /** @brief The random play lasts two seconds; past this, the game does not answer. */
-/** @brief How the answer of `ppokit-run signals` starts: a game may print before it. */
-constexpr char SignalLine[] = R"({"schema":"ppokit.signals/1")";
 constexpr auto RewardProbeTimeout = std::chrono::seconds(15);
 /** @brief Lines kept of a game that prints a lot: the measure is on one of the last. */
 constexpr std::ptrdiff_t RewardProbeLinesKept = 1000;
@@ -486,7 +475,8 @@ void ProjectWindow::Open()
     {
         try
         {
-            ReadTask();
+            taskOnDisk_ = editor::TextsOnDisk({project_.Task()});
+            task_ = schema::LoadTaskSchema(project_.Task());
             // The training settings read without the task did not know whether it is a team.
             if (training_ && !training_->Dirty()) training_.reset();
         }
@@ -505,21 +495,8 @@ void ProjectWindow::Open()
         {
             editor::GraphDocument document = OpenGraphDocument(project_.Network(), project_.NetworkLayout());
             document.SetTeamCriticRequired(ReadsNetworkFile());
-            GraphFiles files{project_.Network(), project_.NetworkLayout(), {}, {}};
-            // A program with its own trainer reads the observation of its game, whatever is computed here.
-            if (ReadsNetworkFile())
-            {
-                files.compute = project_.root / (project_.compute.empty() ? "compute.json" : project_.compute);
-                // A file of that name the project does not read is not ours to replace.
-                for (int copy = 2; project_.compute.empty() && std::filesystem::exists(files.compute); ++copy)
-                {
-                    files.compute = project_.root / ("compute-" + std::to_string(copy) + ".json");
-                }
-                files.project = project_.Manifest();
-                OpenObservation(document, files);
-            }
-            network_ = std::make_unique<GraphEditorView>(gameTask_, std::move(document), std::move(files));
-            if (!signalText_.empty()) TakeSignals();
+            network_ = std::make_unique<GraphEditorView>(*task_, std::move(document),
+                GraphFiles{project_.Network(), project_.NetworkLayout()});
             network_->SetComponentFolder(project_.Components());
             if (!project_.networkEditable)
             {
@@ -547,7 +524,6 @@ void ProjectWindow::Open()
             std::vector<std::filesystem::path> files{
                 project_.Training(), project_.Task(), project_.Network(), project_.Evaluations(), project_.root / "project.json"};
             if (!project_.externalCurriculum.empty()) files.push_back(project_.root / project_.externalCurriculum);
-            if (!project_.compute.empty()) files.push_back(project_.root / project_.compute);
             // A rebuilt game or network is another project too.
             for (std::string const& library : {project_.environmentLibrary, project_.networkLibrary})
                 for (std::filesystem::path const& file : schema::LocalLibraryFiles(project_, library)) files.push_back(file);
@@ -592,7 +568,7 @@ bool ProjectWindow::DropPagesOfChangedFiles()
     // First: the pages below may all be forgotten, and the drawing with them.
     if (network_ && (!network_->Dirty() || network_->FileRemoved()) && network_->ChangedOnDisk())
     {
-        if (network_->FileMissing() && project_.networkEditable)
+        if (!std::filesystem::exists(project_.Network()) && project_.networkEditable)
         {
             network_->KeepWithoutFile(); // The drawing on the page may be the last copy.
         }
@@ -603,13 +579,7 @@ bool ProjectWindow::DropPagesOfChangedFiles()
         }
     }
     if (ReadChangedProject()) return true;
-    // The page of the networks has just saved what it computes: it holds it already.
-    if (task_ && network_ && !network_->ChangedOnDisk() && OnlyComputeChanged())
-    {
-        TakeTask();
-        return dropped;
-    }
-    if (task_ && editor::TextsOnDisk(TaskFiles()) != taskOnDisk_ && !scenario_.Dirty() && !SameTaskOnDisk())
+    if (task_ && editor::TextsOnDisk({project_.Task()}) != taskOnDisk_ && !scenario_.Dirty() && !SameTaskOnDisk())
     {
         // Every page holds the task it was built for.
         if (!Unsaved())
@@ -637,10 +607,7 @@ bool ProjectWindow::DropPagesOfChangedFiles()
 bool ProjectWindow::ReadChangedProject()
 {
     editor::FileTexts texts = editor::TextsOnDisk({project_.Manifest()});
-    if (texts == projectOnDisk_) return false;
-    // The computation just saved by the page of the networks: no page is forgotten, unsaved changes can wait.
-    bool const computes = OnlyNamesCompute(texts);
-    if (!computes && Unsaved()) return false;
+    if (texts == projectOnDisk_ || Unsaved()) return false;
     projectOnDisk_ = std::move(texts);
     schema::Project changed;
     try
@@ -654,12 +621,6 @@ bool ProjectWindow::ReadChangedProject()
         projectError_ = error.what();
         return true;
     }
-    if (computes)
-    {
-        // Written by the page of the networks when the first value was computed.
-        project_ = std::move(changed);
-        return false;
-    }
     project_ = std::move(changed);
     ForgetPages();
     dashboard_.reset();
@@ -670,55 +631,18 @@ bool ProjectWindow::ReadChangedProject()
     return true;
 }
 
-std::vector<std::filesystem::path> ProjectWindow::TaskFiles() const
-{
-    std::vector<std::filesystem::path> files{project_.Task()};
-    if (!project_.compute.empty()) files.push_back(project_.root / project_.compute);
-    return files;
-}
-
-bool ProjectWindow::OnlyComputeChanged() const
-{
-    editor::FileTexts const texts = editor::TextsOnDisk(TaskFiles());
-    if (texts == taskOnDisk_ || project_.compute.empty()) return false;
-    auto const now = texts.find(project_.Task());
-    auto const before = taskOnDisk_.find(project_.Task());
-    return now != texts.end() && before != taskOnDisk_.end() && now->second == before->second;
-}
-
-bool ProjectWindow::OnlyNamesCompute(editor::FileTexts const& manifest) const
-{
-    if (!project_.compute.empty() || !network_ || network_->ChangedOnDisk() || manifest.empty() || projectOnDisk_.empty()) return false;
-    nlohmann::ordered_json now = nlohmann::ordered_json::parse(manifest.begin()->second, nullptr, false);
-    if (!now.is_object() || now.erase("compute") == 0) return false;
-    return now == nlohmann::ordered_json::parse(projectOnDisk_.begin()->second, nullptr, false);
-}
-
 bool ProjectWindow::SameTaskOnDisk()
 {
-    editor::FileTexts texts = editor::TextsOnDisk(TaskFiles());
+    editor::FileTexts texts = editor::TextsOnDisk({project_.Task()});
     try
     {
-        schema::TaskSchema game = schema::LoadTaskSchema(project_.Task());
+        (void)schema::LoadTaskSchema(project_.Task());
         // ReadRewardWeights takes the weights alone; anything else is another task for the pages.
-        auto const now = texts.find(project_.Task());
-        auto const before = taskOnDisk_.find(project_.Task());
-        if (now == texts.end() || before == taskOnDisk_.end()
-            || WithoutRewardWeights(now->second) != WithoutRewardWeights(before->second))
+        if (texts.empty() || taskOnDisk_.empty()
+            || WithoutRewardWeights(texts.begin()->second) != WithoutRewardWeights(taskOnDisk_.begin()->second))
         {
             return false;
         }
-        // What is computed may have changed with the weights.
-        if (!project_.compute.empty())
-        {
-            auto const computed = texts.find(project_.root / project_.compute);
-            auto const former = taskOnDisk_.find(project_.root / project_.compute);
-            bool const both = computed != texts.end() && former != taskOnDisk_.end();
-            if (!both && (computed != texts.end() || former != taskOnDisk_.end())) return false;
-            if (both && computed->second != former->second
-                && WithoutRewardWeights(computed->second) != WithoutRewardWeights(former->second)) return false;
-        }
-        gameTask_ = std::move(game);
     }
     catch (std::exception const&)
     {
@@ -726,8 +650,6 @@ bool ProjectWindow::SameTaskOnDisk()
     }
     ReadRewardWeights();
     taskOnDisk_ = std::move(texts);
-    // The rewards drawn there show the weights of the game.
-    if (network_ && network_->Document().HasObservation()) network_->SetTask(gameTask_, TaskText());
     return true;
 }
 
@@ -983,26 +905,13 @@ void ProjectWindow::ReadProgramLine(std::string line)
 
 void ProjectWindow::ReadRewardWeights()
 {
-    std::vector<std::filesystem::file_time_type> written;
-    for (std::filesystem::path const& file : TaskFiles())
-    {
-        std::error_code error;
-        written.push_back(std::filesystem::last_write_time(file, error));
-        if (error) return;
-    }
-    if (!task_ || written == taskWrittenAt_) return;
-    taskWrittenAt_ = std::move(written);
+    std::error_code error;
+    std::filesystem::file_time_type const written = std::filesystem::last_write_time(project_.Task(), error);
+    if (!task_ || error || written == taskWrittenAt_) return;
+    taskWrittenAt_ = written;
     try
     {
-        std::vector<schema::RewardChannel> rewards;
-        try
-        {
-            rewards = compute::LoadProjectTask(project_).effective.rewards;
-        }
-        catch (std::exception const&)
-        {
-            rewards = schema::LoadTaskSchema(project_.Task()).rewards; // As ReadTask does for an unfinished computation.
-        }
+        std::vector<schema::RewardChannel> rewards = schema::LoadTaskSchema(project_.Task()).rewards;
         // Another list of rewards is another task: it takes the project to be opened again.
         bool const same = std::equal(rewards.begin(), rewards.end(), task_->rewards.begin(), task_->rewards.end(),
             [](schema::RewardChannel const& left, schema::RewardChannel const& right) { return left.name == right.name; });
@@ -1024,14 +933,7 @@ bool ProjectWindow::ChangeRewardWeight(std::string const& channel, double weight
     }
     try
     {
-        bool const computed = editor::WeightInCompute(project_, channel);
-        // The page of the networks holds this file too: it takes the weight, unless another program wrote the file before.
-        bool const shared = computed && network_ && !network_->ChangedOnDisk();
-        auto const& drawn = shared ? network_->Document().At(editor::Network::Rewards).nodes : std::vector<editor::EditorNode>();
-        if (shared && std::none_of(drawn.begin(), drawn.end(), [&channel](editor::EditorNode const& node) { return node.name == editor::RewardNode(channel); }))
-            throw std::runtime_error("'" + channel + "' was renamed or removed in Network: save or undo that first.");
         editor::SaveRewardWeight(project_, channel, weight);
-        if (shared) network_->TakeRewardWeight(channel, weight);
         ReadRewardWeights();
         trainStartReadAt_.reset();
     }
@@ -2072,7 +1974,7 @@ bool ProjectWindow::RefuseBrokenNetwork(char const* refused)
         std::optional<schema::TaskSchema> task;
         try
         {
-            task = compute::LoadProjectTask(project_).effective;
+            task = schema::LoadTaskSchema(project_.Task());
         }
         catch (std::exception const&)
         {
@@ -2957,9 +2859,7 @@ void ProjectWindow::DrawNavigation()
 bool ProjectWindow::HasPage(Section section) const
 {
     if (section == Section::Environment) return project_.SettingsFile().has_value();
-    // A project without one may create it, when its game has something a stage can set.
-    if (section == Section::Curriculum)
-        return project_.HasDeclaredCurriculum() || (TrainsWithRunner() && task_ && !task_->scenario.empty());
+    if (section == Section::Curriculum) return project_.HasDeclaredCurriculum();
     return true;
 }
 
@@ -3064,7 +2964,7 @@ ProjectWindow::LeaveQuestion ProjectWindow::UnsavedQuestion() const
     {
         std::size_t const count = std::max<std::size_t>(1, network_->UnsavedChanges().size());
         std::string line = std::to_string(count) + (count == 1 ? " change to " : " changes to ")
-            + network_->FilesToSave() + (count == 1 ? " is not saved" : " are not saved");
+            + project_.Network().filename().string() + (count == 1 ? " is not saved" : " are not saved");
         std::string const changes = network_->UnsavedChangesText();
         question.lines.push_back(line + (changes.empty() ? "." : ": " + changes + "."));
         if (!network_->LastValidation().valid)
@@ -3265,27 +3165,12 @@ void ProjectWindow::OpenCurriculum()
     Open(Section::Curriculum);
 }
 
-void ProjectWindow::DrawValuesOnNetwork()
-{
-    EpisodeValuesPanel& panel = timeMachine_.Values();
-    std::map<std::string, std::vector<double>> values;
-    if (panel.OnDrawing() && network_->Document().HasObservation())
-    {
-        std::string problem;
-        values = panel.OfDrawing(network_->Document().ObservationJson(), gameTask_, problem);
-        panel.DrawStepBar(problem);
-    }
-    network_->SetValues(std::move(values));
-}
-
 void ProjectWindow::DrawNetwork()
 {
-    ReadSignals();
     ViewHeader("Network", "The blocks that turn what the agent sees into actions.\n"
                           "Drag from pin to pin to connect. Double-click a block for its settings. Del removes.");
     if (network_)
     {
-        DrawValuesOnNetwork();
         network_->Draw();
         if (network_->TakeFileRequest()) TakeNetworkFile();
         return;
@@ -3372,41 +3257,10 @@ void ProjectWindow::DrawCurriculum()
     if (BeginViewColumn("curriculum"))
     {
         RefreshCurriculum();
-        if (evaluation_)
-        {
-            std::vector<std::string> suites;
-            // A stage that waits for a suite the training never plays would never be passed.
-            for (editor::EditableSuite const& suite : evaluation_->Document().Suites())
-                if (suite.duringTraining) suites.push_back(suite.name);
-            scenario_.SetSuites(std::move(suites));
-        }
         scenario_.DrawCurriculumHeader();
-        if (!project_.HasDeclaredCurriculum())
-        {
-            ImGui::BeginDisabled(ConfigurationLocked());
-            if (AccentButton("Create a curriculum")) CreateCurriculum();
-            ImGui::EndDisabled();
-            createCurriculumCenter_ = ImVec2(0.5F * (ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x), 0.5F * (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y));
-        }
-        else if (DrawCurriculumSwitch()) scenario_.DrawCurriculum();
+        if (DrawCurriculumSwitch()) scenario_.DrawCurriculum();
     }
     EndViewColumn();
-}
-
-void ProjectWindow::CreateCurriculum()
-{
-    try
-    {
-        bool const upToDate = editor::TextsOnDisk({project_.Manifest()}) == projectOnDisk_;
-        editor::DeclareCurriculum(project_, *task_);
-        if (upToDate) projectOnDisk_ = editor::TextsOnDisk({project_.Manifest()});
-        scenario_.Reload();
-        trainStartReadAt_.reset();
-    }
-    catch (std::exception const& error)
-    {
-        Report(std::string("The curriculum was not created: ") + error.what(), true);
-    }
 }
 
 void ProjectWindow::SwitchCurriculum(bool enabled)
@@ -3515,8 +3369,7 @@ void ProjectWindow::DrawTraining()
 std::string const& ProjectWindow::TaskText() const
 {
     static std::string const none;
-    auto const task = taskOnDisk_.find(project_.Task());
-    return task == taskOnDisk_.end() ? none : task->second;
+    return taskOnDisk_.empty() ? none : taskOnDisk_.begin()->second;
 }
 
 std::vector<editor::ReadinessProblem> ProjectWindow::ProblemsOfAlgorithm() const
@@ -3621,96 +3474,13 @@ void ProjectWindow::Repair(editor::ReadinessFix fix)
     Report("Network changed: Save or Train writes it, Ctrl+Z on the Network page undoes it.", false);
 }
 
-void ProjectWindow::ReadTask()
-{
-    taskOnDisk_ = editor::TextsOnDisk(TaskFiles());
-    gameTask_ = schema::LoadTaskSchema(project_.Task());
-    gameContract_ = schema::SemanticHash(gameTask_);
-    try
-    {
-        task_ = compute::LoadProjectTask(project_).effective;
-    }
-    catch (std::exception const&)
-    {
-        // A computation saved unfinished: the page of the networks says what it lacks, the others show the game.
-        task_ = gameTask_;
-    }
-}
-
 void ProjectWindow::TakeTask()
 {
-    ReadTask();
-    if (network_) network_->SetTask(gameTask_, TaskText());
+    taskOnDisk_ = editor::TextsOnDisk({project_.Task()});
+    task_ = schema::LoadTaskSchema(project_.Task());
+    if (network_) network_->SetTask(*task_);
     if (training_) training_->SetTask(*task_);
     overviewReadAt_.reset();
-}
-
-void ProjectWindow::OpenObservation(editor::GraphDocument& document, GraphFiles const& files) const
-{
-    editor::FileTexts const texts = editor::TextsOnDisk({files.graph, files.layout, files.compute});
-    auto const textOf = [&texts](std::filesystem::path const& file) {
-        auto const found = texts.find(file);
-        return found == texts.end() ? std::string() : found->second;
-    };
-    if (!project_.compute.empty() && texts.count(files.compute) == 0)
-        throw std::runtime_error(project_.compute + " is missing, and project.json names it");
-    // A compute.json that project.json does not name is not read by the training.
-    document.OpenObservation(TaskText(), gameTask_, project_.compute.empty() ? std::string() : textOf(files.compute), textOf(files.layout));
-}
-
-void ProjectWindow::TakeSignals()
-{
-    try
-    {
-        network_->SetSignals(signalText_);
-    }
-    catch (std::exception const&)
-    {
-        // Another version of the game: the signals that compute.json keeps stay on the page.
-    }
-}
-
-void ProjectWindow::ReadSignals()
-{
-    if (signalsRun_)
-    {
-        for (std::string& line : signalsProcess_.TakeLines())
-            if (line.rfind(SignalLine, 0) == 0) signalsLine_ = std::move(line);
-        if (signalsProcess_.Running())
-        {
-            if (std::chrono::steady_clock::now() - signalsStarted_ > RewardProbeTimeout) signalsProcess_.Kill();
-            return;
-        }
-        for (std::string& line : signalsProcess_.TakeLines())
-            if (line.rfind(SignalLine, 0) == 0) signalsLine_ = std::move(line);
-        signalsRun_ = false;
-        if (signalsLine_.empty()) return;
-        signalText_ = std::move(signalsLine_);
-        if (network_ && network_->Document().HasObservation()) TakeSignals();
-        return;
-    }
-    auto const now = std::chrono::steady_clock::now();
-    if (signalsCheckedAt_ && now - *signalsCheckedAt_ < ReadAgainPeriod) return;
-    signalsCheckedAt_ = now;
-    if (notBuilt_ || !network_ || !network_->Document().HasObservation()) return;
-    std::filesystem::path const library = schema::FindLibrary(project_, project_.environmentLibrary, programs_);
-    std::filesystem::path const program = schema::FindProgram(project_, schema::ProjectCommand::Train, programs_);
-    std::error_code error;
-    auto const builtAt = std::filesystem::last_write_time(library, error);
-    if (program.empty() || error || signalsOf_ == builtAt) return;
-    signalsOf_ = builtAt;
-    signalsLine_.clear();
-    try
-    {
-        std::filesystem::path const project = project_.manifestName.empty() ? project_.root : project_.Manifest();
-        signalsProcess_.Start(program, {"signals", "--project", project.u8string()}, project_.root);
-        signalsStarted_ = now;
-        signalsRun_ = true;
-    }
-    catch (std::exception const&)
-    {
-        // As for the rewards: what cannot be read is not shown, and Train says why.
-    }
 }
 
 bool ProjectWindow::TakeTaskChangedOutside()
@@ -3718,7 +3488,7 @@ bool ProjectWindow::TakeTaskChangedOutside()
     schema::TaskSchema changed;
     try
     {
-        changed = compute::LoadProjectTask(project_).effective;
+        changed = schema::LoadTaskSchema(project_.Task());
     }
     catch (std::exception const&)
     {
@@ -3755,12 +3525,12 @@ void ProjectWindow::NoteCompiledContract()
     // Changed twice without a build between: the library still has the first contract.
     if (error || compiledAt_ == builtAt) return;
     compiledAt_ = builtAt;
-    compiledContract_ = gameContract_;
+    compiledContract_ = schema::SemanticHash(*task_);
 }
 
 bool ProjectWindow::EnvironmentOutdated() const
 {
-    if (!compiledAt_ || !task_ || gameContract_ == compiledContract_) return false;
+    if (!compiledAt_ || !task_ || schema::SemanticHash(*task_) == compiledContract_) return false;
     std::filesystem::path const library = CompiledEnvironment();
     std::error_code error;
     return !library.empty() && std::filesystem::last_write_time(library, error) == *compiledAt_ && !error;
@@ -4125,9 +3895,9 @@ void ProjectWindow::ProbeRewards()
     }
     std::filesystem::path const program = schema::FindProgram(project_, schema::ProjectCommand::Train, programs_);
     if (program.empty()) return;
-    // What random play depends on: these files, and task.json and compute.json without the weights, which the page multiplies itself.
+    // What random play depends on: these files, and task.json without the weights, which the page multiplies itself.
     std::string game;
-    for (auto const& [file, text] : editor::TextsOnDisk(TaskFiles())) game += WithoutRewardWeights(text).dump();
+    for (auto const& [file, text] : editor::TextsOnDisk({project_.Task()})) game += WithoutRewardWeights(text).dump();
     for (std::filesystem::path const& file : {schema::FindLibrary(project_, project_.environmentLibrary, programs_),
              project_.root / project_.externalCurriculum, project_.root / project_.settings, project_.Manifest()})
     {
@@ -4279,7 +4049,7 @@ void ProjectWindow::DrawTaskRewards()
                 std::snprintf(weight, sizeof weight, "%g", channel.weight);
                 MonoText(weight, ImGui::GetStyleColorVec4(ImGuiCol_Text));
             }
-            ItemTooltip("The weight multiplies the points of this reward, positive or negative.");
+            ItemTooltip("The game gives the points of this reward, positive or negative; the weight multiplies them.");
             if (!estimated) continue;
             ImGui::TableNextColumn();
             std::size_t const index = static_cast<std::size_t>(&channel - task_->rewards.data());
@@ -4289,7 +4059,7 @@ void ProjectWindow::DrawTaskRewards()
             {
                 ImGui::AlignTextToFramePadding();
                 ImGui::TextColored(HealthColor(editor::Health::Watch), "not a number");
-                ItemTooltip("This reward took a value that is not a finite number (a division by zero?): fix it before training.");
+                ItemTooltip("The game gave a value that is not a finite number (a division by zero?): fix it before training.");
                 continue;
             }
             if (channel.potential || estimate.timing == editor::RewardTiming::NeverSeen)
@@ -4388,7 +4158,7 @@ void ProjectWindow::DrawTaskDetails()
         ImGui::TextWrapped("Contract  %s", task_->contract.c_str());
     }
     // What a stage may set speaks of a curriculum: only for a project that declares one, which has the page the link opens.
-    if (!task_->scenario.empty() && project_.HasDeclaredCurriculum())
+    if (!task_->scenario.empty() && HasPage(Section::Curriculum))
     {
         SectionHeader("Scenario parameters", "what the environment lets a curriculum stage set");
         for (schema::ScenarioParameter const& parameter : task_->scenario)
@@ -4906,11 +4676,6 @@ void ProjectWindow::DrawTimeMachine()
     if (action->kind == TimeMachineAction::Kind::BuildTimeline)
     {
         LaunchTimeline(action->suite);
-    }
-    else if (action->kind == TimeMachineAction::Kind::ShowValues)
-    {
-        Open(Section::Network);
-        if (network_ && network_->Document().HasObservation()) network_->ShowNetwork(editor::Network::Observation);
     }
     else
     {

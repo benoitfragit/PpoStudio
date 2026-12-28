@@ -24,7 +24,6 @@
 
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/artifacts/sha256.hpp"
-#include "ppokit/compute/project_task.hpp"
 #include "ppokit/component/native_module.hpp"
 #include "ppokit/editor/curriculum_document.hpp"
 #include "ppokit/editor/number_text.hpp"
@@ -37,7 +36,6 @@
 #include "ppokit/editor/settings_layout.hpp"
 #include "ppokit/editor/training_lock.hpp"
 #include "ppokit/editor/tune_document.hpp"
-#include "ppokit/environment/environment_library.hpp"
 #include "ppokit/environment/python_game.hpp"
 #include "ppokit/eval/evaluation.hpp"
 #include "ppokit/runtime/publication.hpp"
@@ -46,7 +44,6 @@
 #include "ppokit/eval/best_store.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/project.hpp"
-#include "ppokit/schema/signal_catalog.hpp"
 #include "ppokit/schema/task_schema.hpp"
 #include "ppokit/schema/train_schema.hpp"
 #include "ppokit/tools/policy_export.hpp"
@@ -750,7 +747,6 @@ std::vector<NamedFile> FilesNamedBy(schema::Project const& project)
     add("settings", project.settings);
     add("learnerSettings", project.learnerSettings);
     add("externalCurriculum", project.externalCurriculum);
-    add("compute", project.compute);
     return named;
 }
 
@@ -1209,7 +1205,7 @@ Json RunRequest(SweepSpec const& spec, SweepRun const& run)
 /**
  * @brief Makes the throw-away copy of the project a run of a sweep or a search trains:
  *        `run.Project()`, a copy of the base snapshot (CopyProject), with the run's overrides
- *        applied to its training.json, task.json and compute.json.
+ *        applied to its training.json and task.json.
  * @param base The base snapshot of the sweep or the search (StagedSnapshot).
  * @throws std::runtime_error when the project cannot be copied that way; the original is
  *         never written.
@@ -1230,22 +1226,16 @@ void PrepareCopy(fs::path const& base, SweepRun const& run)
     if (!run.weights->values.empty())
     {
         Json task = ReadJson(copy.Task());
-        Json compute = copy.compute.empty() ? Json::object() : ReadJson(copy.root / copy.compute);
-        Json const none = Json::object();
         for (auto const& item : run.weights->values.items())
         {
-            // A reward of the game has its weight in task.json, also when compute.json replaces it.
-            bool const written = task.value("rewards", none).contains(item.key());
-            bool const computed = compute.value("rewards", none).value("channels", none).contains(item.key());
-            if (!(written || computed) || !item.value().is_number())
+            if (!task.contains("rewards") || !task.at("rewards").contains(item.key()) || !item.value().is_number())
             {
                 throw std::runtime_error("sweep: weights '" + run.weights->name + "': '" + item.key()
-                    + "' is not a reward channel of the project, or its weight is not a number");
+                    + "' is not a reward channel of task.json, or its weight is not a number");
             }
-            (written ? task["rewards"] : compute["rewards"]["channels"])[item.key()]["weight"] = item.value();
+            task["rewards"][item.key()]["weight"] = item.value();
         }
         WriteJson(copy.Task(), task, "task of a run");
-        if (!copy.compute.empty()) WriteJson(copy.root / copy.compute, compute, "computation of a run");
     }
 }
 
@@ -2653,11 +2643,7 @@ int Export(int argc, char** argv)
     schema::Project const project = schema::LoadProject(folder);
     // Component libraries of network.json (the Visualiseurs) may be registered by the build.
     component::SetKnownModules(KnownPrograms());
-    compute::ProjectTask const projectTask = compute::LoadProjectTask(project);
-    schema::TaskSchema const& task = projectTask.effective;
-    std::optional<PolicyExportComputation> computation;
-    if (projectTask.compute) computation = ExportedComputation(*projectTask.compute);
-    if (computation) RequireExportableObservation(&*computation);
+    schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
     schema::BlockGraphSchema const graphs = [&project, &task] {
         try
         {
@@ -2673,7 +2659,6 @@ int Export(int argc, char** argv)
     PolicyExportSetup setup;
     setup.task = &task;
     setup.graphs = &graphs;
-    setup.computation = computation ? &*computation : nullptr;
     if (fs::exists(project.Training()))
     {
         schema::TrainingPlan const plan = schema::LoadTrainingPlan(project.Training());
@@ -2699,13 +2684,10 @@ int Export(int argc, char** argv)
     WriteText(test, files.test, "test of the exported policy");
     WriteText(report, files.report, "report of the exported policy");
     std::string const guard = UpperCase(setup.prefix);
-    bool const observes = computation && !computation->observation.outputs.empty();
     std::cout << "Exported " << setup.policyFile.string() << " (task '" << task.name << "', " << task.observation.size
               << " observations, " << task.actionSize << " actions) to " << output.string() << ".\n"
               << "Use it: #define " << guard << "_IMPLEMENTATION in one source file, include the header, then "
-              << setup.prefix << "_reset(&state)" << (observes ? ", " + setup.prefix + "_observe" : std::string())
-              << (projectTask.ChangesActions() ? ", " : " and ") << setup.prefix << "_act"
-              << (projectTask.ChangesActions() ? " and " + setup.prefix + "_command" : std::string()) << ": its first lines show how.\n"
+              << setup.prefix << "_reset(&state) and " << setup.prefix << "_act(&state, observation, action).\n"
               << "Memory: " << files.cost.constantBytes << " bytes of constants, " << files.cost.stateBytes
               << " per agent, " << files.cost.stackBytes << " of arrays on the stack. Details: " << report.string() << ".\n"
               << "Check it on the machine that will run it: " << test.string() << ".\n";
@@ -2820,33 +2802,6 @@ int XrayShift(int argc, char** argv)
     return 0;
 }
 
-/**
- * @brief `ppokit-run signals --project DIR`: what the game describes, on one line. Studio reads it here, in another
- *        process: a game that crashes does not take the editor with it, and its library stays free to be built.
- */
-int Signals(int argc, char** argv)
-{
-    fs::path folder;
-    for (int index = 2; index < argc; ++index)
-    {
-        std::string const argument = argv[index];
-        if (argument == "--project") folder = Value(argc, argv, index, argument);
-        else throw ToolUsageError("unknown argument '" + argument + "'");
-    }
-    if (folder.empty()) throw ToolUsageError("signals takes --project DIR");
-    schema::Project const project = schema::LoadProject(folder);
-    RequireBuilt(project);
-    fs::path const file = schema::FindLibrary(project, project.environmentLibrary, KnownPrograms());
-    if (file.empty()) throw std::runtime_error("the environment library '" + project.environmentLibrary + "' was not found");
-    std::string text;
-    if (!environment::IsPythonGame(file)) text = environment::EnvironmentLibrary::OpenFor(project, file)->DescribeSignals(project.root);
-    // Read as the training reads it: a faulty description is refused here, with the same words.
-    (void)schema::ParseSignalCatalog(text, file.filename().string());
-    Json const described = text.empty() ? Json{{"schema", "ppokit.signals/1"}, {"signals", Json::array()}} : Json::parse(text);
-    std::cout << described.dump() << '\n';
-    return 0;
-}
-
 /** @brief `ppokit-run demonstrations --project DIR` (demonstration_tools.hpp). */
 int Demonstrations(int argc, char** argv)
 {
@@ -2907,8 +2862,7 @@ bool IsTool(int argc, char** argv)
     if (argc < 2) return false;
     std::string const command = argv[1];
     return command == "compare" || command == "rewards" || command == "report" || command == "sweep" || command == "export"
-        || command == "tune" || command == "xray-shift" || command == "xray-audit" || command == "demonstrations"
-        || command == "signals";
+        || command == "tune" || command == "xray-shift" || command == "xray-audit" || command == "demonstrations";
 }
 
 int RunTool(int argc, char** argv)
@@ -2922,7 +2876,6 @@ int RunTool(int argc, char** argv)
     if (command == "xray-shift") return XrayShift(argc, argv);
     if (command == "tune") return Tune(argc, argv);
     if (command == "demonstrations") return Demonstrations(argc, argv);
-    if (command == "signals") return Signals(argc, argv);
     return Sweep(argc, argv);
 }
 
@@ -2940,8 +2893,7 @@ void PrintToolUsage(std::ostream& stream)
               "ppokit-run export --project DIR --output FILE.h [--model BEST|LATEST | --policy FILE] [--name PREFIX]\n"
               "ppokit-run tune --project DIR [--budget-updates N] [--parallel P] [--seeds S] [--suite NAME] [--rank-by METRIC]\n"
               "ppokit-run tune --project DIR --apply\n"
-              "ppokit-run demonstrations --project DIR\n"
-              "ppokit-run signals --project DIR\n";
+              "ppokit-run demonstrations --project DIR\n";
 }
 
 } // namespace ppokit::tools

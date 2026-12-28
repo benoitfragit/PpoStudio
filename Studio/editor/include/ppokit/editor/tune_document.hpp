@@ -272,8 +272,6 @@ struct TuneInputs final
     std::optional<std::string> project;
     std::optional<std::string> curriculum;
     std::optional<std::string> environment;
-    /** @brief SHA-256 of the compute.json it names, as canonical JSON; nothing when it computes nothing. */
-    std::optional<std::string> compute;
 };
 
 /** @brief A candidate and everything it scored. */

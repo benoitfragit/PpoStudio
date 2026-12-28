@@ -25,11 +25,6 @@ add_executable(PPOKitCurriculumDocumentTests editor/documents/curriculum_documen
 target_link_libraries(PPOKitCurriculumDocumentTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitCurriculumDocumentTests COMMAND PPOKitCurriculumDocumentTests)
 
-# Its stages added, copied, moved, removed and named, and what each one sets, each time as ppokit-run reads it.
-add_executable(PPOKitCurriculumStagesTests editor/documents/curriculum_stages_tests.cpp)
-target_link_libraries(PPOKitCurriculumStagesTests PRIVATE PPOKit::Editor)
-add_test(NAME PPOKitCurriculumStagesTests COMMAND PPOKitCurriculumStagesTests)
-
 add_executable(PPOKitRunSeriesTests editor/analysis/run_series_tests.cpp)
 target_link_libraries(PPOKitRunSeriesTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitRunSeriesTests COMMAND PPOKitRunSeriesTests)
@@ -93,48 +88,6 @@ target_compile_definitions(PPOKitGraphDocumentTests PRIVATE
     PPOKIT_TEST_COMPONENTS="$<TARGET_FILE:ppokit_test_components>")
 add_dependencies(PPOKitGraphDocumentTests ppokit_test_components)
 add_test(NAME PPOKitGraphDocumentTests COMMAND PPOKitGraphDocumentTests)
-
-# Image, video and text after an input, as one edit.
-add_executable(PPOKitMediaInputTests editor/documents/media_input_tests.cpp)
-target_link_libraries(PPOKitMediaInputTests PRIVATE PPOKit::Editor)
-add_test(NAME PPOKitMediaInputTests COMMAND PPOKitMediaInputTests)
-
-# The names of the values a Select block chooses from.
-add_executable(PPOKitFeatureNamesTests editor/documents/feature_names_tests.cpp)
-target_link_libraries(PPOKitFeatureNamesTests PRIVATE PPOKit::Editor)
-add_test(NAME PPOKitFeatureNamesTests COMMAND PPOKitFeatureNamesTests)
-
-# compute.json drawn by gestures: the same contract as written by hand.
-add_executable(PPOKitObservationDocumentTests editor/documents/observation_document_tests.cpp)
-target_link_libraries(PPOKitObservationDocumentTests PRIVATE PPOKit::Editor)
-target_compile_definitions(PPOKitObservationDocumentTests PRIVATE
-    PPOKIT_COMPUTED_FIXTURE="${_fixtures}/computed"
-    PPOKIT_COMPUTE_FIXTURE="${_fixtures}/compute/compute.json")
-add_test(NAME PPOKitObservationDocumentTests COMMAND PPOKitObservationDocumentTests)
-# The rewards of the same file, and the weights saved in it.
-add_executable(PPOKitRewardDocumentTests editor/documents/reward_document_tests.cpp)
-target_link_libraries(PPOKitRewardDocumentTests PRIVATE PPOKit::Editor)
-target_compile_definitions(PPOKitRewardDocumentTests PRIVATE PPOKIT_COMPUTED_FIXTURE="${_fixtures}/computed")
-add_test(NAME PPOKitRewardDocumentTests COMMAND PPOKitRewardDocumentTests)
-# Its actions.
-add_executable(PPOKitActionDocumentTests editor/documents/action_document_tests.cpp)
-target_link_libraries(PPOKitActionDocumentTests PRIVATE PPOKit::Editor)
-target_compile_definitions(PPOKitActionDocumentTests PRIVATE PPOKIT_COMPUTED_FIXTURE="${_fixtures}/computed")
-add_test(NAME PPOKitActionDocumentTests COMMAND PPOKitActionDocumentTests)
-# A team, and its sets of entities.
-add_executable(PPOKitSetDocumentTests editor/documents/set_document_tests.cpp)
-target_link_libraries(PPOKitSetDocumentTests PRIVATE PPOKit::Editor)
-target_compile_definitions(PPOKitSetDocumentTests PRIVATE PPOKIT_COMPUTED_TEAM_FIXTURE="${_fixtures}/computed_team")
-add_test(NAME PPOKitSetDocumentTests COMMAND PPOKitSetDocumentTests)
-
-# The "team_critic" section made by choices: the same file and the same identity as written by hand.
-add_executable(PPOKitTeamCriticTests editor/documents/team_critic_tests.cpp)
-target_link_libraries(PPOKitTeamCriticTests PRIVATE PPOKit::Editor)
-target_compile_definitions(PPOKitTeamCriticTests PRIVATE
-    PPOKIT_CORRIDOR_TASK="${_fixtures}/corridor/task.json"
-    PPOKIT_TEAM_GRAPH_PROJECT="${_fixtures}/team_graph"
-    PPOKIT_STARTEAM_PROJECT="${PROJECT_SOURCE_DIR}/examples/starteam")
-add_test(NAME PPOKitTeamCriticTests COMMAND PPOKitTeamCriticTests)
 
 if (PPOSTUDIO_BUILD_DESKTOP)
     add_subdirectory(ui)

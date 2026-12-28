@@ -130,9 +130,6 @@ public:
     /** @brief Centre of the ball in the court (the unit square, y upwards), for the world. */
     double BallX() const noexcept { return ballX_; }
     double BallY() const noexcept { return ballY_; }
-    /** @brief Speed of the ball, per step. */
-    double BallSpeedX() const noexcept { return ballVx_; }
-    double BallSpeedY() const noexcept { return ballVy_; }
 
     /** @brief Centre of the paddle along the bottom edge, for the world. */
     double PaddleX() const noexcept { return paddleX_; }

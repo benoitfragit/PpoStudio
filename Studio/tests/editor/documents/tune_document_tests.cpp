@@ -905,8 +905,6 @@ void ApplyChecksTheInputs(fs::path const& root)
     schema::Project project = ProjectAt(root);
     project.externalCurriculum = "curriculum.json";
     project.environmentLibrary = "goal_environment.bin";
-    project.compute = "compute.json";
-    WriteText(root / "compute.json", R"({"schema": "ppokit.compute/1", "observation": {}})");
     WriteText(project.Training(), UsualTraining);
     WriteText(project.Task(), TaskWithWeight(1.0));
     WriteText(project.Network(), R"({"schema": "ppokit.network/1", "actor": {"hidden": [64, 64]}})");
@@ -951,8 +949,6 @@ void ApplyChecksTheInputs(fs::path const& root)
         [&] { refused("the curriculum file", "another curriculum is refused"); });
     WhileEdited(root / "goal_environment.bin", "the bytes of a rebuilt library",
         [&] { refused("the environment library", "a rebuilt environment library is refused"); });
-    WhileEdited(root / "compute.json", R"({"schema": "ppokit.compute/1", "observation": {"nodes": {}}})",
-        [&] { refused("compute.json", "another computed observation is refused"); });
     std::string rollout = usual;
     rollout.replace(rollout.find("\"rollout_steps\": 512"), 20, "\"rollout_steps\": 1024");
     WhileEdited(project.Training(), rollout, [&] { refused("training.json", "a setting the search did not try is refused"); });
@@ -973,7 +969,7 @@ void ApplyChecksTheInputs(fs::path const& root)
 
     // A summary written before the digests of project.json, the curriculum and the library: the others are checked.
     nlohmann::json partial = nlohmann::json::parse(text);
-    for (char const* key : {"project_sha256", "curriculum_sha256", "environment_sha256", "compute_sha256"}) partial["inputs"].erase(key);
+    for (char const* key : {"project_sha256", "curriculum_sha256", "environment_sha256"}) partial["inputs"].erase(key);
     WriteText(editor::TuneSummaryPath(project.Checkpoints()), partial.dump(2));
     WriteText(project.Training(), UsualTraining);
     WriteText(root / "goal_environment.bin", "the bytes of a rebuilt library");

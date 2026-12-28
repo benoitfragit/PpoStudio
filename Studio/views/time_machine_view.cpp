@@ -715,12 +715,6 @@ std::optional<TimeMachineAction> TimeMachineView::DrawSnapshotActions(TimeMachin
         hotspots_.tryInput = LastItemCenter();
         ItemTooltip("Would the agent have decided otherwise with another value of one input? Choose the input, then "
                     "change it at any moment of the replay.");
-        ImGui::SameLine();
-        ImGui::BeginDisabled(timeline->snapshots[selected_].replay.empty());
-        if (ImGui::Button(values_.Open() ? "Hide values###values" : "See the values...###values")) values_.SetOpen(!values_.Open());
-        ImGui::EndDisabled();
-        hotspots_.seeValues = LastItemCenter();
-        ItemTooltip("Every value of an episode, step by step: the signals of the game, each block, what the network reads, its action and the points.");
     }
     if (!viewer)
     {
@@ -730,16 +724,7 @@ std::optional<TimeMachineAction> TimeMachineView::DrawSnapshotActions(TimeMachin
     {
         action = std::move(asked);
     }
-    if (std::optional<TimeMachineAction> asked = DrawValues(context, *timeline)) action = std::move(asked);
     return action;
-}
-
-std::optional<TimeMachineAction> TimeMachineView::DrawValues(TimeMachineContext const& context, editor::Timeline const& timeline)
-{
-    editor::TimelineSnapshot const& snapshot = timeline.snapshots[selected_];
-    if (context.project == nullptr || !values_.Open() || snapshot.replay.empty()) return std::nullopt;
-    if (!values_.Draw(snapshot.replay, UpdateLabel(snapshot.update), !context.project->compute.empty())) return std::nullopt;
-    return TimeMachineAction{TimeMachineAction::Kind::ShowValues, model_.SuiteName(), {}};
 }
 
 std::optional<TimeMachineAction> TimeMachineView::DrawInputShift(

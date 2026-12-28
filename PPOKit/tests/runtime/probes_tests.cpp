@@ -122,16 +122,6 @@ void SetsCountPresentEntities()
     encoder.Forward({graph::Signal{values, mask}});
     encoderProbes.ObserveForward();
     Check(encoderProbes.Summary()[0].samples == 4, "a set output: one present entity x 4 features");
-
-    graph::Graph columns;
-    auto const all = columns.AddInput("tracks", graph::Shape::Set(3, 2));
-    columns.AddOutput(columns.AddNode("columns",
-        std::make_unique<graph::SelectNode>(graph::Shape::Set(3, 2), std::vector<std::size_t>{1, 0, 1}), {all}));
-    graph::GraphProbes columnProbes(columns);
-    columns.Forward({graph::Signal{values, mask}});
-    columnProbes.ObserveForward();
-    Check(columnProbes.Summary()[0].samples == 3 && columnProbes.Summary()[0].mean == 1.0,
-        "a select of a set: the one present entity x 3 chosen columns");
 }
 
 /** @brief A convolution is probed like any layer: every value of its filters, and the size of its gradients. */

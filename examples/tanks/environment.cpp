@@ -112,24 +112,6 @@ public:
     // The PID of pi_controller.cpp, for an agent that learns by copying it. It reads what the agent reads.
     void Teacher(float* action) { teacher_.Decide(observed_.data(), action); }
 
-    /** @brief What the game knows, in its own units: Studio can draw an observation from it. */
-    static void Describe(ppokit::signals::Catalog& signals)
-    {
-        signals.Vector("levels", 4, "m").Names({"tank_1", "tank_2", "tank_3", "tank_4"}).Help("As the transmitters read them, noise included");
-        signals.Vector("set_points", 2, "m").Names({"tank_1", "tank_2"});
-        signals.Vector("integral", 2, "m s").Names({"tank_1", "tank_2"}).Help("Running sum of the errors, limited");
-        signals.Vector("pumps", 2, "V").Names({"pump_1", "pump_2"});
-    }
-
-    void Write(ppokit::signals::Writer& out) const
-    {
-        double const setPoints[]{SetPoint(0), SetPoint(1)};
-        out.Vector("levels", measured_.data(), measured_.size());
-        out.Vector("set_points", setPoints, 2);
-        out.Vector("integral", integral_.data(), integral_.size());
-        out.Vector("pumps", volts_.data(), volts_.size());
-    }
-
     void SetWeights(double const* weights) { std::copy_n(weights, weights_.size(), weights_.begin()); }
     void Weights(double* weights) const { std::copy(weights_.begin(), weights_.end(), weights); }
 

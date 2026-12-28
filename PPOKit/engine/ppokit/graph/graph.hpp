@@ -388,15 +388,14 @@ private:
 };
 
 /**
- * @brief Picks features by index: of a vector, or the same ones of every entity of a set.
- * @details An index may appear more than once; its gradients are then summed. The mask of a
- *          set passes through: the entities present do not depend on the features kept.
+ * @brief Picks features of a vector by index, e.g. one scalar of a group.
+ * @details An index may appear more than once; its gradients are then summed.
  */
 class SelectNode final : public Node
 {
 public:
-    SelectNode(Shape input, std::vector<std::size_t> indices)
-        : input_(input), indices_(std::move(indices)), output_(input_.capacity * indices_.size())
+    SelectNode(std::size_t inputs, std::vector<std::size_t> indices)
+        : inputs_(inputs), indices_(std::move(indices)), output_(indices_.size())
     {
         if (indices_.empty())
         {
@@ -404,49 +403,39 @@ public:
         }
         for (std::size_t const index : indices_)
         {
-            if (index >= input_.width)
+            if (index >= inputs_)
             {
                 throw std::invalid_argument("PPOKit select: index " + std::to_string(index)
-                    + " is outside an input of width " + std::to_string(input_.width));
+                    + " is outside an input of width " + std::to_string(inputs_));
             }
         }
-    }
-    SelectNode(std::size_t inputs, std::vector<std::size_t> indices)
-        : SelectNode(Shape::Vector(inputs), std::move(indices))
-    {
     }
 
     char const* Type() const noexcept override { return "select"; }
     std::vector<std::string> InputPorts() const override { return {"in"}; }
-    std::vector<Shape> InputShapes() const override { return {input_}; }
-    Shape OutputShape() const override
-    {
-        // The capacity of a vector is one.
-        return {input_.kind, input_.capacity, indices_.size()};
-    }
+    std::vector<Shape> InputShapes() const override { return {Shape::Vector(inputs_)}; }
+    Shape OutputShape() const override { return Shape::Vector(indices_.size()); }
 
-    void Reserve(std::size_t rows) override { output_.assign(rows * input_.capacity * indices_.size(), 0.F); }
+    void Reserve(std::size_t rows) override { output_.assign(rows * indices_.size(), 0.F); }
     Signal Forward(Signal const* inputs, std::size_t rows) override
     {
-        std::size_t const picks = rows * input_.capacity;
-        for (std::size_t pick = 0; pick < picks; ++pick)
+        for (std::size_t row = 0; row < rows; ++row)
         {
-            float const* const values = inputs[0].values + pick * input_.width;
-            float* const output = &output_[pick * indices_.size()];
+            float const* const values = inputs[0].values + row * inputs_;
+            float* const output = &output_[row * indices_.size()];
             for (std::size_t position = 0; position < indices_.size(); ++position)
             {
                 output[position] = values[indices_[position]];
             }
         }
-        return {output_.data(), input_.kind == SignalKind::Set ? inputs[0].mask : nullptr};
+        return {output_.data(), nullptr};
     }
     void Backward(float const* outputGradient, float* const* inputGradients, std::size_t rows) override
     {
-        std::size_t const picks = rows * input_.capacity;
-        for (std::size_t pick = 0; pick < picks; ++pick)
+        for (std::size_t row = 0; row < rows; ++row)
         {
-            float const* const gradient = outputGradient + pick * indices_.size();
-            float* const inputGradient = inputGradients[0] + pick * input_.width;
+            float const* const gradient = outputGradient + row * indices_.size();
+            float* const inputGradient = inputGradients[0] + row * inputs_;
             for (std::size_t position = 0; position < indices_.size(); ++position)
             {
                 inputGradient[indices_[position]] += gradient[position];
@@ -455,7 +444,7 @@ public:
     }
 
 private:
-    Shape input_;
+    std::size_t inputs_;
     std::vector<std::size_t> indices_;
     std::vector<float> output_;
 };

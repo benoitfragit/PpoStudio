@@ -368,11 +368,6 @@ struct TaskSchema final
      *        keep their checkpoints apart through it (ArtifactIdentity::contract).
      */
     std::string contract;
-    /**
-     * @brief Identity of the observation that compute.json computes, never read from task.json: absent when the
-     *        game writes it all. Part of SemanticHash: the same shapes computed otherwise are another task.
-     */
-    std::optional<std::uint64_t> computation;
     /** @brief Hash of everything that fixes tensor shapes and orders (see ShapeHash). */
     std::uint64_t shapeHash = 0;
 };

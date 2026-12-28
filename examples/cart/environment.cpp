@@ -36,16 +36,17 @@ public:
     }
 
     /** @brief Starts a game: the cart stands somewhere on the line, the mark is at 0. */
-    void Reset(float* /*observation*/, float* /*world*/)
+    void Reset(float* observation, float* /*world*/)
     {
         position_ = std::uniform_real_distribution<double>(-1.0, 1.0)(random_);
         speed_ = 0.0;
         stopped_ = false;
         steps_ = 0;
+        Observe(observation);
     }
 
     /** @brief Plays one step: apply the action, move the world, give the rewards, say if it is over. */
-    StepEnd Step(float const* action, float* /*observation*/, float* /*world*/, double* rewards)
+    StepEnd Step(float const* action, float* observation, float* /*world*/, double* rewards)
     {
         // A gaussian action can go a little past its bounds: always clamp it.
         double const push = std::clamp(static_cast<double>(action[0]), -1.0, 1.0);
@@ -63,6 +64,7 @@ public:
         rewards[0] = weights_[0] * (stopped_ ? 1.0 : 0.0);
         rewards[1] = weights_[1] * -0.02 * std::abs(position_);
 
+        Observe(observation);
         if (stopped_)
         {
             return StepEnd::Terminated; // The game is over: won.
@@ -77,19 +79,6 @@ public:
         metrics[1] = static_cast<double>(steps_);
     }
 
-    /** @brief What the game knows, in its own units. compute.json makes what the agent sees from it: draw it in Studio. */
-    static void Describe(ppokit::signals::Catalog& signals)
-    {
-        signals.Number("position", "m").Help("From the mark, at 0");
-        signals.Number("speed", "m/step");
-    }
-
-    void Write(ppokit::signals::Writer& out) const
-    {
-        out.Number("position", position_);
-        out.Number("speed", speed_);
-    }
-
     /** @brief The weights of the rewards: PPOStudio reads and changes them. */
     void SetWeights(double const* weights) { std::copy_n(weights, weights_.size(), weights_.begin()); }
     void Weights(double* weights) const { std::copy(weights_.begin(), weights_.end(), weights); }
@@ -100,6 +89,13 @@ private:
     static constexpr double MarkSize = 0.05;
     static constexpr double StoppedSpeed = 0.01;
     static constexpr int StepLimit = 200;
+
+    /** @brief What the agent sees, brought near [-1, 1]. */
+    void Observe(float* observation) const
+    {
+        observation[0] = static_cast<float>(position_);
+        observation[1] = static_cast<float>(speed_ / 0.05);
+    }
 
     std::mt19937 random_;
     std::array<double, Layout::Reward::Count> weights_;

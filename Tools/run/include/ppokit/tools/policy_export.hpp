@@ -52,12 +52,6 @@
  * the block (PolicyExportError). The critic is never exported: a team exports the actor one
  * agent runs, with one state per agent.
  *
- * A project that computes its observation (compute.json) exports the computation too: `<prefix>_observe` turns
- * the signals of the game, named in the header, into the observation `<prefix>_act` takes. It repeats the
- * operations of ppokit/compute/operations.hpp in their order and their precision, and leaves alone the groups the
- * game writes itself. When compute.json changes the actions, `<prefix>_command` turns the action of `<prefix>_act`
- * into what the game must receive. The state of the agent then keeps the last command, for a filter.
- *
  * Refusals: `<prefix>_act` refuses what the training refuses and returns why: an observation value
  * that is not finite, a value of an embedding that is not the number of a category, a mask that
  * allows no category (`_BAD_INPUT`), a head output that is not finite (`_BAD_OUTPUT`). The action
@@ -72,7 +66,6 @@
  */
 #pragma once
 
-#include "ppokit/compute/recipe.hpp"
 #include "ppokit/core/observation_normalizer.hpp"
 #include "ppokit/core/ppo_settings.hpp"
 #include "ppokit/graph/graph.hpp"
@@ -114,24 +107,6 @@ bool IsPolicyExportPrefix(std::string_view prefix) noexcept;
  */
 std::vector<std::string> UnsupportedExportBlocks(schema::BlockNetworkSpec const& actor);
 
-/** @brief What a header computes besides the network, from compute.json. */
-struct PolicyExportComputation final
-{
-    /** @brief The computed values of the observation; without outputs, the game writes all of it. */
-    compute::Recipe observation;
-    /** @brief What each signal of the recipe is; a signal of the game for those that are not listed. */
-    std::vector<schema::ZoneInput> observationInputs;
-    /** @brief One output per command; without outputs, the game receives the actions as they are decided. */
-    compute::Recipe actions;
-    std::vector<schema::ZoneInput> actionInputs;
-    /** @brief The component of the action each output of `actions` takes the place of. */
-    std::vector<std::size_t> commands;
-};
-
-PolicyExportComputation ExportedComputation(schema::ComputeSchema const& compute);
-/** @brief Refuses a frozen policy before anything is read or written. */
-void RequireExportableObservation(PolicyExportComputation const* computation);
-
 /** @brief A loaded actor and what surrounds it: everything the generated header is made from. */
 struct PolicyExportModel final
 {
@@ -147,8 +122,6 @@ struct PolicyExportModel final
     heads::ActionHeads heads;
     /** @brief The normalization of the model, with its published statistics; null: none. */
     core::ObservationNormalizer const* normalizer = nullptr;
-    /** @brief What compute.json computes; null: the game writes its observation and takes the actions as they are. */
-    PolicyExportComputation const* computation = nullptr;
     /** @brief Identity written in the header: SHA-256 of the policy file and its update. */
     std::string policySha256;
     std::uint64_t update = 0;
@@ -191,10 +164,6 @@ struct PolicyExportCost final
     std::vector<Block> blocks;
     /** @brief Operations in double: those of the observation normalization. */
     std::uint64_t doubleOperations = 0;
-    /** @brief The computation of the observation, in `<prefix>_observe`: in double too. */
-    PolicyExportOperations observation;
-    /** @brief The computation of the commands, in `<prefix>_command`. */
-    PolicyExportOperations commands;
     /** @brief Constant tables (they can stay in flash), the state of one agent, the arrays of one decision. */
     std::uint64_t constantBytes = 0;
     std::uint64_t stateBytes = 0;
@@ -237,11 +206,9 @@ std::vector<MisraDeviation> const& PolicyExportDeviations();
 /** @brief A project and one of its policy files: what `ppokit-run export` exports. */
 struct PolicyExportSetup final
 {
-    /** @brief What the networks read and network.json; must outlive the call only. */
+    /** @brief task.json and network.json of the project; must outlive the call only. */
     schema::TaskSchema const* task = nullptr;
     schema::BlockGraphSchema const* graphs = nullptr;
-    /** @brief compute.json of the project; null without one. */
-    PolicyExportComputation const* computation = nullptr;
     /** @brief PPO settings of training.json (defaults without one), as the network DLL reads them. */
     core::PpoSettings settings;
     /** @brief training.json "sequence_length"; used to build a team learner with memory. */

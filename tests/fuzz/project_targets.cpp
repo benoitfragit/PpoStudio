@@ -7,17 +7,12 @@
 #include "fuzz_target.hpp"
 
 #include "ppokit/component/library.hpp"
-#include "ppokit/compute/input_comparison.hpp"
-#include "ppokit/compute/plan.hpp"
-#include "ppokit/compute/project_task.hpp"
 #include "ppokit/demonstrations/demonstrations.hpp"
 #include "ppokit/eval/evaluation.hpp"
 #include "ppokit/runtime/curriculum.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
-#include "ppokit/schema/compute_schema.hpp"
 #include "ppokit/schema/policy_reference.hpp"
 #include "ppokit/schema/project.hpp"
-#include "ppokit/schema/signal_catalog.hpp"
 #include "ppokit/schema/task_codegen.hpp"
 #include "ppokit/schema/train_schema.hpp"
 
@@ -25,7 +20,6 @@
 #include <cmath>
 #include <exception>
 #include <new>
-#include <utility>
 
 namespace ppokit::fuzz {
 namespace {
@@ -34,9 +28,6 @@ std::vector<schema::TaskSchema> Tasks()
 {
     std::vector<schema::TaskSchema> tasks;
     for (std::string const& content : FilesNamed("task.json")) tasks.push_back(schema::ParseTaskSchema(content, "task.json"));
-    // What compute.json makes the networks see, for the games that write no observation.
-    for (auto const& game : std::filesystem::directory_iterator(Sources() / "examples"))
-        if (std::filesystem::exists(game.path() / "compute.json")) tasks.push_back(compute::LoadEffectiveTask(game.path()));
     return tasks;
 }
 
@@ -192,56 +183,6 @@ void ReadDemonstrations(std::string const& content)
     (void)demonstrations::CountChoices(shown, task);
 }
 
-/** @brief The text a library gives: each signal that is accepted has values, and is found by its name. */
-void ReadSignals(std::string const& content)
-{
-    schema::SignalCatalog const catalog = schema::ParseSignalCatalog(content, "signals");
-    for (schema::SignalSpec const& signal : catalog.signals)
-        if (signal.size == 0 || catalog.Find(signal.name) != &signal) Broken("an accepted signal has values and a name of its own");
-}
-
-/** @brief It gives finite values, the same twice, or names what is not. */
-template<typename Real>
-void RunTwice(compute::Recipe recipe)
-{
-    auto const plan = compute::Plan::Compile(std::move(recipe));
-    compute::Runner runner(plan);
-    std::vector<double> signals(plan->SignalSize());
-    std::vector<Real> first(plan->OutputSize());
-    std::vector<Real> second(plan->OutputSize());
-    for (std::size_t index = 0; index < signals.size(); ++index) signals[index] = 0.25 * static_cast<double>(index % 7) - 0.5;
-    runner.Run(signals.data(), first.data());
-    runner.Run(signals.data(), second.data());
-    for (std::size_t index = 0; index < first.size(); ++index)
-        if (!std::isfinite(first[index]) || first[index] != second[index]) Broken("a computation gives finite values, the same twice");
-}
-
-/** @brief An accepted computation is compiled and run, then compared as a transfer does. */
-void ReadComputeOf(std::string const& content, schema::TaskSchema const& task)
-{
-    compute::ProjectTask project;
-    project.native = project.effective = task;
-    project.compute = schema::ParseCompute(content, "compute.json", task);
-    compute::Recipe const recipe = compute::Expand(*project.compute);
-    if (compute::ComputationHash(recipe).has_value() != !recipe.outputs.empty()) Broken("a computation has a hash");
-    (void)compute::InputComparison(project).Unseen();
-    RunTwice<double>(compute::ExpandRewards(project.compute->rewards));
-    RunTwice<float>(recipe);
-}
-
-void ReadCompute(std::string const& content)
-{
-    static schema::TaskSchema const task = schema::LoadTaskSchema(Sources() / "tests/fixtures/compute/task.json");
-    ReadComputeOf(content, task);
-}
-
-/** @brief A team, sets of entities and rewards. */
-void ReadTeamCompute(std::string const& content)
-{
-    static schema::TaskSchema const task = schema::LoadTaskSchema(Sources() / "tests/fixtures/computed_team/task.json");
-    ReadComputeOf(content, task);
-}
-
 } // namespace
 
 std::vector<Target> ProjectTargets()
@@ -256,11 +197,6 @@ std::vector<Target> ProjectTargets()
         {"manifest", ReadManifest, [] { return Seeds("manifest"); }, 3000},
         {"curriculum", ReadCurriculum, Curricula, 800},
         {"demonstrations", ReadDemonstrations, ShownFiles, 3000},
-        {"signals", ReadSignals, [] { return Seeds("signals"); }, 3000},
-        // Each compute.json goes with its own task.json.
-        {"compute", ReadCompute, [] { return std::vector<std::string>{ReadFile(Sources() / "tests/fixtures/compute/compute.json")}; }, 1500},
-        {"team_compute", ReadTeamCompute, [] { return std::vector<std::string>{ReadFile(Sources() / "tests/fixtures/computed_team/compute.json")}; },
-            1500},
     };
 }
 

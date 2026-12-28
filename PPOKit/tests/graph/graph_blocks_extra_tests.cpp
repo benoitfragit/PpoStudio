@@ -2262,112 +2262,6 @@ void SetAttentionInEditor(schema::TaskSchema const& blue)
         "set_attention: a vector on its port is reported there, got: " + refused.message);
 }
 
-// ---------------------------------------------------------------------------------------
-// select on a set: the same columns of every entity
-// ---------------------------------------------------------------------------------------
-
-/** @brief The columns 2, 0, 2 of a set of 4 entities of 3 values; the presence column is not kept. */
-std::unique_ptr<Node> ColumnsOfASet()
-{
-    return std::make_unique<SelectNode>(Shape::Set(4, 3), std::vector<std::size_t>{2, 0, 2});
-}
-
-void SelectOfASetBlock()
-{
-    CheckBlock("select of a set", ColumnsOfASet, 0);
-    CheckBlock("select of a set of one entity",
-        [] { return std::make_unique<SelectNode>(Shape::Set(1, 5), std::vector<std::size_t>{4}); }, 0);
-
-    auto const harness = MakeHarness(ColumnsOfASet, 3, 5);
-    Signal const output = harness->graph.Forward(harness->Signals(0), 3);
-    bool copied = true;
-    for (std::size_t entity = 0; entity < 3 * 4; ++entity)
-    {
-        float const* const from = &harness->values[0][entity * 3];
-        float const* const to = output.values + entity * 3;
-        copied = copied && to[0] == from[2] && to[1] == from[0] && to[2] == from[2];
-    }
-    Check(copied, "select of a set: every entity of every row gives the chosen columns, in the chosen order");
-    Check(output.mask != nullptr
-            && std::equal(output.mask, output.mask + 3 * 4, harness->masks[0].begin(), harness->masks[0].end()),
-        "select of a set: the entities present are those of the input, whatever the columns kept");
-    Check(harness->graph.At(harness->node).OutputShape() == Shape::Set(4, 3),
-        "select of a set: the output is a set of the same entities");
-    Check(Refuses([] { return std::make_unique<SelectNode>(Shape::Set(4, 3), std::vector<std::size_t>{3}); },
-              "index 3 is outside an input of width 3"),
-        "select of a set: an index counts the values of one entity");
-}
-
-/** @brief The kinematics of every track without its presence column, then the usual blocks. */
-std::string const SelectOfASetNetwork = R"({
-  "schema": "ppokit.graph/2",
-  "actor": {
-    "nodes": {
-      "own": { "type": "input", "from": "observation.own" },
-      "red": { "type": "input", "from": "observation.red_tracks" },
-      "columns": { "type": "select", "indices": [3, 0] },
-      "embed": { "type": "entity_encoder", "width": 8 },
-      "pooled": { "type": "masked_pool", "mode": "max" },
-      "joined": { "type": "concat" },
-      "policy": { "type": "gaussian_head" }
-    },
-    "edges": [ ["red", "columns"], ["columns", "embed"], ["embed", "pooled"], ["own", "joined.in1"],
-               ["pooled", "joined.in2"], ["joined", "policy"] ]
-  },
-  "critic": {
-    "nodes": { "own": { "type": "input", "from": "observation.own" },
-               "some": { "type": "select", "indices": [1, 4] },
-               "value": { "type": "value" } },
-    "edges": [ ["own", "some"], ["some", "value"] ]
-  }
-})";
-
-void SelectOfASetInSchema(schema::TaskSchema const& blue)
-{
-    std::string const refusal = RefusalOf(SelectOfASetNetwork, blue);
-    Check(refusal.empty(), "select of a set: accepted by the schema, got: " + refusal);
-    if (!refusal.empty())
-    {
-        return;
-    }
-    BlockGraphSchema const graphs = schema::ParseBlockGraph(SelectOfASetNetwork, "graph.json", blue);
-    Check(FindBlock(graphs.actor, "columns")->output == Shape::Set(10, 2)
-            && FindBlock(graphs.critic, "some")->output == Shape::Vector(2),
-        "select: a set gives a set of the same entities, a vector gives a vector");
-    Check(RunsFinite(graphs.actor, 16) && RunsFinite(graphs.critic, 17), "select of a set: the built networks run");
-    auto const identityOf = [&](std::string const& text) {
-        return schema::ArtifactIdentityOf(blue, schema::ParseBlockGraph(text, "graph.json", blue)).graphHash;
-    };
-    Check(identityOf(Replace(SelectOfASetNetwork, "[3, 0]", "[0, 3]")) != identityOf(SelectOfASetNetwork),
-        "select of a set: the columns and their order are part of the network identity");
-    ExpectError(Replace(SelectOfASetNetwork, "[3, 0]", "[3, 13]"), blue, "column outside an entity",
-        "index 13 is outside an input of width 13");
-    ExpectError(Replace(SelectOfASetNetwork, R"(["embed", "pooled"], ["own", "joined.in1"],
-               ["pooled", "joined.in2"])", R"(["embed", "pooled"], ["own", "joined.in1"],
-               ["columns", "joined.in2"])"),
-        blue, "a selected set into a concat", "actor.nodes.joined.in2: expects a vector, node 'columns' gives set[10 x 2]");
-}
-
-void SelectOfASetInEditor(schema::TaskSchema const& blue)
-{
-    GraphDocument const document = DocumentWith([](GraphDocument& edited, std::string const& own) {
-        std::string const red = edited.AddNode(Network::Actor, BlockType::Input, {0, 120});
-        edited.SetParameter(Network::Actor, red, "from", "observation.red_tracks");
-        std::string const columns = edited.AddNode(Network::Actor, BlockType::Select, {240, 120});
-        std::string const pooled = edited.AddNode(Network::Actor, BlockType::MaskedPool, {480, 120});
-        std::string const joined = edited.AddNode(Network::Actor, BlockType::Concat, {840, 0});
-        edited.Connect(Network::Actor, red, columns, "");
-        edited.Connect(Network::Actor, columns, pooled, "");
-        edited.Connect(Network::Actor, own, joined, "in1");
-        edited.Connect(Network::Actor, pooled, joined, "in2");
-        return joined;
-    });
-    CheckDocument("select of a set", document, blue);
-    editor::Validation const validation = document.Validate(blue);
-    Check(validation.valid && validation.actorShapes.at("select_1") == Shape::Set(10, 1),
-        "select of a set: the editor shows a set of the same entities");
-}
-
 } // namespace
 
 int main()
@@ -2405,9 +2299,6 @@ int main()
         SetAttentionLearns();
         SetAttentionInSchema(blue);
         SetAttentionInEditor(blue);
-        SelectOfASetBlock();
-        SelectOfASetInSchema(blue);
-        SelectOfASetInEditor(blue);
     }
     catch (std::exception const& error)
     {

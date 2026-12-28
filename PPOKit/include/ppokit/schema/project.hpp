@@ -134,8 +134,6 @@ struct Project final
     std::string checkpointRoot;
     /** @brief A separate writable policy when Policy() is a deployed evaluation reference. */
     std::string trainingPolicy;
-    /** @brief What Studio computes from the signals of the game ("compute": "compute.json"); empty without it. */
-    std::string compute;
 
     std::filesystem::path Manifest() const { return root / (manifestName.empty() ? "project.json" : manifestName); }
     std::filesystem::path Task() const { return root / "task.json"; }

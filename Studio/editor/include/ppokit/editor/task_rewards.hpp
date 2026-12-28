@@ -9,8 +9,6 @@
  * weight task.json declares, a resumed one those changed in the Studio since it last trained.
  * The names of the latter wait in checkpoints/reward_weights.json. Any other difference with the
  * checkpoint (a weight changed live, a hand edit) is kept by the training, and shown.
- * A reward computed by the project has its weight in compute.json; one computed in place of a
- * reward of the game keeps the one of task.json.
  */
 #pragma once
 
@@ -45,18 +43,10 @@ struct RewardWeightChange final
  */
 std::string WithRewardWeight(std::string const& taskText, std::string const& source, std::string const& channel, double weight);
 
-/** @brief The same for a reward that compute.json adds. @param task What the game writes. */
-std::string WithComputedRewardWeight(std::string const& computeText, std::string const& source, std::string const& channel, double weight,
-    schema::TaskSchema const& task);
-
-/** @brief Whether the weight of a reward is in the compute.json of `project`, not in task.json. */
-bool WeightInCompute(schema::Project const& project, std::string const& channel);
-
 /**
- * @brief Changes the weight of a reward in the file of `project` that holds it, task.json or compute.json
- *        (atomically). A weight that is already there writes nothing in it.
+ * @brief Changes the weight of a reward in the task.json of `project` (atomically).
  * @throws std::runtime_error as WithRewardWeight, or when a file cannot be read or written;
- *         the file is then unchanged.
+ *         task.json is then unchanged.
  */
 void SaveRewardWeight(schema::Project const& project, std::string const& channel, double weight);
 

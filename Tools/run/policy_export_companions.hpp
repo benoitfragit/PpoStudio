@@ -37,21 +37,17 @@ struct PolicyTestSequence final
  */
 PolicyTestSequence DrawTestSequence(PolicyExportModel const& model, Decide const& decide);
 
-struct ComputationTests;
-
 /** @brief The C99 source of the test; `headerName` is what it includes. */
 std::string PolicyTestSource(PolicyExportModel const& model, std::string const& headerName,
-    PolicyTestSequence const& sequence, ComputationTests const& computed);
+    PolicyTestSequence const& sequence);
 
 /** @brief The Markdown report of an export. */
 std::string PolicyReport(PolicyExportModel const& model, std::string const& headerName, PolicyExportCost const& cost,
-    PolicyTestSequence const& sequence, ComputationTests const& computed);
+    PolicyTestSequence const& sequence);
 
 // Shared with the writer of the header (policy_export.cpp).
 std::string AsFloating(std::string text);
 std::string PolicyFloatLiteral(float value, std::string const& what);
-/** @brief A C literal that reads back as the finite double `value`. */
-std::string PolicyDoubleLiteral(double value, std::string const& what);
 std::string Replaced(std::string text, std::string const& mark, std::string const& by);
 std::string UpperCase(std::string text);
 std::string InComment(std::string text);

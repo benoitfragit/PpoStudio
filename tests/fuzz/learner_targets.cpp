@@ -7,7 +7,6 @@
 #include "fuzz_target.hpp"
 
 #include "ppokit/algorithms/registry.hpp"
-#include "ppokit/compute/project_task.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/task_schema.hpp"
 #include "ppokit/schema/train_schema.hpp"
@@ -214,7 +213,7 @@ private:
 
 std::unique_ptr<Learner> MakeLearner(Lesson const& lesson, std::string const& network)
 {
-    schema::TaskSchema const task = compute::LoadEffectiveTask(Sources() / "examples" / lesson.example);
+    schema::TaskSchema const task = schema::LoadTaskSchema(Sources() / "examples" / lesson.example / "task.json");
     schema::BlockGraphSchema const graphs = schema::ParseBlockGraph(network, "network.json", task);
     schema::TrainingPlan const plan = schema::ParseTrainingPlan(lesson.plan, "training.json");
     algorithms::AlgorithmSetup const setup{task, graphs, plan, Scratch()};

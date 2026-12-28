@@ -15,7 +15,7 @@
  *   snapshot in one sentence, "Play" (the viewer opens on that snapshot with every snapshot
  *   loaded: PageUp and PageDown go from one to the other at the same step) and "Compare
  *   with..." for a second snapshot and "Flip A/B" (the viewer with those two only), and
- *   "Try another input" (input_shift_panel.hpp) and "See the values" (episode_values_panel.hpp).
+ *   "Try another input" (input_shift_panel.hpp).
  *
  * The page reads the files `ppokit-run` wrote (ppokit/editor/timeline_document.hpp) and asks
  * its owner to start programs: it starts none itself. What it shows for a document is built
@@ -24,7 +24,6 @@
  */
 #pragma once
 
-#include "episode_values_panel.hpp"
 #include "input_shift_panel.hpp"
 #include "launch_settings.hpp"
 
@@ -202,8 +201,6 @@ struct TimeMachineAction final
         BuildTimeline,
         /** @brief Open the viewer on `replay`. */
         Play,
-        /** @brief Show the drawing of the observation, with the values of the step chosen. */
-        ShowValues,
     };
     Kind kind = Kind::BuildTimeline;
     std::string suite;
@@ -237,8 +234,6 @@ public:
     std::optional<std::size_t> const& Compared() const noexcept { return compared_; }
     /** @brief Chooses snapshot B, as "Compare with..." does; nothing to compare with none. */
     void Compare(std::optional<std::size_t> snapshot) noexcept { compared_ = snapshot; }
-    /** @brief The values of the episode shown; the Network page draws them too. */
-    EpisodeValuesPanel& Values() noexcept { return values_; }
     /** @brief Chooses the suite shown, as its selector does. */
     void ChooseSuite(std::string const& suite);
 
@@ -253,8 +248,6 @@ public:
         /** @brief The button "Try another input..." and, once it is open, the one that opens the viewer. */
         ImVec2 tryInput;
         ImVec2 openShift;
-        /** @brief The button "See the values...". */
-        ImVec2 seeValues;
         /** @brief The point of each snapshot on the strip. */
         std::vector<ImVec2> points;
     };
@@ -286,8 +279,6 @@ private:
     std::optional<TimeMachineAction> DrawSnapshotActions(TimeMachineContext const& context);
     /** @brief "Try another input": the chosen snapshot in the viewer, with one input to change. */
     std::optional<TimeMachineAction> DrawInputShift(TimeMachineContext const& context, editor::Timeline const& timeline);
-    /** @brief "See the values": the recorded episodes of the chosen snapshot, step by step. */
-    std::optional<TimeMachineAction> DrawValues(TimeMachineContext const& context, editor::Timeline const& timeline);
     /** @brief The selector of snapshot B. */
     void DrawCompareChoice();
     /** @brief "Learning history": what was kept, and the box that keeps it at the next training. */
@@ -309,7 +300,6 @@ private:
     /** @brief True until the user chooses a snapshot: the page then starts on where it clicked. */
     bool followClick_ = true;
     InputShiftPanel inputShift_;
-    EpisodeValuesPanel values_;
     Hotspots hotspots_;
 };
 

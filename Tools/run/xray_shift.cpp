@@ -6,7 +6,6 @@
  */
 #include "xray_shift.hpp"
 
-#include "ppokit/compute/project_task.hpp"
 #include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/schema/train_schema.hpp"
@@ -287,7 +286,7 @@ XrayShiftResult MeasureDecisionShift(XrayProbeSetup const& setup, view::XrayHead
 template<typename Function>
 auto WithProjectActor(schema::Project const& project, std::filesystem::path const& policy, Function inspect)
 {
-    auto const task = compute::LoadProjectTask(project).effective;
+    auto const task = schema::LoadTaskSchema(project.Task());
     // Strip observer-only dependencies before parsing. A component in either network
     // will fail resolution without ever opening the project's native libraries.
     std::ifstream input(project.Network(), std::ios::binary);

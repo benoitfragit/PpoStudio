@@ -683,23 +683,6 @@ void TeamCritic()
     auto const missing = unfinished.Validate(task);
     Check(!missing.valid && missing.message.find("team_critic: missing") != std::string::npos,
         "team critic: a team graph without the section is not ready to train");
-
-    // Without a critic input in task.json there is nothing to choose: the cause is the task.
-    auto blind = schema::ParseTaskSchema(R"({ "schema": "ppokit.task/1", "name": "t", "namespace": "t",
-      "agents": { "min": 2, "max": 2 }, "observation": { "own": { "fields": ["speed"] } },
-      "actions": { "u": { "head": "gaussian", "names": ["x"], "bounds": [-1, 1], "map": "clip" } },
-      "rewards": { "r": { "weight": 1 } } })", "task.json");
-    GraphDocument seesOne = GraphDocument::Open(R"({ "schema": "ppokit.graph/2",
-      "actor": { "nodes": { "o": { "type": "input", "from": "observation.own" }, "h": { "type": "gaussian_head" } },
-                 "edges": [["o", "h"]] },
-      "critic": { "nodes": { "o": { "type": "input", "from": "observation.own" }, "v": { "type": "value" } },
-                  "edges": [["o", "v"]] } })");
-    Check(seesOne.Validate(blind).valid, "team critic: the network itself reads: " + seesOne.Validate(blind).message);
-    seesOne.SetTeamCriticRequired(true);
-    auto const noInput = seesOne.Validate(blind);
-    Check(!noInput.valid && !noInput.teamCritic && noInput.message.find("task.json") != std::string::npos
-            && noInput.message.find("Team critic") == std::string::npos,
-        "team critic: a task without a critic input is the cause said, and no button is named: " + noInput.message);
 }
 
 /** @brief The three head kinds are offered, and each is described by the task actions it produces. */

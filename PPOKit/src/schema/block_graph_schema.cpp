@@ -92,38 +92,6 @@ constexpr char const* ComponentPrefix = "component:";
 /** @brief Component libraries of one graph.json, opened from its "components" list. */
 using Libraries = std::vector<std::shared_ptr<component::Library const>>;
 
-/** @brief Opens the libraries of the "components" list, found by name or relative to `directory`. */
-Libraries OpenLibraries(Json const& root, std::filesystem::path const& directory, ErrorReporter const& errors)
-{
-    Libraries libraries;
-    if (!root.contains("components"))
-    {
-        return libraries;
-    }
-    Json const& list = root.at("components");
-    if (!list.is_array())
-    {
-        errors.Fail("components", "expected a list of component libraries, e.g. [\"trackfilter\"]");
-    }
-    for (std::size_t index = 0; index < list.size(); ++index)
-    {
-        std::string const path = "components[" + std::to_string(index) + "]";
-        if (!list[index].is_string())
-        {
-            errors.Fail(path, "expected a library name or path");
-        }
-        try
-        {
-            libraries.push_back(component::Library::Open(list[index].get<std::string>(), directory));
-        }
-        catch (std::runtime_error const& error)
-        {
-            errors.Fail(path, error.what());
-        }
-    }
-    return libraries;
-}
-
 /** @brief Seed of a component instance: a hash of its node name, so that a rebuild gives the same parameters. */
 std::uint64_t ComponentSeed(std::string const& name) noexcept
 {
@@ -204,13 +172,9 @@ std::vector<std::string> PortsOf(BlockSpec const& block, std::size_t numberedPor
     return PortsOf(block.type, numberedPorts, block.keys);
 }
 
-/** @brief Kind each input port accepts: sets for encoders, pools and the attention set; both (nothing) for select. */
-std::optional<graph::SignalKind> PortKind(BlockType type, std::size_t port) noexcept
+/** @brief Kind each input port accepts: sets for encoders, pools and the attention set. */
+graph::SignalKind PortKind(BlockType type, std::size_t port) noexcept
 {
-    if (type == BlockType::Select)
-    {
-        return std::nullopt;
-    }
     bool const readsSet = type == BlockType::EntityEncoder || type == BlockType::MaskedPool
         || type == BlockType::ConcatSets || (type == BlockType::MaskedAttention && port >= 1)
         || type == BlockType::SetAttention; // block of blocks_extra.hpp
@@ -238,7 +202,7 @@ std::unique_ptr<graph::Node> ConstructNode(BlockSpec const& block, std::vector<g
         return std::make_unique<graph::ConcatNode>(widths);
     }
     case BlockType::Select:
-        return std::make_unique<graph::SelectNode>(inputs[0], block.indices);
+        return std::make_unique<graph::SelectNode>(inputs[0].width, block.indices);
     case BlockType::ConcatSets:
     {
         // The first set fixes the width; another width is reported on its port.
@@ -311,10 +275,9 @@ std::unique_ptr<graph::Node> MakeNode(BlockSpec const& block, std::vector<graph:
     // A component checks its ports itself, against its manifest.
     for (std::size_t port = 0; port < inputs.size() && block.type != BlockType::Component; ++port)
     {
-        std::optional<graph::SignalKind> const accepted = PortKind(block.type, port);
-        if (accepted && inputs[port].kind != *accepted)
+        if (inputs[port].kind != PortKind(block.type, port))
         {
-            bool const wantsSet = *accepted == graph::SignalKind::Set;
+            bool const wantsSet = PortKind(block.type, port) == graph::SignalKind::Set;
             throw PortError{port, std::string("expects a ") + (wantsSet ? "set" : "vector") + ", node '"
                     + sourceNames[port] + "' gives " + graph::Describe(inputs[port])};
         }
@@ -666,7 +629,7 @@ std::vector<std::size_t> ReadIndices(Json const& node, std::string const& path, 
     std::string const indicesPath = ChildPath(path, "indices");
     if (!node.contains("indices") || !node.at("indices").is_array() || node.at("indices").empty())
     {
-        errors.Fail(indicesPath, "missing, e.g. [0, 3] (values picked from the input)");
+        errors.Fail(indicesPath, "missing, e.g. [0, 3] (features picked from the input vector)");
     }
     std::vector<std::size_t> indices;
     std::size_t position = 0;
@@ -1531,18 +1494,6 @@ std::set<std::string> TeamCriticFeatures(Json const& root)
     return {section.at("features").get<std::string>()};
 }
 
-/** @brief Whether an actor block may describe one agent in "team_critic": "features". */
-bool DescribesAnAgent(BlockSpec const& block) noexcept
-{
-    return !IsHead(block.type) && block.output.kind == graph::SignalKind::Vector;
-}
-
-/** @brief Whether a critic group takes a part of `size` values, larger groups being completed with zeros or not. */
-bool TakesPart(ObservationGroup const& group, std::size_t size, bool allowPadding) noexcept
-{
-    return !group.isSet && group.Size() >= size && (allowPadding || group.Size() == size);
-}
-
 /** @brief Index of the critic group "critic.<group>" read by part `key` of "team_critic". */
 std::size_t ReadTeamCriticGroup(Json const& section, char const* key, std::size_t size, TaskSchema const& task,
     std::vector<bool>& used, ErrorReporter const& errors, bool allowPadding = false)
@@ -1563,7 +1514,7 @@ std::size_t ReadTeamCriticGroup(Json const& section, char const* key, std::size_
         errors.Fail(path, "expected \"critic.<group>\", a group of task.json \"critic\"");
     }
     std::size_t const index = static_cast<std::size_t>(group - groups.begin());
-    if (!TakesPart(*group, size, allowPadding))
+    if (group->isSet || group->Size() < size || (!allowPadding && group->Size() != size))
     {
         errors.Fail(path, "critic." + groupName + " must be a vector of "
             + (allowPadding ? "at least " : "") + std::to_string(size) + " values");
@@ -1601,20 +1552,17 @@ TeamCriticSpec ReadTeamCritic(Json const& section, TaskSchema const& task, Block
     spec.features = section.at("features").get<std::string>();
     auto const block = std::find_if(actor.blocks.begin(), actor.blocks.end(),
         [&spec](BlockSpec const& candidate) { return candidate.name == spec.features; });
-    if (block == actor.blocks.end() || !DescribesAnAgent(*block))
+    if (block == actor.blocks.end() || IsHead(block->type) || block->output.kind != graph::SignalKind::Vector)
     {
         errors.Fail("team_critic.features", "'" + spec.features + "' must be a vector block of the actor (not a head)");
     }
     spec.width = block->output.width;
     std::vector<bool> used(task.critic->groups.size(), false);
-    // In the order of TeamCriticParts.
-    std::size_t* const targets[] = {&spec.own, &spec.mean, &spec.max, &spec.livingFraction, &spec.teamFraction};
-    for (std::size_t index = 0; index < std::size(targets); ++index)
-    {
-        TeamCriticPart const& part = TeamCriticParts()[index];
-        *targets[index] = ReadTeamCriticGroup(section, part.key, part.fraction ? 1 : spec.width, task, used, errors,
-            spec.padFeatures && !part.fraction);
-    }
+    spec.own = ReadTeamCriticGroup(section, "own", spec.width, task, used, errors, spec.padFeatures);
+    spec.mean = ReadTeamCriticGroup(section, "mean", spec.width, task, used, errors, spec.padFeatures);
+    spec.max = ReadTeamCriticGroup(section, "max", spec.width, task, used, errors, spec.padFeatures);
+    spec.livingFraction = ReadTeamCriticGroup(section, "living_fraction", 1, task, used, errors);
+    spec.teamFraction = ReadTeamCriticGroup(section, "team_fraction", 1, task, used, errors);
     if (std::find(used.begin(), used.end(), false) != used.end())
     {
         errors.Fail("team_critic", "every group of task.json \"critic\" must be filled by one part");
@@ -2180,7 +2128,31 @@ BlockGraphSchema ParseBlockGraph(std::string_view text, std::string_view sourceN
     {
         errors.Fail("schema", std::string("expected \"") + BlockGraphSchemaVersion + "\"");
     }
-    Libraries const libraries = OpenLibraries(root, directory, errors);
+    Libraries libraries;
+    if (root.contains("components"))
+    {
+        Json const& list = root.at("components");
+        if (!list.is_array())
+        {
+            errors.Fail("components", "expected a list of component libraries, e.g. [\"trackfilter\"]");
+        }
+        for (std::size_t index = 0; index < list.size(); ++index)
+        {
+            std::string const path = "components[" + std::to_string(index) + "]";
+            if (!list[index].is_string())
+            {
+                errors.Fail(path, "expected a library name or path");
+            }
+            try
+            {
+                libraries.push_back(component::Library::Open(list[index].get<std::string>(), directory));
+            }
+            catch (std::runtime_error const& error)
+            {
+                errors.Fail(path, error.what());
+            }
+        }
+    }
     BlockGraphSchema schema;
     schema.actor = ReadNetwork(root, "actor", true, task, libraries, TeamCriticFeatures(root), errors);
     schema.critic = ReadNetwork(root, "critic", false, task, libraries, {}, errors);
@@ -2208,63 +2180,6 @@ BlockGraphSchema ParseBlockGraph(std::string_view text, std::string_view sourceN
         schema.critic.initialization = kind;
     }
     return schema;
-}
-
-std::vector<TeamCriticPart> const& TeamCriticParts()
-{
-    static std::vector<TeamCriticPart> const parts{{"own", false}, {"mean", false}, {"max", false},
-        {"living_fraction", true}, {"team_fraction", true}};
-    return parts;
-}
-
-std::vector<TeamCriticBlock> TeamCriticBlocks(std::string_view text, std::string_view sourceName,
-    TaskSchema const& task, std::filesystem::path const& directory)
-{
-    ErrorReporter const errors(sourceName);
-    Json const root = detail::ParseRootObject(text, errors);
-    // Any block may be the one the critic reads: an output nobody reads yet is no error here.
-    std::set<std::string> readOutside;
-    if (root.contains("actor") && root.at("actor").is_object() && root.at("actor").contains("nodes")
-        && root.at("actor").at("nodes").is_object())
-    {
-        for (auto const& [name, node] : root.at("actor").at("nodes").items())
-        {
-            auto const type = node.is_object() ? node.find("type") : node.end();
-            bool const typed = node.is_object() && type != node.end() && type->is_string();
-            std::optional<BlockType> const known =
-                typed ? BlockTypeFromName(type->get<std::string>()) : std::optional<BlockType>();
-            if (!known || !IsHead(*known)) readOutside.insert(name);
-        }
-    }
-    BlockNetworkSpec const actor =
-        ReadNetwork(root, "actor", true, task, OpenLibraries(root, directory, errors), readOutside, errors);
-    std::vector<TeamCriticBlock> blocks;
-    for (BlockSpec const& block : actor.blocks)
-    {
-        if (DescribesAnAgent(block))
-        {
-            blocks.push_back({block.name, block.output.width});
-        }
-    }
-    return blocks;
-}
-
-std::vector<std::string> TeamCriticGroups(TaskSchema const& task, TeamCriticPart const& part, std::size_t width,
-    bool padFeatures)
-{
-    std::vector<std::string> groups;
-    if (!task.critic)
-    {
-        return groups;
-    }
-    for (ObservationGroup const& group : task.critic->groups)
-    {
-        if (TakesPart(group, part.fraction ? 1 : width, padFeatures && !part.fraction))
-        {
-            groups.push_back("critic." + group.name);
-        }
-    }
-    return groups;
 }
 
 BlockGraphSchema LoadBlockGraph(std::filesystem::path const& path, TaskSchema const& task)

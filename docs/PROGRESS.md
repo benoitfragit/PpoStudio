@@ -29,8 +29,6 @@ The user documentation is on [the website](https://benoitfragit.github.io/ppostu
   `network.json` and edited in the Studio. See [Network blocks](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/blocks).
 - **Templates.** `ppokit-new --template reach|pong|team|memory` writes a project that
   already trains; see [Templates](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/templates).
-- **Frozen policies.** In [Network → Observation](reference/signals.md#use-a-trained-model-as-an-observation),
-  a single agent can read a pinned actor's deterministic outputs. C export refuses this block.
 - **Two models per project.** LATEST is what training resumes and overwrites; BEST is
   replaced only by a policy that passes the evaluation gates and ranks higher.
 - **Evaluation with gates.** Suites of seeds and gates; exit code 3 when a gate fails.
