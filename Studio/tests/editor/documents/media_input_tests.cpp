@@ -48,7 +48,7 @@ void Check(bool condition, std::string const& description)
     if (!condition) throw std::runtime_error(description);
 }
 
-void Refused(GraphDocument& document, schema::TaskSchema const& task, MediaInput const& settings)
+std::string Refused(GraphDocument& document, schema::TaskSchema const& task, MediaInput const& settings)
 {
     std::string const graph = document.GraphJson();
     std::string const layout = document.LayoutJson();
@@ -64,7 +64,7 @@ void Refused(GraphDocument& document, schema::TaskSchema const& task, MediaInput
         Check(document.GraphJson() == graph && document.LayoutJson() == layout
                 && document.CanUndo() == undo && document.CanRedo() == redo,
             "a rejected edit preserves wires, positions and history");
-        return;
+        return error.what();
     }
     throw std::runtime_error("invalid encoder accepted");
 }
@@ -121,6 +121,46 @@ void Image(schema::TaskSchema const& task)
     Refused(document, task, image);
     document.Redo();
     Check(document.GraphJson() == saved, "wrong dimensions did not lose redo");
+}
+
+/** @brief Both grids contain 48 values. Feeding one to a reader of the other scrambles its rows. */
+void KeepsPixelLayout(schema::TaskSchema const& task)
+{
+    auto document = GraphDocument::Open(Graph);
+    MediaInput image;
+    image.channels = 3;
+    image.height = image.width = 4;
+    image.pool = false;
+    auto const first = editor::InsertMediaInput(document, Network::Actor, "read", task, image);
+    Check(document.Validate(task).valid, "the first convolution reads 3 x 4 x 4");
+    image.filters = 12;
+    image.pool = true;
+    auto const reason = Refused(document, task, image);
+    Check(reason.find(first) != std::string::npos && reason.find("pixel") != std::string::npos,
+        "12 x 2 x 2 would change the pixel layout of " + first + ": " + reason);
+}
+
+/** @brief Both dense layers still give four values. Only one would now read 20 instead of 48. */
+void ExplainsSharedInputs(schema::TaskSchema const& task)
+{
+    auto document = GraphDocument::Open(Graph);
+    auto const copy = document.AddNode(Network::Critic, schema::BlockType::Dense, {});
+    document.SetParameters(Network::Critic, copy, {{"width", 4}, {"activation", "relu"}, {"share", "small"}});
+    document.Connect(Network::Critic, "read", copy, "");
+    document.Connect(Network::Critic, copy, "score", "");
+    Check(document.Validate(task).valid, "the critic shares the actor's small layer");
+    MediaInput image;
+    image.channels = 3;
+    image.height = image.width = 4;
+    image.filters = 5;
+    auto const reason = Refused(document, task, image);
+    Check(reason.find(copy) != std::string::npos && reason.find("shared") != std::string::npos
+            && reason.find("input size") != std::string::npos,
+        "explain the unequal inputs of the shared layer: " + reason);
+    image.pool = false;
+    image.filters = 3;
+    editor::InsertMediaInput(document, Network::Actor, "read", task, image);
+    Check(document.Validate(task).valid, "a shared layer can keep its input size");
 }
 
 void Video(schema::TaskSchema const& task)
@@ -232,6 +272,8 @@ int main()
     {
         auto const task = ppokit::schema::ParseTaskSchema(Task, "task.json");
         Image(task);
+        KeepsPixelLayout(task);
+        ExplainsSharedInputs(task);
         Video(task);
         Text(task);
         Budgets(task);

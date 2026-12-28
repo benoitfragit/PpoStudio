@@ -35,46 +35,55 @@ MediaInput Suggest(std::size_t count)
     return settings;
 }
 
-void DrawPixels(MediaInput& settings)
+bool DrawPixels(MediaInput& settings)
 {
     bool const video = settings.kind == Kind::Video;
     int colour = settings.channels == 3 ? 1 : 0;
-    if (ImGui::Combo("Planes", &colour, "Grey\0RGB\0")) settings.channels = colour == 0 ? 1 : 3;
+    bool changed = ImGui::Combo("Planes", &colour, "Grey\0RGB\0");
+    if (changed) settings.channels = colour == 0 ? 1 : 3;
     int dimensions[]{settings.width, settings.height};
     if (ImGui::InputInt2("Width, height", dimensions))
     {
+        changed = true;
         settings.width = dimensions[0];
         settings.height = dimensions[1];
     }
     if (video)
     {
-        ImGui::InputInt("Frames", &settings.frames);
+        if (ImGui::InputInt("Frames", &settings.frames)) changed = true;
         MutedWrapped("Oldest first. Use 1 for live video with memory.");
     }
     else
         MutedWrapped("One plane per channel, row by row. Check the suggested shape against the camera.");
-    ImGui::InputInt("Filters", &settings.filters);
-    ImGui::Checkbox("Max pool 2 x 2", &settings.pool);
+    if (ImGui::InputInt("Filters", &settings.filters)) changed = true;
+    if (ImGui::Checkbox("Max pool 2 x 2", &settings.pool)) changed = true;
     if (video)
     {
         int memory = static_cast<int>(settings.memory);
-        if (ImGui::Combo("Memory", &memory, "None\0GRU\0LSTM\0")) settings.memory = static_cast<Memory>(memory);
+        if (ImGui::Combo("Memory", &memory, "None\0GRU\0LSTM\0"))
+        {
+            settings.memory = static_cast<Memory>(memory);
+            changed = true;
+        }
         if (settings.memory != Memory::None)
         {
-            ImGui::InputInt("Memory width", &settings.memoryWidth);
+            if (ImGui::InputInt("Memory width", &settings.memoryWidth)) changed = true;
             MutedWrapped("Recurrent training only. Resets each episode.");
         }
     }
+    return changed;
 }
 
 } // namespace
 
-bool MediaPanel::Draw(schema::ObservationGroup const& group)
+bool MediaPanel::Draw(schema::ObservationGroup const& group, editor::Network network,
+    std::function<std::string(editor::MediaInput const&)> const& insert)
 {
     constexpr char Popup[] = "Read the observation";
     if (ImGui::Button("Image, video or text..."))
     {
         settings_ = Suggest(group.Size());
+        refusal_.clear();
         ImGui::OpenPopup(Popup);
     }
     ImVec2 const room = ImGui::GetMainViewport()->WorkSize;
@@ -84,22 +93,25 @@ bool MediaPanel::Draw(schema::ObservationGroup const& group)
     if (!ImGui::BeginPopup(Popup)) return false;
 
     ImGui::TextWrapped("%s  /  %zu values", group.name.c_str(), group.Size());
+    MutedWrapped(network == editor::Network::Actor ? "Actor only. Set the critic separately."
+                                                  : "Critic only. Set the actor separately.");
     ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.58F);
     int kind = static_cast<int>(settings_.kind);
     if (ImGui::Combo("Read as", &kind, "Image\0Video\0Text\0"))
     {
+        refusal_.clear();
         settings_.kind = static_cast<Kind>(kind);
         settings_.frames = 1;
         settings_.memory = settings_.kind == Kind::Video ? Memory::Gru : Memory::None;
     }
     if (settings_.kind == Kind::Text)
     {
-        ImGui::InputInt("Categories", &settings_.categories);
-        ImGui::InputInt("Vector width", &settings_.embeddingWidth);
+        if (ImGui::InputInt("Categories", &settings_.categories)) refusal_.clear();
+        if (ImGui::InputInt("Vector width", &settings_.embeddingWidth)) refusal_.clear();
         MutedWrapped("One ID per position, starting at 0. For UTF-8 use 257 categories: byte + 1, with 0 for padding. Padding is learned too.");
     }
-    else
-        DrawPixels(settings_);
+    else if (DrawPixels(settings_))
+        refusal_.clear();
     ImGui::PopItemWidth();
 
     editor::MediaPreview const preview = editor::PreviewMediaInput(group, settings_);
@@ -111,19 +123,21 @@ bool MediaPanel::Draw(schema::ObservationGroup const& group)
         if (settings_.memory != Memory::None) blocks += settings_.memory == Memory::Gru ? "  /  GRU" : "  /  LSTM";
         ImGui::TextColored(PrimaryAccent, "%s", blocks.c_str());
         ImGui::Text("%zu outputs, %zu encoder parameters", preview.outputs, preview.weights);
-        MutedWrapped("Rewires all readers of this input. Undo in one step.");
+        if (refusal_.empty()) MutedWrapped("Rewires all readers of this input. Undo in one step.");
     }
-    else
+    if (!preview.problem.empty() || !refusal_.empty())
     {
         ImGui::PushStyleColor(ImGuiCol_Text, HealthColor(editor::Health::Watch));
-        ImGui::TextWrapped("%s", preview.problem.c_str());
+        ImGui::TextWrapped("%s", preview.problem.empty() ? refusal_.c_str() : preview.problem.c_str());
         ImGui::PopStyleColor();
     }
     ImGui::BeginDisabled(!preview.problem.empty());
     bool const add = ImGui::Button("Insert blocks");
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Button("Cancel") || add) ImGui::CloseCurrentPopup();
+    bool const cancel = ImGui::Button("Cancel");
+    if (add) refusal_ = insert(settings_);
+    if (cancel || (add && refusal_.empty())) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
     return add;
 }

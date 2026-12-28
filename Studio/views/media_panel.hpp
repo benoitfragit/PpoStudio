@@ -8,17 +8,20 @@
 
 #include "ppokit/editor/media_input.hpp"
 
+#include <functional>
+
 namespace ppokit::studio {
 
 class MediaPanel final
 {
 public:
-    /** @brief Returns true only when the user asks to insert the blocks. */
-    bool Draw(schema::ObservationGroup const& group);
-    editor::MediaInput const& Settings() const noexcept { return settings_; }
+    /** @brief Returns true after an insertion attempt. An error from insert keeps the settings open. */
+    bool Draw(schema::ObservationGroup const& group, editor::Network network,
+        std::function<std::string(editor::MediaInput const&)> const& insert);
 
 private:
     editor::MediaInput settings_;
+    std::string refusal_;
 };
 
 } // namespace ppokit::studio

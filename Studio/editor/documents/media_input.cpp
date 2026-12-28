@@ -45,6 +45,7 @@ void CheckReaders(NetworkDocument const& drawing, std::map<std::string, graph::S
     {
         std::size_t waiting = 0;
         std::int64_t columns = 0;
+        bool readsPixels = false;
         std::vector<EditorNode const*> next;
     };
     std::map<std::string, Reader> readers;
@@ -61,6 +62,7 @@ void CheckReaders(NetworkDocument const& drawing, std::map<std::string, graph::S
     for (auto const& node : drawing.nodes)
         if (readers[node.name].waiting == 0) ready.push_back(&node);
     readers[input].columns = static_cast<std::int64_t>(values);
+    readers[input].readsPixels = true;
     std::int64_t left = LargestTable;
     while (!ready.empty())
     {
@@ -68,6 +70,10 @@ void CheckReaders(NetworkDocument const& drawing, std::map<std::string, graph::S
         ready.pop_back();
         Reader const& here = readers.at(node.name);
         bool const passes = node.name == input || node.type == "concat" || node.type == "add" || node.type == "layer_norm";
+        // A 12 x 2 x 2 output fits a 3 x 4 x 4 input by count alone. The grids differ.
+        if (here.readsPixels && (node.type == "conv2d" || node.type == "pool2d"))
+            throw std::invalid_argument("No blocks added. '" + node.name + "' already reads the pixel grid. "
+                "Edit that block instead to preserve the layout.");
         if (!passes && here.columns != 0)
         {
             if (node.type == "embedding")
@@ -88,6 +94,8 @@ void CheckReaders(NetworkDocument const& drawing, std::map<std::string, graph::S
         for (auto const* next : here.next)
         {
             Reader& target = readers.at(next->name);
+            // Select fixes the width, but the selected positions still refer to the original pixels.
+            if (here.readsPixels && (passes || node.type == "select")) target.readsPixels = true;
             if (passes)
             {
                 if (next->type == "add") target.columns = std::max(target.columns, here.columns);
@@ -214,6 +222,11 @@ std::string InsertMediaInput(GraphDocument& document, Network network, std::stri
         if (before.valid)
         {
             Validation const after = document.Validate(game);
+            // The edit leaves both shared blocks intact. Only the width reaching one of them changed.
+            if (!after.valid && after.network == Network::Critic && after.field == "share")
+                throw std::invalid_argument("No blocks added. The shared layer '" + after.node
+                    + "' in the critic needs the same input size as its actor layer. This edit changes only the "
+                    + NetworkName(network) + ".");
             if (!after.valid) throw std::invalid_argument("No blocks added. " + after.message);
         }
     });
