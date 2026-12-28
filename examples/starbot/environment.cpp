@@ -28,7 +28,7 @@ public:
     {
     }
 
-    void Reset(float* observation, float* world)
+    void Reset(float* /*observation*/, float* world)
     {
         robotX_ = Between(-0.9, -0.3);
         robotY_ = Between(-0.9, 0.9);
@@ -38,10 +38,10 @@ public:
         doorY_ = Between(-1.0 + doorWidth_ / 2.0, 1.0 - doorWidth_ / 2.0);
         steps_ = 0;
         caught_ = false;
-        Show(observation, world);
+        Show(world);
     }
 
-    StepEnd Step(float const* action, float* observation, float* world, double* rewards)
+    StepEnd Step(float const* action, float* /*observation*/, float* world, double* rewards)
     {
         double const previousX = robotX_;
         int const direction = static_cast<int>(action[0]);
@@ -61,7 +61,7 @@ public:
         rewards[1] = weights_[1] * (crashed ? -1.0 : 0.0);
         rewards[2] = weights_[2] * -0.005;
 
-        Show(observation, world);
+        Show(world);
         if (caught_ || crashed) return StepEnd::Terminated;
         return steps_ == StepLimit ? StepEnd::Truncated : StepEnd::Running;
     }
@@ -74,6 +74,24 @@ public:
 
     void SetWeights(double const* weights) { std::copy_n(weights, weights_.size(), weights_.begin()); }
     void Weights(double* weights) const { std::copy(weights_.begin(), weights_.end(), weights); }
+
+    static void Describe(ppokit::signals::Catalog& signals)
+    {
+        signals.Vector("robot", 2).Names({"x", "y"});
+        signals.Vector("star", 2).Names({"x", "y"});
+        signals.Number("door.y").Help("The middle of the door");
+        signals.Number("door.width");
+    }
+
+    void Write(ppokit::signals::Writer& out) const
+    {
+        double const robot[]{robotX_, robotY_};
+        double const star[]{starX_, starY_};
+        out.Vector("robot", robot, 2);
+        out.Vector("star", star, 2);
+        out.Number("door.y", doorY_);
+        out.Number("door.width", doorWidth_);
+    }
 
     void ApplyCurriculumStage(std::string const& name, std::string const& payload)
     {
@@ -98,13 +116,8 @@ private:
 
     double Between(double low, double high) { return std::uniform_real_distribution<double>(low, high)(random_); }
 
-    void Show(float* observation, float* world) const
+    void Show(float* world) const
     {
-        observation[0] = static_cast<float>(robotX_);
-        observation[1] = static_cast<float>(robotY_);
-        observation[2] = static_cast<float>(starX_ - robotX_);
-        observation[3] = static_cast<float>(starY_ - robotY_);
-        observation[4] = static_cast<float>(doorY_ - robotY_);
         if (world == nullptr) return;
         world[0] = static_cast<float>(robotX_);
         world[1] = static_cast<float>(robotY_);

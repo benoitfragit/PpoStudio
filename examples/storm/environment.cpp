@@ -62,7 +62,6 @@ public:
         metrics[1] = static_cast<double>(steps_ / StepsPerWall - (crashed_ ? 1 : 0));
     }
 
-    /** @brief What the game knows, in its own units. compute.json makes what the agent sees from it: draw it in Studio. */
     static void Describe(ppokit::signals::Catalog& signals)
     {
         signals.Number("place");

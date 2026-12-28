@@ -23,8 +23,9 @@ GUIDE = "tutorials/storm-lstm.md"
 class StormReader(Reader):
     def steps_2_to_7_the_files(self):
         self.write("task.json", *self.guide.under("2. ", "json"))
-        self.write("environment.cpp", "\n".join(text for piece in range(1, 5)
+        self.write("environment.cpp", "\n".join(text for piece in range(1, 6)
                                                 for text in self.guide.under(f"Piece {piece}: ", "cpp")))
+        self.write("compute.json", *self.guide.under("What the pilot sees: ", "json"))
         self.write("visualiser.cpp", *self.guide.under("4. ", "cpp"))
         self.write("CMakeLists.txt", *self.guide.under("5. ", "cmake"))
         self.write("project.json", *self.guide.under("5. ", "json"))

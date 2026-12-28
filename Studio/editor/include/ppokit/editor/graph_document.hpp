@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -393,6 +394,8 @@ private:
     GraphDocument Holding(Snapshot const& snapshot) const;
     /** @brief The wires of one gesture: every value of a vector goes to its own port of a group. */
     void ConnectObservation(std::string const& source, std::string const& target, std::string const& port);
+    /** @brief The names of the values of every group but `group`: one name is one value of the observation. */
+    std::set<std::string> ValuesBeside(std::string const& group) const;
     /** @brief A computed group, or std::invalid_argument. */
     EditorNode& RequireComputed(std::string const& node);
 
@@ -410,6 +413,8 @@ private:
     std::string taskText_;
     /** @brief The groups of the game, in its order: what the networks read when nothing is computed. */
     std::vector<std::string> gameGroups_;
+    /** @brief The names of the values the game writes in these groups. */
+    std::map<std::string, std::vector<std::string>> gameValues_;
     /** @brief compute.json exists: it is written even when it no longer computes anything. */
     bool computeFile_ = false;
     schema::SignalCatalog signals_;

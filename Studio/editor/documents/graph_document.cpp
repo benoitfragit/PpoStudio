@@ -61,6 +61,15 @@ std::string OwnName(NetworkDocument const& network, std::string const& base)
     return name;
 }
 
+/** @brief The names of the values the game writes, by group; the features of a set are not values of their own. */
+std::map<std::string, std::vector<std::string>> ValuesOf(schema::TaskSchema const& game)
+{
+    std::map<std::string, std::vector<std::string>> values;
+    for (schema::ObservationGroup const& group : game.observation.groups)
+        if (!group.isSet) values.emplace(group.name, group.featureNames);
+    return values;
+}
+
 /** @brief First unused name "<base>_<n>", n counting from 1. */
 std::string FreeName(NetworkDocument const& network, std::string const& base)
 {
@@ -960,12 +969,15 @@ void GraphDocument::ConnectObservation(std::string const& source, std::string co
     std::size_t first = static_cast<std::size_t>(std::find(fields.begin(), fields.end(), port) - fields.begin());
     if (first == fields.size())
     {
+        std::set<std::string> taken = ValuesBeside(target);
+        taken.insert(fields.begin(), fields.end());
         for (std::size_t value = 0; value < names.size(); ++value)
         {
             std::string base = !names[value].empty() ? names[value] : names.size() == 1 ? source : source + "_" + std::to_string(value);
+            // A value is known by its name alone: x of the group "star" is star_x when another group has an x.
+            if (taken.count(base) != 0 && std::find(fields.begin(), fields.end(), base) == fields.end()) base = GroupName(target) + "_" + base;
             std::string name = base;
-            for (std::size_t index = 2; std::find(fields.begin(), fields.end(), name) != fields.end(); ++index)
-                name = base + "_" + std::to_string(index);
+            for (std::size_t index = 2; !taken.insert(name).second; ++index) name = base + "_" + std::to_string(index);
             fields.push_back(std::move(name));
         }
         node.parameters["fields"] = fields;
@@ -978,6 +990,21 @@ void GraphDocument::ConnectObservation(std::string const& source, std::string co
         if (names.size() > 1) edge.value = value;
         observation_.edges.push_back(std::move(edge));
     }
+}
+
+std::set<std::string> GraphDocument::ValuesBeside(std::string const& group) const
+{
+    std::set<std::string> values;
+    for (EditorNode const& node : observation_.nodes)
+    {
+        if (!IsGroup(node) || node.name == group) continue;
+        auto const written = gameValues_.find(GroupName(node.name));
+        if (node.type == ComputedGroupType)
+            for (std::string const& field : FieldsOf(node)) values.insert(field);
+        else if (written != gameValues_.end())
+            values.insert(written->second.begin(), written->second.end());
+    }
+    return values;
 }
 
 void GraphDocument::InsertOnWire(Network network, std::size_t edge, std::string const& node, std::string const& port)
@@ -1143,6 +1170,7 @@ void GraphDocument::OpenObservation(std::string taskText, schema::TaskSchema con
     std::string_view layoutText)
 {
     gameGroups_ = GroupsOf(game);
+    gameValues_ = ValuesOf(game);
     observation_ = ReadObservation(computeText, gameGroups_);
     taskText_ = std::move(taskText);
     computeFile_ = !computeText.empty();
@@ -1159,6 +1187,7 @@ void GraphDocument::FollowTask(std::string taskText, schema::TaskSchema const& g
 {
     taskText_ = std::move(taskText);
     std::vector<std::string> const former = std::exchange(gameGroups_, GroupsOf(game));
+    gameValues_ = ValuesOf(game);
     FollowGroups(former);
 }
 
@@ -1308,6 +1337,8 @@ void GraphDocument::RenameField(std::string const& name, std::string const& fiel
         throw std::invalid_argument("'" + newName + "' is not a name: letters, digits and '_', not a digit first");
     if (std::find(fields.begin(), fields.end(), newName) != fields.end())
         throw std::invalid_argument("A value of this group is already named '" + newName + "'");
+    if (ValuesBeside(name).count(newName) != 0)
+        throw std::invalid_argument("A value of another group is already named '" + newName + "'");
     Record();
     *renamed = newName;
     RequireComputed(name).parameters["fields"] = fields;

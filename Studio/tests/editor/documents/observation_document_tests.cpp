@@ -204,6 +204,20 @@ void Vectors()
     std::string const wide = Refusal([&] { document.Connect(Network::Observation, "soft_saturate_1", group, "speed"); });
     Check(wide.find("gives 2 values and 1 is left") != std::string::npos, "a vector too long for the ports left is refused: " + wide);
 
+    // One name is one value of the whole observation, those the game writes included.
+    std::string const second = document.AddGroup({});
+    document.RenameNode(Network::Observation, second, "echo");
+    std::string const echo = editor::GroupNode("echo");
+    document.Connect(Network::Observation, speed, echo, editor::MorePort);
+    document.Connect(Network::Observation, speed, echo, editor::MorePort);
+    Check(editor::FieldsOf(*Node(document, echo)) == std::vector<std::string>{"echo_speed", "echo_speed_2"},
+        "a name of another group takes the name of its own group first");
+    Check(document.Validate(Game).valid, "the two groups live together: " + document.Validate(Game).message);
+    Check(!Refusal([&] { document.RenameField(echo, "echo_speed", "speed"); }).empty(), "nor two values of two groups");
+    Check(!Refusal([&] { document.RenameField(echo, "echo_speed", Game.observation.groups.front().featureNames.front()); }).empty(),
+        "nor a value of the game");
+    document.RemoveNode(Network::Observation, echo);
+
     // The networks follow a group that is renamed.
     std::string const input = document.AddNode(Network::Actor, schema::BlockType::Input, {});
     document.SetParameter(Network::Actor, input, "from", group);
