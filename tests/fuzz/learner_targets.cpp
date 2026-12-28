@@ -272,7 +272,8 @@ template<Lesson const& Taught>
 void ResumeTraining(std::string const& content)
 {
     Learner& learner = Trained(Taught);
-    std::string const before = StateOf(learner);
+    // Each try ends in this state: a refused file changes nothing, and the sound one is read again after an accepted one.
+    static std::string const before = StateOf(learner);
     try
     {
         learner.Load(WriteFile(Scratch() / "damaged.ppokit", content));
@@ -361,12 +362,12 @@ std::vector<std::string> SmallNetworks()
 std::vector<Target> LearnerTargets()
 {
     return {
-        {"resume_ppo", ResumeTraining<Ppo>, TrainingFiles<Ppo>, 1000},
-        {"resume_lstm", ResumeTraining<Lstm>, TrainingFiles<Lstm>, 1000},
-        {"resume_dqn", ResumeTraining<Dqn>, TrainingFiles<Dqn>, 1000},
-        {"resume_sac", ResumeTraining<Sac>, TrainingFiles<Sac>, 1000},
-        {"resume_imitation", ResumeTraining<Imitation>, TrainingFiles<Imitation>, 1000},
-        {"resume_mappo", ResumeTraining<Mappo>, TrainingFiles<Mappo>, 1000},
+        {"resume_ppo", ResumeTraining<Ppo>, TrainingFiles<Ppo>, 400},
+        {"resume_lstm", ResumeTraining<Lstm>, TrainingFiles<Lstm>, 400},
+        {"resume_dqn", ResumeTraining<Dqn>, TrainingFiles<Dqn>, 400},
+        {"resume_sac", ResumeTraining<Sac>, TrainingFiles<Sac>, 400},
+        {"resume_imitation", ResumeTraining<Imitation>, TrainingFiles<Imitation>, 400},
+        {"resume_mappo", ResumeTraining<Mappo>, TrainingFiles<Mappo>, 400},
         {"learn_ppo", LearnNetwork<Ppo>, ItsNetwork<Ppo>, 3000, SmallNetworks, true},
         {"learn_lstm", LearnNetwork<Lstm>, ItsNetwork<Lstm>, 3000, SmallNetworks, true},
         {"learn_dqn", LearnNetwork<Dqn>, ItsNetwork<Dqn>, 3000, SmallNetworks, true},

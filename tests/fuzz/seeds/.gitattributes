@@ -1,0 +1,4 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# The same bytes on Windows: a seed of two parts is cut at a line that holds only %%.
+* text eol=lf
