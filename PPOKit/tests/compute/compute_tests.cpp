@@ -4,6 +4,7 @@
  * @file PPOKit/tests/compute/compute_tests.cpp
  * @brief The operations against the same C++, the plans against their recipe, the hash, the refusals, the allocations.
  */
+#include "ppokit/compute/input_comparison.hpp"
 #include "ppokit/compute/plan.hpp"
 #include "ppokit/compute/project_task.hpp"
 #include "ppokit/schema/compute_schema.hpp"
@@ -596,6 +597,67 @@ void TestNothingWritten()
     std::filesystem::remove_all(root);
 }
 
+/** @brief What a computation of "speed" and "turn" never played over these states of "speed" and "v". */
+std::vector<std::string> UnseenOver(char const* nodes, char const* edges, std::vector<std::vector<double>> const& states)
+{
+    Json file = Json::parse(SmallCompute);
+    Json& zone = file["observation"];
+    zone["nodes"] = Json::parse(nodes);
+    zone["edges"] = Json::parse(edges);
+    zone["groups"]["flight"]["fields"] = Json{{"speed", "out"}, {"turn", "speed"}};
+    compute::ProjectTask task;
+    task.native = task.effective = schema::ParseTaskSchema(SmallTask, "task.json");
+    task.compute = schema::ParseCompute(file.dump(), "compute.json", task.native);
+    compute::InputComparison comparison(task);
+    compute::Runner runner(compute::Plan::Compile(compute::Expand(*task.compute)));
+    for (std::vector<double> const& state : states)
+    {
+        std::vector<float> computed(2);
+        runner.Run(state.data(), computed.data());
+        comparison.Add(state, computed.data(), computed);
+    }
+    return comparison.Unseen();
+}
+
+/** @brief A transfer keeps a model only when each way through the computation was compared with the game. */
+void TestSidesPlayed()
+{
+    auto const says = [](std::vector<std::string> const& unseen, std::vector<std::string> const& expected, std::string const& what) {
+        std::string lines;
+        for (std::string const& line : unseen) lines += "\n  " + line;
+        Check(unseen == expected, what + ":" + lines);
+    };
+    using States = std::vector<std::vector<double>>;
+    // One comparison leads two choices, the second inside the first and under another condition.
+    char const* const nested = R"({"speed": {"type": "input", "from": "signal.speed"}, "v": {"type": "input", "from": "signal.v"},
+        "x": {"type": "select", "indices": [0]}, "fast": {"type": "greater", "b": 5}, "near": {"type": "less", "b": 1},
+        "inner": {"type": "if", "then": 2, "else": 3}, "alone": {"type": "if", "then": 0, "else": 1}, "outer": {"type": "if"}, "out": {"type": "add"}})";
+    char const* const wires = R"([["v", "x"], ["speed", "fast.a"], ["x", "near.a"], ["fast", "inner.condition"], ["fast", "alone.condition"],
+        ["near", "outer.condition"], ["inner", "outer.then"], ["speed", "outer.else"], ["outer", "out.a"], ["alone", "out.b"]])";
+    says(UnseenOver(nested, wires, States{{9, 0, 0}, {9, 2, 0}, {1, 2, 0}}), {"flight.speed: 'inner' never missed its condition"},
+        "a choice inside another is followed on its own");
+    says(UnseenOver(nested, wires, States{{9, 2, 0}, {1, 2, 0}}),
+        {"flight.speed: 'inner' never met its condition", "flight.speed: 'inner' never missed its condition",
+            "flight.speed: 'near' never met its condition"},
+        "a choice never reached");
+    says(UnseenOver(nested, wires, States{{9, 0, 0}, {1, 0, 0}, {9, 2, 0}}), {}, "both ways of both choices");
+    says(UnseenOver(nested, wires, States{{9, 0, 0}, {9, 2, 0}}), {"flight.speed: 'fast' never missed its condition"},
+        "what the comparison never did is said once");
+
+    for (char const* type : {"min", "max"})
+    {
+        std::string const nodes = std::string(R"({"speed": {"type": "input", "from": "signal.speed"}, "out": {"type": ")") + type + R"(", "b": 4}})";
+        char const* const edge = R"([["speed", "out.a"]])";
+        bool const smaller = std::string(type) == "min";
+        std::string const first = "flight.speed: 'out' never took its first value";
+        std::string const second = "flight.speed: 'out' never took its second value";
+        says(UnseenOver(nodes.c_str(), edge, States{{3}, {2}}), {smaller ? second : first}, std::string(type) + " under its bound");
+        says(UnseenOver(nodes.c_str(), edge, States{{5}, {6}}), {smaller ? first : second}, std::string(type) + " over its bound");
+        says(UnseenOver(nodes.c_str(), edge, States{{4}}), {first, second}, std::string(type) + " of two equal values shows neither");
+        says(UnseenOver(nodes.c_str(), edge, States{{3}, {5}}), {}, std::string(type) + " on both sides");
+    }
+}
+
 void TestAllocations()
 {
     compute::Runner runner(compute::Plan::Compile(compute::Expand(schema::ParseCompute(Crane().dump(), "compute.json", CraneTask()))));
@@ -632,6 +694,7 @@ int main()
     TestNotFinite();
     TestHash();
     TestNothingWritten();
+    TestSidesPlayed();
     TestAllocations();
     std::cout << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;

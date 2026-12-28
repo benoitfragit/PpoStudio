@@ -91,7 +91,7 @@ ppokit-run transfer --project DIR --from OLD/latest.ppokit --same-inputs
 
 The agent plays each stage of the curriculum, as it learned, then with its actions disturbed; in the games of an evaluation, then in those of a
 training. The copy is kept only if every value has the same
-bits as the one the game writes. The sides of the calculation that these games never played are listed, and refused unless
+bits as the one the game writes. The sides of the calculation that these games never played (of an `if`, a comparison, a bound, a `min` or a `max`) are listed, and refused unless
 `--accept-unseen` is given: nothing was compared there.
 
 When the game no longer writes its observation, name the project the model comes from, built as it was: `--former OLD`. Both games then play

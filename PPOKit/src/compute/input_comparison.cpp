@@ -27,6 +27,12 @@ bool IsComparison(Operation operation) noexcept
     return operation == Operation::Less || operation == Operation::LessEqual || operation == Operation::Greater;
 }
 
+/** @brief It gives one of the two values it reads. */
+bool IsPick(Operation operation) noexcept
+{
+    return operation == Operation::Minimum || operation == Operation::Maximum;
+}
+
 std::string Text(float value)
 {
     char text[40];
@@ -104,6 +110,8 @@ void InputComparison::Add(std::vector<double> const& signals, float const* writt
         if (IsComparison(term.operation)) sides_[index] |= values_[index] != 0.0 ? Then : Else;
         // An angle within half a turn is left as it is: the turn taken off is the other side.
         if (term.operation == Operation::Remainder) sides_[index] |= values_[index] != values_[a[0]] ? Then : Else;
+        // Two equal values do not tell which one is taken.
+        if (IsPick(term.operation) && values_[a[0]] != values_[a[1]]) sides_[index] |= values_[index] == values_[a[0]] ? Then : Else;
         if (term.operation == Operation::Clamp)
             sides_[index] |= values_[a[0]] < values_[a[1]] ? Below : values_[a[2]] < values_[a[0]] ? Above : Within;
         for (std::size_t argument = 0; argument < ArgumentCount(term.operation); ++argument) reached_[a[argument]] = 1;
@@ -125,13 +133,22 @@ std::vector<std::string> InputComparison::Unseen() const
             if (!read[index] || term.kind != TermKind::Operation) continue;
             for (std::size_t argument = 0; argument < ArgumentCount(term.operation); ++argument) read[term.arguments[argument]] = true;
             std::vector<char const*> missing;
-            // A choice made by a comparison says it once, where the comparison is.
-            Term const* const condition = term.operation == Operation::Choose ? &terms[term.arguments[0]] : nullptr;
-            bool const repeats = condition != nullptr && condition->kind == TermKind::Operation && IsComparison(condition->operation);
-            if ((condition != nullptr && !repeats) || IsComparison(term.operation))
+            bool const chooses = term.operation == Operation::Choose;
+            if (chooses || IsComparison(term.operation))
             {
-                if ((sides_[index] & Then) == 0) missing.push_back("met its condition");
-                if ((sides_[index] & Else) == 0) missing.push_back("missed its condition");
+                std::uint8_t played = sides_[index];
+                // What the comparison never did is said there. What it did for another choice, and not for this one,
+                // is said here: a choice inside another is reached in some of the states alone.
+                Term const& condition = terms[term.arguments[0]];
+                if (chooses && condition.kind == TermKind::Operation && IsComparison(condition.operation))
+                    played |= static_cast<std::uint8_t>(~sides_[term.arguments[0]]);
+                if ((played & Then) == 0) missing.push_back("met its condition");
+                if ((played & Else) == 0) missing.push_back("missed its condition");
+            }
+            if (IsPick(term.operation))
+            {
+                if ((sides_[index] & Then) == 0) missing.push_back("took its first value");
+                if ((sides_[index] & Else) == 0) missing.push_back("took its second value");
             }
             if (term.operation == Operation::Remainder)
             {
