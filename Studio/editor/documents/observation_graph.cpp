@@ -26,6 +26,8 @@ using schema::ComputeType;
 
 constexpr char GroupPrefix[] = "observation.";
 constexpr char RewardPrefix[] = "reward.";
+constexpr char CommandPrefix[] = "command.";
+constexpr std::string_view SignalPrefix = "signal.";
 
 std::vector<ComputeInfo> MakeCatalog()
 {
@@ -218,8 +220,7 @@ void ReadGroups(Json const& zone, NetworkDocument& drawing)
 class Values final
 {
 public:
-    Values(NetworkDocument const& drawing, schema::SignalCatalog const& signals, std::string const& prefix)
-        : drawing_(drawing), signals_(signals), prefix_(prefix)
+    Values(NetworkDocument const& drawing, schema::SignalCatalog const& inputs) : drawing_(drawing), inputs_(inputs)
     {
     }
 
@@ -253,8 +254,7 @@ private:
         {
             auto const from = node.parameters.find("from");
             std::string const written = from != node.parameters.end() && from->is_string() ? from->get<std::string>() : std::string();
-            if (written.rfind(prefix_, 0) != 0) return std::nullopt;
-            schema::SignalSpec const* const signal = signals_.Find(std::string_view(written).substr(prefix_.size()));
+            schema::SignalSpec const* const signal = InputRead(inputs_, written);
             if (signal == nullptr || signal->kind == schema::SignalKind::Category
                 || signal->kind == schema::SignalKind::Set) return std::nullopt;
             if (signal->size == 1) return Names{signal->name.substr(signal->name.rfind('.') + 1)};
@@ -305,8 +305,7 @@ private:
     }
 
     NetworkDocument const& drawing_;
-    schema::SignalCatalog const& signals_;
-    std::string const& prefix_;
+    schema::SignalCatalog const& inputs_;
     std::map<std::string, std::optional<std::vector<std::string>>> known_;
     std::set<std::string> visiting_;
 };
@@ -352,7 +351,7 @@ ComputeInfo const* FindComputation(std::string_view typeName)
 
 bool IsGroup(EditorNode const& node) noexcept
 {
-    return node.type == ComputedGroupType || node.type == GameGroupType || IsReward(node);
+    return node.type == ComputedGroupType || node.type == GameGroupType || IsReward(node) || IsCommand(node);
 }
 
 bool IsReward(EditorNode const& node) noexcept
@@ -360,8 +359,14 @@ bool IsReward(EditorNode const& node) noexcept
     return node.type == ComputedRewardType || node.type == GameRewardType;
 }
 
+bool IsCommand(EditorNode const& node) noexcept
+{
+    return node.type == ComputedCommandType || node.type == GameCommandType;
+}
+
 std::string GroupName(std::string const& node)
 {
+    if (node.rfind(CommandPrefix, 0) == 0) return node.substr(sizeof CommandPrefix - 1);
     if (node.rfind(RewardPrefix, 0) == 0) return node.substr(sizeof RewardPrefix - 1);
     return node.rfind(GroupPrefix, 0) == 0 ? node.substr(sizeof GroupPrefix - 1) : node;
 }
@@ -376,9 +381,14 @@ std::string RewardNode(std::string const& reward)
     return RewardPrefix + reward;
 }
 
+std::string CommandNode(std::string const& action)
+{
+    return CommandPrefix + action;
+}
+
 std::string NodeCalled(EditorNode const& node, std::string const& name)
 {
-    return IsReward(node) ? RewardNode(name) : IsGroup(node) ? GroupNode(name) : name;
+    return IsReward(node) ? RewardNode(name) : IsCommand(node) ? CommandNode(name) : IsGroup(node) ? GroupNode(name) : name;
 }
 
 std::vector<std::string> FieldsOf(EditorNode const& group)
@@ -429,6 +439,7 @@ std::vector<std::string> NodesBehind(NetworkDocument const& drawing, std::string
 std::vector<std::string> ObservationPorts(NetworkDocument const& drawing, EditorNode const& node)
 {
     if (node.type == ComputedRewardType) return {PointsPort};
+    if (node.type == ComputedCommandType) return {CommandPort};
     if (node.type == ComputedGroupType)
     {
         std::vector<std::string> ports = FieldsOf(node);
@@ -559,6 +570,61 @@ void FollowRewards(NetworkDocument& drawing, std::vector<std::string> const& gam
     }
 }
 
+NetworkDocument ReadActions(std::string_view text, std::vector<std::string> const& game)
+{
+    NetworkDocument drawing;
+    Json const root = text.empty() ? Json::object() : ReadRoot(text);
+    if (root.contains("actions") && root.at("actions").is_object())
+    {
+        Json const& zone = root.at("actions");
+        ReadBlocks(zone, drawing);
+        if (zone.contains("commands") && zone.at("commands").is_object())
+        {
+            for (auto const& [name, source] : zone.at("commands").items())
+            {
+                EditorNode node;
+                node.name = CommandNode(name);
+                node.type = ComputedCommandType;
+                if (std::optional<EditorEdge> edge = ReadSource(source, node.name, CommandPort)) drawing.edges.push_back(std::move(*edge));
+                drawing.nodes.push_back(std::move(node));
+            }
+        }
+    }
+    FollowActions(drawing, game);
+    return drawing;
+}
+
+Json WriteActions(NetworkDocument const& drawing)
+{
+    Json commands = Json::object();
+    for (EditorNode const& node : drawing.nodes)
+        if (node.type == ComputedCommandType) commands[GroupName(node.name)] = WriteSource(drawing, node.name, CommandPort);
+    Json zone = WriteBlocks(drawing);
+    zone["commands"] = std::move(commands);
+    return zone;
+}
+
+bool ChangesActions(NetworkDocument const& drawing)
+{
+    return std::any_of(drawing.nodes.begin(), drawing.nodes.end(), [](EditorNode const& node) { return node.type != GameCommandType; });
+}
+
+void FollowActions(NetworkDocument& drawing, std::vector<std::string> const& game)
+{
+    auto const gone = [&game](EditorNode const& node) {
+        return node.type == GameCommandType && std::find(game.begin(), game.end(), GroupName(node.name)) == game.end();
+    };
+    drawing.nodes.erase(std::remove_if(drawing.nodes.begin(), drawing.nodes.end(), gone), drawing.nodes.end());
+    for (std::string const& action : game)
+    {
+        if (Find(drawing, CommandNode(action)) != nullptr) continue;
+        EditorNode node;
+        node.name = CommandNode(action);
+        node.type = GameCommandType;
+        drawing.nodes.push_back(std::move(node));
+    }
+}
+
 bool ChangesObservation(NetworkDocument const& drawing, std::vector<std::string> const& game)
 {
     std::vector<std::string> order;
@@ -581,13 +647,20 @@ void FollowGame(NetworkDocument& drawing, std::vector<std::string> const& game)
 }
 
 std::map<std::string, std::vector<std::string>> ObservationValues(
-    NetworkDocument const& drawing, schema::SignalCatalog const& signals, std::string const& prefix)
+    NetworkDocument const& drawing, schema::SignalCatalog const& inputs)
 {
-    Values values(drawing, signals, prefix);
+    Values values(drawing, inputs);
     std::map<std::string, std::vector<std::string>> given;
     for (EditorNode const& node : drawing.nodes)
         if (std::optional<std::vector<std::string>> names = values.Of(node.name)) given[node.name] = std::move(*names);
     return given;
+}
+
+schema::SignalSpec const* InputRead(schema::SignalCatalog const& inputs, std::string_view from)
+{
+    if (from.substr(0, SignalPrefix.size()) == SignalPrefix) from.remove_prefix(SignalPrefix.size());
+    else if (from.find('.') == std::string_view::npos) return nullptr;
+    return inputs.Find(from);
 }
 
 std::string ConstantText(EditorNode const& node, std::string const& port)

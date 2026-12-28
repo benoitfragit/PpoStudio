@@ -45,12 +45,14 @@ enum class Network : std::uint8_t
     Observation,
     /** @brief The rewards, computed from the same signals: compute.json too. */
     Rewards,
+    /** @brief What the game receives, computed from the actions the policy decides: compute.json too. */
+    Actions,
 };
 
 /** @brief Every section of a graph file, in display order. */
 inline constexpr Network AllNetworks[] = {Network::Actor, Network::Critic, Network::Observers};
 
-/** @brief "actor", "critic", "observers", "observation" or "rewards". */
+/** @brief "actor", "critic", "observers", "observation", "rewards" or "actions". */
 char const* NetworkName(Network network) noexcept;
 
 /** @brief Position of a node on the canvas, in canvas units. */
@@ -119,6 +121,13 @@ struct Validation final
     std::map<std::string, std::vector<std::string>> observationValues;
     /** @brief The same for the rewards. */
     std::map<std::string, std::vector<std::string>> rewardValues;
+    /** @brief The same for the actions. */
+    std::map<std::string, std::vector<std::string>> actionValues;
+    /** @brief Those of one drawing of compute.json. */
+    std::map<std::string, std::vector<std::string>> const& ValuesOf(Network drawing) const noexcept
+    {
+        return drawing == Network::Rewards ? rewardValues : drawing == Network::Actions ? actionValues : observationValues;
+    }
     /** @brief What the networks read when compute.json computes it and is valid. */
     std::optional<schema::TaskSchema> computedTask;
 };
@@ -233,13 +242,18 @@ public:
     bool OwnedByGame(EditorNode const& node) const;
     /** @brief The signals the game describes: the copy of compute.json until the library says it (SetSignals). */
     schema::SignalCatalog const& Signals() const noexcept { return signals_; }
-    /** @brief What the inputs of the observation, or of the rewards, can read (schema::RewardCatalog). */
+    /**
+     * @brief What the inputs of a drawing of compute.json can read: "after.speed" in the rewards, and in the others the
+     *        name of a signal alone, or "previous.push", "action.push" and "episode.start".
+     */
     schema::SignalCatalog const& InputsOf(Network network) const noexcept
     {
-        return network == Network::Rewards ? rewardInputs_ : signals_;
+        return network == Network::Rewards ? rewardInputs_ : network == Network::Actions ? actionInputs_ : observationInputs_;
     }
     /** @brief Whether the rewards are shown: the game describes signals, or something is drawn there already. */
     bool OffersRewards() const;
+    /** @brief Whether the actions are shown: one of them at least is continuous. */
+    bool OffersActions() const;
     /** @brief Why nothing can be computed here; empty when it can. */
     std::string ComputationRefusal() const;
     /** @brief What the library describes now. @throws schema::SchemaError; the former description is then kept. */
@@ -262,6 +276,8 @@ public:
      *        stay those of task.json.
      */
     void ComputeReward(std::string const& node, bool computed);
+    /** @brief Computes what the game receives for an action, or sends it as the policy decides it (its wire goes). */
+    void ComputeCommand(std::string const& node, bool computed);
     /**
      * @brief The weight of a reward was changed in compute.json by another page: it is no change of this drawing,
      *        and no undo brings the former one back.
@@ -395,6 +411,7 @@ private:
         NetworkDocument observation;
         std::vector<std::string> gameGroups;
         NetworkDocument rewards;
+        NetworkDocument actions;
     };
 
     NetworkDocument& Mutable(Network network) noexcept;
@@ -416,10 +433,10 @@ private:
     void Place(Network network, nlohmann::ordered_json const& layout);
     /** @brief Follows gameGroups_ in a drawing made when they were `former`. */
     void FollowGroups(std::vector<std::string> const& former);
-    /** @brief Shows the rewards the game gives now beside those computed here. */
-    void FollowRewards();
-    /** @brief Finds again what the rewards can read. */
-    void FindRewardInputs();
+    /** @brief Shows the rewards the game gives now beside those computed here, and the actions it receives now. */
+    void FollowRewardsAndActions();
+    /** @brief Finds again what each drawing can read. */
+    void FindInputs();
     /** @brief A document that holds `snapshot`, to compare what it would save. */
     GraphDocument Holding(Snapshot const& snapshot) const;
     /** @brief The wires of one gesture: every value of a vector goes to its own port of a group. */
@@ -446,9 +463,14 @@ private:
     NetworkDocument rewards_;
     /** @brief The rewards the game gives, in its order. */
     std::vector<std::string> gameRewards_;
-    /** @brief What the game writes, for the actions a reward reads. */
+    NetworkDocument actions_;
+    /** @brief The continuous actions of the game, in its order. */
+    std::vector<std::string> gameActions_;
+    /** @brief What the game writes, for the actions the inputs read. */
     schema::TaskSchema game_;
+    schema::SignalCatalog observationInputs_;
     schema::SignalCatalog rewardInputs_;
+    schema::SignalCatalog actionInputs_;
     /** @brief The names of the values the game writes in these groups. */
     std::map<std::string, std::vector<std::string>> gameValues_;
     /** @brief compute.json exists: it is written even when it no longer computes anything. */

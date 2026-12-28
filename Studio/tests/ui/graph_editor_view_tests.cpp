@@ -1674,7 +1674,8 @@ void ComputesARewardWithTheMouse(HeadlessImGui& imgui)
     std::vector<std::string> families;
     for (auto const& family : view.OfferedBlocks()) families.push_back(family.title);
     Check(families.size() > 5 && families[0] == "Rewards" && families[1] == "Before the step" && families[2] == "After the step"
-            && families[3] == "Action" && families[4] == "End of the episode",
+            && families[3] == "Decided by the policy" && families[4] == "Received by the game" && families[5] == "Received at the step before"
+            && families[6] == "End of the episode",
         "the panel offers a reward, then what it can read");
     Drag(imgui, view, view.OfferCenter("New reward"), ImVec2(view.CanvasOrigin().x + 700.F, view.CanvasOrigin().y + 420.F));
     Check(!view.LastValidation().valid && view.ValidationText().rfind("Reward reward_1, points: this reward reads nothing", 0) == 0,
@@ -1709,6 +1710,30 @@ void ComputesARewardWithTheMouse(HeadlessImGui& imgui)
     std::ofstream(files.compute, std::ios::binary) << written;
     view.TakeRewardWeight("reward_1", 0.5);
     Check(!view.Dirty() && !view.ChangedOnDisk() && channel().at("weight") == 0.5, "a weight saved by another page is taken as saved");
+
+    // The actions of the same file: a limit between what the policy decides and what the game receives.
+    view.ShowNetwork(Network::Actions);
+    Settle(imgui, view);
+    Click(imgui, view, view.LastHotspots().addBlock);
+    families.clear();
+    for (auto const& family : view.OfferedBlocks()) families.push_back(family.title);
+    Check(families.size() > 4 && families[0] == "Signals" && std::find(families.begin(), families.end(), "Start of the episode") != families.end(),
+        "the panel offers what an action can read");
+    DoubleClick(imgui, view, view.NodeCenter("command.force"));
+    Click(imgui, view, view.ObservationSettings().Center("compute"));
+    Settle(imgui, view);
+    Check(!view.LastValidation().valid && view.ValidationText().rfind("Action force, value: ", 0) == 0, "an action waits for its wire: " + view.ValidationText());
+    view.Change("drew a limit", [](editor::GraphDocument& document) {
+        std::string const decided = document.AddSignal("action.force", {40, 40}, Network::Actions);
+        std::string const limit = document.AddComputation(ppokit::schema::ComputeType::Clamp, {260, 40}, Network::Actions);
+        document.Connect(Network::Actions, decided, limit, "value");
+        document.Connect(Network::Actions, limit, "command.force", editor::CommandPort);
+    });
+    Settle(imgui, view);
+    Check(view.LastValidation().valid, "wired, it is sent: " + view.LastValidation().message);
+    imgui.Chord(view, ImGuiKey_S);
+    Check(!view.Dirty() && ReadFile(files.compute).find("\"commands\"") != std::string::npos && ReadFile(files.compute).find("Goes fast") != std::string::npos,
+        "Save writes it beside the rewards");
     std::filesystem::remove_all(folder);
 }
 

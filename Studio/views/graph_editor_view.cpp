@@ -325,11 +325,15 @@ bool OffersComponent(Network network, component::ComponentRef const& component) 
     return component.manifest->capabilities.observer == (network == Network::Observers);
 }
 
-/** @brief The family of an input of the rewards: when it is read. */
+/** @brief The family of an input of a drawing of compute.json: when it is read. */
 char const* MomentCategory(std::string const& input)
 {
-    std::string const moment = input.substr(0, input.find('.'));
-    return moment == "after" ? "After the step" : moment == "before" ? "Before the step" : moment == "action" ? "Action" : "End of the episode";
+    static std::map<std::string, char const*> const categories{{"after", "After the step"}, {"before", "Before the step"},
+        {"action", "Decided by the policy"}, {"command", "Received by the game"}, {"previous", "Received at the step before"},
+        {"episode", "Start of the episode"}, {"end", "End of the episode"}};
+    std::size_t const dot = input.find('.');
+    auto const found = categories.find(dot == std::string::npos ? std::string() : input.substr(0, dot));
+    return found == categories.end() ? SignalCategory : found->second;
 }
 
 bool IsHead(schema::BlockType type) noexcept
@@ -422,7 +426,7 @@ std::string ShapeText(editor::Validation const& validation, Network network, std
     }
     if (editor::IsComputation(network))
     {
-        auto const& known = network == Network::Rewards ? validation.rewardValues : validation.observationValues;
+        auto const& known = validation.ValuesOf(network);
         auto const values = known.find(node);
         if (values == known.end()) return {};
         return std::to_string(values->second.size()) + (values->second.size() == 1 ? " value" : " values");
@@ -549,11 +553,14 @@ GraphEditorView::GraphEditorView(schema::TaskSchema task, editor::GraphDocument 
     savedGraph_ = document_.GraphJson();
     savedLayout_ = document_.LayoutJson();
     savedObservation_ = document_.ObservationJson(false);
-    for (Network const network : {Network::Observation, Network::Rewards})
+    for (Network const network : {Network::Observation, Network::Rewards, Network::Actions})
     {
         auto const& computed = document_.At(network).nodes;
         auto const group = std::find_if(computed.begin(), computed.end(),
-            [](editor::EditorNode const& node) { return node.type == editor::ComputedGroupType || node.type == editor::ComputedRewardType; });
+            [](editor::EditorNode const& node) {
+                return node.type == editor::ComputedGroupType || node.type == editor::ComputedRewardType
+                    || node.type == editor::ComputedCommandType;
+            });
         if (computed.size() > ReadableNodes && group != computed.end()) shownGroups_[static_cast<std::size_t>(network)] = group->name;
     }
     onDisk_ = ReadFiles();
@@ -627,6 +634,18 @@ void GraphEditorView::DrawNetworkTabs()
     else if (network_ == Network::Rewards)
     {
         ShowNetwork(Network::Observation); // Undone: nothing is left to show there.
+    }
+    if (document_.OffersActions())
+    {
+        if (ToggleChip("Actions", network_ == Network::Actions, "What the game receives, from what the policy decides: a filter, a limit, a mix."))
+        {
+            ShowNetwork(Network::Actions);
+        }
+        ImGui::SameLine();
+    }
+    else if (network_ == Network::Actions)
+    {
+        ShowNetwork(Network::Observation); // Undone, or the actions of the game changed.
     }
     if (ToggleChip("Actor", network_ == Network::Actor, "Policy network: reads the observation, ends in the action heads."))
     {
@@ -892,7 +911,8 @@ void GraphEditorView::ShowGroup(std::string group)
 void GraphEditorView::DrawGroupChoice()
 {
     bool const rewards = network_ == Network::Rewards;
-    char const* const all = rewards ? "All rewards" : "All groups";
+    bool const actions = network_ == Network::Actions;
+    char const* const all = rewards ? "All rewards" : actions ? "All actions" : "All groups";
     std::string const shown = ShownGroup();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * GroupChoiceInEms);
     if (ImGui::BeginCombo("##group", shown.empty() ? all : editor::GroupName(shown).c_str()))
@@ -905,7 +925,9 @@ void GraphEditorView::DrawGroupChoice()
         ImGui::EndCombo();
     }
     hotspots_.groupChoice = ItemCenter();
-    ItemTooltip(rewards ? "Show one reward, with the blocks that compute it." : "Show one group of the observation, with the blocks that compute it.");
+    ItemTooltip(rewards ? "Show one reward, with the blocks that compute it."
+            : actions   ? "Show one action, with the blocks that compute it."
+                        : "Show one group of the observation, with the blocks that compute it.");
 }
 
 void GraphEditorView::ApplySelectionRequests()
@@ -1718,7 +1740,7 @@ std::vector<GraphEditorView::BlockOffer> GraphEditorView::ObservationOffers() co
     {
         if (signal.kind == schema::SignalKind::Category || signal.kind == schema::SignalKind::Set) continue;
         BlockOffer offer;
-        offer.category = rewards ? MomentCategory(signal.name) : SignalCategory;
+        offer.category = MomentCategory(signal.name);
         offer.title = signal.name;
         offer.help = SignalText(signal);
         offer.signal = true;
@@ -1736,6 +1758,8 @@ std::vector<GraphEditorView::BlockOffer> GraphEditorView::ObservationOffers() co
         offer.output = true;
         offers.push_back(std::move(offer));
     }
+    // The game says which actions it has.
+    if (network_ == Network::Actions) return offers;
     BlockOffer group;
     group.category = rewards ? "Rewards" : "Observation";
     group.title = rewards ? "New reward" : "New group";
@@ -1919,7 +1943,7 @@ void GraphEditorView::DrawBlocksPage()
     {
         blocksScroll_ = ImGui::GetScrollY();
     }
-    if (offers.empty() && network_ == Network::Rewards) MutedWrapped(document_.ComputationRefusal().c_str());
+    if (offers.empty() && editor::IsComputation(network_)) MutedWrapped(document_.ComputationRefusal().c_str());
     for (OfferedCategory const& category : OfferedBlocks())
     {
         DrawCategoryTitle(category);
@@ -2700,10 +2724,12 @@ std::string GraphEditorView::ValidationText() const
     if (editor::IsComputation(*validation_.network))
     {
         bool const rewards = *validation_.network == Network::Rewards;
-        bool const group = validation_.node.find('.') != std::string::npos;
-        std::string const kind = !group ? "block " : rewards ? "reward " : "group ";
-        text = (*validation_.network != network_ ? std::string(rewards ? "Rewards, " : "Observation, ") + kind
-                   : !group ? "Block " : rewards ? "Reward " : "Group ") + editor::GroupName(validation_.node);
+        bool const actions = *validation_.network == Network::Actions;
+        bool const end = validation_.node.find('.') != std::string::npos;
+        std::string kind = !end ? "block " : rewards ? "reward " : actions ? "action " : "group ";
+        if (*validation_.network != network_) kind = (rewards ? "Rewards, " : actions ? "Actions, " : "Observation, ") + kind;
+        else kind.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(kind.front())));
+        text = kind + editor::GroupName(validation_.node);
     }
     else if (*validation_.network != network_)
     {
@@ -3038,6 +3064,7 @@ void GraphEditorView::SetTask(schema::TaskSchema task, std::string taskText)
         document_.FollowTask(std::move(taskText), game_);
         positionsStale_[NetworkIndex(Network::Observation)] = true;
         positionsStale_[NetworkIndex(Network::Rewards)] = true;
+        positionsStale_[NetworkIndex(Network::Actions)] = true;
     }
     Revalidate();
 }

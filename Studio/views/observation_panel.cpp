@@ -23,7 +23,7 @@ using editor::EditorNode;
 
 constexpr char SignalPrefix[] = "signal.";
 
-/** @brief The signal an input reads, or an empty text. In the rewards, it says when: "after.speed", "action.push". */
+/** @brief The signal an input reads, or an empty text. One that is not a signal of now says so: "after.speed", "action.push". */
 std::string SignalOf(EditorNode const& node)
 {
     auto const from = node.parameters.find("from");
@@ -37,6 +37,17 @@ schema::RewardChannel const* RewardOfGame(schema::TaskSchema const& game, Editor
     auto const found = std::find_if(game.rewards.begin(), game.rewards.end(),
         [&name](schema::RewardChannel const& reward) { return reward.name == name; });
     return found == game.rewards.end() ? nullptr : &*found;
+}
+
+/** @brief The continuous action a node stands for, or null. */
+schema::ActionGroup const* ActionOfGame(schema::TaskSchema const& game, EditorNode const& node)
+{
+    std::string const name = editor::GroupName(node.name);
+    auto const found = std::find_if(game.actions.begin(), game.actions.end(), [&name](schema::ActionGroup const& group) {
+        return group.head == schema::ActionHead::Gaussian
+            && std::find(group.componentNames.begin(), group.componentNames.end(), name) != group.componentNames.end();
+    });
+    return found == game.actions.end() ? nullptr : &*found;
 }
 
 /** @brief A weight in a few characters. */
@@ -86,6 +97,8 @@ std::string ObservationTitle(EditorNode const& node)
     if (node.type == editor::ComputedGroupType) return "Computed group";
     if (node.type == editor::GameRewardType) return "Given by the game";
     if (node.type == editor::ComputedRewardType) return "Reward";
+    if (node.type == editor::GameCommandType) return "Sent as decided";
+    if (node.type == editor::ComputedCommandType) return "Computed action";
     if (node.type == schema::ComputeTypeName(schema::ComputeType::Input)) return "Signal";
     editor::ComputeInfo const* const info = editor::FindComputation(node.type);
     return info != nullptr ? info->title : "unknown: " + node.type;
@@ -105,6 +118,11 @@ std::string ObservationNote(EditorNode const& node, schema::TaskSchema const& ga
         if (owned) return written != nullptr ? "weight " + NumberText(written->weight) : std::string();
         std::string const weight = editor::ConstantText(node, "weight");
         return "weight " + (weight.empty() ? "1" : editor::ShortConstantText(node, "weight"));
+    }
+    if (editor::IsCommand(node))
+    {
+        schema::ActionGroup const* const action = ActionOfGame(game, node);
+        return action != nullptr ? NumberText(action->lowerBound) + " to " + NumberText(action->upperBound) : "not an action of the game";
     }
     if (node.type != editor::GameGroupType) return {};
     schema::ObservationGroup const* const group = GroupOfGame(game, node);
@@ -177,6 +195,7 @@ std::optional<ObservationPanel::Edit> ObservationPanel::Draw(editor::GraphDocume
     ImGui::PushID(node.name.c_str());
     std::optional<Edit> edit;
     if (editor::IsReward(node)) edit = DrawReward(document, validation, game, node);
+    else if (editor::IsCommand(node)) edit = DrawCommand(document, validation, game, node);
     else if (editor::IsGroup(node)) edit = DrawGroup(document, validation, game, node);
     else if (node.type == schema::ComputeTypeName(schema::ComputeType::Input)) edit = DrawSignal(document.InputsOf(network), node);
     else if (node.type == schema::ComputeTypeName(schema::ComputeType::Select)) edit = DrawSelection(document, validation, node);
@@ -196,7 +215,7 @@ std::optional<ObservationPanel::Edit> ObservationPanel::DrawSignal(schema::Signa
             if (signal.kind == schema::SignalKind::Category || signal.kind == schema::SignalKind::Set) continue;
             if (ImGui::Selectable(signal.name.c_str(), signal.name == current) && signal.name != current)
             {
-                edit = Edit{"changed " + node.name, [network = network_, name = node.name, from = (network_ == editor::Network::Rewards ? "" : SignalPrefix) + signal.name](editor::GraphDocument& document) {
+                edit = Edit{"changed " + node.name, [network = network_, name = node.name, from = (signal.name.find('.') != std::string::npos ? "" : SignalPrefix) + signal.name](editor::GraphDocument& document) {
                     document.SetParameter(network, name, "from", from);
                 }};
             }
@@ -260,7 +279,7 @@ std::optional<ObservationPanel::Edit> ObservationPanel::DrawSelection(editor::Gr
     std::vector<editor::FeatureName> names;
     if (wire != nullptr)
     {
-        auto const& known = network_ == editor::Network::Rewards ? validation.rewardValues : validation.observationValues;
+        auto const& known = validation.ValuesOf(network_);
         auto const values = known.find(wire->source);
         if (values != known.end())
             for (std::size_t value = 0; value < values->second.size(); ++value)
@@ -332,6 +351,33 @@ std::optional<ObservationPanel::Edit> ObservationPanel::DrawReward(editor::Graph
     editor::EditorEdge const* const wire = WireOn(document.At(network_), node.name, editor::PointsPort);
     if (wire == nullptr) ImGui::TextColored(HealthColor(editor::Health::Watch), "reads nothing");
     else ImGui::TextColored(MutedText, "%s", SourceText(*wire, validation.rewardValues).c_str());
+    return edit;
+}
+
+std::optional<ObservationPanel::Edit> ObservationPanel::DrawCommand(editor::GraphDocument const& document,
+    editor::Validation const& validation, schema::TaskSchema const& game, EditorNode const& node)
+{
+    std::optional<Edit> edit;
+    std::string const action = editor::GroupName(node.name);
+    bool computed = node.type == editor::ComputedCommandType;
+    if (ImGui::Checkbox("Computed here", &computed))
+    {
+        edit = Edit{(computed ? "computes " : "gave back ") + action,
+            [name = node.name, computed](editor::GraphDocument& changed) { changed.ComputeCommand(name, computed); }};
+    }
+    Note("compute");
+    ItemTooltip("Off: the game receives what the policy decides.");
+    if (schema::ActionGroup const* const written = ActionOfGame(game, node))
+    {
+        ImGui::TextColored(MutedText, "Between %s and %s", NumberText(written->lowerBound).c_str(), NumberText(written->upperBound).c_str());
+        ItemTooltip(written->mapping == schema::ActionMapping::None ? "The bounds of task.json. A value beyond them goes to the game as it is."
+                                                                    : "The bounds of task.json: a value beyond them is brought back.");
+    }
+    if (node.type == editor::GameCommandType) return edit;
+    ImGui::Spacing();
+    editor::EditorEdge const* const wire = WireOn(document.At(network_), node.name, editor::CommandPort);
+    if (wire == nullptr) ImGui::TextColored(HealthColor(editor::Health::Watch), "reads nothing");
+    else ImGui::TextColored(MutedText, "%s", SourceText(*wire, validation.actionValues).c_str());
     return edit;
 }
 

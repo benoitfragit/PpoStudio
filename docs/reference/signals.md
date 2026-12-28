@@ -196,6 +196,7 @@ The `actions` of `compute.json` change what the game receives: a filter, a limit
 
 An input reads `action.<name>`, `previous.<name>`, `signal.<name>` or `episode.start`.
 
+- In Studio, Network then Actions draws them: "Computed here" in the settings of an action, then a wire to it.
 - `action` is what the policy decides, within its bounds. `command` is what the game receives, `previous` what it received the step before.
 - The learner keeps the action it drew. The command is brought within the bounds of `task.json`. A component without a command goes to the
   game as it is; a choice (a category, a decision) cannot be changed.
@@ -203,7 +204,7 @@ An input reads `action.<name>`, `previous.<name>`, `signal.<name>` or `episode.s
 - The observation can show `previous.<name>`: without it, the policy does not see what a filter remembers.
 - A model belongs to its commands, as to its observation. With `"actions"`, a teacher of the game and `ppokit-run export` are refused.
 
-Not yet: a set or the actions in Studio or in an exported header, images, Python games and `ppokit::host::Agent`. Each is refused with its reason.
+Not yet: a set in Studio, a set or the actions in an exported header, images, Python games and `ppokit::host::Agent`. Each is refused with its reason.
 
 ## The values of an episode
 

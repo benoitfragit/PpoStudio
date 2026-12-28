@@ -112,6 +112,11 @@ add_executable(PPOKitRewardDocumentTests editor/documents/reward_document_tests.
 target_link_libraries(PPOKitRewardDocumentTests PRIVATE PPOKit::Editor)
 target_compile_definitions(PPOKitRewardDocumentTests PRIVATE PPOKIT_COMPUTED_FIXTURE="${_fixtures}/computed")
 add_test(NAME PPOKitRewardDocumentTests COMMAND PPOKitRewardDocumentTests)
+# Its actions.
+add_executable(PPOKitActionDocumentTests editor/documents/action_document_tests.cpp)
+target_link_libraries(PPOKitActionDocumentTests PRIVATE PPOKit::Editor)
+target_compile_definitions(PPOKitActionDocumentTests PRIVATE PPOKIT_COMPUTED_FIXTURE="${_fixtures}/computed")
+add_test(NAME PPOKitActionDocumentTests COMMAND PPOKitActionDocumentTests)
 
 # The "team_critic" section made by choices: the same file and the same identity as written by hand.
 add_executable(PPOKitTeamCriticTests editor/documents/team_critic_tests.cpp)

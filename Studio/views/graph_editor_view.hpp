@@ -184,7 +184,7 @@ public:
      *        the canvas, with the block selected; its settings open when the problem names one of them.
      */
     void ShowProblem();
-    /** @brief Shows one group of the observation, or one reward, with the blocks that compute it; all of them for an empty name. */
+    /** @brief Shows one group of the observation, one reward or one action, with the blocks that compute it; all of them for an empty name. */
     void ShowGroup(std::string group);
     /** @brief The node of the group shown; empty when all are. */
     std::string const& ShownGroup() const noexcept { return shownGroups_[static_cast<std::size_t>(network_)]; }
@@ -359,9 +359,9 @@ private:
     bool PageExists(PanelPage const& page) const;
     /** @brief Every block the panel can add to the network shown. */
     std::vector<BlockOffer> Offers() const;
-    /** @brief The signals, the computations and a new group or reward; nothing when the game describes no signal. */
+    /** @brief The signals, the computations and, but for the actions, a new group or reward; nothing when the game describes no signal. */
     std::vector<BlockOffer> ObservationOffers() const;
-    /** @brief The choice of the group, or of the reward, shown, in the toolbar. */
+    /** @brief The choice of the group, of the reward or of the action shown, in the toolbar. */
     void DrawGroupChoice();
     /** @brief Finds the nodes that only serve other groups than the one shown. */
     void FindShown();
@@ -531,13 +531,13 @@ private:
     bool fileRemoved_ = false;
     editor::Validation validation_;
     /** @brief Each drawing has its own canvas. */
-    static constexpr std::size_t NetworkCount = 5;
+    static constexpr std::size_t NetworkCount = 6;
     editor::Network network_ = editor::Network::Actor;
     std::array<ImNodesEditorContext*, NetworkCount> contexts_{};
     /** @brief Positions must be pushed to imnodes (after open, add, undo...). */
-    std::array<bool, NetworkCount> positionsStale_{true, true, true, true, true};
+    std::array<bool, NetworkCount> positionsStale_{true, true, true, true, true, true};
     /** @brief Canvas zoom of each network (1 = 100 %). */
-    std::array<float, NetworkCount> zoom_{1.F, 1.F, 1.F, 1.F, 1.F};
+    std::array<float, NetworkCount> zoom_{1.F, 1.F, 1.F, 1.F, 1.F, 1.F};
     /** @brief Extent of the drawn nodes, in canvas units at 100 %, from the last frame. */
     struct Extent final
     {
@@ -547,7 +547,7 @@ private:
     };
     std::array<Extent, NetworkCount> extents_{};
     /** @brief A fit waits for the node sizes of the next frame. */
-    std::array<bool, NetworkCount> fitPending_{true, true, true, true, true};
+    std::array<bool, NetworkCount> fitPending_{true, true, true, true, true, true};
     /** @brief Frames drawn since positions were last pushed to imnodes. */
     std::array<int, NetworkCount> settledFrames_{};
     /** @brief Size and top left corner of the canvas in pixels, from the last frame. */
@@ -578,7 +578,7 @@ private:
     std::vector<PanelPage> pages_;
     TeamCriticPanel teamPanel_;
     ObservationPanel observationPanel_;
-    /** @brief The group, or the reward, shown alone in each drawing; empty for all. */
+    /** @brief The group, the reward or the action shown alone in each drawing; empty for all. */
     std::array<std::string, NetworkCount> shownGroups_;
     /** @brief One value per node of the network shown when some are hidden; empty otherwise. */
     std::vector<bool> hidden_;

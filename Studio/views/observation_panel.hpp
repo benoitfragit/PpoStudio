@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file studio/observation_panel.hpp
- * @brief The settings of a node of the observation or of the rewards, in the panel of the network editor.
- * @details Draws a signal, a computation, a group or a reward, and returns the change the user asked for; the editor applies
+ * @brief The settings of a node of the observation, of the rewards or of the actions, in the panel of the network editor.
+ * @details Draws a signal, a computation, a group, a reward or an action, and returns the change the user asked for; the editor applies
  * it, with its undo history. Drawing needs a current ImGui context, nothing else.
  */
 #pragma once
@@ -44,8 +44,8 @@ public:
 
     /**
      * @brief Draws the settings of `node`.
-     * @param game What the game writes: the groups and the rewards that can be given back to it.
-     * @param network Network::Observation or Network::Rewards, which holds `node`.
+     * @param game What the game writes: the groups and the rewards that can be given back to it, and the bounds of the actions.
+     * @param network The drawing that holds `node`.
      * @return Nothing when the user changed nothing in this frame.
      */
     std::optional<Edit> Draw(editor::GraphDocument const& document, editor::Validation const& validation,
@@ -60,6 +60,8 @@ private:
     std::optional<Edit> DrawGroup(editor::GraphDocument const& document, editor::Validation const& validation,
         schema::TaskSchema const& game, editor::EditorNode const& node);
     std::optional<Edit> DrawReward(editor::GraphDocument const& document, editor::Validation const& validation,
+        schema::TaskSchema const& game, editor::EditorNode const& node);
+    std::optional<Edit> DrawCommand(editor::GraphDocument const& document, editor::Validation const& validation,
         schema::TaskSchema const& game, editor::EditorNode const& node);
     std::optional<Edit> DrawFields(editor::GraphDocument const& document, editor::Validation const& validation,
         editor::EditorNode const& node);
