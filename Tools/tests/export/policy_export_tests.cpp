@@ -1017,6 +1017,45 @@ void SetsAndAttention(bool compiler)
         "sets: the presence of the entities and every set block are written");
 }
 
+/** @brief Sets whose columns are chosen: from an input (away from offset 0), from a layer, one column, the presence dropped. */
+constexpr char SetColumnsNetworks[] = R"({
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "own":      { "type": "input", "from": "observation.own" },
+      "tracks":   { "type": "input", "from": "observation.tracks" },
+      "mates":    { "type": "input", "from": "observation.mates" },
+      "place":    { "type": "select", "indices": [2, 0] },
+      "beside":   { "type": "select", "indices": [1, 1] },
+      "all":      { "type": "concat_sets" },
+      "encoded":  { "type": "entity_encoder", "width": 6, "activation": "tanh" },
+      "few":      { "type": "select", "indices": [5, 0, 3] },
+      "single":   { "type": "select", "indices": [1] },
+      "mean":     { "type": "masked_pool", "mode": "mean" },
+      "max":      { "type": "masked_pool", "mode": "max" },
+      "features": { "type": "concat" },
+      "move":     { "type": "gaussian_head" },
+      "fire":     { "type": "bernoulli_head" }
+    },
+    "edges": [ ["tracks", "place"], ["mates", "beside"], ["place", "all.in1"], ["beside", "all.in2"],
+               ["all", "encoded"], ["encoded", "few"], ["few", "mean"], ["few", "single"], ["single", "max"],
+               ["own", "features.in1"], ["mean", "features.in2"], ["max", "features.in3"],
+               ["features", "move"], ["features", "fire"] ]
+  },
+  "critic": {
+    "nodes": { "own": { "type": "input", "from": "observation.own" }, "value": { "type": "value" } },
+    "edges": [ ["own", "value"] ]
+  }
+})";
+
+void ColumnsOfSets(bool compiler)
+{
+    fs::path const project = WriteProject("set_columns_project", SetsTask, SetColumnsNetworks);
+    std::string const header = ProveSingle("set_columns", project, "columns", AsDrawn, compiler);
+    Check(Contains(header, "for (size_t entity = 0U; entity < 5U; ++entity) {"),
+        "columns of sets: every entity gives its chosen columns");
+}
+
 /** @brief The actions of ppokit_team_policy_act for teams whose agents are all present, agent after agent. */
 std::vector<float> PlayTeamLibrary(TestProject const& project, fs::path const& policyFile,
     std::vector<float> const& observations)
@@ -1168,6 +1207,7 @@ int main()
         EveryExportedBlock(compiler);
         ConvolutionsAndPooling(compiler);
         SetsAndAttention(compiler);
+        ColumnsOfSets(compiler);
         ActorOfATeam(compiler);
         BluePatrolAttention(compiler);
         WrongObservationsAreRefused(compiler);

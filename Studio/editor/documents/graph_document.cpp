@@ -84,7 +84,8 @@ std::vector<BlockInfo> MakeCatalog()
             "the run with a message.",
             Json{{"categories", 4}, {"width", 8}}},
         {BlockType::Concat, "Combine", "Concat", "Joins vectors end to end, in port order in1, in2...", Json::object()},
-        {BlockType::Select, "Combine", "Select", "Keeps some values of its input, in the order you choose.",
+        {BlockType::Select, "Combine", "Select",
+            "Keeps some values of its input, in the order you choose. On a set, keeps the same values of every entity.",
             Json{{"indices", Json::array({0})}}},
         {BlockType::Add, "Combine", "Add",
             "Sums vectors of the same width, value by value (ports in1, in2...). Use it for a residual "

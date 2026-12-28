@@ -404,6 +404,14 @@ std::string ShapeText(editor::Validation const& validation, Network network, std
     return shape == shapes.end() ? std::string() : graph::Describe(shape->second);
 }
 
+/** @brief Whether the last validation knows the output of `node` as a set (a select reads what it gives). */
+bool GivesASet(editor::Validation const& validation, Network network, std::string const& node)
+{
+    auto const& shapes = network == Network::Critic ? validation.criticShapes : validation.actorShapes;
+    auto const shape = shapes.find(node);
+    return network != Network::Observers && shape != shapes.end() && shape->second.kind == graph::SignalKind::Set;
+}
+
 /** @brief How to read the output of a node that lays it out ("8 filters x 36 positions"), or nothing. */
 std::string LayoutText(editor::Validation const& validation, Network network, std::string const& node)
 {
@@ -1087,7 +1095,9 @@ void GraphEditorView::DrawNode(std::size_t index)
         int const pin = InputPinBase + static_cast<int>(pins_.inputs.size());
         pins_.inputs.push_back({index, port, ImVec2()});
         // A set of entities is told by the shape of its pin (a square), not by a color.
-        bool const set = info != nullptr ? IsSetPort(info->type, port) : IsComponentSetPort(component, port);
+        bool const set = info == nullptr ? IsComponentSetPort(component, port)
+            : info->type == schema::BlockType::Select ? GivesASet(validation_, network_, node.name)
+                                                      : IsSetPort(info->type, port);
         ImNodes::PushColorStyle(ImNodesCol_Pin, PinColor(pin, index));
         ImNodes::BeginInputAttribute(pin, set ? ImNodesPinShape_QuadFilled : ImNodesPinShape_CircleFilled);
         bool const faultyPort = faulty && validation_.field == port;

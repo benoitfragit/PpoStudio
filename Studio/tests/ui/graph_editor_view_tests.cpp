@@ -1185,6 +1185,41 @@ void ChoosesValuesByName(HeadlessImGui& imgui)
     Check(imgui.FrameText(view).find("Indices") != std::string::npos, "an input without names keeps the field of numbers");
 }
 
+/** @brief A select on a set: its columns are chosen once, by name, and the node gives the same entities. */
+void ChoosesColumnsOfASet(HeadlessImGui& imgui)
+{
+    auto const task = schema::ParseTaskSchema(R"({ "schema": "ppokit.task/1", "name": "t", "namespace": "t",
+      "observation": { "own": { "fields": ["speed"] },
+                       "mates": { "set": { "capacity": 3, "mask": "last", "fields": ["north", "east", "speed", "present"] } } },
+      "actions": { "u": { "head": "gaussian", "names": ["x"], "bounds": [-1, 1], "map": "clip" } },
+      "rewards": { "r": { "weight": 1 } } })", "task.json");
+    editor::GraphDocument document;
+    auto const add = [&](Network network, schema::BlockType type, float x) { return document.AddNode(network, type, {x, 60}); };
+    std::string const mates = add(Network::Actor, schema::BlockType::Input, 40);
+    document.SetParameter(Network::Actor, mates, "from", "observation.mates");
+    std::string const select = add(Network::Actor, schema::BlockType::Select, 230);
+    std::string const pool = add(Network::Actor, schema::BlockType::MaskedPool, 420);
+    std::string const head = add(Network::Actor, schema::BlockType::GaussianHead, 610);
+    document.Connect(Network::Actor, mates, select, "");
+    document.Connect(Network::Actor, select, pool, "");
+    document.Connect(Network::Actor, pool, head, "");
+    std::string const own = add(Network::Critic, schema::BlockType::Input, 40);
+    document.SetParameter(Network::Critic, own, "from", "observation.own");
+    document.Connect(Network::Critic, own, add(Network::Critic, schema::BlockType::Value, 230), "");
+    studio::GraphEditorView view(task, std::move(document), {});
+    view.OpenSettings(select);
+    Settle(imgui, view);
+    Check(view.LastValidation().valid, "a select on a set is valid: " + view.ValidationText());
+    Click(imgui, view, view.SelectionPanel().BoxCenter("speed"));
+    Click(imgui, view, view.SelectionPanel().BoxCenter("north"));
+    Settle(imgui, view);
+    Check(view.Document().At(Network::Actor).nodes[1].parameters.at("indices").dump() == "[2]"
+            && view.LastValidation().actorShapes.at(select) == graph::Shape::Set(3, 1),
+        "its columns are chosen by name and its output is a set of the same entities");
+    Check(view.LastValidation().valid && imgui.FrameText(view).find("set[3 x 1]") != std::string::npos,
+        "the presence may be left out: " + view.ValidationText());
+}
+
 /**
  * @brief The Blocks panel: its families and its search; a block dropped on the canvas is
  *        added, dropped on a wire it is inserted between the two blocks; each is one undo step.
@@ -1496,6 +1531,7 @@ int main()
         ShowsTheProblem(imgui, blue);
         ChoosesTheTeamCritic(imgui);
         ChoosesValuesByName(imgui);
+        ChoosesColumnsOfASet(imgui);
         AddsBlocksFromThePanel(imgui, blue);
         NavigatesThePanel(imgui, blue);
         TracksUnsavedChanges(imgui, blue);

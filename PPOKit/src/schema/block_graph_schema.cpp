@@ -204,9 +204,13 @@ std::vector<std::string> PortsOf(BlockSpec const& block, std::size_t numberedPor
     return PortsOf(block.type, numberedPorts, block.keys);
 }
 
-/** @brief Kind each input port accepts: sets for encoders, pools and the attention set. */
-graph::SignalKind PortKind(BlockType type, std::size_t port) noexcept
+/** @brief Kind each input port accepts: sets for encoders, pools and the attention set; both (nothing) for select. */
+std::optional<graph::SignalKind> PortKind(BlockType type, std::size_t port) noexcept
 {
+    if (type == BlockType::Select)
+    {
+        return std::nullopt;
+    }
     bool const readsSet = type == BlockType::EntityEncoder || type == BlockType::MaskedPool
         || type == BlockType::ConcatSets || (type == BlockType::MaskedAttention && port >= 1)
         || type == BlockType::SetAttention; // block of blocks_extra.hpp
@@ -234,7 +238,7 @@ std::unique_ptr<graph::Node> ConstructNode(BlockSpec const& block, std::vector<g
         return std::make_unique<graph::ConcatNode>(widths);
     }
     case BlockType::Select:
-        return std::make_unique<graph::SelectNode>(inputs[0].width, block.indices);
+        return std::make_unique<graph::SelectNode>(inputs[0], block.indices);
     case BlockType::ConcatSets:
     {
         // The first set fixes the width; another width is reported on its port.
@@ -307,9 +311,10 @@ std::unique_ptr<graph::Node> MakeNode(BlockSpec const& block, std::vector<graph:
     // A component checks its ports itself, against its manifest.
     for (std::size_t port = 0; port < inputs.size() && block.type != BlockType::Component; ++port)
     {
-        if (inputs[port].kind != PortKind(block.type, port))
+        std::optional<graph::SignalKind> const accepted = PortKind(block.type, port);
+        if (accepted && inputs[port].kind != *accepted)
         {
-            bool const wantsSet = PortKind(block.type, port) == graph::SignalKind::Set;
+            bool const wantsSet = *accepted == graph::SignalKind::Set;
             throw PortError{port, std::string("expects a ") + (wantsSet ? "set" : "vector") + ", node '"
                     + sourceNames[port] + "' gives " + graph::Describe(inputs[port])};
         }
