@@ -29,12 +29,16 @@ and a missed qualification target because there were no wins.
 
 ## What the example trains against
 
-Duel uses the `practice` script in about 65% of games. In two thirds of those it
+Duel uses the `practice` script in about 75% of games. In two thirds of those it
 rotates moves, and in one third it repeats a single move. Both patterns use the same
-observation fields and scoring rules. In the other 35% of games the learner
+observation fields and scoring rules. In the other 25% of games the learner
 plays frozen versions of itself. Duel saves one every eight updates and keeps up to
 32, leaving room for the initial agent and all 25 snapshots of the first 200 updates.
 The original `default` script always rotates. Qualification still uses that rotation.
+
+The entropy coefficient of 0.05 encourages the agent to keep trying different moves
+during training. An agent that always plays the same move can win one of the three
+openings. Qualification uses deterministic moves and still requires all three wins.
 
 **Already trained an older copy?** Keep it with its original settings to resume.
 For the new training plan, open a fresh copy of the updated example including its

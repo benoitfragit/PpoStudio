@@ -2,6 +2,6 @@
   "schema": "ppokit.competition/1",
   "every": 8,
   "keep": 32,
-  "scripted": 0.65,
+  "scripted": 0.75,
   "script": "practice"
 }

@@ -105,20 +105,26 @@ with tempfile.TemporaryDirectory() as folder:
     check(matches(first)["starts"] == 32, "fresh run kept earlier matches")
     check(any((a / "archive").glob("*/opponents/*.ppokit")), "pool missing from archived run")
 
-    # Run the shipped example, including its real pool and training budget.
-    demo = root / "demo"
-    shutil.copytree(example, demo, ignore=shutil.ignore_patterns("checkpoints"))
-    command = json.loads((demo / "project.json").read_text())["program"]["train"]
+    command = json.loads((example / "project.json").read_text())["program"]["train"]
     check(command[:3] == ["train", "--project", "{project}"], "unexpected Duel command")
-    run(demo, "train", *command[3:])
-    state = matches(demo)
-    scripted = sum(state["script"].values())
-    check(0 < scripted < state["starts"] and len(state["history"]) > 1, "Duel needs both kinds of opponents")
-    run(demo, "eval")
-    result = json.loads((demo / "checkpoints/evaluation_qualification.json").read_text())
-    episodes = result["episodes"]
-    gate, = result["gates"]
-    check((gate["metric"], gate["comparison"], gate["threshold"]) == ("win.rate", ">=", 1),
-          "a partial win rate must not qualify")
-    check(sorted(e["seed"] % 3 for e in episodes) == [0, 1, 2], "test each script opening exactly once")
-    check(result["passed"] and all(e["return"] > 0 for e in episodes), "Duel must beat all three openings")
+    # Keep the shipped run intact. Seed 39 also reproduced a constant move on Linux.
+    for seed in (None, 39):
+        demo = root / ("demo" if seed is None else f"seed-{seed}")
+        shutil.copytree(example, demo, ignore=shutil.ignore_patterns("checkpoints"))
+        if seed is not None:
+            training = demo / "training.json"
+            settings = json.loads(training.read_text())
+            settings["ppo"]["seed"] = seed
+            training.write_text(json.dumps(settings))
+        run(demo, "train", *command[3:])
+        state = matches(demo)
+        scripted = sum(state["script"].values())
+        check(0 < scripted < state["starts"] and len(state["history"]) > 1, "Duel needs both kinds of opponents")
+        run(demo, "eval")
+        result = json.loads((demo / "checkpoints/evaluation_qualification.json").read_text())
+        episodes = result["episodes"]
+        gate, = result["gates"]
+        check((gate["metric"], gate["comparison"], gate["threshold"]) == ("win.rate", ">=", 1),
+              "a partial win rate must not qualify")
+        check(sorted(e["seed"] % 3 for e in episodes) == [0, 1, 2], "test each script opening exactly once")
+        check(result["passed"] and all(e["return"] > 0 for e in episodes), "Duel must beat all three openings")
