@@ -15,6 +15,7 @@
  * guides/training-stability.md on the website. CopyProject, the copy of a project, is shared with `bench`.
  */
 #include "ppokit_run_tools.hpp"
+#include "onnx_exchange.hpp"
 #include "demonstration_tools.hpp"
 
 #include "ppokit/editor/imitation_progress.hpp"
@@ -28,6 +29,7 @@
 #include "ppokit/component/native_module.hpp"
 #include "ppokit/editor/curriculum_document.hpp"
 #include "ppokit/editor/number_text.hpp"
+#include "ppokit/editor/export_session.hpp"
 #include "ppokit/editor/process.hpp"
 #include "ppokit/editor/program_failure.hpp"
 #include "ppokit/editor/reward_analyzer.hpp"
@@ -2529,60 +2531,41 @@ std::vector<std::string> SuiteNames(schema::Project const& project)
     return names;
 }
 
-/** @brief The policy file of the project's BEST (the first suite that has one), or an empty path. */
-fs::path BestPolicyOf(schema::Project const& project)
+struct SelectedPolicy final
 {
-    for (std::string const& suite : SuiteNames(project))
+    fs::path file;
+    std::string digest; // empty for an explicit snapshot or legacy LATEST with no manifest
+};
+
+/** @brief Both exports use the first suite with a BEST in file-name order, then LATEST. */
+SelectedPolicy ExportedPolicy(schema::Project const& project, std::string const& model, fs::path const& policy)
+{
+    if (!policy.empty()) return {project.root / policy, {}};
+    if (model != LatestRole)
     {
-        if (std::optional<eval::BestRecord> const best = eval::ReadBest(project.Checkpoints(), suite))
+        for (auto const& suite : SuiteNames(project))
         {
-            return best->policy;
+            if (auto const best = eval::ReadBest(project.Checkpoints(), suite))
+                return {best->policy, best->sha256};
         }
+        if (model == BestRole)
+            throw std::runtime_error("no BEST policy yet in " + (project.Checkpoints() / "best").string()
+                + ": evaluate a training first, or export --model LATEST");
     }
-    return {};
+    return {project.TrainingPolicy(), {}};
 }
 
-/**
- * @brief The policy file `export` reads: --policy FILE (relative to the project), --model BEST
- *        or LATEST, and by default the BEST when the project has one, else the latest policy.
- */
-fs::path ExportedPolicy(schema::Project const& project, std::string const& model, fs::path const& policy)
-{
-    if (!policy.empty())
-    {
-        return policy.is_absolute() ? policy : project.root / policy;
-    }
-    if (model == LatestRole)
-    {
-        return project.TrainingPolicy();
-    }
-    fs::path const best = BestPolicyOf(project);
-    if (!best.empty())
-    {
-        return best;
-    }
-    if (model == BestRole)
-    {
-        throw std::runtime_error("no BEST policy yet in " + (project.Checkpoints() / "best").string()
-            + ": evaluate a training first, or export --model LATEST");
-    }
-    return project.TrainingPolicy();
-}
-
-/**
- * @brief Refuses the latest policy of the project when it is not the one its training saved, as play and eval do.
- * @details A BEST is compared with its record when it is read; any other file has nothing to be compared with.
- */
-void RequirePublishedPolicy(schema::Project const& project, fs::path const& policy)
+/** @brief Refuse an unpublished LATEST and retain its digest for the snapshot actually exported. */
+void RequirePublishedPolicy(schema::Project const& project, SelectedPolicy& policy)
 {
     fs::path const latest = project.TrainingPolicy();
-    if (!fs::is_regular_file(latest) || !fs::equivalent(policy, latest)) return;
-    runtime::ReadPublished(project, TrainingOutputs(project), [&project, &latest] {
+    if (!fs::is_regular_file(latest) || !fs::equivalent(policy.file, latest)) return;
+    runtime::ReadPublished(project, TrainingOutputs(project), [&project, &latest, &policy] {
         auto const generation = runtime::ReadPublicationManifest(project);
-        if (generation && artifacts::Sha256OfFile(latest) != generation->policyDigest)
-        {
+        if (!generation) return;
+        if (artifacts::Sha256OfFile(latest) != generation->policyDigest)
             throw std::runtime_error("generation digest mismatch for " + latest.string());
-        }
+        policy.digest = generation->policyDigest;
     });
 }
 
@@ -2612,35 +2595,49 @@ void RequireOwnExport(fs::path const& path)
     }
 }
 
-int Export(int argc, char** argv)
+int ExchangePolicy(int argc, char** argv)
 {
+    std::string const command = argv[1];
+    bool const importing = command == "import-onnx";
+    bool const c99 = command == "export";
     fs::path folder;
     fs::path output;
+    fs::path input;
     fs::path policy;
     std::string model;
     std::string prefix;
+    std::set<std::string> seen;
     for (int index = 2; index < argc; ++index)
     {
         std::string const argument = argv[index];
-        if (argument == "--project") folder = Value(argc, argv, index, argument);
-        else if (argument == "--output") output = Value(argc, argv, index, argument);
-        else if (argument == "--policy") policy = Value(argc, argv, index, argument);
-        else if (argument == "--model") model = Value(argc, argv, index, argument);
-        else if (argument == "--name") prefix = Value(argc, argv, index, argument);
+        if (!c99 && !seen.insert(argument).second) throw ToolUsageError("repeated argument " + argument);
+        auto const value = [&] { return Value(argc, argv, index, argument); };
+        if (argument == "--project") folder = fs::u8path(value());
+        else if (argument == "--output") output = fs::u8path(value());
+        else if (importing && argument == "--input") input = fs::u8path(value());
+        else if (!importing && argument == "--policy") policy = fs::u8path(value());
+        else if (!importing && argument == "--model") model = value();
+        else if (c99 && argument == "--name") prefix = value();
         else throw ToolUsageError("unknown argument '" + argument + "'");
     }
-    if (folder.empty() || output.empty())
+    if (folder.empty() || output.empty() || (importing && input.empty()))
     {
+        if (importing) throw ToolUsageError("import-onnx requires --project DIR --input FILE.onnx --output FILE.ppokit");
+        if (!c99) throw ToolUsageError("export-onnx requires --project DIR --output FILE.onnx");
         throw ToolUsageError("export requires --project DIR and --output FILE.h");
     }
-    if (!model.empty() && !policy.empty())
+    if (!c99)
     {
-        throw ToolUsageError("export takes --model or --policy, not both");
+        std::string const suffix = importing ? ".ppokit" : ".onnx";
+        if (!output.has_extension()) output += suffix;
+        if (UpperCase(output.extension().u8string()) != UpperCase(suffix))
+            throw ToolUsageError("choose a new " + suffix + " file for --output");
+        if ((seen.count("--model") && model.empty()) || (seen.count("--policy") && policy.empty()))
+            throw ToolUsageError("choose --model LATEST, --model BEST or --policy FILE");
     }
+    if (!model.empty() && !policy.empty()) throw ToolUsageError(command + " takes --model or --policy, not both");
     if (!model.empty() && model != BestRole && model != LatestRole)
-    {
-        throw ToolUsageError("export --model is BEST or LATEST");
-    }
+        throw ToolUsageError(command + " --model is BEST or LATEST");
     schema::Project const project = schema::LoadProject(folder);
     // Component libraries of network.json (the Visualiseurs) may be registered by the build.
     component::SetKnownModules(KnownPrograms());
@@ -2666,12 +2663,27 @@ int Export(int argc, char** argv)
         setup.settings = plan.Settings();
         setup.sequenceLength = plan.SequenceLength();
     }
-    setup.policyFile = ExportedPolicy(project, model, policy);
+    if (!c99) editor::RequireOnnxDestination(project, output);
+    if (importing)
+    {
+        auto const report = onnx::Import(setup, input, output);
+        std::cout << report << "\nSaved " << output.u8string() << ".\n";
+        return 0;
+    }
+    auto selected = ExportedPolicy(project, model, policy);
+    setup.policyFile = selected.file;
     if (!fs::is_regular_file(setup.policyFile))
     {
         throw std::runtime_error("no policy at " + setup.policyFile.string() + ": train the project first");
     }
-    RequirePublishedPolicy(project, setup.policyFile);
+    RequirePublishedPolicy(project, selected);
+    if (!c99)
+    {
+        auto const report = onnx::Export(setup, output, selected.digest);
+        std::cout << report << "\nSaved " << output.u8string() << " (" << task.observation.size
+                  << " observations, " << task.actionSize << (task.actionSize == 1 ? " action" : " actions") << ").\n";
+        return 0;
+    }
     setup.prefix = prefix.empty() ? std::string(DefaultPolicyExportPrefix) : prefix;
     fs::path const stem = output.parent_path() / output.stem();
     fs::path test = stem;
@@ -2915,6 +2927,7 @@ bool IsTool(int argc, char** argv)
     if (argc < 2) return false;
     std::string const command = argv[1];
     return command == "check" || command == "compare" || command == "rewards" || command == "report" || command == "sweep" || command == "export"
+        || command == "export-onnx" || command == "import-onnx"
         || command == "tune" || command == "xray-shift" || command == "xray-audit" || command == "demonstrations";
 }
 
@@ -2925,7 +2938,7 @@ int RunTool(int argc, char** argv)
     if (command == "rewards") return Rewards(argc, argv);
     if (command == "compare") return Compare(argc, argv);
     if (command == "report") return Report(argc, argv);
-    if (command == "export") return Export(argc, argv);
+    if (command == "export" || command == "export-onnx" || command == "import-onnx") return ExchangePolicy(argc, argv);
     if (command == "xray-audit") return XrayAuditCommand(argc, argv);
     if (command == "xray-shift") return XrayShift(argc, argv);
     if (command == "tune") return Tune(argc, argv);
@@ -2946,6 +2959,8 @@ void PrintToolUsage(std::ostream& stream)
               "ppokit-run report (--project DIR [--journal FILE] | --journal FILE) [--output FILE.html]\n"
               "ppokit-run sweep --project DIR --spec FILE [--parallel N] [--resume]\n"
               "ppokit-run export --project DIR --output FILE.h [--model BEST|LATEST | --policy FILE] [--name PREFIX]\n"
+              "ppokit-run export-onnx --project DIR --output FILE.onnx [--model BEST|LATEST | --policy FILE]\n"
+              "ppokit-run import-onnx --project DIR --input FILE.onnx --output FILE.ppokit\n"
               "ppokit-run tune --project DIR [--budget-updates N] [--parallel P] [--seeds S] [--suite NAME] [--rank-by METRIC]\n"
               "ppokit-run tune --project DIR --apply\n"
               "ppokit-run demonstrations --project DIR\n";

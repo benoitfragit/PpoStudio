@@ -274,8 +274,16 @@ int Run()
 
         Check(Has(empty, "Export C99"), "Export is available even without a suite");
         Click(view, nullptr, view.LastHotspots().exportC99);
-        Check(view.TakeExportRequest() && !view.TakeExportRequest() && !view.Dirty(),
+        using Action = ppokit::editor::ExportAction;
+        Check(view.TakeExportRequest() == Action::ExportC99 && !view.TakeExportRequest() && !view.Dirty(),
             "a click requests an export once without editing the project");
+        Check(Has(empty, "Export ONNX") && Has(empty, "Import ONNX"), "both ONNX directions need no suite");
+        Click(view, nullptr, view.LastHotspots().exportOnnx);
+        Check(view.TakeExportRequest() == Action::ExportOnnx && !view.TakeExportRequest() && !view.Dirty(),
+            "ONNX export is a one-shot request");
+        Click(view, nullptr, view.LastHotspots().importOnnx);
+        Check(view.TakeExportRequest() == Action::ImportOnnx && !view.TakeExportRequest() && !view.Dirty(),
+            "ONNX import leaves the project untouched");
         Click(view, nullptr, view.LastHotspots().addSuite);
         Check(view.Document().Suites().size() == 1, "\"+ Add suite\" adds a suite");
         Check(view.Document().Suites().front().gates.front().metric == "success_rate",

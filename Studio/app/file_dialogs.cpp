@@ -155,6 +155,11 @@ std::optional<std::filesystem::path> PickPolicy(std::filesystem::path const& sta
     return PickFile(start, L"Choose a trained actor", {L"PPOKit policies (*.ppokit)", L"*.ppokit"});
 }
 
+std::optional<std::filesystem::path> PickOnnx(std::filesystem::path const& start)
+{
+    return PickFile(start, L"Import an ONNX actor", {L"ONNX models (*.onnx)", L"*.onnx"});
+}
+
 #else
 
 bool NativeDialogsAvailable() noexcept
@@ -168,6 +173,11 @@ std::optional<std::filesystem::path> PickFolder(std::filesystem::path const&, wc
 }
 
 std::optional<std::filesystem::path> PickPolicy(std::filesystem::path const&)
+{
+    return std::nullopt;
+}
+
+std::optional<std::filesystem::path> PickOnnx(std::filesystem::path const&)
 {
     return std::nullopt;
 }

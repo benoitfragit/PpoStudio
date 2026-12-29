@@ -151,19 +151,37 @@ void OpenExport(studio::StudioApp& app)
         style.FontScaleDpi = dpi;
         Frame(app);
         Frame(app);
-        Click(app, app.Project()->Evaluation()->LastHotspots().exportC99);
-        Frame(app);
-        auto const* dialog = ImGui::FindWindowByName("Export C99");
-        auto& io = ImGui::GetIO();
-        Check(dialog && dialog->Active && dialog->Size.x <= io.DisplaySize.x && dialog->Size.y <= io.DisplaySize.y,
-            "Evaluation opens Export C99 within the window");
-        io.AddKeyEvent(ImGuiKey_Escape, true);
-        Frame(app);
-        io.AddKeyEvent(ImGuiKey_Escape, false);
-        Frame(app);
-        Check(dialog && !dialog->Active && !app.Project()->Unsaved(), "Escape closes without changing the project");
+        auto const checkDialog = [&](ImVec2 button, char const* title) {
+            Click(app, button);
+            Frame(app);
+            auto const* dialog = ImGui::FindWindowByName(title);
+            auto& io = ImGui::GetIO();
+            Check(dialog && dialog->Active && dialog->Size.x <= io.DisplaySize.x && dialog->Size.y <= io.DisplaySize.y,
+                std::string("Evaluation opens ") + title + " within the window");
+            io.AddKeyEvent(ImGuiKey_Escape, true);
+            Frame(app);
+            io.AddKeyEvent(ImGuiKey_Escape, false);
+            Frame(app);
+            Check(dialog && !dialog->Active && !app.Project()->Unsaved(), "Escape closes without changing the project");
+        };
+        auto const buttons = app.Project()->Evaluation()->LastHotspots();
+        checkDialog(buttons.exportC99, "Export C99");
+        checkDialog(buttons.exportOnnx, "Export ONNX");
+        checkDialog(buttons.importOnnx, "Import ONNX");
     }
     style.FontScaleDpi = original;
+}
+
+void CheckPolicyFile(editor::ExportSession& job, fs::path const& project, editor::ExportRequest const& request)
+{
+    job.Start(PPOKIT_RUN_PROGRAM, project, request);
+    auto const limit = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (job.Busy() && std::chrono::steady_clock::now() < limit)
+    {
+        job.Poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    Check(!job.Busy(), "policy check completes");
 }
 
 /** @brief Exercise the export workflow on the trained demo, without another training. */
@@ -176,16 +194,7 @@ void ExportPong(fs::path const& project, fs::path const& destination)
     request.prefix = "pong";
     request.source = editor::ExportSource::Best;
     request.verify = !job.Compiler().empty();
-    auto const run = [&] {
-        job.Start(PPOKIT_RUN_PROGRAM, project, request);
-        auto const limit = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-        while (job.Busy() && std::chrono::steady_clock::now() < limit)
-        {
-            job.Poll();
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
-        Check(!job.Busy(), "export completes");
-    };
+    auto const run = [&] { CheckPolicyFile(job, project, request); };
     fs::path const header = destination / "paddle.h";
     fs::path const test = destination / "paddle_test.c";
     fs::path const report = destination / "paddle_report.md";
@@ -254,6 +263,175 @@ void ExportPong(fs::path const& project, fs::path const& destination)
     job.Start(PPOKIT_RUN_PROGRAM, project, request);
     job.Cancel();
     Check(!job.Ready() && !job.Busy(), "cancel while running");
+}
+
+/** @brief Slot names are reserved even when training has never published a file. */
+void ManagedDestinations(fs::path const& project, fs::path const& onnx)
+{
+    auto guarded = schema::LoadProject(project);
+    guarded.manifestName = "guarded.json";
+    guarded.checkpointRoot = "run storage";
+    guarded.trainingPolicy = "reserved/train.ppokit";
+    guarded.trainingCheckpoint = "reserved/latest.ppokit";
+    guarded.policyCheckpoint = "reserved/deployed.ppokit";
+    schema::SaveProject(guarded);
+
+    editor::ExportSession job;
+    editor::ExportRequest request;
+    request.action = editor::ExportAction::ImportOnnx;
+    request.onnx = onnx.lexically_relative(project);
+    for (auto const& path : {guarded.Checkpoints() / "best/unused.ppokit", guarded.TrainingPolicy(),
+             guarded.LatestCheckpoint(), guarded.Policy()})
+    {
+        request.destination = path.parent_path();
+        request.name = path.stem().u8string();
+        job.Start(PPOKIT_RUN_PROGRAM, guarded.Manifest(), request);
+        Check(!job.Busy() && !fs::exists(request.destination) && job.Log().find("reserved for project checkpoints") != std::string::npos,
+            "refuse the managed destination before creating a folder: " + path.u8string());
+    }
+
+    request.destination = "run storage copy";
+    request.name = "restored";
+    CheckPolicyFile(job, guarded.Manifest(), request);
+    Check(job.Ready(), "a sibling with the same prefix can hold a policy: " + job.Log());
+    guarded.trainingPolicy = "run storage copy/restored.ppokit";
+    schema::SaveProject(guarded);
+    job.Save();
+    Check(job.Ready() && !fs::exists(guarded.TrainingPolicy())
+            && job.Log().find("reserved for project checkpoints") != std::string::npos,
+        "Save rechecks the project's current checkpoint names");
+    job.Cancel();
+    // Creating the missing target would silently install a new training policy.
+    // Some Windows configurations disallow symlink creation without elevation.
+    std::error_code error;
+    fs::create_symlink("missing.ppokit", guarded.TrainingPolicy(), error);
+    if (!error)
+    {
+        request.name = "missing";
+        job.Start(PPOKIT_RUN_PROGRAM, guarded.Manifest(), request);
+        Check(!job.Busy() && !fs::exists(guarded.TrainingPolicy())
+                && job.Log().find("broken checkpoint link") != std::string::npos,
+            "a dangling training-policy symlink cannot be filled through its target");
+        fs::remove(guarded.TrainingPolicy());
+    }
+    fs::remove(guarded.Manifest());
+}
+
+/** @brief Round trip through the same ppokit-run and temporary files as the two ONNX dialogs. */
+void OnnxPong(fs::path const& project)
+{
+    auto const latest = schema::LoadProject(project).TrainingPolicy();
+    auto const before = ReadText(latest);
+    editor::ExportSession job;
+    editor::ExportRequest request;
+    request.action = editor::ExportAction::ExportOnnx;
+    request.destination = "ONNX files";
+    request.name = "paddle.onnx";
+    request.prefix.clear();
+    request.verify = true; // C options are ignored in both ONNX directions.
+    auto const run = [&] { CheckPolicyFile(job, project, request); };
+    fs::path const onnx = project / request.destination / request.name;
+    run();
+    Check(job.Ready() && !fs::exists(onnx), "LATEST stays private until Save: " + job.Log());
+    Check(!job.Log().empty() && job.Log().find(".ppokit-export-") == std::string::npos,
+        "the panel keeps the ONNX report without advertising the temporary file");
+    job.Save();
+    Check(job.Saved() && fs::is_regular_file(onnx) && fs::equivalent(job.OutputFile(), onnx),
+        "one ONNX file, no duplicate extension: " + job.Log());
+    if (!job.Saved()) return;
+    auto const model = ReadText(onnx);
+    ManagedDestinations(project, onnx);
+    run();
+    Check(!job.Ready() && ReadText(onnx) == model, "export cannot replace a model");
+
+    request.action = editor::ExportAction::ImportOnnx;
+    request.name = "restored";
+    auto const policy = onnx.parent_path() / "restored.ppokit";
+    run();
+    Check(!job.Ready() && job.Log().find("Choose an ONNX file") != std::string::npos, "import needs an ONNX file");
+    request.onnx = latest;
+    run();
+    Check(!job.Ready() && !fs::exists(policy), "a policy is not an ONNX model");
+    request.onnx = request.destination / onnx.filename();
+    run();
+    Check(job.Ready() && !fs::exists(policy), "project-relative ONNX input: " + job.Log());
+    job.Cancel();
+    job.Save();
+    Check(!job.Saved() && !fs::exists(policy), "cancel discards an import");
+    run();
+    std::ofstream(policy) << "mine";
+    job.Save();
+    Check(job.Ready() && ReadText(policy) == "mine", "import refuses a late name collision");
+    fs::remove(policy);
+    job.Save();
+    Check(job.Saved() && !before.empty() && ReadText(policy) == before
+            && ReadText(latest) == before && ReadText(onnx) == model,
+        "retry restores the original policy bytes and leaves both inputs untouched: " + job.Log());
+    request.action = editor::ExportAction::ExportOnnx;
+    request.source = editor::ExportSource::File;
+    request.policy = policy;
+    run();
+    Check(job.Ready(), "the imported policy can be exported again: " + job.Log());
+    job.Cancel();
+    request.source = editor::ExportSource::Best;
+    run();
+    Check(job.Ready(), "BEST to ONNX: " + job.Log());
+    job.Cancel();
+    for (auto const& entry : fs::directory_iterator(onnx.parent_path()))
+        Check(entry.path() == policy || entry.path() == onnx, "no temporary files or C companions left behind");
+}
+
+/** @brief Exercise the default paths, typed input and explicit Play selection in the actual modals. */
+void OnnxDialogs(studio::StudioApp& app, fs::path const& project)
+{
+    if (!app.Project() || !app.Project()->Evaluation()) return;
+    Frame(app);
+    Frame(app);
+    auto const convert = [&](ImVec2 button, char const* title, char const* input, fs::path const& output) {
+        Click(app, button);
+        Frame(app);
+        auto* dialog = ImGui::FindWindowByName(title);
+        if (!dialog || !dialog->Active) return false;
+        auto const activate = [&](char const* label) {
+            ImGui::ActivateItemByID(dialog->GetID(label));
+            Frame(app);
+        };
+        if (input)
+        {
+            activate("##onnx");
+            ImGui::GetIO().AddInputCharactersUTF8(input);
+            Frame(app);
+            activate("Use last export");
+        }
+        activate("Check compatibility");
+        auto const limit = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        while (!fs::is_regular_file(output) && std::chrono::steady_clock::now() < limit)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            activate("Save file");
+        }
+        if (!fs::is_regular_file(output)) return false;
+        Frame(app);
+        if (input)
+        {
+            Check(app.Project()->Launching().inference.role.empty(), "import alone leaves Play unchanged");
+            activate("Use for Play");
+        }
+        activate("Close");
+        Frame(app);
+        return !dialog->Active && !app.Project()->Unsaved();
+    };
+    auto const buttons = app.Project()->Evaluation()->LastHotspots();
+    Check(convert(buttons.exportOnnx, "Export ONNX", nullptr, project / "export/agent.onnx"),
+        "Export ONNX saves the default model");
+    auto const policy = project / "import/agent.ppokit";
+    Check(convert(buttons.importOnnx, "Import ONNX", "missing.onnx", policy),
+        "Use last export replaces the typed path with the saved model and imports it");
+    auto const& settings = app.Project()->Launching();
+    auto const args = settings.Arguments(schema::ProjectCommand::Inference, {"play"});
+    Check(args.size() == 3 && args[1] == "--policy" && fs::equivalent(fs::u8path(args[2]), policy)
+            && settings.evaluation.role.empty() && !app.Project()->Running(),
+        "Use for Play selects the imported policy without starting a run or changing evaluation");
 }
 
 /** @brief A Stop during the training is obeyed: the best agent does not start playing. */
@@ -488,6 +666,8 @@ int Run(fs::path const& root)
         LearnsThenPlays(app, folder, "first click");
         OpenExport(app);
         ExportPong(folder, root / "export C99");
+        OnnxPong(folder);
+        OnnxDialogs(app, folder);
     }
     {
         // An installed studio: the libraries are in the Pong example, and no registry names them.

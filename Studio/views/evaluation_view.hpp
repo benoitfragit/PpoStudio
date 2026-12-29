@@ -26,6 +26,7 @@
 
 #include "ppokit/editor/evaluation_document.hpp"
 #include "ppokit/editor/evaluation_episodes.hpp"
+#include "ppokit/editor/export_session.hpp"
 #include "ppokit/eval/best_store.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/schema/policy_reference.hpp"
@@ -72,7 +73,7 @@ public:
     void OfferRecording(std::string reason);
     bool TakeRecordingRequest() noexcept;
     /** @brief The project owns the export dialog independently of suite changes. */
-    bool TakeExportRequest() noexcept;
+    std::optional<editor::ExportAction> TakeExportRequest() noexcept;
     /** @brief Name of the suite shown, which "Evaluate now" plays; empty without a suite. */
     std::string SelectedSuite() const;
     /** @brief Shows the suite of this name, if there is one. */
@@ -109,7 +110,11 @@ public:
         ImVec2 firstWatch;
         ImVec2 record;
         ImVec2 exportC99;
+        ImVec2 exportOnnx;
+        ImVec2 importOnnx;
     };
+    /** @brief Also available when the project's evaluation suites cannot be read. */
+    static std::optional<editor::ExportAction> DrawExportButtons(Hotspots* afterTabs = nullptr);
     Hotspots const& LastHotspots() const noexcept { return hotspots_; }
 
 private:
@@ -176,7 +181,7 @@ private:
     editor::EvaluationDocument document_;
     SuiteChange suiteChange_ = SuiteChange::None;
     bool metricsAsked_ = false;
-    bool exportAsked_ = false;
+    std::optional<editor::ExportAction> exportAsked_;
     std::filesystem::path checkpoints_;
     std::size_t selected_ = 0;
     std::string status_;

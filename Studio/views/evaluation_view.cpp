@@ -290,9 +290,9 @@ bool EvaluationView::TakeRecordingRequest() noexcept
     return std::exchange(recordingRequested_, false);
 }
 
-bool EvaluationView::TakeExportRequest() noexcept
+std::optional<editor::ExportAction> EvaluationView::TakeExportRequest() noexcept
 {
-    return std::exchange(exportAsked_, false);
+    return std::exchange(exportAsked_, std::nullopt);
 }
 
 std::string EvaluationView::SelectedSuite() const
@@ -409,11 +409,28 @@ void EvaluationView::DrawSuiteTabs()
     hotspots_.addSuite = ItemCenter();
     ImGui::EndDisabled();
     ItemTooltip("Ten seeds, one episode each. Choose what an agent must reach to pass.");
-    ContinueLine(ImGui::CalcTextSize("Export C99").x + style.FramePadding.x * 2.F);
-    if (ImGui::Button("Export C99")) exportAsked_ = true;
-    hotspots_.exportC99 = ItemCenter();
-    ItemTooltip("Check and save a trained actor, its C test and a memory and computation report.");
+    if (auto const action = DrawExportButtons(&hotspots_)) exportAsked_ = action;
     ImGui::Spacing();
+}
+
+std::optional<editor::ExportAction> EvaluationView::DrawExportButtons(Hotspots* afterTabs)
+{
+    using Action = editor::ExportAction;
+    std::optional<Action> selected;
+    auto const button = [&](char const* label, Action action, ImVec2 Hotspots::*center, char const* help) {
+        if (afterTabs || action != Action::ExportC99)
+            ContinueLine(ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.F);
+        if (ImGui::Button(label)) selected = action;
+        if (afterTabs) afterTabs->*center = ItemCenter();
+        ItemTooltip(help);
+    };
+    button("Export C99", Action::ExportC99, &Hotspots::exportC99,
+        "Check and save a trained actor, its C test and a memory and computation report.");
+    button("Export ONNX", Action::ExportOnnx, &Hotspots::exportOnnx,
+        "Save a trained actor as an ONNX model for inference.");
+    button("Import ONNX", Action::ImportOnnx, &Hotspots::importOnnx,
+        "Check an ONNX model against this project and save a separate PPOKit policy.");
+    return selected;
 }
 
 void EvaluationView::DrawResults(editor::EditableSuite const& suite, runtime::RunLog const* journal)

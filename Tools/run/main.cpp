@@ -721,7 +721,9 @@ void PrintUsage(std::ostream& stream)
               "  xray-shift  see how decisions change when one input moves\n"
               "  bench       where the time goes\n"
               "  transfer    start from the weights of another project\n"
-              "  export      the trained agent as one C header\n\n";
+              "  export      the trained agent as one C header\n"
+              "  export-onnx save the trained actor as a standalone ONNX model\n"
+              "  import-onnx create a new policy from a compatible ONNX model\n\n";
     stream << "ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N] [--fresh | --resume] [--until-passed SUITE]\n"
               "                 [--evaluate-every N] [--max-seconds S] [--threads auto|N] [--probe-every N] [--reward-weights FILE]\n"
               "                 [--team-diagnostics-every N [--team-roles A,B] [--team-identities X,Y]]\n"
