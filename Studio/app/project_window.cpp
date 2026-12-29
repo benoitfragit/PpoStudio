@@ -3679,6 +3679,26 @@ void ProjectWindow::DrawTask()
         // Without a task the first line of the view says why (DrawSectionIssues).
         if (task_)
         {
+            if (TrainsWithRunner() && !project_.HasDeclaredCurriculum())
+            {
+                ImGui::BeginDisabled(ConfigurationLocked());
+                if (ImGui::Button("Create curriculum"))
+                {
+                    try
+                    {
+                        editor::CreateCurriculum(project_, *task_, projectOnDisk_);
+                        projectOnDisk_ = editor::TextsOnDisk({project_.Manifest()});
+                        OpenCurriculum();
+                        Report("Curriculum created and enabled. Check the first stage before training.", false);
+                    }
+                    catch (std::exception const& error)
+                    {
+                        Report(std::string("Cannot create curriculum: ") + error.what(), true);
+                    }
+                }
+                ItemTooltip("Create and enable a plan with one stage. The environment must support stages.");
+                ImGui::EndDisabled();
+            }
             DrawTaskObservation();
             DrawActionKinds();
         }
