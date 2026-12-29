@@ -5,6 +5,7 @@
  */
 #pragma once
 
+#include "competition_panel.hpp"
 #include "ppokit/schema/policy_reference.hpp"
 #include "ppokit/schema/project.hpp"
 
@@ -85,6 +86,7 @@ struct LaunchSettings final
 private:
     /** @brief The train command of the project keeps a history itself: unchecking the box then removes it. */
     bool projectHistory_ = false;
+    CompetitionPanel competition_;
     bool offerProbes_ = false;
     std::size_t teamSlots_ = 0;
     void DrawTeamDiagnostics();

@@ -104,6 +104,7 @@
 #include "ppokit/editor/curriculum_document.hpp"
 #include "ppokit/editor/imitation_progress.hpp"
 #include "ppokit/editor/run_health.hpp"
+#include "opponents.hpp"
 #include "ppokit/editor/run_training_state.hpp"
 #include "ppokit/editor/trained_agents.hpp"
 #include "ppokit/artifacts/artifact.hpp"
@@ -257,6 +258,8 @@ struct Options final
     bool replay = false;
     /** @brief train: updates between two snapshots of the learning history (--history-every N); 0 keeps none. */
     std::uint64_t historyEvery = 0;
+    fs::path competition;
+    fs::path opponent;
     /** @brief train: most snapshots the history keeps (--history-keep K); nothing for the default. */
     std::optional<std::uint64_t> historyKeep;
     /** @brief eval --replay, timeline: record the decision X-ray beside each replay (--xray). */
@@ -360,6 +363,8 @@ constexpr OptionScope OptionScopes[] = {
     {"--team-diagnostics-every", TrainCommand},
     {"--team-roles", TrainCommand},
     {"--team-identities", TrainCommand},
+    {"--competition", TrainCommand},
+    {"--opponent", EvalCommand},
     {"--history-every", TrainCommand},
     {"--history-keep", TrainCommand},
     {"--reward-weights", TrainCommand | DemonstrateCommand | ImproveCommand},
@@ -523,6 +528,12 @@ Options ParseOptions(int argc, char** argv)
         else if (argument == "--name")
         {
             options.demonstrationName = argv[++index];
+        }
+        else if (argument == "--competition" || argument == "--opponent")
+        {
+            auto& path = argument == "--competition" ? options.competition : options.opponent;
+            if (!path.empty() || !*argv[index + 1]) throw UsageError("supply one file for " + argument);
+            path = argv[++index];
         }
         else if (argument == "--history-every")
         {
@@ -700,10 +711,10 @@ void PrintUsage(std::ostream& stream)
     stream << "ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N] [--fresh | --resume] [--until-passed SUITE]\n"
               "                 [--evaluate-every N] [--max-seconds S] [--threads auto|N] [--probe-every N] [--reward-weights FILE]\n"
               "                 [--team-diagnostics-every N [--team-roles A,B] [--team-identities X,Y]]\n"
-              "                 [--no-curriculum | --curriculum FILE] [--history-every N [--history-keep K]]\n"
+              "                 [--no-curriculum | --curriculum FILE] [--history-every N [--history-keep K]] [--competition FILE]\n"
               "                 [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage] [--restart-curriculum]\n"
               "ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--environment-state FILE]\n"
-              "                 [--curriculum-stage NAME] [--replay [--xray]] [--teacher]\n"
+              "                 [--curriculum-stage NAME] [--replay [--xray]] [--teacher] [--opponent FILE]\n"
               "ppokit-run play  --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE]\n"
               "                 [--realtime [--step-seconds S]] [--curriculum-stage NAME] [--teacher]\n"
               "ppokit-run demonstrate --project DIR [--episodes N] [--seed S] [--name NAME] [--best | --model ROLE | --policy FILE] [--reward-weights FILE]\n"
@@ -1321,7 +1332,7 @@ struct EpisodeRecording final
 
 PlayedEpisode PlayEpisode(environment::Environment& environment, Actor& actor, StepSignals& signals,
     runtime::ObserverSet& observers, Pace const& pace, ipc::Worker* control,
-    EpisodeRecording const& recording = EpisodeRecording{})
+    EpisodeRecording const& recording = EpisodeRecording{}, tools::Opponent* opponent = nullptr)
 {
     PlayedEpisode played;
     actor.Enter(environment, signals);
@@ -1338,6 +1349,7 @@ PlayedEpisode PlayEpisode(environment::Environment& environment, Actor& actor, S
                 + " steps: the environment must terminate or truncate its episodes");
         }
         actor.Act(signals);
+        if (opponent) opponent->Decide(environment);
         if (recording.xray)
             recording.xray->Decide(signals.current.data(), signals.currentAvailable.data(), signals.action.data());
         played.end = signals.Step(environment, observers);
@@ -1403,7 +1415,7 @@ TrainingStateEnvelope DecodeTrainingState(std::string const& text)
  * @param paused Without a running curriculum: the progress of the one switched off, or nullptr.
  */
 std::string EncodeTrainingState(std::vector<std::string> environments, runtime::CurriculumEngine const* curriculum,
-    PausedCurriculum const* paused)
+    PausedCurriculum const* paused, tools::Competition const* competition)
 {
     nlohmann::json state{{"schema", editor::RunTrainingStateSchema}, {"environment", std::move(environments.at(0))}};
     if (environments.size() > 1)
@@ -1411,6 +1423,7 @@ std::string EncodeTrainingState(std::vector<std::string> environments, runtime::
         state["other_environments"] = std::vector<std::string>(
             std::make_move_iterator(environments.begin() + 1), std::make_move_iterator(environments.end()));
     }
+    if (competition) state["competition"] = competition->State();
     if (curriculum != nullptr) state["curriculum"] = curriculum->StateJson();
     else if (paused != nullptr)
     {
@@ -1548,6 +1561,7 @@ public:
         }
     }
 
+    std::unique_ptr<tools::Competition> competition;
     std::size_t Count() const noexcept { return environments_.size(); }
     /** @brief Threads that step the environments now, the caller's included. */
     std::size_t Threads() const noexcept { return pool_ ? pool_->Threads() : 1; }
@@ -2002,10 +2016,12 @@ eval::EvaluationReport RunCampaign(RunSetup const& setup, eval::EvaluationSuite 
     runtime::ObserverSet& observers, std::optional<std::string> const& trainingState,
     std::vector<double> const& weights, ipc::Worker* control, nlohmann::json* context = nullptr,
     CurriculumEvaluationContext const* curriculum = nullptr, view::ReplayWriter* replay = nullptr,
-    std::uint64_t recordedEpisodes = std::numeric_limits<std::uint64_t>::max(), tools::XrayProbe* xray = nullptr)
+    std::uint64_t recordedEpisodes = std::numeric_limits<std::uint64_t>::max(), tools::XrayProbe* xray = nullptr,
+    tools::Opponent* opponent = nullptr)
 {
     eval::EvaluationReport report;
     report.suite = suite.name;
+    runtime::MatchRecord matches;
     if (curriculum) report.curriculum = eval::CurriculumStage{curriculum->index, curriculum->name};
     StepSignals signals(setup.environment->Info(), setup.task);
     std::vector<double> metrics(setup.task.metrics.size());
@@ -2031,12 +2047,19 @@ eval::EvaluationReport RunCampaign(RunSetup const& setup, eval::EvaluationSuite 
         auto& environment = *instance;
         for (std::size_t repeat = 0; repeat < suite.episodesPerSeed; ++repeat)
         {
+            if (opponent) opponent->Begin(environment, seed, {});
             environment.ResetEvaluation(
                 seed, index, total, signals.current.data(), signals.currentAvailable.data(), signals.World());
             bool const recorded = index < recordedEpisodes;
             PlayedEpisode const played =
                 PlayEpisode(environment, actor, signals, observers, Pace{}, control,
-                    EpisodeRecording{recorded ? replay : nullptr, index, recorded ? xray : nullptr});
+                    EpisodeRecording{recorded ? replay : nullptr, index, recorded ? xray : nullptr}, opponent);
+            if (opponent)
+            {
+                matches.Add(opponent->Result(environment));
+                if (context) (*context)["opponent"] = {{"sha256", opponent->Digest()}, {"wins", matches.wins},
+                    {"draws", matches.draws}, {"losses", matches.losses}};
+            }
             eval::EpisodeResult result;
             result.seed = seed;
             result.episodeReturn = played.episodeReturn;
@@ -2258,7 +2281,7 @@ CampaignOutcome RunDueCampaigns(RunSetup const& setup, Options const& options, s
         // Once a campaign promotes, the others of this update are not played (below).
         if (curriculumChanged) due.clear();
         else due.erase(waiting);
-        std::string const state = EncodeTrainingState(training.TrainingStates(), curriculum, paused);
+        std::string const state = EncodeTrainingState(training.TrainingStates(), curriculum, paused, training.competition.get());
         if (state != publishedState)
         {
             // Reuse the published artifact bytes: a curriculum transition does not update weights.
@@ -2731,6 +2754,7 @@ std::vector<fs::path> RunFiles(RunSetup const& setup)
         runtime::TrainingStateFolder(checkpoints), checkpoints / "generation.json",
         // The learning history of the run and the timelines made from it: a fresh run starts its own.
         runtime::HistoryFolder(checkpoints), checkpoints / runtime::TimelineFolderName};
+    if (tools::Competition::Managed(checkpoints / "opponents")) files.push_back(checkpoints / "opponents");
     auto const best = eval::BestRunFiles(checkpoints, setup.suites, project.TrainingPolicy());
     files.insert(files.end(), best.begin(), best.end());
     if (!project.externalCurriculumProgress.empty())
@@ -2841,7 +2865,7 @@ struct UpdateBoundary final
 UpdateBoundary ReadBoundary(TrainingEnvironments const& environments, std::vector<double> const& weights,
     runtime::CurriculumEngine const* curriculum, PausedCurriculum const* paused)
 {
-    UpdateBoundary boundary{EncodeTrainingState(environments.TrainingStates(), curriculum, paused), weights, {}};
+    UpdateBoundary boundary{EncodeTrainingState(environments.TrainingStates(), curriculum, paused, environments.competition.get()), weights, {}};
     if (curriculum != nullptr) boundary.curriculumStatus = curriculum->StatusJson();
     return boundary;
 }
@@ -3579,6 +3603,25 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     if (curriculum)
         environments.ApplyStage(curriculum->ActiveStageName(), curriculum->StagePayload());
     std::uint64_t updates = trainee->Updates();
+    nlohmann::json matchState;
+    if (generation)
+    {
+        auto const state = nlohmann::json::parse(generation->state, nullptr, false);
+        if (state.contains("competition"))
+        {
+            if (options.competition.empty()) throw UsageError("continue this run with --competition FILE");
+            matchState = state.at("competition");
+        }
+    }
+    if (!options.competition.empty())
+    {
+        if (setup.plan.Imitates()) throw UsageError("self-play requires a learner that collects episodes");
+        if (resume && matchState.is_null()) throw UsageError("start a separate self-play run with --fresh");
+        auto const plan = runtime::LoadCompetition(project.root / options.competition);
+        environments.competition = std::make_unique<tools::Competition>(project, *setup.environment, setup.network,
+            setup.environments, plan, setup.settings.seed, matchState, updates);
+    }
+    auto* const competition = environments.competition.get();
     std::size_t const initialCurriculumStage = curriculum ? curriculum->Stage() : 0;
     std::size_t const channels = setup.task.rewards.size();
     std::vector<double> restoredWeights;
@@ -3637,6 +3680,8 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     if (!resume) formerRun.Archive();
     runtime::RunLogWriter journal = resume ? runtime::RunLogWriter::Resume(journalPath, header, updates, &ledger)
                                            : runtime::RunLogWriter(journalPath, header);
+    auto const snapshot = [&](fs::path const& path) { trainee->Save({}, path); };
+    if (competition && !resume) competition->Start(snapshot);
     formerRun.Keep();
     if (auto const& kept = journal.Kept())
         std::cerr << "The journal of the run could not be continued (" << kept->reason << "): it is kept in "
@@ -3753,9 +3798,15 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             // (on the collection threads), then everything shared reads them in their order.
             if (control && environments.Count() > 1)
                 WatchRequestedEnvironment(*control, setup, environments.Count(), observed, observers);
+            if (competition)
+                for (std::size_t i = 0; i < environments.Count(); ++i)
+                    if (environments.At(i).needsReset) competition->Begin(i, environments.At(i).environment);
             environments.ResetEnded();
             auto const decideStarted = std::chrono::steady_clock::now();
             trainee->Decide(environments);
+            if (competition)
+                for (std::size_t i = 0; i < environments.Count(); ++i)
+                    competition->Decide(i, environments.At(i).environment);
             auto const stepStarted = std::chrono::steady_clock::now();
             // Without observers nobody watches: every environment then prepares its next step itself.
             environments.Step(*observers, observers->Size() != 0 ? observed : environments.Count());
@@ -3781,6 +3832,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             {
                 TrainedEnvironment& entry = environments.At(index);
                 RecordStep(ledger, entry, index * agents);
+                if (competition && entry.needsReset) competition->Finish(index, entry.environment);
                 if (entry.needsReset && curriculum
                     && curriculum->Criterion().source == runtime::PromotionSource::Episode
                     && environments.CountsForStage(entry))
@@ -3877,13 +3929,16 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         // Published with the generation: a stop, now or during them, leaves them to the next run.
         std::vector<std::string> const due = DueCampaigns(setup.suites, updates, last);
         bool const campaigns = !stop && !due.empty();
+        bool const snapshotDue = competition && competition->Due(updates);
+        if (snapshotDue) competition->Snapshot(updates, snapshot);
         // Read at every update, saved or not: the generation a later failed update publishes.
         boundary = ReadBoundary(environments, ledger.Weights(), curriculum ? &*curriculum : nullptr,
             pausedCurriculum ? &*pausedCurriculum : nullptr);
-        if (updates % saveEvery == 0 || last || stop || campaigns)
+        if (snapshotDue || updates % saveEvery == 0 || last || stop || campaigns)
         {
             if (stop) stopGate.Saving();
             PublishBoundary(*trainee, project, boundary, due);
+            if (competition) competition->Prune();
             published = updates;
         }
         else if (curriculum && (curriculum->Stage() != statusStage || curriculum->Completed() != statusCompleted))
@@ -4361,6 +4416,7 @@ fs::path ReplayPath(fs::path const& report)
 fs::path ReportPath(RunSetup const& setup, Options const& options, std::string const& suite)
 {
     fs::path const report = eval::EvaluationReportPath(setup.project.Checkpoints(), suite);
+    if (!options.opponent.empty()) return report.parent_path() / ("match_" + suite + ".json");
     return options.teacher ? report.parent_path() / ("teacher_" + suite + ".json") : report;
 }
 
@@ -4499,6 +4555,13 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
     runtime::ObserverSet observers(
         setup.task, setup.graphs.observers, setup.environment->Info().agentCapacity, setup.settings.seed);
     std::optional<CurriculumEvaluationContext> const requested = RequestedStage(setup, options);
+    std::unique_ptr<tools::Opponent> opponent;
+    if (!options.opponent.empty())
+    {
+        auto const path = setup.project.root / options.opponent;
+        opponent = std::make_unique<tools::Opponent>(*setup.environment, setup.network, setup.project.root);
+        opponent->Load(path, artifacts::Sha256OfFile(path));
+    }
     bool passed = true;
     for (eval::EvaluationSuite const& suite : setup.suites)
     {
@@ -4515,7 +4578,7 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
         fs::path const replayFile = ReplayPath(ReportPath(setup, options, suite.name));
         XrayRecording const xray = replay ? OpenXray(setup, options.xray, policyFile, replayFile) : XrayRecording{};
         auto report = RunCampaign(setup, suite, *actor, observers, selected.state, selected.weights, control, &context,
-            stage ? &*stage : nullptr, replay.get(), std::numeric_limits<std::uint64_t>::max(), xray.Probe());
+            stage ? &*stage : nullptr, replay.get(), std::numeric_limits<std::uint64_t>::max(), xray.Probe(), opponent.get());
         if (replay)
             std::cout << "Replay of " << replay->Frames() << " frames: " << replayFile.string() << '\n';
         FinishXray(xray, replayFile);

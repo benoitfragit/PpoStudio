@@ -77,7 +77,7 @@ endif()
 add_library(ppokit_engine STATIC src/schema/task_codegen.cpp src/schema/network_schema.cpp src/schema/train_schema.cpp
     src/schema/block_graph_schema.cpp src/runtime/team_diagnostics.cpp src/runtime/team_report.cpp
     src/runtime/run_log.cpp src/runtime/run_state.cpp src/runtime/writer_lock.cpp
-    src/runtime/observers.cpp src/runtime/publication.cpp src/runtime/step_pool.cpp src/runtime/history.cpp
+    src/runtime/competition.cpp src/runtime/observers.cpp src/runtime/publication.cpp src/runtime/step_pool.cpp src/runtime/history.cpp
     src/demonstrations/demonstrations.cpp
     src/ipc/control.cpp src/kernels/kernels.cpp src/kernels/kernels_baseline.cpp src/kernels/kernels_avx2.cpp
     src/kernels/kernels_avx512.cpp)

@@ -1,0 +1,87 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+"""Frozen opponents, reference qualification, deterministic resume and refused corruption."""
+from pathlib import Path
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+
+runner, example = map(Path, sys.argv[1:3])
+
+
+def check(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def run(project, command, *args, failure=None):
+    result = subprocess.run([runner, command, "--project", project, *args], capture_output=True, text=True)
+    log = result.stdout + result.stderr
+    if failure:
+        check(result.returncode and failure in log, log)
+    else:
+        check(not result.returncode, log)
+
+
+def train(project, updates, threads, **options):
+    run(project, "train", "--competition", "competition.json", "--updates", str(updates),
+        "--threads", str(threads), **options)
+
+
+def matches(project):
+    folder = project / "checkpoints"
+    manifest = json.loads((folder / "generation.json").read_text())
+    return json.loads(manifest["state"])["competition"]
+
+
+def payload(file):
+    # The wall-clock creation date is part of the file digest.
+    header, data = file.read_bytes().split(b"\n", 1)
+    identity = json.loads(header)
+    del identity["created"]
+    return identity, data
+
+
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    first, second = root / "first", root / "second"
+    shutil.copytree(example, first, ignore=shutil.ignore_patterns("checkpoints"))
+    config = first / "competition.json"
+    settings = json.loads(config.read_text())
+    settings.update(every=2, keep=3)
+    config.write_text(json.dumps(settings))
+    train(first, 4, 1)
+    state = matches(first)
+    check(state["starts"] == 128 and sum(state["total"].values()) == 128, "expected 128 matches")
+    check(0 < sum(state["script"].values()) < 128, "expected both opponents")
+    shutil.copytree(first, second)
+    train(first, 4, 1)
+    train(second, 4, 2)
+    a, b = first / "checkpoints", second / "checkpoints"
+    for artifact in ("latest.ppokit", "policy.ppokit"):
+        check(payload(a / artifact) == payload(b / artifact), "different resumed " + artifact)
+    for field in ("starts", "total", "script"):
+        check(matches(first)[field] == matches(second)[field], "draw order changed")
+    for row in matches(first)["history"]:
+        digest = row["sha256"]
+        path = a / "opponents" / (digest + ".ppokit")
+        check(hashlib.sha256(path.read_bytes()).hexdigest() == digest, "opponent bytes changed")
+    check(len(list((a / "opponents").glob("*.ppokit"))) == 3, "pool grew beyond keep")
+    before = (a / "generation.json").read_bytes()
+    run(first, "eval", "--opponent", "checkpoints/policy.ppokit")
+    result = json.loads((a / "match_qualification.json").read_text())
+    check(result["opponent"]["draws"] == 32, "identical actors should always draw")
+    check(not (a / "evaluation_qualification.json").exists(), "match replaced qualification")
+    run(first, "train", "--updates", "1", failure="--competition")
+    config.write_text(json.dumps(dict(settings, scripted=1.0)))
+    train(first, 1, 1, failure="competition settings")
+    config.write_text(json.dumps(settings))
+    path.write_bytes(path.read_bytes() + b"x")
+    train(first, 1, 1, failure="opponent policy changed")
+    check((a / "generation.json").read_bytes() == before, "rejected run changed publication")
+    run(first, "train", "--competition", "competition.json", "--fresh", "--updates", "1")
+    check(matches(first)["starts"] == 32, "fresh run kept earlier matches")
+    check(any((a / "archive").glob("*/opponents/*.ppokit")), "pool missing from archived run")
