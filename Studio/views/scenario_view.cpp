@@ -1013,16 +1013,30 @@ void ScenarioView::DrawPromotionRule(std::size_t stage, Json::json_pointer const
     // The last stage moves on to nothing: passing it completes the curriculum.
     bool const last = stage + 1 == externalPlan_->stages.size();
     editor::PromotionSentence const sentence = editor::PromotionWords(externalPlan_->stages[stage], last);
+    // A number the file leaves out is the one ppokit-run reads in its place.
+    runtime::PromotionCriterion const& read = externalPlan_->stages[stage].promotion;
+    // For a whole suite the runner scores a failure as zero, which can still
+    // meet the threshold of a hand-written plan.
+    if (editor::IsCommonCurriculum(externalCurriculum_) && read.source == runtime::PromotionSource::Evaluation
+        && read.metric.empty() && read.threshold == 0.)
+    {
+        std::string const suite = read.suite.empty() ? "Any training suite" : "Suite '" + read.suite + "'";
+        StatusLine(editor::Health::Watch, "A threshold of 0 accepts even a failed evaluation.", suite.c_str());
+        if (editingAllowed_) MutedWrapped("To require a pass, open Promotion and evaluation and select Suite passes again.");
+        if (!sentence.notes.empty()) MutedWrapped(sentence.notes.c_str());
+        return;
+    }
     Json::json_pointer const promotion = pointer / "promotion";
     bool const editable = !sentence.fields.empty() && std::all_of(sentence.fields.begin(), sentence.fields.end(),
         [&](std::string const& field) { return CanEditExternal((promotion / field).to_string()); });
     if (!editable)
     {
-        // The rule is the one of the file as saved: an edit shows in it after Save.
+        // The common editor already displays the draft. Only historical plans
+        // keep the rule from disk until the next save.
         ImGui::PushTextWrapPos(0.F);
         ImGui::TextUnformatted(editor::PromotionRule(externalPlan_->stages[stage], last).c_str());
         ImGui::PopTextWrapPos();
-        if (externalDirty_)
+        if (externalDirty_ && !editor::IsCommonCurriculum(externalCurriculum_))
         {
             ImGui::SameLine();
             ImGui::TextColored(FaintText, "(as saved)");
@@ -1032,8 +1046,6 @@ void ScenarioView::DrawPromotionRule(std::size_t stage, Json::json_pointer const
     // The sentence of the rule, with a field in place of each of its numbers.
     float const numberWidth = ImGui::GetFontSize() * RuleNumberWidthInEms;
     Json const& values = externalCurriculum_.at(promotion);
-    // A number the file leaves out is the one ppokit-run reads in its place.
-    runtime::PromotionCriterion const& read = externalPlan_->stages[stage].promotion;
     ImGui::PushID("rule");
     for (std::size_t word = 0; word < sentence.words.size(); ++word)
     {
@@ -1073,6 +1085,8 @@ void ScenarioView::DrawPromotionRule(std::size_t stage, Json::json_pointer const
         ImGui::PopID();
     }
     ImGui::PopID();
+    if (read.source == runtime::PromotionSource::Episode && !read.metric.empty() && read.metric != "success")
+        ImGui::TextWrapped("Success is measured by '%s'.", read.metric.c_str());
     if (!sentence.notes.empty())
     {
         MutedWrapped(sentence.notes.c_str());

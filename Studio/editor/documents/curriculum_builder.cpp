@@ -110,6 +110,18 @@ std::size_t ChangeStage(Json& document, std::size_t index, StageEdit edit,
         if ((edit == StageEdit::Earlier && index == 0) || (edit == StageEdit::Later && index + 1 == stages.size()))
             throw std::invalid_argument("That stage cannot move any further.");
         auto const next = edit == StageEdit::Earlier ? index - 1 : index + 1;
+        // Only the stage moving earlier can gain a forward reference. An omitted
+        // weight already means zero, so keep every other rehearsal unchanged.
+        auto& movingEarlier = stages.at(std::max(index, next));
+        auto const& crossed = stages.at(std::min(index, next)).at("name").get_ref<std::string const&>();
+        auto weights = movingEarlier.find("rehearsal_weights");
+        if (weights != movingEarlier.end() && weights->contains(crossed))
+        {
+            if (weights->at(crossed) != 0)
+                throw std::invalid_argument("Open Rehearsals for '" + movingEarlier.at("name").get<std::string>()
+                    + "' and set the weight of '" + crossed + "' to zero before moving this stage.");
+            weights->erase(crossed);
+        }
         stages.at(index).swap(stages.at(next));
         index = next;
         break;
@@ -153,6 +165,15 @@ void CreateCurriculum(schema::Project& project, schema::TaskSchema const& task, 
     updated["externalCurriculum"] = next.externalCurriculum;
     updated["externalCurriculumProgress"] = next.externalCurriculumProgress;
     auto const file = project.root / next.externalCurriculum;
+    if (project.program.train)
+    {
+        auto const& args = project.program.train->arguments;
+        if (std::find(args.begin(), args.end(), "--no-curriculum") != args.end())
+            throw std::runtime_error("Train disables stages. Remove --no-curriculum from project.json and reopen the project.");
+        if (std::find(args.begin(), args.end(), "--curriculum") != args.end())
+            throw std::runtime_error("Train forces a curriculum even when the switch is off. Remove --curriculum"
+                " and its file name from project.json and reopen the project.");
+    }
     auto const draft = NewCurriculum(task);
     auto const plan = runtime::ParseCurriculumDraft(draft);
     if (auto const issue = CurriculumPlanProblem(plan, task, nullptr); !issue.empty())

@@ -203,7 +203,12 @@ void ScenarioView::DrawStageRuleOptions(std::size_t index)
             if (metric.empty()) { rule.erase("metric"); rule.erase("threshold"); }
             else rule["metric"] = metric;
         }
-        MutedWrapped("Set the threshold above. Rates use 0 to 1. Edit seeds and frequency on the Evaluation page.");
+        if (metric.empty())
+            MutedWrapped("Set conditions under Evaluation > Pass if. A suite with no conditions passes on its first run.");
+        else if (editor::IsRateMetric(metric))
+            MutedWrapped("Enter the minimum rate above, from 0 to 1. For 80%, enter 0.8.");
+        else
+            MutedWrapped("Enter the minimum value above. For an upper limit, choose Suite passes and set it under Evaluation > Pass if.");
     }
     if (suites.empty()) MutedWrapped("To promote by evaluation, save a suite that runs during training on the Evaluation page.");
     bool advance = stage.value("auto_advance", true);

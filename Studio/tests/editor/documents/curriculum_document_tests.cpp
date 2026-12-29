@@ -104,6 +104,27 @@ void BuildingStages(std::filesystem::path const& folder)
     plan["stages"][1]["rehearsal_weights"]["stage1"] = 1;
     refuse(StageEdit::Rename, 0, "stage2");
     refuse(StageEdit::Earlier, 1);
+    refuse(StageEdit::Later, 0);
+    // Typing zero removes this dependency, without discarding the other weights.
+    for (auto edit : {StageEdit::Earlier, StageEdit::Later})
+    {
+        auto moved = plan;
+        moved["stages"][1]["rehearsal_weights"]["stage1"] = 0;
+        auto expected = moved;
+        expected["stages"][1]["rehearsal_weights"].erase("stage1");
+        expected["stages"][0].swap(expected["stages"][1]);
+        try
+        {
+            auto const selected = ChangeStage(moved, edit == StageEdit::Earlier ? 1 : 0, edit, task);
+            Check(selected == (edit == StageEdit::Earlier ? 0U : 1U) && moved == expected
+                    && CurriculumFileProblem(Written(folder, moved), task).empty(),
+                "reordering removes only the unused reference that would point to a later stage");
+        }
+        catch (std::exception const& error)
+        {
+            Check(false, std::string("a zero rehearsal weight must allow reordering: ") + error.what());
+        }
+    }
     ChangeStage(plan, 0, StageEdit::Rename, task, "entry");
     Check(plan.at("stages")[1].at("rehearsal_weights").at("entry") == 1
             && plan.at("stages")[0].at("rehearsal_weights").at("entry") == 3, "rename rewires every weight");
@@ -139,6 +160,23 @@ void BuildingStages(std::filesystem::path const& folder)
     try { CreateCurriculum(project, task, {}); }
     catch (std::exception const&) { refused = true; }
     Check(refused && !std::filesystem::exists(root / "curriculum.json"), "stale manifest refuses creation");
+    for (std::string const file : {"", "different.json", "curriculum.json"})
+    {
+        std::string const flag = file.empty() ? "--no-curriculum" : "--curriculum";
+        auto other = project;
+        other.root = folder / (flag + file);
+        std::filesystem::create_directories(other.root);
+        other.program.train = ppokit::schema::ProjectCommandLine{"", {"train", "--project", "{project}", flag}};
+        if (!file.empty()) other.program.train->arguments.push_back(file);
+        ppokit::schema::SaveProject(other);
+        auto const before = TextsOnDisk({other.Manifest()});
+        refused = false;
+        try { CreateCurriculum(other, task, before); }
+        catch (std::exception const& error) { refused = std::string(error.what()).find(flag) != std::string::npos; }
+        Check(refused && !other.HasDeclaredCurriculum() && before == TextsOnDisk({other.Manifest()})
+                && !std::filesystem::exists(other.root / "curriculum.json"),
+            "the project switch must control a new plan despite " + flag + " " + file);
+    }
     CreateCurriculum(project, task, manifest);
     Check(ppokit::schema::LoadProject(root).RunsCommonCurriculum()
             && CurriculumFileProblem(root / project.externalCurriculum, task).empty(), "project reloads and trains the new plan");

@@ -2703,7 +2703,21 @@ void BuildCurriculumInStudio(std::filesystem::path const& folder)
     view.SetEditingAllowed(false, true);
     Check(!view.ChangeStage(StageEdit::Remove, 1) && !window.Unsaved(), "a running program locks structural edits");
     view.SetEditingAllowed(true);
-    auto draft = ReadOrderedJson(file);
+    auto const saved = ReadOrderedJson(file);
+    auto draft = saved;
+    draft["stages"][0]["promotion"] = {{"source", "evaluation"}, {"suite", "reach_smoke"}};
+    Check(view.SetCurriculumDraft(draft, 0), "choose a training suite without setting a metric");
+    Frame(window, &text);
+    Check(text.find("when the evaluation passes") != std::string::npos
+            && text.find("(as saved)") == std::string::npos && text.find("Set the threshold above") == std::string::npos
+            && window.Unsaved() && ReadOrderedJson(file) == saved,
+        "the suite rule is a draft with no threshold to set: " + text);
+    draft["stages"][0]["promotion"]["threshold"] = 0.0;
+    Check(view.SetCurriculumDraft(draft, 0), "accept an existing zero threshold on a suite");
+    Frame(window, &text);
+    Check(text.find("even a failed evaluation") != std::string::npos && text.find("reach_smoke") != std::string::npos
+            && text.find("when the evaluation passes") == std::string::npos && ReadOrderedJson(file) == saved,
+        "explain the existing rule without changing the saved curriculum: " + text);
     draft["stages"][0]["promotion"] = {{"source", "evaluation"}, {"suite", "absent"}};
     Check(view.SetCurriculumDraft(draft, 0) && !view.Save() && view.Status().find("during training") != std::string::npos,
         "no promotion on a missing or held-out suite");
