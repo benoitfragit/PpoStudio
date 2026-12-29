@@ -11,6 +11,7 @@
 #include "ppokit/editor/curriculum_document.hpp"
 #include "ppokit/editor/file_texts.hpp"
 #include "ppokit/editor/program_failure.hpp"
+#include "ppokit/runtime/curriculum_draft.hpp"
 #include "ppokit/environment/environment_library.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
@@ -334,8 +335,19 @@ bool ScenarioView::SetExternalScalar(std::string const& pointer, Json value)
                 statusIsError_ = true;
                 return false;
             }
-            // A number of a rule the file leaves to its default is written with its first edit.
-            externalCurriculum_[Json::json_pointer(pointer)] = std::move(value);
+            // Validate before applying just the scalar. The current frame can still hold
+            // references into the document and its stage list.
+            auto const path = Json::json_pointer(pointer);
+            if (task_)
+            {
+                Json candidate = externalCurriculum_;
+                candidate[path] = value;
+                auto const plan = runtime::ParseCurriculumDraft(candidate);
+                draftProblem_ = editor::CurriculumPlanProblem(plan, *task_, &savedExternalCurriculum_);
+                if (draftProblem_.empty())
+                    draftProblem_ = editor::StageEvaluationProblem(plan, stageSuites_ ? &*stageSuites_ : nullptr);
+            }
+            externalCurriculum_[path] = std::move(value);
             externalDirty_ = externalCurriculum_ != savedExternalCurriculum_;
             status_.clear();
             return true;
@@ -380,7 +392,12 @@ bool ScenarioView::SetExternalScalar(std::string const& pointer, Json value)
         status_.clear();
         return true;
     }
-    catch (Json::exception const&) { return false; }
+    catch (std::exception const& error)
+    {
+        status_ = error.what();
+        statusIsError_ = true;
+        return false;
+    }
 }
 
 bool ScenarioView::Save()
@@ -452,6 +469,15 @@ bool ScenarioView::SaveExternal()
             }
             if (std::string const problem = editor::CurriculumFileProblem(candidate, *task, &savedExternalCurriculum_); !problem.empty())
                 throw std::runtime_error(problem);
+            auto const draft = runtime::ParseCurriculumDraft(externalCurriculum_);
+            if (std::any_of(draft.stages.begin(), draft.stages.end(), [](auto const& stage) {
+                return stage.promotion.source == runtime::PromotionSource::Evaluation;
+            }))
+            {
+                editor::EvaluationDocument const suites(project_.Evaluations(), task->metrics);
+                if (auto const issue = editor::StageEvaluationProblem(draft, &suites); !issue.empty())
+                    throw std::runtime_error(issue);
+            }
             if (Read(path, error) != savedExternalCurriculum_ || !error.empty())
                 throw std::runtime_error(changedOnDisk);
         }
@@ -462,6 +488,7 @@ bool ScenarioView::SaveExternal()
         ++curriculumRevision_;
         RememberCurriculumFile();
         ReloadCurriculumPlan();
+        CheckStageRules();
         ReloadCurriculumStatus();
         // One line, true for the stage the next Train trains, whatever the format of the file.
         savedStages_ = ChangedStages(former, savedExternalCurriculum_, CurriculumStageCount());
@@ -578,6 +605,7 @@ void ScenarioView::Reload()
         {
             task_.reset();
         }
+        CheckStageRules();
         ReloadCurriculumStatus();
     }
 }
@@ -601,11 +629,7 @@ void ScenarioView::ReloadCurriculumStatus()
         // "Train restarts at stage 2" is not left on the page once Train starts from scratch.
         status_ = saveAnswer_ = editor::CurriculumSavedText(nextTrain_, savedStages_);
     }
-    if (project_.externalCurriculumProgress.empty())
-    {
-        return;
-    }
-    auto const progress = project_.root / project_.externalCurriculumProgress;
+    auto const progress = project_.CurriculumStatus();
     std::error_code error;
     bool const exists = std::filesystem::exists(progress, error);
     if (error) externalProgressError_ = error.message();
@@ -919,7 +943,7 @@ void ScenarioView::DrawCurriculumStages(std::optional<editor::CurriculumProgress
     std::vector<runtime::OrchestrationStage> const& stages = externalPlan_->stages;
     // The stage training is at; none once the curriculum is completed, before any progress, or
     // when the curriculum starts again at the next Train (the status is then the one of the file as it was).
-    bool const restarts = RestartsAtNextTrain();
+    bool const restarts = RestartsAtNextTrain() || externalDirty_;
     std::optional<std::size_t> const current = !restarts && progress && !progress->completed && progress->index < stages.size()
         ? std::optional<std::size_t>(progress->index) : std::nullopt;
     // Shown first: the stage training is at, or the one the next Train starts again.
@@ -956,6 +980,7 @@ void ScenarioView::DrawCurriculumStages(std::optional<editor::CurriculumProgress
     }
     ImGui::Spacing();
     DrawCurriculumStage(selected, current == std::optional<std::size_t>(selected));
+    if (editingAllowed_ && task_ && editor::IsCommonCurriculum(externalCurriculum_)) DrawStageTools(selected);
 }
 
 void ScenarioView::DrawCurriculumStage(std::size_t stage, bool current)
@@ -967,6 +992,7 @@ void ScenarioView::DrawCurriculumStage(std::size_t stage, bool current)
     // this stage holds what it sets, with the fields the Studio may change.
     for (auto const& member : externalCurriculum_.items())
     {
+        if (editor::IsCommonCurriculum(externalCurriculum_) && member.key() != "stages") continue;
         bool const list = member.value().is_array() && member.value().size() == externalPlan_->stages.size();
         if (!list || !member.value()[stage].is_object())
         {
@@ -1041,7 +1067,7 @@ void ScenarioView::DrawPromotionRule(std::size_t stage, Json::json_pointer const
             std::uint64_t shown = values.value(field, field == "window" ? std::uint64_t{read.window} : read.updates);
             if (ImGui::InputScalar("##number", ImGuiDataType_U64, &shown))
             {
-                SetExternalScalar(path, editor::CurriculumRuleValue(externalCurriculum_, path, static_cast<double>(shown)));
+                SetExternalScalar(path, std::max(shown, std::uint64_t{1}));
             }
         }
         ImGui::PopID();
@@ -1057,6 +1083,11 @@ void ScenarioView::DrawStageEntry(Json const& entry, Json::json_pointer const& p
 {
     CurriculumAccess access(*this);
     auto const payload = entry.find("payload");
+    if (payload == entry.end() && editor::IsCommonCurriculum(externalCurriculum_))
+    {
+        MutedWrapped("This stage sets nothing. Add a parameter below.");
+        return;
+    }
     if (payload == entry.end() || !payload->is_object())
     {
         // A list of gates: the entry is the stage, with the fields the Studio may change.
@@ -1076,6 +1107,7 @@ void ScenarioView::DrawStageEntry(Json const& entry, Json::json_pointer const& p
         DrawStagePayload(*payload, pointer / "payload");
         ImGui::PopID();
     }
+    if (editor::IsCommonCurriculum(externalCurriculum_) && editingAllowed_) return;
     Json others = Json::object();
     for (auto const& member : entry.items())
     {
@@ -1161,6 +1193,7 @@ void ScenarioView::DrawCurriculumRest()
     // What the file says for every stage: its values other than the list of stages. The
     // schema and the identifier of the common format are of no use to who trains.
     bool const common = editor::IsCommonCurriculum(externalCurriculum_);
+    if (common && editingAllowed_) return;
     Json rest = Json::object();
     for (auto const& member : externalCurriculum_.items())
     {
@@ -1198,10 +1231,14 @@ void ScenarioView::DrawCommonCurriculum()
             StatusLine(editor::Health::Unknown, restart.c_str(), "The curriculum changed.");
         }
     }
-    else if (!project_.externalCurriculumProgress.empty())
+    else if (!externalDirty_)
     {
         DrawCurriculumProgress();
+        if (progress && !progress->completed && progress->index > 0 && externalPlan_ && progress->index < externalPlan_->stages.size())
+            ImGui::TextColored(MutedText, "Passed: %zu of %zu stages", progress->index, externalPlan_->stages.size());
     }
+    if (!draftProblem_.empty() && status_.empty())
+        StatusLine(editor::Health::Watch, draftProblem_.c_str());
     DrawCurriculumSaveStatus();
     // A file that does not read is said once, by the first line of the page (CurriculumProblem):
     // why, where, and what to do.
@@ -1221,8 +1258,7 @@ void ScenarioView::DrawCommonCurriculum()
         DrawCurriculumRest();
         ImGui::EndDisabled();
     }
-    // Names, new stages and what the page does not edit are changed in the file itself; the
-    // page reads it again once it is written.
+    // Opaque fields of a custom environment remain available in the original file.
     ImGui::Spacing();
     if (ImGui::TextLink("Open the file")) OpenWithDefaultProgram(source);
     ItemTooltip(source.lexically_normal().string().c_str());

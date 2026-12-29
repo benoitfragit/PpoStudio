@@ -17,6 +17,7 @@ add_library(ppokit_studio_view STATIC
     views/overview_view.cpp
     views/graph_editor_view.cpp
     views/scenario_view.cpp
+    views/curriculum_builder_view.cpp
     views/evaluation_view.cpp
     views/export_panel.cpp
     views/time_machine_view.cpp

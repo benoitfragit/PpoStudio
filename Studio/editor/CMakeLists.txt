@@ -22,6 +22,7 @@ add_library(ppokit_editor STATIC
     documents/seed_trial.cpp
     documents/train_settings_document.cpp
     documents/curriculum_document.cpp
+    documents/curriculum_builder.cpp
     training/settings_layout.cpp
     training/train_start.cpp
     training/live_weights.cpp

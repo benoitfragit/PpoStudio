@@ -2675,6 +2675,43 @@ void TeamWithoutItsCritic(std::filesystem::path const& into)
         "a project with its own trainer needs no team_critic: " + window.IssueText(Section::Network));
 }
 
+void BuildCurriculumInStudio(std::filesystem::path const& folder)
+{
+    using editor::StageEdit;
+    CopyReach(folder);
+    auto const file = folder / "curriculum.json";
+    auto const initial = ReadOrderedJson(file);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(studio::ProjectWindow::Section::Curriculum);
+    Frame(window);
+    auto& view = window.Scenario();
+    std::string text;
+    Frame(window, &text);
+    for (auto action : {"Add stage", "Duplicate", "Rename", "Earlier", "Later", "Delete", "Rehearsals"})
+        Check(text.find(action) != std::string::npos, std::string("stage editor offers ") + action);
+    Check(view.ChangeStage(StageEdit::Duplicate, 0) && view.ChangeStage(StageEdit::Rename, 1, "middle")
+            && view.ChangeStage(StageEdit::Later, 1) && view.ChangeStage(StageEdit::Remove, 1)
+            && view.ChangeStage(StageEdit::Add, 1), "edit a stage without leaving Studio");
+    Check(window.Unsaved() && ReadOrderedJson(file) == initial, "stages remain a draft until Save");
+    Frame(window, &text);
+    Check(text.find("2  middle") != std::string::npos && text.find("3  stage1") != std::string::npos,
+        "an unsaved stage appears in the row");
+    Check(window.SaveAll(), "save edited stages");
+    auto const plan = runtime::LoadOrchestrationPlan(file);
+    Check(plan.stages.size() == 3 && plan.stages[1].name == "middle"
+            && plan.stages[1].payload == plan.stages[0].payload, "runner reads reordered duplicate");
+    view.SetEditingAllowed(false, true);
+    Check(!view.ChangeStage(StageEdit::Remove, 1) && !window.Unsaved(), "a running program locks structural edits");
+    view.SetEditingAllowed(true);
+    auto draft = ReadOrderedJson(file);
+    draft["stages"][0]["promotion"] = {{"source", "evaluation"}, {"suite", "absent"}};
+    Check(view.SetCurriculumDraft(draft, 0) && !view.Save() && view.Status().find("during training") != std::string::npos,
+        "no promotion on a missing or held-out suite");
+    Frame(window);
+    Click(window, studio::ViewActionCenter(0));
+    Check(!window.Unsaved() && view.CurriculumStageCount() == 3, "revert restores the saved plan");
+}
+
 /**
  * @brief ppokit-run runs the curriculum file project.json declares and no other: without one
  *        the page says so, and a training.json that holds stages is refused as ppokit-run
@@ -2699,6 +2736,7 @@ void NoCurriculumUnderTheRunner(std::filesystem::path const& folder)
         window.ShowTaskDetails(true);
         Frame(window);
         Frame(window, &page);
+        Check(page.find("Create curriculum") != std::string::npos, "Task offers a new curriculum for ppokit-run");
         Check(page.find("Hide details") != std::string::npos && page.find("Scenario parameters") == std::string::npos
                 && page.find("Open the curriculum") == std::string::npos && page.find("curriculum stage") == std::string::npos
                 && page.find("start_distance") == std::string::npos,
@@ -4103,6 +4141,7 @@ int Run()
     BrokenCurriculumFile(root / "broken_curriculum");
     CurriculumWrittenLater(root / "curriculum_written_later");
     TeamWithoutItsCritic(root / "team_without_its_critic");
+    BuildCurriculumInStudio(root / "build_curriculum");
     NoCurriculumUnderTheRunner(root / "no_curriculum");
     ActionKindEditing(root / "action_kind");
     TimeMachineFromTraining(root / "time_machine", programs);
