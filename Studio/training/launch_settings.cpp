@@ -224,20 +224,22 @@ std::vector<std::string> LaunchSettings::Arguments(schema::ProjectCommand comman
 }
 
 void LaunchSettings::Draw(schema::Project const& project, std::vector<schema::PolicyReference> const& references,
-    bool runnerOptions)
+    bool runnerOptions, std::vector<std::filesystem::path> const& programs)
 {
     if (ImGui::Button("Launch settings...")) ImGui::OpenPopup("Launch settings");
     ItemTooltip("Choose how the next Train, Evaluate or Play starts.");
 
     // Limit the panel to the viewport; ImGui scrolls it when the screen is small.
     ImVec2 const available = ImGui::GetMainViewport()->WorkSize;
+    float const maxHeight = runnerOptions && competition_.Visible()
+        ? available.y - 2.F * ImGui::GetFrameHeight() : available.y * 0.8F;
     ImGui::SetNextWindowSizeConstraints(ImVec2(0.F, 0.F),
-        ImVec2(std::max(1.F, available.x * 0.9F), std::max(1.F, available.y * 0.8F)));
+        ImVec2(std::max(1.F, available.x * 0.9F), std::max(1.F, maxHeight)));
     if (!ImGui::BeginPopup("Launch settings")) return;
     KeepInViewport();
     TitleText("Launch settings");
     HelpMark("For the launches of this window. Only explicit Save buttons write files.");
-    if (runnerOptions) DrawRunnerOptions(project, references);
+    if (runnerOptions) DrawRunnerOptions(project, references, programs);
     if (!runnerOptions || advancedShown_) DrawStopTimeout();
     ImGui::Spacing();
     if (ImGui::Button("Done") || (!ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
@@ -338,7 +340,7 @@ void LaunchSettings::DrawTeamDiagnostics()
 }
 
 void LaunchSettings::DrawRunnerOptions(schema::Project const& project,
-    std::vector<schema::PolicyReference> const& references)
+    std::vector<schema::PolicyReference> const& references, std::vector<std::filesystem::path> const& programs)
 {
     std::error_code error;
     bool const resumable = std::filesystem::is_regular_file(project.LatestCheckpoint(), error);
@@ -360,7 +362,7 @@ void LaunchSettings::DrawRunnerOptions(schema::Project const& project,
     }
     Field("History", "Snapshots of the agent along the training, for the Time machine.");
     DrawHistory();
-    competition_.Draw(project);
+    competition_.Draw(project, programs);
     std::size_t const advanced = offerProbes_ || teamSlots_ ? 5 : 4;
     if (!AdvancedSettingsLink(advanced, advancedShown_)) return;
     if (offerProbes_) DrawProbes();

@@ -6,6 +6,9 @@
 #include "studio_theme.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/editor/file_texts.hpp"
+#include "ppokit/editor/run_training_state.hpp"
+#include "ppokit/environment/environment_library.hpp"
+#include "ppokit/environment/python_game.hpp"
 #include "ppokit/runtime/writer_lock.hpp"
 #include <imgui.h>
 #include <nlohmann/json.hpp>
@@ -17,6 +20,28 @@
 namespace ppokit::studio {
 namespace fs = std::filesystem;
 namespace {
+// Only probe native modules on opening the popup, and release them before a possible rebuild.
+bool OffersMatches(schema::Project const& project, std::vector<fs::path> const& programs)
+{
+    if (project.program.train)
+    {
+        auto const& args = project.program.train->arguments;
+        if (std::find(args.begin(), args.end(), "--competition") != args.end()) return true;
+    }
+    if (project.environmentLibrary.empty()) return false;
+    try
+    {
+        auto const path = schema::FindLibrary(project, project.environmentLibrary, programs);
+        if (path.empty() || environment::IsPythonGame(path)) return false;
+        return environment::EnvironmentLibrary::OpenFor(project, path)->MatchInterface() != nullptr;
+    }
+    catch (std::exception const&)
+    {
+        // A missing or incompatible library is reported with the other project issues.
+        return false;
+    }
+}
+
 // A missing file must never consume --resume or --fresh when the option is turned off.
 auto PlanOption(std::vector<std::string> const& args)
 {
@@ -34,9 +59,8 @@ void CompetitionPanel::Load(schema::Project const& project)
 {
     valid_ = dirty_ = false;
     message_.clear();
-    results_.clear();
     file_ = "competition.json";
-    enabled_ = false;
+    enabled_ = explicitChoice_ = false;
     if (project.program.train)
     {
         auto const& args = project.program.train->arguments;
@@ -74,11 +98,12 @@ void CompetitionPanel::Save(schema::Project const& project)
     artifacts::WriteFileAtomically(path, [&](std::ostream& out) { out << text; }, options, "competition");
     original_ = text;
     dirty_ = false;
-    message_ = "Saved. Select From scratch for a changed plan.";
+    message_.clear();
 }
 
 void CompetitionPanel::Apply(schema::ProjectCommand command, std::vector<std::string>& args) const
 {
+    if (offered_ == false) return;
     if (command == schema::ProjectCommand::Evaluate && opponent_[0])
     {
         if (std::find(args.begin(), args.end(), "--opponent") != args.end())
@@ -87,8 +112,11 @@ void CompetitionPanel::Apply(schema::ProjectCommand command, std::vector<std::st
     }
     if (command != schema::ProjectCommand::Train) return;
     auto const it = PlanOption(args);
-    if (!enabled_ || !valid_) return;
-    if (*enabled_)
+    if (!valid_) return;
+    // The manifest can be reloaded between opening the popup and starting Train.
+    // Only a click may override its current choice. Still check a matching plan before use.
+    if (!explicitChoice_ && (!enabled_ || it == args.end() || fs::u8path(*std::next(it)) != file_)) return;
+    if (enabled_)
     {
         if (dirty_ || !original_) throw std::runtime_error("Save the self-play settings or turn off self-play.");
         if (it == args.end()) args.insert(args.end(), {"--competition", file_.u8string()});
@@ -98,12 +126,15 @@ void CompetitionPanel::Apply(schema::ProjectCommand command, std::vector<std::st
 
 void CompetitionPanel::Results(schema::Project const& project)
 {
+    results_.clear();
     std::ifstream input(project.Checkpoints() / "generation.json");
-    if (!input) throw std::runtime_error("Train and save a generation to see results.");
-    auto const state = nlohmann::json::parse(nlohmann::json::parse(input).at("state").get<std::string>());
-    if (!state.contains("competition")) throw std::runtime_error("This run has no match data.");
+    if (!input) return;
+    auto const state = nlohmann::json::parse(nlohmann::json::parse(input).at("state").get<std::string>(), nullptr, false);
+    if (!state.contains("competition") || !state.contains("schema") || state.at("schema") != editor::RunTrainingStateSchema)
+        return;
     auto const& data = state.at("competition");
     std::ostringstream text;
+    text << "Wins / draws / losses\n";
     auto row = [&](std::string const& name, auto const& record) {
         text << name << "   " << record.at("wins") << " / " << record.at("draws") << " / "
              << record.at("losses") << '\n';
@@ -116,35 +147,80 @@ void CompetitionPanel::Results(schema::Project const& project)
     results_ = text.str();
 }
 
-void CompetitionPanel::Draw(schema::Project const& project)
+bool CompetitionPanel::DrawSettings(schema::Project const& project)
 {
-    if (!ImGui::TreeNode("Self-play and opponents")) return;
-    try
+    if (valid_)
     {
-        if (!enabled_ || ImGui::Button("Reload settings")) Load(project);
+        if (ImGui::Checkbox("Train against frozen opponents", &enabled_)) explicitChoice_ = true;
+        HelpMark("Train against saved versions of your agent. This choice lasts for the session.");
+    }
+    bool const advanced = ImGui::TreeNodeEx("Advanced", ImGuiTreeNodeFlags_NoTreePushOnOpen);
+    if (valid_ && (dirty_ || (enabled_ && !original_)))
+    {
+        ImGui::SameLine();
+        ImGui::TextColored(HealthColor(editor::Health::Watch), "Unsaved self-play settings");
+        HelpMark("Open Advanced to save or reload the settings before training.");
+    }
+    if (advanced)
+    {
         if (valid_)
         {
-            ImGui::Checkbox("Train against frozen opponents", &*enabled_);
-            MutedWrapped("For games that support self-play, such as Duel. This choice lasts for this session.");
-            if (*enabled_)
-            {
-                MutedWrapped("A script share of 0.65 means about 65% scripted matches and 35% against saved agents. "
-                    "In Duel, practice mixes rotating and repeating moves. Use default for rotation only.");
-                float const width = 8.F * ImGui::GetFontSize();
-                ImGui::SetNextItemWidth(width);
-                dirty_ |= ImGui::InputInt("Snapshot every (updates)", &plan_.every);
-                ImGui::SetNextItemWidth(width);
-                dirty_ |= ImGui::SliderInt("Policies kept", &plan_.keep, 1, 64);
-                ImGui::SetNextItemWidth(width);
-                dirty_ |= ImGui::InputDouble("Script share (0 to 1)", &plan_.scripted, 0, 0, "%.3f");
-                ImGui::SetNextItemWidth(width);
-                dirty_ |= ImGui::InputText("Script name", script_.data(), script_.size());
-                if (ImGui::Button("Save self-play settings")) Save(project);
-                if (dirty_ || !original_)
-                    MutedWrapped("Save before training. To change the plan of an existing run, choose From scratch.");
-            }
+            float const width = 8.F * ImGui::GetFontSize();
+            ImGui::SetNextItemWidth(width);
+            dirty_ |= ImGui::InputInt("Snapshot every (updates)", &plan_.every);
+            HelpMark("How often a saved version joins the opponents.");
+            ImGui::SetNextItemWidth(width);
+            dirty_ |= ImGui::SliderInt("Policies kept", &plan_.keep, 1, 64);
+            HelpMark("Maximum number of frozen versions available to play against.");
+            ImGui::SetNextItemWidth(width);
+            dirty_ |= ImGui::InputDouble("Script share (0 to 1)", &plan_.scripted, 0, 0, "%.3f");
+            HelpMark("The chance of playing the script instead of a frozen opponent. Use 0.5 for half the games.");
+            ImGui::SetNextItemWidth(width);
+            dirty_ |= ImGui::InputText("Script name", script_.data(), script_.size());
+            HelpMark("Use a script name supported by the game.");
+            if (ImGui::Button("Save self-play settings")) Save(project);
+            HelpMark("Save before training. Choose From scratch to use a changed plan.");
+            ImGui::SameLine();
         }
+        if (ImGui::Button("Reload settings")) Load(project);
+    }
+    return advanced;
+}
+
+void CompetitionPanel::DrawScores(schema::Project const& project, bool opening, bool advanced)
+{
+    if (ImGui::Button("Refresh training matches") || opening)
+    {
+        try { Results(project); }
+        catch (nlohmann::json::exception const&) { results_ = "Match scores unavailable"; }
+    }
+    HelpMark("Wins, draws and losses from the learner's side in the latest saved run.");
+    if (results_.empty())
+    {
+        MutedWrapped("No training matches yet");
+        return;
+    }
+    // On a short screen keep the headings, overall result and script visible above Done.
+    bool const compact = advanced && ImGui::GetMainViewport()->WorkSize.y < 50.F * ImGui::GetFontSize();
+    int const rows = compact ? 3 : 9;
+    bool const scroll = std::count(results_.begin(), results_.end(), '\n') > rows;
+    if (scroll) ImGui::BeginChild("match-scores", ImVec2(0.F, static_cast<float>(rows) * ImGui::GetTextLineHeight()));
+    ImGui::TextUnformatted(results_.c_str());
+    if (scroll) ImGui::EndChild();
+}
+
+void CompetitionPanel::Draw(schema::Project const& project, std::vector<fs::path> const& programs)
+{
+    bool const opening = !offered_ || ImGui::IsWindowAppearing();
+    if (opening) offered_ = OffersMatches(project, programs);
+    if (!*offered_) return;
+    ImGui::SeparatorText("Self-play and opponents");
+    try
+    {
+        if (opening && !dirty_ && !explicitChoice_) Load(project);
+        bool const advanced = DrawSettings(project);
         ImGui::TextUnformatted("Evaluation opponent (optional)");
+        HelpMark("Leave blank for the usual evaluation. Choose a .ppokit policy for a separate score in Evaluation.");
         bool const browse = NativeDialogsAvailable();
         ImGui::SetNextItemWidth(browse ? -ImGui::GetFrameHeight() - 2.F * ImGui::GetStyle().ItemSpacing.x : -1.F);
         ImGui::InputTextWithHint("##opponent", "checkpoints/policy.ppokit", opponent_.data(), opponent_.size());
@@ -161,21 +237,10 @@ void CompetitionPanel::Draw(schema::Project const& project)
                 }
             }
         }
-        MutedWrapped("Leave blank for the usual evaluation. Choose a .ppokit file to see a separate score in Evaluation.");
-        if (ImGui::Button("Refresh training matches"))
-        {
-            results_.clear();
-            message_.clear();
-            Results(project);
-        }
-        if (!results_.empty())
-        {
-            ImGui::TextUnformatted("Wins / draws / losses");
-            ImGui::TextUnformatted(results_.c_str());
-        }
+        DrawScores(project, opening, advanced);
     }
     catch (std::exception const& error) { message_ = error.what(); }
     if (!message_.empty()) ImGui::TextWrapped("%s", message_.c_str());
-    ImGui::TreePop();
+    ImGui::Separator();
 }
 } // namespace ppokit::studio

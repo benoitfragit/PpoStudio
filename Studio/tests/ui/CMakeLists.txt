@@ -109,6 +109,12 @@ add_test(NAME PPOKitStudioEvaluationTests COMMAND PPOKitStudioEvaluationTests)
 add_executable(PPOKitStudioTimeMachineTests time_machine_view_tests.cpp)
 target_link_libraries(PPOKitStudioTimeMachineTests PRIVATE ppokit_studio_view nlohmann_json::nlohmann_json)
 target_compile_definitions(PPOKitStudioTimeMachineTests PRIVATE PPOKIT_PONG_DIR="${PROJECT_SOURCE_DIR}/examples/pong/project")
+if (TARGET duel_environment AND TARGET pong_environment)
+    target_compile_definitions(PPOKitStudioTimeMachineTests PRIVATE
+        PPOKIT_DUEL_ENVIRONMENT="$<TARGET_FILE:duel_environment>"
+        PPOKIT_PONG_ENVIRONMENT="$<TARGET_FILE:pong_environment>")
+    add_dependencies(PPOKitStudioTimeMachineTests duel_environment pong_environment)
+endif()
 add_test(NAME PPOKitStudioTimeMachineTests COMMAND PPOKitStudioTimeMachineTests)
 
 # The settings form (scenario, curriculum file), headless, on a sample file.

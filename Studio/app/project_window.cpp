@@ -2430,7 +2430,7 @@ void ProjectWindow::DrawLaunchActions()
         }
         ImGui::SameLine();
     }
-    launchSettings_.Draw(project_, references_, TrainsWithRunner());
+    launchSettings_.Draw(project_, references_, TrainsWithRunner(), programs_);
 }
 
 float ProjectWindow::RunningActionsWidth() const

@@ -66,12 +66,13 @@ struct LaunchSettings final
      * @brief Draw the launch-settings button and its scrollable panel.
      * @param project Project supplying command defaults and checkpoint paths.
      * @param references Named policy references available to the project.
+     * @param programs Where the runner looks for the native environment.
      * @param runnerOptions True when the project is run by ppokit-run: the panel then offers
      *        the training start, the update budget and the policy of each command. A project
      *        with its own program only has the stop timeout.
      */
     void Draw(schema::Project const& project, std::vector<schema::PolicyReference> const& references,
-        bool runnerOptions);
+        bool runnerOptions, std::vector<std::filesystem::path> const& programs = {});
 
     /** @brief Shows or hides the choices rarely needed, as a click on their link does. */
     void SetAdvancedShown(bool shown) noexcept { advancedShown_ = shown; }
@@ -93,7 +94,8 @@ private:
     void CheckTeamLabels() const;
     void DrawTeamDiagnostics();
     /** @brief Choices that become ppokit-run arguments: training start, budget, policies. */
-    void DrawRunnerOptions(schema::Project const& project, std::vector<schema::PolicyReference> const& references);
+    void DrawRunnerOptions(schema::Project const& project, std::vector<schema::PolicyReference> const& references,
+        std::vector<std::filesystem::path> const& programs);
     /** @brief Whether the choices rarely needed are shown. */
     bool advancedShown_ = false;
     void DrawStopTimeout();
