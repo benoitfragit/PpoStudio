@@ -28,6 +28,7 @@
 #include "training_dashboard_view.hpp"
 
 #include "ppokit/editor/algorithm_readiness.hpp"
+#include "ppokit/editor/environment_check.hpp"
 #include "ppokit/editor/file_texts.hpp"
 #include "ppokit/editor/loaded_model.hpp"
 #include "ppokit/editor/console_lines.hpp"
@@ -793,6 +794,8 @@ private:
     /** @brief The reward whose weight is being typed (none: empty), and what is typed. */
     std::string rewardBeingEdited_;
     double rewardWeight_ = 0.0;
+    /** @brief On demand only, independent of the program launched by Train. */
+    editor::EnvironmentCheck environmentCheck_;
     /** @brief The random play that measures the points of each reward (`ppokit-run rewards --probe`), and when it started. */
     editor::Process rewardProbeProcess_;
     std::chrono::steady_clock::time_point rewardProbeStarted_{};

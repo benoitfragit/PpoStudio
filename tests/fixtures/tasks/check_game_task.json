@@ -1,0 +1,12 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "check_game",
+  "namespace": "check_game",
+  "agents": { "min": 1, "max": 2 },
+  "observation": {
+    "motion": { "fields": ["position", "drift"] },
+    "speed": { "fields": ["raw_speed", "scaled_speed"], "normalize": { "mode": "running", "exclude": ["raw_speed"] } }
+  },
+  "actions": { "controls": { "head": "bernoulli", "names": ["steer", "brake"] } },
+  "rewards": { "Distance": {}, "Goal": {} }
+}

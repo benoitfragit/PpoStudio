@@ -10,6 +10,7 @@
 #include "studio_icons.hpp"
 #include "open_file.hpp"
 #include "studio_theme.hpp"
+#include "task_header.hpp"
 #include "view_layout.hpp"
 
 #include "ppokit/editor/console_lines.hpp"
@@ -688,6 +689,7 @@ void ProjectWindow::Reload()
 void ProjectWindow::ForgetPages()
 {
     // The views hold the task they were built for: none may outlive it.
+    environmentCheck_.Stop();
     if (evaluation_) suiteShown_ = evaluation_->SelectedSuite();
     network_.reset();
     training_.reset();
@@ -1674,6 +1676,7 @@ void ProjectWindow::Poll()
     }
     PollViewerOutput();
     PollRewardProbe();
+    environmentCheck_.Poll();
     if (dashboard_)
     {
         dashboard_->PollReport();
@@ -3476,6 +3479,7 @@ void ProjectWindow::Repair(editor::ReadinessFix fix)
 
 void ProjectWindow::TakeTask()
 {
+    environmentCheck_.Stop();
     taskOnDisk_ = editor::TextsOnDisk({project_.Task()});
     task_ = schema::LoadTaskSchema(project_.Task());
     if (network_) network_->SetTask(*task_);
@@ -3669,10 +3673,14 @@ void ProjectWindow::DrawTask()
 {
     if (BeginViewColumn("task"))
     {
-        std::optional<std::size_t> const action = ViewHeader("Task",
-            "What the agent sees, controls and is rewarded for, as the environment defines it.",
-            {{"Open task.json", "Open the file in your text editor. Rebuild the environment library after a change."}});
-        if (action && !OpenWithDefaultProgram(project_.Task()))
+        TaskAction const action = DrawTaskHeader(TrainsWithRunner(), environmentCheck_.Running(), environmentCheck_.Report());
+        if (action == TaskAction::Check)
+        {
+            environmentCheck_.Start(schema::FindProgram(project_, schema::ProjectCommand::Train, programs_),
+                project_.manifestName.empty() ? project_.root : project_.Manifest());
+        }
+        else if (action == TaskAction::Stop) environmentCheck_.Stop();
+        else if (action == TaskAction::OpenFile && !OpenWithDefaultProgram(project_.Task()))
         {
             Report("No program opens " + project_.Task().u8string() + ".", true);
         }

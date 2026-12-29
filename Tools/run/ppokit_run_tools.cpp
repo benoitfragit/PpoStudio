@@ -19,6 +19,7 @@
 
 #include "ppokit/editor/imitation_progress.hpp"
 #include "reward_probe.hpp"
+#include "stop_request.hpp"
 #include "xray_shift.hpp"
 #include "assistant_xray.hpp"
 
@@ -2802,6 +2803,58 @@ int XrayShift(int argc, char** argv)
     return 0;
 }
 
+/** @brief Run the same supervised check as Studio. Only its child loads the game. */
+int Check(int argc, char** argv)
+{
+    bool const worker = argc == 5 && std::string_view(argv[4]) == "--worker";
+    if ((!worker && argc != 4) || std::string_view(argv[2]) != "--project" || !*argv[3])
+        throw ToolUsageError("check takes --project DIR");
+    fs::path const project = fs::u8path(argv[3]);
+    if (worker)
+    {
+        fs::path const folder = fs::current_path();
+        if (!fs::equivalent(folder.parent_path(), fs::temp_directory_path())
+            || !StartsWith(folder.filename().string(), "ppokit.check.") || !fs::is_empty(folder))
+            throw ToolUsageError("check takes --project DIR");
+        editor::EnvironmentReport report;
+        try
+        {
+            RequireBuilt(schema::LoadProject(project));
+            report = CheckEnvironment(CopyProject(project, folder / "game"));
+        }
+        catch (std::exception const& error)
+        {
+            report.findings.push_back({true, "Game", "Check the environment. " + std::string(error.what())});
+        }
+        WriteText(folder / "result.json", editor::EnvironmentReportText(report), "environment check");
+        return 0;
+    }
+    StopSignals const signals;
+    editor::EnvironmentCheck check;
+    check.Start(SelfPath(argv[0]), project);
+    while (check.Running())
+    {
+        if (StopSignals::Requested())
+        {
+            check.Stop();
+            std::cout << "Check stopped.\n";
+            return 130;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        check.Poll();
+    }
+    auto const& report = *check.Report();
+    bool problem = false;
+    for (auto const& issue : report.findings)
+    {
+        std::cout << (issue.problem ? "Problem: " : "Check: ") << issue.signal << "  " << issue.advice << '\n';
+        problem |= issue.problem;
+    }
+    if (report.insufficient) std::cout << "Not enough play to tell\n";
+    else if (report.findings.empty()) std::cout << "No problem found\n";
+    return problem ? 1 : 0;
+}
+
 /** @brief `ppokit-run demonstrations --project DIR` (demonstration_tools.hpp). */
 int Demonstrations(int argc, char** argv)
 {
@@ -2827,7 +2880,7 @@ schema::Project CopyProject(fs::path const& project, fs::path const& target)
     fs::create_directories(target);
     std::vector<fs::path> copying{Canonical(source.root)};
     CopyResolved(copying.front(), target, excluded, copying);
-    schema::Project copy = schema::LoadProject(target);
+    schema::Project copy = schema::LoadProject(source.manifestName.empty() ? target : target / source.manifestName);
     RequireWritesInside(copy);
     // A copy leaves the .venv of the project out: its game still runs with that Python.
     if (environment::IsPythonGame(source.environmentLibrary))
@@ -2861,13 +2914,14 @@ bool IsTool(int argc, char** argv)
 {
     if (argc < 2) return false;
     std::string const command = argv[1];
-    return command == "compare" || command == "rewards" || command == "report" || command == "sweep" || command == "export"
+    return command == "check" || command == "compare" || command == "rewards" || command == "report" || command == "sweep" || command == "export"
         || command == "tune" || command == "xray-shift" || command == "xray-audit" || command == "demonstrations";
 }
 
 int RunTool(int argc, char** argv)
 {
     std::string const command = argv[1];
+    if (command == "check") return Check(argc, argv);
     if (command == "rewards") return Rewards(argc, argv);
     if (command == "compare") return Compare(argc, argv);
     if (command == "report") return Report(argc, argv);
@@ -2881,7 +2935,8 @@ int RunTool(int argc, char** argv)
 
 void PrintToolUsage(std::ostream& stream)
 {
-    stream << "ppokit-run rewards --project DIR | --journal FILE [--last N]\n"
+    stream << "ppokit-run check --project DIR\n"
+              "ppokit-run rewards --project DIR | --journal FILE [--last N]\n"
               "ppokit-run rewards --project DIR --probe\n"
               "ppokit-run xray-audit --project DIR --policy FILE --xray-file FILE [--expected-episodes N]\n"
               "                       [--require-critic-values]\n"

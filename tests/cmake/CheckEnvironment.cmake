@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Check both the CLI verdict and the exact signal names, without a network or training files.
+cmake_minimum_required(VERSION 3.21)
+file(REMOVE_RECURSE "${WORK}")
+file(MAKE_DIRECTORY "${WORK}")
+file(COPY "${GAME}" DESTINATION "${WORK}")
+file(COPY_FILE "${TASK}" "${WORK}/task.json")
+file(WRITE "${WORK}/project.json" [[{"schema":"ppokit.project/1","name":"check_game",
+    "libraries":{"environment":"check_game_environment","network":"none"}}]])
+
+function(snapshot output)
+    file(GLOB files RELATIVE "${WORK}" "${WORK}/*")
+    set(state "${files}")
+    foreach(file IN LISTS files)
+        if(NOT IS_DIRECTORY "${WORK}/${file}")
+            file(SHA256 "${WORK}/${file}" hash)
+            list(APPEND state "${hash}")
+        endif()
+    endforeach()
+    set(${output} "${state}" PARENT_SCOPE)
+endfunction()
+
+function(check_game fault code forbidden)
+    file(WRITE "${WORK}/case.txt" "${fault}")
+    snapshot(before)
+    execute_process(COMMAND "${RUNNER}" check --project "${WORK}" TIMEOUT 20
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
+    snapshot(after)
+    if(NOT before STREQUAL after)
+        message(FATAL_ERROR "${fault}: check modified the project")
+    endif()
+    if(NOT result STREQUAL code OR output MATCHES "${forbidden}")
+        message(FATAL_ERROR "${fault}: unexpected verdict (exit ${result}):\n${output}")
+    endif()
+    foreach(expected IN LISTS ARGN)
+        if(NOT output MATCHES "${expected}")
+            message(FATAL_ERROR "${fault}: missing '${expected}':\n${output}")
+        endif()
+    endforeach()
+endfunction()
+
+check_game(healthy 0 "Check:|Problem:|Not enough" "No problem found")
+check_game(warnings 0 "No problem found|Problem:|steer|scaled_speed|Not enough"
+    "Check:[^\n]*drift" "Check:[^\n]*raw_speed" "Check:[^\n]*brake" "Check:[^\n]*Goal")
+check_game(unstable 0 "No problem found|Problem:" "Check:[^\n]*drift" "same seed")
+check_game(unfinished 0 "No problem found|Check:|Problem:" "Not enough play to tell")
+check_game(observation 1 "No problem found" "Problem:[^\n]*position")
+check_game(reward 1 "No problem found" "Problem:[^\n]*Goal")
+check_game(reset 1 "No problem found" "Problem:" "reset")
+check_game(crash 1 "No problem found" "Problem:" "crashed")
+check_game(second 0 "Check:|Problem:|Not enough" "No problem found")
+check_game(writes 0 "Check:|Problem:|Not enough" "No problem found")

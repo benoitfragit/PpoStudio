@@ -41,6 +41,8 @@ add_library(ppokit_editor STATIC
     analysis/paired_evaluation.cpp
     analysis/seed_comparison.cpp
     analysis/reward_analyzer.cpp
+    analysis/environment_check.cpp
+    analysis/environment_samples.cpp
     analysis/reward_estimate.cpp)
 add_library(PPOKit::Editor ALIAS ppokit_editor)
 target_include_directories(ppokit_editor PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")

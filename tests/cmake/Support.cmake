@@ -65,6 +65,11 @@ add_library(strict_game_environment SHARED support/environments/strict_game_envi
 target_link_libraries(strict_game_environment PRIVATE PPOKit::Core)
 ppokit_bind_task_contract(TARGET strict_game_environment TASK fixtures/tasks/strict_game_task.json)
 set_target_properties(strict_game_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
+# The check runs against real DLL calls, including a game that exits in Step.
+add_library(check_game_environment SHARED support/environments/check_game_environment.cpp)
+target_link_libraries(check_game_environment PRIVATE PPOKit::Core)
+ppokit_bind_task_contract(TARGET check_game_environment TASK fixtures/tasks/check_game_task.json)
+set_target_properties(check_game_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
 # A team environment (three agent rows, two agents present) for ppokit-run's team loop.
 add_library(team_line_environment SHARED support/environments/team_line_environment.cpp)
 target_link_libraries(team_line_environment PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)
