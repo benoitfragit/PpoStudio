@@ -63,6 +63,8 @@ public:
 
     /** @brief True once after "Metrics" was clicked: the caller shows the metrics of the task. */
     bool TakeMetricsRequest() noexcept;
+    /** @brief The project owns the export dialog independently of suite changes. */
+    bool TakeExportRequest() noexcept;
     /** @brief Name of the suite shown, which "Evaluate now" plays; empty without a suite. */
     std::string SelectedSuite() const;
     /** @brief Shows the suite of this name, if there is one. */
@@ -96,6 +98,7 @@ public:
     {
         /** @brief The button "+ Add suite". */
         ImVec2 addSuite;
+        ImVec2 exportC99;
     };
     Hotspots const& LastHotspots() const noexcept { return hotspots_; }
 
@@ -160,6 +163,7 @@ private:
     editor::EvaluationDocument document_;
     SuiteChange suiteChange_ = SuiteChange::None;
     bool metricsAsked_ = false;
+    bool exportAsked_ = false;
     std::filesystem::path checkpoints_;
     std::size_t selected_ = 0;
     std::string status_;

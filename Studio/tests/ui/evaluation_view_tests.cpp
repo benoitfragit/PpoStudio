@@ -260,6 +260,10 @@ int Run()
                 && Has(empty, "No test yet") && Has(empty, "+ Add suite") && !Has(empty, "Results"),
             "the empty evaluation view says how to create a suite: " + empty);
 
+        Check(Has(empty, "Export C99"), "Export is available even without a suite");
+        Click(view, nullptr, view.LastHotspots().exportC99);
+        Check(view.TakeExportRequest() && !view.TakeExportRequest() && !view.Dirty(),
+            "a click requests an export once without editing the project");
         Click(view, nullptr, view.LastHotspots().addSuite);
         Check(view.Document().Suites().size() == 1, "\"+ Add suite\" adds a suite");
         Check(view.Document().Suites().front().gates.front().metric == "success_rate",

@@ -8,6 +8,7 @@
  *        folder of the same name that is not the demo is left byte for byte.
  */
 #include "pong_demo.hpp"
+#include "ppokit/editor/export_session.hpp"
 #include "studio_app.hpp"
 #include "studio_theme.hpp"
 
@@ -16,6 +17,7 @@
 #include "ppokit/schema/project.hpp"
 
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <imnodes.h>
 #include <implot.h>
 
@@ -136,6 +138,100 @@ void LearnsThenPlays(studio::StudioApp& app, fs::path const& folder, std::string
     app.Project()->RequestStop();
     Check(Until(app, [&] { return !app.Project()->Running(); }), when + ": Stop ends the game");
     Check(!app.Project()->Running(), when + ": nothing starts after a Stop");
+}
+
+void OpenExport(studio::StudioApp& app)
+{
+    if (!app.Project() || !app.Project()->Evaluation()) return;
+    app.Project()->Show(studio::ProjectWindow::Section::Evaluation);
+    auto& style = ImGui::GetStyle();
+    float const original = style.FontScaleDpi;
+    for (float dpi : {1.F, 1.5F})
+    {
+        style.FontScaleDpi = dpi;
+        Frame(app);
+        Frame(app);
+        Click(app, app.Project()->Evaluation()->LastHotspots().exportC99);
+        Frame(app);
+        auto const* dialog = ImGui::FindWindowByName("Export C99");
+        auto& io = ImGui::GetIO();
+        Check(dialog && dialog->Active && dialog->Size.x <= io.DisplaySize.x && dialog->Size.y <= io.DisplaySize.y,
+            "Evaluation opens Export C99 within the window");
+        io.AddKeyEvent(ImGuiKey_Escape, true);
+        Frame(app);
+        io.AddKeyEvent(ImGuiKey_Escape, false);
+        Frame(app);
+        Check(dialog && !dialog->Active && !app.Project()->Unsaved(), "Escape closes without changing the project");
+    }
+    style.FontScaleDpi = original;
+}
+
+/** @brief Exercise the export workflow on the trained demo, without another training. */
+void ExportPong(fs::path const& project, fs::path const& destination)
+{
+    editor::ExportSession job;
+    editor::ExportRequest request;
+    request.destination = destination;
+    request.name = "paddle";
+    request.prefix = "pong";
+    request.source = editor::ExportSource::Best;
+    request.verify = !job.Compiler().empty();
+    auto const run = [&] {
+        job.Start(PPOKIT_RUN_PROGRAM, project, request);
+        auto const limit = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (job.Busy() && std::chrono::steady_clock::now() < limit)
+        {
+            job.Poll();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        Check(!job.Busy(), "export completes");
+    };
+    fs::path const header = destination / "paddle.h";
+    fs::path const test = destination / "paddle_test.c";
+    fs::path const report = destination / "paddle_report.md";
+    run();
+    Check(job.Ready() && !fs::exists(header) && !fs::exists(test) && !fs::exists(report),
+        "a successful preflight writes no final files: " + job.Log());
+    if (request.verify) Check(job.Log().find("0 failed") != std::string::npos, "local self-test: " + job.Log());
+    std::ofstream(report) << "mine";
+    job.Save();
+    Check(!job.Saved() && !fs::exists(header) && !fs::exists(test) && ReadText(report) == "mine",
+        "collision after preflight leaves all files alone");
+    fs::remove(report);
+    job.Save();
+    Check(job.Saved() && ReadText(header).find("pong_act") != std::string::npos
+            && ReadText(test).find("paddle.h") != std::string::npos
+            && ReadText(report).find("paddle_test.c") != std::string::npos,
+        "BEST saves the complete checked export: " + job.Log());
+    auto const before = ReadText(header);
+    request.verify = false;
+    request.source = editor::ExportSource::Latest;
+    run();
+    Check(!job.Ready() && ReadText(header) == before, "even an earlier export cannot be overwritten");
+    request.name = "recent";
+    run();
+    Check(job.Ready(), "LATEST: " + job.Log());
+    job.Cancel();
+    Check(!job.Ready() && !fs::exists(destination / "recent.h"), "a cancelled export cannot be published");
+    request.source = editor::ExportSource::File;
+    request.policy = ppokit::schema::LoadProject(project).TrainingPolicy();
+    run();
+    Check(job.Ready(), "existing policy: " + job.Log());
+    request.prefix = "Not valid";
+    run();
+    Check(!job.Ready() && job.Log().find("C identifier") != std::string::npos,
+        "prefix refusal comes from the generator: " + job.Log());
+    request.prefix = "pong";
+    request.name = "../escape";
+    run();
+    Check(!job.Ready() && !fs::exists(destination.parent_path() / "escape.h"), "no path in the model name");
+    request.name = "retry";
+    request.policy = header;
+    run();
+    Check(!job.Ready() && !fs::exists(destination / "retry.h"), "a mismatched policy cannot be published");
+    job.Start(PPOKIT_RUN_PROGRAM, project, request);
+    job.Cancel();
+    Check(!job.Ready() && !job.Busy(), "cancel while running");
 }
 
 /** @brief A Stop during the training is obeyed: the best agent does not start playing. */
@@ -368,6 +464,8 @@ int Run(fs::path const& root)
     {
         studio::StudioApp app(root / "recent.txt", Programs(), {projects, root / "nowhere"});
         LearnsThenPlays(app, folder, "first click");
+        OpenExport(app);
+        ExportPong(folder, root / "export C99");
     }
     {
         // An installed studio: the libraries are in the Pong example, and no registry names them.

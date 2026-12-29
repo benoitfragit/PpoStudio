@@ -2211,6 +2211,9 @@ void ProjectWindow::Draw()
     ImGui::PopStyleVar();
     DrawSection();
     ImGui::EndChild();
+    if (evaluation_ && evaluation_->TakeExportRequest())
+        exportPanel_ = std::make_unique<ExportPanel>(project_.root, programs_);
+    if (exportPanel_ && !exportPanel_->Draw()) exportPanel_.reset();
 }
 
 bool ProjectWindow::PlayerFits() const
@@ -3203,6 +3206,8 @@ void ProjectWindow::DrawEvaluation()
             "Plays the trained agent on games it never trained on, and checks what it reaches.");
         // With a task, the first line of the view says which suite does not read (DrawSectionIssues).
         if (!task_) MutedWrapped("The suites need a valid task.json first: their metrics come from it.");
+        else if (ImGui::Button("Export C99"))
+            exportPanel_ = std::make_unique<ExportPanel>(project_.root, programs_);
     }
     EndViewColumn();
 }

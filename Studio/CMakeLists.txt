@@ -18,6 +18,7 @@ add_library(ppokit_studio_view STATIC
     views/graph_editor_view.cpp
     views/scenario_view.cpp
     views/evaluation_view.cpp
+    views/export_panel.cpp
     views/time_machine_view.cpp
     views/input_shift_panel.cpp
     training/training_dashboard_view.cpp

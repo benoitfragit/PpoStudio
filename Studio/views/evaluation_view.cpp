@@ -228,6 +228,11 @@ bool EvaluationView::TakeMetricsRequest() noexcept
     return std::exchange(metricsAsked_, false);
 }
 
+bool EvaluationView::TakeExportRequest() noexcept
+{
+    return std::exchange(exportAsked_, false);
+}
+
 std::string EvaluationView::SelectedSuite() const
 {
     return selected_ < document_.Suites().size() ? document_.Suites()[selected_].name : std::string();
@@ -342,6 +347,10 @@ void EvaluationView::DrawSuiteTabs()
     hotspots_.addSuite = ItemCenter();
     ImGui::EndDisabled();
     ItemTooltip("Ten seeds, one episode each. Choose what an agent must reach to pass.");
+    ContinueLine(ImGui::CalcTextSize("Export C99").x + style.FramePadding.x * 2.F);
+    if (ImGui::Button("Export C99")) exportAsked_ = true;
+    hotspots_.exportC99 = ItemCenter();
+    ItemTooltip("Check and save a trained actor, its C test and a memory and computation report.");
     ImGui::Spacing();
 }
 
