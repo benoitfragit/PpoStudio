@@ -1,0 +1,19 @@
+{
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "state": {"type": "input", "from": "observation.state"},
+      "hidden": {"type": "mlp", "layers": 1, "width": 16, "activation": "tanh"},
+      "move": {"type": "categorical_head"}
+    },
+    "edges": [["state", "hidden"], ["hidden", "move"]]
+  },
+  "critic": {
+    "nodes": {
+      "state": {"type": "input", "from": "observation.state"},
+      "hidden": {"type": "mlp", "layers": 1, "width": 16, "activation": "tanh"},
+      "value": {"type": "value"}
+    },
+    "edges": [["state", "hidden"], ["hidden", "value"]]
+  }
+}

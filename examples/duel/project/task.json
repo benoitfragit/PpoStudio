@@ -1,0 +1,9 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "duel",
+  "namespace": "duel",
+  "observation": {"state": {"fields": ["previous_self", "previous_other", "round"]}},
+  "actions": {"move": {"head": "categorical", "names": ["move"], "categories": 3}},
+  "rewards": {"Point": {"label": "Round score", "weight": 1.0}},
+  "metrics": {"win": {"kind": "flag"}}
+}

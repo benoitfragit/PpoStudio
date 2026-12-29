@@ -1,0 +1,12 @@
+{
+  "schema": "ppokit.project/1",
+  "name": "duel",
+  "controlProtocol": "udp/1",
+  "program": {
+    "executable": "ppokit-run",
+    "train": ["train", "--project", "{project}", "--updates", "32", "--competition", "competition.json"],
+    "evaluate": ["eval", "--project", "{project}"],
+    "inference": ["play", "--project", "{project}"]
+  },
+  "libraries": {"environment": "duel_environment", "network": "ppokit_graph_network"}
+}

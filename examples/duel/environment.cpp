@@ -1,0 +1,81 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#include "ppokit/environment/sdk.hpp"
+#include "ppokit/environment/opponent.h"
+#include <filesystem>
+#include <stdexcept>
+#include <string>
+
+namespace {
+/** Eight simultaneous rounds. 1 beats 0, 2 beats 1, 0 beats 2. */
+class Duel final
+{
+public:
+    static constexpr std::size_t MetricCount = 1;
+    Duel(std::filesystem::path const&, std::uint64_t seed) : seed_(seed) {}
+
+    void Reset(float* observation, float*)
+    {
+        score_ = round_ = 0;
+        mine_ = other_ = -1;
+        Observe(observation, mine_, other_);
+    }
+
+    void Match(PpokitMatchV1& call)
+    {
+        switch (call.operation)
+        {
+        case PPOKIT_MATCH_BEGIN:
+            seed_ = call.seed;
+            scripted_ = call.script[0] != '\0';
+            if (scripted_ && std::string(call.script) != "default") throw std::invalid_argument("use script default");
+            break;
+        case PPOKIT_MATCH_OBSERVE:
+            call.available[0] = 1;
+            Observe(call.observations, other_, mine_);
+            break;
+        case PPOKIT_MATCH_ACTIONS:
+            pending_ = static_cast<int>(call.actions[0]);
+            break;
+        case PPOKIT_MATCH_RESULT:
+            call.result = (score_ > 0) - (score_ < 0);
+            break;
+        default: throw std::invalid_argument("unknown match request");
+        }
+    }
+
+    ppokit::runtime::StepEnd Step(float const* action, float* observation, float*, double* channels)
+    {
+        mine_ = static_cast<int>(action[0]);
+        other_ = scripted_ ? static_cast<int>((seed_ + round_) % 3) : pending_;
+        int const difference = (mine_ + 3 - other_) % 3;
+        int const point = (difference == 1) - (difference == 2);
+        score_ += point;
+        channels[0] = weight_ * point;
+        ++round_;
+        Observe(observation, mine_, other_);
+        return round_ == Rounds ? ppokit::runtime::StepEnd::Terminated : ppokit::runtime::StepEnd::Running;
+    }
+
+    void EpisodeMetrics(double* metrics) const { metrics[0] = score_ > 0 ? 1.0 : 0.0; }
+    void Weights(double* weights) const { weights[0] = weight_; }
+    void SetWeights(double const* weights) { weight_ = weights[0]; }
+
+private:
+    void Observe(float* out, int self, int opponent) const
+    {
+        out[0] = static_cast<float>(self) * 0.5F;
+        out[1] = static_cast<float>(opponent) * 0.5F;
+        out[2] = static_cast<float>(round_) / Rounds;
+    }
+
+    static constexpr int Rounds = 8;
+    std::uint64_t seed_;
+    bool scripted_ = true;
+    int round_ = 0, score_ = 0, mine_ = -1, other_ = -1, pending_ = 0;
+    double weight_ = 1;
+};
+} // namespace
+
+PPOKIT_ENVIRONMENT(Duel, "duel", 3, 1, 1, 0)
+PPOKIT_OPPONENT(Duel)

@@ -1,0 +1,7 @@
+{
+  "schema": "ppokit.competition/1",
+  "every": 4,
+  "keep": 6,
+  "scripted": 0.25,
+  "script": "default"
+}

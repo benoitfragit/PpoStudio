@@ -136,6 +136,7 @@ void LaunchSettings::ConfigureHistory(schema::Project const& project)
 
 std::vector<std::string> LaunchSettings::Arguments(schema::ProjectCommand command, std::vector<std::string> args) const
 {
+    competition_.Apply(command, args);
     if (command == schema::ProjectCommand::Train)
     {
         if (offerProbes_ && recordProbes)
@@ -212,7 +213,7 @@ void LaunchSettings::Draw(schema::Project const& project, std::vector<schema::Po
     if (!ImGui::BeginPopup("Launch settings")) return;
     KeepInViewport();
     TitleText("Launch settings");
-    HelpMark("For the launches of this window. Nothing is written in the project.");
+    HelpMark("For the launches of this window. Only explicit Save buttons write files.");
     if (runnerOptions) DrawRunnerOptions(project, references);
     if (!runnerOptions || advancedShown_) DrawStopTimeout();
     ImGui::Spacing();
@@ -302,6 +303,7 @@ void LaunchSettings::DrawRunnerOptions(schema::Project const& project,
     }
     Field("History", "Snapshots of the agent along the training, for the Time machine.");
     DrawHistory();
+    competition_.Draw(project);
     std::size_t const advanced = offerProbes_ ? 5 : 4;
     if (!AdvancedSettingsLink(advanced, advancedShown_)) return;
     if (offerProbes_) DrawProbes();

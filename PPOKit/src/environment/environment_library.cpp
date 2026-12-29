@@ -139,6 +139,12 @@ bool EnvironmentLibrary::HasScenarioEditor() const noexcept
     return functions_.scenarioEditable != nullptr && functions_.validateScenario != nullptr;
 }
 
+PpokitMatchFunctionV1* EnvironmentLibrary::MatchInterface() const noexcept
+{
+    return handle_ ? reinterpret_cast<PpokitMatchFunctionV1*>(
+        component::NativeSymbol(handle_, "ppokit_environment_match_v1")) : nullptr;
+}
+
 bool EnvironmentLibrary::HasTeacher() const noexcept
 {
     if (functions_.teacher == nullptr) return false;
