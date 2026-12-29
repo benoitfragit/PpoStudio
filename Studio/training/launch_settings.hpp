@@ -50,11 +50,14 @@ struct LaunchSettings final
     /** @brief Starts with the history the train command of the project asks for, so that the box shows what Train does. */
     void ConfigureHistory(schema::Project const& project);
 
-    /** @brief Offer an override only for a recognised single-agent graph training command. */
+    /** @brief Offer the matching diagnostics only for a recognised graph training command. */
     void ConfigureProbes(schema::Project const& project, std::size_t maximumAgents);
     /** @brief Unchecked preserves any interval declared by the project. */
     bool recordProbes = false;
     int probeEvery = 10;
+    bool recordTeam = false;
+    int teamEvery = 10;
+    std::array<char, 1024> teamRoles{}, teamIdentities{};
 
     /** @brief Apply only explicit choices, preserving manifest arguments unrelated to this launch. */
     std::vector<std::string> Arguments(schema::ProjectCommand command, std::vector<std::string> args) const;
@@ -83,6 +86,8 @@ private:
     /** @brief The train command of the project keeps a history itself: unchecking the box then removes it. */
     bool projectHistory_ = false;
     bool offerProbes_ = false;
+    std::size_t teamSlots_ = 0;
+    void DrawTeamDiagnostics();
     /** @brief Choices that become ppokit-run arguments: training start, budget, policies. */
     void DrawRunnerOptions(schema::Project const& project, std::vector<schema::PolicyReference> const& references);
     /** @brief Whether the choices rarely needed are shown. */

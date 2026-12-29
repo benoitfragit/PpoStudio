@@ -208,6 +208,8 @@ private:
     std::vector<editor::Series const*> OtherStatistics() const;
     void DrawStatistics(std::vector<editor::Series const*> const& statistics);
     void DrawProbes();
+    bool DrawTeamDiagnostics();
+    std::uint64_t teamSample_ = 0; // zero follows the latest sampled update
     /** @brief Why there are no probes yet, and when they come. */
     void DrawNoProbes() const;
     void DrawProbeRemarks(std::string const& network);
