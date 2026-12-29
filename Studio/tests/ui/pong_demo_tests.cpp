@@ -193,16 +193,21 @@ void ExportPong(fs::path const& project, fs::path const& destination)
     Check(job.Ready() && !fs::exists(header) && !fs::exists(test) && !fs::exists(report),
         "a successful preflight writes no final files: " + job.Log());
     if (request.verify) Check(job.Log().find("0 failed") != std::string::npos, "local self-test: " + job.Log());
+    auto const checked = job.Log();
     std::ofstream(report) << "mine";
     job.Save();
     Check(!job.Saved() && !fs::exists(header) && !fs::exists(test) && ReadText(report) == "mine",
         "collision after preflight leaves all files alone");
+    Check(job.Ready() && job.Log().find("paddle_report.md exists") != std::string::npos
+            && job.Log().find("hard links") == std::string::npos,
+        "a file collision names the conflicting file without blaming the disk");
     fs::remove(report);
     job.Save();
     Check(job.Saved() && ReadText(header).find("pong_act") != std::string::npos
             && ReadText(test).find("paddle.h") != std::string::npos
             && ReadText(report).find("paddle_test.c") != std::string::npos,
         "BEST saves the complete checked export: " + job.Log());
+    Check(job.Log() == checked, "a successful retry keeps the test output and clears the previous save error");
     auto const before = ReadText(header);
     request.verify = false;
     request.source = editor::ExportSource::Latest;
@@ -217,6 +222,23 @@ void ExportPong(fs::path const& project, fs::path const& destination)
     request.policy = ppokit::schema::LoadProject(project).TrainingPolicy();
     run();
     Check(job.Ready(), "existing policy: " + job.Log());
+    // Replace one byte, preserving size and modification time. The old compatibility check is invalid.
+    fs::path staged;
+    for (auto const& entry : fs::directory_iterator(destination))
+        if (entry.is_directory() && fs::is_regular_file(entry.path() / "recent.h")) staged = entry.path() / "recent.h";
+    Check(!staged.empty(), "the checked header is staged before publication");
+    if (!staged.empty())
+    {
+        auto const stamp = fs::last_write_time(staged);
+        std::fstream(staged, std::ios::in | std::ios::out | std::ios::binary).put('!');
+        fs::last_write_time(staged, stamp);
+        job.Save();
+        Check(!job.Ready() && !job.Saved() && !fs::exists(staged)
+                && !fs::exists(destination / "recent.h") && !fs::exists(destination / "recent_test.c")
+                && !fs::exists(destination / "recent_report.md") && job.Log().find("changed") != std::string::npos,
+            "a changed export requires a new check and publishes nothing");
+    }
+    request.name = "prefix";
     request.prefix = "Not valid";
     run();
     Check(!job.Ready() && job.Log().find("C identifier") != std::string::npos,

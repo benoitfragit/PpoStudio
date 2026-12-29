@@ -5,6 +5,7 @@
 #include "ppokit/editor/process.hpp"
 
 #include <array>
+#include <cstddef>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -48,6 +49,7 @@ private:
     enum class State { Idle, Exporting, Compiling, Testing, Ready, Saved };
     void ClearStage();
     void RequireFreeNames() const;
+    std::array<std::string, 3> StagedDigests() const;
     void Compile();
 
     State state_ = State::Idle;
@@ -56,6 +58,8 @@ private:
     std::filesystem::path stage_;
     std::filesystem::path destination_;
     std::array<std::filesystem::path, 3> names_;
+    std::array<std::string, 3> checkedDigests_;
+    std::size_t checkedLogSize_ = 0;
     bool verify_ = false;
     std::string log_;
 };

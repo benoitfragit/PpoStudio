@@ -80,7 +80,7 @@ void ExportPanel::Form()
     }
     ImGui::TextUnformatted("File name without .h");
     Field("##name", request_.name);
-    ImGui::TextUnformatted("C prefix (policy gives policy_act)");
+    ImGui::TextWrapped("C prefix in lowercase (policy gives policy_act)");
     Field("##prefix", request_.prefix);
     if (job_.Compiler().empty()) MutedWrapped("No C compiler found on PATH. You can run the test later.");
     else
@@ -123,8 +123,11 @@ bool ExportPanel::Draw()
     else if (job_.Busy()) MutedWrapped("Checking the saved project and generating the C files...");
     else
     {
-        StatusLine(editor::Health::Good, job_.Saved() ? "Saved all three files." : "Compatible. Ready to save.");
-        if (request_.verify) MutedWrapped("Local test passed. See the decision count below.");
+        if (problem_.empty())
+            StatusLine(editor::Health::Good, job_.Saved() ? "Saved all three files." : "Compatible. Ready to save.");
+        if (job_.Log().find("Warning: this test replays no decision") != std::string::npos)
+            StatusLine(editor::Health::Watch, "The test checks invalid inputs only. No decisions were compared.");
+        else if (request_.verify) MutedWrapped("Local test passed. See the decision count below.");
         ImGui::TextWrapped("%s", job_.Destination().u8string().c_str());
         CopyLink("Copy folder path", job_.Destination().u8string());
         auto const& name = request_.name;
@@ -141,7 +144,7 @@ bool ExportPanel::Draw()
         {
             job_.Save();
             problem_.clear();
-            if (!job_.Saved()) problem_ = "Save failed. See below, or edit the destination.";
+            if (job_.Ready()) problem_ = "Save failed. Resolve the issue below and retry, or choose Edit.";
         }
         NextButton("Edit");
         if (ImGui::Button("Edit"))

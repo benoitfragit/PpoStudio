@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "ppokit/editor/export_session.hpp"
 
+#include "ppokit/artifacts/sha256.hpp"
+
 #include <cstdlib>
 #include <random>
 #include <stdexcept>
@@ -120,6 +122,19 @@ void ExportSession::RequireFreeNames() const
     }
 }
 
+std::array<std::string, 3> ExportSession::StagedDigests() const
+{
+    std::array<std::string, 3> digests;
+    for (std::size_t i = 0; i < names_.size(); ++i)
+    {
+        auto const path = stage_ / names_[i];
+        if (!fs::is_regular_file(fs::symlink_status(path)))
+            throw std::runtime_error("Missing export file: " + names_[i].u8string());
+        digests[i] = artifacts::Sha256OfFile(path);
+    }
+    return digests;
+}
+
 void ExportSession::Start(fs::path const& runner, fs::path const& project, ExportRequest request)
 {
     Cancel();
@@ -183,9 +198,7 @@ void ExportSession::Poll()
             throw std::runtime_error("Failed (exit " + std::to_string(*code) + "): " + process_->CommandLine());
         if (state_ == State::Exporting)
         {
-            for (auto const& name : names_)
-                if (!fs::is_regular_file(fs::symlink_status(stage_ / name)))
-                    throw std::runtime_error("Missing export file: " + name.u8string());
+            checkedDigests_ = StagedDigests();
             if (verify_) return Compile();
         }
         else if (state_ == State::Compiling)
@@ -195,6 +208,7 @@ void ExportSession::Poll()
             return;
         }
         process_.reset();
+        checkedLogSize_ = log_.size();
         state_ = State::Ready;
     }
     catch (std::exception const& error)
@@ -208,6 +222,19 @@ void ExportSession::Poll()
 void ExportSession::Save()
 {
     if (!Ready()) return;
+    // Keep the generator and test output across retries, without stale save errors.
+    log_.resize(checkedLogSize_);
+    try
+    {
+        if (StagedDigests() != checkedDigests_)
+            throw std::runtime_error("The temporary export changed.");
+    }
+    catch (std::exception const& error)
+    {
+        Cancel();
+        log_ += std::string(error.what()) + " Check compatibility again before saving.";
+        return;
+    }
     std::size_t written = 0;
     try
     {
@@ -215,7 +242,11 @@ void ExportSession::Save()
         for (auto const& name : names_)
         {
             // Creating a hard link fails even if the name was taken after RequireFreeNames.
-            fs::create_hard_link(stage_ / name, destination_ / name);
+            std::error_code error;
+            fs::create_hard_link(stage_ / name, destination_ / name, error);
+            if (error == std::errc::operation_not_supported || error == std::errc::function_not_supported)
+                throw std::runtime_error("Choose a local folder that supports hard links, such as NTFS or ext4.");
+            if (error) throw fs::filesystem_error("Cannot save the export", destination_ / name, error);
             ++written;
         }
         state_ = State::Saved;
@@ -230,7 +261,7 @@ void ExportSession::Save()
             if (fs::equivalent(path, stage_ / names_[index], ec)) fs::remove(path, ec);
             if (ec) log_ += "Check the partially saved file: " + path.u8string() + "\n";
         }
-        log_ += std::string("Cannot save. Use a folder that supports hard links. ") + error.what() + "\n";
+        log_ += std::string(error.what()) + "\n";
     }
 }
 

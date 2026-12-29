@@ -1,18 +1,24 @@
 # Export a trained actor from Studio
 
+[Documentation](../README.md) › Reference
+
 Open the trained project and select **Evaluation → Export C99**. No training or evaluation starts.
 Studio uses the project files saved on disk. Save your changes first if they should be included.
+Wait for training to stop or select a snapshot that will stay unchanged during the check.
 
 1. Select **LATEST** for the last save, **BEST** for the first suite with a best agent in file name
    order, or **Policy file** for a snapshot. A relative path starts in the project folder.
 2. Choose a destination. For a Pong demo, enter `paddle` as the file name and `pong` as the C prefix.
+   The prefix uses lowercase letters, digits and underscores. Start with a letter.
 3. Optionally select **Compile and run the generated test locally**. The compiler path appears below it.
    Studio looks for cc, GCC or Clang on PATH and also supports cl in a Visual Studio developer shell.
 4. Click **Check compatibility**. The same `ppokit-run export` as in a terminal checks the selected
    policy and writes into a temporary directory. If anything fails, read the message and retry.
    **Cancel** stops the subprocess and discards the temporary output.
-5. Click **Save files** and then **Open folder**. The output is exactly what was checked, even if a
-   newer training save appeared meanwhile. Use **Edit** and repeat the check to switch snapshots.
+5. Click **Save files** and then **Open folder**. Studio checks the three temporary files against
+   their original SHA-256 digests before saving. If one changed, repeat **Check compatibility**.
+   If a name is taken, choose **Edit** to change the name or folder. A newer training save leaves
+   the checked copy alone. Use **Edit** and repeat the check to switch snapshots.
 
 The equivalent terminal commands for LATEST, run from the project folder, are
 
