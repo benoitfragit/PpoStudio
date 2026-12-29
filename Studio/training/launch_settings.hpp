@@ -58,7 +58,7 @@ struct LaunchSettings final
     int probeEvery = 10;
     bool recordTeam = false;
     int teamEvery = 10;
-    std::array<char, 1024> teamRoles{}, teamIdentities{};
+    std::vector<char> teamRoles, teamIdentities;
 
     /** @brief Apply only explicit choices, preserving manifest arguments unrelated to this launch. */
     std::vector<std::string> Arguments(schema::ProjectCommand command, std::vector<std::string> args) const;
@@ -89,6 +89,8 @@ private:
     CompetitionPanel competition_;
     bool offerProbes_ = false;
     std::size_t teamSlots_ = 0;
+    std::string teamLabelError_;
+    void CheckTeamLabels() const;
     void DrawTeamDiagnostics();
     /** @brief Choices that become ppokit-run arguments: training start, budget, policies. */
     void DrawRunnerOptions(schema::Project const& project, std::vector<schema::PolicyReference> const& references);

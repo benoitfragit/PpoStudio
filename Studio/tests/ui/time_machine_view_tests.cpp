@@ -289,6 +289,28 @@ void ProbeArguments()
     Check(Joined(settings.Arguments(Command::Train, train)) ==
             "train --project p --team-diagnostics-every 3 --team-roles lead,wing,wing --team-identities A,B,C"
             && settings.Arguments(Command::Evaluate, eval) == eval, "team diagnostics are for training only");
+    settings.ConfigureProbes(project, 2);
+    settings.recordTeam = true;
+    auto invalidLabels = [&](char const* roles, char const* identities, char const* field) {
+        std::copy_n(roles, std::string(roles).size() + 1, settings.teamRoles.data());
+        std::copy_n(identities, std::string(identities).size() + 1, settings.teamIdentities.data());
+        try { (void)settings.Arguments(Command::Train, train); }
+        catch (std::exception const& error) { return Has(error.what(), field); }
+        return false;
+    };
+    Check(invalidLabels("lead,wing,wing", "A,B", "Roles"), "three roles do not fit a two-agent team");
+    Check(invalidLabels("lead,wing", "A,A", "Identities"), "point to the duplicate identities before launch");
+    Check(invalidLabels("lead, wing", "", "Roles"), "explain invalid spaces in the Roles field");
+    Check(!invalidLabels("wing,wing", "A,B", "") &&
+            Joined(settings.Arguments(Command::Train, train)) ==
+                "train --project p --team-diagnostics-every 3 --team-roles wing,wing --team-identities A,B",
+        "two agents may share one role");
+    settings.ConfigureProbes(project, 256);
+    settings.recordTeam = true;
+    Check(settings.teamRoles.size() >= 256 * 65 && settings.teamIdentities.size() >= 256 * 65,
+        "the largest supported team can enter 64 characters per slot without truncation");
+    Check(Joined(settings.Arguments(Command::Train, train)) == "train --project p --team-diagnostics-every 3",
+        "changing the team size clears the labels and recording needs no labels");
     settings.ConfigureProbes(project, 1);
     Check(!settings.recordTeam && settings.Arguments(Command::Train, train) == train,
         "a new single-agent task clears team diagnostics");

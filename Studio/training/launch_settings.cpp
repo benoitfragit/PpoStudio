@@ -5,6 +5,7 @@
  */
 #include "launch_settings.hpp"
 
+#include "ppokit/runtime/team_diagnostics.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
@@ -121,8 +122,11 @@ void LaunchSettings::ConfigureProbes(schema::Project const& project, std::size_t
     if (slots != teamSlots_)
     {
         recordTeam = false;
-        teamRoles = {};
-        teamIdentities = {};
+        // 64 characters and a separator per agent, plus room to detect an overlong entry.
+        std::size_t const bytes = 65 * std::min<std::size_t>(slots, 256) + 1;
+        teamRoles.assign(bytes, 0);
+        teamIdentities.assign(bytes, 0);
+        teamLabelError_.clear();
     }
     teamSlots_ = slots;
 }
@@ -168,6 +172,7 @@ std::vector<std::string> LaunchSettings::Arguments(schema::ProjectCommand comman
             for (auto const& arg : args)
                 if (arg == "--team-diagnostics-every" || arg == "--team-roles" || arg == "--team-identities")
                     throw std::runtime_error("The project already sets MAPPO diagnostics. Uncheck the launch override.");
+            CheckTeamLabels();
             args.insert(args.end(), {"--team-diagnostics-every", std::to_string(std::clamp(teamEvery, 1, MaximumProbeEvery))});
             if (teamRoles.front()) args.insert(args.end(), {"--team-roles", teamRoles.data()});
             if (teamIdentities.front()) args.insert(args.end(), {"--team-identities", teamIdentities.data()});
@@ -298,19 +303,38 @@ void LaunchSettings::DrawProbes()
     probeEvery = std::clamp(probeEvery, 1, MaximumProbeEvery);
 }
 
+void LaunchSettings::CheckTeamLabels() const
+{
+    if (teamSlots_ > 256) throw std::invalid_argument("MAPPO diagnostics support at most 256 agents.");
+    if (teamRoles.front()) runtime::ParseTeamLabels(teamRoles.data(), teamSlots_, runtime::TeamLabelList::Roles);
+    if (teamIdentities.front()) runtime::ParseTeamLabels(teamIdentities.data(), teamSlots_, runtime::TeamLabelList::Identities);
+}
+
 void LaunchSettings::DrawTeamDiagnostics()
 {
     Field("MAPPO diagnostics", "Samples the team in Progress > Probes. Unchecked, the project decides.");
-    ImGui::Checkbox("Record##team", &recordTeam);
+    bool changed = ImGui::Checkbox("Record##team", &recordTeam);
     if (!recordTeam) return;
     Field("Every N updates", "Higher intervals reduce CPU and journal cost.");
     ImGui::InputInt("##team-every", &teamEvery, 0);
     teamEvery = std::clamp(teamEvery, 1, MaximumProbeEvery);
-    ImGui::TextWrapped("Optional fixed labels in slot order (%zu slots). Leave blank if they change.", teamSlots_);
-    Field("Roles", "One name per slot, separated by commas. Roles add a backward pass each on one minibatch.");
-    ImGui::InputTextWithHint("##team-roles", "lead,wing,wing", teamRoles.data(), teamRoles.size());
-    Field("Identities", "One distinct name per slot. Use letters, digits, dot, dash or underscore.");
-    ImGui::InputTextWithHint("##team-identities", "A,B,C", teamIdentities.data(), teamIdentities.size());
+    ImGui::TextWrapped("Labels are optional. For %zu agents, enter %zu names in slot order, separated by commas.",
+        teamSlots_, teamSlots_);
+    char const* roles = "One role per agent";
+    char const* identities = "One name per agent";
+    if (teamSlots_ == 2) { roles = "lead,wing"; identities = "A,B"; }
+    if (teamSlots_ == 3) { roles = "lead,wing,wing"; identities = "A,B,C"; }
+    Field("Roles", "Agents can share roles. Each role adds a backward pass on a sampled minibatch.");
+    changed |= ImGui::InputTextWithHint("##team-roles", roles, teamRoles.data(), teamRoles.size());
+    Field("Identities", "Use unique names. Leave empty if different agents can use the same slot.");
+    changed |= ImGui::InputTextWithHint("##team-identities", identities, teamIdentities.data(), teamIdentities.size());
+    if (changed)
+    {
+        teamLabelError_.clear();
+        try { CheckTeamLabels(); }
+        catch (std::invalid_argument const& error) { teamLabelError_ = error.what(); }
+    }
+    if (!teamLabelError_.empty()) StatusLine(editor::Health::Problem, teamLabelError_.c_str());
 }
 
 void LaunchSettings::DrawRunnerOptions(schema::Project const& project,
