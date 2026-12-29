@@ -439,6 +439,12 @@ void Requests(fs::path const& root)
                          "--replay-start", "0"}),
         "the viewer gets each replay with its label, then the one shown first: " + Joined(viewer));
     Check(studio::ViewerReplayArguments(play).back() == "1", "Play starts the viewer on the chosen snapshot");
+    studio::ReplayRequest episode;
+    episode.replays = {{folder / "evaluation.ppkr", "Episode 7"}};
+    episode.episode = 6;
+    Check(studio::ViewerReplayArguments(episode) == Arguments({"--replay", (folder / "evaluation.ppkr").u8string(),
+        "--replay-label", "Episode 7", "--replay-start", "0", "--replay-episode", "6"}),
+        "Watch passes the original episode index, independently of the selected file");
     Check(studio::DescribeSnapshot(timeline, 2)
             == "Update 10: mean return 1 on 'validation', passed. Episodes last 62 steps on average.",
         "a snapshot is told in one sentence: " + studio::DescribeSnapshot(timeline, 2));

@@ -12,7 +12,7 @@
  * @verbatim
  * ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N] [--fresh | --resume] [--until-passed SUITE]
  *                  [--evaluate-every N] [--max-seconds S] [--threads auto|N] [--probe-every N]
- * ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--replay [--xray]]
+ * ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--replay [--xray] | --report-file FILE]
  * ppokit-run play  --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE] [--realtime [--step-seconds S]]
  * ppokit-run timeline --project DIR [--suite NAME] [--episodes E] [--xray]
  * ppokit-run improve --project DIR [--algorithm sac|ppo] [--settings FILE] [--best | --policy FILE]
@@ -102,6 +102,7 @@
 #include "stop_request.hpp"
 #include "xray_probe.hpp"
 #include "ppokit/editor/curriculum_document.hpp"
+#include "ppokit/editor/evaluation_replay.hpp"
 #include "ppokit/editor/imitation_progress.hpp"
 #include "ppokit/editor/run_health.hpp"
 #include "opponents.hpp"
@@ -217,6 +218,8 @@ struct Options final
     std::uint64_t demonstrationSeed = DefaultDemonstrationSeed;
     std::string demonstrationName;
     fs::path evaluationState;
+    /** @brief Single-suite evaluation for a separate check, leaving the ordinary report alone. */
+    fs::path reportFile;
     std::string controlEndpoint;
     /** @brief Updates between two campaigns of the suites run during training; 0 keeps theirs. */
     std::uint64_t evaluateEvery = 0;
@@ -391,6 +394,7 @@ constexpr OptionScope OptionScopes[] = {
     {"--realtime", PlayCommand},
     {"--step-seconds", PlayCommand},
     {"--replay", EvalCommand},
+    {"--report-file", EvalCommand},
     {"--xray", EvalCommand | TimelineCommand},
     {"--from", TransferCommand},
     {"--algorithm", ImproveCommand},
@@ -564,6 +568,11 @@ Options ParseOptions(int argc, char** argv)
         {
             options.evaluationState = argv[++index];
         }
+        else if (argument == "--report-file")
+        {
+            options.reportFile = fs::u8path(argv[++index]);
+            if (options.reportFile.empty()) throw UsageError("--report-file requires a path");
+        }
         else if (argument == "--model")
         {
             options.model = argv[++index];
@@ -672,6 +681,10 @@ Options ParseOptions(int argc, char** argv)
         throw UsageError("transfer takes --from FILE");
     if (options.xray && options.command == "eval" && !options.replay)
         throw UsageError("--xray goes with --replay: the X-ray is recorded beside the replay");
+    if (!options.reportFile.empty() && (options.suite.empty() || options.replay))
+        throw UsageError("--report-file requires one --suite and no --replay");
+    if (!options.reportFile.empty() && fs::exists(fs::symlink_status(options.reportFile)))
+        throw UsageError("--report-file needs a new file. The existing file is unchanged.");
     if (options.historyKeep && options.historyEvery == 0)
         throw UsageError("--history-keep K goes with --history-every N");
     if (options.historyKeep && *options.historyKeep < runtime::MinimumHistoryKeep)
@@ -715,7 +728,7 @@ void PrintUsage(std::ostream& stream)
               "                 [--no-curriculum | --curriculum FILE] [--history-every N [--history-keep K]] [--competition FILE]\n"
               "                 [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage] [--restart-curriculum]\n"
               "ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--environment-state FILE]\n"
-              "                 [--curriculum-stage NAME] [--replay [--xray]] [--teacher] [--opponent FILE]\n"
+              "                 [--curriculum-stage NAME] [--replay [--xray] | --report-file NEW_FILE] [--teacher] [--opponent FILE]\n"
               "ppokit-run play  --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE]\n"
               "                 [--realtime [--step-seconds S]] [--curriculum-stage NAME] [--teacher]\n"
               "ppokit-run demonstrate --project DIR [--episodes N] [--seed S] [--name NAME] [--best | --model ROLE | --policy FILE] [--reward-weights FILE]\n"
@@ -4429,6 +4442,7 @@ fs::path ReplayPath(fs::path const& report)
 /** @brief The report of a suite; the one of the teacher has a name of its own, beside the one of the agent. */
 fs::path ReportPath(RunSetup const& setup, Options const& options, std::string const& suite)
 {
+    if (!options.reportFile.empty()) return fs::absolute(options.reportFile);
     fs::path const report = eval::EvaluationReportPath(setup.project.Checkpoints(), suite);
     if (!options.opponent.empty()) return report.parent_path() / ("match_" + suite + ".json");
     return options.teacher ? report.parent_path() / ("teacher_" + suite + ".json") : report;
@@ -4588,13 +4602,20 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
         std::optional<CurriculumEvaluationContext> const stage = PlayedStage(setup, requested, selected);
         auto const& policyFile = selected.file;
         nlohmann::json context = nlohmann::json::object();
-        std::unique_ptr<view::ReplayWriter> const replay = OpenReplay(setup, options, suite);
+        // A second recording must not replace the frames before this one's hashes are published.
+        std::optional<runtime::WriterLock> reportLock;
+        auto const output = setup.project.Checkpoints() / ".evaluation" / suite.name / "report";
+        if (options.replay) reportLock.emplace(std::vector<fs::path>{output});
+        auto replay = OpenReplay(setup, options, suite);
         fs::path const replayFile = ReplayPath(ReportPath(setup, options, suite.name));
         XrayRecording const xray = replay ? OpenXray(setup, options.xray, policyFile, replayFile) : XrayRecording{};
         auto report = RunCampaign(setup, suite, *actor, observers, selected.state, selected.weights, control, &context,
             stage ? &*stage : nullptr, replay.get(), std::numeric_limits<std::uint64_t>::max(), xray.Probe(), opponent.get());
         if (replay)
+        {
             std::cout << "Replay of " << replay->Frames() << " frames: " << replayFile.string() << '\n';
+            replay.reset();
+        }
         FinishXray(xray, replayFile);
         report.policySha256 = selected.digest;
         PrintCampaign(report, selected.update, false);
@@ -4619,10 +4640,11 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
             result["scenario_sha256"] = artifacts::Sha256OfFile(*settings);
         if (fs::is_regular_file(setup.project.Training()))
             result["training_sha256"] = artifacts::Sha256OfFile(setup.project.Training());
-        runtime::WriterLock const reportLock({setup.project.Checkpoints() / ".evaluation" / suite.name / "report"});
+        if (!reportLock && options.reportFile.empty()) reportLock.emplace(std::vector<fs::path>{output});
         std::string const text = result.dump(2) + "\n";
         artifacts::WriteFileAtomically(
             file, [&](std::ostream& out) { out << text; }, artifacts::AtomicWriteOptions{}, "evaluation report");
+        if (options.replay) editor::SaveEvaluationReplaySource(file, selected.digest);
         passed = passed && report.Passed();
     }
     if (passed)

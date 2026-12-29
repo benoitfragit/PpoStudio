@@ -8,7 +8,9 @@
 
 #include "ppokit_run_tools.hpp"
 
+#include "ppokit/editor/environment_samples.hpp"
 #include "ppokit/environment/environment_library.hpp"
+#include "ppokit/environment/python_requests.hpp"
 #include "ppokit/runtime/curriculum.hpp"
 #include "ppokit/schema/action_commands.hpp"
 #include "ppokit/schema/network_schema.hpp"
@@ -18,6 +20,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <vector>
@@ -101,12 +105,48 @@ void Allow(schema::TaskSchema const& task, std::mt19937_64& random, float const*
     }
 }
 
-} // namespace
-
-editor::RewardProbe ProbeRewards(schema::Project const& project)
+/** @brief Change one legal command for one present agent. Leave the generator of random play alone. */
+void ChangeAction(editor::EnvironmentSamples& check, schema::TaskSchema const& task, editor::PlayRows const& rows,
+    std::size_t step, std::vector<float>& action)
 {
-    RequireBuilt(project);
-    schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
+    for (schema::ActionGroup const& group : task.actions)
+    {
+        for (std::size_t i = 0; i < group.Size(); ++i)
+        {
+            std::size_t const axis = group.offset + i;
+            if (!check.TryChange(step, axis)) continue;
+            for (std::size_t seat = 0; seat < task.maximumAgents; ++seat)
+            {
+                std::size_t const agent = (check.FirstSeat() + seat) % task.maximumAgents;
+                float const* const seen = rows.observation.data() + agent * task.observation.size;
+                if (!rows.available[agent] || !Active(task, axis, seen)) continue;
+                float& value = action[agent * task.actionSize + axis];
+                float const original = value;
+                if (group.head == schema::ActionHead::Categorical)
+                {
+                    for (std::size_t offset = 1; offset < group.categories; ++offset)
+                    {
+                        std::size_t const pick = (static_cast<std::size_t>(original) + offset) % group.categories;
+                        if (group.maskOffset && !(seen[*group.maskOffset + i * group.categories + pick] > 0.5F)) continue;
+                        value = static_cast<float>(pick);
+                        break;
+                    }
+                }
+                else if (group.head == schema::ActionHead::Bernoulli) value = 1.F - original;
+                else value = static_cast<float>(original > (group.lowerBound + group.upperBound) / 2.0
+                        ? group.lowerBound : group.upperBound);
+                if (value == original) continue;
+                check.Changed(axis);
+                return;
+            }
+        }
+    }
+}
+
+/** @brief Both commands play this loop. Only check needs a second instance of the game. */
+editor::RewardProbe Play(schema::Project const& project, schema::TaskSchema const& task, editor::EnvironmentSamples* check,
+    std::filesystem::path const& playingMarker = {})
+{
     std::filesystem::path const file = schema::FindLibrary(
         project, project.environmentLibrary, schema::ReadProgramRegistry(PPOKIT_PROGRAM_REGISTRY));
     if (file.empty()) throw std::runtime_error("environment library '" + project.environmentLibrary + "' not found");
@@ -119,25 +159,34 @@ editor::RewardProbe ProbeRewards(schema::Project const& project)
         throw std::runtime_error("the environment and task.json do not have the same sizes: rebuild the environment");
     }
 
-    environment::Environment game(library, project.root, Seed);
-    game.SetLearning(false);
+    runtime::OrchestrationPlan plan;
     if (project.RunsCommonCurriculum())
-    {
-        runtime::OrchestrationPlan const plan = runtime::LoadOrchestrationPlan(project.root / project.externalCurriculum);
-        if (!plan.stages.empty()) game.ApplyCurriculumStage(plan.stages.front().name, plan.stages.front().payload);
-    }
+        plan = runtime::LoadOrchestrationPlan(project.root / project.externalCurriculum);
     // The points themselves: the page multiplies them by the weight it shows, 0 included.
-    game.SetWeights(std::vector<double>(info.rewardChannels, 1.0).data());
+    std::vector<double> const weights(info.rewardChannels, 1.0);
+    auto const create = [&](std::uint64_t seed) {
+        auto game = std::make_unique<environment::Environment>(library, project.root, seed);
+        game->SetLearning(false);
+        if (!plan.stages.empty()) game->ApplyCurriculumStage(plan.stages.front().name, plan.stages.front().payload);
+        game->SetWeights(weights.data());
+        return game;
+    };
 
     std::size_t const agents = info.agentCapacity;
-    std::vector<float> observation(agents * info.observationSize);
-    std::vector<std::uint8_t> available(agents);
-    std::vector<float> world(agents * info.worldSize);
+    auto game = create(Seed);
+    editor::PlayRows rows(task, info.worldSize);
     std::vector<float> drawn(agents * info.actionSize);
     std::vector<float> action(agents * info.actionSize);
-    std::vector<double> rewards(agents);
-    std::vector<double> channels(agents * info.rewardChannels);
-    float* const worldRows = world.empty() ? nullptr : world.data();
+    std::vector<std::uint8_t> acting(agents);
+    std::unique_ptr<environment::Environment> twin;
+    std::optional<editor::PlayRows> other;
+    if (check)
+    {
+        other.emplace(task, info.worldSize);
+        twin = create(Seed);
+        std::filesystem::create_directory(playingMarker);
+    }
+    std::vector<float> alternative;
 
     editor::RewardProbe probe;
     for (schema::RewardChannel const& channel : task.rewards)
@@ -160,7 +209,26 @@ editor::RewardProbe ProbeRewards(schema::Project const& project)
     while (playing && probe.episodes < MaximumEpisodes)
     {
         std::vector<editor::RewardSample> const finished = probe.channels;
-        game.Reset(observation.data(), available.data(), worldRows);
+        // Two full episodes per seed: first reproduce the game, then vary just one action.
+        // Recreate both after the trial, as the changed game may have consumed different random draws.
+        bool comparing = check && check->CompareEpisode(probe.episodes);
+        if (comparing && probe.episodes != 0 && probe.episodes % 2 == 0)
+        {
+            std::uint64_t const seed = Seed + probe.episodes / 2;
+            // Return both interpreters to the Python worker pool before opening the next pair.
+            game.reset();
+            twin.reset();
+            game = create(seed);
+            twin = create(seed);
+        }
+        game->Reset(rows.observation.data(), rows.available.data(), rows.World());
+        if (comparing) twin->Reset(other->observation.data(), other->available.data(), other->World());
+        if (check)
+        {
+            check->BeginEpisode(probe.episodes);
+            comparing = check->Observe(rows, comparing ? &*other : nullptr);
+            if (check->Failed()) break;
+        }
         std::size_t const hold = static_cast<std::size_t>(std::uniform_int_distribution<int>(1, LongestHold)(random));
         std::size_t steps = 0;
         std::fill(times.begin(), times.end(), std::size_t{0});
@@ -174,17 +242,36 @@ editor::RewardProbe ProbeRewards(schema::Project const& project)
                 unfinished = steps;
                 break;
             }
-            if (steps != 0) game.BeginStep(observation.data(), available.data(), worldRows);
-            std::vector<std::uint8_t> const acting = available;
+            if (steps != 0)
+            {
+                game->BeginStep(rows.observation.data(), rows.available.data(), rows.World());
+                if (comparing) twin->BeginStep(other->observation.data(), other->available.data(), other->World());
+                if (check) comparing = check->Observe(rows, comparing ? &*other : nullptr);
+                if (check && check->Failed()) break;
+            }
+            acting = rows.available;
             for (std::size_t agent = 0; agent < agents; ++agent)
             {
                 float* const choice = drawn.data() + agent * info.actionSize;
                 if (steps % hold == 0) DrawAction(task, random, choice);
                 std::copy_n(choice, info.actionSize, action.data() + agent * info.actionSize);
                 if (acting[agent] != 0)
-                    Allow(task, random, observation.data() + agent * info.observationSize, action.data() + agent * info.actionSize);
+                    Allow(task, random, rows.observation.data() + agent * info.observationSize, action.data() + agent * info.actionSize);
             }
-            ended = game.Step(action.data(), observation.data(), available.data(), worldRows, rewards.data(), channels.data());
+            if (comparing)
+            {
+                alternative = action;
+                ChangeAction(*check, task, rows, steps, alternative);
+            }
+            ended = game->Step(action.data(), rows.observation.data(), rows.available.data(), rows.World(),
+                rows.rewards.data(), rows.channels.data());
+            if (check)
+            {
+                bool const differentEnd = comparing && ended != twin->Step(alternative.data(), other->observation.data(),
+                    other->available.data(), other->World(), other->rewards.data(), other->channels.data());
+                comparing = check->Observe(rows, comparing ? &*other : nullptr, &acting, differentEnd);
+                if (check->Failed()) break;
+            }
             ++steps;
             for (std::size_t agent = 0; agent < agents; ++agent)
             {
@@ -193,7 +280,7 @@ editor::RewardProbe ProbeRewards(schema::Project const& project)
                 for (std::size_t channel = 0; channel < info.rewardChannels; ++channel)
                 {
                     editor::RewardSample& sample = probe.channels[channel];
-                    double const points = channels[agent * info.rewardChannels + channel];
+                    double const points = rows.channels[agent * info.rewardChannels + channel];
                     ++sample.steps;
                     double& latest = lastPoints[agent * info.rewardChannels + channel];
                     latest = 0.0;
@@ -209,12 +296,14 @@ editor::RewardProbe ProbeRewards(schema::Project const& project)
                 }
             }
         }
+        if (check && check->Failed()) break;
         if (!runtime::EndsEpisode(ended))
         {
             // Half an episode says nothing of its end: it only counts when there is no whole one.
             if (probe.episodes != 0) probe.channels = finished;
             break;
         }
+        if (check) check->FinishEpisode();
         ++probe.episodes;
         for (std::size_t channel = 0; channel < info.rewardChannels; ++channel)
         {
@@ -241,6 +330,23 @@ editor::RewardProbe ProbeRewards(schema::Project const& project)
     }
     if (probe.episodes == 0) probe.longestEpisode = unfinished;
     return probe;
+}
+
+} // namespace
+
+editor::RewardProbe ProbeRewards(schema::Project const& project)
+{
+    RequireBuilt(project);
+    return Play(project, schema::LoadTaskSchema(project.Task()), nullptr);
+}
+
+editor::EnvironmentReport CheckEnvironment(schema::Project const& project, std::filesystem::path const& playingMarker)
+{
+    RequireBuilt(project);
+    schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
+    environment::InspectPythonSignals const inspect;
+    editor::EnvironmentSamples check(task);
+    return check.Result(Play(project, task, &check, playingMarker));
 }
 
 } // namespace ppokit::tools

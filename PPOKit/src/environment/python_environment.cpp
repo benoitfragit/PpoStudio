@@ -45,6 +45,8 @@ namespace fs = std::filesystem;
 std::atomic<bool> showGames{false};
 /** @brief The calls of this thread send their request and return: AskStep and AskReset. */
 thread_local bool onlyAsking = false;
+// Only the isolated check reads raw rows. Its caller validates present agents and names each faulty signal.
+thread_local bool checkingSignals = false;
 
 /** @brief Sets onlyAsking until its end. */
 struct OnlyAsking final
@@ -151,6 +153,9 @@ void ShowPythonGames(bool show) noexcept
 {
     showGames = show;
 }
+
+InspectPythonSignals::InspectPythonSignals() noexcept : previous_(checkingSignals) { checkingSignals = true; }
+InspectPythonSignals::~InspectPythonSignals() { checkingSignals = previous_; }
 
 void AskStep(Environment& game, float const* actions)
 {
@@ -286,8 +291,9 @@ public:
         Json const request{{"script", script_.u8string()}, {"seed", PythonSeed(seed)}, {"show", showGames.load()},
             {"task", Describe(task)}};
         Ask('N', request.dump());
-        // Once a first game is known to work, the others load at the same time: their answer is read later.
-        if (!checked)
+        // Check needs both imports to finish before it starts timing reset and step.
+        // Other callers can still overlap startup once the first game is known to work.
+        if (!checked || checkingSignals)
         {
             Answer();
             std::lock_guard<std::mutex> const lock(pool.mutex);
@@ -344,7 +350,8 @@ public:
             for (std::size_t channel = 0; channel < channels_; ++channel)
             {
                 std::size_t const index = agent * channels_ + channel;
-                if (!std::isfinite(points_[index])) throw std::runtime_error("the game gave a reward that is not a number");
+                if (!std::isfinite(points_[index]) && !checkingSignals)
+                    throw std::runtime_error("the game gave a reward that is not a number");
                 channels[index] = weights_[channel] * points_[index];
                 rewards[agent] += channels[index];
             }
@@ -428,6 +435,7 @@ private:
         Read(available, agents_);
         std::size_t const count = agents_ * observationSize_;
         Read(observations, count * sizeof(float));
+        if (checkingSignals) return;
         for (std::size_t index = 0; index < count; ++index)
         {
             if (std::isfinite(observations[index])) continue;

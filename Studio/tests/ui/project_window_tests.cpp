@@ -13,6 +13,7 @@
 #include "studio_app.hpp"
 #include "launch_settings.hpp"
 #include "studio_theme.hpp"
+#include "task_header.hpp"
 #include "view_layout.hpp"
 
 #include "ppokit/artifacts/artifact.hpp"
@@ -2916,6 +2917,49 @@ void StopTraining(std::filesystem::path const& folder, std::vector<std::filesyst
         "Stop ends training after an update, with a checkpoint: " + window.Status());
 }
 
+/** @brief Click both buttons without racing the end of a real game. */
+void EnvironmentCheckOnTask()
+{
+    struct Header final
+    {
+        bool runner = true;
+        bool checking = false;
+        std::optional<editor::EnvironmentReport> report;
+        void Draw()
+        {
+            auto const action = studio::DrawTaskHeader(runner, checking, report);
+            if (action == studio::TaskAction::Check) checking = true;
+            if (action == studio::TaskAction::Stop) checking = false;
+        }
+    } page;
+    std::string text;
+    Frame(page);
+    Click(page, studio::ViewActionCenter(0));
+    Frame(page, &text);
+    Check(page.checking && text.find("[ Stop ]") != std::string::npos, "Stop replaces Check environment: " + text);
+    Click(page, studio::ViewActionCenter(0));
+    Check(!page.checking, "Stop ends the check");
+    auto& report = page.report.emplace();
+    report.episodes = 123;
+    Frame(page, &text);
+    Check(text.find("No problem found") != std::string::npos && text.find("Details") != std::string::npos
+            && text.find("123") == std::string::npos, "a clean check keeps the figures in Details: " + text);
+    report.findings.push_back({false, "throttle", "Check the motor."});
+    Frame(page, &text);
+    Check(text.find("Watch") != std::string::npos && text.find("throttle") != std::string::npos
+            && text.find("No problem found") == std::string::npos, "a warning replaces the green verdict: " + text);
+    report.insufficient = true;
+    report.findings = {{true, "velocity", "Check the sensor."}};
+    Frame(page, &text);
+    Check(text.find("No problem found") == std::string::npos && text.find("Not enough play to tell") != std::string::npos
+            && text.find("velocity") != std::string::npos && text.find("Check the sensor.") != std::string::npos,
+        "short play keeps a named problem and its advice: " + text);
+    page.runner = false;
+    Frame(page, &text);
+    Check(text.find("Check environment") == std::string::npos && text.find("velocity") == std::string::npos,
+        "a custom training program has no runner check");
+}
+
 /** @brief A weight changed on the Task page: the next Train takes it, resumed, and the run after keeps it. */
 void RewardWeightsOnTheTaskPage(std::filesystem::path const& folder, std::vector<std::filesystem::path> const& programs)
 {
@@ -2947,6 +2991,7 @@ void RewardWeightsOnTheTaskPage(std::filesystem::path const& folder, std::vector
     };
     // Before any training: the game is played at random, and each reward has its estimate.
     std::string before = page();
+    Check(before.find("Check environment") != std::string::npos, "the check is on the Task page: " + before);
     for (int wait = 0; wait < 500 && before.find("Seen from the start") == std::string::npos; ++wait)
     {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -4215,6 +4260,7 @@ int Run()
     NetworkStillToDraw(root);
 #endif
     FilesWrittenWhileOpen(root / "written_while_open");
+    EnvironmentCheckOnTask();
     RewardWeightsOnTheTaskPage(root / "weights", programs);
     MissingProgram(folder);
     InstalledBesideItsBuild(root / "two_copies", folder);

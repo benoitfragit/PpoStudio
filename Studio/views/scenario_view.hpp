@@ -10,6 +10,8 @@
 #include "view_layout.hpp"
 
 #include "ppokit/editor/curriculum_builder.hpp"
+#include "ppokit/editor/curriculum_document.hpp"
+#include "ppokit/editor/stage_check.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/schema/task_schema.hpp"
 #include "ppokit/environment/environment_library.hpp"
@@ -49,6 +51,7 @@ public:
      */
     void SetEditingAllowed(bool allowed, bool training = false) noexcept
     {
+        if (!allowed) StopStageCheck();
         editingAllowed_ = allowed;
         training_ = training;
     }
@@ -122,6 +125,8 @@ public:
     void DrawCurriculumHeader();
     /** @brief Under the header: where the declared curriculum stands, its stages as a form, the link to its file. */
     void DrawCurriculum();
+    void PollStageCheck() { stageCheck_.Poll(); }
+    void StopStageCheck() noexcept { stageCheck_.Stop(); }
     /** @brief Names of the stages of the curriculum ppokit-run executes, in order; none when its file does not read. */
     std::vector<std::string> CurriculumStageNames() const;
     /** @brief Stages of the curriculum ppokit-run executes; 0 when its file does not read. */
@@ -151,6 +156,7 @@ public:
 private:
     /** @brief The curriculum ppokit-run executes: where it stands, its stages in a row, the selected stage, the link to its file. */
     void DrawCommonCurriculum();
+    void DrawStageCheck();
     void DrawStageTools(std::size_t index);
     void DrawStageRuleOptions(std::size_t index);
     void DrawStageParameters(std::size_t index);
@@ -216,6 +222,9 @@ private:
     void RevertExternal();
 
     schema::Project const& project_;
+    editor::StageCheck stageCheck_{project_};
+    std::filesystem::path stageRunner_;
+    bool readStageChecks_ = true;
     nlohmann::ordered_json scenario_;
     nlohmann::ordered_json savedScenario_;
     std::shared_ptr<environment::EnvironmentLibrary const> provider_;

@@ -6,8 +6,11 @@
  */
 #pragma once
 
+#include "ppokit/editor/environment_check.hpp"
 #include "ppokit/editor/reward_estimate.hpp"
 #include "ppokit/schema/project.hpp"
+
+#include <filesystem>
 
 namespace ppokit::tools {
 
@@ -20,5 +23,8 @@ namespace ppokit::tools {
  * @throws std::runtime_error when the project is not built, or its library and task.json differ.
  */
 editor::RewardProbe ProbeRewards(schema::Project const& project);
+
+/** @brief Random play with a second instance for same-seed and changed-action checks. */
+editor::EnvironmentReport CheckEnvironment(schema::Project const& project, std::filesystem::path const& playingMarker);
 
 } // namespace ppokit::tools

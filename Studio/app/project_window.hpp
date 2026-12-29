@@ -29,6 +29,7 @@
 #include "training_dashboard_view.hpp"
 
 #include "ppokit/editor/algorithm_readiness.hpp"
+#include "ppokit/editor/environment_check.hpp"
 #include "ppokit/editor/file_texts.hpp"
 #include "ppokit/editor/loaded_model.hpp"
 #include "ppokit/editor/console_lines.hpp"
@@ -588,6 +589,8 @@ private:
     /** @brief Switches the curriculum of the project on or off, and says what the next Train does. */
     void SwitchCurriculum(bool enabled);
     void DrawEvaluation();
+    void WatchEpisode(std::size_t index);
+    void RecordEvaluationReplay();
     void DrawTask();
     /** @brief "The agent sees": the groups of the observation, their size and what they hold. */
     void DrawTaskObservation();
@@ -795,6 +798,8 @@ private:
     /** @brief The reward whose weight is being typed (none: empty), and what is typed. */
     std::string rewardBeingEdited_;
     double rewardWeight_ = 0.0;
+    /** @brief On demand only, independent of the program launched by Train. */
+    editor::EnvironmentCheck environmentCheck_;
     /** @brief The random play that measures the points of each reward (`ppokit-run rewards --probe`), and when it started. */
     editor::Process rewardProbeProcess_;
     std::chrono::steady_clock::time_point rewardProbeStarted_{};
@@ -858,6 +863,8 @@ private:
     bool curriculumCompleted_ = false;
     /** @brief The evaluation that runs records the X-ray "Check evaluation X-ray" asked for. */
     bool recordingXray_ = false;
+    /** @brief The user accepted Record replay below an evaluation. */
+    bool recordingReplay_ = false;
     /** @brief The evaluation that runs is the teacher being recorded (RecordTeacher). */
     bool recordingTeacher_ = false;
     /** @brief The program that runs prepares the improvement of the copy (ImproveCopy). */

@@ -25,4 +25,17 @@ void AskStep(Environment& game, float const* actions);
 /** @brief Asks a Python game for the episode of the next Reset, without waiting for it. */
 void AskReset(Environment& game);
 
+/** @brief During check only, leave finite-value diagnostics to the caller that knows which rows are present. */
+class InspectPythonSignals final
+{
+public:
+    InspectPythonSignals() noexcept;
+    ~InspectPythonSignals();
+    InspectPythonSignals(InspectPythonSignals const&) = delete;
+    InspectPythonSignals& operator=(InspectPythonSignals const&) = delete;
+
+private:
+    bool previous_;
+};
+
 } // namespace ppokit::environment

@@ -322,6 +322,8 @@ std::vector<std::string> ViewerReplayArguments(ReplayRequest const& request)
         arguments.insert(arguments.end(), {"--replay", replay.file.u8string(), "--replay-label", replay.label});
     }
     arguments.insert(arguments.end(), {"--replay-start", std::to_string(request.first)});
+    if (request.episode)
+        arguments.insert(arguments.end(), {"--replay-episode", std::to_string(*request.episode)});
     if (request.shift)
     {
         std::vector<std::string> const shift = ViewerShiftArguments(*request.shift);

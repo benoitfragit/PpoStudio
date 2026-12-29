@@ -380,8 +380,8 @@ int Run()
         report.suite = "validation";
         report.policySha256 = ppokit::artifacts::Sha256OfFile(checkpoints / "policy.ppokit");
         report.successRate = 1.0;
-        report.aggregates = {{"stopped.rate", 0.95}, {"stop_m.mean", 410.0}};
-        report.gates = {{parsed.gates[0], 0.95, true}};
+        report.aggregates = {{"stopped.rate", 1.0}, {"stop_m.mean", 410.0}};
+        report.gates = {{parsed.gates[0], 1.0, true}};
         report.episodes = {{4342, 4.0, 12, true, {1, 410}}, {4343, 3.0, 9, true, {1, 396}}};
         auto standalone = nlohmann::json::parse(report.ToJson());
         standalone["update"] = 610;
@@ -393,6 +393,45 @@ int Run()
                 && rendered.find("HISTORICAL_BEST") != std::string::npos && rendered.find("update 610") != std::string::npos
                 && rendered.find("2 episodes") != std::string::npos && rendered.find("stopped.rate") != std::string::npos,
             "a standalone evaluation displays its actor, update, episodes and metrics without a training journal");
+        Check(!Has(rendered, "failed out of") && !Has(rendered, "Lowest scores"), "all episodes passed, no list");
+        auto show = [&](nlohmann::json const& contents) {
+            std::ofstream(resultFile) << contents.dump();
+            view.RefreshResults();
+            return Frame(view, nullptr);
+        };
+        auto missedReport = standalone;
+        missedReport["episodes"][1]["metrics"][0] = 0;
+        missedReport["aggregates"]["stopped.rate"] = 0.5;
+        missedReport["gates"][0]["value"] = 0.5;
+        missedReport["gates"][0]["passed"] = false;
+        missedReport["passed"] = false;
+        auto const missed = show(missedReport);
+        Check(Has(missed, "1 failed out of 2") && Has(missed, "Episode 2") && Has(missed, "stopped")
+                && !Has(missed, "[ Watch ]"), "a task without a viewer lists the missed condition");
+        auto scores = standalone;
+        scores["gates"][0]["metric"] = "mean_return";
+        scores["gates"][0]["passed"] = false;
+        auto const lowest = show(scores);
+        Check(Has(lowest, "Lowest scores") && lowest.find("Episode 2") < lowest.find("Episode 1")
+                && !Has(lowest, "failed"), "without a flag, lowest returns first");
+        view.SetWatchAvailable(true);
+        Check(Has(Frame(view, nullptr), "[ Watch ]"), "a game with a viewer offers Watch");
+        Click(view, nullptr, view.LastHotspots().firstWatch);
+        Check(view.TakeWatchRequest() == std::optional<std::size_t>{1} && !view.TakeWatchRequest(),
+            "Watch returns the original episode of the lowest score exactly once");
+        view.OfferRecording("This replay is missing.");
+        Check(Has(Frame(view, nullptr), "Record replay"), "a missing replay can be recorded");
+        Click(view, nullptr, view.LastHotspots().record);
+        Check(view.TakeRecordingRequest() && !view.TakeRecordingRequest(), "record only on request");
+        view.SetWatchAvailable(false);
+        auto oldReport = standalone;
+        oldReport["episodes"][0].erase("metrics");
+        Check(Has(show(oldReport), "Evaluate again"), "an older report says how to get episode details");
+        auto brokenReport = standalone;
+        brokenReport["episodes"][1]["return"] = "broken";
+        Check(Has(show(brokenReport), "Evaluate again"), "a damaged episode cannot produce a verdict");
+
+        show(standalone);
         // A fixed opponent has a separate score. The last ordinary evaluation remains visible.
         auto const matchFile = checkpoints / "match_validation.json";
         auto match = standalone;

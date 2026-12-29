@@ -25,6 +25,7 @@
 #include "view_layout.hpp"
 
 #include "ppokit/editor/evaluation_document.hpp"
+#include "ppokit/editor/evaluation_episodes.hpp"
 #include "ppokit/eval/best_store.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/schema/policy_reference.hpp"
@@ -63,6 +64,13 @@ public:
 
     /** @brief True once after "Metrics" was clicked: the caller shows the metrics of the task. */
     bool TakeMetricsRequest() noexcept;
+    /** @brief Ask to watch the original zero-based episode, also when the rows are sorted. */
+    void SetWatchAvailable(bool available) noexcept { watchAvailable_ = available; }
+    std::optional<std::size_t> TakeWatchRequest() noexcept;
+    eval::SavedEvaluation const* SavedResult() const noexcept { return savedEvaluation_ ? &savedEvaluation_->saved : nullptr; }
+    std::string const& SavedDigest() const noexcept;
+    void OfferRecording(std::string reason);
+    bool TakeRecordingRequest() noexcept;
     /** @brief The project owns the export dialog independently of suite changes. */
     bool TakeExportRequest() noexcept;
     /** @brief Name of the suite shown, which "Evaluate now" plays; empty without a suite. */
@@ -98,6 +106,8 @@ public:
     {
         /** @brief The button "+ Add suite". */
         ImVec2 addSuite;
+        ImVec2 firstWatch;
+        ImVec2 record;
         ImVec2 exportC99;
     };
     Hotspots const& LastHotspots() const noexcept { return hotspots_; }
@@ -147,6 +157,7 @@ private:
     EvaluatedAgent OriginOf(eval::SavedEvaluation const& result) const;
     /** @brief Display the last on-demand report, reading its file only after a change. */
     void DrawSavedEvaluation(std::filesystem::path const& file, std::string const& suite, std::uint64_t newest);
+    void DrawEpisodes(bool canWatch);
     /** @brief The BEST of a suite, with the metrics the suite judges on. */
     void DrawBest(editor::EditableSuite const& rules);
     /** @brief Rereads the BEST manifest of `suite` when it is another suite or the file changed. */
@@ -184,7 +195,12 @@ private:
     std::filesystem::file_time_type bestFileTime_{};
     std::filesystem::path evaluationFile_;
     std::filesystem::file_time_type evaluationTime_{};
-    std::optional<eval::SavedEvaluation> savedEvaluation_;
+    std::optional<editor::EvaluationEpisodes> savedEvaluation_;
+    bool watchAvailable_ = false;
+    std::optional<std::size_t> watchRequest_;
+    bool recordingRequested_ = false;
+    std::string recordingReason_;
+    bool episodeDetails_ = false;
     std::string evaluationError_;
     std::filesystem::path matchFile_;
     std::filesystem::file_time_type matchTime_{};

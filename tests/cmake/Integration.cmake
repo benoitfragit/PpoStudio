@@ -106,6 +106,11 @@ target_compile_definitions(PPOKitRewardProbeTests PRIVATE
     PPOKIT_STRICT_GAME_ENVIRONMENT="$<TARGET_FILE:strict_game_environment>")
 add_test(NAME PPOKitRewardProbeTests COMMAND PPOKitRewardProbeTests)
 
+add_test(NAME PPOKitEnvironmentCheck
+    COMMAND "${CMAKE_COMMAND}" "-DRUNNER=$<TARGET_FILE:ppokit-run>" "-DGAME=$<TARGET_FILE:check_game_environment>"
+        "-DTASK=${_fixtures}/tasks/check_game_task.json" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/check game"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckEnvironment.cmake")
+
 # --- Games written in Python: their test needs a Python with numpy, as those games do ----
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if (Python3_FOUND)

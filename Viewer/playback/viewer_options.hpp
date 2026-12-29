@@ -6,7 +6,7 @@
  * @details
  * @verbatim
  * ppokit-viewer --view LIBRARY [--view-name NAME] [--port 47000] [--config JSON] [--place X,Y,WIDTH,HEIGHT]
- * ppokit-viewer --view LIBRARY --replay FILE [--replay-rate FRAMES_PER_SECOND] [--xray FILE]
+ * ppokit-viewer --view LIBRARY --replay FILE [--replay-episode INDEX] [--replay-rate FRAMES_PER_SECOND] [--xray FILE]
  *               [--shift-project DIR --shift-policy FILE --coordinate J --delta D --lower L --upper U]
  * ppokit-viewer --view LIBRARY --replay FILE --replay-label TEXT --replay FILE --replay-label TEXT ...
  *               [--replay-start INDEX]
@@ -69,6 +69,8 @@ struct ViewerOptions final
     std::vector<ReplaySource> replays;
     /** @brief Position in `replays` of the one shown first (--replay-start). */
     std::size_t replayStart = 0;
+    /** @brief Zero-based episode to show first in that replay, when specified. */
+    std::optional<std::uint32_t> replayEpisode;
     /** @brief Recorded steps shown per second at speed 1. */
     double replayRate = DefaultReplayRate;
     /** @brief X-ray file shown beside the first replay shown (--xray); empty to look for the one beside it. */

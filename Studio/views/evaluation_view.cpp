@@ -134,8 +134,8 @@ std::string CampaignResult(runtime::EvaluationRecord const& campaign)
     return "failed: " + reason + (others == 0 ? "" : " (+" + std::to_string(others) + " more)");
 }
 
-/** @brief "passed", or "failed: ..." with the first condition of a saved report that does not hold. */
-std::string ReportResult(eval::EvaluationReport const& report)
+/** @brief A numeric target alone says nothing about which episodes failed. */
+std::string ReportResult(eval::EvaluationReport const& report, bool hasFlags)
 {
     if (report.Passed())
     {
@@ -145,7 +145,7 @@ std::string ReportResult(eval::EvaluationReport const& report)
     {
         if (!gate.passed)
         {
-            return "failed: "
+            return (hasFlags ? "failed: " : "")
                 + Shortfall(gate.gate.metric, gate.gate.comparison == eval::Comparison::GreaterOrEqual, gate.gate.threshold);
         }
     }
@@ -267,6 +267,27 @@ void EvaluationView::RefreshResults() noexcept
 bool EvaluationView::TakeMetricsRequest() noexcept
 {
     return std::exchange(metricsAsked_, false);
+}
+
+std::optional<std::size_t> EvaluationView::TakeWatchRequest() noexcept
+{
+    return std::exchange(watchRequest_, std::nullopt);
+}
+
+std::string const& EvaluationView::SavedDigest() const noexcept
+{
+    static std::string const empty;
+    return savedEvaluation_ ? savedEvaluation_->digest : empty;
+}
+
+void EvaluationView::OfferRecording(std::string reason)
+{
+    recordingReason_ = std::move(reason);
+}
+
+bool EvaluationView::TakeRecordingRequest() noexcept
+{
+    return std::exchange(recordingRequested_, false);
 }
 
 bool EvaluationView::TakeExportRequest() noexcept
@@ -420,8 +441,9 @@ void EvaluationView::DrawResults(editor::EditableSuite const& suite, runtime::Ru
     DrawSavedEvaluation(file, suite.name, campaigns.empty() ? 0 : campaigns.front()->update);
     if (campaigns.empty())
     {
-        if (matchSummary_.empty() && matchError_.empty() && !savedEvaluation_ && !best_
-            && !(historicalBest_ && historicalBest_->suite == suite.name)) MutedWrapped("Not played yet.");
+        if (matchSummary_.empty() && matchError_.empty() && !savedEvaluation_ && evaluationError_.empty()
+            && !best_ && !(historicalBest_ && historicalBest_->suite == suite.name))
+            MutedWrapped("Not played yet.");
     }
     else
     {
@@ -890,7 +912,7 @@ void EvaluationView::RefreshOrigin()
     // A file held by another program keeps its time: what is unknown is looked at again a little later.
     bool const retry = origin_ == EvaluatedAgent::Unknown && ImGui::GetTime() >= originRetryAt_;
     if (times == originTimes_ && !retry) return;
-    origin_ = OriginOf(*savedEvaluation_);
+    origin_ = OriginOf(savedEvaluation_->saved);
     originTimes_ = std::move(times);
     originRetryAt_ = ImGui::GetTime() + 5.;
 }
@@ -904,27 +926,31 @@ void EvaluationView::DrawSavedEvaluation(std::filesystem::path const& file, std:
         evaluationFile_ = file;
         evaluationTime_ = time;
         savedEvaluation_.reset();
+        recordingReason_.clear();
+        recordingRequested_ = false;
+        watchRequest_.reset();
+        episodeDetails_ = false;
         originTimes_.clear();
         evaluationError_.clear();
         if (!error)
         {
             try
             {
-                auto result = eval::ReadSavedEvaluation(file);
-                if (result.report.suite != suite)
-                    throw std::runtime_error(file.string() + " belongs to suite " + result.report.suite);
+                auto result = editor::ReadEvaluationEpisodes(file, document_.Metrics());
+                if (result.saved.report.suite != suite)
+                    throw std::runtime_error(file.string() + " belongs to suite " + result.saved.report.suite);
                 savedEvaluation_ = std::move(result);
             }
-            catch (std::exception const& failure) { evaluationError_ = failure.what(); }
+            catch (std::exception const& failure) { evaluationError_ = editor::PlainReason(failure.what()); }
         }
         else if (error != std::errc::no_such_file_or_directory) evaluationError_ = file.string() + ": " + error.message();
     }
     if (!evaluationError_.empty())
     {
-        StatusLine(editor::Health::Watch, "The last evaluation cannot be read.", evaluationError_.c_str());
+        StatusLine(editor::Health::Watch, "Cannot read this report. Evaluate again.", evaluationError_.c_str());
     }
     if (!savedEvaluation_) return;
-    auto const& result = *savedEvaluation_;
+    auto const& result = savedEvaluation_->saved;
     // The agent has trained and was tested again since: the campaigns under it say how it does now.
     if (result.policyRole == "LATEST" && result.update && *result.update < newest) return;
     std::string detail = result.policyRole;
@@ -936,7 +962,8 @@ void EvaluationView::DrawSavedEvaluation(std::filesystem::path const& file, std:
     if (origin_ == EvaluatedAgent::NotRecorded) detail += " \xC2\xB7 which agent is not recorded";
     bool const former = origin_ == EvaluatedAgent::Former;
     StatusLine(former ? editor::Health::Unknown : (result.report.Passed() ? editor::Health::Good : editor::Health::Watch),
-        ((former ? "Former agent, evaluate again: " : "Last evaluation on demand: ") + ReportResult(result.report)).c_str(),
+        ((former ? "Former agent, evaluate again: " : "Last evaluation on demand: ")
+            + ReportResult(result.report, savedEvaluation_->hasFlags)).c_str(),
         detail.c_str());
     for (auto const& gate : result.report.gates)
     {
@@ -944,7 +971,67 @@ void EvaluationView::DrawSavedEvaluation(std::filesystem::path const& file, std:
             + (gate.gate.comparison == eval::Comparison::GreaterOrEqual ? ">= " : "<= ") + ValueText(gate.gate.threshold) + ")";
         MonoText(line.c_str(), gate.passed || former ? MutedText : HealthColor(editor::Health::Watch));
     }
+    DrawEpisodes(watchAvailable_ && !former && !result.report.policySha256.empty());
     ImGui::Spacing();
+}
+
+void EvaluationView::DrawEpisodes(bool canWatch)
+{
+    auto const& list = *savedEvaluation_;
+    if (list.hasFlags && !list.assessed) MutedWrapped("No yes/no results were recorded.");
+    if (list.rows.empty()) return;
+    ImGui::AlignTextToFramePadding();
+    if (list.hasFlags) ImGui::Text("%zu failed out of %zu", list.failed, list.assessed);
+    else ImGui::TextUnformatted("Lowest scores");
+    ImGui::SameLine();
+    if (ToggleChip("Details", episodeDetails_, "Show the seed, score and number of steps."))
+        episodeDetails_ = !episodeDetails_;
+    if (canWatch && !recordingReason_.empty())
+    {
+        MutedWrapped(recordingReason_.c_str());
+        ImGui::BeginDisabled(!editingAllowed_);
+        if (ImGui::Button("Record replay"))
+        {
+            recordingRequested_ = true;
+            recordingReason_.clear();
+        }
+        hotspots_.record = ItemCenter();
+        ImGui::EndDisabled();
+    }
+
+    float const height = static_cast<float>(std::min(list.rows.size(), ShownCampaigns)) * ImGui::GetFrameHeightWithSpacing();
+    if (ImGui::BeginChild("episodes", ImVec2(0.F, height)))
+    {
+        ImGuiListClipper clipper;
+        clipper.Begin(static_cast<int>(list.rows.size()));
+        while (clipper.Step())
+        {
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+            {
+                auto const& row = list.rows[static_cast<std::size_t>(i)];
+                if (canWatch)
+                {
+                    ImGui::PushID(i);
+                    ImGui::BeginDisabled(!editingAllowed_);
+                    if (ImGui::Button("Watch")) watchRequest_ = row.index;
+                    if (!i) hotspots_.firstWatch = ItemCenter();
+                    ImGui::EndDisabled();
+                    ImGui::PopID();
+                    ImGui::SameLine();
+                }
+                ImGui::AlignTextToFramePadding();
+                ImGui::Text("Episode %zu  %s", row.index + 1, row.reason.c_str());
+                if (episodeDetails_)
+                {
+                    auto const& episode = list.saved.report.episodes[row.index];
+                    ImGui::SameLine();
+                    ImGui::TextColored(MutedText, "seed %u   score %s   %zu steps", episode.seed,
+                        ValueText(episode.episodeReturn).c_str(), episode.length);
+                }
+            }
+        }
+    }
+    ImGui::EndChild();
 }
 
 void EvaluationView::RefreshBest(std::string const& suite)
