@@ -102,6 +102,7 @@
 #include "stop_request.hpp"
 #include "xray_probe.hpp"
 #include "ppokit/editor/curriculum_document.hpp"
+#include "ppokit/editor/evaluation_replay.hpp"
 #include "ppokit/editor/imitation_progress.hpp"
 #include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/run_training_state.hpp"
@@ -4475,13 +4476,20 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
         std::optional<CurriculumEvaluationContext> const stage = PlayedStage(setup, requested, selected);
         auto const& policyFile = selected.file;
         nlohmann::json context = nlohmann::json::object();
-        std::unique_ptr<view::ReplayWriter> const replay = OpenReplay(setup, options, suite);
+        // A second recording must not replace the frames before this one's hashes are published.
+        std::optional<runtime::WriterLock> reportLock;
+        auto const output = setup.project.Checkpoints() / ".evaluation" / suite.name / "report";
+        if (options.replay) reportLock.emplace(std::vector<fs::path>{output});
+        auto replay = OpenReplay(setup, options, suite);
         fs::path const replayFile = ReplayPath(ReportPath(setup, options, suite.name));
         XrayRecording const xray = replay ? OpenXray(setup, options.xray, policyFile, replayFile) : XrayRecording{};
         auto report = RunCampaign(setup, suite, *actor, observers, selected.state, selected.weights, control, &context,
             stage ? &*stage : nullptr, replay.get(), std::numeric_limits<std::uint64_t>::max(), xray.Probe());
         if (replay)
+        {
             std::cout << "Replay of " << replay->Frames() << " frames: " << replayFile.string() << '\n';
+            replay.reset();
+        }
         FinishXray(xray, replayFile);
         report.policySha256 = selected.digest;
         PrintCampaign(report, selected.update, false);
@@ -4506,10 +4514,11 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
             result["scenario_sha256"] = artifacts::Sha256OfFile(*settings);
         if (fs::is_regular_file(setup.project.Training()))
             result["training_sha256"] = artifacts::Sha256OfFile(setup.project.Training());
-        runtime::WriterLock const reportLock({setup.project.Checkpoints() / ".evaluation" / suite.name / "report"});
+        if (!reportLock) reportLock.emplace(std::vector<fs::path>{output});
         std::string const text = result.dump(2) + "\n";
         artifacts::WriteFileAtomically(
             file, [&](std::ostream& out) { out << text; }, artifacts::AtomicWriteOptions{}, "evaluation report");
+        if (options.replay) editor::SaveEvaluationReplaySource(file, selected.digest);
         passed = passed && report.Passed();
     }
     if (passed)

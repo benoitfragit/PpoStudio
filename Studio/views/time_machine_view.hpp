@@ -123,6 +123,8 @@ struct ReplayRequest final
     std::size_t first = 0;
     /** @brief The input F7 and F8 change in the viewer; only with a single replay. */
     std::optional<InputShift> shift;
+    /** @brief Exact episode of an evaluation, counted from zero in campaign order. */
+    std::optional<std::size_t> episode;
 };
 
 /**

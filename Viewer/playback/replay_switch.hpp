@@ -38,7 +38,7 @@ struct Playback final
 /** @brief Why replay `index` of the command line cannot be shown: it has no frames. */
 std::string NoFramesReason(ViewerOptions const& options, std::size_t index);
 
-/** @brief Starts at the replay of --replay-start. @throws std::runtime_error naming its file when it has no frames. */
+/** @brief Starts at the selected replay and episode. Throws if their frames are missing. */
 void StartPlayback(Playback& playback, ViewerOptions const& options);
 
 /**

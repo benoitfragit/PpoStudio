@@ -8,6 +8,7 @@
 
 #include "../schema/json_validation.hpp"
 #include "ppokit/artifacts/sha256.hpp"
+#include "ppokit/eval/evaluation_report.hpp"
 #include "ppokit/schema/json_count.hpp"
 
 #include <algorithm>
@@ -649,8 +650,16 @@ std::filesystem::path EvaluationReportPath(std::filesystem::path const& checkpoi
 
 SavedEvaluation ReadSavedEvaluation(std::filesystem::path const& path)
 {
+    Json root;
+    return detail::ReadSavedEvaluation(path, root);
+}
+
+SavedEvaluation detail::ReadSavedEvaluation(std::filesystem::path const& path, Json& root, std::string* digest)
+{
     ErrorReporter const errors(path.string());
-    auto const root = schema::detail::ParseReportObject(schema::detail::ReadTextFile(path), errors);
+    auto const text = schema::detail::ReadTextFile(path);
+    root = schema::detail::ParseReportObject(text, errors);
+    if (digest) *digest = artifacts::Sha256Hex(text);
     SavedEvaluation result;
     result.report = ReadReportSummary(root, errors);
     if (!root.contains("episodes") || !root.at("episodes").is_array() || root.at("episodes").empty())

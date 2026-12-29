@@ -15,6 +15,7 @@
 
 #include "ppokit/editor/console_lines.hpp"
 #include "ppokit/editor/curriculum_document.hpp"
+#include "ppokit/editor/evaluation_replay.hpp"
 #include "ppokit/editor/graph_document.hpp"
 #include "ppokit/editor/learning_guide.hpp"
 #include "ppokit/editor/run_health.hpp"
@@ -545,6 +546,8 @@ void ProjectWindow::Open()
             evaluation_ = std::make_unique<EvaluationView>(
                 project_.Evaluations(), project_.Checkpoints(), task_->metrics, references_);
             evaluation_->SetProject({project_.TrainingPolicy(), project_.LatestCheckpoint()});
+            evaluation_->SetWatchAvailable(task_->world && !CompiledEnvironment().empty()
+                && std::filesystem::path(schema::CommandExecutable(project_, schema::ProjectCommand::Evaluate)).stem() == "ppokit-run");
             evaluation_->SelectSuite(suiteShown_);
         }
         catch (std::exception const& error)
@@ -1728,6 +1731,7 @@ void ProjectWindow::Poll()
         dashboard_->SetSupervisor(nullptr);
         control_.reset();
         if (*running_ == schema::ProjectCommand::Train) dashboard_->TrainingEnded();
+        recordingReplay_ = false;
         if (std::exchange(recordingXray_, false)) dashboard_->XrayRecorded();
         if (std::exchange(recordingTeacher_, false)) demonstrationsReadAt_.reset();
         if (std::exchange(improving_, false) && code == 0)
@@ -2794,6 +2798,10 @@ void ProjectWindow::ReportEnd(std::string const& what, int code)
     {
         Report(gameClosed_, gameClosedIsError_);
     }
+    else if (recordingReplay_ && !userStopped_ && (code == 0 || code == NotPassedExitCode))
+    {
+        Report("Replay ready. Choose Watch next to an episode.", false);
+    }
     else if (recordingXray_ && !userStopped_ && (code == 0 || code == NotPassedExitCode))
     {
         // Whether the test passed is not the question: the page says what the X-ray shows.
@@ -3185,6 +3193,38 @@ void ProjectWindow::DrawNetwork()
     }
 }
 
+void ProjectWindow::WatchEpisode(std::size_t index)
+{
+    auto const* saved = evaluation_->SavedResult();
+    if (!saved || index >= saved->episodeCount) return;
+    auto report = eval::EvaluationReportPath(project_.Checkpoints(), saved->report.suite);
+    auto const problem = editor::EvaluationReplayProblem(report, evaluation_->SavedDigest(), saved->report.policySha256);
+    evaluation_->OfferRecording(problem);
+    if (!problem.empty()) return;
+    ReplayRequest request;
+    request.replays = {{report.replace_extension(".ppkr"), "episode " + std::to_string(index + 1)}};
+    request.episode = index;
+    OpenReplayViewer(request);
+}
+
+void ProjectWindow::RecordEvaluationReplay()
+{
+    auto const* saved = evaluation_->SavedResult();
+    if (!saved) return;
+    if (Unsaved())
+    {
+        Report("Save your changes, then evaluate again before recording.", true);
+        return;
+    }
+    try
+    {
+        auto const suite = saved->report.suite;
+        auto const arguments = editor::EvaluationRecordingArguments(project_, suite, evaluation_->SavedDigest());
+        recordingReplay_ = Start(schema::ProjectCommand::Evaluate, suite, arguments);
+    }
+    catch (std::exception const& error) { Report(error.what(), true); }
+}
+
 void ProjectWindow::DrawEvaluation()
 {
     if (evaluation_)
@@ -3197,6 +3237,11 @@ void ProjectWindow::DrawEvaluation()
         if (evaluation_ && evaluation_->TakeMetricsRequest())
         {
             section_ = Section::Task;
+        }
+        if (evaluation_)
+        {
+            if (auto const episode = evaluation_->TakeWatchRequest()) WatchEpisode(*episode);
+            if (evaluation_->TakeRecordingRequest()) RecordEvaluationReplay();
         }
         return;
     }

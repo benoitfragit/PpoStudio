@@ -123,6 +123,36 @@ void ReadsSeveralReplays()
         "a start without replay is refused");
 }
 
+void StartsAtTheRequestedEpisode()
+{
+    auto options = viewer::ParseViewerOptions({"--view", "v", "--replay", "a.ppkr", "--replay", "b.ppkr",
+        "--replay-start", "1", "--replay-episode", "2"});
+    viewer::Playback playback;
+    playback.replays = {Frames({1, 1, 1}), Frames({3, 0, 4})};
+    viewer::StartPlayback(playback, options);
+    auto const& first = playback.Frames()[playback.player->Index()];
+    Check(playback.current == 1 && first.episode == 2 && first.step == 0 && !playback.player->Paused(),
+        "the requested episode starts playing at its first frame in the selected replay");
+    options.replayEpisode = 1;
+    std::string reason;
+    try
+    {
+        viewer::StartPlayback(playback, options);
+    }
+    catch (std::runtime_error const& error)
+    {
+        reason = error.what();
+    }
+    Check(Has(reason, "b.ppkr") && Has(reason, "--replay-episode 1"),
+        "an absent episode names the file and index instead of showing a neighbouring episode");
+    Check(Has(ErrorOf({"--view", "v", "--replay-episode", "0"}), "requires --replay"),
+        "even episode zero needs a replay");
+    Check(Has(ErrorOf({"--view", "v", "--replay", "a.ppkr", "--replay-episode"}), "--replay-episode"),
+        "a missing episode index is refused");
+    Check(Has(ErrorOf({"--view", "v", "--replay", "a.ppkr", "--replay-episode", "4294967296"}), "--replay-episode"),
+        "an episode number too large for a replay frame is refused");
+}
+
 void ReadsAPlace()
 {
     Check(!viewer::ParseViewerOptions({"--view", "v"}).place, "without --place, the viewer has a window of its own");
@@ -430,7 +460,8 @@ void HelpAndNumbers()
     Check(viewer::ParseViewerOptions({"--help"}).help && viewer::ParseViewerOptions({"--view", "v.so", "-h"}).help,
         "--help and -h ask for the usage, with or without other options");
     std::string const usage = viewer::ViewerUsage();
-    Check(Has(usage, "Usage: ppokit-viewer --view LIBRARY") && Has(usage, "--replay-start INDEX") && Has(usage, "X shows"),
+    Check(Has(usage, "Usage: ppokit-viewer --view LIBRARY") && Has(usage, "--replay-start INDEX")
+            && Has(usage, "--replay-episode INDEX") && Has(usage, "X shows"),
         "the usage lists the forms and the keys: " + usage);
     Check(ErrorOf({"--view", "v.so", "--port", "abc"}) == "--port 'abc': expected a whole number from 1 to 65535",
         "a port that is not a number is named: " + ErrorOf({"--view", "v.so", "--port", "abc"}));
@@ -460,6 +491,7 @@ int main(int argc, char** argv)
         ReadsLiveAndSingleReplay();
         KeepsTheReplayWhenAnotherHasNoFrames();
         ReadsSeveralReplays();
+        StartsAtTheRequestedEpisode();
         ReadsAPlace();
         ShiftArguments();
         WindowsFitTheScreen();

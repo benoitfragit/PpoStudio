@@ -7,7 +7,10 @@
 #include "replay_switch.hpp"
 #include "viewer_options.hpp"
 
+#include <algorithm>
+#include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace ppokit::viewer {
 
@@ -18,12 +21,27 @@ std::string NoFramesReason(ViewerOptions const& options, std::size_t index)
 
 void StartPlayback(Playback& playback, ViewerOptions const& options)
 {
-    playback.current = options.replayStart;
-    if (playback.Frames().empty())
+    auto const& frames = playback.replays[options.replayStart];
+    if (frames.empty())
     {
-        throw std::runtime_error(NoFramesReason(options, playback.current));
+        throw std::runtime_error(NoFramesReason(options, options.replayStart));
     }
-    playback.player = std::make_unique<view::ReplayPlayer>(playback.Frames().size(), options.replayRate);
+    auto player = std::make_unique<view::ReplayPlayer>(frames.size(), options.replayRate);
+    if (options.replayEpisode)
+    {
+        auto const first = std::find_if(frames.begin(), frames.end(),
+            [&](view::ReplayFrame const& frame) { return frame.episode == *options.replayEpisode; });
+        if (first == frames.end())
+            throw std::runtime_error(options.replays[options.replayStart].file + " has no frames for --replay-episode "
+                + std::to_string(*options.replayEpisode));
+        auto const offset = first - frames.begin();
+        if (offset > std::numeric_limits<long>::max())
+            throw std::runtime_error("The requested episode is beyond the viewer's frame limit");
+        player->Step(static_cast<long>(offset));
+        player->TogglePause(); // Step pauses. Watch starts playing.
+    }
+    playback.current = options.replayStart;
+    playback.player = std::move(player);
 }
 
 bool SwitchReplay(Playback& playback, int direction, ViewerOptions const& options,

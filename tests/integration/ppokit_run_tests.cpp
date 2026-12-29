@@ -39,6 +39,7 @@
 
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/sha256.hpp"
+#include "ppokit/editor/evaluation_replay.hpp"
 #include "ppokit/editor/program_failure.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/runtime/writer_lock.hpp"
@@ -2003,7 +2004,26 @@ void EvaluationReplay(fs::path const& root)
     if (fs::exists(file))
     {
         std::vector<ppokit::view::ReplayFrame> const frames = ppokit::view::ReadReplay(file);
-        Json const report = ReadJson(project / "checkpoints" / "evaluation_smoke.json");
+        fs::path const path = project / "checkpoints" / "evaluation_smoke.json";
+        Json const report = ReadJson(path);
+        auto const digest = ppokit::artifacts::Sha256OfFile(path);
+        auto const policy = report.at("policy_sha256").get<std::string>();
+        auto const problem = [&](std::string const& model) {
+            return ppokit::editor::EvaluationReplayProblem(path, digest, model);
+        };
+        Check(problem(policy).empty(), "Watch accepts the recording of this exact campaign");
+        auto const opened = ppokit::schema::LoadProject(project);
+        auto const record = ppokit::editor::EvaluationRecordingArguments(opened, "smoke", digest);
+        Check(std::find(record.begin(), record.end(), "--replay") != record.end()
+                && record.back() == opened.Policy().u8string(), "Record plays the same policy file");
+        WriteSuite(project, "smoke", ">= 0.9", 1000);
+        bool refused = false;
+        try { (void)ppokit::editor::EvaluationRecordingArguments(opened, "smoke", digest); }
+        catch (std::runtime_error const& error) { refused = Contains(error.what(), "suite"); }
+        Check(refused && ppokit::artifacts::Sha256OfFile(path) == digest, "a changed suite cannot replace the report");
+        Check(!problem(std::string(64, '0')).empty(), "Watch refuses another model");
+        Check(!ppokit::editor::EvaluationReplayProblem(path, "older report", policy).empty(),
+            "Watch refuses a report replaced since the list was drawn");
         std::size_t steps = 0;
         for (Json const& episode : report.at("episodes")) steps += episode.at("length").get<std::size_t>();
         std::size_t const episodes = report.at("episodes").size();
@@ -2017,6 +2037,10 @@ void EvaluationReplay(fs::path const& root)
         Check(frame && frame->agents == 1 && frame->ports.size() == 2 && frame->ports[0].name == "agent"
                 && frame->ports[1].name == "target" && frame->ports[1].size == 2,
             "a frame carries the world groups of task.json under their names");
+        std::ofstream(file, std::ios::binary | std::ios::app) << "another recording";
+        Check(!problem(policy).empty(), "Watch refuses a different replay with the right filename");
+        fs::remove(file);
+        Check(!problem(policy).empty(), "Watch offers to record a missing replay");
     }
     Outcome const elsewhere = Run("play --episodes 1 --replay" + at);
     Check(elsewhere.code == 2 && Contains(elsewhere.output, "--replay applies only to eval"),

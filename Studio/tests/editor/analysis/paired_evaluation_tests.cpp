@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "ppokit/editor/paired_evaluation.hpp"
+#include "ppokit/editor/evaluation_episodes.hpp"
+#include "ppokit/artifacts/sha256.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -40,11 +42,60 @@ struct Reports final
         if (!file) throw std::runtime_error("writing test report");
     }
 };
+
+void EpisodeList(Reports const& files)
+{
+    using namespace ppokit;
+    std::vector<schema::EpisodeMetric> const metrics{
+        {"landed", "", "", schema::MetricKind::Flag}, {"crash", "", "", schema::MetricKind::Flag}};
+    eval::EvaluationReport report;
+    report.suite = "holdout";
+    report.gates = {{{"landed.rate", eval::Comparison::GreaterOrEqual, 0.9}, 0.5, false},
+        {{"crash.rate", eval::Comparison::LessOrEqual, 0.1}, 0.4, false}};
+    report.aggregates = {{"landed.rate", 0.5}, {"crash.rate", 0.4}};
+    report.episodes = {{11, 3., 5, true, {0, 0}}, {11, 1., 5, true, {1, 1}}, {22, 2., 4, true, {0, 1}},
+        {22, 5., 5, true, {1, 0}}, {33, 1., 6, true, {1, 1}}, {33, 4., 4, true, {1, 0}}};
+    Json snapshot = Json::parse(report.ToJson());
+    snapshot["seeds"] = {11, 22, 33};
+    snapshot["episodes_per_seed"] = 2;
+    snapshot["episodes"][4]["metrics"] = {nullptr, nullptr};
+    snapshot["episodes"][5]["metrics"] = {nullptr, 0};
+    auto const path = files.root / "episodes" / "evaluation_holdout.json";
+    files.Write("episodes", snapshot);
+    auto const list = editor::ReadEvaluationEpisodes(path, metrics);
+    if (!list.hasFlags || list.completeFlags || list.assessed != 5 || list.failed != 3 || list.rows.size() != 3
+        || list.rows[0].reason != "landed = no" || list.rows[1].reason != "crash = yes"
+        || list.rows[2].index != 2 || list.rows[2].reason != "landed = no, crash = yes"
+        || list.digest != artifacts::Sha256OfFile(path)) throw std::runtime_error("incorrect missed conditions");
+    auto refused = [&](std::vector<schema::EpisodeMetric> const& taskMetrics) {
+        try { editor::ReadEvaluationEpisodes(path, taskMetrics); }
+        catch (std::runtime_error const&) { return true; }
+        return false;
+    };
+    if (!refused({metrics[1], metrics[0]})) throw std::runtime_error("a changed metric order produced false failures");
+    auto missing = snapshot;
+    for (auto& episode : missing["episodes"]) episode["metrics"][0] = nullptr;
+    missing["gates"][0]["value"] = nullptr;
+    missing["aggregates"]["landed.rate"] = nullptr;
+    files.Write("episodes", missing);
+    if (editor::ReadEvaluationEpisodes(path, metrics).failed != 2)
+        throw std::runtime_error("a missing metric cannot mark a failure");
+    missing["aggregates"]["landed.rate"] = 0;
+    files.Write("episodes", missing);
+    if (!refused(metrics)) throw std::runtime_error("a missing rate cannot be interpreted as zero");
+    snapshot["gates"][0]["metric"] = "success_rate";
+    snapshot["gates"][1]["metric"] = "mean_return";
+    files.Write("episodes", snapshot);
+    auto const scores = editor::ReadEvaluationEpisodes(path, metrics);
+    if (scores.hasFlags || scores.failed != 0 || scores.rows.size() != 6 || scores.rows[0].index != 1
+        || scores.rows[1].index != 4) throw std::runtime_error("only task flags can mark a failure, retain replay order on ties");
+}
 } // namespace
 
 int main()
 {
     Reports files;
+    EpisodeList(files);
     ppokit::runtime::RunLog log;
     log.header.channels = {{"score", "Score", 1.0}};
     log.updates.resize(1);

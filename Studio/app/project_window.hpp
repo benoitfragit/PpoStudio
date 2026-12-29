@@ -588,6 +588,8 @@ private:
     /** @brief Switches the curriculum of the project on or off, and says what the next Train does. */
     void SwitchCurriculum(bool enabled);
     void DrawEvaluation();
+    void WatchEpisode(std::size_t index);
+    void RecordEvaluationReplay();
     void DrawTask();
     /** @brief "The agent sees": the groups of the observation, their size and what they hold. */
     void DrawTaskObservation();
@@ -859,6 +861,8 @@ private:
     bool curriculumCompleted_ = false;
     /** @brief The evaluation that runs records the X-ray "Check evaluation X-ray" asked for. */
     bool recordingXray_ = false;
+    /** @brief The user accepted Record replay below an evaluation. */
+    bool recordingReplay_ = false;
     /** @brief The evaluation that runs is the teacher being recorded (RecordTeacher). */
     bool recordingTeacher_ = false;
     /** @brief The program that runs prepares the improvement of the copy (ImproveCopy). */

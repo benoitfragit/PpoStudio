@@ -10,7 +10,7 @@
  *
  * @verbatim
  * ppokit-viewer --view LIBRARY [--view-name NAME] [--port 47000] [--config JSON] [--place X,Y,WIDTH,HEIGHT]
- * ppokit-viewer --view LIBRARY --replay FILE [--replay-rate FRAMES_PER_SECOND]
+ * ppokit-viewer --view LIBRARY --replay FILE [--replay-episode INDEX] [--replay-rate FRAMES_PER_SECOND]
  * ppokit-viewer --view LIBRARY --replay FILE --replay-label TEXT --replay FILE ... [--replay-start INDEX]
  * @endverbatim
  * With --replay it plays back a file recorded by ppokit-run eval --replay instead of
@@ -293,7 +293,8 @@ int main(int argc, char** argv)
                         std::cerr << "ppokit-viewer: " << ppokit::viewer::NoFramesReason(options, *playback.refused) << '\n';
                     }
                     xray.ReadKeys();
-                    playback.player->Advance(GetFrameTime());
+                    // Loading the replay may itself take longer than the requested episode.
+                    if (shown || !options.replayEpisode) playback.player->Advance(GetFrameTime());
                     if (shown != playback.player->Index())
                     {
                         shown = playback.player->Index();

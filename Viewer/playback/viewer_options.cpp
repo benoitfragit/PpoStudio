@@ -22,8 +22,8 @@ namespace {
 
 /** @brief Largest UDP port. */
 constexpr unsigned long long LargestPort = 65535;
-/** @brief Largest --replay-start: far more snapshots than a timeline keeps. */
-constexpr unsigned long long LargestReplayStart = std::numeric_limits<std::uint32_t>::max();
+/** @brief Replay and episode indices fit in 32 bits, like ReplayFrame::episode. */
+constexpr unsigned long long LargestReplayIndex = std::numeric_limits<std::uint32_t>::max();
 
 /**
  * @brief The whole number `value` of `option`, from `lowest` to `highest`.
@@ -189,7 +189,11 @@ void ApplyOption(ViewerOptions& options, std::string const& option, std::string 
     }
     else if (option == "--replay-start")
     {
-        options.replayStart = static_cast<std::size_t>(WholeNumber(option, value, 0, LargestReplayStart));
+        options.replayStart = static_cast<std::size_t>(WholeNumber(option, value, 0, LargestReplayIndex));
+    }
+    else if (option == "--replay-episode")
+    {
+        options.replayEpisode = static_cast<std::uint32_t>(WholeNumber(option, value, 0, LargestReplayIndex));
     }
     else if (option == "--replay-rate")
     {
@@ -226,13 +230,14 @@ void NameUnlabelledReplays(ViewerOptions& options)
 std::string ViewerUsage()
 {
     return "Usage: ppokit-viewer --view LIBRARY [--view-name NAME] [--port 47000] [--config JSON] [--place X,Y,WIDTH,HEIGHT]\n"
-           "       ppokit-viewer --view LIBRARY --replay FILE [--replay-rate FRAMES_PER_SECOND] [--xray FILE]\n"
+           "       ppokit-viewer --view LIBRARY --replay FILE [--replay-episode INDEX] [--replay-rate FRAMES_PER_SECOND] [--xray FILE]\n"
            "                     [--shift-project DIR --shift-policy FILE --coordinate J --delta D --lower L --upper U]\n"
            "       ppokit-viewer --view LIBRARY --replay FILE --replay-label TEXT --replay FILE ... [--replay-start INDEX]\n"
            "\n"
            "Draws the world of a run with the view library (the visualiser of a project): live, listening\n"
            "for the frames its observer sends on --port, or playing back replays of `ppokit-run eval --replay`\n"
            "and `ppokit-run timeline`.\n"
+           "--replay-episode starts at the first frame of an episode, counting from 0.\n"
            "--place gives the picture a place on the desktop, in pixels, above the other windows and\n"
            "without taking the keyboard.\n"
            "For one replay, give all six shift options together. J is a zero-based observation index,\n"
@@ -257,8 +262,12 @@ ViewerOptions ParseViewerOptions(std::vector<std::string> const& arguments)
             if (!options.shift) options.shift = ReadShift(arguments);
             continue;
         }
-        // Legacy invocations ignore a trailing option. ReadShift rejects it for shifts.
-        if (index + 1 == arguments.size()) break;
+        if (index + 1 == arguments.size())
+        {
+            if (arguments[index] == "--replay-episode")
+                throw std::invalid_argument("--replay-episode requires an episode index");
+            break; // Legacy invocations ignore a trailing option.
+        }
         ApplyOption(options, arguments[index], arguments[index + 1]);
     }
     if (options.library.empty())
@@ -271,6 +280,8 @@ ViewerOptions ParseViewerOptions(std::vector<std::string> const& arguments)
         throw std::invalid_argument("--replay-start " + std::to_string(options.replayStart) + ": "
             + std::to_string(options.replays.size()) + " replay(s) given, the first is 0");
     }
+    if (options.replayEpisode && options.replays.empty())
+        throw std::invalid_argument("--replay-episode requires --replay FILE");
     NameUnlabelledReplays(options);
     return options;
 }
