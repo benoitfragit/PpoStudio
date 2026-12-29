@@ -2,6 +2,11 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Optional independent check of the native PPOKitPolicyExportTests fixtures."""
 from pathlib import Path
+import hashlib
+import json
+import re
+import subprocess
+import sys
 import tempfile
 
 import numpy as np
@@ -17,6 +22,22 @@ def check(directory):
     model = ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
     inputs = {x.name: x.shape for x in model.get_inputs()}
     outputs = {x.name: x.shape for x in model.get_outputs()}
+    meta = model.get_modelmeta().custom_metadata_map
+    observations = json.loads(meta["ppokit.observation.v1"])
+    actions_info = json.loads(meta["ppokit.action.v1"])
+    assert len(observations) == inputs["observation"][1]
+    assert len(actions_info) == outputs["action"][1]
+    if directory.name == "pong":
+        assert observations == ["ball.ball_x", "ball.ball_y", "ball.ball_vx", "ball.ball_vy", "paddle.paddle_x"]
+        assert actions_info == [{"name": "move.move", "head": "categorical", "range": [0, 2]}]
+    if directory.name == "sets":
+        assert observations[4:9] == [f"tracks[0].feature {i}" for i in range(4)] + ["tracks[1].feature 0"]
+        assert [x["name"] for x in actions_info] == ["move.turn", "move.speed", "fire.fire"]
+        assert actions_info[-1]["range"] == [0, 1]
+    graph = onnx.load(path).graph.SerializeToString()
+    assert graph in path.read_bytes()
+    assert meta["ppokit.graph.sha256"] == hashlib.sha256(graph).hexdigest()
+    assert int(meta["ppokit.graph.generator"]) > 0
     rows = np.fromfile(directory / "onnx_input.bin", np.float32).reshape(-1, inputs["observation"][1])
     expected = np.fromfile(directory / "onnx_action.bin", np.float32).reshape(len(rows), outputs["action"][1])
     episode = int((directory / "reset.txt").read_text())
@@ -60,11 +81,25 @@ def check(directory):
     return len(rows)
 
 
+def check_guide(root):
+    guide = (Path(__file__).resolve().parents[3] / "docs/reference/onnx.md").read_text(encoding="utf-8")
+    examples = re.findall(r"```python\n(.*?)\n```", guide.split("## What import accepts")[0], re.S)
+    assert len(examples) == 2, "expected the Pong and recurrent examples"
+    with tempfile.TemporaryDirectory() as work:
+        folder = Path(work) / "export"
+        folder.mkdir()
+        for name, script in zip(("pong", "gru"), examples):
+            (folder / "agent.onnx").write_bytes((root / name / "actor.onnx").read_bytes())
+            subprocess.run([sys.executable, "-c", script], cwd=work, check=True)
+
+
 if __name__ == "__main__":
     root = Path(tempfile.gettempdir()) / "ppokit_policy_export_tests"
     cases = ("reach", "pong", "gru", "squash", "blocks", "grids", "sets", "set_columns", "team",
              "blue_attention", "far")
     print(f"{sum(check(root / name) for name in cases)} decisions checked with ONNX Runtime {ort.__version__}")
+
+    check_guide(root)
 
     # Empty set with an extreme fill value overflows this actor's hidden layer.
     overflow = root / "overflow" / "actor.onnx"

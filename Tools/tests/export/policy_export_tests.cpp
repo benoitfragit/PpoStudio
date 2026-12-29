@@ -21,6 +21,7 @@
  * report. Without a C compiler or without cppcheck, that part is skipped with a message.
  */
 #include "ppokit/tools/policy_export.hpp"
+#include "../../run/onnx_codec.hpp"
 #include "../../run/onnx_exchange.hpp"
 
 #include "ppokit/artifacts/sha256.hpp"
@@ -540,7 +541,30 @@ void ProveOnnx(std::string const& name, TestProject const& project, fs::path con
     WriteFloats(folder / "onnx_action.bin", expected);
     WriteText(folder / "reset.txt", std::to_string(EpisodeSteps));
 
+    if (name == "team")
+    {
+        // Frozen 2.9.0 export of tests/fixtures/team_graph, seed 3, update zero.
+        auto const fixture = fs::path(PPOKIT_TEAM_GRAPH_PROJECT) / "actor-2.9.0.onnx";
+        Check(artifacts::Sha256OfFile(fixture) == "3851f99800ce32a4d2104a9a5ef7ac3ff15598f062cbe8062d4a36b655b72b85",
+            "preserve the original 2.9.0 ONNX fixture across generator changes");
+        auto const original = folder / "original.ppokit";
+        tools::onnx::Import(setup, fixture, original);
+        Check(artifacts::Sha256OfFile(original) == "c2f5fdaf1b9ac3453ae6b54e6c6688fbc6eaad5f2340b06dd2922fb6d5d50af9",
+            "the frozen 2.9.0 MAPPO export still restores its original policy");
+    }
+    if (name == "pong")
+    {
+        auto const bytes = TextOf(model);
+        Check(Contains(bytes, R"(["ball.ball_x","ball.ball_y","ball.ball_vx","ball.ball_vy","paddle.paddle_x"])")
+                && Contains(bytes, R"("name":"move.move")") && Contains(bytes, R"("range":[0,2])"),
+            "ONNX describes every input and the action range in task order");
+    }
     if (name != "reach") return;
+    auto task = project.task;
+    task.actions.front().upperBound = 0.2;
+    auto const descriptions = nlohmann::json::parse(tools::onnx::ActionMetadata(task));
+    Check(descriptions.at(0).at("range").at(1).get<double>() == static_cast<double>(0.2F),
+        "ONNX action bounds describe the actual float32 commands");
     auto const changedModel = folder / "changed.onnx";
     bool changedRefused = false;
     try { tools::onnx::Export(setup, changedModel, std::string(64, '0')); }
@@ -559,6 +583,49 @@ void ProveOnnx(std::string const& name, TestProject const& project, fs::path con
     auto changed = bytes;
     changed.at(changed.find("Gemm")) = 'X';
     refuse("an edited graph with intact metadata", changed);
+    auto const parsed = tools::onnx::ReadModel(bytes);
+    auto const graph = parsed.graph;
+    auto const digest = artifacts::Sha256Hex(graph);
+    auto const hashAt = bytes.find(digest);
+    auto const versionAt = bytes.find(tools::onnx::GeneratorKey);
+    Check(hashAt != std::string::npos && versionAt != std::string::npos, "ONNX records the graph hash and generator");
+    if (hashAt != std::string::npos && versionAt != std::string::npos)
+    {
+        // Rename the graph without changing any lengths. A matching SHA cannot
+        // override the stricter byte comparison with the current generator.
+        changed = bytes;
+        changed.at(changed.find("PPOStudio actor")) = 'X';
+        auto const updated = artifacts::Sha256Hex(std::string_view(changed).substr(bytes.find(graph), graph.size()));
+        changed.replace(hashAt, digest.size(), updated);
+        refuse("a rehashed graph from the same generator", changed);
+        // The value field tag and the decimal string's length each use one byte.
+        auto const version = versionAt + tools::onnx::GeneratorKey.size() + 2;
+        auto invalid = bytes;
+        invalid.at(version) = '0';
+        refuse("a malformed graph generator", invalid);
+        invalid = bytes;
+        invalid.at(versionAt) = 'x';
+        refuse("partially stripped graph metadata", invalid);
+        invalid = bytes;
+        invalid.at(bytes.find(parsed.observations) + 2) = 'X';
+        refuse("an edited observation label", invalid);
+        changed.at(version) = changed.at(version) == '1' ? '2' : '1';
+        auto const other = folder / "other.onnx";
+        auto const copy = folder / "other.ppokit";
+        WriteText(other, changed);
+        bool mismatch = false;
+        auto different = project.task;
+        different.name += "_different";
+        auto incompatible = setup;
+        incompatible.task = &different;
+        try { tools::onnx::Import(incompatible, other, copy); }
+        catch (std::exception const&) { mismatch = true; }
+        Check(mismatch && !fs::exists(copy), "another generator still requires a matching project");
+        tools::onnx::Import(setup, other, copy);
+        Check(TextOf(copy) == TextOf(policy), "another generator restores the exact original bytes");
+        changed.replace(hashAt, updated.size(), digest);
+        refuse("a damaged graph from another generator", changed);
+    }
     changed = bytes;
     changed.at(changed.find(TextOf(policy))) ^= 1;
     refuse("an edited policy", changed);

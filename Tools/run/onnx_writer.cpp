@@ -1,8 +1,11 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "onnx_codec.hpp"
+#include "policy_export_companions.hpp"
 
 #include "ppokit/artifacts/sha256.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <cmath>
 #include <cstring>
@@ -175,7 +178,60 @@ std::string Property(std::string_view key, std::string_view value)
     return property.Take();
 }
 
+// Encode one column at a time. A large anonymous observation group must
+// hit the file limit without first allocating a JSON tree for every column.
+void AppendColumn(std::string& array, nlohmann::json const& column)
+{
+    auto const text = column.dump();
+    if (array.size() > 1) array += ',';
+    if (array.size() >= MaximumFileBytes || text.size() >= MaximumFileBytes - array.size())
+        throw PolicyExportError("ONNX export exceeds 128 MiB. Choose a smaller policy.");
+    array += text;
+}
+
 } // namespace
+
+// The v1 column descriptions are canonical JSON, independent of graph
+// generation. Keep their order, spelling and numeric representation stable.
+std::string ObservationMetadata(schema::TaskSchema const& task)
+{
+    std::string names = "[";
+    for (auto const& group : task.observation.groups)
+    {
+        for (std::size_t entity = 0; entity < group.capacity; ++entity)
+        {
+            std::string prefix = group.name;
+            if (group.isSet) prefix += "[" + std::to_string(entity) + "]";
+            for (std::size_t i = 0; i < group.features; ++i)
+            {
+                auto const name = i < group.featureNames.size() ? group.featureNames[i] : "feature " + std::to_string(i);
+                AppendColumn(names, prefix + "." + name);
+            }
+        }
+    }
+    names += ']';
+    return names;
+}
+
+std::string ActionMetadata(schema::TaskSchema const& task)
+{
+    std::string actions = "[";
+    for (auto const& group : task.actions)
+    {
+        nlohmann::json column{{"head", schema::ActionHeadName(group.head)}};
+        if (group.head == schema::ActionHead::Categorical) column["range"] = {0, group.categories - 1};
+        else if (group.head == schema::ActionHead::Bernoulli) column["range"] = {0, 1};
+        else if (group.mapping != schema::ActionMapping::None)
+            column["range"] = {detail::ClipBound(group.lowerBound), detail::ClipBound(group.upperBound)};
+        for (auto const& name : group.componentNames)
+        {
+            column["name"] = group.name + "." + name;
+            AppendColumn(actions, column);
+        }
+    }
+    actions += ']';
+    return actions;
+}
 
 std::string EncodeGraph(Graph const& graph)
 {
@@ -188,7 +244,7 @@ std::string EncodeGraph(Graph const& graph)
     return message.Take();
 }
 
-std::string EncodeModel(std::string_view graph, std::string_view policy)
+std::string EncodeModel(std::string_view graph, std::string_view policy, schema::TaskSchema const& task)
 {
     Message model, opset;
     model.Integer(1, 8);
@@ -200,6 +256,10 @@ std::string EncodeModel(std::string_view graph, std::string_view policy)
     // endings, authoring time, running statistics and unused distribution weights.
     model.Bytes(14, Property("ppokit.policy.v1", policy));
     model.Bytes(14, Property("ppokit.policy.sha256", artifacts::Sha256Hex(policy)));
+    model.Bytes(14, Property(GeneratorKey, std::to_string(GraphGenerator)));
+    model.Bytes(14, Property(GraphDigestKey, artifacts::Sha256Hex(graph)));
+    model.Bytes(14, Property(ObservationKey, ObservationMetadata(task)));
+    model.Bytes(14, Property(ActionKey, ActionMetadata(task)));
     return model.Take();
 }
 

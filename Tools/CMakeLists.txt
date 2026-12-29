@@ -11,6 +11,7 @@ add_library(PPOKit::PolicyExport ALIAS ppokit_policy_export)
 target_include_directories(ppokit_policy_export PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/run/include")
 target_compile_features(ppokit_policy_export PUBLIC cxx_std_17)
 target_link_libraries(ppokit_policy_export PUBLIC ppokit_engine PPOKit::Schema PPOKit::Core PPOKit::Training PPOKit::Artifacts)
+target_link_libraries(ppokit_policy_export PRIVATE nlohmann_json::nlohmann_json)
 
 # ppokit-new <name> [--into DIR] [--template NAME] [--curriculum] and the studio's "New project": a project
 # that already trains, and the lines that build it (new/project_build.cpp).

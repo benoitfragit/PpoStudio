@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <set>
@@ -266,9 +267,10 @@ Model ReadModel(std::string_view bytes)
     Message const opset(model.Get(8).String(), {1, 2});
     auto const version = opset.Get(2).Integer();
     Require(!opset.Find(1) || opset.Get(1).String().empty(), "use the standard ONNX operator domain.");
-    Model result{model.Get(7).String(), {}};
+    Model result{};
+    result.graph = model.Get(7).String();
     std::set<Bytes> keys;
-    Bytes digest;
+    Bytes digest, graphDigest;
     bool studio = model.Find(2) && model.Get(2).String() == "PPOStudio";
     for (auto const& field : model)
     {
@@ -280,6 +282,17 @@ Model ReadModel(std::string_view bytes)
         studio = true;
         if (key == "ppokit.policy.v1") result.policy = property.Get(2).String();
         else if (key == "ppokit.policy.sha256") digest = property.Get(2).String();
+        else if (key == GraphDigestKey) graphDigest = property.Get(2).String();
+        else if (key == ObservationKey) result.observations = property.Get(2).String();
+        else if (key == ActionKey) result.actions = property.Get(2).String();
+        else if (key == GeneratorKey)
+        {
+            auto const value = property.Get(2).String();
+            auto const end = value.data() + value.size();
+            auto const parsed = std::from_chars(value.data(), end, result.generator);
+            Require(!value.empty() && value.front() != '0' && parsed.ec == std::errc{} && parsed.ptr == end,
+                "invalid PPOStudio graph generator version.");
+        }
         else throw std::runtime_error("ONNX import: unsupported PPOStudio metadata version.");
     }
     if (studio)
@@ -287,6 +300,13 @@ Model ReadModel(std::string_view bytes)
         Require(ir == 8 && version == 17, "unexpected PPOStudio ONNX version.");
         Require(!result.policy.empty() && artifacts::Sha256Hex(result.policy) == digest,
             "missing or damaged PPOStudio policy. Export the original file again.");
+        if (result.generator || keys.count(GraphDigestKey) || keys.count(ObservationKey) || keys.count(ActionKey))
+        {
+            Require(result.generator && !result.observations.empty() && !result.actions.empty(),
+                "incomplete PPOStudio metadata. Import the original export.");
+            Require(!result.graph.empty() && artifacts::Sha256Hex(result.graph) == graphDigest,
+                "missing or damaged PPOStudio graph. Import the original export.");
+        }
     }
     else
     {

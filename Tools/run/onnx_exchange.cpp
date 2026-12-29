@@ -77,7 +77,7 @@ void WriteFile(fs::path const& path, std::string_view bytes)
     if (!out) throw PolicyExportError("Could not write " + path.u8string() + ". Check available space.");
 }
 
-std::string ActorGraph(PolicyExportSetup const& setup)
+std::string LoadActor(PolicyExportSetup const& setup, bool encodeGraph)
 {
     if (!setup.task || !setup.graphs) throw PolicyExportError("ONNX needs a project task and networks.");
     if (artifacts::ReadArtifactHeader(setup.policyFile).kind != artifacts::ArtifactKind::Policy)
@@ -86,7 +86,7 @@ std::string ActorGraph(PolicyExportSetup const& setup)
     if (!unsupported.empty()) throw PolicyExportError("ONNX cannot export actor component " + unsupported.front() + ".");
     std::string graph;
     detail::WithLoadedPolicy(setup, [&](PolicyExportModel const& model, detail::Decide const&) {
-        graph = EncodeGraph(BuildActor(model));
+        if (encodeGraph) graph = EncodeGraph(BuildActor(model));
     });
     return graph;
 }
@@ -101,8 +101,8 @@ std::string Export(PolicyExportSetup setup, fs::path const& output, std::string_
     Stage const stage(output);
     setup.policyFile = stage.Policy();
     WriteFile(setup.policyFile, policy);
-    auto const graph = ActorGraph(setup);
-    WriteFile(stage.ModelFile(), EncodeModel(graph, policy));
+    auto const graph = LoadActor(setup, true);
+    WriteFile(stage.ModelFile(), EncodeModel(graph, policy, *setup.task));
     Stage::Publish(stage.ModelFile(), output);
     return "ONNX opset 17. Feed one raw observation per agent. Check status = 0 before using action.";
 }
@@ -117,10 +117,16 @@ std::string Import(PolicyExportSetup setup, fs::path const& input, fs::path cons
     if (!model.policy.empty())
     {
         WriteFile(setup.policyFile, model.policy);
-        // A digest alone cannot detect an edited initializer with stale metadata.
-        // Recreate every operator, constant and interface from the checked policy.
-        if (ActorGraph(setup) != model.graph)
+        // Always load the policy against this project. Only a matching generator
+        // can reproduce the wire bytes. Pre-release exports lack a graph digest
+        // and must still pass the original byte comparison.
+        bool const compare = !model.generator || model.generator == GraphGenerator;
+        auto const graph = LoadActor(setup, compare);
+        if (compare && graph != model.graph)
             throw PolicyExportError("The ONNX graph no longer matches the saved policy. Import the original export.");
+        if (model.generator && (model.observations != ObservationMetadata(*setup.task)
+            || model.actions != ActionMetadata(*setup.task)))
+            throw PolicyExportError("The ONNX input or action descriptions do not match this project.");
         report = "Restored the original policy byte for byte. LATEST and BEST are unchanged.";
     }
     else
@@ -129,7 +135,7 @@ std::string Import(PolicyExportSetup setup, fs::path const& input, fs::path cons
         // A tensor of binary floats may expand several times in the native text format.
         if (fs::file_size(setup.policyFile) > MaximumFileBytes)
             throw PolicyExportError("The converted policy exceeds 128 MiB. Choose a smaller model.");
-        (void)ActorGraph(setup); // Make sure this project can load the newly written policy.
+        (void)LoadActor(setup, true); // Make sure this project can load the newly written policy.
     }
     Stage::Publish(setup.policyFile, output);
     return report;

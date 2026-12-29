@@ -13,7 +13,7 @@
 namespace ppokit::tools::onnx {
 
 // Internal, intentionally smaller than ONNX. The reader accepts only the external
-// dense profile. For Studio snapshots we regenerate and compare the entire graph.
+// dense profile. Studio snapshots restore a separately validated native policy.
 struct Attribute final
 {
     std::string name;
