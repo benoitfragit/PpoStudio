@@ -12,6 +12,7 @@ These pages are for those who change PPOStudio. The user documentation is on [th
 | opponent contracts and a first match with Duel | [Self-play](reference/self-play.md) |
 | team activity and shared gradients in Starteam | [MAPPO diagnostics](reference/mappo-diagnostics.md) |
 | checking and saving a trained actor | [C99 export](reference/export-c99.md) |
+| exchanging an actor with another runtime | [ONNX import and export](reference/onnx.md) |
 | what is checked before a version is published | [The audit](reference/audit.md) |
 | how damaged files are tried, and the sanitizers | [Damaged files and sanitizers](reference/fuzzing.md) |
 | what works today, and the known limits | [Current state](PROGRESS.md) |
