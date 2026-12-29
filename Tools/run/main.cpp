@@ -532,7 +532,8 @@ Options ParseOptions(int argc, char** argv)
         else if (argument == "--competition" || argument == "--opponent")
         {
             auto& path = argument == "--competition" ? options.competition : options.opponent;
-            if (!path.empty() || !*argv[index + 1]) throw UsageError("supply one file for " + argument);
+            if (!path.empty() || !*argv[index + 1] || std::string_view(argv[index + 1]).rfind("--", 0) == 0)
+                throw UsageError("supply one file for " + argument);
             path = argv[++index];
         }
         else if (argument == "--history-every")
@@ -3607,7 +3608,9 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     if (generation)
     {
         auto const state = nlohmann::json::parse(generation->state, nullptr, false);
-        if (state.contains("competition"))
+        // A legacy single-environment state is opaque, even when it happens to contain this key.
+        if (state.contains("competition") && state.contains("schema")
+            && state.at("schema") == editor::RunTrainingStateSchema)
         {
             if (options.competition.empty()) throw UsageError("continue this run with --competition FILE");
             matchState = state.at("competition");
@@ -3620,6 +3623,17 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         auto const plan = runtime::LoadCompetition(project.root / options.competition);
         environments.competition = std::make_unique<tools::Competition>(project, *setup.environment, setup.network,
             setup.environments, plan, setup.settings.seed, matchState, updates);
+        // A script name belongs to the game. Check it before archiving the previous run,
+        // on a disposable instance so neither the training episodes nor the match draws advance.
+        if (!resume && plan.scripted > 0)
+        {
+            environment::Environment probe(setup.environment, project.root, environmentSeed);
+            probe.SetLearning(true);
+            probe.RestoreTrainingState({});
+            if (curriculum) probe.ApplyCurriculumStage(curriculum->ActiveStageName(), curriculum->StagePayload());
+            tools::Opponent opponent(*setup.environment, setup.network, project.root);
+            opponent.Begin(probe, environmentSeed, plan.script);
+        }
     }
     auto* const competition = environments.competition.get();
     std::size_t const initialCurriculumStage = curriculum ? curriculum->Stage() : 0;

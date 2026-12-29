@@ -1627,6 +1627,18 @@ void RunState(fs::path const& root)
     Check(former.code == 0 && Contains(former.output, "No environment state saved with this checkpoint")
             && SavedStates(project).count(2) == 1,
         "a checkpoint saved without a state resumes, and its next save has one: " + former.output);
+
+    // Before the runner envelope, the single environment owned every key in the published text.
+    for (auto const* name : {"generation.json", "environment_state/2.json"})
+    {
+        auto const file = project / "checkpoints" / name;
+        auto record = ReadJson(file);
+        record["state"] = R"({"competition":"season-1"})";
+        WriteJson(file, record);
+    }
+    Outcome const legacy = Run("train --resume --updates 1" + at);
+    Check(legacy.code == 0 && SavedStates(project).count(3) == 1,
+        "an opaque environment state can name a competition without enabling self-play: " + legacy.output);
 }
 
 /**

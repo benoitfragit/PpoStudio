@@ -50,9 +50,14 @@ with tempfile.TemporaryDirectory() as folder:
     first, second = root / "first", root / "second"
     shutil.copytree(example, first, ignore=shutil.ignore_patterns("checkpoints"))
     config = first / "competition.json"
+    run(first, "train", "--competition", "--resume", failure="supply one file for --competition")
+    run(first, "eval", "--opponent", "--best", failure="supply one file for --opponent")
     settings = json.loads(config.read_text())
     settings.update(every=2, keep=3)
     config.write_text(json.dumps(settings))
+    continuous = root / "continuous"
+    shutil.copytree(first, continuous)
+    train(continuous, 8, 1)
     train(first, 4, 1)
     state = matches(first)
     check(state["starts"] == 128 and sum(state["total"].values()) == 128, "expected 128 matches")
@@ -63,8 +68,11 @@ with tempfile.TemporaryDirectory() as folder:
     a, b = first / "checkpoints", second / "checkpoints"
     for artifact in ("latest.ppokit", "policy.ppokit"):
         check(payload(a / artifact) == payload(b / artifact), "different resumed " + artifact)
+        check(payload(a / artifact) == payload(continuous / "checkpoints" / artifact),
+              "splitting the run changed " + artifact)
     for field in ("starts", "total", "script"):
         check(matches(first)[field] == matches(second)[field], "draw order changed")
+        check(matches(first)[field] == matches(continuous)[field], "splitting the run changed " + field)
     for row in matches(first)["history"]:
         digest = row["sha256"]
         path = a / "opponents" / (digest + ".ppokit")
@@ -76,6 +84,13 @@ with tempfile.TemporaryDirectory() as folder:
     check(result["opponent"]["draws"] == 32, "identical actors should always draw")
     check(not (a / "evaluation_qualification.json").exists(), "match replaced qualification")
     run(first, "train", "--updates", "1", failure="--competition")
+    # A bad script must fail before --fresh archives the working generation or opens a new journal.
+    saved = {path.relative_to(a): path.read_bytes() for path in a.rglob("*") if path.is_file()}
+    config.write_text(json.dumps(dict(settings, scripted=1.0, script="unknown")))
+    run(first, "train", "--competition", "competition.json", "--fresh", "--updates", "1",
+        failure="use script default")
+    check(saved == {path.relative_to(a): path.read_bytes() for path in a.rglob("*") if path.is_file()},
+          "rejected script displaced the current run")
     config.write_text(json.dumps(dict(settings, scripted=1.0)))
     train(first, 1, 1, failure="competition settings")
     config.write_text(json.dumps(settings))
