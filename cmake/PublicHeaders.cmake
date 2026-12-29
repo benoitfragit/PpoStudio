@@ -47,5 +47,6 @@ set(PPOSTUDIO_PUBLIC_HEADERS
     ppokit/abi/task_contract.h
     ppokit/component/abi.h
     ppokit/environment/environment_abi.h
+    ppokit/environment/opponent.h
     ppokit/network/network_abi.h
     ppokit/view/view_abi.h)

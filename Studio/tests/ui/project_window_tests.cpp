@@ -969,12 +969,9 @@ std::string ViewText(std::string const& frame)
     return lineEnd == std::string::npos ? std::string() : frame.substr(lineEnd + 1);
 }
 
-/**
- * @brief Middle of the link "How to build it", found as the mouse finds it: the point under
- *        which that link is the hovered item. Negative when no point has it.
- */
+/** @brief A point inside an item identified by its label and window, or a negative one if absent. */
 template<typename View>
-ImVec2 BuildLink(View& view)
+ImVec2 FindItem(View& view, char const* label)
 {
     ImGuiContext const& context = *ImGui::GetCurrentContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -987,8 +984,7 @@ ImVec2 BuildLink(View& view)
             Frame(view);
             for (ImGuiWindow const* window : context.Windows)
             {
-                // The link stands in the window that draws the Overview, under no other identifier.
-                if (context.HoveredId != 0 && context.HoveredId == ImHashStr("How to build it", 0, window->ID))
+                if (context.HoveredId != 0 && context.HoveredId == ImHashStr(label, 0, window->ID))
                 {
                     found = ImVec2(x, y);
                 }
@@ -1053,7 +1049,7 @@ void UnbuiltProject(std::filesystem::path const& folder)
     Check(view.find("cmake") == std::string::npos && view.find("Build the project first") == std::string::npos
             && view.find("Not trained yet") == std::string::npos && view.find("Press Train to start.") == std::string::npos,
         "and neither a command nor a step that cannot be done yet: [" + view + "]");
-    Check(BuildLink(window).x >= 0.F, "the link is there to click");
+    Check(FindItem(window, "How to build it").x >= 0.F, "the link is there to click");
 
     // Hovering the launch buttons says it in three words before any click, and a click then starts nothing.
     studio::ProjectWindow idle(folder, {RunnerProgram()});
@@ -1087,7 +1083,7 @@ void UnbuiltProject(std::filesystem::path const& folder)
     // A project without README.md: its libraries are made another way.
     std::filesystem::remove(folder / "README.md");
     readAgain();
-    Check(InOrder(ViewText(text), {"Not built yet", "Put its libraries beside project.json."}) && BuildLink(window).x < 0.F,
+    Check(InOrder(ViewText(text), {"Not built yet", "Put its libraries beside project.json."}) && FindItem(window, "How to build it").x < 0.F,
         "a project without README.md is told where its libraries go: [" + ViewText(text) + "]");
 
     // The build puts the library beside project.json: the window that was open sees it, and trains.
@@ -1359,7 +1355,7 @@ void OverviewFigures()
     Check(InOrder(text, {"Not built yet", "How to build it"}) && text.find("Not trained yet") == std::string::npos
             && text.find("Press Train to start.") == std::string::npos && text.find("cmake") == std::string::npos,
         "never trained and not built: Not built yet and where to read how: [" + text + "]");
-    ImVec2 const link = BuildLink(host);
+    ImVec2 const link = FindItem(host, "How to build it");
     Check(link.x >= 0.F && !host.openReadme, "the link is there");
     Click(host, link);
     Check(host.openReadme, "a click on How to build it is reported");
@@ -1371,7 +1367,7 @@ void OverviewFigures()
     host.model.trained = false;
     host.model.readme = false;
     Frame(host, &text);
-    Check(InOrder(text, {"Not built yet", "Put its libraries beside project.json."}) && BuildLink(host).x < 0.F,
+    Check(InOrder(text, {"Not built yet", "Put its libraries beside project.json."}) && FindItem(host, "How to build it").x < 0.F,
         "without a README.md there is no link to it: [" + text + "]");
     host.model.notBuilt = false;
 
@@ -2675,6 +2671,74 @@ void TeamWithoutItsCritic(std::filesystem::path const& into)
         "a project with its own trainer needs no team_critic: " + window.IssueText(Section::Network));
 }
 
+void BuildCurriculumInStudio(std::filesystem::path const& folder)
+{
+    using editor::StageEdit;
+    CopyReach(folder);
+    auto task = ReadOrderedJson(folder / "task.json");
+    task["metrics"]["caught"] = {{"kind", "flag"}};
+    WriteOrderedJson(folder / "task.json", task);
+    auto const file = folder / "curriculum.json";
+    auto const initial = ReadOrderedJson(file);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(studio::ProjectWindow::Section::Curriculum);
+    Frame(window);
+    auto& view = window.Scenario();
+    std::string text;
+    Frame(window, &text);
+    for (auto action : {"Add stage", "Duplicate", "Rename", "Earlier", "Later", "Delete", "Rehearsals"})
+        Check(text.find(action) != std::string::npos, std::string("stage editor offers ") + action);
+    Check(view.ChangeStage(StageEdit::Rename, 0, "narrow"), "choose a meaningful name for the first stage");
+    ImVec2 const duplicate = FindItem(window, "Duplicate");
+    Check(duplicate.x >= 0.F, "the duplicate button is reachable");
+    if (duplicate.x >= 0.F) Click(window, duplicate);
+    Frame(window, &text);
+    Check(text.find("2  narrow-2") != std::string::npos, "the duplicate carries the original stage name");
+    Check(view.ChangeStage(StageEdit::Duplicate, 0), "copy the original again");
+    Frame(window, &text);
+    Check(InOrder(text, {"2  narrow-3", "3  narrow-2"}), "the next copy avoids an existing stage name");
+    Check(view.ChangeStage(StageEdit::Remove, 1) && view.ChangeStage(StageEdit::Rename, 1, "middle")
+            && view.ChangeStage(StageEdit::Later, 1) && view.ChangeStage(StageEdit::Remove, 1)
+            && view.ChangeStage(StageEdit::Add, 1), "edit a stage without leaving Studio");
+    Check(window.Unsaved() && ReadOrderedJson(file) == initial, "stages remain a draft until Save");
+    Frame(window, &text);
+    Check(text.find("2  middle") != std::string::npos && text.find("3  stage1") != std::string::npos,
+        "an unsaved stage appears in the row");
+    Check(window.SaveAll(), "save edited stages");
+    auto const plan = runtime::LoadOrchestrationPlan(file);
+    Check(plan.stages.size() == 3 && plan.stages[1].name == "middle"
+            && plan.stages[1].payload == plan.stages[0].payload, "runner reads reordered duplicate");
+    view.SetEditingAllowed(false, true);
+    Check(!view.ChangeStage(StageEdit::Remove, 1) && !window.Unsaved(), "a running program locks structural edits");
+    view.SetEditingAllowed(true);
+    auto const saved = ReadOrderedJson(file);
+    auto draft = saved;
+    draft["stages"][0]["promotion"]["metric"] = "caught";
+    Check(view.SetCurriculumDraft(draft, 0), "choose a custom success metric");
+    Frame(window, &text);
+    Check(InOrder(text, {"Success metric", "caught"}) && text.find("Success is measured by") == std::string::npos,
+        "the selected success metric has a label and a value");
+    draft["stages"][0]["promotion"] = {{"source", "evaluation"}, {"suite", "reach_smoke"}};
+    Check(view.SetCurriculumDraft(draft, 0), "choose a training suite without setting a metric");
+    Frame(window, &text);
+    Check(text.find("when the evaluation passes") != std::string::npos
+            && text.find("(as saved)") == std::string::npos && text.find("Set the threshold above") == std::string::npos
+            && window.Unsaved() && ReadOrderedJson(file) == saved,
+        "the suite rule is a draft with no threshold to set: " + text);
+    draft["stages"][0]["promotion"]["threshold"] = 0.0;
+    Check(view.SetCurriculumDraft(draft, 0), "accept an existing zero threshold on a suite");
+    Frame(window, &text);
+    Check(text.find("even a failed evaluation") != std::string::npos && text.find("reach_smoke") != std::string::npos
+            && text.find("when the evaluation passes") == std::string::npos && ReadOrderedJson(file) == saved,
+        "explain the existing rule without changing the saved curriculum: " + text);
+    draft["stages"][0]["promotion"] = {{"source", "evaluation"}, {"suite", "absent"}};
+    Check(view.SetCurriculumDraft(draft, 0) && !view.Save() && view.Status().find("during training") != std::string::npos,
+        "no promotion on a missing or held-out suite");
+    Frame(window);
+    Click(window, studio::ViewActionCenter(0));
+    Check(!window.Unsaved() && view.CurriculumStageCount() == 3, "revert restores the saved plan");
+}
+
 /**
  * @brief ppokit-run runs the curriculum file project.json declares and no other: without one
  *        the page says so, and a training.json that holds stages is refused as ppokit-run
@@ -2699,6 +2763,8 @@ void NoCurriculumUnderTheRunner(std::filesystem::path const& folder)
         window.ShowTaskDetails(true);
         Frame(window);
         Frame(window, &page);
+        Check(InOrder(page, {"Hide details", "+ Add curriculum"}) && page.find("Create curriculum") == std::string::npos,
+            "the curriculum link follows the details on a task with scenario parameters");
         Check(page.find("Hide details") != std::string::npos && page.find("Scenario parameters") == std::string::npos
                 && page.find("Open the curriculum") == std::string::npos && page.find("curriculum stage") == std::string::npos
                 && page.find("start_distance") == std::string::npos,
@@ -2718,6 +2784,64 @@ void NoCurriculumUnderTheRunner(std::filesystem::path const& folder)
         Check(window.Training() == nullptr, "and the file ppokit-run would refuse is not offered for editing");
     }
     Check(ReadOrderedJson(folder / "training.json") == training, "and they are left as they are in the file");
+}
+
+void AddCurriculumFromTask(std::filesystem::path const& folder)
+{
+    using Section = studio::ProjectWindow::Section;
+    CopyReach(folder);
+    auto project = schema::LoadProject(folder);
+    project.externalCurriculum.clear();
+    schema::SaveProject(project);
+    std::filesystem::remove(folder / "curriculum.json");
+    auto const task = ReadOrderedJson(project.Task());
+    auto withoutParameters = task;
+    withoutParameters.erase("scenario");
+    WriteOrderedJson(project.Task(), withoutParameters);
+    std::string page = CurriculumPage(folder);
+    Check(page.find("The agent sees") != std::string::npos && page.find("Curriculum") == std::string::npos
+            && page.find("+ Add curriculum") == std::string::npos && page.find("Create curriculum") == std::string::npos,
+        "a task without scenario parameters has no curriculum link or tab");
+
+    WriteOrderedJson(project.Task(), task);
+    {
+        auto custom = project;
+        custom.program.executable = "own_trainer";
+        schema::SaveProject(custom);
+        studio::ProjectWindow customWindow(folder, {RunnerProgram()});
+        customWindow.Show(Section::Task);
+        Frame(customWindow);
+        Frame(customWindow, &page);
+        Check(FindItem(customWindow, "Progress").x >= 0.F
+                && page.find("Change them during a training") == std::string::npos
+                && page.find("+ Add curriculum") == std::string::npos,
+            "a custom trainer keeps the Progress link without instructions or a runner-only action");
+        schema::SaveProject(project);
+    }
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(Section::Task);
+    Frame(window);
+    Frame(window, &page);
+    Check(InOrder(page, {"Show details", "+ Add curriculum"}) && page.find("Curriculum") == std::string::npos,
+        "the link at the bottom of Task precedes the first curriculum");
+    Check(InOrder(page, {"It is judged on", "Evaluation", "Show details"})
+            && page.find("Set the values to reach") == std::string::npos,
+        "Task keeps the evaluation link and leaves its instructions in help");
+    if (page.find("+ Add curriculum") == std::string::npos) return;
+    ImVec2 const details = FindItem(window, "Show details###task-details");
+    ImVec2 const add = FindItem(window, "+ Add curriculum");
+    Check(add.x >= 0.F, "the curriculum link is reachable");
+    Check(details.x >= 0.F && details.y == add.y && details.x < add.x,
+        "the collapsed footer fits both links on one line");
+    if (add.x < 0.F) return;
+    Click(window, add);
+    Frame(window, &page);
+    Check(window.Shown() == Section::Curriculum && page.find("Curriculum") != std::string::npos
+            && page.find("1  stage1") != std::string::npos && schema::LoadProject(folder).RunsCommonCurriculum(),
+        "one click creates the enabled plan and opens its first stage: " + page);
+    window.Show(Section::Task);
+    Frame(window, &page);
+    Check(page.find("+ Add curriculum") == std::string::npos, "an existing plan hides the creation link");
 }
 
 void Launches(studio::ProjectWindow& window)
@@ -4112,7 +4236,9 @@ int Run()
     BrokenCurriculumFile(root / "broken_curriculum");
     CurriculumWrittenLater(root / "curriculum_written_later");
     TeamWithoutItsCritic(root / "team_without_its_critic");
+    BuildCurriculumInStudio(root / "build_curriculum");
     NoCurriculumUnderTheRunner(root / "no_curriculum");
+    AddCurriculumFromTask(root / "add_curriculum");
     ActionKindEditing(root / "action_kind");
     TimeMachineFromTraining(root / "time_machine", programs);
 #if defined(PPOKIT_TEST_VIEW) && !defined(_WIN32)

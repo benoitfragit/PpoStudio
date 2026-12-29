@@ -5,6 +5,7 @@
  */
 #include "launch_settings.hpp"
 
+#include "ppokit/runtime/team_diagnostics.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
@@ -112,10 +113,22 @@ void LaunchSettings::ConfigureProbes(schema::Project const& project, std::size_t
 {
     // Use the loaded manifest only. The runner checks the actual extension before training.
     auto const& train = project.program.train;
-    offerProbes_ = maximumAgents == 1 && train && !train->arguments.empty() && train->arguments.front() == "train"
+    bool const graph = train && !train->arguments.empty() && train->arguments.front() == "train"
         && std::filesystem::path(schema::CommandExecutable(project, schema::ProjectCommand::Train)).stem() == "ppokit-run"
         && std::filesystem::path(project.networkLibrary).stem() == "ppokit_graph_network";
+    offerProbes_ = graph && maximumAgents == 1;
     if (!offerProbes_) recordProbes = false;
+    auto const slots = graph && maximumAgents > 1 ? maximumAgents : 0;
+    if (slots != teamSlots_)
+    {
+        recordTeam = false;
+        // 64 characters and a separator per agent, plus room to detect an overlong entry.
+        std::size_t const bytes = 65 * std::min<std::size_t>(slots, 256) + 1;
+        teamRoles.assign(bytes, 0);
+        teamIdentities.assign(bytes, 0);
+        teamLabelError_.clear();
+    }
+    teamSlots_ = slots;
 }
 
 void LaunchSettings::ConfigureHistory(schema::Project const& project)
@@ -136,6 +149,7 @@ void LaunchSettings::ConfigureHistory(schema::Project const& project)
 
 std::vector<std::string> LaunchSettings::Arguments(schema::ProjectCommand command, std::vector<std::string> args) const
 {
+    competition_.Apply(command, args);
     if (command == schema::ProjectCommand::Train)
     {
         if (offerProbes_ && recordProbes)
@@ -152,6 +166,16 @@ std::vector<std::string> LaunchSettings::Arguments(schema::ProjectCommand comman
                 if (parsed.ec != std::errc{} || parsed.ptr != end || interval == 0)
                     throw std::runtime_error("Cannot override an invalid or ambiguous --probe-every in the project command.");
             }
+        }
+        if (teamSlots_ && recordTeam)
+        {
+            for (auto const& arg : args)
+                if (arg == "--team-diagnostics-every" || arg == "--team-roles" || arg == "--team-identities")
+                    throw std::runtime_error("The project already sets MAPPO diagnostics. Uncheck the launch override.");
+            CheckTeamLabels();
+            args.insert(args.end(), {"--team-diagnostics-every", std::to_string(std::clamp(teamEvery, 1, MaximumProbeEvery))});
+            if (teamRoles.front()) args.insert(args.end(), {"--team-roles", teamRoles.data()});
+            if (teamIdentities.front()) args.insert(args.end(), {"--team-identities", teamIdentities.data()});
         }
         if (start != Start::Project)
         {
@@ -200,20 +224,22 @@ std::vector<std::string> LaunchSettings::Arguments(schema::ProjectCommand comman
 }
 
 void LaunchSettings::Draw(schema::Project const& project, std::vector<schema::PolicyReference> const& references,
-    bool runnerOptions)
+    bool runnerOptions, std::vector<std::filesystem::path> const& programs)
 {
     if (ImGui::Button("Launch settings...")) ImGui::OpenPopup("Launch settings");
     ItemTooltip("Choose how the next Train, Evaluate or Play starts.");
 
     // Limit the panel to the viewport; ImGui scrolls it when the screen is small.
     ImVec2 const available = ImGui::GetMainViewport()->WorkSize;
+    float const maxHeight = runnerOptions && competition_.Visible()
+        ? available.y - 2.F * ImGui::GetFrameHeight() : available.y * 0.8F;
     ImGui::SetNextWindowSizeConstraints(ImVec2(0.F, 0.F),
-        ImVec2(std::max(1.F, available.x * 0.9F), std::max(1.F, available.y * 0.8F)));
+        ImVec2(std::max(1.F, available.x * 0.9F), std::max(1.F, maxHeight)));
     if (!ImGui::BeginPopup("Launch settings")) return;
     KeepInViewport();
     TitleText("Launch settings");
-    HelpMark("For the launches of this window. Nothing is written in the project.");
-    if (runnerOptions) DrawRunnerOptions(project, references);
+    HelpMark("For the launches of this window. Only explicit Save buttons write files.");
+    if (runnerOptions) DrawRunnerOptions(project, references, programs);
     if (!runnerOptions || advancedShown_) DrawStopTimeout();
     ImGui::Spacing();
     if (ImGui::Button("Done") || (!ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
@@ -279,8 +305,42 @@ void LaunchSettings::DrawProbes()
     probeEvery = std::clamp(probeEvery, 1, MaximumProbeEvery);
 }
 
+void LaunchSettings::CheckTeamLabels() const
+{
+    if (teamSlots_ > 256) throw std::invalid_argument("MAPPO diagnostics support at most 256 agents.");
+    if (teamRoles.front()) runtime::ParseTeamLabels(teamRoles.data(), teamSlots_, runtime::TeamLabelList::Roles);
+    if (teamIdentities.front()) runtime::ParseTeamLabels(teamIdentities.data(), teamSlots_, runtime::TeamLabelList::Identities);
+}
+
+void LaunchSettings::DrawTeamDiagnostics()
+{
+    Field("MAPPO diagnostics", "Samples the team in Progress > Probes. Unchecked, the project decides.");
+    bool changed = ImGui::Checkbox("Record##team", &recordTeam);
+    if (!recordTeam) return;
+    Field("Every N updates", "Higher intervals reduce CPU and journal cost.");
+    ImGui::InputInt("##team-every", &teamEvery, 0);
+    teamEvery = std::clamp(teamEvery, 1, MaximumProbeEvery);
+    ImGui::TextWrapped("Labels are optional. For %zu agents, enter %zu names in slot order, separated by commas.",
+        teamSlots_, teamSlots_);
+    char const* roles = "One role per agent";
+    char const* identities = "One name per agent";
+    if (teamSlots_ == 2) { roles = "lead,wing"; identities = "A,B"; }
+    if (teamSlots_ == 3) { roles = "lead,wing,wing"; identities = "A,B,C"; }
+    Field("Roles", "Agents can share roles. Each role adds a backward pass on a sampled minibatch.");
+    changed |= ImGui::InputTextWithHint("##team-roles", roles, teamRoles.data(), teamRoles.size());
+    Field("Identities", "Use unique names. Leave empty if different agents can use the same slot.");
+    changed |= ImGui::InputTextWithHint("##team-identities", identities, teamIdentities.data(), teamIdentities.size());
+    if (changed)
+    {
+        teamLabelError_.clear();
+        try { CheckTeamLabels(); }
+        catch (std::invalid_argument const& error) { teamLabelError_ = error.what(); }
+    }
+    if (!teamLabelError_.empty()) StatusLine(editor::Health::Problem, teamLabelError_.c_str());
+}
+
 void LaunchSettings::DrawRunnerOptions(schema::Project const& project,
-    std::vector<schema::PolicyReference> const& references)
+    std::vector<schema::PolicyReference> const& references, std::vector<std::filesystem::path> const& programs)
 {
     std::error_code error;
     bool const resumable = std::filesystem::is_regular_file(project.LatestCheckpoint(), error);
@@ -302,9 +362,11 @@ void LaunchSettings::DrawRunnerOptions(schema::Project const& project,
     }
     Field("History", "Snapshots of the agent along the training, for the Time machine.");
     DrawHistory();
-    std::size_t const advanced = offerProbes_ ? 5 : 4;
+    competition_.Draw(project, programs);
+    std::size_t const advanced = offerProbes_ || teamSlots_ ? 5 : 4;
     if (!AdvancedSettingsLink(advanced, advancedShown_)) return;
     if (offerProbes_) DrawProbes();
+    if (teamSlots_) DrawTeamDiagnostics();
     DrawCollectionThreads();
     DrawPolicy(project, schema::ProjectCommand::Evaluate, evaluation, references);
     DrawPolicy(project, schema::ProjectCommand::Inference, inference, references);

@@ -52,6 +52,7 @@ public:
         learner_.LoadTraining(file, expected);
     }
 
+    void SetDiagnostics(runtime::TeamDiagnostics* diagnostics) override { learner_.SetDiagnostics(diagnostics); }
     void SetParallel(graph::Parallel* threads) noexcept override { learner_.SetParallel(threads); }
     graph::GraphProbes ActorProbes() override { return graph::GraphProbes(learner_.Models().Actor()); }
     graph::GraphProbes CriticProbes() override { return graph::GraphProbes(learner_.Models().Critic()); }

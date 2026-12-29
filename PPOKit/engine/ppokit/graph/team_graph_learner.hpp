@@ -282,6 +282,14 @@ public:
     /** @brief The settings of the actor learning rate schedule (learning_rate_schedule and its bounds). */
     core::PpoSettings const& ScheduleSettings() const noexcept { return schedule_; }
     TeamGraphModels& Models() noexcept { return models_; }
+    /** The caller owns the observer until it is withdrawn at another update boundary. */
+    void SetDiagnostics(runtime::TeamDiagnostics* diagnostics)
+    {
+        RequireBoundary("configure team diagnostics");
+        if (diagnostics) diagnostics->Attach(models_, Settings().minibatch, capacity_);
+        trainer_.SetDiagnostics(nullptr);
+        diagnostics_ = diagnostics;
+    }
     /** @brief True between two rollouts: nothing collected, nothing pending (save, evaluate). */
     bool AtUpdateBoundary() const noexcept { return trainer_.AtUpdateBoundary(); }
     /**
@@ -344,6 +352,12 @@ public:
         for (std::size_t row = 0; row < rows_; ++row)
         {
             presence_[row] = PresenceOf(row);
+        }
+        if (diagnostics_ && trainer_.AtUpdateBoundary())
+        {
+            bool const due = diagnostics_->Due(updates_);
+            if (due) diagnostics_->Begin();
+            trainer_.SetDiagnostics(due ? diagnostics_ : nullptr);
         }
         trainer_.ChooseActionsFromMeans(observationRows_.data(), means_.data(), criticRows_.data(), presence_.data(),
             ActionStorage(actions));
@@ -1054,6 +1068,7 @@ private:
     /** @brief The settings of the learning rate schedule (training.json). */
     core::PpoSettings schedule_;
     TeamGraphModels models_;
+    runtime::TeamDiagnostics* diagnostics_ = nullptr;
     StandardTeamRandom random_;
     /**
      * @brief The generator as the last completed update (or the construction, or the

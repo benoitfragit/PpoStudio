@@ -126,7 +126,8 @@ std::optional<std::filesystem::path> PickFolder(std::filesystem::path const& sta
     return Show(*dialog.Get(), start);
 }
 
-std::optional<std::filesystem::path> PickComponentLibrary(std::filesystem::path const& start)
+static std::optional<std::filesystem::path> PickFile(std::filesystem::path const& start,
+    wchar_t const* title, COMDLG_FILTERSPEC filter)
 {
     ComScope const com;
     ComPointer<IFileOpenDialog> dialog;
@@ -135,13 +136,23 @@ std::optional<std::filesystem::path> PickComponentLibrary(std::filesystem::path 
     {
         return std::nullopt;
     }
-    COMDLG_FILTERSPEC const filters[] = {{L"Component libraries (*.dll)", L"*.dll"}, {L"All files", L"*.*"}};
+    COMDLG_FILTERSPEC const filters[] = {filter, {L"All files", L"*.*"}};
     dialog->SetFileTypes(2, filters);
     FILEOPENDIALOGOPTIONS options = 0;
     dialog->GetOptions(&options);
     dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
-    dialog->SetTitle(L"Add a component library");
+    dialog->SetTitle(title);
     return Show(*dialog.Get(), start);
+}
+
+std::optional<std::filesystem::path> PickComponentLibrary(std::filesystem::path const& start)
+{
+    return PickFile(start, L"Add a component library", {L"Component libraries (*.dll)", L"*.dll"});
+}
+
+std::optional<std::filesystem::path> PickPolicy(std::filesystem::path const& start)
+{
+    return PickFile(start, L"Choose a trained actor", {L"PPOKit policies (*.ppokit)", L"*.ppokit"});
 }
 
 #else
@@ -152,6 +163,11 @@ bool NativeDialogsAvailable() noexcept
 }
 
 std::optional<std::filesystem::path> PickFolder(std::filesystem::path const&, wchar_t const*)
+{
+    return std::nullopt;
+}
+
+std::optional<std::filesystem::path> PickPolicy(std::filesystem::path const&)
 {
     return std::nullopt;
 }

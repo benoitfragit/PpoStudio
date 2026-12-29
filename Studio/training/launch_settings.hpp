@@ -5,6 +5,7 @@
  */
 #pragma once
 
+#include "competition_panel.hpp"
 #include "ppokit/schema/policy_reference.hpp"
 #include "ppokit/schema/project.hpp"
 
@@ -50,11 +51,14 @@ struct LaunchSettings final
     /** @brief Starts with the history the train command of the project asks for, so that the box shows what Train does. */
     void ConfigureHistory(schema::Project const& project);
 
-    /** @brief Offer an override only for a recognised single-agent graph training command. */
+    /** @brief Offer the matching diagnostics only for a recognised graph training command. */
     void ConfigureProbes(schema::Project const& project, std::size_t maximumAgents);
     /** @brief Unchecked preserves any interval declared by the project. */
     bool recordProbes = false;
     int probeEvery = 10;
+    bool recordTeam = false;
+    int teamEvery = 10;
+    std::vector<char> teamRoles, teamIdentities;
 
     /** @brief Apply only explicit choices, preserving manifest arguments unrelated to this launch. */
     std::vector<std::string> Arguments(schema::ProjectCommand command, std::vector<std::string> args) const;
@@ -62,12 +66,13 @@ struct LaunchSettings final
      * @brief Draw the launch-settings button and its scrollable panel.
      * @param project Project supplying command defaults and checkpoint paths.
      * @param references Named policy references available to the project.
+     * @param programs Where the runner looks for the native environment.
      * @param runnerOptions True when the project is run by ppokit-run: the panel then offers
      *        the training start, the update budget and the policy of each command. A project
      *        with its own program only has the stop timeout.
      */
     void Draw(schema::Project const& project, std::vector<schema::PolicyReference> const& references,
-        bool runnerOptions);
+        bool runnerOptions, std::vector<std::filesystem::path> const& programs = {});
 
     /** @brief Shows or hides the choices rarely needed, as a click on their link does. */
     void SetAdvancedShown(bool shown) noexcept { advancedShown_ = shown; }
@@ -82,9 +87,15 @@ struct LaunchSettings final
 private:
     /** @brief The train command of the project keeps a history itself: unchecking the box then removes it. */
     bool projectHistory_ = false;
+    CompetitionPanel competition_;
     bool offerProbes_ = false;
+    std::size_t teamSlots_ = 0;
+    std::string teamLabelError_;
+    void CheckTeamLabels() const;
+    void DrawTeamDiagnostics();
     /** @brief Choices that become ppokit-run arguments: training start, budget, policies. */
-    void DrawRunnerOptions(schema::Project const& project, std::vector<schema::PolicyReference> const& references);
+    void DrawRunnerOptions(schema::Project const& project, std::vector<schema::PolicyReference> const& references,
+        std::vector<std::filesystem::path> const& programs);
     /** @brief Whether the choices rarely needed are shown. */
     bool advancedShown_ = false;
     void DrawStopTimeout();

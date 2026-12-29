@@ -9,7 +9,7 @@
 #include "settings_form.hpp"
 #include "view_layout.hpp"
 
-#include "ppokit/editor/curriculum_document.hpp"
+#include "ppokit/editor/curriculum_builder.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/schema/task_schema.hpp"
 #include "ppokit/environment/environment_library.hpp"
@@ -130,6 +130,9 @@ public:
     bool CurriculumEditable() const noexcept;
     /** @brief Selects a stage of the curriculum ppokit-run executes, as a click on its button does. */
     void SelectCurriculumStage(std::size_t stage) noexcept;
+    /** Applies a structural edit to a checked draft. No disk writes until Save. */
+    bool ChangeStage(editor::StageEdit edit, std::size_t index, std::string const& name = {});
+    bool SetCurriculumDraft(editor::SettingsJson draft, std::size_t selected);
     void DrawLearnerSettings() const;
     /**
      * @brief The status the curriculum run by ppokit-run last published
@@ -148,6 +151,11 @@ public:
 private:
     /** @brief The curriculum ppokit-run executes: where it stands, its stages in a row, the selected stage, the link to its file. */
     void DrawCommonCurriculum();
+    void DrawStageTools(std::size_t index);
+    void DrawStageRuleOptions(std::size_t index);
+    void DrawStageParameters(std::size_t index);
+    void DrawRehearsals(std::size_t index);
+    void CheckStageRules();
     /** @brief Reads the plan of the common curriculum the way ppokit-run does, keeping its refusal for display. */
     void ReloadCurriculumPlan();
     /** @brief The stages as a row of buttons linked by arrows (the one training is at is marked), then the selected one. */
@@ -237,6 +245,9 @@ private:
     /** @brief The plan ppokit-run reads from the curriculum file, or why it would refuse it. */
     std::optional<runtime::OrchestrationPlan> externalPlan_;
     std::string externalPlanError_;
+    std::optional<editor::EvaluationDocument> stageSuites_;
+    std::string draftProblem_;
+    std::array<char, editor::EditableStageNameBytes + 1> stageName_{};
     /** @brief Stage shown on the page; the stage training is at until one is chosen. */
     std::optional<std::size_t> selectedStage_;
     std::string externalProgressError_;

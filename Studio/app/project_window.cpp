@@ -2211,6 +2211,9 @@ void ProjectWindow::Draw()
     ImGui::PopStyleVar();
     DrawSection();
     ImGui::EndChild();
+    if (evaluation_ && evaluation_->TakeExportRequest())
+        exportPanel_ = std::make_unique<ExportPanel>(project_.root, programs_);
+    if (exportPanel_ && !exportPanel_->Draw()) exportPanel_.reset();
 }
 
 bool ProjectWindow::PlayerFits() const
@@ -2427,7 +2430,7 @@ void ProjectWindow::DrawLaunchActions()
         }
         ImGui::SameLine();
     }
-    launchSettings_.Draw(project_, references_, TrainsWithRunner());
+    launchSettings_.Draw(project_, references_, TrainsWithRunner(), programs_);
 }
 
 float ProjectWindow::RunningActionsWidth() const
@@ -3203,6 +3206,8 @@ void ProjectWindow::DrawEvaluation()
             "Plays the trained agent on games it never trained on, and checks what it reaches.");
         // With a task, the first line of the view says which suite does not read (DrawSectionIssues).
         if (!task_) MutedWrapped("The suites need a valid task.json first: their metrics come from it.");
+        else if (ImGui::Button("Export C99"))
+            exportPanel_ = std::make_unique<ExportPanel>(project_.root, programs_);
     }
     EndViewColumn();
 }
@@ -3697,6 +3702,29 @@ void ProjectWindow::DrawTask()
             {
                 DrawTaskDetails();
             }
+            if (!task_->scenario.empty() && TrainsWithRunner() && !project_.HasDeclaredCurriculum())
+            {
+                constexpr char addCurriculum[] = "+ Add curriculum";
+                if (taskDetailsShown_) ImGui::Spacing();
+                else ContinueLine(ImGui::CalcTextSize(addCurriculum).x + 2.F * ImGui::GetFontSize(), ImGui::GetFontSize());
+                ImGui::BeginDisabled(ConfigurationLocked());
+                if (ImGui::TextLink(addCurriculum))
+                {
+                    try
+                    {
+                        editor::CreateCurriculum(project_, *task_, projectOnDisk_);
+                        projectOnDisk_ = editor::TextsOnDisk({project_.Manifest()});
+                        OpenCurriculum();
+                        Report("Curriculum created and enabled.", false);
+                    }
+                    catch (std::exception const& error)
+                    {
+                        Report(std::string("Cannot create curriculum: ") + error.what(), true);
+                    }
+                }
+                ImGui::EndDisabled();
+                HelpMark("Create and enable a plan with one stage. Check its settings before training.");
+            }
         }
     }
     EndViewColumn();
@@ -3792,12 +3820,11 @@ void ProjectWindow::DrawTaskMetrics()
         }
         ImGui::EndTable();
     }
-    ImGui::TextColored(MutedText, "Set the values to reach in");
-    ImGui::SameLine(0.F, ImGui::CalcTextSize(" ").x);
     if (ImGui::TextLink("Evaluation"))
     {
         section_ = Section::Evaluation;
     }
+    HelpMark("Set the values to reach for these metrics in Evaluation.");
 }
 
 std::string ProjectWindow::PendingWeightsText() const
@@ -4133,15 +4160,12 @@ void ProjectWindow::DrawTaskRewards()
         if (!waitingWeights_.empty()) MutedWrapped(waitingWeights_.c_str());
         return;
     }
-    // Where the weights are changed: a sentence that ends on a link.
-    ImGui::TextColored(MutedText, "Change them during a training in");
-    ImGui::SameLine(0.F, ImGui::CalcTextSize(" ").x);
     if (ImGui::TextLink("Progress"))
     {
         section_ = Section::Run;
         dashboard_->SelectTab(TrainingDashboardView::Tab::Rewards);
     }
-    ItemTooltip("Opens the reward weights of the run.");
+    HelpMark("Change reward weights during training under Progress.");
 }
 
 void ProjectWindow::DrawTaskDetails()
@@ -4160,7 +4184,7 @@ void ProjectWindow::DrawTaskDetails()
     // What a stage may set speaks of a curriculum: only for a project that declares one, which has the page the link opens.
     if (!task_->scenario.empty() && HasPage(Section::Curriculum))
     {
-        SectionHeader("Scenario parameters", "what the environment lets a curriculum stage set");
+        SectionHeader("Scenario parameters");
         for (schema::ScenarioParameter const& parameter : task_->scenario)
         {
             MonoText(parameter.name.c_str(), MutedText);
@@ -4169,6 +4193,7 @@ void ProjectWindow::DrawTaskDetails()
         {
             OpenCurriculum();
         }
+        HelpMark("Each stage can set these scenario parameters.");
     }
 }
 

@@ -7,6 +7,7 @@
 #pragma once
 
 #include "ppokit/environment/run_profile.h"
+#include "ppokit/environment/opponent.h"
 #include "ppokit/runtime/step_end.hpp"
 
 #include <cstdint>
@@ -71,6 +72,8 @@ public:
 
     /** @brief Whether the environment knows a controller that Environment::Teacher can ask. */
     bool HasTeacher() const noexcept;
+    /** @brief Optional opponent interface of a native game, null otherwise. */
+    PpokitMatchFunctionV1* MatchInterface() const noexcept;
 
     /** @brief Check the immutable semantic identity of the loaded module against task.json. */
     void VerifyTaskContract(std::uint64_t expected) const;
@@ -132,6 +135,11 @@ public:
         double* rewards, double* rewardChannels);
     /** @brief What the teacher would give Step now; once before each step. @throws std::logic_error without a teacher. */
     void Teacher(float* action);
+    /** @brief Call this game's optional opponent interface. */
+    void Match(PpokitMatchFunctionV1& function, PpokitMatchV1& call)
+    {
+        Require(function(environment_, &call), "opponent");
+    }
     void SetWeights(double const* weights);
     void Weights(double* weights) const;
     /** @brief Whether the episodes that follow feed a learner (train) or only play (see the ABI). */

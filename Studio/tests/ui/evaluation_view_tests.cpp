@@ -8,6 +8,7 @@
  *        first, the missed condition in plain words, the BEST marked) and "Evaluate now".
  */
 #include "evaluation_view.hpp"
+#include "competition_panel.hpp"
 
 #include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/eval/best_store.hpp"
@@ -228,6 +229,17 @@ ppokit::runtime::RunLog LongJournal(std::string const& suite)
 
 int Run()
 {
+    // Even before opening the panel, do not treat a start option as the plan file.
+    ppokit::studio::CompetitionPanel panel;
+    for (std::string const flag : {"--resume", "--fresh"})
+    {
+        std::vector<std::string> arguments{"train", "--competition", flag};
+        auto const before = arguments;
+        bool refused = false;
+        try { panel.Apply(ppokit::schema::ProjectCommand::Train, arguments); }
+        catch (std::exception const& error) { refused = Has(error.what(), "--competition"); }
+        Check(refused && arguments == before, "a missing competition file cannot consume " + flag);
+    }
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2(1400.F, 1000.F);
@@ -260,6 +272,10 @@ int Run()
                 && Has(empty, "No test yet") && Has(empty, "+ Add suite") && !Has(empty, "Results"),
             "the empty evaluation view says how to create a suite: " + empty);
 
+        Check(Has(empty, "Export C99"), "Export is available even without a suite");
+        Click(view, nullptr, view.LastHotspots().exportC99);
+        Check(view.TakeExportRequest() && !view.TakeExportRequest() && !view.Dirty(),
+            "a click requests an export once without editing the project");
         Click(view, nullptr, view.LastHotspots().addSuite);
         Check(view.Document().Suites().size() == 1, "\"+ Add suite\" adds a suite");
         Check(view.Document().Suites().front().gates.front().metric == "success_rate",
@@ -377,7 +393,24 @@ int Run()
                 && rendered.find("HISTORICAL_BEST") != std::string::npos && rendered.find("update 610") != std::string::npos
                 && rendered.find("2 episodes") != std::string::npos && rendered.find("stopped.rate") != std::string::npos,
             "a standalone evaluation displays its actor, update, episodes and metrics without a training journal");
+        // A fixed opponent has a separate score. The last ordinary evaluation remains visible.
+        auto const matchFile = checkpoints / "match_validation.json";
+        auto match = standalone;
+        match["opponent"] = {{"sha256", std::string(64, 'b')}, {"wins", 0}, {"draws", 2}, {"losses", 0}};
+        std::ofstream(matchFile) << match.dump();
+        auto const both = Frame(view, nullptr);
+        Check(Has(both, "Last evaluation on demand") && Has(both, "Fixed opponent") && Has(both, "bbbbbbbbbb")
+                && Has(both, "0 wins") && Has(both, "2 draws") && Has(both, "0 losses"),
+            "the match is separate from the ordinary evaluation and names the opponent: " + both);
         fs::remove(resultFile);
+        Check(Has(Frame(view, nullptr), "2 draws"), "the match alone still shows the score");
+        match["opponent"]["wins"] = 1;
+        std::ofstream(matchFile) << match.dump();
+        view.RefreshResults();
+        auto const invalid = Frame(view, nullptr);
+        Check(Has(invalid, "cannot be read") && !Has(invalid, "2 draws"),
+            "more outcomes than episodes clears the previous score and reports a problem");
+        fs::remove(matchFile);
         Check(Frame(view, nullptr).find("Last evaluation on demand") == std::string::npos,
             "removing the report clears its old result");
         // An evaluation of the latest agent goes once a later campaign says how that agent does now.

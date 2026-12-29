@@ -244,6 +244,17 @@ typedef int (*PpokitSetProbeIntervalV1)(PpokitLearner* learner, uint32_t every);
 typedef uint32_t (*PpokitProbeCountV1)(const PpokitLearner* learner);
 typedef int (*PpokitReadProbeV1)(const PpokitLearner* learner, uint32_t index, PpokitBlockProbe* output);
 
+/**
+ * Optional shared graph team extension v1. Resolve both symbols together. Calls on
+ * a learner are exclusive. ppokit_team_set_diagnostics_v1 takes comma-delimited
+ * slot labels (empty for unknown) between rollouts. Zero disables. The string
+ * from ppokit_team_diagnostics_v1 is empty without a sample and otherwise a
+ * ppokit.team-diagnostics/1 JSON object valid until the next learner call.
+ */
+typedef int (*PpokitSetTeamDiagnosticsV1)(PpokitTeamLearner* learner, uint32_t every,
+    const char* roles, const char* identities);
+typedef int (*PpokitTeamDiagnosticsV1)(PpokitTeamLearner* learner, const char** result);
+
 /** @brief Fills `info`; never fails. */
 PPOKIT_NETWORK_EXPORT void ppokit_network_info(PpokitNetworkInfo* info);
 

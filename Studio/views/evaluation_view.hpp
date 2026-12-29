@@ -63,6 +63,8 @@ public:
 
     /** @brief True once after "Metrics" was clicked: the caller shows the metrics of the task. */
     bool TakeMetricsRequest() noexcept;
+    /** @brief The project owns the export dialog independently of suite changes. */
+    bool TakeExportRequest() noexcept;
     /** @brief Name of the suite shown, which "Evaluate now" plays; empty without a suite. */
     std::string SelectedSuite() const;
     /** @brief Shows the suite of this name, if there is one. */
@@ -96,6 +98,7 @@ public:
     {
         /** @brief The button "+ Add suite". */
         ImVec2 addSuite;
+        ImVec2 exportC99;
     };
     Hotspots const& LastHotspots() const noexcept { return hotspots_; }
 
@@ -106,6 +109,8 @@ private:
     void DrawSuiteTabs();
     /** @brief The BEST, the last evaluation on demand and the campaigns of the journal, latest first. */
     void DrawResults(editor::EditableSuite const& suite, runtime::RunLog const* journal);
+    /** @brief Match scores are independent of ordinary evaluation and BEST selection. */
+    void DrawFixedOpponent(std::string const& suite);
     /** @brief The table of campaigns, the latest ones or all of them. */
     void DrawCampaigns(std::vector<runtime::EvaluationRecord const*> const& campaigns);
     /** @brief One campaign: its update, the value of each condition, its goal, its result. */
@@ -160,6 +165,7 @@ private:
     editor::EvaluationDocument document_;
     SuiteChange suiteChange_ = SuiteChange::None;
     bool metricsAsked_ = false;
+    bool exportAsked_ = false;
     std::filesystem::path checkpoints_;
     std::size_t selected_ = 0;
     std::string status_;
@@ -180,6 +186,9 @@ private:
     std::filesystem::file_time_type evaluationTime_{};
     std::optional<eval::SavedEvaluation> savedEvaluation_;
     std::string evaluationError_;
+    std::filesystem::path matchFile_;
+    std::filesystem::file_time_type matchTime_{};
+    std::string matchSummary_, matchError_;
     std::vector<std::filesystem::path> latestFiles_;
     /** @brief What the origin was read from, so that a policy is hashed again only once it changed. */
     std::vector<std::filesystem::file_time_type> originTimes_;

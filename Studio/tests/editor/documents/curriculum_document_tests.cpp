@@ -7,6 +7,7 @@
  *        a training means for the next Train, and the stage line of the run page.
  */
 #include "ppokit/editor/curriculum_document.hpp"
+#include "ppokit/editor/curriculum_builder.hpp"
 
 #include <cstdlib>
 #include <filesystem>
@@ -72,6 +73,123 @@ std::filesystem::path Written(std::filesystem::path const& folder, SettingsJson 
     std::filesystem::path const file = folder / "candidate.json";
     std::ofstream(file) << curriculum.dump(2) << '\n';
     return file;
+}
+
+void BuildingStages(std::filesystem::path const& folder)
+{
+    using namespace ppokit::editor;
+    auto task = Task();
+    auto plan = NewCurriculum(task);
+    auto& first = plan.at("stages").at(0);
+    Check(first["payload"] == SettingsJson::parse(R"({"team_size":[3,3],"wind":[0.0,0.0],"gusts":false,"start":"rolling"})")
+            && first["promotion"]["metric"] == "success", "new stages start with declared task defaults");
+    first["_note"] = "untouched";
+    first["payload"]["opaque"] = {{"raw", SettingsJson::array({4, 2, "kept"})}};
+    first["rehearsal_weights"] = {{"stage1", 3}};
+    auto const initial = plan;
+    auto refuse = [&](StageEdit edit, std::size_t selected, std::string const& name = "") {
+        auto const before = plan;
+        bool refused = false;
+        try { ChangeStage(plan, selected, edit, task, name); }
+        catch (std::exception const&) { refused = true; }
+        Check(refused && plan == before, "invalid structural edit leaves no partial change");
+    };
+    refuse(StageEdit::Remove, 0);
+    refuse(StageEdit::Rename, 0, "   ");
+    refuse(StageEdit::Later, 0);
+    Check(ChangeStage(plan, 0, StageEdit::Duplicate, task) == 1, "the duplicate is selected");
+    auto const second = plan.at("stages").at(1);
+    Check(second.at("payload") == initial.at("stages").at(0).at("payload") && second.at("_note") == "untouched"
+            && second.at("name") == "stage1-2" && second.at("rehearsal_weights").at("stage1-2") == 3,
+        "duplicate copies opaque data and rewires its self weight to the derived name");
+    {
+        auto longPlan = initial;
+        std::string const prefix(252, 'x');
+        ChangeStage(longPlan, 0, StageEdit::Rename, task, prefix + "\xE2\x82\xAC");
+        ChangeStage(longPlan, 0, StageEdit::Duplicate, task);
+        Check(longPlan["stages"][1]["name"] == prefix + "-2"
+                && CurriculumFileProblem(Written(folder, longPlan), task).empty(),
+            "a long duplicate name fits the rename field without splitting a UTF-8 character");
+    }
+    plan["stages"][1]["rehearsal_weights"]["stage1"] = 1;
+    refuse(StageEdit::Rename, 0, "stage1-2");
+    refuse(StageEdit::Earlier, 1);
+    refuse(StageEdit::Later, 0);
+    // Typing zero removes this dependency, without discarding the other weights.
+    for (auto edit : {StageEdit::Earlier, StageEdit::Later})
+    {
+        auto moved = plan;
+        moved["stages"][1]["rehearsal_weights"]["stage1"] = 0;
+        auto expected = moved;
+        expected["stages"][1]["rehearsal_weights"].erase("stage1");
+        expected["stages"][0].swap(expected["stages"][1]);
+        try
+        {
+            auto const selected = ChangeStage(moved, edit == StageEdit::Earlier ? 1 : 0, edit, task);
+            Check(selected == (edit == StageEdit::Earlier ? 0U : 1U) && moved == expected
+                    && CurriculumFileProblem(Written(folder, moved), task).empty(),
+                "reordering removes only the unused reference that would point to a later stage");
+        }
+        catch (std::exception const& error)
+        {
+            Check(false, std::string("a zero rehearsal weight must allow reordering: ") + error.what());
+        }
+    }
+    ChangeStage(plan, 0, StageEdit::Rename, task, "entry");
+    Check(plan.at("stages")[1].at("rehearsal_weights").at("entry") == 1
+            && plan.at("stages")[0].at("rehearsal_weights").at("entry") == 3, "rename rewires every weight");
+    ChangeStage(plan, 1, StageEdit::Add, task);
+    Check(ChangeStage(plan, 2, StageEdit::Earlier, task) == 1
+            && ChangeStage(plan, 1, StageEdit::Later, task) == 2, "reorder and keep selection");
+    ChangeStage(plan, 0, StageEdit::Remove, task);
+    Check(!plan.at("stages")[0].at("rehearsal_weights").contains("entry")
+            && CurriculumFileProblem(Written(folder, plan), task).empty(), "delete removes obsolete weights");
+    plan["stages"][0]["payload"]["wind"] = 2.;
+    ChangeStage(plan, 0, StageEdit::Add, task);
+    Check(plan["stages"][1]["payload"]["wind"].is_number() && plan["stages"][1]["payload"]["team_size"].is_array(),
+        "a new stage follows the current stage's scalar and range shapes");
+    task.metrics.clear();
+    Check(NewCurriculum(task).at("stages")[0].at("promotion").at("source") == "updates", "no flag: use updates");
+
+    auto const root = folder / "create";
+    std::filesystem::create_directories(root);
+    ppokit::schema::Project project;
+    project.name = "unit";
+    project.root = root;
+    project.program.executable = "ppokit-run";
+    ppokit::schema::SaveProject(project);
+    auto const manifest = TextsOnDisk({project.Manifest()});
+    std::ofstream(root / "curriculum.json") << "unrelated";
+    bool refused = false;
+    try { CreateCurriculum(project, task, manifest); }
+    catch (std::exception const&) { refused = true; }
+    Check(refused && !project.HasDeclaredCurriculum() && manifest == TextsOnDisk({project.Manifest()})
+            && TextsOnDisk({root / "curriculum.json"}).begin()->second == "unrelated", "creation never replaces a file");
+    std::filesystem::remove(root / "curriculum.json");
+    refused = false;
+    try { CreateCurriculum(project, task, {}); }
+    catch (std::exception const&) { refused = true; }
+    Check(refused && !std::filesystem::exists(root / "curriculum.json"), "stale manifest refuses creation");
+    for (std::string const file : {"", "different.json", "curriculum.json"})
+    {
+        std::string const flag = file.empty() ? "--no-curriculum" : "--curriculum";
+        auto other = project;
+        other.root = folder / (flag + file);
+        std::filesystem::create_directories(other.root);
+        other.program.train = ppokit::schema::ProjectCommandLine{"", {"train", "--project", "{project}", flag}};
+        if (!file.empty()) other.program.train->arguments.push_back(file);
+        ppokit::schema::SaveProject(other);
+        auto const before = TextsOnDisk({other.Manifest()});
+        refused = false;
+        try { CreateCurriculum(other, task, before); }
+        catch (std::exception const& error) { refused = std::string(error.what()).find(flag) != std::string::npos; }
+        Check(refused && !other.HasDeclaredCurriculum() && before == TextsOnDisk({other.Manifest()})
+                && !std::filesystem::exists(other.root / "curriculum.json"),
+            "the project switch must control a new plan despite " + flag + " " + file);
+    }
+    CreateCurriculum(project, task, manifest);
+    Check(ppokit::schema::LoadProject(root).RunsCommonCurriculum()
+            && CurriculumFileProblem(root / project.externalCurriculum, task).empty(), "project reloads and trains the new plan");
 }
 
 void OnlyValuesOfStagesMayChange()
@@ -460,6 +578,7 @@ int main()
     std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_curriculum_document_tests";
     std::error_code removed;
     std::filesystem::remove_all(folder, removed);
+    BuildingStages(folder);
     OnlyValuesOfStagesMayChange();
     NewValuesAreChecked();
     FilesTrainingWouldRefuseAreNamed(folder);

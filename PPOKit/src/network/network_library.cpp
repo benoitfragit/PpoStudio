@@ -57,6 +57,19 @@ struct ProbeExtension final
     PpokitReadProbeV1 read = nullptr;
 };
 
+struct TeamDiagnosticExtension final
+{
+    explicit TeamDiagnosticExtension(void* module)
+    {
+        if (module == nullptr) return;
+        BindOptional(module, "ppokit_team_set_diagnostics_v1", set);
+        BindOptional(module, "ppokit_team_diagnostics_v1", read);
+    }
+
+    PpokitSetTeamDiagnosticsV1 set = nullptr;
+    PpokitTeamDiagnosticsV1 read = nullptr;
+};
+
 /** @brief Refuses a single-agent object on a team DLL, or the reverse. */
 void RequireKind(NetworkLibrary const& library, bool team)
 {
@@ -581,6 +594,24 @@ PpokitTeamSettings TeamLearner::Settings() const
     settings.maximumActorLearningRate = 1e-2;
     Require(library_->Functions().teamLearnerSettings(learner_, &settings), "settings");
     return settings;
+}
+
+void TeamLearner::SetDiagnostics(std::uint32_t every, std::string const& roles, std::string const& identities)
+{
+    TeamDiagnosticExtension const api(library_->graphContract_ ? library_->handle_ : nullptr);
+    if (!api.set || !api.read)
+        throw std::runtime_error(library_->Path().string() + ": MAPPO diagnostics require a newer shared graph module");
+    Require(api.set(learner_, every, roles.c_str(), identities.c_str()), "configure diagnostics");
+}
+
+std::string TeamLearner::Diagnostics() const
+{
+    TeamDiagnosticExtension const api(library_->graphContract_ ? library_->handle_ : nullptr);
+    if (!api.set || !api.read) return {};
+    char const* result = nullptr;
+    Require(api.read(learner_, &result), "read diagnostics");
+    if (!result) throw std::runtime_error("MAPPO diagnostics returned a null result");
+    return result;
 }
 
 std::vector<PpokitBlockProbe> TeamLearner::Probes() const

@@ -5,6 +5,7 @@
  * @brief The curriculum engine: promotion, rehearsal, persistence, and the curriculum file formats.
  */
 #include "ppokit/runtime/curriculum.hpp"
+#include "ppokit/runtime/curriculum_draft.hpp"
 
 #include "ppokit/schema/json_count.hpp"
 
@@ -672,6 +673,15 @@ std::string CurriculumEngine::StatusJson() const
         {"updates", {{"stage_start", stageStartUpdate_}, {"last", lastUpdate_}}}, {"criterion", criteria},
         {"last_evaluation", lastEvaluation_}, {"reason", lastReason_}};
     return status.dump(2) + '\n';
+}
+
+OrchestrationPlan ParseCurriculumDraft(Json const& document)
+{
+    if (!document.is_object() || document.value("schema", "") != "ppokit.curriculum/1")
+        throw std::invalid_argument("Expected a ppokit.curriculum/1 document");
+    auto plan = ReadCommonPlan(document, "curriculum", ErrorReporter("curriculum"));
+    ValidatePlan(plan);
+    return plan;
 }
 
 OrchestrationPlan LoadOrchestrationPlan(std::filesystem::path const& path)
