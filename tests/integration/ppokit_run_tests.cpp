@@ -2710,6 +2710,22 @@ void CompletionDuringARehearsal(fs::path const& root)
     Check(replayed.code == 0 && replayedLength == recorded,
         "eval --best without an override replays the score its campaign recorded (" + std::to_string(replayedLength)
             + " vs " + std::to_string(recorded) + "): " + replayed.output);
+    auto const previous = ppokit::artifacts::Sha256OfFile(report);
+    fs::path const bestManifest = project / "checkpoints" / "best" / "validation.json";
+    auto const bestDigest = ppokit::artifacts::Sha256OfFile(bestManifest);
+    fs::path const separate = project / "stage check.json";
+    std::string const output = " --report-file \"" + separate.string() + "\"";
+    Outcome const checkStage = Run("eval --model LATEST --suite validation --curriculum-stage near" + output + at);
+    Check((checkStage.code == 0 || checkStage.code == 3) && fs::is_regular_file(separate)
+            && ReadJson(separate).at("curriculum").at("name") == "near"
+            && ppokit::artifacts::Sha256OfFile(report) == previous
+            && ppokit::artifacts::Sha256OfFile(bestManifest) == bestDigest,
+        "an earlier stage has its own report, preserving evaluation and BEST: " + checkStage.output);
+    Check(Run("eval" + output + at).code == 2 && Run("eval --suite validation --replay" + output + at).code == 2,
+        "a separate report is for one suite without recording");
+    Check(Run("eval --suite validation --report-file \"" + bestManifest.string() + "\"" + at).code == 2
+            && ppokit::artifacts::Sha256OfFile(bestManifest) == bestDigest,
+        "a separate report cannot replace an existing BEST manifest");
     Outcome const near = Run("eval --best --suite validation --curriculum-stage near" + at);
     Check(near.code == 0 && ReadJson(report).at("metrics").at("mean_length").get<double>() < recorded,
         "--curriculum-stage still overrides the BEST's stage (near ends its episodes early): " + near.output);

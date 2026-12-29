@@ -115,6 +115,10 @@ add_executable(PPOKitPairedEvaluationTests editor/analysis/paired_evaluation_tes
 target_link_libraries(PPOKitPairedEvaluationTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitPairedEvaluationTests COMMAND PPOKitPairedEvaluationTests)
 
+add_executable(PPOKitStageCheckTests editor/analysis/stage_check_tests.cpp)
+target_link_libraries(PPOKitStageCheckTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitStageCheckTests COMMAND PPOKitStageCheckTests)
+
 add_executable(PPOKitRunAssistantTests editor/analysis/run_assistant_tests.cpp)
 target_link_libraries(PPOKitRunAssistantTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitRunAssistantTests COMMAND PPOKitRunAssistantTests)

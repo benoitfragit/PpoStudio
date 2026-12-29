@@ -693,6 +693,7 @@ void ProjectWindow::ForgetPages()
 {
     // The views hold the task they were built for: none may outlive it.
     environmentCheck_.Stop();
+    scenario_.StopStageCheck();
     if (evaluation_) suiteShown_ = evaluation_->SelectedSuite();
     network_.reset();
     training_.reset();
@@ -1680,6 +1681,7 @@ void ProjectWindow::Poll()
     PollViewerOutput();
     PollRewardProbe();
     environmentCheck_.Poll();
+    scenario_.PollStageCheck();
     if (dashboard_)
     {
         dashboard_->PollReport();
@@ -3317,6 +3319,7 @@ void ProjectWindow::SwitchCurriculum(bool enabled)
     {
         bool const upToDate = editor::TextsOnDisk({project_.Manifest()}) == projectOnDisk_;
         schema::SetCurriculumEnabled(project_, enabled);
+        if (!enabled) scenario_.StopStageCheck();
         if (upToDate) projectOnDisk_ = editor::TextsOnDisk({project_.Manifest()});
         // Switched on, Train finds the progress kept meanwhile: where it continues is said at once.
         Report(enabled ? editor::CurriculumSwitchedOnText(TrainContinuesCurriculum() ? editor::ResumeOfCurriculum(project_)

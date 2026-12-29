@@ -212,6 +212,11 @@ ScenarioView::ScenarioView(schema::Project const& project, std::vector<std::file
 
 void ScenarioView::ReadProject(std::vector<std::filesystem::path> const& programs)
 {
+    StopStageCheck();
+    stageRunner_.clear();
+    if (project_.HasDeclaredCurriculum()
+        && std::filesystem::path(schema::CommandExecutable(project_, schema::ProjectCommand::Train)).stem() == "ppokit-run")
+        stageRunner_ = schema::FindProgram(project_, schema::ProjectCommand::Train, programs);
     provider_.reset();
     providerError_.clear();
     selectedStage_.reset();
@@ -522,6 +527,7 @@ void ScenarioView::RevertExternal()
 
 void ScenarioView::ReloadCurriculumPlan()
 {
+    readStageChecks_ = true;
     externalPlan_.reset();
     externalPlanError_.clear();
     if (!externalCurriculumError_.empty())
@@ -1184,6 +1190,96 @@ void ScenarioView::DrawCurriculumRest()
     ImGui::PopID();
 }
 
+void ScenarioView::DrawStageCheck()
+{
+    using Kind = editor::CurriculumResume::Kind;
+    bool const available = savedProgress_.kind == Kind::Completed
+        || (savedProgress_.kind == Kind::Continues && savedProgress_.index > 0);
+    if (!available)
+    {
+        StopStageCheck();
+        readStageChecks_ = true;
+        return;
+    }
+    if (readStageChecks_ && !stageCheck_.Running())
+    {
+        stageCheck_.Reload();
+        readStageChecks_ = false;
+    }
+    if (stageCheck_.Running())
+    {
+        ImGui::Text("Checking stage %zu of %zu", stageCheck_.Completed() + 1, stageCheck_.Total());
+        ImGui::SameLine();
+        if (ImGui::Button("Stop##stage-check")) StopStageCheck();
+    }
+    else
+    {
+        ImGui::BeginDisabled(!editingAllowed_ || Dirty());
+        if (ImGui::Button("Check earlier stages")) stageCheck_.Start(stageRunner_);
+        ImGui::EndDisabled();
+        ItemTooltip(Dirty() ? "Save or revert your changes first."
+            : "Play the latest agent on the stages it has passed. Keep the results here.");
+    }
+    if (!stageCheck_.Error().empty()) StatusLine(editor::Health::Watch, stageCheck_.Error().c_str());
+    auto const& history = stageCheck_.History();
+    if (history.empty()) return;
+    auto const amber = HealthColor(editor::Health::Watch);
+    auto const& latest = history.back();
+    auto const rows = stageCheck_.Total();
+    for (std::size_t row = 0; row < std::min(latest.size(), rows); ++row)
+        if (latest[row].dropFrom)
+            ImGui::TextColored(amber, "Stage %zu dropped from %d %% to %d %%", row + 1,
+                *latest[row].dropFrom, latest[row].Percent());
+
+    // The newest result is always visible. Keep long histories below ImGui's column limit.
+    auto const flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY
+        | ImGuiTableFlags_SizingFixedFit;
+    float const height = ImGui::GetTextLineHeightWithSpacing() * static_cast<float>(std::min<std::size_t>(rows, 6) + 2);
+    for (std::size_t end = history.size(); end > 0;)
+    {
+        std::size_t const start = end > 64 ? end - 64 : 0;
+        ImGui::PushID(static_cast<int>(start));
+        if (ImGui::BeginTable("stage-results", static_cast<int>(end - start + 1), flags, ImVec2(0, height)))
+        {
+            ImGui::TableSetupScrollFreeze(1, 1);
+            ImGui::TableSetupColumn("Stage", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 11.F);
+            for (std::size_t i = end; i > start; --i)
+                ImGui::TableSetupColumn(("Check " + std::to_string(i)).c_str(), ImGuiTableColumnFlags_WidthFixed,
+                    ImGui::GetFontSize() * 5.5F);
+            ImGui::TableHeadersRow();
+            for (std::size_t row = 0; row < rows; ++row)
+            {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::Text("%zu. %s", row + 1, stageCheck_.Stages()[row].c_str());
+                for (std::size_t i = end; i > start; --i)
+                {
+                    if (!ImGui::TableNextColumn()) continue;
+                    auto const& column = history[i - 1];
+                    if (row >= column.size() || !column[row].assessed) { ImGui::TextDisabled("-"); continue; }
+                    auto const& score = column[row];
+                    if (score.dropFrom)
+                    {
+                        ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, ImGui::GetColorU32(ImVec4(amber.x, amber.y, amber.z, .18F)));
+                        ImGui::TextColored(amber, "%d %%", score.Percent());
+                    }
+                    else ImGui::Text("%d %%", score.Percent());
+                }
+            }
+            ImGui::EndTable();
+        }
+        ImGui::PopID();
+        end = start;
+    }
+    if (ImGui::TreeNodeEx("Details##stage-check", ImGuiTreeNodeFlags_NoAutoOpenOnLog))
+    {
+        ImGui::Text("%s, %zu episodes per stage", stageCheck_.Suite().c_str(), stageCheck_.Episodes());
+        MutedWrapped("A percentage counts episodes that met every measured yes/no condition. "
+            "A dash means missing results. Only complete checks with the same stages, suite and seeds are compared.");
+        ImGui::TreePop();
+    }
+}
+
 void ScenarioView::DrawCommonCurriculum()
 {
     auto const source = project_.root / project_.externalCurriculum;
@@ -1203,6 +1299,7 @@ void ScenarioView::DrawCommonCurriculum()
         DrawCurriculumProgress();
     }
     DrawCurriculumSaveStatus();
+    if (externalPlan_ && !stageRunner_.empty()) DrawStageCheck();
     // A file that does not read is said once, by the first line of the page (CurriculumProblem):
     // why, where, and what to do.
     bool const reads = externalCurriculumError_.empty();
