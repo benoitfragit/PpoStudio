@@ -3758,8 +3758,12 @@ void ShippedProjectNavigation()
             && rendered.find("It is rewarded for") != std::string::npos, project.name + ": the task is visible");
         window.Show(Section::Environment);
         Frame(window, &rendered);
-        Check(rendered.find("What the simulation does in each episode.") != std::string::npos,
-            project.name + ": the Environment view says what it is for");
+        // Its Save, and either the settings to edit or the reason why there are none.
+        Check(window.Shown() == Section::Environment && rendered.find("[ Revert ] [ Save ]") != std::string::npos
+                && (rendered.find("Find a setting") != std::string::npos
+                    || (rendered.find("Read only") != std::string::npos
+                        && rendered.find("the scenario is read-only") != std::string::npos)),
+            project.name + ": the Environment view edits the settings, or says why it cannot: " + rendered);
         window.Scenario().SetWholeFileShown(true);
         Frame(window, &rendered);
         Check(rendered.find("Environment module") != std::string::npos
@@ -3768,15 +3772,20 @@ void ShippedProjectNavigation()
         window.Show(Section::Curriculum);
         Frame(window, &rendered);
         if (!project.externalCurriculum.empty())
-            Check(rendered.find("Use a curriculum") != std::string::npos && rendered.find("[ 1  ") != std::string::npos
-                && rendered.find("Moves on when") != std::string::npos
-                && rendered.find(std::filesystem::path(project.externalCurriculum).filename().string()) != std::string::npos
-                && rendered.find("Studio, CLI and CI execute this schedule") != std::string::npos,
-                project.name + ": common external curriculum source is visible and executable");
+            // The last stage does not move on: it completes the curriculum.
+            Check(window.Shown() == Section::Curriculum && project.RunsCommonCurriculum()
+                && std::filesystem::exists(project.root / project.externalCurriculum)
+                && rendered.find("[x] Use a curriculum") != std::string::npos && rendered.find("[ 1  ") != std::string::npos
+                && (rendered.find("Moves on when") != std::string::npos
+                    || rendered.find("The curriculum is completed when") != std::string::npos)
+                && rendered.find("Open the file") != std::string::npos,
+                project.name + ": common external curriculum source is visible and executable: " + rendered);
         else
-            Check(rendered.find("This project declares no curriculum") != std::string::npos
-                || rendered.find("This project has no curriculum") != std::string::npos,
-                project.name + ": curriculum availability is explicit: " + rendered);
+            // Without a curriculum the page is not offered: the task is shown in its place.
+            Check(window.Shown() == Section::Task && rendered.find("The agent sees") != std::string::npos
+                && rendered.find("Settings Curriculum") == std::string::npos
+                && rendered.find("Use a curriculum") == std::string::npos,
+                project.name + ": a project without a curriculum offers no Curriculum page: " + rendered);
         Check(!window.Unsaved(), project.name + ": inspection does not change settings");
     }
 }
@@ -3923,7 +3932,7 @@ void BlueScenarioEditing(std::filesystem::path const& into)
     std::string const countLabel = ppokit::editor::FieldCaption("activeCount");
     std::string text;
     Frame(page, &text);
-    Check(text.find("What the simulation does in each episode.") != std::string::npos && text.find(teamTitle) != std::string::npos
+    Check(text.find("[ Revert ] [ Save ]") != std::string::npos && text.find(teamTitle) != std::string::npos
             && text.find(countLabel) != std::string::npos,
         "the Environment page lists the settings the environment lets edit, by group: " + text);
     Check(text.find("unsaved") == std::string::npos && text.find("Reset") == std::string::npos

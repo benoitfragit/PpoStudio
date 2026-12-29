@@ -22,7 +22,8 @@
  *       "attend": { "type": "masked_attention" },
  *       "pooled": { "type": "masked_pool", "mode": "max" },
  *       "joined": { "type": "concat" },
- *       (also "select" with "indices": [0, 3] to pick features, "concat_sets" to stack sets,
+ *       (also "select" with "indices": [0, 3] to pick features, of a vector or of every entity of a
+ *        set, "concat_sets" to stack sets,
  *        "conv1d" with "filters", "kernel" and "padding" to convolve a vector laid out as a line,
  *        "conv2d" with "height" and "width" for a vector laid out as a grid, and "gru" with
  *        "width" for a memory of the earlier steps of the episode; "layer_norm" and "add" for
@@ -199,7 +200,7 @@ struct BlockSpec final
     std::size_t width = 0;
     /** @brief Number of layers of an mlp block. */
     std::size_t layers = 0;
-    /** @brief Features picked by a select block, in output order. */
+    /** @brief Features picked by a select block, in output order; on a set, features of one entity. */
     std::vector<std::size_t> indices;
     graph::Activation activation = graph::Activation::Tanh;
     graph::PoolMode pool = graph::PoolMode::Mean;
@@ -353,6 +354,40 @@ BlockGraphSchema ParseBlockGraph(std::string_view text, std::string_view sourceN
  */
 BlockGraphSchema ParseBlockGraph(std::string_view text, std::string_view sourceName, TaskSchema const& task,
     std::filesystem::path const& directory);
+
+/** @brief One part of what the critic of a team sees: a key of "team_critic" that names a critic group. */
+struct TeamCriticPart final
+{
+    char const* key;
+    /** @brief True for a single number (a share of the team), false for a row as wide as the features. */
+    bool fraction;
+};
+
+/** @brief "own", "mean", "max", "living_fraction" and "team_fraction", in the order they are read. */
+std::vector<TeamCriticPart> const& TeamCriticParts();
+
+/** @brief An actor block that may describe one agent, and how many values it gives. */
+struct TeamCriticBlock final
+{
+    std::string name;
+    std::size_t width = 0;
+};
+
+/**
+ * @brief The actor blocks "features" of "team_critic" may name, by the rule ParseBlockGraph applies,
+ *        for an editor that offers them. Only the actor is read; an output nobody reads yet is accepted.
+ * @throws SchemaError when the actor is not valid.
+ */
+std::vector<TeamCriticBlock> TeamCriticBlocks(std::string_view text, std::string_view sourceName,
+    TaskSchema const& task, std::filesystem::path const& directory);
+
+/**
+ * @brief The groups ("critic.<group>") that can take a part, by the rule ParseBlockGraph applies.
+ * @param width Values of the features block; a fraction takes one value whatever it is.
+ * @param padFeatures Whether larger groups are accepted, completed with zeros ("pad_features").
+ */
+std::vector<std::string> TeamCriticGroups(TaskSchema const& task, TeamCriticPart const& part, std::size_t width,
+    bool padFeatures);
 
 /** @brief Input ports of a component block: the float "in" ports of its manifest. */
 std::vector<std::string> ComponentInputPorts(component::Manifest const& manifest);

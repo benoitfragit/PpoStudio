@@ -10,6 +10,7 @@ target_compile_definitions(PPOKitStudioViewTests PRIVATE
     PPOKIT_BLUE_TASK="${_ppokit_blue_task}"
     PPOKIT_BLUE_GRAPH_BLOCKS="${_ppokit_blue}/graph_blocks.json"
     PPOKIT_CORRIDOR_TASK="${PROJECT_SOURCE_DIR}/tests/fixtures/corridor/task.json"
+    PPOKIT_TEAM_GRAPH="${PROJECT_SOURCE_DIR}/tests/fixtures/team_graph"
     PPOKIT_TEST_COMPONENTS="$<TARGET_FILE:ppokit_test_components>")
 add_dependencies(PPOKitStudioViewTests ppokit_test_components)
 add_test(NAME PPOKitStudioViewTests COMMAND PPOKitStudioViewTests)
