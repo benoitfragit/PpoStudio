@@ -9,31 +9,55 @@ It also runs without an opponent policy, against the built-in rotating script.
 
 1. Copy the installed folder `share/PPOStudio/examples/duel` to a writable location.
    Open its `project.json` in Studio and select **Train**. Duel already has self-play enabled.
-2. After 32 updates, open **Launch settings > Self-play and opponents > Refresh training matches**.
-   The score counts wins, draws and losses from the learner's side. The script plays about
-   one match in four. The other opponents are saved versions of the learner.
-3. For a symmetry check, enter `checkpoints/policy.ppokit` as **Evaluation opponent**.
-   Select **Done**, then **Evaluate**. The **Fixed opponent** line in Evaluation should
-   show 32 draws because both sides use the same deterministic policy.
-4. Clear **Evaluation opponent** and evaluate again to play the built-in script.
-   The ordinary evaluation and the last match are shown separately. In this example,
-   the condition `win.rate >= 0` only checks that the suite runs. Look at the scores
-   to judge the agent.
+2. After 200 updates, select **Evaluate** with **Evaluation opponent** empty.
+   Open **Evaluation > qualification**. The script cycles through three moves.
+   The three seeds start it on different moves. To pass, the agent must win all
+   three games. A draw, a loss or one lucky opening cannot qualify the agent.
+3. Open **Launch settings > Self-play and opponents > Refresh training matches**.
+   The counts show wins, draws and losses from the learner's side over the whole run.
+   These include exploratory moves. Use **Evaluate** to check the saved agent.
+4. To play a previous agent, choose its policy under **Evaluation opponent**,
+   select **Done**, then **Evaluate**. The **Fixed opponent** line shows the
+   match separately. Clear the field to return to the rotating script.
+
+With two deterministic policies the opening never varies. All three seeds replay
+**one matchup**. Try several saved opponents, including early ones. A later policy
+can beat one version and lose to an older one. To check symmetry, choose
+`checkpoints/policy.ppokit` for both sides on a fresh Duel run. Expect three draws
+and a missed qualification target because there were no wins.
+
+## What the example trains against
+
+Duel uses the `practice` script in about 65% of games. In two thirds of those it
+rotates moves, and in one third it repeats a single move. Both patterns use the same
+observation fields and scoring rules. In the other 35% of games the learner
+plays frozen versions of itself. Duel saves one every eight updates and keeps up to
+32, leaving room for the initial agent and all 25 snapshots of the first 200 updates.
+The original `default` script always rotates. Qualification still uses that rotation.
+
+**Already trained an older copy?** Keep it with its original settings to resume.
+For the new training plan, open a fresh copy of the updated example including its
+environment library. You can also retest an existing agent in a copy of the old
+project. Under **Evaluation**, choose **qualification**, set three seeds from 27001
+with one game each and require a win rate of at least 1. Save and evaluate again.
 
 ## Command line
 
-Start in the parent directory of the writable copy.
+Start in the parent directory of a fresh writable copy. Save a reference before
+continuing training. The following commands use a POSIX shell.
 
 ```sh
-ppokit-run train --project duel --competition competition.json --updates 12
-ppokit-run train --project duel --competition competition.json --resume --updates 4
-ppokit-run eval --project duel --opponent checkpoints/policy.ppokit
+ppokit-run train --project duel --competition competition.json --updates 4
+cp duel/checkpoints/policy.ppokit duel/early.ppokit
+ppokit-run train --project duel --competition competition.json --resume --updates 196
+ppokit-run eval --project duel
+ppokit-run eval --project duel --opponent early.ppokit
 ```
 
-The last line tests symmetry. For a stable reference, copy one frozen policy outside
-the rotating pool and use its path on every evaluation.
-Read the opponent SHA-256 and wins, draws and losses in `checkpoints/match_qualification.json`.
-Qualification without this option still runs against the usual game, on the suite's seeds.
+The first evaluation writes `checkpoints/evaluation_qualification.json`. The last
+one writes the opponent SHA-256 and wins, draws and losses in
+`checkpoints/match_qualification.json`. Exit code 3 means the evaluation completed
+and the agent missed the target. Each new match replaces the previous match report.
 
 ## Contract
 

@@ -128,8 +128,8 @@ void CompetitionPanel::Draw(schema::Project const& project)
             MutedWrapped("For games that support self-play, such as Duel. This choice lasts for this session.");
             if (*enabled_)
             {
-                MutedWrapped("Train against saved versions of your agent. A script share of 0.25 gives the game's "
-                    "script one match in four on average. Duel uses the script named default.");
+                MutedWrapped("A script share of 0.65 means about 65% scripted matches and 35% against saved agents. "
+                    "In Duel, practice mixes rotating and repeating moves. Use default for rotation only.");
                 float const width = 8.F * ImGui::GetFontSize();
                 ImGui::SetNextItemWidth(width);
                 dirty_ |= ImGui::InputInt("Snapshot every (updates)", &plan_.every);

@@ -17,13 +17,13 @@ def check(ok, message):
         raise RuntimeError(message)
 
 
-def run(project, command, *args, failure=None):
+def run(project, command, *args, failure=None, expected_exit=0):
     result = subprocess.run([runner, command, "--project", project, *args], capture_output=True, text=True)
     log = result.stdout + result.stderr
     if failure:
         check(result.returncode and failure in log, log)
     else:
-        check(not result.returncode, log)
+        check(result.returncode == expected_exit, log)
 
 
 def train(project, updates, threads, **options):
@@ -79,9 +79,13 @@ with tempfile.TemporaryDirectory() as folder:
         check(hashlib.sha256(path.read_bytes()).hexdigest() == digest, "opponent bytes changed")
     check(len(list((a / "opponents").glob("*.ppokit"))) == 3, "pool grew beyond keep")
     before = (a / "generation.json").read_bytes()
-    run(first, "eval", "--opponent", "checkpoints/policy.ppokit")
+    # A mirror is a symmetry check. With no wins it must not pass qualification.
+    run(first, "eval", "--opponent", "checkpoints/policy.ppokit", expected_exit=3)
     result = json.loads((a / "match_qualification.json").read_text())
-    check(result["opponent"]["draws"] == 32, "identical actors should always draw")
+    check(result["passed"] is False and result["aggregates"]["win.rate"] == 0,
+          "a zero-win actor qualified")
+    check(result["opponent"]["draws"] == len(result["episodes"]) == 3,
+          "identical actors should always draw on the three qualification seeds")
     check(not (a / "evaluation_qualification.json").exists(), "match replaced qualification")
     run(first, "train", "--updates", "1", failure="--competition")
     # A bad script must fail before --fresh archives the working generation or opens a new journal.
@@ -100,3 +104,21 @@ with tempfile.TemporaryDirectory() as folder:
     run(first, "train", "--competition", "competition.json", "--fresh", "--updates", "1")
     check(matches(first)["starts"] == 32, "fresh run kept earlier matches")
     check(any((a / "archive").glob("*/opponents/*.ppokit")), "pool missing from archived run")
+
+    # Run the shipped example, including its real pool and training budget.
+    demo = root / "demo"
+    shutil.copytree(example, demo, ignore=shutil.ignore_patterns("checkpoints"))
+    command = json.loads((demo / "project.json").read_text())["program"]["train"]
+    check(command[:3] == ["train", "--project", "{project}"], "unexpected Duel command")
+    run(demo, "train", *command[3:])
+    state = matches(demo)
+    scripted = sum(state["script"].values())
+    check(0 < scripted < state["starts"] and len(state["history"]) > 1, "Duel needs both kinds of opponents")
+    run(demo, "eval")
+    result = json.loads((demo / "checkpoints/evaluation_qualification.json").read_text())
+    episodes = result["episodes"]
+    gate, = result["gates"]
+    check((gate["metric"], gate["comparison"], gate["threshold"]) == ("win.rate", ">=", 1),
+          "a partial win rate must not qualify")
+    check(sorted(e["seed"] % 3 for e in episodes) == [0, 1, 2], "test each script opening exactly once")
+    check(result["passed"] and all(e["return"] > 0 for e in episodes), "Duel must beat all three openings")

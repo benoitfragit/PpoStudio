@@ -4,7 +4,7 @@
 #include "ppokit/environment/opponent.h"
 #include <filesystem>
 #include <stdexcept>
-#include <string>
+#include <string_view>
 
 namespace {
 /** Eight simultaneous rounds. 1 beats 0, 2 beats 1, 0 beats 2. */
@@ -26,10 +26,21 @@ public:
         switch (call.operation)
         {
         case PPOKIT_MATCH_BEGIN:
+        {
+            if (!call.script) throw std::invalid_argument("missing Duel script name");
+            std::string_view const script(call.script);
             seed_ = call.seed;
-            scripted_ = call.script[0] != '\0';
-            if (scripted_ && std::string(call.script) != "default") throw std::invalid_argument("use script default");
+            if (script.empty()) opponent_ = Opponent::Frozen;
+            else if (script == "default") opponent_ = Opponent::Rotating;
+            else if (script == "practice")
+            {
+                // The low base-three digit selects the opening. Use a separate digit
+                // so that a repeating opponent can play any of the three moves.
+                opponent_ = (seed_ / 3) % 3 == 0 ? Opponent::Repeating : Opponent::Rotating;
+            }
+            else throw std::invalid_argument("use script default or practice");
             break;
+        }
         case PPOKIT_MATCH_OBSERVE:
             call.available[0] = 1;
             Observe(call.observations, other_, mine_);
@@ -47,7 +58,12 @@ public:
     ppokit::runtime::StepEnd Step(float const* action, float* observation, float*, double* channels)
     {
         mine_ = static_cast<int>(action[0]);
-        other_ = scripted_ ? static_cast<int>((seed_ + round_) % 3) : pending_;
+        switch (opponent_)
+        {
+        case Opponent::Frozen: other_ = pending_; break;
+        case Opponent::Rotating: other_ = static_cast<int>((seed_ + round_) % 3); break;
+        case Opponent::Repeating: other_ = static_cast<int>(seed_ % 3); break;
+        }
         int const difference = (mine_ + 3 - other_) % 3;
         int const point = (difference == 1) - (difference == 2);
         score_ += point;
@@ -69,9 +85,10 @@ private:
         out[2] = static_cast<float>(round_) / Rounds;
     }
 
+    enum class Opponent { Rotating, Repeating, Frozen };
     static constexpr int Rounds = 8;
     std::uint64_t seed_;
-    bool scripted_ = true;
+    Opponent opponent_ = Opponent::Rotating;
     int round_ = 0, score_ = 0, mine_ = -1, other_ = -1, pending_ = 0;
     double weight_ = 1;
 };
