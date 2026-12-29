@@ -23,6 +23,7 @@ add_library(ppokit_studio_view STATIC
     views/time_machine_view.cpp
     views/input_shift_panel.cpp
     training/training_dashboard_view.cpp
+    training/team_diagnostics_view.cpp
     training/train_settings_view.cpp
     training/launch_settings.cpp
     training/tune_panel.cpp

@@ -282,6 +282,16 @@ void ProbeArguments()
             std::string("reload clears the probe override for ") + reason);
     };
     reload(project, 3, "a MAPPO task");
+    settings.recordTeam = true;
+    settings.teamEvery = 3;
+    std::copy_n("lead,wing,wing", 15, settings.teamRoles.data());
+    std::copy_n("A,B,C", 6, settings.teamIdentities.data());
+    Check(Joined(settings.Arguments(Command::Train, train)) ==
+            "train --project p --team-diagnostics-every 3 --team-roles lead,wing,wing --team-identities A,B,C"
+            && settings.Arguments(Command::Evaluate, eval) == eval, "team diagnostics are for training only");
+    settings.ConfigureProbes(project, 1);
+    Check(!settings.recordTeam && settings.Arguments(Command::Train, train) == train,
+        "a new single-agent task clears team diagnostics");
     reload(project, 0, "an unavailable task");
     auto custom = project;
     custom.networkLibrary = "external_network";

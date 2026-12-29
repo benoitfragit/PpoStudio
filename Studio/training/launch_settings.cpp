@@ -112,10 +112,19 @@ void LaunchSettings::ConfigureProbes(schema::Project const& project, std::size_t
 {
     // Use the loaded manifest only. The runner checks the actual extension before training.
     auto const& train = project.program.train;
-    offerProbes_ = maximumAgents == 1 && train && !train->arguments.empty() && train->arguments.front() == "train"
+    bool const graph = train && !train->arguments.empty() && train->arguments.front() == "train"
         && std::filesystem::path(schema::CommandExecutable(project, schema::ProjectCommand::Train)).stem() == "ppokit-run"
         && std::filesystem::path(project.networkLibrary).stem() == "ppokit_graph_network";
+    offerProbes_ = graph && maximumAgents == 1;
     if (!offerProbes_) recordProbes = false;
+    auto const slots = graph && maximumAgents > 1 ? maximumAgents : 0;
+    if (slots != teamSlots_)
+    {
+        recordTeam = false;
+        teamRoles = {};
+        teamIdentities = {};
+    }
+    teamSlots_ = slots;
 }
 
 void LaunchSettings::ConfigureHistory(schema::Project const& project)
@@ -152,6 +161,15 @@ std::vector<std::string> LaunchSettings::Arguments(schema::ProjectCommand comman
                 if (parsed.ec != std::errc{} || parsed.ptr != end || interval == 0)
                     throw std::runtime_error("Cannot override an invalid or ambiguous --probe-every in the project command.");
             }
+        }
+        if (teamSlots_ && recordTeam)
+        {
+            for (auto const& arg : args)
+                if (arg == "--team-diagnostics-every" || arg == "--team-roles" || arg == "--team-identities")
+                    throw std::runtime_error("The project already sets MAPPO diagnostics. Uncheck the launch override.");
+            args.insert(args.end(), {"--team-diagnostics-every", std::to_string(std::clamp(teamEvery, 1, MaximumProbeEvery))});
+            if (teamRoles.front()) args.insert(args.end(), {"--team-roles", teamRoles.data()});
+            if (teamIdentities.front()) args.insert(args.end(), {"--team-identities", teamIdentities.data()});
         }
         if (start != Start::Project)
         {
@@ -279,6 +297,21 @@ void LaunchSettings::DrawProbes()
     probeEvery = std::clamp(probeEvery, 1, MaximumProbeEvery);
 }
 
+void LaunchSettings::DrawTeamDiagnostics()
+{
+    Field("MAPPO diagnostics", "Samples the team in Progress > Probes. Unchecked, the project decides.");
+    ImGui::Checkbox("Record##team", &recordTeam);
+    if (!recordTeam) return;
+    Field("Every N updates", "Higher intervals reduce CPU and journal cost.");
+    ImGui::InputInt("##team-every", &teamEvery, 0);
+    teamEvery = std::clamp(teamEvery, 1, MaximumProbeEvery);
+    ImGui::TextWrapped("Optional fixed labels in slot order (%zu slots). Leave blank if they change.", teamSlots_);
+    Field("Roles", "One name per slot, separated by commas. Roles add a backward pass each on one minibatch.");
+    ImGui::InputTextWithHint("##team-roles", "lead,wing,wing", teamRoles.data(), teamRoles.size());
+    Field("Identities", "One distinct name per slot. Use letters, digits, dot, dash or underscore.");
+    ImGui::InputTextWithHint("##team-identities", "A,B,C", teamIdentities.data(), teamIdentities.size());
+}
+
 void LaunchSettings::DrawRunnerOptions(schema::Project const& project,
     std::vector<schema::PolicyReference> const& references)
 {
@@ -302,9 +335,10 @@ void LaunchSettings::DrawRunnerOptions(schema::Project const& project,
     }
     Field("History", "Snapshots of the agent along the training, for the Time machine.");
     DrawHistory();
-    std::size_t const advanced = offerProbes_ ? 5 : 4;
+    std::size_t const advanced = offerProbes_ || teamSlots_ ? 5 : 4;
     if (!AdvancedSettingsLink(advanced, advancedShown_)) return;
     if (offerProbes_) DrawProbes();
+    if (teamSlots_) DrawTeamDiagnostics();
     DrawCollectionThreads();
     DrawPolicy(project, schema::ProjectCommand::Evaluate, evaluation, references);
     DrawPolicy(project, schema::ProjectCommand::Inference, inference, references);

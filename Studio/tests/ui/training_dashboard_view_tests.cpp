@@ -860,6 +860,40 @@ int Run()
     TerminalRun();
     Report();
 
+    // A team sample is visible even without block probes. The zero cosine denominator
+    // of an inactive role must not invent a conflict.
+    auto const teamPath = path.parent_path() / "ppokit_dashboard_team.jsonl";
+    {
+        runtime::RunLogWriter teamWriter(teamPath, header);
+        auto team = std::make_shared<runtime::TeamReport>();
+        team->slots.resize(2);
+        team->slots[0].identity = "Alpha";
+        team->slots[1].identity = "Bravo";
+        team->slots[0].role = "left";
+        team->slots[1].role = "right";
+        for (auto& slot : team->slots) slot.heads.push_back({"move.choice"});
+        team->roles = {{"left", 1, 1.}, {"right", 1, 2.}};
+        team->pairs.push_back({0, 1, -0.5});
+        runtime::UpdateRecord record;
+        record.update = 1;
+        record.rewards.channels.resize(2);
+        record.team = team;
+        teamWriter.WriteUpdate(record);
+        studio::TrainingDashboardView dashboard(teamPath);
+        auto const text = TabText(dashboard, studio::TrainingDashboardView::Tab::Probes);
+        Check(Has(text, "MAPPO") && Has(text, "Alpha") && Has(text, "Conflict") && Has(text, "left"),
+            "team sample, identity and gradient conflict in Probes: " + text);
+        record.update = 2;
+        team->pairs[0].cosine.reset();
+        team->roles[1].norm.reset();
+        team->roles[1].rows = 0;
+        teamWriter.WriteUpdate(record);
+        dashboard.Refresh();
+        auto const next = TabText(dashboard, studio::TrainingDashboardView::Tab::Probes);
+        Check(!Has(next, "Conflict") && Has(next, "unavailable"), "undefined cosine is not a conflict: " + next);
+    }
+    std::filesystem::remove(teamPath);
+
     // A masked set can produce a record without a single observed output.
     auto const maskedPath = path.parent_path() / "ppokit_dashboard_masked.jsonl";
     std::filesystem::remove(maskedPath);
