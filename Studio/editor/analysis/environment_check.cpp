@@ -63,7 +63,8 @@ void EnvironmentCheck::Start(fs::path const& runner, fs::path const& project)
         folder_ = folder;
         child_ = std::make_unique<Process>();
         child_->Start(runner, {"check", "--project", fs::absolute(project).u8string(), "--worker"}, folder_);
-        deadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(6);
+        loading_ = true;
+        deadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     }
     catch (std::exception const& error)
     {
@@ -92,8 +93,16 @@ void EnvironmentCheck::Poll()
     if (!child_) return;
     if (child_->Running())
     {
-        if (std::chrono::steady_clock::now() < deadline_) return;
-        report_ = Failure("The game stopped responding. Check reset and step.");
+        auto const now = std::chrono::steady_clock::now();
+        std::error_code error;
+        if (loading_ && fs::is_directory(folder_ / PlayingMarker, error))
+        {
+            loading_ = false;
+            deadline_ = now + std::chrono::seconds(6);
+        }
+        if (now < deadline_) return;
+        report_ = Failure(loading_ ? "The game took too long to load. Check its startup."
+                                   : "The game stopped responding. Check reset and step.");
     }
     else if (child_->ExitCode() != 0)
         report_ = Failure("The game crashed. Check its startup, reset and step.");

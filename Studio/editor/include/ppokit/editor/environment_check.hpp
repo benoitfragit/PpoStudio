@@ -36,6 +36,8 @@ std::string EnvironmentReportText(EnvironmentReport const& report);
 class EnvironmentCheck final
 {
 public:
+    /** @brief The child creates this directory once both games have loaded. */
+    static constexpr char PlayingMarker[] = "playing";
     ~EnvironmentCheck();
     void Start(std::filesystem::path const& runner, std::filesystem::path const& project);
     void Stop();
@@ -47,6 +49,7 @@ private:
     void CleanUp() noexcept;
     std::unique_ptr<Process> child_;
     std::filesystem::path folder_;
+    bool loading_ = false;
     std::chrono::steady_clock::time_point deadline_;
     std::optional<EnvironmentReport> report_;
 };

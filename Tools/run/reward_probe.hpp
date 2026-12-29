@@ -10,6 +10,8 @@
 #include "ppokit/editor/reward_estimate.hpp"
 #include "ppokit/schema/project.hpp"
 
+#include <filesystem>
+
 namespace ppokit::tools {
 
 /**
@@ -23,6 +25,6 @@ namespace ppokit::tools {
 editor::RewardProbe ProbeRewards(schema::Project const& project);
 
 /** @brief Random play with a second instance for same-seed and changed-action checks. */
-editor::EnvironmentReport CheckEnvironment(schema::Project const& project);
+editor::EnvironmentReport CheckEnvironment(schema::Project const& project, std::filesystem::path const& playingMarker);
 
 } // namespace ppokit::tools

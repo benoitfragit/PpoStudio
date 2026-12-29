@@ -2820,7 +2820,7 @@ int Check(int argc, char** argv)
         try
         {
             RequireBuilt(schema::LoadProject(project));
-            report = CheckEnvironment(CopyProject(project, folder / "game"));
+            report = CheckEnvironment(CopyProject(project, folder / "game"), folder / editor::EnvironmentCheck::PlayingMarker);
         }
         catch (std::exception const& error)
         {

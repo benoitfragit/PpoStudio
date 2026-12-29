@@ -371,6 +371,19 @@ def meet(place):
         self.game(LINE, ('{"won": won, ', points.replace("Effort", "Work")))
         self.refuses('"Work"')
 
+    def test_check_gives_a_slow_import_its_own_time(self):
+        # Both games load the module before play begins.
+        self.game("import time\ntime.sleep(4)\n" + LINE)
+        text = self.run_it("check")
+        self.assertNotIn("Problem:", text)
+        self.assertNotIn("Not enough play to tell", text)
+        self.assertRegex(text, r"Check:.*\bpace\b")
+
+    def test_check_stops_a_game_stuck_in_step(self):
+        # Longer than the six-second play timeout but shorter than the loading timeout.
+        self.game("import time\n" + LINE, ("        self.steps += 1\n", "        time.sleep(12)\n        self.steps += 1\n"))
+        self.assertRegex(self.run_it("check", code=1), r"Problem:.*stopped responding.*\bstep\b")
+
     def test_check_names_the_fixed_pace_and_non_finite_signals(self):
         # The walker advances by 0.25 throughout every game. This deserves a note, not a failure.
         text = self.run_it("check")

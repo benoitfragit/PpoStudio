@@ -291,8 +291,9 @@ public:
         Json const request{{"script", script_.u8string()}, {"seed", PythonSeed(seed)}, {"show", showGames.load()},
             {"task", Describe(task)}};
         Ask('N', request.dump());
-        // Once a first game is known to work, the others load at the same time: their answer is read later.
-        if (!checked)
+        // Check needs both imports to finish before it starts timing reset and step.
+        // Other callers can still overlap startup once the first game is known to work.
+        if (!checked || checkingSignals)
         {
             Answer();
             std::lock_guard<std::mutex> const lock(pool.mutex);

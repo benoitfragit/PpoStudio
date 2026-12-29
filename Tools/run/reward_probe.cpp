@@ -144,7 +144,8 @@ void ChangeAction(editor::EnvironmentSamples& check, schema::TaskSchema const& t
 }
 
 /** @brief Both commands play this loop. Only check needs a second instance of the game. */
-editor::RewardProbe Play(schema::Project const& project, schema::TaskSchema const& task, editor::EnvironmentSamples* check)
+editor::RewardProbe Play(schema::Project const& project, schema::TaskSchema const& task, editor::EnvironmentSamples* check,
+    std::filesystem::path const& playingMarker = {})
 {
     std::filesystem::path const file = schema::FindLibrary(
         project, project.environmentLibrary, schema::ReadProgramRegistry(PPOKIT_PROGRAM_REGISTRY));
@@ -179,7 +180,12 @@ editor::RewardProbe Play(schema::Project const& project, schema::TaskSchema cons
     std::vector<std::uint8_t> acting(agents);
     std::unique_ptr<environment::Environment> twin;
     std::optional<editor::PlayRows> other;
-    if (check) other.emplace(task, info.worldSize);
+    if (check)
+    {
+        other.emplace(task, info.worldSize);
+        twin = create(Seed);
+        std::filesystem::create_directory(playingMarker);
+    }
     std::vector<float> alternative;
 
     editor::RewardProbe probe;
@@ -206,16 +212,13 @@ editor::RewardProbe Play(schema::Project const& project, schema::TaskSchema cons
         // Two full episodes per seed: first reproduce the game, then vary just one action.
         // Recreate both after the trial, as the changed game may have consumed different random draws.
         bool comparing = check && check->CompareEpisode(probe.episodes);
-        if (comparing && probe.episodes % 2 == 0)
+        if (comparing && probe.episodes != 0 && probe.episodes % 2 == 0)
         {
             std::uint64_t const seed = Seed + probe.episodes / 2;
-            if (probe.episodes != 0)
-            {
-                // Return both interpreters to the Python worker pool before opening the next pair.
-                game.reset();
-                twin.reset();
-                game = create(seed);
-            }
+            // Return both interpreters to the Python worker pool before opening the next pair.
+            game.reset();
+            twin.reset();
+            game = create(seed);
             twin = create(seed);
         }
         game->Reset(rows.observation.data(), rows.available.data(), rows.World());
@@ -337,13 +340,13 @@ editor::RewardProbe ProbeRewards(schema::Project const& project)
     return Play(project, schema::LoadTaskSchema(project.Task()), nullptr);
 }
 
-editor::EnvironmentReport CheckEnvironment(schema::Project const& project)
+editor::EnvironmentReport CheckEnvironment(schema::Project const& project, std::filesystem::path const& playingMarker)
 {
     RequireBuilt(project);
     schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
     environment::InspectPythonSignals const inspect;
     editor::EnvironmentSamples check(task);
-    return check.Result(Play(project, task, &check));
+    return check.Result(Play(project, task, &check, playingMarker));
 }
 
 } // namespace ppokit::tools
