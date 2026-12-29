@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /** @brief External, metadata-free dense models. The fixture is independent of the Studio ONNX writer. */
+#include "../../run/onnx_codec.hpp"
 #include "../../run/onnx_exchange.hpp"
-#include "../../run/onnx_model.hpp"
 
 #include "ppokit/graph/graph_learner.hpp"
 
@@ -206,6 +206,36 @@ void RoundTrip(fs::path const& path, std::string const& head)
     fs::remove(path);
 }
 
+void ReaderRefusals()
+{
+    auto const refuse = [](std::string const& graph, std::string const& reason) {
+        try { (void)onnx::ReadExternalGraph(graph); }
+        catch (std::runtime_error const& error)
+        {
+            Check(std::string(error.what()).find(reason) != std::string::npos, error.what());
+            return;
+        }
+        throw std::runtime_error("expected refusal for " + reason);
+    };
+    auto model = Example();
+    model.inputs.front().shape[0] = model.outputs.front().shape[0] = 1;
+    auto external = model;
+    external.initializers.erase(external.initializers.begin());
+    // GraphProto.initializer W1[2,3], FLOAT, two external_data entries and data_location EXTERNAL.
+    refuse(onnx::EncodeGraph(external) +
+        "\x2a\x33\x08\x02\x08\x03\x10\x01\x42\x02W1\x6a\x16\x0a\x08location\x12\x0amodel.data"
+        "\x6a\x0d\x0a\x06offset\x12\x03" "128\x70\x01", "external_data=False");
+
+    model.nodes.push_back({"Softmax", {"scores"}, {"probs"}, {{"axis", std::int64_t{-1}}}});
+    model.outputs.front().name = "probs";
+    refuse(onnx::EncodeGraph(model), "Softmax. Export raw logits");
+    model.nodes.back().op = "LogSoftmax";
+    refuse(onnx::EncodeGraph(model), "LogSoftmax");
+    // A full policy has several outputs. Diagnose that before any node or attribute.
+    model.outputs.push_back({"scores", {1, 2}});
+    refuse(onnx::EncodeGraph(model), "one output tensor. Export only the actor");
+}
+
 void Refusals(fs::path const& path)
 {
     auto const refuse = [&](std::string const& reason, auto change) {
@@ -228,9 +258,10 @@ void Refusals(fs::path const& path)
     refuse("transB", [](auto& m, auto&) { m.nodes[0].attributes[0].value = std::int64_t{2}; });
     refuse("alpha", [](auto& m, auto&) { m.nodes.back().attributes[0].value = 2.F; });
     refuse("attributes", [](auto& m, auto&) { m.nodes[2].attributes.push_back({"alpha", 1.F}); });
-    refuse("shape", [](auto& m, auto&) { m.initializers[0].shape = {3, 2}; });
-    refuse("shape", [](auto& m, auto&) { m.initializers[3].shape = {2, 1}; });
-    refuse("shape", [](auto& m, auto&) { m.outputs[0].shape = {-1, 3}; });
+    refuse("shape [3, 2]. The project expects [2, 3]", [](auto& m, auto&) { m.initializers[0].shape = {3, 2}; });
+    refuse("shape [2, 1]. The project expects [2] or [1, 2]", [](auto& m, auto&) { m.initializers[3].shape = {2, 1}; });
+    refuse("[batch, 3] and [batch, 3]. The project expects [batch, 3] and [batch, 2]",
+        [](auto& m, auto&) { m.outputs[0].shape = {-1, 3}; });
     refuse("shape", [](auto& m, auto&) { m.inputs[0].shape = {1, 3}; });
     refuse("shape", [](auto& m, auto&) { m.initializers[0].data = std::vector<float>{1}; });
     refuse("float32", [](auto& m, auto&) { m.initializers[1].data = std::vector<double>{0, 0}; });
@@ -272,6 +303,7 @@ int main()
         RoundTrip(path, "gaussian");
         RoundTrip(path, "categorical");
         RoundTrip(path, "bernoulli");
+        ReaderRefusals();
         Refusals(path);
         fs::remove(folder);
         return 0;

@@ -25,6 +25,17 @@ using Shape = std::vector<std::int64_t>;
     throw PolicyExportError("ONNX import: " + reason);
 }
 
+std::string DescribeShape(Shape const& shape)
+{
+    std::string result = "[";
+    for (auto dimension : shape)
+    {
+        if (result.size() > 1) result += ", ";
+        result += dimension == -1 ? "batch" : std::to_string(dimension);
+    }
+    return result + "]";
+}
+
 // The flat input must feed exactly the project's vector features, once and in task order.
 // A topologically sorted list alone does not establish that the wiring is a chain.
 void RequireActor(schema::TaskSchema const& task, schema::BlockNetworkSpec const& actor)
@@ -125,8 +136,9 @@ public:
         if (input.shape.size() != 2 || (input.shape[0] != 1 && input.shape[0] != -1)
             || input.shape[1] != static_cast<std::int64_t>(inputs)
             || output.shape != Shape{input.shape[0], static_cast<std::int64_t>(outputs)})
-            Refuse("expected shapes [batch," + std::to_string(inputs) + "] and [batch," + std::to_string(outputs)
-                + "] with batch 1 or a symbolic batch");
+            Refuse("model input and output shapes are " + DescribeShape(input.shape) + " and " + DescribeShape(output.shape)
+                + ". The project expects [batch, " + std::to_string(inputs) + "] and [batch, " + std::to_string(outputs)
+                + "] with batch 1 or a symbolic batch.");
         Define(input.name);
         current_ = input.name;
         for (auto const& tensor : model.initializers)
@@ -147,8 +159,10 @@ public:
         auto const width = static_cast<std::int64_t>(layer.Outputs());
         auto const features = static_cast<std::int64_t>(layer.Inputs());
         auto const& weights = Constant(node.inputs[1]);
-        if (weights.shape != (transpose ? Shape{width, features} : Shape{features, width}))
-            Refuse("weight shape mismatch for '" + weights.name + "'");
+        Shape const expected = transpose ? Shape{width, features} : Shape{features, width};
+        if (weights.shape != expected)
+            Refuse("weight '" + weights.name + "' has shape " + DescribeShape(weights.shape)
+                + ". The project expects " + DescribeShape(expected) + ".");
         auto& target = layer.Weights().value;
         auto const& values = Floats(weights, target.size());
         // Gemm with transB=1 stores one output per row, as does PPOKit. MatMul uses columns.
@@ -181,7 +195,8 @@ public:
         if (bias)
         {
             if (bias->shape != Shape{width} && bias->shape != Shape{1, width})
-                Refuse("bias shape mismatch for '" + bias->name + "'");
+                Refuse("bias '" + bias->name + "' has shape " + DescribeShape(bias->shape)
+                    + ". The project expects " + DescribeShape({width}) + " or " + DescribeShape({1, width}) + ".");
             auto const& data = Floats(*bias, offsets.size());
             std::copy(data.begin(), data.end(), offsets.begin());
         }

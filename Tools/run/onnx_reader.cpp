@@ -5,6 +5,7 @@
 #include "ppokit/artifacts/sha256.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <set>
@@ -173,11 +174,22 @@ Attribute ReadAttribute(Bytes bytes)
     return {name, static_cast<std::int64_t>(value)};
 }
 
-Node ReadNode(Bytes bytes)
+Node ReadNode(Bytes bytes, Bytes output)
 {
     Message const message(bytes, {1, 2, 3, 4, 5, 6, 7, 8, 9}, {1, 2, 5, 9});
     Node node;
     node.op = message.Get(4).Name();
+    // Attribute types and values (e.g. Softmax axis=-1) depend on the operator.
+    // Diagnose the operator first, regardless of protobuf field order.
+    if ((message.Find(7) && !message.Get(7).String().empty())
+        || (message.Find(8) && !message.Get(8).String().empty()))
+        throw std::runtime_error("ONNX import: unsupported custom operator " + node.op + ".");
+    if (node.op == "Softmax" && message.Find(2) && message.Get(2).String() == output)
+        throw std::runtime_error("ONNX import: the model ends with Softmax. Export raw logits before Softmax.");
+    static constexpr std::array<Bytes, 9> supported{
+        "Gemm", "MatMul", "Add", "Identity", "Tanh", "Relu", "Elu", "LeakyRelu", "Sigmoid"};
+    if (std::find(supported.begin(), supported.end(), node.op) == supported.end())
+        throw std::runtime_error("ONNX import: unsupported operator " + node.op + ". Export a dense actor.");
     std::set<std::string> attributes;
     for (auto const& field : message)
     {
@@ -199,8 +211,6 @@ Node ReadNode(Bytes bytes)
             node.attributes.push_back(ReadAttribute(field.String()));
             Require(attributes.insert(node.attributes.back().name).second, "duplicate attribute.");
             break;
-        case 7:
-        case 8: Require(field.String().empty(), "custom operators are not supported."); break;
         }
     }
     return node;
@@ -208,9 +218,10 @@ Node ReadNode(Bytes bytes)
 
 Tensor ReadTensor(Bytes bytes)
 {
-    Message const tensor(bytes, {1, 2, 4, 8, 9, 12, 14, 16}, {1, 4, 16});
+    Message const tensor(bytes, {1, 2, 4, 8, 9, 12, 13, 14, 16}, {1, 4, 13, 16});
+    Require(!tensor.Find(13) && (!tensor.Find(14) || tensor.Get(14).Integer() == 0),
+        "weights are stored in a separate file. In PyTorch, export with external_data=False.");
     Require(tensor.Get(2).Integer() == 1, "dense weights must be float32.");
-    Require(!tensor.Find(14) || tensor.Get(14).Integer() == 0, "save weights inside the ONNX file.");
     Require((tensor.Find(9) != nullptr) != (tensor.Find(4) != nullptr), "missing or conflicting weight data.");
     Tensor result;
     result.name = tensor.Get(8).Name();
@@ -287,14 +298,19 @@ Model ReadModel(std::string_view bytes)
 
 Graph ReadExternalGraph(std::string_view bytes)
 {
-    Message const graph(bytes, {1, 2, 5, 10, 11, 12, 13, 16}, {1, 5, 13, 16});
+    Message const graph(bytes, {1, 2, 5, 10, 11, 12, 13, 16}, {1, 5, 11, 12, 13, 16});
+    auto const count = [&](unsigned number) {
+        return std::count_if(graph.begin(), graph.end(), [number](Field const& field) { return field.number == number; });
+    };
+    Require(count(12) == 1, "expected one output tensor. Export only the actor with raw means or logits.");
+    Require(count(11) == 1, "expected one input tensor with all observations in task order.");
     (void)graph.Get(2).Name();
     Graph result;
     result.inputs.push_back(ReadValue(graph.Get(11).String()));
     result.outputs.push_back(ReadValue(graph.Get(12).String()));
     for (auto const& field : graph)
     {
-        if (field.number == 1) result.nodes.push_back(ReadNode(field.String()));
+        if (field.number == 1) result.nodes.push_back(ReadNode(field.String(), result.outputs.front().name));
         if (field.number == 5) result.initializers.push_back(ReadTensor(field.String()));
     }
     return result;
