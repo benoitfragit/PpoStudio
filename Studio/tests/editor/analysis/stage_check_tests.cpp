@@ -68,9 +68,9 @@ void Run(fs::path const& runner, fs::path const& folder)
     std::ofstream(project.Task()) << R"({"schema":"ppokit.task/1","name":"game","namespace":"game",
         "observation":{"ball":{"fields":["x"]}},"actions":{"move":{"head":"bernoulli","names":["go"]}},
         "rewards":{"Hit":{}},"metrics":{"caught":{"kind":"flag"},"crash":{"kind":"flag"}}})";
-    auto suite = [&](int first, double threshold) {
+    auto suite = [&](int first, double threshold, int count = 20) {
         std::ofstream(project.Evaluations() / "v.json") << Json{
-            {"schema", "ppokit.eval/1"}, {"suite", "validation"}, {"seeds", {{"first", first}, {"count", 20}}},
+            {"schema", "ppokit.eval/1"}, {"suite", "validation"}, {"seeds", {{"first", first}, {"count", count}}},
             {"episodes", 1}, {"gates", {{"caught.rate", ">= " + std::to_string(threshold)}, {"crash.rate", "<= 0.1"}}},
             {"during_training", {{"every_updates", 2}}}};
     };
@@ -112,7 +112,7 @@ void Run(fs::path const& runner, fs::path const& folder)
     Require(history.size() == 2 && history.back().size() == 2 && !history.back()[0].dropFrom
         && history.back()[1].dropFrom == 95 && history.back()[1].Percent() == 60, "forgetting vs stable");
     play(11);
-    Require(!history.back()[1].dropFrom, "one episode is noise");
+    Require(history.back()[1].dropFrom == 95, "the previous drop must not lower the reference");
     auto const saved = check.HistoryPath();
     auto const digest = artifacts::Sha256OfFile(saved);
     play(0, true);
@@ -120,6 +120,13 @@ void Run(fs::path const& runner, fs::path const& folder)
     suite(101, .7);
     play(0);
     Require(history.size() == 1 && !history.back()[1].dropFrom, "different suite");
+    play(12);
+    play(11);
+    Require(!history.back()[1].dropFrom, "one episode is noise");
+    play(21);
+    Require(!history.back()[1].dropFrom, "a partial check cannot trigger a warning");
+    play(0);
+    Require(history.back()[1].dropFrom == 60, "a partial check must preserve the best complete result");
     suite(301, .9);
     play(0);
     Require(history.size() == 1 && !history.back()[1].dropFrom, "different seeds");
@@ -127,6 +134,24 @@ void Run(fs::path const& runner, fs::path const& folder)
     Require(history.back()[1].assessed == 0, "a missing flag leaves no comparable percentage");
     play(0);
     Require(!history.back()[1].dropFrom, "a partial result cannot be evidence of forgetting");
+    suite(401, .9, 64);
+    play(61);
+    play(38);
+    play(38);
+    Require(history[1][1].dropFrom == 95 && history.back()[1].dropFrom == 95
+        && history.back()[1].Percent() == 59, "95/59/59 must keep the warning");
+    suite(501, .9, 64);
+    play(61);
+    play(50);
+    play(40);
+    Require(!history[1][1].dropFrom && history.back()[1].dropFrom == 95
+        && history.back()[1].Percent() == 63, "95/78/63 must warn only at the last check");
+    suite(601, .9, 64);
+    play(61);
+    play(61);
+    play(61);
+    Require(!history[0][1].dropFrom && !history[1][1].dropFrom && !history.back()[1].dropFrom,
+        "a stable agent must not trigger a warning");
     suite(101, .9);
     check.Reload();
     Require(history.size() == 3, "original suite kept its own history");

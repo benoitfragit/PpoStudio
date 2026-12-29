@@ -91,18 +91,22 @@ void StageCheck::ReadHistory(bool append)
         columns.push_back({{"suite", Suite()}, {"episodes", Episodes()}, {"stages", std::move(scores)}});
     }
     std::vector<std::vector<StageScore>> history;
+    std::vector<StageScore> bestByStage;
     for (auto const& entry : columns)
     {
         auto const& scores = entry.at("stages");
         if (entry.at("suite") != Suite() || entry.at("episodes") != Episodes() || !scores.is_array()) invalid();
+        if (bestByStage.size() < scores.size()) bestByStage.resize(scores.size());
         std::vector<StageScore> column;
         for (auto const& score : scores)
         {
             if (!score.at("passed").is_number_unsigned() || !score.at("assessed").is_number_unsigned()
                 || score.at("assessed") > Episodes() || score.at("passed") > score.at("assessed")) invalid();
             StageScore row{score.at("passed").get<std::size_t>(), score.at("assessed").get<std::size_t>(), {}};
-            if (!history.empty() && column.size() < history.back().size())
-                Compare(row, history.back()[column.size()], Episodes());
+            auto& best = bestByStage[column.size()];
+            Compare(row, best, Episodes());
+            if (row.assessed == Episodes() && (best.assessed != Episodes() || row.passed > best.passed))
+                best = row;
             column.push_back(row);
         }
         history.push_back(std::move(column));
