@@ -2,7 +2,7 @@
 
 [Documentation](../README.md) › Reference
 
-Open the trained project and select **Evaluation → Export C99**. No training or evaluation starts.
+Open the trained project and select **Evaluation → Export → C99**. No training or evaluation starts.
 Studio uses the project files saved on disk. Save your changes first if they should be included.
 Wait for training to stop or select a snapshot that will stay unchanged during the check.
 

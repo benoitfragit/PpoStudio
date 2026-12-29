@@ -109,12 +109,13 @@ public:
         ImVec2 addSuite;
         ImVec2 firstWatch;
         ImVec2 record;
+        ImVec2 exportMenu;
         ImVec2 exportC99;
         ImVec2 exportOnnx;
         ImVec2 importOnnx;
     };
     /** @brief Also available when the project's evaluation suites cannot be read. */
-    static std::optional<editor::ExportAction> DrawExportButtons(Hotspots* afterTabs = nullptr);
+    static std::optional<editor::ExportAction> DrawExportButtons(Hotspots* hotspots = nullptr);
     Hotspots const& LastHotspots() const noexcept { return hotspots_; }
 
 private:

@@ -49,13 +49,19 @@ void Check(bool condition, std::string const& description)
     }
 }
 
-void Frame(studio::StudioApp& app)
+void Frame(studio::StudioApp& app, std::string* text = nullptr)
 {
     ImGui::NewFrame();
     ImGui::SetNextWindowPos(ImVec2(0.F, 0.F));
     ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
     ImGui::Begin("studio", nullptr, ImGuiWindowFlags_NoDecoration);
+    if (text) ImGui::LogToBuffer(2);
     app.Draw();
+    if (text)
+    {
+        *text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+    }
     ImGui::End();
     ImGui::Render();
 }
@@ -140,6 +146,13 @@ void LearnsThenPlays(studio::StudioApp& app, fs::path const& folder, std::string
     Check(!app.Project()->Running(), when + ": nothing starts after a Stop");
 }
 
+auto ExportFormats(studio::StudioApp& app)
+{
+    Click(app, app.Project()->Evaluation()->LastHotspots().exportMenu);
+    Frame(app);
+    return app.Project()->Evaluation()->LastHotspots();
+}
+
 void OpenExport(studio::StudioApp& app)
 {
     if (!app.Project() || !app.Project()->Evaluation()) return;
@@ -153,7 +166,12 @@ void OpenExport(studio::StudioApp& app)
         Frame(app);
         auto const checkDialog = [&](ImVec2 button, char const* title) {
             Click(app, button);
-            Frame(app);
+            std::string text;
+            Frame(app, &text);
+            if (std::string(title) == "Import ONNX")
+                Check(text.find("Play and Evaluate") != std::string::npos && text.find("cannot resume training") != std::string::npos
+                        && text.find("Without a checkpoint, Train starts from scratch") != std::string::npos,
+                    "the import dialog explains how to use the policy and the training limitation");
             auto const* dialog = ImGui::FindWindowByName(title);
             auto& io = ImGui::GetIO();
             Check(dialog && dialog->Active && dialog->Size.x <= io.DisplaySize.x && dialog->Size.y <= io.DisplaySize.y,
@@ -164,10 +182,9 @@ void OpenExport(studio::StudioApp& app)
             Frame(app);
             Check(dialog && !dialog->Active && !app.Project()->Unsaved(), "Escape closes without changing the project");
         };
-        auto const buttons = app.Project()->Evaluation()->LastHotspots();
-        checkDialog(buttons.exportC99, "Export C99");
-        checkDialog(buttons.exportOnnx, "Export ONNX");
-        checkDialog(buttons.importOnnx, "Import ONNX");
+        checkDialog(ExportFormats(app).exportC99, "Export C99");
+        checkDialog(ExportFormats(app).exportOnnx, "Export ONNX");
+        checkDialog(app.Project()->Evaluation()->LastHotspots().importOnnx, "Import ONNX");
     }
     style.FontScaleDpi = original;
 }
@@ -352,6 +369,9 @@ void OnnxPong(fs::path const& project)
     request.onnx = latest;
     run();
     Check(!job.Ready() && !fs::exists(policy), "a policy is not an ONNX model");
+    Check(job.Log().find("ONNX") != std::string::npos && job.Log().find("Failed (exit") == std::string::npos
+            && job.Log().find(".ppokit-export-") == std::string::npos,
+        "import shows the reason without the command or private paths: " + job.Log());
     request.onnx = request.destination / onnx.filename();
     run();
     Check(job.Ready() && !fs::exists(policy), "project-relative ONNX input: " + job.Log());
@@ -379,6 +399,13 @@ void OnnxPong(fs::path const& project)
     job.Cancel();
     for (auto const& entry : fs::directory_iterator(onnx.parent_path()))
         Check(entry.path() == policy || entry.path() == onnx, "no temporary files or C companions left behind");
+    // A real project name can contain the same letters as a staging folder.
+    request.action = editor::ExportAction::ExportC99;
+    request.prefix = "pong";
+    request.verify = false;
+    job.Start(PPOKIT_RUN_PROGRAM, project / "missing.ppokit-export-example", request);
+    Check(job.Log().find("missing.ppokit-export-example") != std::string::npos,
+        "ONNX diagnostics do not filter later C99 errors in the same session");
 }
 
 /** @brief Exercise the default paths, typed input and explicit Play selection in the actual modals. */
@@ -421,17 +448,23 @@ void OnnxDialogs(studio::StudioApp& app, fs::path const& project)
         Frame(app);
         return !dialog->Active && !app.Project()->Unsaved();
     };
-    auto const buttons = app.Project()->Evaluation()->LastHotspots();
-    Check(convert(buttons.exportOnnx, "Export ONNX", nullptr, project / "export/agent.onnx"),
+    auto const first = project / "export/agent.onnx";
+    Check(convert(ExportFormats(app).exportOnnx, "Export ONNX", nullptr, first),
         "Export ONNX saves the default model");
     auto const policy = project / "import/agent.ppokit";
-    Check(convert(buttons.importOnnx, "Import ONNX", "missing.onnx", policy),
+    Check(convert(app.Project()->Evaluation()->LastHotspots().importOnnx, "Import ONNX", "missing.onnx", policy),
         "Use last export replaces the typed path with the saved model and imports it");
     auto const& settings = app.Project()->Launching();
     auto const args = settings.Arguments(schema::ProjectCommand::Inference, {"play"});
     Check(args.size() == 3 && args[1] == "--policy" && fs::equivalent(fs::u8path(args[2]), policy)
             && settings.evaluation.role.empty() && !app.Project()->Running(),
         "Use for Play selects the imported policy without starting a run or changing evaluation");
+    auto const second = project / "export/agent_2.onnx";
+    auto const model = ReadText(first);
+    std::ofstream(first) << "mine";
+    Check(convert(ExportFormats(app).exportOnnx, "Export ONNX", nullptr, second)
+            && ReadText(first) == "mine" && ReadText(second) == model,
+        "a second export proposes a free name and keeps the existing file");
 }
 
 /** @brief A Stop during the training is obeyed: the best agent does not start playing. */

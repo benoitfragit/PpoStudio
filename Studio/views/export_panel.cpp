@@ -32,6 +32,19 @@ void NextButton(char const* label)
     ContinueLine(ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.F);
 }
 
+// A suggestion only. The session still checks the chosen path at Check and at Save.
+std::string FreeOnnxName(fs::path const& folder, Action action)
+{
+    auto const extension = action == Action::ImportOnnx ? ".ppokit" : ".onnx";
+    for (std::size_t index = 1; ; ++index)
+    {
+        std::string const name = index == 1 ? "agent" : "agent_" + std::to_string(index);
+        std::error_code error;
+        auto const status = fs::symlink_status(folder / (name + extension), error);
+        if (error || status.type() == fs::file_type::not_found) return name;
+    }
+}
+
 } // namespace
 
 ExportPanel::ExportPanel(schema::Project const& project, std::vector<fs::path> const& programs, Action action)
@@ -39,6 +52,7 @@ ExportPanel::ExportPanel(schema::Project const& project, std::vector<fs::path> c
       destination_((root_ / (action == Action::ImportOnnx ? "import" : "export")).u8string())
 {
     request_.action = action;
+    if (action != Action::ExportC99) request_.name = FreeOnnxName(fs::u8path(destination_), action);
     // Use the runner beside Studio or registered by its build, even for projects with a custom Train command.
 #ifdef _WIN32
     constexpr char Runner[] = "ppokit-run.exe";
@@ -110,7 +124,8 @@ void ExportPanel::Form(fs::path const& lastOnnxExport)
     {
         ImGui::TextUnformatted(importing ? "Policy file name (.ppokit)" : "Model file name (.onnx)");
         Field("##name", request_.name);
-        MutedWrapped(importing ? "Save a separate policy for this project. LATEST and BEST stay unchanged."
+        MutedWrapped(importing ? "Use this policy for Play and Evaluate. It cannot resume training. "
+                                 "Without a checkpoint, Train starts from scratch. LATEST and BEST stay unchanged."
                                : "Export the actor for inference. Training state stays in the project.");
         return;
     }

@@ -138,13 +138,32 @@ void RequireOnnxDestination(schema::Project const& project, fs::path const& outp
 ExportSession::ExportSession() : compiler_(LocalCompiler()) {}
 ExportSession::~ExportSession() { Cancel(); }
 
+// Keep the runner's explanation without exposing the private ONNX staging path.
+std::string ExportSession::Diagnostic(std::string text) const
+{
+    if (onnxProject_.empty() || text.find(".ppokit-export-") == std::string::npos) return text;
+    if (stage_.empty()) return "Cannot create a temporary folder in " + destination_.u8string();
+    for (auto const& path : {stage_.u8string(), stage_.generic_u8string(), stage_.filename().u8string()})
+    {
+        if (path.empty()) continue;
+        std::size_t pos = 0;
+        while ((pos = text.find(path, pos)) != std::string::npos)
+            text.replace(pos, path.size(), "temporary folder");
+    }
+    return text;
+}
+
 void ExportSession::ClearStage()
 {
     process_.reset(); // kill the whole process group before discarding its files
     if (stage_.empty()) return;
     std::error_code error;
     fs::remove_all(stage_, error);
-    if (error) log_ += "\nRemove the temporary folder manually: " + stage_.u8string() + "\n";
+    if (error)
+    {
+        if (onnxProject_.empty()) log_ += "\nRemove the temporary folder manually: " + stage_.u8string() + "\n";
+        else log_ += "\nCould not remove temporary files in " + destination_.u8string() + ".\n";
+    }
     stage_.clear();
 }
 
@@ -153,6 +172,7 @@ void ExportSession::Cancel()
     state_ = State::Idle;
     log_.clear();
     ClearStage();
+    onnxProject_.clear();
 }
 
 void ExportSession::RequireFreeNames() const
@@ -224,8 +244,9 @@ void ExportSession::Start(fs::path const& runner, fs::path const& project, Expor
     }
     catch (std::exception const& error)
     {
+        auto const reason = Diagnostic(error.what());
         Cancel();
-        log_ += error.what();
+        log_ += reason;
     }
 }
 
@@ -250,10 +271,17 @@ void ExportSession::Poll()
         {
             // The runner saved only a temporary file. The panel shows the final path.
             if (!onnxProject_.empty() && line.rfind("Saved ", 0) == 0) continue;
-            log_ += line + "\n";
+            log_ += Diagnostic(line) + "\n";
             if (log_.size() > MaximumLog) log_.erase(0, log_.size() - MaximumLog);
         }
         if (!code) return;
+        if (*code != 0 && !onnxProject_.empty())
+        {
+            if (log_.empty()) log_ = "The ONNX check stopped without reporting a reason (exit " + std::to_string(*code) + ").";
+            state_ = State::Idle;
+            ClearStage();
+            return;
+        }
         if (*code != 0)
             throw std::runtime_error("Failed (exit " + std::to_string(*code) + "): " + process_->CommandLine());
         if (state_ == State::Exporting)
@@ -273,7 +301,7 @@ void ExportSession::Poll()
     }
     catch (std::exception const& error)
     {
-        log_ += error.what();
+        log_ += Diagnostic(error.what());
         state_ = State::Idle;
         ClearStage();
     }
@@ -291,8 +319,9 @@ void ExportSession::Save()
     }
     catch (std::exception const& error)
     {
+        auto const reason = Diagnostic(error.what());
         Cancel();
-        log_ += std::string(error.what()) + " Check compatibility again before saving.";
+        log_ += reason + " Check compatibility again before saving.";
         return;
     }
     std::size_t written = 0;
@@ -323,7 +352,7 @@ void ExportSession::Save()
             if (fs::equivalent(path, stage_ / names_[index], ec)) fs::remove(path, ec);
             if (ec) log_ += "Check the partially saved file: " + path.u8string() + "\n";
         }
-        log_ += std::string(error.what()) + "\n";
+        log_ += Diagnostic(error.what()) + "\n";
     }
 }
 

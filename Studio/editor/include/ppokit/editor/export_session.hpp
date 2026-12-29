@@ -59,6 +59,7 @@ public:
 
 private:
     enum class State { Idle, Exporting, Compiling, Testing, Ready, Saved };
+    std::string Diagnostic(std::string text) const;
     void ClearStage();
     void RequireFreeNames() const;
     std::vector<std::string> StagedDigests() const;
