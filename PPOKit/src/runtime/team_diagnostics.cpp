@@ -3,37 +3,46 @@
 #include "ppokit/runtime/team_diagnostics.hpp"
 
 #include "ppokit/graph/team_graph_models.hpp"
+#include "team_report_json.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
 namespace ppokit::runtime {
-namespace {
-std::vector<std::string> Labels(std::string const& text, std::size_t capacity, bool unique)
+std::vector<std::string> ParseTeamLabels(std::string const& text, std::size_t capacity, TeamLabelList list)
 {
+    if (capacity < 2 || capacity > 256)
+        throw std::invalid_argument("MAPPO diagnostics need a team of 2 to 256 agents.");
     if (text.empty()) return std::vector<std::string>(capacity);
+    bool const unique = list == TeamLabelList::Identities;
+    std::string const field = unique ? "Identities" : "Roles";
+    std::size_t distinct = 0;
     std::vector<std::string> labels;
     std::size_t start = 0;
     for (;;)
     {
         auto const end = text.find(',', start);
         auto const label = text.substr(start, end - start);
-        if (label.empty() || label.size() > 64 || label.find_first_not_of(
-                "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") != std::string::npos)
-            throw std::invalid_argument("MAPPO labels need 1-64 letters, digits, dots, underscores or hyphens per slot");
-        if (unique && std::find(labels.begin(), labels.end(), label) != labels.end())
-            throw std::invalid_argument("MAPPO identities must be unique");
+        if (!ValidTeamLabel(label))
+            throw std::invalid_argument(field + " need 1-64 letters, digits, dots, underscores or hyphens"
+                " per name. Separate names with commas and no spaces.");
+        bool const repeated = std::find(labels.begin(), labels.end(), label) != labels.end();
+        if (unique && repeated)
+            throw std::invalid_argument("Identities must be unique. Change the repeated name '" + label + "'.");
+        if (!unique && !repeated && ++distinct > 16)
+            throw std::invalid_argument("Roles can use up to 16 different names. Agents may share a role.");
         labels.push_back(label);
         if (end == std::string::npos || labels.size() > capacity) break;
         start = end + 1;
     }
     if (labels.size() != capacity)
-        throw std::invalid_argument("MAPPO labels need one comma-separated name for each of the "
-            + std::to_string(capacity) + " slots");
+        throw std::invalid_argument(field + " need " + std::to_string(capacity)
+            + " names, one per agent. Separate them with commas or leave the field empty.");
     return labels;
 }
 
+namespace {
 double Dot(std::vector<float> const& a, std::vector<float> const& b)
 {
     double sum = 0.;
@@ -48,8 +57,8 @@ TeamDiagnostics::TeamDiagnostics(schema::TaskSchema const& task, std::uint32_t e
     std::size_t const capacity = task.maximumAgents;
     if (!every || capacity < 2 || capacity > 256 || !task.actionSize || task.actionSize > 4096 / capacity)
         throw std::invalid_argument("MAPPO diagnostics need a positive interval, 2-256 slots and at most 4096 slot-actions");
-    auto const names = Labels(identities, capacity, true);
-    auto const assignments = Labels(roles, capacity, false);
+    auto const names = ParseTeamLabels(identities, capacity, TeamLabelList::Identities);
+    auto const assignments = ParseTeamLabels(roles, capacity, TeamLabelList::Roles);
     std::vector<TeamReport::Head> heads;
     for (auto const& group : task.actions)
     {
@@ -70,7 +79,6 @@ TeamDiagnostics::TeamDiagnostics(schema::TaskSchema const& task, std::uint32_t e
         {
             std::size_t role = 0;
             while (role < report_.roles.size() && report_.roles[role].name != slot.role) ++role;
-            if (role == 16) throw std::invalid_argument("MAPPO diagnostics support at most 16 distinct roles");
             if (role == report_.roles.size()) report_.roles.push_back({slot.role, 0, {}});
             slotRole_.push_back(role);
         }

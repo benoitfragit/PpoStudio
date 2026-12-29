@@ -58,7 +58,7 @@ void Oracle()
         "raw GAE with no terminal bootstrap");
     auto const encoded = runtime::EncodeTeamReport(report);
     Check(runtime::EncodeTeamReport(runtime::DecodeTeamReport(encoded)) == encoded, "report round trip");
-    for (std::string const key : {"pair", "size", "role", "count", "cosine", "order", "duplicate"})
+    for (std::string const key : {"pair", "size", "role", "count", "cosine", "order", "duplicate", "identity", "rows", "share"})
     {
         auto broken = nlohmann::json::parse(encoded);
         if (key == "pair") broken["pairs"][0]["second"] = 2;
@@ -68,6 +68,9 @@ void Oracle()
         if (key == "cosine") broken["pairs"][0]["cosine"] = 1.01;
         if (key == "order") broken["slots"][0]["heads"][0]["name"] = "other";
         if (key == "duplicate") broken["roles"][1]["name"] = "left";
+        if (key == "identity") broken["slots"][1]["identity"] = std::string("B\0C", 3);
+        if (key == "rows") broken["roles"][0]["rows"] = 2;
+        if (key == "share") broken["slots"][0]["absolute_reward_sum"] = 1.;
         bool refused = false;
         try { (void)runtime::DecodeTeamReport(broken.dump()); }
         catch (std::exception const&) { refused = true; }
@@ -125,6 +128,51 @@ void Oracle()
     Check(report.pairs[0].cosine && std::abs(cosine - *report.pairs[0].cosine) < 0.0005,
         "shared cosine differs from central differences");
 }
+
+struct OrderedDraws
+{
+    void Shuffle(std::vector<std::size_t>&) {}
+    float Normal(float mean, float) { return mean; }
+};
+
+void RejectedMinibatch()
+{
+    auto const root = std::filesystem::path(PPOKIT_TEAM_GRAPH_PROJECT);
+    auto const task = schema::LoadTaskSchema(root / "task.json");
+    auto const graphs = schema::LoadBlockGraph(root / "network.json", task);
+    core::PpoSettings settings;
+    settings.minibatch = 1;
+    graph::TeamGraphLearner learner(task, graphs, settings, 1);
+    auto& models = learner.Models();
+    runtime::TeamPpoSettings train;
+    train.minibatch = train.epochs = 1;
+    train.targetKl = 0.01F;
+    OrderedDraws random;
+    runtime::HostedTrainer<graph::TeamGraphModels, OrderedDraws> trainer(models, random, 3, 1, train);
+    runtime::TeamDiagnostics sample(task, 1, "left,right,left", {}, true);
+    sample.Attach(models, 1, 3);
+    sample.Begin();
+    trainer.SetDiagnostics(&sample);
+    float const input[] = {0.4F, 0.2F};
+    float const* observations[] = {input, input, nullptr};
+    std::vector<float> critic(models.CriticSize());
+    float const* critics[] = {critic.data(), critic.data(), nullptr};
+    using runtime::AgentPresence;
+    using runtime::StepEnd;
+    AgentPresence const presence[] = {AgentPresence::Active, AgentPresence::Active, AgentPresence::Absent};
+    StepEnd const ends[] = {StepEnd::Terminated, StepEnd::Terminated, StepEnd::Terminated};
+    float const rewards[] = {1.F, -1.F, 0.F};
+    float means[3]{}, actions[3]{};
+    models.ActorMeans(observations, 2, means);
+    means[0] += 10.F; // Force only the first likelihood ratio outside the guard.
+    trainer.ChooseActionsFromMeans(observations, means, critics, presence, actions);
+    trainer.Observe(critics, rewards, ends);
+    auto const& report = sample.Report();
+    Check(trainer.LastUpdate().actorKlSkips == 1, "a single rejected batch");
+    Check(report.roles[0].rows == 0 && !report.roles[0].norm && report.roles[1].rows == 1
+        && report.roles[1].norm && !report.pairs[0].cosine, "sample the first accepted batch only");
+}
+
 void MaskedHeads()
 {
     schema::TaskSchema task;
@@ -180,7 +228,7 @@ void MaskedHeads()
 
 int main()
 {
-    try { Oracle(); MaskedHeads(); }
+    try { Oracle(); MaskedHeads(); RejectedMinibatch(); }
     catch (std::exception const& error) { std::cerr << error.what() << '\n'; return 1; }
     return 0;
 }

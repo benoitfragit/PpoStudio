@@ -66,7 +66,8 @@ TeamReport ReadTeamReport(Json const& value)
         TeamReport::Slot slot;
         slot.identity = item.at("identity").get<std::string>();
         slot.role = item.at("role").get<std::string>();
-        Require(slot.identity.size() <= 64 && slot.role.size() <= 64
+        Require((slot.identity.empty() || ValidTeamLabel(slot.identity))
+            && (slot.role.empty() || ValidTeamLabel(slot.role))
             && (report.slots.empty() || (slot.identity.empty() == report.slots[0].identity.empty()
                 && slot.role.empty() == report.slots[0].role.empty())));
         if (!slot.identity.empty())
@@ -81,7 +82,7 @@ TeamReport ReadTeamReport(Json const& value)
         slot.advantage = Number(item.at("advantage_sum"));
         slot.value = Number(item.at("value_sum"));
         Require(slot.active <= slot.members && slot.terminated <= slot.members
-            && slot.truncated <= slot.members - slot.terminated && slot.absoluteReward >= 0.);
+            && slot.truncated <= slot.members - slot.terminated && slot.absoluteReward >= std::abs(slot.reward));
         auto const& heads = item.at("heads");
         Require(heads.is_array() && !heads.empty() && heads.size() <= 4096 / slots.size());
         Require(report.slots.empty() || report.slots[0].heads.size() == heads.size());
@@ -107,6 +108,10 @@ TeamReport ReadTeamReport(Json const& value)
             && std::none_of(report.roles.begin(), report.roles.end(), [&](auto const& r) { return r.name == role.name; })
             && std::any_of(report.slots.begin(), report.slots.end(), [&](auto const& s) { return s.role == role.name; }));
         role.rows = CountOf<std::size_t>(item.at("rows"));
+        auto remaining = role.rows;
+        for (auto const& slot : report.slots)
+            if (slot.role == role.name) remaining -= std::min(remaining, slot.active);
+        Require(!remaining);
         if (!item.at("norm").is_null())
         {
             role.norm = Number(item.at("norm"));

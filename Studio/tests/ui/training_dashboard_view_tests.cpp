@@ -871,7 +871,11 @@ int Run()
         team->slots[1].identity = "Bravo";
         team->slots[0].role = "left";
         team->slots[1].role = "right";
-        for (auto& slot : team->slots) slot.heads.push_back({"move.choice"});
+        for (auto& slot : team->slots)
+        {
+            slot.members = slot.active = 1;
+            slot.heads.push_back({"move.choice"});
+        }
         team->roles = {{"left", 1, 1.}, {"right", 1, 2.}};
         team->pairs.push_back({0, 1, -0.5});
         runtime::UpdateRecord record;
@@ -887,6 +891,7 @@ int Run()
         team->pairs[0].cosine.reset();
         team->roles[1].norm.reset();
         team->roles[1].rows = 0;
+        team->slots[1].active = 0;
         teamWriter.WriteUpdate(record);
         dashboard.Refresh();
         auto const next = TabText(dashboard, studio::TrainingDashboardView::Tab::Probes);

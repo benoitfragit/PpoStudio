@@ -16,6 +16,10 @@ namespace ppokit::graph { class TeamGraphModels; }
 
 namespace ppokit::runtime {
 
+/** Shared by the launch form and the learner. Empty lists leave the slots unnamed. */
+enum class TeamLabelList { Roles, Identities };
+std::vector<std::string> ParseTeamLabels(std::string const& text, std::size_t capacity, TeamLabelList list);
+
 /** One sampled update. Sums retain the correct denominators for roles with unequal activity. */
 struct TeamReport final
 {
