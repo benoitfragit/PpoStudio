@@ -29,6 +29,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -71,6 +72,8 @@ struct UpdateRecord final
     NamedValues timing;
     /** @brief Curriculum stage the update trained in ("stage"; empty without curriculum). */
     std::string stage;
+    /** Optional shared-actor sample, only in measured updates. */
+    std::shared_ptr<TeamReport const> team{};
 };
 
 /** @brief One `weights` event: the new weights apply from update `fromUpdate`. */

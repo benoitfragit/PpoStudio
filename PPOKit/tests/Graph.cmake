@@ -79,3 +79,8 @@ target_compile_definitions(PPOKitTeamGraphLearnerTests PRIVATE
     PPOKIT_SHARED_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>"
     PPOKIT_TEAM_GRAPH_PROJECT="${_fixtures}/team_graph")
 add_test(NAME PPOKitTeamGraphLearnerTests COMMAND PPOKitTeamGraphLearnerTests)
+
+add_executable(PPOKitTeamDiagnosticsTests graph/team_diagnostics_tests.cpp)
+target_link_libraries(PPOKitTeamDiagnosticsTests PRIVATE nlohmann_json::nlohmann_json)
+target_compile_definitions(PPOKitTeamDiagnosticsTests PRIVATE PPOKIT_TEAM_GRAPH_PROJECT="${_fixtures}/team_graph")
+add_test(NAME PPOKitTeamDiagnosticsTests COMMAND PPOKitTeamDiagnosticsTests)

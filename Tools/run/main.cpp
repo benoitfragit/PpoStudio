@@ -194,6 +194,8 @@ struct Options final
     std::optional<std::uint64_t> saveEvery;
     /** @brief Single-agent train only: updates between probe records, zero when omitted. */
     std::uint32_t probeEvery = 0;
+    std::uint32_t teamEvery = 0;
+    std::string teamRoles, teamIdentities;
     bool fresh = false;
     bool requireResume = false;
     std::optional<std::uint64_t> episodes;
@@ -355,6 +357,9 @@ constexpr OptionScope OptionScopes[] = {
     {"--evaluate-every", TrainCommand},
     {"--max-seconds", TrainCommand},
     {"--probe-every", TrainCommand},
+    {"--team-diagnostics-every", TrainCommand},
+    {"--team-roles", TrainCommand},
+    {"--team-identities", TrainCommand},
     {"--history-every", TrainCommand},
     {"--history-keep", TrainCommand},
     {"--reward-weights", TrainCommand | DemonstrateCommand | ImproveCommand},
@@ -556,6 +561,20 @@ Options ParseOptions(int argc, char** argv)
         {
             options.policy = argv[++index];
         }
+        else if (argument == "--team-diagnostics-every")
+        {
+            auto const count = ReadCount(argument, argv[++index]);
+            if (count > std::numeric_limits<std::uint32_t>::max() || options.teamEvery)
+                throw UsageError("Provide --team-diagnostics-every once, with a positive 32-bit interval.");
+            options.teamEvery = static_cast<std::uint32_t>(count);
+        }
+        else if (argument == "--team-roles" || argument == "--team-identities")
+        {
+            auto& labels = argument == "--team-roles" ? options.teamRoles : options.teamIdentities;
+            if (!labels.empty() || !argv[index + 1][0])
+                throw UsageError(argument + " needs one comma-separated list of slot labels.");
+            labels = argv[++index];
+        }
         else if (argument == "--probe-every")
         {
             std::string const value = argv[++index];
@@ -680,6 +699,7 @@ void PrintUsage(std::ostream& stream)
               "  export      the trained agent as one C header\n\n";
     stream << "ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N] [--fresh | --resume] [--until-passed SUITE]\n"
               "                 [--evaluate-every N] [--max-seconds S] [--threads auto|N] [--probe-every N] [--reward-weights FILE]\n"
+              "                 [--team-diagnostics-every N [--team-roles A,B] [--team-identities X,Y]]\n"
               "                 [--no-curriculum | --curriculum FILE] [--history-every N [--history-keep K]]\n"
               "                 [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage] [--restart-curriculum]\n"
               "ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--environment-state FILE]\n"
@@ -2307,6 +2327,7 @@ public:
     virtual runtime::NamedValues UpdateMetrics(PpokitUpdateStatistics const& statistics) const = 0;
     /** @brief Probes of the last update, when the learner made some. */
     virtual std::vector<runtime::ProbeRecord> UpdateProbes(std::uint64_t update) const = 0;
+    virtual std::shared_ptr<runtime::TeamReport const> TeamSample() const { return {}; }
     /**
      * @brief Threads the updates may compute on, the caller's included (0: one per processor).
      * @return False when the network library has no such option (its updates stay as they are).
@@ -2482,7 +2503,8 @@ public:
      *        steps of all environments together that fill a rollout (the step that fills it
      *        runs the update).
      */
-    TeamTrainee(RunSetupNetwork const& network, fs::path const& project, std::size_t rolloutSteps)
+    TeamTrainee(RunSetupNetwork const& network, fs::path const& project, std::size_t rolloutSteps,
+        Options const* options)
         : learner_(network, project), graphBackend_(network->Info().backend != nullptr
               && std::string(network->Info().backend) == PPOKIT_GRAPH_DYNAMIC_BACKEND),
           undoesFailedUpdates_(network::UndoesFailedUpdates(network->Info().backend)),
@@ -2490,6 +2512,15 @@ public:
           observations_(learner_.Environments()), available_(learner_.Environments()),
           actions_(learner_.Environments()), rewards_(learner_.Environments()), ends_(learner_.Environments())
     {
+        if (options && options->teamEvery)
+            learner_.SetDiagnostics(options->teamEvery, options->teamRoles, options->teamIdentities);
+    }
+
+    std::shared_ptr<runtime::TeamReport const> TeamSample() const override
+    {
+        auto const json = learner_.Diagnostics();
+        if (json.empty()) throw std::runtime_error("Missing scheduled MAPPO diagnostic sample.");
+        return std::make_shared<runtime::TeamReport>(runtime::DecodeTeamReport(json));
     }
 
     std::size_t Environments() const override { return ends_.size(); }
@@ -2622,15 +2653,15 @@ private:
     bool updated_ = false;
 };
 
-std::unique_ptr<Trainee> CreateTrainee(RunSetup const& setup, std::uint32_t probeEvery = 0)
+std::unique_ptr<Trainee> CreateTrainee(RunSetup const& setup, Options const* options = nullptr)
 {
     RunSetupNetwork const& network = setup.network;
     fs::path const& project = setup.project.root;
     if (network->Info().agentCapacity > 1)
     {
-        return std::make_unique<TeamTrainee>(network, project, setup.rolloutSteps);
+        return std::make_unique<TeamTrainee>(network, project, setup.rolloutSteps, options);
     }
-    return std::make_unique<SingleTrainee>(network, project, probeEvery, setup.plan);
+    return std::make_unique<SingleTrainee>(network, project, options ? options->probeEvery : 0, setup.plan);
 }
 
 /**
@@ -3387,6 +3418,10 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
 {
     schema::Project const& project = setup.project;
     // Reject unsupported probes before even creating a lock file or recovering an interrupted publication.
+    if (!options.teamEvery && (!options.teamRoles.empty() || !options.teamIdentities.empty()))
+        throw UsageError("Team labels require --team-diagnostics-every N.");
+    if (options.teamEvery && setup.task.maximumAgents < 2)
+        throw UsageError("--team-diagnostics-every requires a MAPPO team.");
     if (options.probeEvery != 0 && setup.task.maximumAgents > 1)
         throw UsageError("--probe-every is for a single agent and this project is a team. Remove the option and set "
                          "\"probes\": { \"every\": 10 } in training.json.");
@@ -3411,7 +3446,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     // From here to the journal nothing of a former run is moved or written: a run that is
     // refused (learner, curriculum, options, environment, observers) leaves the project as it is.
     if (setup.plan.Imitates()) AnnounceImitation(setup, options);
-    std::unique_ptr<Trainee> const trainee = CreateTrainee(setup, options.probeEvery);
+    std::unique_ptr<Trainee> const trainee = CreateTrainee(setup, &options);
     RequireEnvironments(setup, *trainee);
     (void)GiveUpdateThreads(*trainee, options);
     std::optional<runtime::PublishedGeneration> generation;
@@ -3805,6 +3840,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         runtime::RewardSummary const rewards = ledger.Summarize();
         runtime::UpdateRecord record{updates, elapsed, trainee->UpdateMetrics(statistics), rewards, {}, {}};
         record.stage = trainedStage;
+        if (options.teamEvery && updates % options.teamEvery == 0) record.team = trainee->TeamSample();
         AppendTimes(record.timing, times);
         journal.WriteUpdate(record);
         for (runtime::ProbeRecord const& probes : trainee->UpdateProbes(updates))

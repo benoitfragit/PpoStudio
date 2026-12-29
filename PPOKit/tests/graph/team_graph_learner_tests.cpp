@@ -249,6 +249,8 @@ void ScheduledTeamProbes(std::filesystem::path const& folder,
     training["probes"] = {{"every", 4}};
     std::ofstream(folder / "training.json") << training.dump(2);
     network::TeamLearner probed(library, folder, 0);
+    probed.SetDiagnostics(4, "lead,wing,wing", "A,B,C");
+    Check(probed.Diagnostics().empty(), "MAPPO diagnostics absent before first update");
     network::TeamLearner plain(library, Fixture, 0);
     int clock = 0;
     int plainClock = 0;
@@ -257,6 +259,7 @@ void ScheduledTeamProbes(std::filesystem::path const& folder,
         "team probes: unprobed updates match before the episode boundary");
     probed.Save(folder / "resume.ppokit", {});
     network::TeamLearner resumed(library, folder, 99);
+    resumed.SetDiagnostics(4, "lead,wing,wing", "A,B,C");
     resumed.Load(folder / "resume.ppokit");
     int resumedClock = clock;
     auto const actions = Drive(probed, clock, 1);
@@ -273,7 +276,26 @@ void ScheduledTeamProbes(std::filesystem::path const& folder,
     }
     Check(actor && critic && !resumed.Probes().empty(),
         "team probes: actor and critic measurements appear on update four, including after resume");
+    auto const measured = probed.Diagnostics();
+    Check(!measured.empty() && resumed.Diagnostics() == measured, "MAPPO diagnostics survive absolute schedule after resume");
+    auto const report = runtime::DecodeTeamReport(measured);
+    Check(report.slots[0].identity == "A" && report.slots[2].members == 0
+            && report.slots[1].active < report.slots[1].members, "identity and inactive team members");
+    probed.Save(folder / "sampled.ppokit", folder / "sampled-policy.ppokit");
+    plain.Save(folder / "plain.ppokit", folder / "plain-policy.ppokit");
+    auto const withoutTimestamp = [&](char const* file) {
+        auto header = artifacts::ReadArtifactHeader(folder / file);
+        auto const text = TextOf(folder / file);
+        header.created.clear();
+        return artifacts::HeaderLine(header) + text.substr(text.find('\n') + 1);
+    };
+    Check(withoutTimestamp("plain.ppokit") == withoutTimestamp("sampled.ppokit")
+            && withoutTimestamp("plain-policy.ppokit") == withoutTimestamp("sampled-policy.ppokit"),
+        "MAPPO diagnostics leave checkpoint and policy bytes unchanged except for creation time");
+    resumed.Load(folder / "resume.ppokit");
+    Check(resumed.Diagnostics().empty(), "load withdraws a stale diagnostic sample");
     Drive(probed, clock, 1);
+    Check(probed.Diagnostics().empty(), "MAPPO diagnostics cleared on unsampled update");
     Check(probed.Probes().empty(), "team probes: results are cleared on an unprobed update");
 }
 

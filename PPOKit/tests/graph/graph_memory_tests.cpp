@@ -1059,13 +1059,33 @@ void TeamReplayIsExact()
     settings.minibatch = 32;
     settings.epochs = 2;
     std::vector<ppokit::runtime::TeamUpdateStatistics> runs;
+    std::vector<std::vector<float>> referenceWeights;
     for (int run = 0; run < 2; ++run)
     {
         graph::TeamGraphLearner other(networks.task, networks.graphs, settings, TeamSteps, Environments,
             SequenceLength);
+        ppokit::runtime::TeamDiagnostics observer(networks.task, 1, "front,back,back", {}, true);
+        if (run) other.SetDiagnostics(&observer);
         std::vector<TeamScript> again{TeamScript(5), TeamScript(6)};
         CollectTeamRollout(other, again);
         runs.push_back(CollectTeamRollout(other, again));
+        if (!run) referenceWeights = ActorWeights(other);
+        else
+        {
+            auto const& report = observer.Report();
+            std::size_t active = 0, members = 0, ended = 0, truncated = 0;
+            for (auto const& slot : report.slots)
+            {
+                active += slot.active;
+                members += slot.members;
+                ended += slot.terminated;
+                truncated += slot.truncated;
+            }
+            Check(active == runs.back().learnableRows && members == runs.back().criticRows && ended && truncated,
+                "sampled member counts and episode ends across both environments");
+            Check(report.roles[0].norm || report.roles[1].norm, "recurrent role gradients measured");
+            Check(referenceWeights == ActorWeights(other), "diagnostic replays preserve recurrent training exactly");
+        }
     }
     Check(std::isfinite(runs[0].policyLoss) && runs[0].criticRows > 0 && runs[0].policyLoss == runs[1].policyLoss
             && runs[0].valueLoss == runs[1].valueLoss && runs[0].approximateKl == runs[1].approximateKl,

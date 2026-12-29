@@ -8,6 +8,7 @@
 
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/schema/json_count.hpp"
+#include "team_report_json.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
 #include <nlohmann/json.hpp>
@@ -159,6 +160,7 @@ void ReadEvent(Json const& event, RunLog& log, bool first)
             record.rewards.channels.push_back(summary);
         }
         if (event.contains("stage")) record.stage = event.at("stage").get<std::string>();
+        if (event.contains("team")) record.team = std::make_shared<TeamReport>(ReadTeamReport(event.at("team")));
         log.updates.push_back(std::move(record));
         return;
     }
@@ -650,6 +652,7 @@ void RunLogWriter::WriteUpdate(UpdateRecord const& record)
     event["rewards"] = std::move(rewards);
     if (!record.timing.empty()) event["timing"] = Values(record.timing);
     if (!record.stage.empty()) event["stage"] = record.stage;
+    if (record.team) event["team"] = TeamReportJson(*record.team);
     WriteLine(event.dump());
 }
 

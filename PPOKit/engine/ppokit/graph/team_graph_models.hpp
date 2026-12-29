@@ -284,20 +284,8 @@ public:
      */
     void ActorBackwardAndStep(float const* meanGradients, float const* logStdGradients)
     {
-        actor_.ZeroGradients();
-        BackpropagateActor(meanGradients);
-        if (head_ != nullptr)
-        {
-            std::vector<float>& logStd = head_->LogStd().gradient;
-            for (std::size_t component = 0; component < logStd.size(); ++component)
-            {
-                logStd[component] += logStdGradients[component];
-            }
-        }
-        if (actorProbes_ != nullptr)
-        {
-            actorProbes_->ObserveGradients();
-        }
+        ActorGradient(meanGradients, logStdGradients, actorProbes_);
+        if (actorProbes_ != nullptr) actorProbes_->ObserveGradients();
         actorSteps_.Add(ClipGradients(*actorOptimizer_));
         actorOptimizer_->Step();
         if (head_ == nullptr)
@@ -311,6 +299,29 @@ public:
         }
     }
 
+    /** Replays the remembered minibatch, without recording probes, clipping or stepping Adam.
+     *  The following real backward starts by clearing all parameter gradients again. */
+    void ProbeActorGradient(float const* derivatives, float const* logStd)
+    {
+        ActorGradient(derivatives, logStd, nullptr);
+    }
+
+private:
+    void ActorGradient(float const* meanGradients, float const* logStdGradients, GraphProbes* probes)
+    {
+        actor_.ZeroGradients();
+        BackpropagateActor(meanGradients, probes);
+        if (head_ != nullptr)
+        {
+            std::vector<float>& logStd = head_->LogStd().gradient;
+            for (std::size_t component = 0; component < logStd.size(); ++component)
+            {
+                logStd[component] += logStdGradients[component];
+            }
+        }
+    }
+
+public:
     void CriticForward(float const* const* inputs, std::size_t rows, float* values)
     {
         Remember(criticRows_, inputs, rows);
@@ -579,7 +590,7 @@ private:
     }
 
     /** @brief Runs each batch of the remembered actor rows again, then backward with the gradients of its heads. */
-    void BackpropagateActor(float const* gradients)
+    void BackpropagateActor(float const* gradients, GraphProbes* probes)
     {
         // The rows remembered by ActorForwardSequences run again as whole sequences.
         bool const sequences = !actorStates_.empty();
@@ -593,10 +604,7 @@ private:
             {
                 continue;
             }
-            if (actorProbes_ != nullptr)
-            {
-                actorProbes_->ObserveForward();
-            }
+            if (probes != nullptr) probes->ObserveForward();
             for (std::size_t row = 0; row < batch; ++row)
             {
                 float const* headGradient = gradients + batchSlots_[row] * outputSize_;

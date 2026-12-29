@@ -80,6 +80,7 @@
 #include "ppokit/core/value_normalizer.hpp"
 #include "ppokit/heads/action_distribution.hpp"
 #include "ppokit/runtime/team_rollout.hpp"
+#include "ppokit/runtime/team_diagnostics.hpp"
 #include "ppokit/runtime/ppo_update_engine.hpp"
 
 #include <algorithm>
@@ -326,6 +327,7 @@ public:
     void ResumeSchedules(std::uint64_t completed) noexcept { scheduleOffset_ = static_cast<std::int64_t>(completed - updates_); }
     TeamUpdateStatistics const& LastUpdate() const noexcept { return statistics_; }
     TeamPpoSettings const& Settings() const noexcept { return settings_; }
+    void SetDiagnostics(TeamDiagnostics* diagnostics) noexcept { diagnostics_ = diagnostics; }
     /** @brief Phase notifications of the following updates. */
     void SetHooks(HostedUpdateHooks hooks) { hooks_ = std::move(hooks); }
     /** @brief Statistics of the value targets, for the owner's checkpoint. */
@@ -421,6 +423,7 @@ public:
             RequireValidOutputs(outputs, agent);
             distribution_.Bind(distribution_.RowOutputs(outputs, logStd_.data()), row.observation.data());
             row.logProbability = distribution_.Sample(draws, row.action.data());
+            if (diagnostics_) diagnostics_->Decision(agent, distribution_, row);
             for (std::size_t component = 0; component < actionSize_; ++component)
             {
                 if (!std::isfinite(row.action[component]))
@@ -623,6 +626,7 @@ private:
         Notify(hooks_.baselinesDone);
         statistics_.explainedVariance = PpoUpdateEngine::Prepare(rollout_, settings_.gamma, settings_.lambda,
             [this](std::size_t learnable) {
+                if (diagnostics_) diagnostics_->Advantages(rollout_);
                 statistics_.advantageAbsMean = rollout_.MeanAbsoluteLearnableAdvantage();
                 statistics_.learnableRows = learnable;
                 statistics_.criticRows = rollout_.MemberCount();
@@ -1004,6 +1008,7 @@ private:
         // Mean over the learnable samples of the minibatch, for the surrogate and the entropy bonus.
         float const entropyWeight = entropyCoefficient_ / static_cast<float>(batchLearnable);
         float sampledKl = 0.F;
+        if (diagnostics_) diagnostics_->StartBatch();
         for (std::size_t row = 0; row < settings_.minibatch; ++row)
         {
             auto const* const transition = batchRows_[row];
@@ -1035,6 +1040,8 @@ private:
             distribution_.Differentiate(transition->action.data(), logProbabilityGradient, entropyWeight, 1.F,
                 statistics_.entropy);
             CollectActorGradients(row);
+            if (diagnostics_)
+                diagnostics_->Row(row, static_cast<std::size_t>(transition - &rollout_[0]), distribution_.LogStdGradients());
         }
         // The sums of |gradient| are finite only when every gradient is: a head output the
         // objective did not catch (an infinite mean, whose bounded ratio is finite) stops here.
@@ -1048,6 +1055,7 @@ private:
             ++statistics_.actorKlSkips;
             return;
         }
+        if (diagnostics_) diagnostics_->AcceptedBatch(outputGradients_.data());
         models_.ActorBackwardAndStep(outputGradients_.data(), logStdGradients_.data());
     }
 
@@ -1198,6 +1206,7 @@ private:
     /** @brief Sum of the approximate KL terms of the update in progress (ReportApproximateKl). */
     double approximateKlSum_ = 0.0;
     HostedUpdateHooks hooks_;
+    TeamDiagnostics* diagnostics_ = nullptr;
     std::uint64_t updates_ = 0;
     /** @brief Run update count minus this trainer's (ResumeSchedules): the schedules follow the run. */
     std::int64_t scheduleOffset_ = 0;
