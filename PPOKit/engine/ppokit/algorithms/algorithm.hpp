@@ -142,6 +142,7 @@ public:
     virtual std::uint64_t Updates() const noexcept = 0;
     virtual runtime::TeamUpdateStatistics const& LastUpdate() const noexcept = 0;
     virtual graph::TeamOptimizerReport const& LastOptimization() const noexcept = 0;
+    virtual void SetDiagnostics(runtime::TeamDiagnostics* diagnostics) = 0;
     /** @brief The settings in force, for the journal of the run. */
     virtual runtime::TeamPpoSettings const& Settings() const noexcept = 0;
     virtual core::PpoSettings const& ScheduleSettings() const noexcept = 0;

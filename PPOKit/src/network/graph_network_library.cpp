@@ -304,6 +304,9 @@ struct PpokitTeamLearner final
     }
 
     ProjectNetworks project;
+    std::unique_ptr<ppokit::runtime::TeamDiagnostics> diagnostics;
+    std::string diagnosticJson;
+    bool diagnosticReady = false;
     std::unique_ptr<ppokit::algorithms::TeamAlgorithm> algorithm;
     std::unique_ptr<ppokit::graph::GraphProbes> actorProbes;
     std::unique_ptr<ppokit::graph::GraphProbes> criticProbes;
@@ -710,8 +713,10 @@ PPOKIT_NETWORK_EXPORT std::uint32_t ppokit_team_learner_environments(PpokitTeamL
 PPOKIT_NETWORK_EXPORT int ppokit_team_learner_act(PpokitTeamLearner* learner, float const* const* observations,
     std::uint8_t const* const* available, float* const* actions, int deterministic)
 {
-    return Guarded(learner->error,
-        [&] { learner->algorithm->Act(observations, available, actions, deterministic != 0); });
+    return Guarded(learner->error, [&] {
+        if (!deterministic) learner->diagnosticReady = false;
+        learner->algorithm->Act(observations, available, actions, deterministic != 0);
+    });
 }
 
 PPOKIT_NETWORK_EXPORT int ppokit_team_learner_observe(PpokitTeamLearner* learner,
@@ -721,7 +726,11 @@ PPOKIT_NETWORK_EXPORT int ppokit_team_learner_observe(PpokitTeamLearner* learner
     return Guarded(learner->error, [&] {
         ReadStepEnds(ends, learner->ends);
         *updated = learner->algorithm->Observe(observations, available, rewards, learner->ends.data()) ? 1 : 0;
-        if (*updated != 0) learner->FinishUpdate();
+        if (*updated != 0)
+        {
+            learner->FinishUpdate();
+            learner->diagnosticReady = learner->diagnostics && learner->diagnostics->Due(learner->algorithm->Updates() - 1);
+        }
     });
 }
 
@@ -782,6 +791,36 @@ PPOKIT_NETWORK_EXPORT int ppokit_team_learner_settings(PpokitTeamLearner const* 
     return 0;
 }
 
+PPOKIT_NETWORK_EXPORT int ppokit_team_set_diagnostics_v1(PpokitTeamLearner* learner, std::uint32_t every,
+    char const* roles, char const* identities)
+{
+    if (!learner || !roles || !identities) return 1;
+    return Guarded(learner->error, [&] {
+        std::unique_ptr<ppokit::runtime::TeamDiagnostics> next;
+        if (every)
+        {
+            auto const& actor = learner->project.graphs.actor.blocks;
+            bool const builtIn = std::none_of(actor.begin(), actor.end(),
+                [](auto const& block) { return block.type == ppokit::schema::BlockType::Component; });
+            next = std::make_unique<ppokit::runtime::TeamDiagnostics>(
+                learner->project.task, every, roles, identities, builtIn);
+        }
+        learner->algorithm->SetDiagnostics(next.get());
+        learner->diagnostics = std::move(next);
+        learner->diagnosticReady = false;
+    });
+}
+
+PPOKIT_NETWORK_EXPORT int ppokit_team_diagnostics_v1(PpokitTeamLearner* learner, char const** result)
+{
+    if (!learner || !result) return 1;
+    return Guarded(learner->error, [&] {
+        learner->diagnosticJson = learner->diagnosticReady
+            ? ppokit::runtime::EncodeTeamReport(learner->diagnostics->Report()) : std::string{};
+        *result = learner->diagnosticJson.c_str();
+    });
+}
+
 PPOKIT_NETWORK_EXPORT std::uint32_t ppokit_team_learner_probe_count(PpokitTeamLearner const* learner)
 {
     return static_cast<std::uint32_t>(learner->actorSummary.size() + learner->criticSummary.size());
@@ -832,6 +871,7 @@ PPOKIT_NETWORK_EXPORT int ppokit_team_learner_load(PpokitTeamLearner* learner, c
 {
     return Guarded(learner->error, [&] {
         learner->algorithm->LoadTraining(trainingFile, learner->project.identity);
+        learner->diagnosticReady = false;
         learner->actorSummary.clear();
         learner->criticSummary.clear();
         learner->ScheduleProbes();
