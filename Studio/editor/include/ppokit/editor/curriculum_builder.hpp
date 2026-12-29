@@ -5,7 +5,11 @@
 #include "ppokit/editor/curriculum_document.hpp"
 #include "ppokit/editor/evaluation_document.hpp"
 
+#include <cstddef>
+
 namespace ppokit::editor {
+
+inline constexpr std::size_t EditableStageNameBytes = 255;
 
 /** Structural edits operate on the original JSON, including opaque environment data and notes. */
 enum class StageEdit { Add, Duplicate, Earlier, Later, Remove, Rename };

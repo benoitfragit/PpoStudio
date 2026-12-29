@@ -186,6 +186,7 @@ void ScenarioView::DrawStageRuleOptions(std::size_t index)
         else if (source == "evaluation") rule["suite"] = suites.front();
         else rule["updates"] = 20;
     }
+    if (suites.empty()) HelpMark("To advance by evaluation, save a suite with During training enabled on the Evaluation page.");
     if (source == "episode")
     {
         std::string metric = rule.value("metric", "");
@@ -204,20 +205,19 @@ void ScenarioView::DrawStageRuleOptions(std::size_t index)
             else rule["metric"] = metric;
         }
         if (metric.empty())
-            MutedWrapped("Set conditions under Evaluation > Pass if. A suite with no conditions passes on its first run.");
+            HelpMark("Set conditions under Evaluation > Pass if. A suite with no conditions passes on its first run.");
         else if (editor::IsRateMetric(metric))
-            MutedWrapped("Enter the minimum rate above, from 0 to 1. For 80%, enter 0.8.");
+            HelpMark("Enter the minimum rate above, from 0 to 1. For 80%, enter 0.8.");
         else
-            MutedWrapped("Enter the minimum value above. For an upper limit, choose Suite passes and set it under Evaluation > Pass if.");
+            HelpMark("Enter the minimum value above. For an upper limit, choose Suite passes and set it under Evaluation > Pass if.");
     }
-    if (suites.empty()) MutedWrapped("To promote by evaluation, save a suite that runs during training on the Evaluation page.");
     bool advance = stage.value("auto_advance", true);
     bool const changedAdvance = ImGui::Checkbox("Advance automatically", &advance);
-    if (!advance && index + 1 < CurriculumStageCount()) MutedWrapped("The following stages will not run until this is enabled.");
+    if (index + 1 < CurriculumStageCount()) HelpMark("The following stages will not run until this is enabled.");
     double seconds = stage.value("max_seconds", 0.);
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.F);
     bool const changedTime = NumberField("Time limit in seconds", seconds, "%.8g");
-    ItemTooltip("Stop training after this many seconds on this stage. Zero disables the limit.");
+    HelpMark("Stop training after this many seconds on this stage. Zero disables the limit.");
     if (changedTime || changedAdvance || rule != stage.at("promotion"))
     {
         Json draft = externalCurriculum_;
@@ -233,7 +233,8 @@ void ScenarioView::DrawStageParameters(std::size_t index)
 {
     auto const& stage = externalCurriculum_.at("stages")[index];
     Json payload = stage.value("payload", Json::object());
-    MutedWrapped("Select the values to send. Edit numbers above. Your environment decides whether a range or a single number is valid.");
+    ImGui::TextColored(MutedText, "Values to send");
+    HelpMark("Edit numbers above. Your environment decides whether a range or a single number is valid.");
     for (auto const& parameter : task_->scenario)
     {
         auto const& key = parameter.name;
@@ -275,12 +276,12 @@ void ScenarioView::DrawRehearsals(std::size_t index)
     for (auto key : {"block_updates", "rehearsal_clock", "rehearsal_every_blocks"})
         if (externalCurriculum_.contains(key)) settings[key] = externalCurriculum_.at(key);
     auto const saved = settings;
-    MutedWrapped("A block is a group of training updates. These settings apply to all stages.");
     Count("Updates per block", settings, "block_updates", 20);
+    HelpMark("A block is a group of training updates. These settings apply to all stages.");
     std::string clock = settings.value("rehearsal_clock", "stage");
     if (Choose("Count from", clock, {"stage", "run"})) settings["rehearsal_clock"] = clock;
     Count("Every N blocks", settings, "rehearsal_every_blocks", 0);
-    ItemTooltip("Zero disables regular rehearsals. Otherwise rotate among earlier stages every N blocks.");
+    HelpMark("Zero disables regular rehearsals. Otherwise rotate among earlier stages every N blocks.");
     if (settings.value("block_updates", 20ULL) == 0 || settings.value("rehearsal_every_blocks", 0ULL) == 1)
     {
         MutedWrapped("Use at least one update per block and a period of zero or at least two.");
@@ -294,9 +295,9 @@ void ScenarioView::DrawRehearsals(std::size_t index)
         if (weighted) weights = {{externalPlan_->stages[index].name, 1}};
         else weights = nullptr;
     }
+    HelpMark("Weights replace the regular period. Use zero to skip an earlier stage and at least one for this stage.");
     if (weighted)
     {
-        MutedWrapped("Weights replace the regular period. Use zero to skip an earlier stage and at least one for this stage.");
         for (std::size_t i = 0; i <= index; ++i)
         {
             auto const& name = externalPlan_->stages[i].name;

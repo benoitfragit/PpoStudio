@@ -27,6 +27,16 @@ Json NewStage(schema::TaskSchema const& task, std::string const& name)
     return {{"name", name}, {"payload", payload}, {"promotion", rule}};
 }
 
+std::string DuplicateName(std::string const& name, std::size_t number)
+{
+    std::string const suffix = "-" + std::to_string(number);
+    // Keep the whole suffix in the rename field, cutting only between UTF-8 characters.
+    std::size_t end = std::min(name.size(), EditableStageNameBytes - suffix.size());
+    while (end > 0 && end < name.size() && (static_cast<unsigned char>(name[end]) & 0xC0) == 0x80)
+        --end;
+    return name.substr(0, end) + suffix;
+}
+
 void UpdateWeight(Json& stage, std::string const& old, std::string const& name)
 {
     auto weights = stage.find("rehearsal_weights");
@@ -71,9 +81,13 @@ std::size_t ChangeStage(Json& document, std::size_t index, StageEdit edit,
     case StageEdit::Add:
     case StageEdit::Duplicate:
     {
-        std::size_t suffix = 1;
+        std::size_t suffix = edit == StageEdit::Add ? 1 : 2;
         std::string next;
-        do { next = "stage" + std::to_string(suffix++); } while (taken(next));
+        do
+        {
+            next = edit == StageEdit::Add ? "stage" + std::to_string(suffix) : DuplicateName(old, suffix);
+            ++suffix;
+        } while (taken(next));
         Json stage = edit == StageEdit::Add ? NewStage(task, next) : stages.at(index);
         // A numeric task parameter can use a scalar or a range. Follow the environment's
         // existing representation, for example Starteam's button_size and door_width.

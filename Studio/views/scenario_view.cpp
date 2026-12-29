@@ -1022,7 +1022,7 @@ void ScenarioView::DrawPromotionRule(std::size_t stage, Json::json_pointer const
     {
         std::string const suite = read.suite.empty() ? "Any training suite" : "Suite '" + read.suite + "'";
         StatusLine(editor::Health::Watch, "A threshold of 0 accepts even a failed evaluation.", suite.c_str());
-        if (editingAllowed_) MutedWrapped("To require a pass, open Promotion and evaluation and select Suite passes again.");
+        if (editingAllowed_) HelpMark("To require a pass, open Promotion and evaluation and select Suite passes again.");
         if (!sentence.notes.empty()) MutedWrapped(sentence.notes.c_str());
         return;
     }
@@ -1086,7 +1086,7 @@ void ScenarioView::DrawPromotionRule(std::size_t stage, Json::json_pointer const
     }
     ImGui::PopID();
     if (read.source == runtime::PromotionSource::Episode && !read.metric.empty() && read.metric != "success")
-        ImGui::TextWrapped("Success is measured by '%s'.", read.metric.c_str());
+        ImGui::TextWrapped("Success metric  %s", read.metric.c_str());
     if (!sentence.notes.empty())
     {
         MutedWrapped(sentence.notes.c_str());
@@ -1099,7 +1099,8 @@ void ScenarioView::DrawStageEntry(Json const& entry, Json::json_pointer const& p
     auto const payload = entry.find("payload");
     if (payload == entry.end() && editor::IsCommonCurriculum(externalCurriculum_))
     {
-        MutedWrapped("This stage sets nothing. Add a parameter below.");
+        MutedWrapped("No scenario overrides");
+        if (editingAllowed_ && task_ && !task_->scenario.empty()) HelpMark("Choose values under Scenario parameters.");
         return;
     }
     if (payload == entry.end() || !payload->is_object())
@@ -1112,7 +1113,8 @@ void ScenarioView::DrawStageEntry(Json const& entry, Json::json_pointer const& p
     // the title above and its promotion the sentence above; other fields follow.
     if (payload->empty())
     {
-        MutedWrapped("This stage sets nothing: the environment runs as configured.");
+        MutedWrapped("No scenario overrides");
+        HelpMark("The environment runs as configured.");
     }
     else
     {

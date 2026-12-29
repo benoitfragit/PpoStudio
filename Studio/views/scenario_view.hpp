@@ -247,7 +247,7 @@ private:
     std::string externalPlanError_;
     std::optional<editor::EvaluationDocument> stageSuites_;
     std::string draftProblem_;
-    std::array<char, 256> stageName_{};
+    std::array<char, editor::EditableStageNameBytes + 1> stageName_{};
     /** @brief Stage shown on the page; the stage training is at until one is chosen. */
     std::optional<std::size_t> selectedStage_;
     std::string externalProgressError_;

@@ -100,9 +100,19 @@ void BuildingStages(std::filesystem::path const& folder)
     Check(ChangeStage(plan, 0, StageEdit::Duplicate, task) == 1, "the duplicate is selected");
     auto const second = plan.at("stages").at(1);
     Check(second.at("payload") == initial.at("stages").at(0).at("payload") && second.at("_note") == "untouched"
-            && second.at("rehearsal_weights").at("stage2") == 3, "duplicate copies opaque data and self weight");
+            && second.at("name") == "stage1-2" && second.at("rehearsal_weights").at("stage1-2") == 3,
+        "duplicate copies opaque data and rewires its self weight to the derived name");
+    {
+        auto longPlan = initial;
+        std::string const prefix(252, 'x');
+        ChangeStage(longPlan, 0, StageEdit::Rename, task, prefix + "\xE2\x82\xAC");
+        ChangeStage(longPlan, 0, StageEdit::Duplicate, task);
+        Check(longPlan["stages"][1]["name"] == prefix + "-2"
+                && CurriculumFileProblem(Written(folder, longPlan), task).empty(),
+            "a long duplicate name fits the rename field without splitting a UTF-8 character");
+    }
     plan["stages"][1]["rehearsal_weights"]["stage1"] = 1;
-    refuse(StageEdit::Rename, 0, "stage2");
+    refuse(StageEdit::Rename, 0, "stage1-2");
     refuse(StageEdit::Earlier, 1);
     refuse(StageEdit::Later, 0);
     // Typing zero removes this dependency, without discarding the other weights.
