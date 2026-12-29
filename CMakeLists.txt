@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 cmake_minimum_required(VERSION 3.21)
-project(PPOStudio VERSION 2.6.1 LANGUAGES C CXX)
+project(PPOStudio VERSION 2.7.0 LANGUAGES C CXX)
 
 option(PPOSTUDIO_BUILD_DESKTOP "Build the desktop programs (ppokit-studio, ppokit-viewer: ImGui, raylib)" ON)
 option(PPOSTUDIO_BUILD_TESTS "Build the unit and integration tests (CTest)" OFF)
@@ -45,6 +45,7 @@ if (PPOSTUDIO_BUILD_DESKTOP)
 endif()
 if (PPOSTUDIO_BUILD_GAMES)
     add_subdirectory(examples/pong)
+    add_subdirectory(examples/duel)
     # The reader builds these (tutorials/write-your-own-game.md, from-scratch.md, from-scratch-team.md,
     # storm-lstm.md, sort-parts.md, your-own-loop.md, walking-robot.md, catch-a-booster.md), or runs them as they are (python-games.md, car-racing.md): sources only, never built with PPOStudio.
     install(DIRECTORY examples/lander examples/cart examples/catch examples/walker examples/starbot examples/starteam examples/storm examples/conveyor examples/flappy examples/flappyteam examples/apex examples/tanks examples/booster

@@ -14,5 +14,17 @@ ppokit-run train --project . --updates 1500
 ppokit-run eval --project .
 ```
 
+## Compare the two robots
+
+For a short run with team diagnostics, use this training command in a copy of the project after the build.
+
+```sh
+ppokit-run train --project . --updates 8 --team-diagnostics-every 2 --team-identities A,B --team-roles first,second
+```
+
+In Studio open **Probes** and compare the latest sample with the preceding one. The two comparison groups
+follow the robot slots. Their labels impose no job on either robot. Compare the number of active steps before
+interpreting the rewards or the cosine. A negative cosine marks opposite directions on one sampled minibatch.
+
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit
 SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

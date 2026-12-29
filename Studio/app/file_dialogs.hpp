@@ -20,6 +20,9 @@ bool NativeDialogsAvailable() noexcept;
  */
 std::optional<std::filesystem::path> PickFolder(std::filesystem::path const& start, wchar_t const* title);
 
+/** @brief Selects an existing trained policy. */
+std::optional<std::filesystem::path> PickPolicy(std::filesystem::path const& start);
+
 /**
  * @brief Lets the user choose a component library (.dll, .so, .dylib).
  * @return The file, or nothing when cancelled or when no native dialog exists.

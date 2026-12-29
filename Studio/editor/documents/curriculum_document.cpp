@@ -165,8 +165,8 @@ std::string ValueProblem(schema::ScenarioParameter const& parameter, SettingsJso
     case schema::ParameterType::Bool:
         return value.is_boolean() ? std::string() : "the task takes yes or no";
     case schema::ParameterType::Enum:
-        // Names are not edited in the Studio: the environment reads them.
-        return {};
+        return value.is_string() && parameter.EnumIndex(value.get_ref<std::string const&>())
+            ? std::string() : "choose a name declared by the task";
     case schema::ParameterType::Float:
     case schema::ParameterType::Int:
         break;
@@ -406,6 +406,12 @@ std::string CurriculumFileProblem(std::filesystem::path const& file, schema::Tas
     {
         return "ppokit-run would refuse this curriculum: " + Reason(error.what()) + ".";
     }
+    return CurriculumPlanProblem(plan, task, saved);
+}
+
+std::string CurriculumPlanProblem(runtime::OrchestrationPlan const& plan, schema::TaskSchema const& task,
+    SettingsJson const* saved)
+{
     for (std::size_t index = 0; index < plan.stages.size(); ++index)
     {
         runtime::OrchestrationStage const& stage = plan.stages[index];

@@ -12,11 +12,13 @@
 #include "view_layout.hpp"
 
 #include <imgui.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
 #include <stdexcept>
 #include <utility>
 
@@ -40,6 +42,44 @@ std::filesystem::file_time_type FileTime(std::filesystem::path const& file) noex
     if (file.empty()) return std::filesystem::file_time_type::min();
     std::error_code error;
     return std::filesystem::last_write_time(file, error);
+}
+
+/** A match may come from an earlier training. Name both policies instead of claiming it is the current one. */
+std::string MatchSummary(std::filesystem::path const& file, std::string const& suite)
+{
+    std::ifstream input(file);
+    if (!input) throw std::runtime_error("Check that the match file is readable.");
+    auto const report = nlohmann::json::parse(input);
+    if (report.at("suite") != suite) throw std::runtime_error("The match belongs to another suite.");
+    auto const& episodes = report.at("episodes");
+    if (!episodes.is_array() || episodes.empty()) throw std::runtime_error("The match contains no episodes.");
+    auto const& opponent = report.at("opponent");
+    auto remaining = static_cast<std::uint64_t>(episodes.size());
+    auto count = [&](char const* name, char const* singular) {
+        auto const& value = opponent.at(name);
+        if (!value.is_number_unsigned() || value.get<std::uint64_t>() > remaining)
+            throw std::runtime_error("The match scores disagree with the episode count.");
+        auto const games = value.get<std::uint64_t>();
+        remaining -= games;
+        return std::to_string(games) + " " + (games == 1 ? singular : name);
+    };
+    auto const wins = count("wins", "win");
+    auto const draws = count("draws", "draw");
+    auto const losses = count("losses", "loss");
+    if (remaining) throw std::runtime_error("Some episodes have no outcome.");
+    auto digest = [](nlohmann::json const& value) {
+        auto const text = value.get<std::string>();
+        if (text.size() != 64 || text.find_first_not_of("0123456789abcdef") != std::string::npos)
+            throw std::runtime_error("A policy identifier is invalid.");
+        return text;
+    };
+    auto const agent = digest(report.at("policy_sha256"));
+    auto const rival = digest(opponent.at("sha256"));
+    std::string const pairing = agent == rival ? "Same policy on both sides (" + agent.substr(0, 10) + ")"
+        : "Agent " + agent.substr(0, 10) + " vs " + rival.substr(0, 10);
+    std::string const update = report.contains("update") && report.at("update").is_number_unsigned()
+        ? " at update " + report.at("update").dump() : std::string();
+    return wins + ", " + draws + ", " + losses + update + ". " + pairing;
 }
 
 /** @brief Width of the name of a rule, in font sizes. */
@@ -221,6 +261,7 @@ void EvaluationView::RefreshResults() noexcept
 {
     bestSuite_.clear();
     evaluationFile_.clear();
+    matchFile_.clear();
 }
 
 bool EvaluationView::TakeMetricsRequest() noexcept
@@ -247,6 +288,11 @@ void EvaluationView::OfferRecording(std::string reason)
 bool EvaluationView::TakeRecordingRequest() noexcept
 {
     return std::exchange(recordingRequested_, false);
+}
+
+bool EvaluationView::TakeExportRequest() noexcept
+{
+    return std::exchange(exportAsked_, false);
 }
 
 std::string EvaluationView::SelectedSuite() const
@@ -363,6 +409,10 @@ void EvaluationView::DrawSuiteTabs()
     hotspots_.addSuite = ItemCenter();
     ImGui::EndDisabled();
     ItemTooltip("Ten seeds, one episode each. Choose what an agent must reach to pass.");
+    ContinueLine(ImGui::CalcTextSize("Export C99").x + style.FramePadding.x * 2.F);
+    if (ImGui::Button("Export C99")) exportAsked_ = true;
+    hotspots_.exportC99 = ItemCenter();
+    ItemTooltip("Check and save a trained actor, its C test and a memory and computation report.");
     ImGui::Spacing();
 }
 
@@ -386,11 +436,13 @@ void EvaluationView::DrawResults(editor::EditableSuite const& suite, runtime::Ru
             }
         }
     }
+    DrawFixedOpponent(suite.name);
     DrawBest(suite);
     DrawSavedEvaluation(file, suite.name, campaigns.empty() ? 0 : campaigns.front()->update);
     if (campaigns.empty())
     {
-        if (!savedEvaluation_ && evaluationError_.empty() && !best_ && !(historicalBest_ && historicalBest_->suite == suite.name))
+        if (matchSummary_.empty() && matchError_.empty() && !savedEvaluation_ && evaluationError_.empty()
+            && !best_ && !(historicalBest_ && historicalBest_->suite == suite.name))
             MutedWrapped("Not played yet.");
     }
     else
@@ -398,6 +450,29 @@ void EvaluationView::DrawResults(editor::EditableSuite const& suite, runtime::Ru
         DrawCampaigns(campaigns);
     }
     if (ImGui::TextLink("Read the results again")) RefreshResults();
+}
+
+void EvaluationView::DrawFixedOpponent(std::string const& suite)
+{
+    auto const file = checkpoints_ / ("match_" + suite + ".json");
+    std::error_code error;
+    auto const time = std::filesystem::last_write_time(file, error);
+    if (file != matchFile_ || time != matchTime_)
+    {
+        matchFile_ = file;
+        matchTime_ = time;
+        matchError_.clear();
+        matchSummary_.clear();
+        if (!error)
+        {
+            try { matchSummary_ = MatchSummary(file, suite); }
+            catch (std::exception const& failure) { matchError_ = failure.what(); }
+        }
+        else if (error != std::errc::no_such_file_or_directory) matchError_ = error.message();
+    }
+    if (!matchSummary_.empty()) StatusLine(editor::Health::Unknown, "Fixed opponent", matchSummary_.c_str());
+    else if (!matchError_.empty())
+        StatusLine(editor::Health::Watch, "The last match cannot be read. Evaluate again.", matchError_.c_str());
 }
 
 void EvaluationView::DrawCampaigns(std::vector<runtime::EvaluationRecord const*> const& campaigns)

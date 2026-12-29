@@ -9,6 +9,7 @@
  *        snapshot, Flip A/B on two), and "Try another input" on a recording of Pong.
  */
 #include "time_machine_view.hpp"
+#include "competition_panel.hpp"
 #include "view_layout.hpp"
 
 #include "ppokit/artifacts/sha256.hpp"
@@ -176,6 +177,85 @@ std::string Joined(Arguments const& arguments)
     return text;
 }
 
+/** Render the actual panel without ImGui logging automatically opening its trees. */
+std::string CompetitionFrame(schema::Project const& project, studio::CompetitionPanel& panel, bool advanced = false)
+{
+    ImGui::NewFrame();
+    ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
+    ImGui::Begin("launch", nullptr, ImGuiWindowFlags_NoDecoration);
+    if (advanced) ImGui::GetStateStorage()->SetInt(ImGui::GetID("Advanced"), 1);
+    ImGui::LogToBuffer(0);
+    panel.Draw(project);
+    std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+    ImGui::LogFinish();
+    ImGui::End();
+    ImGui::Render();
+    return text;
+}
+
+void SelfPlayOptions(fs::path const& root)
+{
+    schema::Project project;
+    project.root = root / "competition";
+    project.program.train = schema::ProjectCommandLine{"", {"train"}};
+    project.environmentLibrary = "unbuilt_game";
+    studio::CompetitionPanel missing;
+    Check(!Has(CompetitionFrame(project, missing), "Self-play"), "a missing game cannot advertise self-play");
+#ifdef PPOKIT_DUEL_ENVIRONMENT
+    project.environmentLibrary = PPOKIT_PONG_ENVIRONMENT;
+    studio::CompetitionPanel pong;
+    Check(!Has(CompetitionFrame(project, pong), "Self-play"), "Pong has no opponent interface");
+    project.environmentLibrary = PPOKIT_DUEL_ENVIRONMENT;
+    studio::CompetitionPanel withoutPlan;
+    Check(Has(CompetitionFrame(project, withoutPlan), "Train against frozen opponents"),
+        "a capable game offers self-play before a competition plan exists");
+    Arguments added{"train", "--competition", "matches.json"};
+    withoutPlan.Apply(schema::ProjectCommand::Train, added);
+    Check(added == Arguments{"train", "--competition", "matches.json"},
+        "opening the panel does not remove a plan added externally to project.json");
+#endif
+    project.environmentLibrary = "unbuilt_game";
+    project.program.train->arguments = {"train", "--competition", "matches.json"};
+    studio::CompetitionPanel newPlan;
+    std::string const pending = CompetitionFrame(project, newPlan);
+    Check(Has(pending, "Train against frozen opponents") && Has(pending, "Evaluation opponent")
+            && Has(pending, "Advanced") && Has(pending, "Unsaved") && !Has(pending, "Snapshot every")
+            && !Has(pending, "Save self-play settings") && !Has(pending, "Duel"),
+        "a declared plan stays accessible without the library, with unsaved state outside Advanced: " + pending);
+    WriteText(project.root / "matches.json", runtime::CompetitionText({}));
+    nlohmann::json const record{{"wins", 5}, {"draws", 2}, {"losses", 1}};
+    nlohmann::json const state{{"schema", "ppokit.run-training-state/1"}, {"environment", ""},
+        {"competition", {{"total", record}, {"script", record}, {"history", nlohmann::json::array()}}}};
+    WriteText(project.Checkpoints() / "generation.json", nlohmann::json{{"state", state.dump()}}.dump());
+    studio::CompetitionPanel existingPlan;
+    std::string const saved = CompetitionFrame(project, existingPlan);
+    Check(Has(saved, "5 / 2 / 1") && !Has(saved, "Unsaved") && !Has(saved, "Script share"),
+        "the scores appear without opening Advanced or pressing Refresh: " + saved);
+    std::string const open = CompetitionFrame(project, existingPlan, true);
+    Check(Has(open, "Snapshot every") && Has(open, "Policies kept") && Has(open, "Script share")
+            && Has(open, "Script name") && Has(open, "Save self-play settings") && !Has(open, "Duel"),
+        "Advanced holds the settings and save action for all games: " + open);
+    Arguments removed{"train", "--resume"};
+    existingPlan.Apply(schema::ProjectCommand::Train, removed);
+    Check(removed == Arguments{"train", "--resume"},
+        "opening the panel does not reinstate a plan removed externally from project.json");
+
+    auto const activate = [&](char const* label) {
+        ImGui::ActivateItemByID(ImHashStr(label, 0, ImHashStr("launch")));
+        return CompetitionFrame(project, existingPlan, true);
+    };
+    activate("Train against frozen opponents");
+    auto arguments = project.program.train->arguments;
+    existingPlan.Apply(schema::ProjectCommand::Train, arguments);
+    Check(arguments == Arguments{"train"}, "unchecking self-play explicitly removes the plan");
+    activate("Train against frozen opponents");
+    existingPlan.Apply(schema::ProjectCommand::Train, arguments);
+    Check(arguments == project.program.train->arguments, "checking self-play explicitly adds the selected plan");
+    WriteText(project.root / "matches.json", runtime::CompetitionText({}) + "\n");
+    Check(Has(activate("Save self-play settings"), "Settings changed on disk"),
+        "a file edited externally cannot be overwritten without reloading");
+}
+
 void LaunchArguments()
 {
     Arguments const manifest = {"train", "--project", "p"};
@@ -282,6 +362,38 @@ void ProbeArguments()
             std::string("reload clears the probe override for ") + reason);
     };
     reload(project, 3, "a MAPPO task");
+    settings.recordTeam = true;
+    settings.teamEvery = 3;
+    std::copy_n("lead,wing,wing", 15, settings.teamRoles.data());
+    std::copy_n("A,B,C", 6, settings.teamIdentities.data());
+    Check(Joined(settings.Arguments(Command::Train, train)) ==
+            "train --project p --team-diagnostics-every 3 --team-roles lead,wing,wing --team-identities A,B,C"
+            && settings.Arguments(Command::Evaluate, eval) == eval, "team diagnostics are for training only");
+    settings.ConfigureProbes(project, 2);
+    settings.recordTeam = true;
+    auto invalidLabels = [&](char const* roles, char const* identities, char const* field) {
+        std::copy_n(roles, std::string(roles).size() + 1, settings.teamRoles.data());
+        std::copy_n(identities, std::string(identities).size() + 1, settings.teamIdentities.data());
+        try { (void)settings.Arguments(Command::Train, train); }
+        catch (std::exception const& error) { return Has(error.what(), field); }
+        return false;
+    };
+    Check(invalidLabels("lead,wing,wing", "A,B", "Roles"), "three roles do not fit a two-agent team");
+    Check(invalidLabels("lead,wing", "A,A", "Identities"), "point to the duplicate identities before launch");
+    Check(invalidLabels("lead, wing", "", "Roles"), "explain invalid spaces in the Roles field");
+    Check(!invalidLabels("wing,wing", "A,B", "") &&
+            Joined(settings.Arguments(Command::Train, train)) ==
+                "train --project p --team-diagnostics-every 3 --team-roles wing,wing --team-identities A,B",
+        "two agents may share one role");
+    settings.ConfigureProbes(project, 256);
+    settings.recordTeam = true;
+    Check(settings.teamRoles.size() >= 256 * 65 && settings.teamIdentities.size() >= 256 * 65,
+        "the largest supported team can enter 64 characters per slot without truncation");
+    Check(Joined(settings.Arguments(Command::Train, train)) == "train --project p --team-diagnostics-every 3",
+        "changing the team size clears the labels and recording needs no labels");
+    settings.ConfigureProbes(project, 1);
+    Check(!settings.recordTeam && settings.Arguments(Command::Train, train) == train,
+        "a new single-agent task clears team diagnostics");
     reload(project, 0, "an unavailable task");
     auto custom = project;
     custom.networkLibrary = "external_network";
@@ -648,6 +760,7 @@ int Run()
     fs::path const root = fs::temp_directory_path() / "ppokit_time_machine_view";
     fs::remove_all(root);
     LaunchArguments();
+    SelfPlayOptions(root);
     ProbeArguments();
     Requests(root);
     Models(root);

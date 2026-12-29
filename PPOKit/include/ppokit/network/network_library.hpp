@@ -295,6 +295,10 @@ public:
     void RestartEpisode();
     PpokitUpdateStatistics Statistics() const;
     PpokitTeamSettings Settings() const;
+    /** Absolute update interval. Static slot labels are optional comma-separated lists. */
+    void SetDiagnostics(std::uint32_t every, std::string const& roles = {}, std::string const& identities = {});
+    /** The last sampled update as JSON, empty before a sample or on an unsampled update. */
+    std::string Diagnostics() const;
     /** @brief Probes of the last update, actor's then critic's (empty when it was not probed). */
     std::vector<PpokitBlockProbe> Probes() const;
     /** @brief Empty paths skip a file. */

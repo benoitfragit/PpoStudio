@@ -18,6 +18,7 @@
 #pragma once
 
 #include "evaluation_view.hpp"
+#include "export_panel.hpp"
 #include "graph_editor_view.hpp"
 #include "overview_view.hpp"
 #include "scenario_view.hpp"
@@ -741,6 +742,7 @@ private:
     std::unique_ptr<TrainSettingsView> training_;
     /** @brief The suites of eval/, once task.json reads (their metrics come from it). */
     std::unique_ptr<EvaluationView> evaluation_;
+    std::unique_ptr<ExportPanel> exportPanel_;
     std::unique_ptr<TrainingDashboardView> dashboard_;
     /** @brief The Overview as last read, and when: it is read again after OverviewPeriod. */
     OverviewModel overview_;

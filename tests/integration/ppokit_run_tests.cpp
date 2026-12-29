@@ -1628,6 +1628,18 @@ void RunState(fs::path const& root)
     Check(former.code == 0 && Contains(former.output, "No environment state saved with this checkpoint")
             && SavedStates(project).count(2) == 1,
         "a checkpoint saved without a state resumes, and its next save has one: " + former.output);
+
+    // Before the runner envelope, the single environment owned every key in the published text.
+    for (auto const* name : {"generation.json", "environment_state/2.json"})
+    {
+        auto const file = project / "checkpoints" / name;
+        auto record = ReadJson(file);
+        record["state"] = R"({"competition":"season-1"})";
+        WriteJson(file, record);
+    }
+    Outcome const legacy = Run("train --resume --updates 1" + at);
+    Check(legacy.code == 0 && SavedStates(project).count(3) == 1,
+        "an opaque environment state can name a competition without enabling self-play: " + legacy.output);
 }
 
 /**
@@ -3596,6 +3608,30 @@ void TeamOnSeveralEnvironments(fs::path const& root)
     if (first.code != 0 || second.code != 0) return;
     Check(SameRun(oneThread, threads), "a team's run does not depend on the number of threads");
     RefuseUnsupportedProbes(oneThread);
+    fs::path const sampled = MakeTeamGraphProject(root / "team-diagnostics", 2);
+    std::string const at = " --project \"" + sampled.string() + "\"";
+    auto const refusedLabels = Run("train --updates 1 --team-diagnostics-every 1 --team-roles left,right" + at);
+    Check(refusedLabels.code != 0 && !fs::exists(sampled / "checkpoints" / "metrics.jsonl"),
+        "wrong number of roles rejected before the journal");
+    auto const measured = Run("train --updates 6 --fresh --threads 2 --team-diagnostics-every 2"
+        " --team-roles lead,wing,wing --team-identities alpha,bravo,charlie" + at);
+    Check(measured.code == 0, "CLI team diagnostics: " + measured.output);
+    if (measured.code == 0)
+    {
+        auto const observed = ppokit::runtime::LoadRunLog(sampled / "checkpoints" / "metrics.jsonl");
+        Check(observed.updates.size() == 6, "sampled run retains every update");
+        for (auto const& update : observed.updates)
+        {
+            Check(bool(update.team) == (update.update % 2 == 0), "diagnostics sampled only at absolute multiples");
+            if (update.team)
+                Check(update.team->slots.size() == 3 && update.team->slots.front().identity == "alpha"
+                        && update.team->roles.size() == 2, "labels survive CLI and journal");
+        }
+        for (char const* name : {"policy.ppokit", "latest.ppokit"})
+            Check(CheckpointWithoutDate(oneThread / "checkpoints" / name) ==
+                    CheckpointWithoutDate(sampled / "checkpoints" / name),
+                "threaded MAPPO diagnostics preserve the baseline checkpoint");
+    }
     auto const log = ppokit::runtime::LoadRunLog(oneThread / "checkpoints" / "metrics.jsonl");
     Check(log.updates.size() == 6 && log.updates.front().rewards.steps > 0,
         "the journal of a team on several environments has its updates");

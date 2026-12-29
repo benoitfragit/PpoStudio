@@ -13,8 +13,7 @@
  *   "promotion": { "source": "episode", "metric": "success", "window": 50, "threshold": 0.8 } }
  * @endcode
  *
- * The Studio changes the numbers and the switches of a payload and the numbers of a
- * promotion; names, lists of stages and everything else stay with the file. Before a changed
+ * The scalar fields here complement structural operations in curriculum_builder.hpp. Before a changed
  * file replaces the one of the project it is read by the reader of ppokit-run and compared
  * with what task.json lets a stage set, so that a Train never starts on a file it refuses.
  * No GUI.
@@ -117,6 +116,10 @@ StageValueShape ShapeOfStageValue(schema::TaskSchema const& task, std::string co
  */
 std::string CurriculumFileProblem(std::filesystem::path const& file, schema::TaskSchema const& task,
     SettingsJson const* saved = nullptr);
+
+/** @brief The task checks of CurriculumFileProblem, also applied before saving a draft. */
+std::string CurriculumPlanProblem(runtime::OrchestrationPlan const& plan, schema::TaskSchema const& task,
+    SettingsJson const* saved);
 
 /** @brief What the curriculum progress saved with a training means for a Train that continues it. */
 struct CurriculumResume final

@@ -1236,10 +1236,11 @@ void TrainingDashboardView::DrawStatistics(std::vector<editor::Series const*> co
 
 void TrainingDashboardView::DrawProbes()
 {
+    bool const team = DrawTeamDiagnostics();
     std::vector<std::string> const networks = editor::ProbeNetworks(*log_);
     if (networks.empty())
     {
-        DrawNoProbes();
+        if (!team) DrawNoProbes();
         return;
     }
     probeNetwork_ = std::min(probeNetwork_, networks.size() - 1);
@@ -1282,7 +1283,7 @@ void TrainingDashboardView::DrawNoProbes() const
     double const every = SettingOf(*log_, "probe_every").value_or(0.0);
     MutedWrapped("No block measurements in this run yet. They show which layers saturate or stop learning.");
     MutedWrapped("To record them, train again after one change. One agent: Launch settings > Probes. "
-                 "A team: Training settings > Probe the network blocks.");
+                 "A team: Training settings > Probe the network blocks, or Launch settings > MAPPO diagnostics.");
     if (every > 0.0)
     {
         char text[128];
