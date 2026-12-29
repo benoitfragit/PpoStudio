@@ -109,6 +109,8 @@ private:
     void DrawSuiteTabs();
     /** @brief The BEST, the last evaluation on demand and the campaigns of the journal, latest first. */
     void DrawResults(editor::EditableSuite const& suite, runtime::RunLog const* journal);
+    /** @brief Match scores are independent of ordinary evaluation and BEST selection. */
+    void DrawFixedOpponent(std::string const& suite);
     /** @brief The table of campaigns, the latest ones or all of them. */
     void DrawCampaigns(std::vector<runtime::EvaluationRecord const*> const& campaigns);
     /** @brief One campaign: its update, the value of each condition, its goal, its result. */
@@ -184,6 +186,9 @@ private:
     std::filesystem::file_time_type evaluationTime_{};
     std::optional<eval::SavedEvaluation> savedEvaluation_;
     std::string evaluationError_;
+    std::filesystem::path matchFile_;
+    std::filesystem::file_time_type matchTime_{};
+    std::string matchSummary_, matchError_;
     std::vector<std::filesystem::path> latestFiles_;
     /** @brief What the origin was read from, so that a policy is hashed again only once it changed. */
     std::vector<std::filesystem::file_time_type> originTimes_;
