@@ -516,6 +516,65 @@ void NormalizedCriticIsRecordedInReturnUnits()
         "value normalization: the recorded value is in the unit of the returns, not the critic's scale");
 }
 
+/** @brief Columns chosen in a set, presence dropped, in the actor and the critic: trained, saved, X-rayed. */
+void ShadowOfAPolicyThatSelectsColumnsOfASet()
+{
+    std::filesystem::path const root = Folder("set_columns_project");
+    WriteText(root / "task.json", R"({
+      "schema": "ppokit.task/1", "name": "columns", "namespace": "ppokit::tests::columns",
+      "observation": { "own": { "fields": ["north", "east"] },
+                       "tracks": { "set": { "capacity": 4, "features": 5, "mask": "last" } } },
+      "actions": { "move": { "head": "gaussian", "names": ["vx", "vy"], "bounds": [-1, 1], "map": "clip" } },
+      "rewards": { "Goal": { "label": "Goal" } }
+    })");
+    WriteText(root / "network.json", R"({
+      "schema": "ppokit.graph/2",
+      "actor": {
+        "nodes": { "own": { "type": "input", "from": "observation.own" },
+                   "tracks": { "type": "input", "from": "observation.tracks" },
+                   "columns": { "type": "select", "indices": [3, 0] },
+                   "encoded": { "type": "entity_encoder", "width": 6, "activation": "tanh" },
+                   "pooled": { "type": "masked_pool", "mode": "mean" },
+                   "joined": { "type": "concat" },
+                   "move": { "type": "gaussian_head" } },
+        "edges": [ ["tracks", "columns"], ["columns", "encoded"], ["encoded", "pooled"], ["own", "joined.in1"],
+                   ["pooled", "joined.in2"], ["joined", "move"] ]
+      },
+      "critic": {
+        "nodes": { "tracks": { "type": "input", "from": "observation.tracks" },
+                   "columns": { "type": "select", "indices": [1] },
+                   "pooled": { "type": "masked_pool", "mode": "max" },
+                   "value": { "type": "value" } },
+        "edges": [ ["tracks", "columns"], ["columns", "pooled"], ["pooled", "value"] ]
+      }
+    })");
+    TestProject const project(root);
+    std::filesystem::path const folder = Folder("set_columns");
+    TrainedSingle trained(project, folder);
+
+    auto const library = network::NetworkLibrary::Open(PPOKIT_SHARED_GRAPH_NETWORK, {}, &project.task);
+    network::Policy policy(library, project.root, trained.policy);
+    tools::XrayProbe probe(project.Setup(trained.policy, trained.training));
+    policy.StartEpisode();
+    probe.StartEpisode(0);
+    bool same = probe.Header().hasValue;
+    for (std::size_t step = 0; step < EpisodeSteps; ++step)
+    {
+        std::vector<float> const observation = ObservationAt(40 + step, project.task.observation.size);
+        std::array<float, 2> action{};
+        policy.Act(observation.data(), action.data(), true);
+        probe.Decide(observation.data(), nullptr, action.data());
+        same = same && SameBits(probe.ShadowActions(), action.data(), 2)
+            && probe.Rows()[probe.Layout().Value()] == static_cast<float>(trained.learner.Value(observation.data()));
+        double const reward = 1.0;
+        bool const last = step + 1 == EpisodeSteps;
+        probe.Close(&reward, &reward, last ? runtime::StepEnd::Truncated : runtime::StepEnd::Running,
+            ObservationAt(41 + step, project.task.observation.size).data(), nullptr);
+    }
+    Check(same && probe.Verified() && probe.Mismatches() == 0,
+        "select of a set: the X-ray of a trained policy is verified, with the learner's own values");
+}
+
 /** @brief The pong project: a categorical action, probabilities that sum to 1. */
 void ShadowOfACategoricalPolicy()
 {
@@ -1370,6 +1429,7 @@ int main()
         ShadowOfAGaussianPolicy();
         ValueNeedsAMatchingTrainingArtifact();
         NormalizedCriticIsRecordedInReturnUnits();
+        ShadowOfAPolicyThatSelectsColumnsOfASet();
         ShadowOfACategoricalPolicy();
         ControlledPaddleShift();
         ShadowOfAPolicyWithMemory(false);

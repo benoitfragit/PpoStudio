@@ -9,6 +9,7 @@
  * parser as training, so the status line says exactly whether the graph will train.
  *
  * Gestures:
+ * - "Team critic", beside the critic of a team, opens what this critic sees (team_critic_panel.hpp).
  * - "+ Add block" opens and closes the Blocks panel; a block is dragged from it onto the
  *   canvas, or onto a wire to be inserted between the two blocks the wire joins.
  * - Dragging from a pin to another pin wires (the dashed "+" pin of a concatenation adds a
@@ -23,6 +24,9 @@
  * uses raylib, the tests run it headless.
  */
 #pragma once
+
+#include "select_panel.hpp"
+#include "team_critic_panel.hpp"
 
 #include "ppokit/editor/file_texts.hpp"
 #include "ppokit/editor/graph_document.hpp"
@@ -153,7 +157,11 @@ public:
     editor::GraphDocument const& Document() const noexcept { return document_; }
     editor::Validation const& LastValidation() const noexcept { return validation_; }
     /** @brief Validates the network again: a library it names may have been built since. */
-    void Revalidate() { validation_ = document_.Validate(task_); }
+    void Revalidate()
+    {
+        validation_ = document_.Validate(task_);
+        teamForm_.reset();
+    }
     /**
      * @brief What keeps the network from training, as a sentence ("Block gru_1, in: input port
      *        is not wired."); empty when it validates.
@@ -178,12 +186,20 @@ public:
         None,
         Blocks,
         Settings,
+        /** @brief What the critic of a team sees (the "team_critic" section). */
+        Team,
     };
     Panel ShownPanel() const noexcept;
     /** @brief The block whose settings the panel shows; empty unless ShownPanel is Settings. */
     std::string SettingsNode() const;
     /** @brief Opens the Blocks panel, or closes the panel when it shows the Blocks: the "+ Add block" button. */
     void ToggleBlocksPanel();
+    /** @brief Shows the critic and what it sees of the team, or closes the panel when it shows it: the "Team critic" button. */
+    void ToggleTeamPanel();
+    /** @brief The fields of the Team critic panel, for headless input tests. */
+    TeamCriticPanel const& TeamPanel() const noexcept { return teamPanel_; }
+    /** @brief The choice by name of the Select block shown, for headless input tests. */
+    SelectPanel& SelectionPanel() noexcept { return selectPanel_; }
     /** @brief Shows the settings of a block in the panel, as a double-click on it would. */
     void OpenSettings(std::string name);
     /**
@@ -238,6 +254,7 @@ public:
         ImVec2 back{};
         ImVec2 close{};
         ImVec2 useFile{};
+        ImVec2 teamCritic{};
     };
     Hotspots const& LastHotspots() const noexcept { return hotspots_; }
 
@@ -273,7 +290,7 @@ private:
         bool output = false;
     };
 
-    /** @brief One page of the panel: the Blocks, or the settings of a block. */
+    /** @brief One page of the panel: the Blocks, the settings of a block, or the team critic. */
     struct PanelPage final
     {
         Panel kind = Panel::Blocks;
@@ -309,6 +326,8 @@ private:
     void DrawMiniBlock(BlockOffer const& offer, std::size_t index);
     /** @brief The settings of the block of the page shown. */
     void DrawSettingsPage(PanelPage const& page);
+    /** @brief What the critic of a team sees, and the choices of its fields. */
+    void DrawTeamPage();
     /** @brief The page the panel shows, after the pages of removed blocks are dropped; null when closed. */
     PanelPage const* CurrentPage();
     /** @brief Whether the block of a settings page still exists. */
@@ -329,6 +348,8 @@ private:
     /** @brief The node `name` of the network shown, or null. */
     editor::EditorNode const* FindNode(std::string const& name) const;
     void DrawParameters(editor::EditorNode const& node);
+    /** @brief What a Select block keeps: by name when task.json names its input, by number otherwise. */
+    void DrawSelection(editor::EditorNode const& node);
     /** @brief Activation of a layer (dense, mlp, entity encoder, convolution). */
     void DrawActivation(editor::EditorNode const& node);
     /** @brief Step buttons of a whole-number field (click, Ctrl + click) and the largest value it applies. */
@@ -514,6 +535,10 @@ private:
     std::optional<std::size_t> wireSelectRequest_;
     /** @brief Pages of the panel: the last one is shown, the ones before are where Back returns. */
     std::vector<PanelPage> pages_;
+    TeamCriticPanel teamPanel_;
+    SelectPanel selectPanel_;
+    /** @brief The choices of the Team critic panel, read when it is drawn after a change. */
+    std::optional<editor::TeamCriticForm> teamForm_;
     /** @brief Search text, folded families and scroll of the Blocks page: kept while the settings are shown. */
     std::array<char, 64> blockSearch_{};
     std::set<std::string> collapsedCategories_{"Custom"};
@@ -536,7 +561,8 @@ private:
     /** @brief The file of another program the Save of the page has just refused to overwrite. */
     std::optional<editor::FileTexts> refused_;
     std::array<char, 64> renameBuffer_{};
-    std::array<char, 256> indicesBuffer_{};
+    /** @brief Long enough for the numbers of thousands of values: a shorter one cut the list it shows. */
+    std::array<char, 32768> indicesBuffer_{};
     /** @brief A number typed in the inspector and not applied yet: its field is still being edited. */
     struct PendingNumber final
     {

@@ -15,7 +15,9 @@ add_library(ppokit_editor STATIC
     project/algorithm_readiness.cpp
     project/task_actions.cpp
     project/task_rewards.cpp
+    documents/feature_names.cpp
     documents/graph_document.cpp
+    documents/team_critic.cpp
     documents/evaluation_document.cpp
     documents/timeline_document.cpp
     documents/tune_document.cpp

@@ -89,6 +89,20 @@ target_compile_definitions(PPOKitGraphDocumentTests PRIVATE
 add_dependencies(PPOKitGraphDocumentTests ppokit_test_components)
 add_test(NAME PPOKitGraphDocumentTests COMMAND PPOKitGraphDocumentTests)
 
+# The names of the values a Select block chooses from.
+add_executable(PPOKitFeatureNamesTests editor/documents/feature_names_tests.cpp)
+target_link_libraries(PPOKitFeatureNamesTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitFeatureNamesTests COMMAND PPOKitFeatureNamesTests)
+
+# The "team_critic" section made by choices: the same file and the same identity as written by hand.
+add_executable(PPOKitTeamCriticTests editor/documents/team_critic_tests.cpp)
+target_link_libraries(PPOKitTeamCriticTests PRIVATE PPOKit::Editor)
+target_compile_definitions(PPOKitTeamCriticTests PRIVATE
+    PPOKIT_CORRIDOR_TASK="${_fixtures}/corridor/task.json"
+    PPOKIT_TEAM_GRAPH_PROJECT="${_fixtures}/team_graph"
+    PPOKIT_STARTEAM_PROJECT="${PROJECT_SOURCE_DIR}/examples/starteam")
+add_test(NAME PPOKitTeamCriticTests COMMAND PPOKitTeamCriticTests)
+
 if (PPOSTUDIO_BUILD_DESKTOP)
     add_subdirectory(ui)
 endif()
