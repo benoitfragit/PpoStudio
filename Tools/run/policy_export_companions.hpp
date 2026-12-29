@@ -18,6 +18,10 @@ namespace ppokit::tools::detail {
 /** @brief One deterministic decision of the training library; `newEpisode` clears its memory first. */
 using Decide = std::function<void(float const* observation, float* action, bool newEpisode)>;
 
+/** @brief Load once through the native learner for either export. All references expire on return. */
+using VisitPolicy = std::function<void(PolicyExportModel const&, Decide const&)>;
+void WithLoadedPolicy(PolicyExportSetup const& setup, VisitPolicy const& visit);
+
 /** @brief Decisions of the training library that the test of the header replays. */
 struct PolicyTestSequence final
 {

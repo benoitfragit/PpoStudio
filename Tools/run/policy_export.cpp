@@ -1962,7 +1962,7 @@ PolicyExportFiles FilesOf(PolicyExportModel const& model, std::string const& hea
     return files;
 }
 
-PolicyExportFiles ExportTeam(PolicyExportSetup const& setup, std::string const& headerName)
+void VisitTeam(PolicyExportSetup const& setup, detail::VisitPolicy const& visit)
 {
     graph::TeamGraphLearner learner(*setup.task, *setup.graphs, core::InferenceSettings(setup.settings),
         ExportTeamSteps, 1, setup.sequenceLength);
@@ -1978,7 +1978,7 @@ PolicyExportFiles ExportTeam(PolicyExportSetup const& setup, std::string const& 
     std::vector<float> actions(agents * setup.task->actionSize);
     std::vector<std::uint8_t> available(agents, 0);
     available[0] = 1;
-    return FilesOf(model, headerName, [&](float const* observation, float* action, bool newEpisode) {
+    visit(model, [&](float const* observation, float* action, bool newEpisode) {
         if (newEpisode)
         {
             learner.StartEpisodes();
@@ -1999,7 +1999,7 @@ PolicyExportFiles ExportTeam(PolicyExportSetup const& setup, std::string const& 
     });
 }
 
-PolicyExportFiles ExportSingle(PolicyExportSetup const& setup, std::string const& headerName)
+void VisitSingle(PolicyExportSetup const& setup, detail::VisitPolicy const& visit)
 {
     graph::PolicyLayout layout = schema::MakePolicyLayout(*setup.graphs, *setup.task);
     PolicyExportModel model = ModelOf(setup);
@@ -2012,7 +2012,7 @@ PolicyExportFiles ExportSingle(PolicyExportSetup const& setup, std::string const
     learner.LoadPolicy(setup.policyFile, schema::ArtifactIdentityOf(*setup.task, *setup.graphs));
     model.graph = &learner.Actor();
     model.normalizer = &learner.ObservationStatistics();
-    return FilesOf(model, headerName, [&learner](float const* observation, float* action, bool newEpisode) {
+    visit(model, [&learner](float const* observation, float* action, bool newEpisode) {
         if (newEpisode)
         {
             learner.StartEpisodes();
@@ -2153,7 +2153,7 @@ std::string GeneratePolicyHeader(PolicyExportModel const& model)
     return HeaderWriter(model).Write();
 }
 
-PolicyExportFiles ExportPolicy(PolicyExportSetup const& setup, std::string const& headerName)
+void detail::WithLoadedPolicy(PolicyExportSetup const& setup, VisitPolicy const& visit)
 {
     if (setup.task == nullptr || setup.graphs == nullptr)
     {
@@ -2161,7 +2161,17 @@ PolicyExportFiles ExportPolicy(PolicyExportSetup const& setup, std::string const
     }
     RequirePrefix(setup.prefix);
     RequireExportable(setup.graphs->actor);
-    return setup.task->maximumAgents > 1 ? ExportTeam(setup, headerName) : ExportSingle(setup, headerName);
+    if (setup.task->maximumAgents > 1) VisitTeam(setup, visit);
+    else VisitSingle(setup, visit);
+}
+
+PolicyExportFiles ExportPolicy(PolicyExportSetup const& setup, std::string const& headerName)
+{
+    PolicyExportFiles files;
+    detail::WithLoadedPolicy(setup, [&](PolicyExportModel const& model, detail::Decide const& decide) {
+        files = FilesOf(model, headerName, decide);
+    });
+    return files;
 }
 
 std::string ExportPolicyHeader(PolicyExportSetup const& setup)

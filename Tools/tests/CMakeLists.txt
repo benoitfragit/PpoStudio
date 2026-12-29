@@ -52,3 +52,19 @@ target_compile_definitions(PPOKitPolicyExportTests PRIVATE
     PPOKIT_ATTENTION_TASK="${_fixtures}/blue_patrol/task.json"
     PPOKIT_ATTENTION_GRAPH="${_fixtures}/blue_attention/graph.json")
 add_test(NAME PPOKitPolicyExportTests COMMAND PPOKitPolicyExportTests)
+
+add_executable(PPOKitOnnxExternalTests export/onnx_external_tests.cpp)
+target_link_libraries(PPOKitOnnxExternalTests PRIVATE PPOKit::PolicyExport)
+add_test(NAME PPOKitOnnxExternalTests COMMAND PPOKitOnnxExternalTests)
+
+# Optional development oracle only. The product and the normal C++ suite do not depend on Python packages.
+if(Python3_FOUND)
+    execute_process(COMMAND "${Python3_EXECUTABLE}" -c
+        "import sys; from importlib.util import find_spec; sys.exit(0 if all(find_spec(m) for m in ['numpy', 'onnx', 'onnxruntime']) else 1)"
+        RESULT_VARIABLE _onnx_oracle)
+    if(_onnx_oracle EQUAL 0)
+        add_test(NAME PPOKitOnnxParity COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/export/onnx_parity.py")
+        set_tests_properties(PPOKitPolicyExportTests PROPERTIES FIXTURES_SETUP OnnxExamples)
+        set_tests_properties(PPOKitOnnxParity PROPERTIES FIXTURES_REQUIRED OnnxExamples)
+    endif()
+endif()

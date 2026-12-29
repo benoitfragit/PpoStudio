@@ -21,6 +21,7 @@
  * report. Without a C compiler or without cppcheck, that part is skipped with a message.
  */
 #include "ppokit/tools/policy_export.hpp"
+#include "../../run/onnx_exchange.hpp"
 
 #include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/graph/graph_learner.hpp"
@@ -523,6 +524,53 @@ bool Varies(std::vector<float> const& actions, std::size_t actionSize)
     return false;
 }
 
+// The exact same observations and native decisions also serve as the independent
+// ONNX Runtime oracle (onnx_parity.py). Normal CTest needs no ONNX installation.
+void ProveOnnx(std::string const& name, TestProject const& project, fs::path const& policy,
+    std::vector<float> const& observations, std::vector<float> const& expected)
+{
+    auto const folder = policy.parent_path();
+    auto const setup = project.Setup(policy, "policy");
+    auto const model = folder / "actor.onnx";
+    auto const restored = folder / "restored.ppokit";
+    tools::onnx::Export(setup, model);
+    tools::onnx::Import(setup, model, restored);
+    Check(TextOf(policy) == TextOf(restored), name + ": ONNX restores the exact original bytes");
+    WriteFloats(folder / "onnx_input.bin", observations);
+    WriteFloats(folder / "onnx_action.bin", expected);
+    WriteText(folder / "reset.txt", std::to_string(EpisodeSteps));
+
+    if (name != "reach") return;
+    auto const changedModel = folder / "changed.onnx";
+    bool changedRefused = false;
+    try { tools::onnx::Export(setup, changedModel, std::string(64, '0')); }
+    catch (tools::PolicyExportError const&) { changedRefused = true; }
+    Check(changedRefused && !fs::exists(changedModel), "a new publication cannot replace the selected bytes");
+    auto const refuse = [&](std::string const& label, std::string const& bytes) {
+        auto const bad = folder / "damaged.onnx";
+        WriteText(bad, bytes);
+        auto const output = folder / "damaged.ppokit";
+        bool refused = false;
+        try { tools::onnx::Import(setup, bad, output); }
+        catch (std::exception const&) { refused = true; }
+        Check(refused && !fs::exists(output), "ONNX import leaves no file for " + label);
+    };
+    auto const bytes = TextOf(model);
+    auto changed = bytes;
+    changed.at(changed.find("Gemm")) = 'X';
+    refuse("an edited graph with intact metadata", changed);
+    changed = bytes;
+    changed.at(changed.find(TextOf(policy))) ^= 1;
+    refuse("an edited policy", changed);
+    refuse("truncated metadata", bytes.substr(0, bytes.size() - 1));
+    refuse("overflowing size", std::string(1, '\x3a') + std::string(10, '\xff'));
+    refuse("duplicate model", bytes + bytes);
+    bool replaced = true;
+    try { tools::onnx::Import(setup, model, restored); }
+    catch (std::exception const&) { replaced = false; }
+    Check(!replaced && TextOf(restored) == TextOf(policy), "ONNX import cannot replace an existing policy");
+}
+
 /**
  * @brief Trains, exports, compiles and compares one single-agent policy.
  * @return The text of the generated header.
@@ -546,6 +594,7 @@ std::string ProveSingle(std::string const& name, fs::path const& projectFolder, 
     std::vector<float> const observations = ComparedObservations(project.task.observation.size, shape, ComparedSteps);
     std::vector<float> expected = PlayLibrary(project, policyFile, observations);
     ClipAsTheEnvironment(project.task, expected);
+    ProveOnnx(name, project, policyFile, observations, expected);
     Check(Varies(expected, project.task.actionSize), name + ": the actions of the library depend on the observation");
     if (compiler)
     {
@@ -892,6 +941,7 @@ void AnOverflowDoesNotEnterTheSelfTest(bool compiler)
         }
     }
     learner.SavePolicy(folder / "policy.ppokit", project.Identity());
+    tools::onnx::Export(project.Setup(folder / "policy.ppokit", "overflow"), folder / "actor.onnx");
     tools::PolicyExportFiles const files =
         tools::ExportPolicy(project.Setup(folder / "policy.ppokit", "overflow"), "agent@p@end.h");
     WriteText(folder / "agent@p@end.h", files.header);
@@ -1096,6 +1146,7 @@ std::string ProveTeam(std::string const& name, TestProject const& project, std::
         ComparedObservations(project.task.observation.size, AsDrawn, teamSteps * capacity);
     std::vector<float> expected = PlayTeamLibrary(project, policyFile, observations);
     ClipAsTheEnvironment(project.task, expected);
+    ProveOnnx(name, project, policyFile, observations, expected);
     Check(Varies(expected, project.task.actionSize), name + ": the actions of the library depend on the observation");
     if (compiler)
     {
