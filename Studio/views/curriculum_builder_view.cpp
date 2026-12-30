@@ -117,12 +117,23 @@ bool ScenarioView::ChangeStage(StageEdit edit, std::size_t index, std::string co
 void ScenarioView::DrawStageTools(std::size_t index)
 {
     auto const count = CurriculumStageCount();
-    ImGui::Spacing();
     if (ImGui::Button("Add stage")) { ChangeStage(StageEdit::Add, index); return; }
+    ItemTooltip("Insert a stage after this one, using the task defaults.");
     if (Button("Duplicate")) { ChangeStage(StageEdit::Duplicate, index); return; }
-    if (Button("Earlier", index > 0)) { ChangeStage(StageEdit::Earlier, index); return; }
-    if (Button("Later", index + 1 < count)) { ChangeStage(StageEdit::Later, index); return; }
-    if (Button("Rename"))
+    ItemTooltip("Copy this stage, including its scenario, rule and rehearsal weights.");
+    if (Button("More actions")) ImGui::OpenPopup("Stage actions");
+    bool rename = false, remove = false;
+    if (ImGui::BeginPopup("Stage actions"))
+    {
+        rename = ImGui::MenuItem("Rename");
+        if (ImGui::MenuItem("Earlier", nullptr, false, index > 0)) ChangeStage(StageEdit::Earlier, index);
+        if (ImGui::MenuItem("Later", nullptr, false, index + 1 < count)) ChangeStage(StageEdit::Later, index);
+        ImGui::Separator();
+        remove = ImGui::MenuItem("Delete", nullptr, false, count > 1);
+        ImGui::EndPopup();
+    }
+    // Both dialogs belong to the inspector. The menu closes as soon as an item is chosen.
+    if (rename)
     {
         auto const& name = externalPlan_->stages[index].name;
         std::snprintf(stageName_.data(), stageName_.size(), "%s", name.size() < stageName_.size() ? name.c_str() : "");
@@ -138,10 +149,12 @@ void ScenarioView::DrawStageTools(std::size_t index)
         if (statusIsError_ && !status_.empty()) ImGui::TextWrapped("%s", status_.c_str());
         ImGui::EndPopup();
     }
-    if (Button("Delete", count > 1)) ImGui::OpenPopup("Delete stage");
+    if (remove) ImGui::OpenPopup("Delete stage");
     if (ImGui::BeginPopup("Delete stage"))
     {
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 22.F);
         ImGui::Text("Remove '%s' and its rehearsal weights?", externalPlan_->stages[index].name.c_str());
+        ImGui::PopTextWrapPos();
         if (ImGui::Button("Remove stage"))
         {
             ChangeStage(StageEdit::Remove, index);
@@ -152,11 +165,7 @@ void ScenarioView::DrawStageTools(std::size_t index)
         if (Button("Cancel")) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
-    ImGui::PushID(static_cast<int>(index));
-    if (ImGui::CollapsingHeader("Promotion and evaluation")) DrawStageRuleOptions(index);
-    if (!task_->scenario.empty() && ImGui::CollapsingHeader("Scenario parameters")) DrawStageParameters(index);
-    if (ImGui::CollapsingHeader("Rehearsals")) DrawRehearsals(index);
-    ImGui::PopID();
+    ImGui::Spacing();
 }
 
 void ScenarioView::DrawStageRuleOptions(std::size_t index)
@@ -186,7 +195,7 @@ void ScenarioView::DrawStageRuleOptions(std::size_t index)
         else if (source == "evaluation") rule["suite"] = suites.front();
         else rule["updates"] = 20;
     }
-    if (suites.empty()) HelpMark("To advance by evaluation, save a suite with During training enabled on the Evaluation page.");
+    if (suites.empty()) HelpMark("Under Evaluation > Suite settings, enable During training and save a suite.");
     if (source == "episode")
     {
         std::string metric = rule.value("metric", "");
@@ -205,11 +214,11 @@ void ScenarioView::DrawStageRuleOptions(std::size_t index)
             else rule["metric"] = metric;
         }
         if (metric.empty())
-            HelpMark("Set conditions under Evaluation > Pass if. A suite with no conditions passes on its first run.");
+            HelpMark("Set conditions under Evaluation > Suite settings > Pass if. A suite with no conditions passes on its first run.");
         else if (editor::IsRateMetric(metric))
             HelpMark("Enter the minimum rate above, from 0 to 1. For 80%, enter 0.8.");
         else
-            HelpMark("Enter the minimum value above. For an upper limit, choose Suite passes and set it under Evaluation > Pass if.");
+            HelpMark("Enter the minimum value above. For an upper limit, choose Suite passes and set it under Evaluation > Suite settings > Pass if.");
     }
     bool advance = stage.value("auto_advance", true);
     bool const changedAdvance = ImGui::Checkbox("Advance automatically", &advance);
@@ -233,8 +242,6 @@ void ScenarioView::DrawStageParameters(std::size_t index)
 {
     auto const& stage = externalCurriculum_.at("stages")[index];
     Json payload = stage.value("payload", Json::object());
-    ImGui::TextColored(MutedText, "Values to send");
-    HelpMark("Edit numbers above. Your environment decides whether a range or a single number is valid.");
     for (auto const& parameter : task_->scenario)
     {
         auto const& key = parameter.name;

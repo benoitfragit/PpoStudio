@@ -6,10 +6,9 @@
  * @details One column, from top to bottom:
  * - the header: "Evaluate now", Revert and Save;
  * - one tab per suite, and "+ Add suite";
- * - the results of the selected suite first: its BEST, the last evaluation on demand, then
- *   the campaigns of the training journal, latest first (the conditions in the header, the
- *   values in the cells, "passed" or the first condition that failed in plain words);
- * - its rules, as sentences to fill in: the scenarios played (seeds, episodes per seed),
+ * - Results: on-demand evaluation, training history with recorded conditions and BEST.
+ *   ImPlot adds a curve when present. The table works with ImGui alone.
+ * - Suite settings: the scenarios played (seeds, episodes per seed),
  *   the conditions for a campaign to pass (a metric among the built-in ones and the episode
  *   metrics of task.json, "is at least" or "is at most", a threshold), whether a campaign
  *   runs every N updates during training and the further conditions for the training to be
@@ -107,6 +106,10 @@ public:
     {
         /** @brief The button "+ Add suite". */
         ImVec2 addSuite;
+        ImVec2 results;
+        ImVec2 settings;
+        ImVec2 metricSelector;
+        ImVec2 firstMeasurement;
         ImVec2 firstWatch;
         ImVec2 record;
         ImVec2 exportMenu;
@@ -127,6 +130,8 @@ private:
     void DrawResults(editor::EditableSuite const& suite, runtime::RunLog const* journal);
     /** @brief Match scores are independent of ordinary evaluation and BEST selection. */
     void DrawFixedOpponent(std::string const& suite);
+    /** @brief Latest recorded value and optional curve, independently of edits to the suite. */
+    void DrawTrainingSummary(std::vector<runtime::EvaluationRecord const*> const& campaigns);
     /** @brief The table of campaigns, the latest ones or all of them. */
     void DrawCampaigns(std::vector<runtime::EvaluationRecord const*> const& campaigns);
     /** @brief One campaign: its update, the value of each condition, its goal, its result. */
@@ -188,6 +193,8 @@ private:
     std::string status_;
     bool statusIsError_ = false;
     bool editingAllowed_ = true;
+    bool settingsShown_ = false;
+    std::string historyMetric_;
     bool allCampaignsShown_ = false;
     bool rankingShown_ = false;
     Hotspots hotspots_;
