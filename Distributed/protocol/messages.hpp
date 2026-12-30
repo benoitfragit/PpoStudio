@@ -172,6 +172,8 @@ inline constexpr std::size_t ProgramHeader = 5;
 
 /** @throws MalformedMessage for an empty message or an unknown kind. */
 MessageKind KindOf(Bytes const& message);
+/** @brief Shown, for a log of several lines: its line ends stay. */
+std::string ShownLines(std::string_view text);
 
 Bytes Encode(Introduction const& introduction);
 Bytes Encode(Welcome const& welcome);

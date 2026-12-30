@@ -52,10 +52,14 @@ struct FolderSender::State final
     std::vector<std::uint8_t> buffer;
 };
 
-FolderSender::FolderSender(fs::path folder, KnownFiles const& known) : state_(std::make_unique<State>())
+FolderSender::FolderSender(fs::path folder, KnownFiles const& known, std::function<bool(fs::path const&)> const& leftOut)
+    : state_(std::make_unique<State>())
 {
     state_->folder = std::move(folder);
     state_->manifest = coordinator::ListFiles(state_->folder);
+    std::vector<protocol::ManifestFile>& files = state_->manifest.files;
+    if (leftOut)
+        files.erase(std::remove_if(files.begin(), files.end(), [&](protocol::ManifestFile const& file) { return leftOut(fs::u8path(file.path)); }), files.end());
     for (std::uint32_t index = 0; index < state_->manifest.files.size(); ++index)
         if (known.state_->files.count(state_->manifest.files[index].digest) == 0) state_->sent.push_back(index);
 }
@@ -117,11 +121,23 @@ struct FolderReceiver::State final
         });
     }
 
+    /**
+     * @brief Whether it says which libraries are loaded, or where a run writes: project.json and network.json, which no trial changes.
+     * A path in them may lead anywhere on this computer, or to a share of another one.
+     */
+    static bool NamesPrograms(protocol::ManifestFile const& entry)
+    {
+        std::string name = entry.path.substr(entry.path.rfind('/') + 1);
+        for (char& character : name)
+            if (character >= 'A' && character <= 'Z') character = static_cast<char>(character - 'A' + 'a');
+        return name == "project.json" || name == "network.json";
+    }
+
     /** @brief A folder brings results: the only programs in it are those of the project, that the user of this computer knows. */
     void RequireNoOtherProgram(protocol::ManifestFile const& entry) const
     {
-        if (host::IsData(PathOf(entry), entry.executable) || IsOfTheProject(entry)) return;
-        throw std::runtime_error("'" + entry.path + "' may be a program, which the project does not have: it is refused");
+        if (IsOfTheProject(entry) || (!NamesPrograms(entry) && host::IsData(PathOf(entry), entry.executable))) return;
+        throw std::runtime_error("'" + entry.path + "' may be a program or name one, which the project does not have: it is refused");
     }
 
     static void SetExecutable(fs::path const& path, bool executable)

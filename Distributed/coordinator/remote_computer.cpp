@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <string_view>
 
 namespace ppokit::distributed::coordinator {
 namespace {
@@ -292,3 +293,14 @@ std::shared_ptr<ConnectedComputer> MakeRemoteComputer(std::unique_ptr<transport:
 }
 
 } // namespace ppokit::distributed::coordinator
+
+namespace ppokit::distributed {
+
+std::string ShownText(std::string const& text)
+{
+    // Enough for any reason; a message may be 256 MiB long.
+    constexpr std::size_t Most = 4000;
+    return protocol::ShownLines(std::string_view(text).substr(0, Most));
+}
+
+} // namespace ppokit::distributed

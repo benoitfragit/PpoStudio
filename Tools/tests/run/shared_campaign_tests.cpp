@@ -234,6 +234,8 @@ void LostComputersChangeNothing(SharedFixture& shared)
     Check(shared.Share() == shared.alone && shared.left == 0 && shared.elsewhere == 0, "this computer ends alone");
     shared.Add("PC-Salon", [](tools::PlayedPacket const& played) { return std::vector<Bytes>{Encode(tools::FailedPacket{played.campaign, played.number, "no Python there"})}; });
     Check(shared.Share() == shared.alone && Contains(shared.said, "no Python there"), "what a computer cannot play is played here: " + shared.said);
+    shared.Add("PC-Salon", [](tools::PlayedPacket const& played) { return std::vector<Bytes>{Encode(tools::FailedPacket{played.campaign, played.number, "\x1b[2Jno room"})}; });
+    Check(shared.Share() == shared.alone && Contains(shared.said, "?[2Jno room"), "what it says commands no terminal: " + shared.said);
 }
 
 /** @brief The game fails at a seed: the message is the one of a computer alone, whoever met it first. */
@@ -310,6 +312,8 @@ void MessagesTravelExactly()
     Check(Encode(read) == message && read.groups.at(0).matches == group.matches
             && std::memcmp(read.groups[0].episodes.at(0).metrics.data(), group.episodes[0].metrics.data(), 4 * sizeof(double)) == 0
             && read.groups[0].context->environmentState.size() == 3, "every bit of a result travels");
+    group.context->environmentState = "\xff";
+    Check(!FailureOf([&] { (void)tools::ReadPlayedPacket(Encode(tools::PlayedPacket{7, 8, {group}})); }).empty(), "a state that no report can hold is refused");
     CheckBounds("a result", message, tools::ReadPlayedPacket);
     CheckBounds("a packet", Encode(tools::CampaignPacket{1, 2, {3, 5}}), tools::ReadCampaignPacket);
     CheckBounds("an end", Encode(tools::CampaignOver{1}), tools::ReadCampaignOver);

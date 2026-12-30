@@ -61,6 +61,8 @@ Capitals, spaces and dashes do not matter. Nothing else is typed, whatever the n
 
 The exit code is 0 when it is done, and the error output says what to do otherwise.
 
+What usually holds secrets in the folders sent (`.env`, `.git`, `.ssh`, private keys such as `id_rsa` or `*.pem`...) stays here, and the command says so.
+
 ## Try two computers
 
 `ppokit-run computers check` asks for the code when no computer is there, then, on throw-away copies of the project (without `--project`, the

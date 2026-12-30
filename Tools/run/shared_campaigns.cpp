@@ -328,7 +328,7 @@ private:
             if (KindOfCampaignMessage(*message) == CampaignMessageKind::Failed)
             {
                 FailedPacket const failed = ReadFailedPacket(*message);
-                if (failed.campaign == packet.campaign && failed.number == packet.number) throw std::runtime_error(failed.reason);
+                if (failed.campaign == packet.campaign && failed.number == packet.number) throw std::runtime_error(distributed::ShownText(failed.reason));
                 continue; // Of an evaluation that is over.
             }
             PlayedPacket played = ReadPlayedPacket(*message);

@@ -257,6 +257,8 @@ PlayedPacket ReadPlayedPacket(Bytes const& message)
         {
             CampaignContext context;
             context.environmentState = in.Text();
+            // It goes into the report, which is JSON.
+            if (!distributed::IsUtf8(context.environmentState)) throw std::runtime_error("the state of a game is not a text");
             context.rewardWeights = in.Doubles();
             group.context = std::move(context);
         }

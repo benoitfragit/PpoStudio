@@ -217,6 +217,21 @@ void KnownLibrariesComeAlong(fs::path const& root)
     Check(FilesOf(tools::CopyProject(project, root / "known-copy").folder).size() == 2, "a copy for this computer finds it where it is");
 }
 
+/** @brief What is secret in a project stays on this computer, wherever it lies, and it is said. */
+void SecretsStayHere(fs::path const& root)
+{
+    fs::path const project = MakePair(root / "secret");
+    std::string const plain = FailureOf([&] { (void)tools::PackProject(project, root / "plain-pack"); });
+    for (char const* const secret : {"Mission/.env", "Mission/config/.env.local", "Mission/tools/.git/config", "Mission/tools/server.PEM",
+             "Pilot/.ssh/id_ed25519", "Pilot/config/id_rsa"})
+        Write(root / "secret" / secret, "secret");
+    tools::PackedProject const packed = tools::PackProject(project, root / "secret-pack");
+    auto expected = FilesOf(root / "plain-pack");
+    Check(plain.empty() && FilesOf(packed.folder) == expected, "no secret is packed for another computer, and nothing else is missing");
+    Check(Contains(packed.notes, "Mission/config/.env.local") && Contains(packed.notes, "Pilot/config/id_rsa"), "what stays is said: " + packed.notes);
+    Check(fs::exists(tools::CopyProject(project, root / "secret-copy").folder / "Mission" / ".env"), "a copy on this computer keeps them");
+}
+
 } // namespace
 
 int main()
@@ -230,6 +245,7 @@ int main()
         CompanionsComeAlong(root);
         DeclaredCompanionsAreTheOnes(root);
         NothingFurtherIsCopied(root);
+        SecretsStayHere(root);
         MissingFilesAreNamed(root);
         NamedFilesBesideTheProject(root);
         KnownLibrariesComeAlong(root);

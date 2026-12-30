@@ -51,8 +51,10 @@ struct Folders final
     {
         Write(base / "environment.so", "the library");
         Write(base / "training.json", "{}");
+        Write(base / "project.json", "{\"name\": \"Game\"}");
         Write(trial / "project/environment.so", "the library");
         Write(trial / "project/training.json", "{\"seed\": 2}");
+        Write(trial / "project/project.json", "{\"name\": \"Game\"}");
         Write(trial / "project/checkpoints/latest.ppokit", large);
         Write(trial / "run.log", "");
         Write(trial / fs::u8path(u8"été.txt"), "accents");
@@ -127,6 +129,22 @@ void AFolderThatIsWrongLeavesNothing()
     Check(nothing(), "nothing is written for a path that leaves the folder");
 }
 
+/** @brief What the sender keeps for itself is not even named to the other computer. */
+void AFileMayBeLeftOut()
+{
+    Folders folders;
+    KnownFiles const known(folders.base);
+    Write(folders.trial / "project/.env", "password");
+    FolderSender sender(folders.trial, known, [](fs::path const& path) { return path.filename() == ".env"; });
+    FolderReceiver receiver(folders.arrived, known);
+    while (auto const message = sender.Next())
+    {
+        Check(std::string(message->begin(), message->end()).find(".env") == std::string::npos, "a file left out is not named");
+        receiver.Take(*message);
+    }
+    Check(fs::exists(folders.arrived / "project/training.json") && !fs::exists(folders.arrived / "project/.env"), "the others arrive");
+}
+
 /** @brief The user allowed the programs of the project: a folder of results brings no other, under any name, and does not move them. */
 void AFolderBringsNoProgram()
 {
@@ -139,7 +157,7 @@ void AFolderBringsNoProgram()
         std::vector<Bytes> const messages = Messages(folders.trial, known);
         {
             FolderReceiver receiver(folders.arrived, known);
-            CheckRefused([&] { for (Bytes const& message : messages) receiver.Take(message); }, "may be a program", std::string("the program ") + path);
+            CheckRefused([&] { for (Bytes const& message : messages) receiver.Take(message); }, "may be a program or name one", std::string("the program ") + path);
         }
         Check(!fs::exists(folders.arrived), "nothing is left of a folder with a program");
         fs::remove(file);
@@ -152,6 +170,9 @@ void AFolderBringsNoProgram()
 #if !defined(_WIN32)
     refused("project/notes.txt", "text", true);
 #endif
+    // These name the libraries that are loaded, and project.json where the files of a run are written.
+    refused("project/network.json", "{\"components\": [\"/elsewhere/evil.so\"]}");
+    refused("other/Project.json", "{\"libraries\": {\"environment\": \"//evil/share/game.dll\"}}");
     std::vector<Bytes> const messages = Messages(folders.trial, known);
     FolderReceiver receiver(folders.arrived, known);
     for (Bytes const& message : messages) receiver.Take(message);
@@ -165,5 +186,6 @@ int main()
     AFolderArrivesWhole();
     AFolderThatIsWrongLeavesNothing();
     AFolderBringsNoProgram();
+    AFileMayBeLeftOut();
     return Report("folder");
 }

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <limits>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -105,7 +106,14 @@ public:
     template<typename Value, typename Read>
     std::vector<Value> Each(std::size_t smallest, Read&& read)
     {
+        return Each<Value>(smallest, std::numeric_limits<std::size_t>::max(), read);
+    }
+    /** @brief The same, for at most `most` values: one in memory may be many times larger than in the message. */
+    template<typename Value, typename Read>
+    std::vector<Value> Each(std::size_t smallest, std::size_t most, Read&& read)
+    {
         std::uint64_t const count = Number();
+        if (count > most) throw std::runtime_error("more values than there can be");
         if (count > in_.Left() / smallest) throw std::runtime_error("cut short");
         std::vector<Value> values;
         values.reserve(static_cast<std::size_t>(count));
@@ -156,6 +164,15 @@ CollectionOrder ReadOrderFrom(Reader& in)
     order.snapshots = in.Texts();
     order.pool = in.Each<std::string>(sizeof(std::uint64_t), [&] { return ReadDigest(in); });
     return order;
+}
+
+/** @brief The states of the games, which the training writes in its checkpoints: JSON, that holds only UTF-8. */
+std::vector<std::string> ReadStates(Reader& in)
+{
+    std::vector<std::string> states = in.Texts();
+    for (std::string const& state : states)
+        if (!distributed::IsUtf8(state)) throw std::runtime_error("the state of a game is not a text");
+    return states;
 }
 
 runtime::StepEnd ReadEnd(std::uint8_t byte)
@@ -340,7 +357,7 @@ CollectionState ReadState(Bytes const& message)
     Reader in(message, Kind::State);
     CollectionState state;
     state.weights = in.Finites();
-    state.states = in.Texts();
+    state.states = ReadStates(in);
     in.End();
     return state;
 }
@@ -399,7 +416,8 @@ CollectedSpan ReadRollout(Bytes const& message, EnvironmentSpan span, LogShape c
             for (std::size_t channel = 0; channel < shape.channels; ++channel) log.channels[acting * shape.channels + channel] = in.Double();
         }
     }
-    log.episodes = in.Each<EndedEpisode>(1 + shape.metrics * sizeof(double), [&] {
+    auto const ended = static_cast<std::size_t>(std::count_if(log.ends.begin(), log.ends.end(), [](runtime::StepEnd end) { return runtime::EndsEpisode(end); }));
+    log.episodes = in.Each<EndedEpisode>(1 + shape.metrics * sizeof(double), ended, [&] {
         EndedEpisode episode;
         for (std::size_t metric = 0; metric < shape.metrics; ++metric) episode.metrics.push_back(in.Double());
         if (!in.Flag()) return episode;
@@ -410,7 +428,7 @@ CollectedSpan ReadRollout(Bytes const& message, EnvironmentSpan span, LogShape c
         episode.match = std::move(match);
         return episode;
     });
-    log.states = in.Texts();
+    log.states = ReadStates(in);
     log.matchDraws = in.Numbers();
     for (double* const seconds : {&log.decideSeconds, &log.environmentSeconds, &log.recordSeconds})
     {

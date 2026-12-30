@@ -195,6 +195,25 @@ void LosesWhoAnswersBadly(Game const& game)
     Check(!collected([&](auto& answers, std::uint64_t number) { answers = game.Rollouts(number + 1); }).empty(), "an answer to no order");
     Check(Contains(collected([](auto& answers, std::uint64_t number) { answers = {tools::EncodeFailed(number, "no more memory")}; }), "no more memory"),
         "a failure there is told");
+    std::string const said = collected([](auto& answers, std::uint64_t number) { answers = {tools::EncodeFailed(number, "\x1b[2Jno\xff\nroom")}; });
+    Check(said == "?[2Jno?\nroom", "what it says can be printed, and written in the journal: " + said);
+    Check(!collected([&](auto& answers, std::uint64_t number) {
+        tools::CollectedSpan span = Played({4, 1}, game.shape);
+        span.log.states = {"\xff"};
+        answers[1] = tools::Encode(number, span);
+    }).empty(), "a state that no checkpoint can hold");
+    Check(!game.LossWith([&](Head head, Bytes const&) -> std::vector<Bytes> {
+        if (head.kind == CollectionMessageKind::Collect) return game.Rollouts(head.number);
+        tools::CollectionState state = game.State();
+        state.states.back() = "\xff";
+        return {tools::Encode(head.number, state)};
+    }).empty(), "nor at the start");
+    Check(Contains(collected([&](auto& answers, std::uint64_t number) {
+        // More episodes than steps, which would ask for many times the memory of the message.
+        tools::CollectedSpan span = Played({4, 1}, game.shape);
+        span.log.episodes.assign(1000, {std::vector<double>(game.shape.metrics, 0.0), {}});
+        answers[1] = tools::Encode(number, span);
+    }), "more values"), "more episodes than ended");
     Check(Contains(collected([](auto& answers, std::uint64_t) { answers = {Bytes()}; }), "the program ended"), "a program that ends");
     Check(Contains(collected([](auto& answers, std::uint64_t) { answers.resize(2); }), "it has said nothing"), "half a collection, then nothing");
     Check(!game.LossWith([&](Head head, Bytes const&) -> std::vector<Bytes> { return {tools::Encode(head.number, game.State(3))}; }).empty(),

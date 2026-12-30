@@ -66,6 +66,7 @@ PackedProject CopyProject(std::filesystem::path const& project, std::filesystem:
  *        names an existing file of this computer by its absolute path, which would not be there.
  * @details The copy also holds the libraries of project.json that are found elsewhere, such as those of a build
  *          (component::KnownNativeModules). One that is not found is no error: another computer may need its own.
+ *          What MayBeSecret is left out, with a note.
  */
 PackedProject PackProject(std::filesystem::path const& project, std::filesystem::path const& folder);
 
@@ -74,6 +75,9 @@ PackedProject PackProject(std::filesystem::path const& project, std::filesystem:
  *        the folder of the project's name in it when it was copied with companions.
  */
 std::filesystem::path ProjectIn(std::filesystem::path const& copy, std::filesystem::path const& project);
+
+/** @brief Whether a part of this path has a name that passwords, keys or a history usually have: .env, .git, id_rsa, server.pem... */
+bool MayBeSecret(std::filesystem::path const& relative);
 
 /** @brief True when `path` is `folder` or lies below it, links resolved. */
 bool Within(std::filesystem::path const& path, std::filesystem::path const& folder);
