@@ -230,9 +230,9 @@ Channel::Channel(std::unique_ptr<ByteStream> stream, std::unique_ptr<protection:
 
 Channel::~Channel()
 {
-    if (!closed_ && sending_.try_lock())
+    if (!closed_ && sending_.try_lock_for(GoodbyePatience))
     {
-        std::lock_guard<std::mutex> const lock(sending_, std::adopt_lock);
+        std::lock_guard<std::timed_mutex> const lock(sending_, std::adopt_lock);
         try
         {
             SendRecord(Record::Goodbye, nullptr, 0, nullptr, 0);
@@ -282,7 +282,7 @@ void Channel::Send(Bytes const& head, Bytes const& body)
 {
     std::size_t const total = head.size() + body.size();
     if (total == 0 || total > UINT32_MAX) throw std::length_error("a message holds from one byte to 4 GiB");
-    std::lock_guard<std::mutex> const lock(sending_);
+    std::lock_guard<std::timed_mutex> const lock(sending_);
     try
     {
         Bytes const size = protocol::WireWriter().Number(static_cast<std::uint32_t>(total)).Take();
@@ -444,7 +444,7 @@ void Channel::KeepAlive()
             if (!pong) ping = ++pinged_;
         }
         Bytes const number = protocol::WireWriter().Number(pong ? *pong : ping).Take();
-        std::lock_guard<std::mutex> const sending(sending_);
+        std::lock_guard<std::timed_mutex> const sending(sending_);
         try
         {
             if (closed_) return;
@@ -455,6 +455,11 @@ void Channel::KeepAlive()
                 next = pingedAt_ + settings_.heartbeat;
             }
             SendRecord(pong ? Record::Pong : Record::Ping, number.data(), number.size(), nullptr, 0);
+        }
+        catch (StreamClosed const&)
+        {
+            // The reading thread ends the channel: a goodbye that says why may still be there to read.
+            return;
         }
         catch (std::exception const& error)
         {

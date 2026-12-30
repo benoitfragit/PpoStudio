@@ -110,7 +110,7 @@ private:
     std::atomic<std::uint64_t> received_{0};
     std::atomic<std::int64_t> latency_{0};
 
-    std::mutex sending_;
+    std::timed_mutex sending_;
     Bytes plain_;
     Bytes frame_;
 

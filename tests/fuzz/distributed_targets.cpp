@@ -326,6 +326,7 @@ void ReadCampaignMessage(std::string const& content)
     case tools::CampaignMessageKind::Packet: written = tools::Encode(tools::ReadCampaignPacket(message)); break;
     case tools::CampaignMessageKind::Played: written = tools::Encode(tools::ReadPlayedPacket(message)); break;
     case tools::CampaignMessageKind::Failed: written = tools::Encode(tools::ReadFailedPacket(message)); break;
+    case tools::CampaignMessageKind::Over: written = tools::Encode(tools::ReadCampaignOver(message)); break;
     }
     if (written != message) Broken("a message of an evaluation is written as it was read");
 }
@@ -343,7 +344,7 @@ std::vector<std::string> CampaignMessages()
     group.matches = {1};
     group.context = tools::CampaignContext{"state", {1.0}};
     return {TextOf(tools::Encode(order)), TextOf(tools::Encode(tools::CampaignPacket{1, 2, {3, 5}})), TextOf(tools::Encode(tools::PlayedPacket{1, 2, {group}})),
-        TextOf(tools::Encode(tools::FailedPacket{1, 2, "why"}))};
+        TextOf(tools::Encode(tools::FailedPacket{1, 2, "why"})), TextOf(tools::Encode(tools::CampaignOver{1}))};
 }
 
 /** @brief What they say of a trial: the message, then what it holds. */
