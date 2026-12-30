@@ -53,7 +53,7 @@ void Hub::Stop() noexcept
     threads_.clear();
     // The greetings end by themselves, in time: they use this object.
     std::unique_lock<std::mutex> lock(mutex_);
-    changed_.wait(lock, [this] { return pending_ == 0; });
+    changed_.wait(lock, [this] { return pending_.empty(); });
 }
 
 void Hub::Hear()
@@ -92,23 +92,36 @@ void Hub::Accept()
 {
     while (!stopping_)
     {
-        auto accepted = listener_->Accept(100ms);
-        // An address that fails again and again is not even answered.
-        if (!accepted || !failures_.Allows(accepted->from.address)) continue;
-        {
-            std::lock_guard<std::mutex> const lock(mutex_);
-            if (pending_ >= MaximumPending) continue;
-            ++pending_;
-        }
         try
         {
-            std::thread([this, stream = std::move(accepted->stream), address = accepted->from.address]() mutable { Greet(std::move(stream), address); }).detach();
+            AcceptOne();
         }
         catch (std::exception const&)
         {
-            std::lock_guard<std::mutex> const lock(mutex_);
-            --pending_;
+            std::this_thread::sleep_for(10ms);
         }
+    }
+}
+
+void Hub::AcceptOne()
+{
+    auto accepted = listener_->Accept(100ms);
+    // An address that fails again and again is not even answered.
+    if (!accepted || !failures_.Allows(accepted->from.address)) return;
+    std::uint32_t const address = accepted->from.address;
+    {
+        std::lock_guard<std::mutex> const lock(mutex_);
+        if (pending_.size() >= MaximumPending || pending_.count(address) >= MaximumPendingFromOne) return;
+        pending_.insert(address);
+    }
+    try
+    {
+        std::thread([this, stream = std::move(accepted->stream), address]() mutable { Greet(std::move(stream), address); }).detach();
+    }
+    catch (std::exception const&)
+    {
+        std::lock_guard<std::mutex> const lock(mutex_);
+        pending_.erase(pending_.find(address));
     }
 }
 
@@ -153,7 +166,7 @@ void Hub::Greet(std::unique_ptr<transport::ByteStream> stream, std::uint32_t add
         if (found != seen_.end()) found->second.problem = problem;
     }
     if (arrival) arrivals_.push_back(std::move(*arrival));
-    --pending_;
+    pending_.erase(pending_.find(address));
     changed_.notify_all();
 }
 

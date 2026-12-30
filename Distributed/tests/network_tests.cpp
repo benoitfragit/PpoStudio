@@ -228,6 +228,32 @@ void CodesTriedInALoop(std::uint16_t port)
     Check(!hub.Next(0ms), "nobody came in");
 }
 
+/** @brief Someone who connects many times and says nothing: the places are left for the others. */
+void SilentConnections(std::uint16_t port)
+{
+    coordinator::HubSettings settings;
+    settings.network = {port, true};
+    settings.codeFor = [](protocol::Announcement const&) { return std::nullopt; };
+    settings.offers = settings.takes = [](protocol::Announcement const&) { return true; };
+    settings.channel.handshake = 3s;
+    coordinator::Hub hub(std::move(settings));
+    std::vector<std::unique_ptr<transport::ByteStream>> silent;
+    for (std::size_t count = 0; count < coordinator::Hub::MaximumPending; ++count) silent.push_back(transport::Connect({0x7F000001U, hub.Port()}, 2s));
+    std::this_thread::sleep_for(500ms);
+    std::size_t open = 0;
+    for (auto const& stream : silent)
+    {
+        std::uint8_t byte = 0;
+        try
+        {
+            stream->Read(&byte, 1, 0ms);
+            ++open;
+        }
+        catch (transport::StreamClosed const&) {}
+    }
+    Check(open == coordinator::Hub::MaximumPendingFromOne, "an address does not take every place (" + std::to_string(open) + ")");
+}
+
 /**
  * @brief Someone without the code who answers the announcements of a worker, to make it call where it is told and to take
  * its time: it hears the tag, as everybody does.
@@ -427,6 +453,7 @@ int main(int argc, char** argv)
         {
             OtherPrograms(port);
             CodesTriedInALoop(port);
+            SilentConnections(port);
             OffersOfAStranger(port, worker, folder.Path());
             ComputersOfANetwork(fs::absolute(fs::u8path(argv[0])), worker, folder.Path());
         }
