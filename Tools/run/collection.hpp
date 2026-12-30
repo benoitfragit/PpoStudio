@@ -15,6 +15,7 @@
 #include "training_environments.hpp"
 #include "ppokit/network/network_library.hpp"
 #include "ppokit/runtime/observers.hpp"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -38,6 +39,12 @@ struct EnvironmentSpan final
 
 /** @brief `span` in at most `parts` spans that follow each other, whose sizes differ by one at most. */
 std::vector<EnvironmentSpan> SplitSpan(EnvironmentSpan span, std::size_t parts);
+
+/**
+ * @brief The spans that `threads` threads play apart: two for each, so that none waits long for the slowest environments.
+ * @details More would help no better, and cost the networks their larger batches. One thread keeps them all together.
+ */
+std::vector<EnvironmentSpan> SpansOf(EnvironmentSpan span, std::size_t threads);
 
 struct StageToPlay final
 {
@@ -157,12 +164,12 @@ struct CollectionWatch final
 /** @brief How fast a player played for a moment. */
 struct PlayingSpeed final
 {
-    /** @brief Steps each of its environments made. */
+    /** @brief Steps its environments made, all together. */
     std::size_t steps = 0;
     double seconds = 0.0;
 };
 
-/** @brief Plays some environments of a training on the thread that calls it. */
+/** @brief Plays some environments of a training on the thread that calls it, which may be another one from a call to the next. */
 class RangeCollector final
 {
 public:
@@ -175,19 +182,23 @@ public:
     void ApplyStage(StageToPlay const& stage);
     /** @throws std::exception, the weights unchanged, when an environment refuses them. */
     void SetWeights(std::vector<double> const& weights);
+    /** @brief Starts a rollout. One that was not played to its end is given up: only a new collector starts from a known state. */
+    void Begin(std::string const& snapshot, std::vector<std::string> const& pool);
+    /** @brief Steps of the rollout made so far. */
+    std::size_t Steps() const noexcept { return step_; }
     /**
-     * @brief Plays a whole rollout.
-     * @param abandoned Read before each step: once true, the rollout is given up.
+     * @brief Goes on with the rollout for `steps` steps, or fewer when it ends.
+     * @param abandoned Read before each step: once true, nothing more is played.
      * @param watch May be null.
-     * @return Nothing when it was given up: only a new collector starts from a known state.
+     * @return Whether the rollout is whole.
      */
-    std::optional<CollectedSpan> Collect(std::string const& snapshot, std::vector<std::string> const& pool,
-        std::atomic<bool> const& abandoned, CollectionWatch const* watch);
-    /** @brief Plays at most `limit` of a rollout, to know its speed: its environments are then to be made again. */
+    bool Play(std::size_t steps, std::atomic<bool> const& abandoned, CollectionWatch const* watch);
+    /** @brief The rollout, once whole. */
+    CollectedSpan Finish();
+    /** @brief Plays at most `limit` of a rollout, to know its speed, from where the last measure ended: its environments are then to be made again. */
     PlayingSpeed Measure(std::string const& snapshot, std::vector<std::string> const& pool, std::chrono::milliseconds limit);
 
 private:
-    void Begin(std::string const& snapshot, std::vector<std::string> const& pool);
     void Step(CollectionLog& log, CollectionWatch const* watch);
     void Write(CollectionLog& log, std::size_t step);
 
@@ -197,6 +208,9 @@ private:
     std::vector<double> weights_;
     std::optional<RangeOpponents> opponents_;
     network::Collector collector_;
+    /** @brief Of the rollout in progress. */
+    std::optional<CollectionLog> log_;
+    std::size_t step_ = 0;
     /** @brief The learner does not know yet that every environment starts an episode. */
     bool restarted_ = true;
     runtime::ObserverSet nobody_;
@@ -231,6 +245,8 @@ public:
     virtual CollectionState Prepare(CollectionStart const& start) = 0;
     /** @brief What it answered last, and the training states after a change. */
     virtual CollectionState State() const = 0;
+    /** @brief Threads that play what it has. */
+    virtual std::size_t Threads() const = 0;
     /** @brief The spans it plays apart: Collect needs a snapshot for each. */
     virtual std::vector<EnvironmentSpan> Spans() const = 0;
     virtual CollectionState ApplyStage(StageToPlay const& stage) = 0;
@@ -238,7 +254,7 @@ public:
     virtual CollectionState SetWeights(std::vector<double> const& weights) = 0;
     /** @return One part for each of Spans; none when it was given up: Prepare is then to be called. */
     virtual std::vector<CollectedSpan> Collect(CollectionOrder const& order, std::atomic<bool> const& abandoned) = 0;
-    /** @brief RangeCollector::Measure of all its spans together. Prepare is then to be called again. */
+    /** @brief RangeCollector::Measure of all its spans together, each on its thread. Prepare is then to be called again. */
     virtual PlayingSpeed Measure(CollectionOrder const& order, std::chrono::milliseconds limit) = 0;
 };
 
@@ -249,7 +265,11 @@ public:
  */
 std::size_t PlayingThreads(RunSetup const& setup, std::size_t threads);
 
-/** @brief The span shared between threads, the caller's included: each has its environments and its networks. */
+/**
+ * @brief The span shared between threads, the caller's included.
+ * @details Each of Spans has its environments and its networks. A thread plays the one that is furthest behind for a while, then
+ * looks again: they all end together, though some environments take longer and a thread may be slowed by another program.
+ */
 class LocalPlayer final : public RolloutPlayer
 {
 public:
@@ -264,6 +284,7 @@ public:
 
     CollectionState Prepare(CollectionStart const& start) override;
     CollectionState State() const override;
+    std::size_t Threads() const override { return std::min(threads_, collectors_.size()); }
     std::vector<EnvironmentSpan> Spans() const override;
     CollectionState ApplyStage(StageToPlay const& stage) override;
     CollectionState SetWeights(std::vector<double> const& weights) override;

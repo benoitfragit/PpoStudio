@@ -132,12 +132,15 @@ taken again after a save, so that a sharing changes only where a resumed trainin
 
 | Part | File | Knows nothing of |
 |---|---|---|
-| Plays some environments on one thread | `RangeCollector`, [collection.hpp](../Tools/run/collection.hpp) | network, other threads |
+| Plays some environments, on one thread at a time | `RangeCollector`, [collection.hpp](../Tools/run/collection.hpp) | network, other threads |
 | Shares a rollout, merges it, reads the log | `MergedRollouts`, [collection_training.hpp](../Tools/run/collection_training.hpp) | who the players are |
 | Plays through another computer | `RemotePlayer`, [collection_computers.hpp](../Tools/run/collection_computers.hpp) | the learner |
 | Answers there | `serve-collection`, [collection_server.hpp](../Tools/run/collection_server.hpp) | the training |
 
-One computer uses the same code, with one `RangeCollector` per thread. The messages are numbered: a rollout that comes after its collection was
+One computer uses the same code. Several threads share twice as many `RangeCollector`s: a free thread plays the one that is furthest
+behind for a thirty-second of the rollout, so that all threads end together. Between computers the shares are fixed: the game holds
+the episodes in progress, which cannot move. Another sharing starts new episodes, hence another training; so the shares are never corrected
+during a run, only made again where the episodes start again anyway: when a computer goes away or comes back. The messages are numbered: a rollout that comes after its collection was
 given up is dropped. The evaluations of a shared training are shared too, through the same program.
 
 ## What does not change

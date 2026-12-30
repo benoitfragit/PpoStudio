@@ -55,10 +55,9 @@ bool PositiveOrZero(double value) noexcept { return std::isfinite(value) && valu
 double CollectionSeconds(ComputerSpeed const& speed, std::size_t environments) noexcept
 {
     if (environments == 0) return 0.0;
-    std::size_t const threads = std::max<std::size_t>(speed.threads, 1);
-    std::size_t const rounds = (environments + threads - 1) / threads;
+    double const rounds = std::max(static_cast<double>(environments) / static_cast<double>(std::max<std::size_t>(speed.threads, 1)), 1.0);
     return speed.fixedSeconds + static_cast<double>(environments) * speed.transferSecondsPerEnvironment
-        + static_cast<double>(rounds) * speed.secondsPerEnvironment;
+        + rounds * speed.secondsPerEnvironment;
 }
 
 EnvironmentShares ShareEnvironments(std::size_t environments, std::vector<ComputerSpeed> const& computers)

@@ -15,12 +15,14 @@
 #include "shared_campaigns.hpp"
 #include "ppokit/distributed/computers.hpp"
 #include "ppokit/distributed/progress_listener.hpp"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <future>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -35,7 +37,7 @@ class RemotePlayer final : public RolloutPlayer
 {
 public:
     /**
-     * @param threads Of that computer: how many spans it plays apart.
+     * @param threads Of that computer: they give the spans it plays apart (SpansOf).
      * @param opponents Folder of the frozen policies on this computer: those the other one lacks are sent before a rollout.
      * @param silence Without a word for so long, it is lost.
      */
@@ -44,12 +46,13 @@ public:
 
     CollectionState Prepare(CollectionStart const& start) override;
     CollectionState State() const override { return state_; }
+    std::size_t Threads() const override { return std::min(threads_, state_.states.size()); }
     std::vector<EnvironmentSpan> Spans() const override { return spans_; }
     CollectionState ApplyStage(StageToPlay const& stage) override;
     CollectionState SetWeights(std::vector<double> const& weights) override;
     std::vector<CollectedSpan> Collect(CollectionOrder const& order, std::atomic<bool> const& abandoned) override;
     PlayingSpeed Measure(CollectionOrder const& order, std::chrono::milliseconds limit) override;
-    /** @brief Seen by the last Measure: what a byte takes to come here. */
+    /** @brief What a byte takes to come here: the least that a Measure saw. */
     double SecondsPerByte() const noexcept { return secondsPerByte_; }
     std::shared_ptr<distributed::RemoteProgram> const& Program() const noexcept { return program_; }
 
@@ -74,7 +77,7 @@ private:
     CollectionState state_;
     /** @brief Digests of the policies it has. */
     std::vector<std::string> sent_;
-    double secondsPerByte_ = 0.0;
+    double secondsPerByte_ = std::numeric_limits<double>::infinity();
 };
 
 /** @brief What this computer and the others are expected to do for a project. */
@@ -88,7 +91,7 @@ struct ComputersForecast final
         std::size_t environments = 0;
     };
     std::vector<Computer> computers;
-    /** @brief The collection of a rollout by this computer alone, and by all of them. */
+    /** @brief The collection of a rollout by this computer alone, and by all of them: from the measure, then from the last rollout. */
     double aloneSeconds = 0.0;
     double sharedSeconds = 0.0;
 };
@@ -123,9 +126,14 @@ private:
 
     /** @brief Starts the program of each of `present` that has none. @return Their names. */
     std::vector<std::string> Welcome(std::vector<Helper> const& present);
+    /** @brief The computer of this player; null for the player of this one. */
+    Known* Of(RolloutPlayer const* player) const;
     /** @brief Whether a computer that was added does not help. */
     bool SomeoneMissing() const;
+    /** @brief Measures every computer again as soon as the speed of one is not known: two times taken apart do not compare. */
     void MeasureAll(RolloutPlayer& here, std::size_t environments, Measure const& measure);
+    /** @brief What the last rollout says of the speed of each computer. */
+    void Learn(UpdateWork const& work);
     /** @brief Environments for this computer, then for each of the others. */
     std::vector<std::size_t> Counts(std::size_t environments);
     void WriteStatus(UpdateWork const& work);
@@ -142,7 +150,6 @@ private:
     std::vector<std::shared_ptr<distributed::Computer>> excluded_;
     /** @brief Seconds this computer takes for one environment and one rollout, on one thread. */
     double hereSeconds_ = 0.0;
-    std::size_t hereEnvironments_ = 0;
     std::size_t limit_;
     bool gathered_ = false;
     /** @brief The training ends: nobody is waited for any more. */

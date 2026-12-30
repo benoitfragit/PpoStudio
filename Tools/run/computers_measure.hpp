@@ -3,37 +3,19 @@
 /**
  * @file Tools/run/computers_measure.hpp
  * @brief What other computers bring to a training: `bench --computers` times it, `computers estimate` foresees it.
- * @details Both train a new learner through the code of `train --computers` (MergedRollouts, TrainingComputers), without
- * journal, evaluation, self-play pool nor save: nothing is written into the project.
+ * @details Both train a new learner through the code of `train --computers` (MeasuredTraining, TrainingComputers).
  */
 #pragma once
 
-#include "collection.hpp"
 #include "collection_computers.hpp"
-#include "run_setup.hpp"
-#include "trainee.hpp"
+#include "measured_training.hpp"
 #include "ppokit/distributed/progress_listener.hpp"
-#include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <optional>
 #include <string>
 #include <vector>
 
 namespace ppokit::tools {
-
-/** @brief The training that is measured. */
-struct MeasuredProject final
-{
-    RunSetup const& setup;
-    /** @brief A new learner of `setup`: the measure trains it. */
-    Trainee& trainee;
-    std::uint64_t seed = 0;
-    /** @brief The first stage of its curriculum, if it runs one. */
-    std::optional<StageToPlay> stage;
-    /** @brief Of this computer, for the collection. */
-    std::size_t threads = 1;
-};
 
 /**
  * @brief Trains `updates` updates with this computer alone, then with one more computer each time, and prints where the time goes.
@@ -57,7 +39,7 @@ struct ComputersEstimate final
 };
 
 /**
- * @brief Plays a little on each computer and learns once here.
+ * @brief Plays a little on each computer, then makes one update with them.
  * @throws RunStopped when a stop is requested.
  */
 ComputersEstimate EstimateComputers(MeasuredProject const& project, distributed::ProgressListener const& listener);
