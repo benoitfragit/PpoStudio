@@ -260,8 +260,8 @@ public:
 
 /**
  * @brief Threads that play the environments of this project on a computer that lends `threads`.
- * @details Environments that may share state take turns. The processes of a Python game already play at the same time, asked
- * together by one thread (python_requests.hpp).
+ * @details Environments that may share state take turns, and so do networks with a component that is not thread safe. The
+ * processes of a Python game already play at the same time, asked together by one thread (python_requests.hpp).
  */
 std::size_t PlayingThreads(RunSetup const& setup, std::size_t threads);
 

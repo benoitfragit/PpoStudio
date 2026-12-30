@@ -103,11 +103,8 @@ std::string WhyOneThread(Campaign const& campaign, CampaignPlayers const& player
     // The network ABI promises nothing of two policies called together: the graph networks share nothing.
     if (!XrayBackendSupported(setup.network->Info().backend))
         return setup.network->Path().filename().u8string() + " is not a PPOKit graph network";
-    for (schema::BlockSpec const& block : setup.graphs.actor.blocks)
-    {
-        if (block.type == schema::BlockType::Component && !block.component.manifest->capabilities.threadSafe)
-            return "the block '" + block.name + "' of its actor does not declare itself thread safe";
-    }
+    if (std::string const block = BlockForOneThread(setup.graphs.actor); !block.empty())
+        return "the block '" + block + "' of its actor does not declare itself thread safe";
     return {};
 }
 

@@ -326,7 +326,10 @@ void RunTogether(std::size_t count, std::size_t here, std::function<void(std::si
 
 std::size_t PlayingThreads(RunSetup const& setup, std::size_t threads)
 {
-    bool const one = setup.environment->Info().parallelInstances == 0 || environment::IsPythonGame(setup.environment->Path());
+    // The critic of one agent values the steps as they are played; that of a team stays with the learner.
+    bool const one = setup.environment->Info().parallelInstances == 0 || environment::IsPythonGame(setup.environment->Path())
+        || !BlockForOneThread(setup.graphs.actor).empty()
+        || (setup.environment->Info().agentCapacity == 1 && !BlockForOneThread(setup.graphs.critic).empty());
     return one ? 1 : std::max<std::size_t>(threads, 1);
 }
 

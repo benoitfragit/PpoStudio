@@ -8,6 +8,7 @@
 #include "collection_computers.hpp"
 #include "collection_messages.hpp"
 #include "reach_campaign.hpp"
+#include "ppokit/component/library.hpp"
 
 #include <chrono>
 #include <deque>
@@ -151,6 +152,27 @@ void CutsASpan()
     Check(sizes(2, 4) == std::vector<std::size_t>{1, 1} && sizes(0, 4).empty(), "never more spans than environments");
 }
 
+/** @brief A block of a component runs in the networks of every span: it says itself whether two threads may do so. */
+void KeepsUnsafeBlocksToOneThread(tools::RunSetup setup)
+{
+    Check(tools::PlayingThreads(setup, 4) == 4, "the blocks of PPOKit run on several threads");
+    schema::BlockSpec block;
+    block.name = "radar";
+    block.type = schema::BlockType::Component;
+    component::Manifest manifest;
+    manifest.capabilities.threadSafe = true;
+    block.component.manifest = &manifest;
+    for (schema::BlockNetworkSpec* const network : {&setup.graphs.actor, &setup.graphs.critic})
+    {
+        network->blocks.push_back(block);
+        Check(tools::PlayingThreads(setup, 4) == 4, "a component that is thread safe too");
+        manifest.capabilities.threadSafe = false;
+        Check(tools::PlayingThreads(setup, 4) == 1, "one that does not say so keeps the environments on one thread");
+        manifest.capabilities.threadSafe = true;
+        network->blocks.pop_back();
+    }
+}
+
 void DropsWhatIsLate(Game const& game)
 {
     std::vector<Bytes> late;
@@ -231,6 +253,7 @@ int main()
         Game const game(MakeSetup(folder, PPOKIT_REACH_ENVIRONMENT, PPOKIT_SHARED_GRAPH_NETWORK));
         CutsASpan();
         PlaysASpan(game);
+        KeepsUnsafeBlocksToOneThread(game.setup);
         DropsWhatIsLate(game);
         LosesWhoAnswersBadly(game);
         KnowsWhatIsNotSound(game);
