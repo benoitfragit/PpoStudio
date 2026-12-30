@@ -18,7 +18,7 @@ namespace {
 using distributed::Bytes;
 
 constexpr char Magic[] = {'P', 'P', 'E', 'V'};
-constexpr std::uint8_t FormatVersion = 1;
+constexpr std::uint8_t FormatVersion = 2;
 constexpr std::size_t HeaderSize = sizeof Magic + 2;
 
 class Writer final
@@ -148,7 +148,7 @@ CampaignMessageKind KindOfCampaignMessage(Bytes const& message)
         throw std::runtime_error("this evaluation is in version " + std::to_string(message[sizeof Magic]) + " of its format, and this program reads version "
             + std::to_string(FormatVersion) + ": use the same PPOStudio on every computer");
     std::uint8_t const kind = message[sizeof Magic + 1];
-    if (kind < static_cast<std::uint8_t>(CampaignMessageKind::Campaign) || kind > static_cast<std::uint8_t>(CampaignMessageKind::Failed))
+    if (kind < static_cast<std::uint8_t>(CampaignMessageKind::Campaign) || kind > static_cast<std::uint8_t>(CampaignMessageKind::Over))
         throw std::runtime_error("this is no known message of an evaluation");
     return static_cast<CampaignMessageKind>(kind);
 }
@@ -279,6 +279,16 @@ FailedPacket ReadFailedPacket(Bytes const& message)
     failed.reason = in.Text();
     in.End();
     return failed;
+}
+
+Bytes Encode(CampaignOver const& over) { return Writer(CampaignMessageKind::Over).Number(over.campaign).Take(); }
+
+CampaignOver ReadCampaignOver(Bytes const& message)
+{
+    Reader in(message, CampaignMessageKind::Over);
+    CampaignOver const over{in.Number()};
+    in.End();
+    return over;
 }
 
 } // namespace ppokit::tools

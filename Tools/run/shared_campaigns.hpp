@@ -3,8 +3,9 @@
 /**
  * @file Tools/run/shared_campaigns.hpp
  * @brief The seed groups of a campaign shared between this computer and programs that answer campaign_messages.hpp.
- * @details Each computer asks for groups when it has none left, so that a fast one plays more. The groups of a computer that
- * goes away are played by the others; a result counts once, under the number of the packet it was asked with.
+ * @details Each thread of this computer takes a group when it is free, and each other computer always holds a little more than its
+ * threads play, so that a fast one plays more and nobody waits. The groups of a computer that goes away are played by the others. In
+ * the end those of a slow one are played by the others as well: a group gives the same results everywhere, and the first ones count.
  *
  * What a helper cannot play is played here in the end: when the game itself fails, the command stops with the failure that
  * one computer alone would have given.

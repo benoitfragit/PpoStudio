@@ -66,6 +66,8 @@ public:
      */
     std::vector<Helper> Gather(std::chrono::milliseconds patience);
 
+    /** @brief The temporary folder of what is sent, removed with the session. */
+    std::filesystem::path const& Folder() const noexcept { return folder_.Path(); }
     /** @brief What was sent: the project and its companions. @pre Gather gave a computer. */
     PackedProject const& Packed() const { return packed_.value(); }
 

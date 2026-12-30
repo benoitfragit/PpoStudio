@@ -13,6 +13,7 @@
 #include <exception>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <mutex>
 #include <stdexcept>
 #include <system_error>
@@ -117,7 +118,7 @@ namespace {
  *        than opening them costs, so that a campaign too short for threads to pay stays on one.
  */
 constexpr std::chrono::milliseconds JoinAfter{5};
-/** @brief How often the caller's thread asks the PlayControl once its own part is done. */
+/** @brief How often a thread without a group looks whether one came; the caller's then asks the PlayControl. */
 constexpr std::chrono::milliseconds AskEvery{5};
 
 /** @brief A pool of `threads` threads, or of as many as the system gives; null when it gives none. */
@@ -137,14 +138,13 @@ std::unique_ptr<runtime::StepPool> OpenPool(std::size_t threads)
     return nullptr;
 }
 
-/** @brief A campaign being played by several threads: what they share. */
+/** @brief A campaign being played by one thread or several: what they share. */
 class SharedCampaign final
 {
 public:
-    SharedCampaign(Campaign const& campaign, std::vector<std::size_t> const& groups, CampaignPlayers const& players,
-        std::size_t threads, bool measured, PlayControl& control)
-        : campaign_(campaign), groups_(groups), players_(players), measured_(measured), control_(control),
-          results_(groups.size()), firstFailure_(groups.size()), helpers_(threads - 1)
+    SharedCampaign(Campaign const& campaign, SeedGroupFeed& feed, CampaignPlayers const& players, std::size_t threads,
+        bool measured, PlayControl& control)
+        : campaign_(campaign), feed_(feed), players_(players), measured_(measured), control_(control), helpers_(threads - 1)
     {
     }
 
@@ -157,15 +157,14 @@ public:
     }
 
     /** @brief Once every thread has finished. @throws RunStopped, or the failure of the first group that failed. */
-    std::vector<SeedGroupResult> Take()
+    void RequireDone() const
     {
         if (stopped_.load()) throw RunStopped{};
         if (failure_) std::rethrow_exception(failure_);
-        return std::move(results_);
     }
 
 private:
-    /** @brief Leaves a group whose result no longer matters: the campaign stopped, or a former group failed. */
+    /** @brief Leaves a group whose result no longer matters: the campaign stopped, a former group failed, or the feed has it. */
     struct Abandoned {};
 
     /** @brief What a thread asks before each step: whether its group still matters, and whether to step aside. */
@@ -173,14 +172,14 @@ private:
     {
     public:
         /** @param caller The caller's thread, the only one that asks the control of the campaign. */
-        ThreadControl(SharedCampaign& shared, InstanceGate::Playing& playing, std::size_t position, bool caller)
-            : shared_(shared), playing_(playing), position_(position), caller_(caller)
+        ThreadControl(SharedCampaign& shared, InstanceGate::Playing& playing, std::size_t group, bool caller)
+            : shared_(shared), playing_(playing), group_(group), caller_(caller)
         {
         }
         bool Paused() override
         {
             bool const paused = caller_ && shared_.control_.Paused();
-            if (!shared_.Matters(position_)) throw Abandoned{};
+            if (!shared_.Matters(group_) || !shared_.feed_.Wanted(group_)) throw Abandoned{};
             if (!paused) playing_.Pass();
             return paused;
         }
@@ -192,20 +191,40 @@ private:
     private:
         SharedCampaign& shared_;
         InstanceGate::Playing& playing_;
-        std::size_t position_;
+        std::size_t group_;
         bool caller_;
     };
 
-    bool Matters(std::size_t position) const noexcept
+    bool Matters(std::size_t group) const noexcept
     {
-        return !stopped_.load(std::memory_order_relaxed) && position <= firstFailure_.load(std::memory_order_relaxed);
+        return !stopped_.load(std::memory_order_relaxed) && group <= firstFailure_.load(std::memory_order_relaxed);
     }
+
+    /** @brief Whether the campaign stopped or a group failed: no thread waits for another group. */
+    bool Broken() const noexcept { return !Matters(NoGroup); }
 
     /** @brief A pause of the campaign: every thread waits between two steps while the caller's waits for its end. */
     void WaitForResume()
     {
         InstanceGate::Change const everyoneWaits(gate_);
         control_.WaitForResume();
+    }
+
+    /** @brief From the caller's thread while it plays nothing: a pause or a stop must still reach the others. */
+    void AskControl() noexcept
+    {
+        try
+        {
+            if (control_.Paused()) WaitForResume();
+        }
+        catch (RunStopped const&)
+        {
+            stopped_.store(true);
+        }
+        catch (...)
+        {
+            Fail(0, std::current_exception());
+        }
     }
 
     void PlayOnCaller() noexcept
@@ -219,25 +238,13 @@ private:
         {
             Fail(0, std::current_exception());
         }
-        // The others may play for long: a pause or a stop must still reach them.
         std::unique_lock<std::mutex> lock(mutex_);
         over_ = true;
         changed_.notify_all();
         while (!changed_.wait_for(lock, AskEvery, [this] { return helpers_ == 0; }))
         {
             lock.unlock();
-            try
-            {
-                if (control_.Paused()) WaitForResume();
-            }
-            catch (RunStopped const&)
-            {
-                stopped_.store(true);
-            }
-            catch (...)
-            {
-                Fail(0, std::current_exception());
-            }
+            AskControl();
             lock.lock();
         }
     }
@@ -280,25 +287,29 @@ private:
         work();
     }
 
-    /** @brief Plays the next group nobody has taken until none is left, one failed or the campaign stopped. */
+    /** @brief Plays the next group of the feed until it has ended, a group failed or the campaign stopped. */
     void TakeGroups(CampaignPlayer& player, bool caller) noexcept
     {
         bool goOn = true;
         while (goOn)
         {
-            std::size_t const position = next_.fetch_add(1);
-            // A group after a failure is never reported; one before it was taken before it.
-            if (position >= groups_.size() || !Matters(position)) break;
+            std::size_t playing = 0;
             try
             {
-                OpenAlone([&] { player.Prepare(groups_[position]); });
-                InstanceGate::Playing playing(gate_);
-                ThreadControl control(*this, playing, position, caller);
-                results_[position] = player.Play(control);
+                std::optional<std::size_t> const group = feed_.Take(AskEvery);
+                if (!group)
+                {
+                    if (caller) AskControl();
+                    goOn = !feed_.Ended() && !Broken();
+                    continue;
+                }
+                playing = *group;
+                goOn = Matters(playing);
+                if (goOn) PlayGroup(player, playing, caller);
             }
             catch (Abandoned const&)
             {
-                goOn = false;
+                goOn = Matters(playing);
             }
             catch (RunStopped const&)
             {
@@ -307,7 +318,7 @@ private:
             }
             catch (...)
             {
-                Fail(position, std::current_exception());
+                Fail(playing, std::current_exception());
                 goOn = false;
             }
         }
@@ -316,27 +327,38 @@ private:
         player.Leave();
     }
 
+    void PlayGroup(CampaignPlayer& player, std::size_t group, bool caller)
+    {
+        OpenAlone([&] { player.Prepare(group); });
+        SeedGroupResult result;
+        {
+            InstanceGate::Playing playing(gate_);
+            ThreadControl control(*this, playing, group, caller);
+            result = player.Play(control);
+        }
+        feed_.Give(std::move(result));
+    }
+
     /** @brief Keeps the failure of the first group that failed, whatever the order they failed in. */
-    void Fail(std::size_t position, std::exception_ptr failure) noexcept
+    void Fail(std::size_t group, std::exception_ptr failure) noexcept
     {
         std::lock_guard<std::mutex> const lock(mutex_);
-        if (failure_ && firstFailure_.load() <= position) return;
+        if (failure_ && firstFailure_.load() <= group) return;
         failure_ = std::move(failure);
-        firstFailure_.store(position);
+        firstFailure_.store(group);
     }
 
     Campaign const& campaign_;
-    std::vector<std::size_t> const& groups_;
+    SeedGroupFeed& feed_;
     CampaignPlayers const& players_;
     bool const measured_;
     PlayControl& control_;
     InstanceGate gate_;
-    /** @brief The result of each group, written by the thread that played it. */
-    std::vector<SeedGroupResult> results_;
-    std::atomic<std::size_t> next_{0};
     std::atomic<bool> stopped_{false};
-    /** @brief Place of the first group that failed; the number of groups when none did. */
-    std::atomic<std::size_t> firstFailure_;
+    /** @brief Beyond every group. */
+    static constexpr std::size_t NoGroup = std::numeric_limits<std::size_t>::max();
+    /** @brief The first group that failed; NoGroup when none did. */
+    std::atomic<std::size_t> firstFailure_{NoGroup};
     /** @brief Guards what follows. */
     std::mutex mutex_;
     std::condition_variable changed_;
@@ -347,7 +369,46 @@ private:
     std::size_t helpers_;
 };
 
+/** @brief Groups known in advance, and their results in the same order. */
+class ListedGroups final : public SeedGroupFeed
+{
+public:
+    /** @param groups In increasing order; they outlive this. */
+    explicit ListedGroups(std::vector<std::size_t> const& groups) : groups_(groups), results_(groups.size()) {}
+
+    std::size_t Most() const noexcept override { return groups_.size(); }
+    std::optional<std::size_t> Take(std::chrono::milliseconds) override
+    {
+        std::size_t const place = next_.fetch_add(1);
+        return place < groups_.size() ? std::optional<std::size_t>(groups_[place]) : std::nullopt;
+    }
+    bool Ended() const noexcept override { return next_.load() >= groups_.size(); }
+    void Give(SeedGroupResult result) override
+    {
+        // Each group has its place: no thread writes that of another.
+        auto const place = std::lower_bound(groups_.begin(), groups_.end(), result.group) - groups_.begin();
+        results_[static_cast<std::size_t>(place)] = std::move(result);
+    }
+    std::vector<SeedGroupResult> Results() && { return std::move(results_); }
+
+private:
+    std::vector<std::size_t> const& groups_;
+    std::vector<SeedGroupResult> results_;
+    std::atomic<std::size_t> next_{0};
+};
+
 } // namespace
+
+void PlaySeedGroups(Campaign const& campaign, SeedGroupFeed& feed, CampaignPlayers const& players, std::size_t threads,
+    PlayControl& control)
+{
+    std::size_t const wanted = runtime::CollectionThreads(threads, feed.Most());
+    std::unique_ptr<runtime::StepPool> const pool = wanted > 1 && WhyOneThread(campaign, players).empty() ? OpenPool(wanted) : nullptr;
+    SharedCampaign shared(campaign, feed, players, pool ? pool->Threads() : 1, threads == 0, control);
+    if (pool) pool->Run(&SharedCampaign::PlayOn, &shared);
+    else SharedCampaign::PlayOn(&shared, 0);
+    shared.RequireDone();
+}
 
 std::vector<SeedGroupResult> PlaySeedGroups(Campaign const& campaign, std::vector<std::size_t> const& groups,
     CampaignPlayers const& players, std::size_t threads, PlayControl& control)
@@ -355,26 +416,9 @@ std::vector<SeedGroupResult> PlaySeedGroups(Campaign const& campaign, std::vecto
     if (std::adjacent_find(groups.begin(), groups.end(), std::greater_equal<>()) != groups.end()
         || (!groups.empty() && groups.back() >= campaign.suite.seeds.size()))
         throw std::invalid_argument("the seed groups of a campaign are distinct seeds of the suite, in increasing order");
-    std::size_t const wanted = runtime::CollectionThreads(threads, groups.size());
-    if (wanted > 1 && WhyOneThread(campaign, players).empty())
-    {
-        if (std::unique_ptr<runtime::StepPool> const pool = OpenPool(wanted))
-        {
-            SharedCampaign shared(campaign, groups, players, pool->Threads(), threads == 0, control);
-            pool->Run(&SharedCampaign::PlayOn, &shared);
-            return shared.Take();
-        }
-    }
-    std::vector<SeedGroupResult> results;
-    results.reserve(groups.size());
-    CampaignPlayer player(campaign, players.actor, players.opponent, players.observers, players.recording);
-    for (std::size_t const group : groups)
-    {
-        control.Check();
-        player.Prepare(group);
-        results.push_back(player.Play(control));
-    }
-    return results;
+    ListedGroups feed(groups);
+    PlaySeedGroups(campaign, feed, players, threads, control);
+    return std::move(feed).Results();
 }
 
 bool HoldsItsEpisodes(eval::EvaluationSuite const& suite, SeedGroupResult const& group)

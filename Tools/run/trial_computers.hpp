@@ -7,6 +7,7 @@
 #pragma once
 
 #include "computers_session.hpp"
+#include "removed_on_stop.hpp"
 #include "trial_sharing.hpp"
 #include "ppokit/distributed/folder_transfer.hpp"
 
@@ -19,8 +20,9 @@ namespace ppokit::tools {
 
 /**
  * @details A computer carries out as many trials at once as the threads it lends hold: a trial takes the threads of its
- * training. One that is lost, or that cannot carry out a trial, gets no other; its trials start again elsewhere. When the
- * trial itself is to blame, this computer ends up with it, and says what it says without `--computers`.
+ * training. One that is lost gets no other; its trials start again elsewhere. A trial that its program could not carry out is
+ * done here: when the trial itself is to blame, this computer says what it says without `--computers`. A computer that fails so
+ * several times in a row gets no other trial.
  */
 class TrialComputers final : public TrialHelpers
 {
@@ -33,6 +35,8 @@ public:
 
 private:
     ComputersSession session_;
+    /** @brief Ctrl+C ends a sweep or a search at once, wherever it is. */
+    RemovedOnStop folder_;
     /** @brief One that was lost keeps its place, without a computer. */
     std::vector<Helper> helpers_;
     std::unique_ptr<distributed::KnownFiles> known_;

@@ -64,7 +64,9 @@ void RandomFailures(unsigned seed)
         std::size_t const what = draw(100);
         if (what < 40)
         {
-            if (auto packet = work.Take(computer, 1 + draw(8))) given.emplace_back(*packet, packet->items);
+            auto packet = work.Take(computer, 1 + draw(8));
+            if (!packet) packet = work.TakeAgain(computer);
+            if (packet) given.emplace_back(*packet, packet->items);
         }
         else if (what < 90 && !given.empty())
         {
@@ -73,8 +75,10 @@ void RandomFailures(unsigned seed)
             std::size_t const at = draw(left.size());
             std::size_t const item = left[at];
             left.erase(left.begin() + static_cast<std::ptrdiff_t>(at));
-            Check(work.Accept(packet.number, item, item * 7) == Verdict::Accepted, "a first result is accepted");
-            ++accepted[item];
+            // Two computers may do the same item: the first result counts.
+            Verdict const first = work.Accept(packet.number, item, item * 7);
+            Check(first == (accepted[item] == 0 ? Verdict::Accepted : Verdict::Duplicate), "a first result is accepted, and only that one");
+            if (first == Verdict::Accepted) ++accepted[item];
             Check(work.Accept(packet.number, item, 0) == Verdict::Duplicate, "a repeated one is not");
         }
         else if (what < 93)
@@ -105,13 +109,50 @@ void RandomFailures(unsigned seed)
     Check(ordered, "the order does not depend on who did what");
 }
 
-void Packets()
+/** @brief Near the end, what a slow computer has not finished is done by another one as well. */
+void WorkDoneTwice()
 {
-    Check(PacketSize(64, 4, 8) == 16, "half of its share");
-    Check(PacketSize(3, 4, 8) == 4 && PacketSize(0, 0, 0) == 1, "at least a round of its threads");
-    std::size_t waiting = 1000, packets = 0;
-    for (; waiting != 0; ++packets) waiting -= std::min(waiting, PacketSize(waiting, 2, 4));
-    Check(packets < 40, "a long suite takes few messages");
+    WorkResults<int> work(3);
+    auto const slow = work.Take(1, 2);
+    auto const here = work.Take(0, 1);
+    auto const again = work.TakeAgain(0);
+    Check(again && again->items == std::vector<std::size_t>{1}, "the last item given to another computer");
+    Check(work.TakeAgain(0)->items == std::vector<std::size_t>{0} && !work.TakeAgain(0), "then the one before");
+    Check(work.TakeAgain(1)->items == std::vector<std::size_t>{2}, "the slow computer may help as well");
+    Check(!work.TakeAgain(2), "two computers at most do the same item");
+    Check(work.Accept(again->number, 1, 10) == Verdict::Accepted && work.Accept(slow->number, 1, 11) == Verdict::Duplicate, "the first result counts");
+    Check(work.Lose(1) == 0 && work.Waiting() == 0, "what another one does already does not wait again");
+    Check(work.Lose(0) == 2 && work.Accept(here->number, 2, 0) == Verdict::Late, "what nobody does any more does");
+    auto const last = work.Take(2, 5);
+    Check(last && last->items == std::vector<std::size_t>{0, 2} && work.Accept(last->number, 0, 0) == Verdict::Accepted
+            && work.Accept(last->number, 2, 20) == Verdict::Accepted && work.Done(), "the work ends");
+    Check(std::move(work).InOrder() == std::vector<int>({0, 10, 20}), "with the results that counted");
+}
+
+/** @brief A computer of `threads` that finishes `finished` items between two answers: how much it ends up holding. */
+std::size_t Held(std::size_t threads, std::size_t finished, std::size_t& starved)
+{
+    WorkAhead ahead(threads);
+    std::size_t held = 0;
+    for (int answer = 0; answer < 200; ++answer)
+    {
+        held += ahead.Wanted(held);
+        std::size_t const done = std::min(held, finished);
+        held -= done;
+        if (answer >= 20 && held < threads) ++starved;
+        ahead.Answered(done, held);
+    }
+    return held + ahead.Wanted(held);
+}
+
+void AheadOfTheThreads()
+{
+    std::size_t starved = 0;
+    Check(Held(4, 0, starved) == 5 && Held(1, 1, starved) <= 4, "long items: one ahead");
+    std::size_t const many = Held(4, 5000, starved);
+    Check(many >= 5004 && many < 12000, "short items: what it finishes meanwhile, and not much more: " + std::to_string(many));
+    Check(starved == 0, "its threads always have work");
+    Check(WorkAhead(0).Wanted(0) == 2 && WorkAhead(2).Wanted(50) == 0, "a computer has a thread, and nothing is added to what is enough");
 }
 
 double Slowest(std::vector<ComputerSpeed> const& computers, std::vector<std::size_t> const& counts)
@@ -184,7 +225,8 @@ int main()
 {
     VerdictsOfResults();
     for (unsigned seed = 0; seed < 400; ++seed) RandomFailures(seed);
-    Packets();
+    WorkDoneTwice();
+    AheadOfTheThreads();
     Shares();
     return ppokit::distributed::test::Report("scheduling");
 }

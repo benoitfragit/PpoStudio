@@ -18,6 +18,8 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -204,6 +206,80 @@ void APauseHoldsEveryThread(Fixture& fixture)
     Check(control.pauses == 3 && !control.moved, "a pause holds every thread between two steps");
 }
 
+/** @brief Groups that come while others are played, one of which stops to matter. */
+class ArrivingGroups final : public tools::SeedGroupFeed
+{
+public:
+    /** @param unwanted A group whose result comes from elsewhere as soon as it is taken. */
+    ArrivingGroups(std::size_t groups, std::size_t unwanted) : groups_(groups), unwanted_(unwanted) {}
+    std::size_t Most() const noexcept override { return groups_; }
+    std::optional<std::size_t> Take(std::chrono::milliseconds) override
+    {
+        std::lock_guard<std::mutex> const lock(mutex_);
+        // Every other time, nothing has come.
+        if (++asked_ % 2 == 1 || next_ == groups_) return std::nullopt;
+        return next_++;
+    }
+    bool Ended() const noexcept override { return ended && given == groups_ - 1; }
+    bool Wanted(std::size_t group) const noexcept override { return group != unwanted_; }
+    void Give(tools::SeedGroupResult result) override
+    {
+        std::lock_guard<std::mutex> const lock(mutex_);
+        results.push_back(std::move(result));
+        ++given;
+    }
+
+    /** @brief Whether it ends once every result is there. */
+    bool ended = true;
+    std::vector<tools::SeedGroupResult> results;
+    std::atomic<std::size_t> given{0};
+
+private:
+    std::size_t const groups_;
+    std::size_t const unwanted_;
+    std::mutex mutex_;
+    std::size_t asked_ = 0;
+    std::size_t next_ = 0;
+};
+
+void GroupsMayArriveMeanwhile(Fixture& fixture)
+{
+    eval::EvaluationSuite const suite = MakeSuite(fixture.setup, 9, 2);
+    tools::Campaign const campaign{fixture.setup, suite, {}, {}, {}};
+    TestControl control;
+    std::vector<tools::SeedGroupResult> const alone = tools::PlaySeedGroups(campaign, tools::AllSeedGroups(suite), fixture.Players(), 1, control);
+    std::string const expected = TextOf(tools::AssembleCampaign(suite, alone));
+    for (std::size_t const threads : {1, 2, 4})
+    {
+        ArrivingGroups feed(9, 3);
+        tools::PlaySeedGroups(campaign, feed, fixture.Players(), threads, control);
+        Check(std::none_of(feed.results.begin(), feed.results.end(), [](auto const& result) { return result.group == 3; }), "a group of no use is left");
+        feed.results.push_back(alone[3]);
+        Check(TextOf(tools::AssembleCampaign(suite, std::move(feed.results))) == expected, "the thread that left it plays the following ones");
+
+        // Nothing comes any more, and nothing says that it is the end.
+        ArrivingGroups endless(9, 9);
+        endless.ended = false;
+        TestControl stopping([&] { return endless.given == 9; });
+        bool stopped = false;
+        try
+        {
+            tools::PlaySeedGroups(campaign, endless, fixture.Players(), threads, stopping);
+        }
+        catch (tools::RunStopped const&)
+        {
+            stopped = true;
+        }
+        Check(stopped, "a stop is heard while every thread waits for a group");
+        std::ofstream(fixture.setup.project.root / "fail-seeds.fixture") << "105 1\n";
+        ArrivingGroups failing(9, 9);
+        failing.ended = false;
+        Check(Contains(FailureOf([&] { tools::PlaySeedGroups(campaign, failing, fixture.Players(), threads, control); }), "seed 105"),
+            "so is a failure");
+        fs::remove(fixture.setup.project.root / "fail-seeds.fixture");
+    }
+}
+
 void SomeCampaignsStayOnOneThread(Fixture& fixture, Fixture& serial, fs::path const& root)
 {
     eval::EvaluationSuite const suite = MakeSuite(fixture.setup, 4, 2);
@@ -283,6 +359,7 @@ int main()
         TheFirstFailureIsReported(fixture);
         AStopEndsEveryThread(fixture);
         APauseHoldsEveryThread(fixture);
+        GroupsMayArriveMeanwhile(fixture);
         SomeCampaignsStayOnOneThread(fixture, serial, root);
         MissingThreadsChangeNothing(fixture);
     }

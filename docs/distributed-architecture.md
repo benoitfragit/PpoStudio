@@ -78,9 +78,10 @@ same way. A path that leads further, such as `../../Shared`, is refused with the
 ## Evaluations, sweeps and searches
 
 **Evaluations.** The unit is a seed of the suite, with all its episodes: it gives the same results wherever it is played. The main program sends the
-suite, the policy (its bytes and their SHA-256), the opponent, the training state, the stage and the weights, then packets of seeds: large
-ones first, small ones at the end. It plays its own packets at the same time. A result counts once, under the number of its packet; its
-doubles travel as their bits. The report is therefore that of one computer, byte for byte. A suite that one thread must play alone is
+suite, the policy (its bytes and their SHA-256), the opponent, the training state, the stage and the weights, then seeds. A thread
+of this computer takes the next one when it is free. Another computer always holds a little more than its threads play: as many seeds as it finishes
+between two of its answers, which come every 50 ms at most, so that neither a slow network nor long episodes leave a thread waiting. Once no seed is left,
+a free thread plays one that a slower computer has not finished: the first result counts, and only one. Its doubles travel as their bits. The report is therefore that of one computer, byte for byte. A suite that one thread must play alone is
 played here, and the command says why.
 
 **Trials.** A trial of `sweep` or `tune` stays on one computer, which holds the base snapshot. It receives what the trial tries and, for the next
@@ -88,8 +89,9 @@ rungs of a search, the folder of the trial so far. It sends the whole folder bac
 at once, when every SHA-256 is right. The files are those of a local trial, but for the times and the paths written in the logs. A
 computer carries out as many trials at once as the threads it lends hold; the ranking is made here and does not know who did what.
 
-**When something fails.** The work of a computer that goes away is given to the others. So is the work of one that says it cannot do it, and that one
-gets no more: if the game or the settings are to blame, this computer ends up with the work and gives its usual message.
+**When something fails.** The work of a computer that goes away is given to the others. So are the seeds of one that says it cannot play them, and it
+gets no more of this evaluation. A trial that a computer could not carry out is done by this one, and the other gets no more trials after two such
+failures in a row. If the game or the settings are to blame, this computer thus ends up with the work and gives its usual message.
 
 ## Training one model
 
