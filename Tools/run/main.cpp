@@ -98,6 +98,7 @@
  */
 #include "actors.hpp"
 #include "campaign.hpp"
+#include "computers_command.hpp"
 #include "demonstration_tools.hpp"
 #include "improve_tools.hpp"
 #include "ppokit_run_tools.hpp"
@@ -745,6 +746,9 @@ void PrintUsage(std::ostream& stream)
               "ppokit-run bench --project DIR [--updates N] [--threads auto|N] [--json FILE]\n"
               "train, eval, play, timeline, demonstrate, improve: [--control PORT/SESSION] from the Studio\n";
     tools::PrintToolUsage(stream);
+#if PPOSTUDIO_DISTRIBUTED
+    tools::PrintComputersUsage(stream);
+#endif
 }
 
 /** @brief The suites of the project's eval/ folder, read with the task's episode metrics. */
@@ -4442,6 +4446,9 @@ int main(int argc, char** argv)
         {
             return tools::RunTool(argc, argv);
         }
+#if PPOSTUDIO_DISTRIBUTED
+        if (first == "computers") return tools::RunComputers(argc, argv);
+#endif
         Options options = ParseOptions(argc, argv);
         if (options.command == "bench")
         {
