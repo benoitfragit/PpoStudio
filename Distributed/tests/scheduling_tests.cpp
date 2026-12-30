@@ -7,7 +7,7 @@
  */
 #include "check.hpp"
 #include "scheduling/environment_shares.hpp"
-#include "scheduling/work_queue.hpp"
+#include "ppokit/distributed/work_queue.hpp"
 
 #include <algorithm>
 #include <cmath>

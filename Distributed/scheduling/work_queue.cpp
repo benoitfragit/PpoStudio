@@ -4,7 +4,7 @@
  * @file Distributed/scheduling/work_queue.cpp
  * @brief The items of a job, from hand to hand.
  */
-#include "scheduling/work_queue.hpp"
+#include "ppokit/distributed/work_queue.hpp"
 
 #include <algorithm>
 
