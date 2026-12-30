@@ -3,8 +3,8 @@
 /**
  * @file tests/allocation_tests.cpp
  * @brief The hot paths of the common engine do not allocate: collection and update of a
- *        PPO policy with every head family, of a policy with convolutions, and of a hosted
- *        MAPPO team.
+ *        PPO policy with every head family, of a policy with convolutions, of a hosted
+ *        MAPPO team, and of the collectors that play for a learner.
  * @details The rule of the engine: no allocation in per-step actor, critic, observation and reward
  * loops. The global operator new of this program counts its calls; each path runs once to
  * let buffers reach their size, then must not allocate at all.
@@ -15,6 +15,10 @@
  * epochs, after the value statistics are published, inside the epochs and the publication of
  * the observation statistics.
  */
+#include "../graph/collection_support.hpp"
+
+#include "ppokit/algorithms/collectors.hpp"
+#include "ppokit/algorithms/registry.hpp"
 #include "ppokit/graph/graph_learner.hpp"
 #include "ppokit/graph/team_graph_models.hpp"
 #include "ppokit/runtime/hosted_trainer.hpp"
@@ -642,6 +646,53 @@ void FailedAllocationsUndoATeamUpdate()
     Check(undone > 0, "MAPPO rollback: the first update allocates");
 }
 
+/** @brief A collector plays whole rollouts without allocating, for one agent and for a team, with a memory. */
+void CollectorsDoNotAllocate()
+{
+    using namespace ppokit::tests::collection;
+    for (bool const team : {false, true})
+    {
+        Variant variant;
+        variant.memory = "gru";
+        Project const project(team, variant);
+        std::string snapshot;
+        if (team)
+        {
+            snapshot = std::string(ppokit::algorithms::MakeTeam(project.Setup())->Sharing()->Snapshot(0, 2));
+        }
+        else
+        {
+            snapshot = std::string(ppokit::algorithms::MakeSingleAgent(project.Setup())->Sharing()->Snapshot(0, 2));
+        }
+        auto const collector = ppokit::algorithms::MakeCollector(project.Setup(2));
+        Game first(project, 0);
+        Game second(project, 1);
+        std::vector<Game*> const games{&first, &second};
+        Buffers buffers(games);
+        long before = 0;
+        for (int rollout = 0; rollout < 2; ++rollout)
+        {
+            for (Game* const game : games) game->Reset();
+            collector->Load(snapshot);
+            if (rollout == 1) collector->RestartEpisode();
+            before = allocations;
+            while (!collector->Full())
+            {
+                collector->Act(buffers.observations.data(), buffers.available.data(), buffers.actions.data());
+                for (std::size_t game = 0; game < games.size(); ++game)
+                {
+                    games[game]->Step();
+                    buffers.ends[game] = games[game]->end;
+                }
+                collector->Observe(buffers.observations.data(), buffers.available.data(), buffers.rewards.data(), buffers.ends.data());
+                GoOn(games);
+            }
+            before = allocations - before;
+        }
+        Check(before == 0, team ? "a collector of a team does not allocate while it plays" : "a collector of one agent does not allocate while it plays");
+    }
+}
+
 } // namespace
 
 int main()
@@ -651,6 +702,7 @@ int main()
     MemoryPathsDoNotAllocate();
     TeamPathsDoNotAllocate();
     TeamMemoryPathsDoNotAllocate();
+    CollectorsDoNotAllocate();
     if (AllocationsMayFail)
     {
         FailedAllocationsUndoAPpoUpdate();

@@ -14,6 +14,7 @@
 #pragma once
 
 #include "ppokit/artifacts/artifact.hpp"
+#include "ppokit/collection/collection.hpp"
 #include "ppokit/core/ppo_settings.hpp"
 #include "ppokit/graph/parallel.hpp"
 #include "ppokit/graph/probes.hpp"
@@ -40,6 +41,14 @@ struct AlgorithmSetup final
     schema::TrainingPlan const& plan;
     /** @brief Folder of the project, for an algorithm that reads more of it. */
     std::filesystem::path project{};
+    /**
+     * @brief Of a collector, which plays that many environments of the plan for as many steps each; 0 for
+     *        a learner, which has them all.
+     */
+    std::size_t collects = 0;
+
+    std::size_t Environments() const noexcept { return collects != 0 ? collects : plan.Environments(); }
+    std::size_t RolloutSteps() const noexcept { return plan.RolloutSteps() / plan.Environments() * Environments(); }
 };
 
 /** @brief One step of experience, in the caller's memory. */
@@ -108,6 +117,12 @@ public:
     /** @brief Resumes from a file of SaveTraining; the learner is unchanged on failure. */
     virtual void LoadTraining(std::filesystem::path const& file, artifacts::ArtifactIdentity const& expected) = 0;
 
+    /**
+     * @brief How others may play its rollouts (ppokit/collection/collection.hpp); null when they may not: with
+     *        another algorithm, or when the environments share a generator (training.json "random").
+     */
+    virtual collection::RolloutSharing* Sharing() noexcept { return nullptr; }
+
     /** @brief Threads the updates may share their work between; null for the calling thread alone. */
     virtual void SetParallel(graph::Parallel* threads) noexcept = 0;
 
@@ -138,6 +153,11 @@ public:
     virtual bool Observe(float const* const* observations, std::uint8_t const* const* available,
         double const* const* rewards, runtime::StepEnd const* ends) = 0;
     virtual void RestartEpisode() = 0;
+
+    /** @brief As SingleAgentAlgorithm::Sharing. */
+    virtual collection::RolloutSharing* Sharing() noexcept { return nullptr; }
+    /** @brief The update of a rollout that others played (RolloutSharing::Merge); it fails as that of Observe does. */
+    virtual void Update() = 0;
 
     virtual std::uint64_t Updates() const noexcept = 0;
     virtual runtime::TeamUpdateStatistics const& LastUpdate() const noexcept = 0;

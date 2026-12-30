@@ -55,6 +55,15 @@ void Settings()
     Check(opened.Algorithm() == &Sac() && !opened.Dirty(), "a SAC file is read back, unchanged");
     document.UseAlgorithm(nullptr);
     Check(document.Text().find("sac") == std::string::npos, "back to PPO: nothing of SAC is written");
+
+    // A generator per environment is for PPO and MAPPO: the line waits while another algorithm is chosen.
+    std::string const perEnvironment = R"("random": "per_environment")";
+    document = editor::TrainSettingsDocument::Open("{ \"schema\": \"ppokit.train/1\", " + perEnvironment + " }", "train.json");
+    document.UseAlgorithm(&Sac());
+    Check(!schema::ParseTrainingPlan(document.Text(), "train.json").randomPerEnvironment, "with SAC the training reads what Studio writes");
+    document.UseAlgorithm(nullptr);
+    Check(document.Text().find(perEnvironment) != std::string::npos && schema::ParseTrainingPlan(document.Text(), "train.json").randomPerEnvironment,
+        "back to PPO: the generators per environment are back");
 }
 
 void TaskAndNetwork()

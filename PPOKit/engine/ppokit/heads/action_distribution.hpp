@@ -401,6 +401,31 @@ public:
     /** @brief LogProbability of the yes/no and categorical components alone. @throws std::invalid_argument as it does. */
     Scalar DiscreteLogProbability(float const* action) const { return AddDiscreteLogProbability(Scalar{}, action); }
 
+    /**
+     * @brief Whether Sample can give `action` for `observation`: 0 for an inactive component, 0 or 1
+     *        for a yes/no one, the number of an allowed category for a categorical one.
+     * @details For an action read from outside. Binds nothing.
+     */
+    bool CanGive(float const* action, float const* observation) const noexcept
+    {
+        for (ComponentActivity const& activity : heads_.activities)
+        {
+            if (!activity.Active(observation) && action[activity.axis] != 0.F)
+            {
+                return false;
+            }
+        }
+        for (std::size_t const axis : heads_.bernoulliAxes)
+        {
+            if (action[axis] != 0.F && action[axis] != 1.F)
+            {
+                return false;
+            }
+        }
+        return std::all_of(heads_.categorical.begin(), heads_.categorical.end(),
+            [&](CategoricalComponent const& component) { return CanGiveCategory(component, action, observation); });
+    }
+
     /** @brief Whether component `axis` of the action counts in the bound state. */
     bool Active(std::size_t axis) const noexcept { return active_[axis] != 0; }
 
@@ -435,6 +460,26 @@ public:
     Scalar const* CategoricalGradients() const noexcept { return categoricalGradients_.data(); }
 
 private:
+    /** @brief CanGive for one categorical component, whose value is 0 when it is inactive. */
+    bool CanGiveCategory(CategoricalComponent const& component, float const* action, float const* observation) const noexcept
+    {
+        float const value = action[component.axis];
+        bool const active = std::all_of(heads_.activities.begin(), heads_.activities.end(),
+            [&](ComponentActivity const& activity) { return activity.axis != component.axis || activity.Active(observation); });
+        if (!active)
+        {
+            return true;
+        }
+        // Written so that a NaN fails it, before the conversion.
+        if (!(value >= 0.F && value < static_cast<float>(component.categories)))
+        {
+            return false;
+        }
+        auto const category = static_cast<std::size_t>(value);
+        return static_cast<float>(category) == value
+            && (!component.maskOffset || observation[*component.maskOffset + category] > 0.5F);
+    }
+
     /** @brief Every action component is produced by exactly one head. */
     void CheckCoverage() const
     {

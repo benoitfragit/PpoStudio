@@ -14,6 +14,9 @@
 #include PPOKIT_TASK_LAYOUT
 #endif
 
+#if defined(PPOKIT_DYNAMIC_GRAPH)
+#include "ppokit/algorithms/collectors.hpp"
+#endif
 #include "ppokit/algorithms/registry.hpp"
 #include "ppokit/component/native_module.hpp"
 #include "ppokit/graph/graph_learner.hpp"
@@ -36,6 +39,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -221,6 +225,33 @@ void ReadStepEnds(std::uint32_t const* ends, std::vector<ppokit::runtime::StepEn
         converted[environment] = ToStepEnd(ends[environment]);
     }
 }
+
+/** @brief How the rollouts of `algorithm` are shared. @throws std::logic_error when they are not. */
+template<typename Algorithm>
+ppokit::collection::RolloutSharing& SharingOf(Algorithm& algorithm)
+{
+    ppokit::collection::RolloutSharing* const sharing = algorithm.Sharing();
+    if (sharing == nullptr)
+    {
+        throw std::logic_error("training.json: sharing the environments between collectors is for \"ppo\" and \"mappo\", with "
+                               "\"random\": \"per_environment\"");
+    }
+    return *sharing;
+}
+
+PpokitBytes BytesOf(std::string_view bytes) noexcept { return {bytes.data(), bytes.size()}; }
+
+/** @brief Merges the segments of a call. A null one is empty, which the merge refuses. */
+void MergeSegments(ppokit::collection::RolloutSharing& sharing, PpokitBytes const* segments, std::uint32_t count)
+{
+    std::vector<std::string_view> views;
+    views.reserve(count);
+    for (std::uint32_t index = 0; index < count; ++index)
+    {
+        views.emplace_back(static_cast<char const*>(segments[index].data), segments[index].data == nullptr ? 0 : segments[index].size);
+    }
+    sharing.Merge(views);
+}
 #endif
 
 } // namespace
@@ -290,9 +321,10 @@ struct PpokitTeamLearner final
         probing = enabled;
     }
 
-    /** @brief Preserve the completed update's probe results before scheduling the next one. */
+    /** @brief Preserve the completed update's probe results before scheduling the next one, and offer its diagnostics. */
     void FinishUpdate()
     {
+        diagnosticReady = diagnostics && diagnostics->Due(algorithm->Updates() - 1);
         actorSummary.clear();
         criticSummary.clear();
         if (probing)
@@ -319,6 +351,14 @@ struct PpokitTeamLearner final
     std::unique_ptr<ppokit::runtime::UpdateThreads> threads;
     /** @brief Message of the last failed call; also set by the const probe query. */
     mutable std::string error;
+};
+
+struct PpokitCollector final
+{
+    std::unique_ptr<ppokit::collection::Collector> collector;
+    /** @brief The step end of each environment, converted at each Observe. */
+    std::vector<ppokit::runtime::StepEnd> ends;
+    std::string error;
 };
 #endif
 
@@ -729,7 +769,6 @@ PPOKIT_NETWORK_EXPORT int ppokit_team_learner_observe(PpokitTeamLearner* learner
         if (*updated != 0)
         {
             learner->FinishUpdate();
-            learner->diagnosticReady = learner->diagnostics && learner->diagnostics->Due(learner->algorithm->Updates() - 1);
         }
     });
 }
@@ -891,6 +930,110 @@ PPOKIT_NETWORK_EXPORT char const* ppokit_team_learner_error(PpokitTeamLearner co
 PPOKIT_NETWORK_EXPORT void ppokit_team_learner_destroy(PpokitTeamLearner* learner)
 {
     delete learner;
+}
+
+PPOKIT_NETWORK_EXPORT int ppokit_learner_snapshot(PpokitLearner* learner, std::uint32_t first, std::uint32_t count,
+    PpokitBytes* snapshot)
+{
+    return Guarded(learner->error, [&] { *snapshot = BytesOf(SharingOf(*learner->algorithm).Snapshot(first, count)); });
+}
+
+PPOKIT_NETWORK_EXPORT int ppokit_learner_merge(PpokitLearner* learner, PpokitBytes const* segments, std::uint32_t count)
+{
+    return Guarded(learner->error, [&] { MergeSegments(SharingOf(*learner->algorithm), segments, count); });
+}
+
+PPOKIT_NETWORK_EXPORT int ppokit_team_learner_snapshot(PpokitTeamLearner* learner, std::uint32_t first,
+    std::uint32_t count, PpokitBytes* snapshot)
+{
+    return Guarded(learner->error, [&] { *snapshot = BytesOf(SharingOf(*learner->algorithm).Snapshot(first, count)); });
+}
+
+PPOKIT_NETWORK_EXPORT int ppokit_team_learner_merge(PpokitTeamLearner* learner, PpokitBytes const* segments,
+    std::uint32_t count)
+{
+    return Guarded(learner->error, [&] {
+        MergeSegments(SharingOf(*learner->algorithm), segments, count);
+        // As after the first act of a rollout: the diagnostics of the update before are over.
+        learner->diagnosticReady = false;
+    });
+}
+
+PPOKIT_NETWORK_EXPORT int ppokit_team_learner_update(PpokitTeamLearner* learner)
+{
+    return Guarded(learner->error, [&] {
+        learner->algorithm->Update();
+        learner->FinishUpdate();
+    });
+}
+
+PPOKIT_NETWORK_EXPORT PpokitCollector* ppokit_graph_collector_create(char const* project, std::uint32_t environments,
+    std::uint64_t expectedContract, char* error, std::size_t errorSize)
+{
+    try
+    {
+        ppokit::schema::Project files;
+        files.root = project;
+        bool const team = ppokit::schema::LoadTaskSchema(files.Task()).maximumAgents > 1;
+        ProjectNetworks const networks = ReadProject(project, expectedContract, team);
+        ppokit::algorithms::AlgorithmSetup setup = SetupOf(networks);
+        setup.collects = environments;
+        auto handle = std::make_unique<PpokitCollector>();
+        handle->collector = ppokit::algorithms::MakeCollector(setup);
+        handle->ends.resize(environments);
+        return handle.release();
+    }
+    catch (std::exception const& failure)
+    {
+        CopyError(failure.what(), error, errorSize);
+    }
+    return nullptr;
+}
+
+PPOKIT_NETWORK_EXPORT int ppokit_collector_load(PpokitCollector* collector, void const* snapshot, std::size_t size)
+{
+    return Guarded(collector->error,
+        [&] { collector->collector->Load({static_cast<char const*>(snapshot), snapshot == nullptr ? 0 : size}); });
+}
+
+PPOKIT_NETWORK_EXPORT int ppokit_collector_restart_episode(PpokitCollector* collector)
+{
+    return Guarded(collector->error, [&] { collector->collector->RestartEpisode(); });
+}
+
+PPOKIT_NETWORK_EXPORT int ppokit_collector_act(PpokitCollector* collector, float const* const* observations,
+    std::uint8_t const* const* available, float* const* actions)
+{
+    return Guarded(collector->error, [&] { collector->collector->Act(observations, available, actions); });
+}
+
+PPOKIT_NETWORK_EXPORT int ppokit_collector_observe(PpokitCollector* collector, float const* const* observations,
+    std::uint8_t const* const* available, double const* const* rewards, std::uint32_t const* ends)
+{
+    return Guarded(collector->error, [&] {
+        ReadStepEnds(ends, collector->ends);
+        collector->collector->Observe(observations, available, rewards, collector->ends.data());
+    });
+}
+
+PPOKIT_NETWORK_EXPORT int ppokit_collector_full(PpokitCollector const* collector)
+{
+    return collector->collector->Full() ? 1 : 0;
+}
+
+PPOKIT_NETWORK_EXPORT int ppokit_collector_segment(PpokitCollector* collector, PpokitBytes* segment)
+{
+    return Guarded(collector->error, [&] { *segment = BytesOf(collector->collector->Segment()); });
+}
+
+PPOKIT_NETWORK_EXPORT char const* ppokit_collector_error(PpokitCollector const* collector)
+{
+    return collector->error.c_str();
+}
+
+PPOKIT_NETWORK_EXPORT void ppokit_collector_destroy(PpokitCollector* collector)
+{
+    delete collector;
 }
 #endif
 

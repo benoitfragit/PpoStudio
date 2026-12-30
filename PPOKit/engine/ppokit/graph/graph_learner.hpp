@@ -64,6 +64,11 @@
  * without them does not have. With shared blocks (one Adam for both networks) the
  * KL-adaptive rate is refused: it would move the critic's rate with the actor's KL.
  *
+ * With DrawPerEnvironment (training.json "random": "per_environment") the actions of each
+ * environment are drawn from a generator of its own (ppokit/graph/environment_random.hpp), the
+ * learner's initialises the weights and shuffles. Other learners made of the same project may
+ * then play some of the environments for this one (ppokit/collection/agent_exchange.hpp).
+ *
  * Checkpoints are versioned artifacts (ppokit/artifacts/artifact.hpp): SaveTraining keeps
  * everything a resume needs (the next update gives the same weights, bit for bit, as if
  * training had not stopped); SavePolicy keeps the actor. Loading refuses a checkpoint of
@@ -78,6 +83,7 @@
 #include "ppokit/core/ppo_surrogate.hpp"
 #include "ppokit/graph/adam.hpp"
 #include "ppokit/graph/checkpoint_io.hpp"
+#include "ppokit/graph/environment_random.hpp"
 #include "ppokit/graph/graph.hpp"
 #include "ppokit/graph/policy_layout.hpp"
 #include "ppokit/graph/probes.hpp"
@@ -102,6 +108,10 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+namespace ppokit::collection {
+class AgentExchange;
+}
 
 namespace ppokit::graph {
 
@@ -210,7 +220,20 @@ public:
         criticState_.assign(environments * criticStateSize_, 0.F);
         decisionCriticState_.assign(environments * criticStateSize_, 0.F);
         keptCriticState_.assign(environments * criticStateSize_, 0.F);
+        if (environmentRandom_.Enabled())
+        {
+            DrawPerEnvironment();
+        }
     }
+
+    /**
+     * @brief The actions of each environment are drawn from a generator of its own from now on, made
+     *        from the seed, the updates and the environment. Before the first decision.
+     */
+    void DrawPerEnvironment() { environmentRandom_.Derive(settings_.seed, updates_, Environments()); }
+
+    /** @brief The generators of the environments; none without DrawPerEnvironment. */
+    EnvironmentGenerators const& EnvironmentRandom() const noexcept { return environmentRandom_; }
 
     /** @brief Environments whose states the learner follows (ReserveEnvironments). */
     std::size_t Environments() const noexcept { return knownValue_.size(); }
@@ -234,7 +257,7 @@ public:
             return;
         }
         RunActor(observation);
-        LearnerRandom random(rng_);
+        LearnerRandom random(SamplingGenerator(environment));
         logProbability = distribution_.Sample(random, action);
         value = KeptValue(observation, environment);
     }
@@ -328,7 +351,7 @@ public:
             for (std::size_t row = 0; row < rows; ++row)
             {
                 BindDistribution(row, observations[first + row]);
-                LearnerRandom random(rng_);
+                LearnerRandom random(SamplingGenerator(first + row));
                 logProbabilities[first + row] = distribution_.Sample(random, actions[first + row]);
             }
         }
@@ -437,6 +460,7 @@ public:
         statistics.updates = ++updates_;
         AdaptActorLearningRate(statistics, counts);
         randomAtLastUpdate_ = rng_;
+        environmentRandom_.MarkUpdate();
         updateFailed_ = false;
         beforeUpdate_.Release();
         return statistics;
@@ -737,6 +761,9 @@ public:
     }
 
 private:
+    /** @brief Shares the environments of a rollout between learners: it reads and fills what follows. */
+    friend class collection::AgentExchange;
+
     /** @brief The snapshot of UpdatedValues an update is undone with. */
     using UpdatedState = runtime::UpdateSnapshot<std::mt19937, core::ValueNormalizer, core::ObservationNormalizer,
         double, std::vector<std::uint8_t>>;
@@ -842,6 +869,12 @@ private:
         {
             outputGradients_[categoricalOutput_] = categoricalGradient_.data();
         }
+    }
+
+    /** @brief What the actions of `environment` are drawn from: its generator, or the learner's. */
+    std::mt19937& SamplingGenerator(std::size_t environment) noexcept
+    {
+        return environmentRandom_.Enabled() ? environmentRandom_[environment] : rng_;
     }
 
     void RequireEnvironment(std::size_t environment) const
@@ -988,7 +1021,7 @@ private:
         std::copy_n(criticState_.data() + environment * criticStateSize_, criticStateSize_,
             decisionCriticState_.data() + environment * criticStateSize_);
         RunActorWithMemory(observation, environment);
-        LearnerRandom random(rng_);
+        LearnerRandom random(SamplingGenerator(environment));
         logProbability = distribution_.Sample(random, action);
         value = criticStateSize_ != 0 ? AdvanceCritic(observation, environment) : KeptValue(observation, environment);
     }
@@ -1804,7 +1837,7 @@ private:
         actorOptimizer_->SetLearningRate(rate);
     }
 
-    /** @brief The sections after the generator: written only for a stabilization in use. */
+    /** @brief The sections after the generator: written only for what is in use. */
     void WriteStabilization(std::ostream& out) const
     {
         if (valueNormalizer_.Enabled())
@@ -1815,6 +1848,11 @@ private:
         {
             checkpoint::WriteNumber(out, "actor_learning_rate", actorLearningRate_);
         }
+        if (environmentRandom_.Enabled())
+        {
+            checkpoint::WriteEnvironmentRandom(
+                out, updateFailed_ ? environmentRandom_.AtLastUpdate() : environmentRandom_.Current());
+        }
     }
 
     /** @brief What the optional sections of a training checkpoint hold, staged before anything is applied. */
@@ -1822,6 +1860,7 @@ private:
     {
         std::optional<core::RunningMoments> valueStatistics;
         std::optional<double> actorLearningRate;
+        std::vector<std::mt19937> environmentRandom;
     };
 
     /**
@@ -1830,7 +1869,8 @@ private:
      * (identity), and one saved without the adaptive schedule from actor_learning_rate. A
      * checkpoint whose critic learned normalized values is refused when the normalization is
      * off: its outputs would be read in the wrong scale. A saved rate is ignored when the
-     * schedule is constant.
+     * schedule is constant. Environments without a saved generator take a new one
+     * (EnvironmentGenerators::Restore); saved generators nobody would draw from are refused.
      */
     Stabilization ReadStabilization(std::istream& in, std::string const& source) const
     {
@@ -1845,12 +1885,20 @@ private:
             {
                 read.actorLearningRate = checkpoint::ReadNumber(in, "actor_learning_rate", source);
             }
+            else if (*label == "environment_rng" && read.environmentRandom.empty())
+            {
+                read.environmentRandom = checkpoint::ReadEnvironmentRandomAfterLabel(in, source);
+            }
             else
             {
                 throw std::runtime_error(source + ": damaged checkpoint: unexpected section '" + *label + "'");
             }
         }
         artifacts::RequirePayloadEnd(in, source);
+        if (!read.environmentRandom.empty() && !environmentRandom_.Enabled())
+        {
+            checkpoint::RefuseEnvironmentRandom(source);
+        }
         if (read.valueStatistics && !valueNormalizer_.Enabled())
         {
             throw std::runtime_error(source + ": its critic learned normalized values (value_normalization "
@@ -1877,9 +1925,13 @@ private:
         ForgetKeptValues();
     }
 
-    /** @brief Applies the sections ReadStabilization staged. */
+    /** @brief Applies the sections ReadStabilization staged, once the seed and the updates are those of the checkpoint. */
     void ApplyStabilization(Stabilization const& read)
     {
+        if (environmentRandom_.Enabled())
+        {
+            environmentRandom_.Restore(read.environmentRandom, settings_.seed, updates_, Environments());
+        }
         valueNormalizer_.Restore(read.valueStatistics.value_or(core::RunningMoments{}));
         if (settings_.learningRateSchedule == core::LearningRateSchedule::KlAdaptive)
         {
@@ -2182,6 +2234,8 @@ private:
      *        update, so that what is published then is update N, byte for byte.
      */
     std::mt19937 randomAtLastUpdate_;
+    /** @brief The generators of the environments (DrawPerEnvironment): no update moves them. */
+    EnvironmentGenerators environmentRandom_;
     /** @brief The last Update failed and was undone (UpdateFailed). */
     bool updateFailed_ = false;
     std::uint64_t updates_ = 0;
@@ -2283,6 +2337,7 @@ public:
     using GraphLearnerCore::CriticProbes;
     using GraphLearnerCore::CriticEvaluations;
     using GraphLearnerCore::Joint;
+    using GraphLearnerCore::DrawPerEnvironment;
     using GraphLearnerCore::ReserveBatch;
     using GraphLearnerCore::SetParallel;
     using GraphLearnerCore::LogStd;

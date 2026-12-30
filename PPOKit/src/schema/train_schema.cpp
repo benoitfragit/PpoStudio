@@ -350,6 +350,22 @@ void ReadOptimizer(Json const& section, core::PpoParameterValues& values, ErrorR
     }
 }
 
+/** @brief The "random" key, for the `algorithm` that reads it: "per_environment", its only value. */
+bool ReadRandom(Json const& value, std::string const& algorithm, ErrorReporter const& errors)
+{
+    if (algorithm != "ppo" && algorithm != "mappo")
+    {
+        errors.Fail("random", "\"" + algorithm + "\" draws from one generator only: \"per_environment\" is for \"ppo\" and "
+                                                "\"mappo\". Remove this line");
+    }
+    if (value != RandomPerEnvironment)
+    {
+        errors.Fail("random", std::string("expected \"") + RandomPerEnvironment
+            + "\" (without this line, one generator serves every environment)");
+    }
+    return true;
+}
+
 /** @brief Checks the "schema" key of a train.json root. */
 void RequireTrainingSchema(Json const& root, ErrorReporter const& errors)
 {
@@ -386,7 +402,7 @@ TrainingPlan ParseTrainingPlan(std::string_view text, std::string_view sourceNam
         errors.Fail("curriculum", "a curriculum is not declared in this file: its stages go in the curriculum file "
             "of the project (project.json \"externalCurriculum\": \"curriculum.json\")");
     }
-    RequireKnownKeys(root, {"schema", "algorithm", "ppo", "dqn", "sac", "imitation", "improve", "optimizer", "probes"}, "", errors);
+    RequireKnownKeys(root, {"schema", "algorithm", "ppo", "dqn", "sac", "imitation", "improve", "optimizer", "probes", "random"}, "", errors);
     RequireTrainingSchema(root, errors);
     TrainingPlan plan;
     if (root.contains("algorithm"))
@@ -424,6 +440,10 @@ TrainingPlan ParseTrainingPlan(std::string_view text, std::string_view sourceNam
     if (root.contains("probes"))
     {
         plan.probeEvery = ReadProbeEvery(root.at("probes"), errors);
+    }
+    if (root.contains("random"))
+    {
+        plan.randomPerEnvironment = ReadRandom(root.at("random"), plan.AlgorithmFor(false), errors);
     }
     return plan;
 }
