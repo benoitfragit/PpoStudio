@@ -2587,7 +2587,10 @@ void CurriculumChosenByTheCommand(std::filesystem::path const& into)
     Frame(window);
     std::string text;
     Frame(window, &text);
-    Check(ViewText(text).find("Train restarts") == std::string::npos, "the page announces no restart: " + ViewText(text));
+    std::string const page = ViewText(text);
+    Check(page.find("Train restarts") == std::string::npos, "the page announces no restart: " + page);
+    Check(page.find("does not match") == std::string::npos && page.find("1 / 2 passed") != std::string::npos,
+        "only the stage included by the command is marked as passed: " + page);
     Check(window.Scenario().SetExternalScalar("/stages/1/promotion/window", std::uint64_t{40}) && window.SaveAll()
             && window.Scenario().Status() == "Curriculum saved.",
         "nor does a save: " + window.Scenario().Status());

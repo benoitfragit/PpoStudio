@@ -1052,7 +1052,7 @@ void ScenarioView::DrawCurriculumStages(std::optional<editor::CurriculumProgress
     std::size_t passed = 0;
     if (!restarts && progress)
     {
-        if (progress->completed) passed = stages.size();
+        if (progress->completed) passed = progress->count;
         else
         {
             current = progress->index;
@@ -1483,7 +1483,7 @@ void ScenarioView::DrawCommonCurriculum()
         // A copied status can name another plan. Do not colour this list from that file.
         if (progress && externalPlan_ &&
             ((externalProgress_.contains("plan") && externalProgress_.at("plan") != externalPlan_->id)
-                || progress->count != CurriculumStageCount() || progress->index >= CurriculumStageCount()
+                || progress->count > CurriculumStageCount() || progress->index >= progress->count
                 || (progress->completed && progress->index + 1 != progress->count)
                 || progress->stage != externalPlan_->stages[progress->index].name))
         {
