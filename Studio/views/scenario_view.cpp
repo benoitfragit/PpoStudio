@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <numeric>
 #include <random>
 #include <utility>
 
@@ -62,6 +63,9 @@ constexpr double PercentOfShare = 100.;
 /** @brief Widest name of a value a stage sets, and the gap after it, in font sizes. */
 constexpr float PayloadLabelWidthInEms = 16.F;
 constexpr float PayloadLabelGapInEms = 2.F;
+/** @brief Leave room for both ends of a range and their label beside the stage list. */
+constexpr float StageListWidthInEms = 14.F;
+constexpr float StageDetailWidthInEms = 36.F;
 /** @brief What a locked page says, by what runs. */
 constexpr char ReadOnlyWhileTraining[] = "Read-only while training.";
 constexpr char ReadOnlyWhileRunning[] = "Read-only while a program is running.";
@@ -203,6 +207,101 @@ public:
 private:
     ScenarioView& view_;
 };
+
+/** @brief Vertical navigation on a wide page and a single picker on a narrow one. */
+std::optional<std::size_t> StagePicker(std::vector<runtime::OrchestrationStage> const& stages,
+    std::size_t selected, std::optional<std::size_t> current, std::size_t passed)
+{
+    auto const label = [&](std::size_t index) {
+        return std::to_string(index + 1) + "  " + stages[index].name + (index == current ? " \xC2\xB7 now" : "");
+    };
+    auto const& style = ImGui::GetStyle();
+    float const width = StageListWidthInEms * ImGui::GetFontSize();
+    std::optional<std::size_t> choice;
+    if (ImGui::GetContentRegionAvail().x < width + style.ItemSpacing.x + StageDetailWidthInEms * ImGui::GetFontSize())
+    {
+        if (passed > 0) ImGui::TextColored(MutedText, "Passed: %zu of %zu stages", passed, stages.size());
+        ImGui::SetNextItemWidth(-1.F);
+        if (ImGui::BeginCombo("##stage-picker", label(selected).c_str(), ImGuiComboFlags_HeightLarge))
+        {
+            for (std::size_t i = 0; i < stages.size(); ++i)
+            {
+                if (ImGui::Selectable((label(i) + "###stage-" + std::to_string(i)).c_str(), i == selected)) choice = i;
+                if (i == selected) ImGui::SetItemDefaultFocus();
+                ItemTooltip(stages[i].name.c_str());
+            }
+            ImGui::EndCombo();
+        }
+        return choice;
+    }
+
+    ImGui::BeginGroup();
+    ImGui::Spacing();
+    TitleText("Stages");
+    ImGui::SameLine();
+    if (passed > 0) ImGui::TextColored(MutedText, "%zu / %zu passed", passed, stages.size());
+    else ImGui::TextColored(MutedText, "%zu", stages.size());
+    // An odd number of rows keeps the selected item centred without clipping either end.
+    auto const rows = static_cast<float>(std::min<std::size_t>(stages.size(), 9));
+    float const height = rows * ImGui::GetFrameHeightWithSpacing() - style.ItemSpacing.y + style.WindowPadding.y * 2.F;
+    if (BeginPanel("stage-list", ImVec2(width, height)))
+    {
+        // Follow a new selection, but leave the scrollbar alone while browsing a long plan.
+        auto* const state = ImGui::GetStateStorage();
+        ImGuiID const key = ImGui::GetID("listed-stage");
+        bool const reveal = ImGui::IsWindowAppearing() || state->GetInt(key, -1) != static_cast<int>(selected);
+        state->SetInt(key, static_cast<int>(selected));
+        ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.F, .5F));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.F);
+        for (std::size_t i = 0; i < stages.size(); ++i)
+        {
+            auto const name = label(i);
+            auto const color = i == selected || i == current ? PrimaryAccent
+                : i < passed ? HealthColor(editor::Health::Good) : MutedText;
+            ImGui::PushStyleColor(ImGuiCol_Text, color);
+            if (i == selected) ImGui::PushStyleColor(ImGuiCol_Button, style.Colors[ImGuiCol_Header]);
+            if (ImGui::Button((name + "###stage-" + std::to_string(i)).c_str(), ImVec2(-1.F, 0.F))) choice = i;
+            if (i == selected && reveal) ImGui::SetScrollHereY();
+            ItemTooltip(name.c_str());
+            ImGui::PopStyleColor(i == selected ? 2 : 1);
+        }
+        ImGui::PopStyleVar(2);
+    }
+    EndPanel();
+    ImGui::EndGroup();
+    ImGui::SameLine();
+    return choice;
+}
+
+std::string RehearsalLabel(runtime::OrchestrationPlan const& plan, std::size_t index)
+{
+    auto const& weights = plan.stages[index].rehearsalWeights;
+    std::string label = "Rehearsals";
+    if (index < weights.size())
+    {
+        auto const total = std::accumulate(weights.begin(), weights.end(), std::uint64_t{0});
+        label += " \xC2\xB7 " + std::to_string(total - weights[index]) + " of " + std::to_string(total) + " blocks";
+    }
+    else if (index > 0 && plan.rehearsalEveryBlocks > 0)
+    {
+        label += " \xC2\xB7 every " + std::to_string(plan.rehearsalEveryBlocks) + " blocks";
+    }
+    return label + "###rehearsals";
+}
+
+bool OpenStageParameters(Json const& entry)
+{
+    auto const payload = entry.find("payload");
+    bool const structured = payload != entry.end() && payload->is_object();
+    bool const nested = structured && std::any_of(payload->begin(), payload->end(), [](Json const& field) {
+        return editor::KindOf(field) != editor::SettingsKind::Field;
+    });
+    std::string name = "Scenario parameters";
+    if (structured && !payload->empty()) name += " (" + std::to_string(payload->size()) + ")";
+    // Keep short flat forms in view. An environment with its own subforms can fill several screens.
+    auto const flags = ImGuiTreeNodeFlags_NoAutoOpenOnLog | (nested ? 0 : ImGuiTreeNodeFlags_DefaultOpen);
+    return ImGui::CollapsingHeader((name + "###stage-parameters").c_str(), flags);
+}
 } // namespace
 
 ScenarioView::ScenarioView(schema::Project const& project, std::vector<std::filesystem::path> const& programs)
@@ -875,7 +974,7 @@ void ScenarioView::DrawCurriculumHeader()
     }
 }
 
-void ScenarioView::DrawCurriculumProgress() const
+void ScenarioView::DrawCurriculumProgress(std::optional<editor::CurriculumProgress> const& progress) const
 {
     if (!externalProgressError_.empty())
     {
@@ -902,7 +1001,6 @@ void ScenarioView::DrawCurriculumProgress() const
         }
         return;
     }
-    auto const progress = editor::ReadCurriculumProgress(externalProgress_);
     if (!progress)
     {
         StatusLine(editor::Health::Unknown, "The progress file is not a curriculum status this Studio knows.",
@@ -946,72 +1044,99 @@ std::vector<std::string> ScenarioView::CurriculumStageNames() const
 
 void ScenarioView::DrawCurriculumStages(std::optional<editor::CurriculumProgress> const& progress)
 {
-    std::vector<runtime::OrchestrationStage> const& stages = externalPlan_->stages;
-    // The stage training is at; none once the curriculum is completed, before any progress, or
-    // when the curriculum starts again at the next Train (the status is then the one of the file as it was).
+    auto const& stages = externalPlan_->stages;
+    if (stages.empty()) return;
+    // The published position belongs to the old plan until the next Train after edits.
     bool const restarts = RestartsAtNextTrain() || externalDirty_;
-    std::optional<std::size_t> const current = !restarts && progress && !progress->completed && progress->index < stages.size()
-        ? std::optional<std::size_t>(progress->index) : std::nullopt;
-    // Shown first: the stage training is at, or the one the next Train starts again.
-    std::size_t const first = restarts ? nextTrain_.index : current.value_or(0);
-    std::size_t const selected = std::min(selectedStage_.value_or(first), stages.size() - 1);
-    // A stage being changed stays shown once it is saved, whatever stage the next Train starts at.
-    if (externalDirty_) selectedStage_ = selected;
-    ImGuiStyle const& style = ImGui::GetStyle();
-    char const* const arrow = "\xE2\x86\x92";
-    float const arrowWidth = ImGui::CalcTextSize(arrow).x;
-    for (std::size_t stage = 0; stage < stages.size(); ++stage)
+    std::optional<std::size_t> current;
+    std::size_t passed = 0;
+    if (!restarts && progress)
     {
-        std::string const shown = std::to_string(stage + 1) + "  " + stages[stage].name
-            + (current == std::optional<std::size_t>(stage) ? " \xC2\xB7 now" : "");
-        std::string const label = shown + "###stage-" + std::to_string(stage);
-        float const width = ImGui::CalcTextSize(shown.c_str()).x + style.FramePadding.x * 2.F;
-        if (stage > 0)
+        if (progress->completed) passed = stages.size();
+        else
         {
-            // The arrow stays with the stage it leads to: both go to the next line together.
-            float const lineEnd = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-            if (ImGui::GetItemRectMax().x + style.ItemSpacing.x * 3.F + arrowWidth + width <= lineEnd)
-            {
-                ImGui::SameLine();
-            }
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(FaintText, "%s", arrow);
-            ImGui::SameLine();
-        }
-        if (ToggleChip(label.c_str(), stage == selected,
-                current == std::optional<std::size_t>(stage) ? "Training is at this stage." : nullptr))
-        {
-            selectedStage_ = stage;
+            current = progress->index;
+            passed = progress->index;
         }
     }
-    ImGui::Spacing();
-    DrawCurriculumStage(selected, current == std::optional<std::size_t>(selected));
-    if (editingAllowed_ && task_ && editor::IsCommonCurriculum(externalCurriculum_)) DrawStageTools(selected);
+    else if (!restarts && externalProgress_.is_null() && externalProgressError_.empty())
+    {
+        // A checkpoint copied without the status file still tells us where the training stopped.
+        using Kind = editor::CurriculumResume::Kind;
+        if (savedProgress_.kind == Kind::Completed) passed = stages.size();
+        else if (savedProgress_.kind == Kind::Continues && savedProgress_.index < stages.size())
+        {
+            current = savedProgress_.index;
+            passed = savedProgress_.index;
+        }
+    }
+
+    auto const preferred = restarts ? nextTrain_.index : current.value_or(0);
+    auto const selected = std::min(selectedStage_.value_or(preferred), stages.size() - 1);
+    if (externalDirty_) selectedStage_ = selected;
+    if (auto const clicked = StagePicker(stages, selected, current, passed)) selectedStage_ = clicked;
+    // Only the inspector changes a draft. The list remains usable during a run.
+    if (BeginViewColumn("stage-detail"))
+    {
+        auto const index = std::min(selectedStage_.value_or(selected), stages.size() - 1);
+        DrawCurriculumStage(index, index == current);
+    }
+    EndViewColumn();
 }
 
 void ScenarioView::DrawCurriculumStage(std::size_t stage, bool current)
 {
-    runtime::OrchestrationStage const& planned = externalPlan_->stages[stage];
-    std::string const title = "Stage " + std::to_string(stage + 1) + " \xC2\xB7 " + planned.name;
+    std::string const title = "Stage " + std::to_string(stage + 1) + " \xC2\xB7 " + externalPlan_->stages[stage].name;
+    ImGui::PushTextWrapPos(0.F);
     SectionHeader(title.c_str(), current ? "training is at this stage" : nullptr);
-    // The stages are the entries of one list of the file ("stages", "gates"): the entry of
-    // this stage holds what it sets, with the fields the Studio may change.
+    ImGui::PopTextWrapPos();
+    bool const builder = editingAllowed_ && task_ && editor::IsCommonCurriculum(externalCurriculum_);
+    if (builder)
+    {
+        DrawStageTools(stage);
+        // A structural action can replace both the document and its plan.
+        stage = std::min(selectedStage_.value_or(stage), CurriculumStageCount() - 1);
+    }
+
+    // Keep a path, not a reference: editing rule options can also replace the whole draft.
+    Json::json_pointer pointer;
     for (auto const& member : externalCurriculum_.items())
     {
         if (editor::IsCommonCurriculum(externalCurriculum_) && member.key() != "stages") continue;
-        bool const list = member.value().is_array() && member.value().size() == externalPlan_->stages.size();
-        if (!list || !member.value()[stage].is_object())
+        if (member.value().is_array() && member.value().size() == CurriculumStageCount() && member.value()[stage].is_object())
         {
-            continue;
+            pointer = Json::json_pointer{} / member.key() / stage;
+            break;
         }
-        Json::json_pointer const pointer = Json::json_pointer("/" + member.key()) / stage;
-        ImGui::PushID(static_cast<int>(stage));
-        DrawPromotionRule(stage, pointer);
-        DrawStageEntry(member.value()[stage], pointer);
-        ImGui::PopID();
-        return;
     }
-    DrawPromotionRule(stage, Json::json_pointer{});
+    ImGui::PushID(static_cast<int>(stage));
+    DrawPromotionRule(stage, pointer);
+    if (builder && !pointer.empty())
+    {
+        ImGui::Spacing();
+        constexpr auto closed = ImGuiTreeNodeFlags_NoAutoOpenOnLog;
+        if (ImGui::CollapsingHeader("Promotion and evaluation", closed)) DrawStageRuleOptions(stage);
+        if (OpenStageParameters(externalCurriculum_.at(pointer)))
+        {
+            DrawStageEntry(externalCurriculum_.at(pointer), pointer);
+            if (!task_->scenario.empty())
+            {
+                bool const choose = ImGui::TreeNodeEx("Choose parameters", closed);
+                ItemTooltip("Select the values to send. Edit numbers above. The environment decides whether a range or a single number is valid.");
+                if (choose)
+                {
+                    DrawStageParameters(stage);
+                    ImGui::TreePop();
+                }
+            }
+        }
+        if (ImGui::CollapsingHeader(RehearsalLabel(*externalPlan_, stage).c_str(), closed)) DrawRehearsals(stage);
+    }
+    else if (!pointer.empty())
+    {
+        DrawStageEntry(externalCurriculum_.at(pointer), pointer);
+    }
+    ImGui::PopID();
 }
 
 void ScenarioView::DrawPromotionRule(std::size_t stage, Json::json_pointer const& pointer)
@@ -1053,6 +1178,8 @@ void ScenarioView::DrawPromotionRule(std::size_t stage, Json::json_pointer const
     float const numberWidth = ImGui::GetFontSize() * RuleNumberWidthInEms;
     Json const& values = externalCurriculum_.at(promotion);
     ImGui::PushID("rule");
+    ImVec2 const gap = ImGui::GetStyle().ItemSpacing;
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap.x * .5F, gap.y));
     for (std::size_t word = 0; word < sentence.words.size(); ++word)
     {
         if (word > 0)
@@ -1060,7 +1187,9 @@ void ScenarioView::DrawPromotionRule(std::size_t stage, Json::json_pointer const
             SameLineIfFits(ImGui::CalcTextSize(sentence.words[word].c_str()).x);
         }
         ImGui::AlignTextToFramePadding();
+        ImGui::PushTextWrapPos(0.F);
         ImGui::TextUnformatted(sentence.words[word].c_str());
+        ImGui::PopTextWrapPos();
         if (word >= sentence.fields.size())
         {
             continue;
@@ -1090,7 +1219,13 @@ void ScenarioView::DrawPromotionRule(std::size_t stage, Json::json_pointer const
         }
         ImGui::PopID();
     }
+    ImGui::PopStyleVar();
     ImGui::PopID();
+    if (read.source == runtime::PromotionSource::Evaluation && editor::IsRateMetric(read.metric))
+    {
+        double const target = values.value("threshold", read.threshold);
+        if (target >= 0. && target <= 1.) ImGui::TextColored(PrimaryAccent, "Target  %.10g %%", target * PercentOfShare);
+    }
     if (read.source == runtime::PromotionSource::Episode && !read.metric.empty() && read.metric != "success")
         ImGui::TextWrapped("Success metric  %s", read.metric.c_str());
     if (!sentence.notes.empty())
@@ -1106,7 +1241,7 @@ void ScenarioView::DrawStageEntry(Json const& entry, Json::json_pointer const& p
     if (payload == entry.end() && editor::IsCommonCurriculum(externalCurriculum_))
     {
         MutedWrapped("No scenario overrides");
-        if (editingAllowed_ && task_ && !task_->scenario.empty()) HelpMark("Choose values under Scenario parameters.");
+        if (editingAllowed_ && task_ && !task_->scenario.empty()) HelpMark("Use Choose parameters to add values.");
         return;
     }
     if (payload == entry.end() || !payload->is_object())
@@ -1155,7 +1290,7 @@ void ScenarioView::DrawStagePayload(Json const& payload, Json::json_pointer cons
     {
         labelWidth = std::max(labelWidth, ImGui::CalcTextSize(editor::FieldCaption(member.key()).c_str()).x);
     }
-    labelWidth = std::min(labelWidth + em * PayloadLabelGapInEms, em * PayloadLabelWidthInEms);
+    labelWidth = std::min({labelWidth + em * PayloadLabelGapInEms, em * PayloadLabelWidthInEms, ImGui::GetContentRegionAvail().x * .4F});
     if (ImGui::BeginTable("##sets", 2, ImGuiTableFlags_RowBg))
     {
         ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, labelWidth);
@@ -1183,7 +1318,7 @@ void ScenarioView::DrawStagePayload(Json const& payload, Json::json_pointer cons
                 char const* const words[] = {"from", "to"};
                 for (std::size_t end = 0; end < 2; ++end)
                 {
-                    if (end > 0) ImGui::SameLine();
+                    if (end > 0) SameLineIfFits(em * 5.F + ImGui::CalcTextSize("to").x + ImGui::GetStyle().ItemSpacing.x);
                     ImGui::AlignTextToFramePadding();
                     ImGui::TextColored(MutedText, "%s", words[end]);
                     ImGui::SameLine();
@@ -1332,7 +1467,7 @@ void ScenarioView::DrawStageCheck()
 void ScenarioView::DrawCommonCurriculum()
 {
     auto const source = project_.root / project_.externalCurriculum;
-    auto const progress = editor::ReadCurriculumProgress(externalProgress_);
+    auto progress = editor::ReadCurriculumProgress(externalProgress_);
     if (RestartsAtNextTrain())
     {
         // The status is the one of the curriculum as it was. One line says what is true now:
@@ -1345,14 +1480,21 @@ void ScenarioView::DrawCommonCurriculum()
     }
     else if (!externalDirty_)
     {
-        DrawCurriculumProgress();
-        if (progress && !progress->completed && progress->index > 0 && externalPlan_ && progress->index < externalPlan_->stages.size())
-            ImGui::TextColored(MutedText, "Passed: %zu of %zu stages", progress->index, externalPlan_->stages.size());
+        // A copied status can name another plan. Do not colour this list from that file.
+        if (progress && externalPlan_ &&
+            ((externalProgress_.contains("plan") && externalProgress_.at("plan") != externalPlan_->id)
+                || progress->count != CurriculumStageCount() || progress->index >= CurriculumStageCount()
+                || (progress->completed && progress->index + 1 != progress->count)
+                || progress->stage != externalPlan_->stages[progress->index].name))
+        {
+            progress.reset();
+            StatusLine(editor::Health::Watch, "The reported progress does not match this curriculum.");
+        }
+        else DrawCurriculumProgress(progress);
     }
     if (!draftProblem_.empty() && status_.empty())
         StatusLine(editor::Health::Watch, draftProblem_.c_str());
     DrawCurriculumSaveStatus();
-    if (externalPlan_ && !stageRunner_.empty()) DrawStageCheck();
     // A file that does not read is said once, by the first line of the page (CurriculumProblem):
     // why, where, and what to do.
     bool const reads = externalCurriculumError_.empty();
@@ -1366,10 +1508,9 @@ void ScenarioView::DrawCommonCurriculum()
     {
         ImGui::Spacing();
         if (!editingAllowed_) MutedWrapped(training_ ? ReadOnlyWhileTraining : ReadOnlyWhileRunning);
-        ImGui::BeginDisabled(!editingAllowed_);
         DrawCurriculumStages(progress);
         DrawCurriculumRest();
-        ImGui::EndDisabled();
+        if (externalPlan_ && !stageRunner_.empty()) DrawStageCheck();
     }
     // Opaque fields of a custom environment remain available in the original file.
     ImGui::Spacing();
