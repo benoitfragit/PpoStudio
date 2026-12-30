@@ -5,6 +5,7 @@
  * @brief Reading, writing and checking project folders.
  */
 #include "ppokit/schema/project.hpp"
+#include "ppokit/schema/program_folder.hpp"
 
 #include "json_validation.hpp"
 
@@ -650,9 +651,6 @@ std::vector<std::filesystem::path> LocalLibraryFiles(Project const& project, std
     return files;
 }
 
-namespace {
-
-/** @brief The folder of the running program, or an empty path when the system does not tell. */
 std::filesystem::path ProgramFolder()
 {
 #if defined(_WIN32)
@@ -666,8 +664,6 @@ std::filesystem::path ProgramFolder()
     return std::filesystem::read_symlink("/proc/self/exe", error).parent_path();
 #endif
 }
-
-} // namespace
 
 std::filesystem::path FindLibrary(Project const& project, std::string const& name,
     std::vector<std::filesystem::path> const& knownPrograms)

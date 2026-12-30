@@ -52,5 +52,10 @@ target_link_libraries(ppokit-run PRIVATE nlohmann_json::nlohmann_json PPOKit::Ne
     PPOKit::Editor PPOKit::XrayProbe PPOKit::PolicyExport PPOKit::Scaffold)
 target_compile_definitions(ppokit-run PRIVATE PPOKIT_PROGRAM_REGISTRY="${PPOSTUDIO_PROGRAM_REGISTRY}"
     PPOSTUDIO_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(ppokit-run PRIVATE PPOSTUDIO_DISTRIBUTED=$<BOOL:${PPOSTUDIO_BUILD_DISTRIBUTED}>)
+if (PPOSTUDIO_BUILD_DISTRIBUTED)
+    target_sources(ppokit-run PRIVATE run/computers_command.cpp)
+    target_link_libraries(ppokit-run PRIVATE ppokit_distributed_coordinator)
+endif()
 ppokit_register_program(ppokit-run)
 add_dependencies(ppokit-run ppokit_graph_network)

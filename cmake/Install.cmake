@@ -4,7 +4,7 @@
 # license files. `cmake --install <build> --prefix <dir>` lays out:
 #
 #   bin/                       ppokit-run, ppokit-studio, ppokit-viewer, ppokit-new, ppokit-codegen,
-#                              ppokit-artifact and the ppokit_graph_network library
+#                              ppokit-artifact, ppokit-worker and the ppokit_graph_network library
 #   include/                   ppokit/ (the public headers), nlohmann/ (its own install rules)
 #   lib/                       static libraries of the SDK (suffix "d" for Debug)
 #   lib/cmake/PPOStudio/       find_package(PPOStudio) and the CMake helpers (PPOKitTask.cmake)
@@ -59,6 +59,9 @@ install(DIRECTORY PPOKit/include/ppokit DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}
 
 # --- Programs: imported under their own names ----------------------------------
 set(PPOSTUDIO_PROGRAMS ppokit-run ppokit-new ppokit-codegen ppokit-artifact ppokit_graph_network)
+if (PPOSTUDIO_BUILD_DISTRIBUTED)
+    list(APPEND PPOSTUDIO_PROGRAMS ppokit-worker)
+endif()
 if (PPOSTUDIO_BUILD_DESKTOP)
     list(APPEND PPOSTUDIO_PROGRAMS ppokit-studio ppokit-viewer)
 endif()

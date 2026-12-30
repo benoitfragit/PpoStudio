@@ -16,13 +16,18 @@ exchange messages through it: episodes played, steps collected, results of a tri
 | Copy of a project | `Tools/run/project_copy*` | copy a project and the folders beside it that it reads into one folder | command line, Studio, network |
 | Scheduling | `Distributed/scheduling` | split the work, put the results back in order, give lost work again | network, cipher, PPO |
 | Protection | `Distributed/protection` | make a channel secret and authentic | PPO, the messages |
+| Protocol | `Distributed/protocol` | the bytes of each message and of the list of files, and what is refused in them | network, cipher |
 | Transport | `Distributed/transport` | find computers, carry whole messages | PPO, the actual cipher |
+| Host | `Distributed/host` | what this computer is: name, variant, memory | the other modules |
 | Coordinator | `Distributed/coordinator` | paired computers, projects sent, programs started there | PPO, Studio |
 | Worker | `Distributed/worker` | run what it is given, ask its user | PPO, Studio |
+| Local | `Distributed/local` | play workers in this program, for the tests | network |
+| Program | `Distributed/program` | the messages of a program that a worker starts | the other modules |
 | Collection | `Tools/run/collection*` | collect the steps of some environments | network, cipher |
 
-`computers.hpp` is the only header `ppokit-run` includes from `Distributed/`. Studio includes none of them: it starts
-`ppokit-run computers ...` and reads JSON lines. `PPOSTUDIO_BUILD_DISTRIBUTED=OFF` removes the folder, libsodium and the
+`ppokit-run` includes only the headers of `Distributed/include/ppokit/distributed`: `computers.hpp` for its jobs, `computer_watch.hpp` for
+its [`computers` command](reference/computers.md), `program_messages.hpp` for the commands a worker starts. Studio includes none of them: it
+starts `ppokit-run computers ...` and reads JSON lines. `PPOSTUDIO_BUILD_DISTRIBUTED=OFF` removes the folder, libsodium and the
 options from the build. libsodium is included in one file, `Distributed/protection/sodium_protection.cpp`.
 `tests/distributed_includes.py` checks these rules.
 
@@ -34,7 +39,10 @@ options from the build. libsodium is included in one file, `Distributed/protecti
 3. The worker connects. Only `ppokit-run` listens on the main computer: one firewall question, on one computer.
 4. Both prove they know the code and derive two fresh keys, one per direction. Everything after that is encrypted.
 
-When announcements do not pass (another subnet, some routers), the worker is given the address of the main computer.
+When announcements do not pass (another subnet, some routers), the worker is given the address of the main computer and tries the four ports.
+
+A connection is lost after 15 seconds without a word: each end sends a small record every 3 seconds. An address that fails six times to prove
+that it has the code waits, twice as long each time, up to five minutes. At most 16 connections may be proving it at once, 5 seconds each.
 
 ## The code
 
@@ -43,11 +51,15 @@ Studio. The code is the shared key: `keys = BLAKE2b(key = code, label | protocol
 `crypto_secretstream` per direction. No certificate, no key exchange. What follows from this choice: someone who records the
 traffic and later learns the code can read it. "New code" on the worker forgets every paired computer.
 
+Every main computer has the same code of a worker. A ticket, drawn by the worker for each of them, tells them apart: one that takes the
+identity of another finds none of its permissions.
+
 ## The project
 
 The main computer sends the project and the folders beside it that it reads, as files named by their SHA-256. The worker checks
-each one, writes them in its own folder, and asks its user before the first program runs. The answer holds for this
-project and this computer until a library or a Python file changes, or for good if the user says so.
+each one and writes them in its own folder. Its user is asked first: nothing is written before a project is allowed. The answer holds for this
+project and this computer until a program in it changes (a library, a Python file, any file that is not known to be data), or for good if
+the user says so. What an allowed project does there, it does with the rights of that user: nothing confines it.
 
 The folders beside the project are those `project.json` declares, such as `"companions": ["../CloudbreakPilot"]`. Without that key, they
 are those its JSON files name with `../`, and the command says which ones it took. `sweep`, `tune`, `bench` and `check` copy a project the
