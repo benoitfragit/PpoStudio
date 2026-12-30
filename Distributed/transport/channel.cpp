@@ -351,6 +351,8 @@ bool Channel::TakeRecord(Bytes const& record)
         if (size == 0 || size > expected_ - partial_.size())
             throw protocol::MalformedMessage("a message of the other computer is not as long as it said");
         std::uint8_t const* const bytes = reader.Raw(size);
+        // Twice what came at most, and never more than announced: in 32 bits, a long message fills a good part of the memory.
+        if (partial_.size() + size > partial_.capacity()) partial_.reserve(std::min(expected_, 2 * (partial_.size() + size)));
         partial_.insert(partial_.end(), bytes, bytes + size);
         if (partial_.size() != expected_) return true;
         std::unique_lock<std::mutex> lock(mutex_);

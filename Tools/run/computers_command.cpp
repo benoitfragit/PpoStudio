@@ -67,7 +67,8 @@ std::string JsonLine(ComputersSeen const& seen)
         line["computers"].push_back({{"id", computer.id}, {"name", computer.name}, {"state", NameOf(computer.state).json}, {"advice", computer.advice},
             {"added", computer.added}, {"enabled", computer.enabled}, {"threads", computer.threads}, {"offered_threads", computer.offeredThreads},
             {"address", computer.address}, {"variant", computer.variant}, {"version", computer.version}});
-    return line.dump();
+    // The reason of a socket comes from the system, in letters of its own on an old Windows.
+    return line.dump(-1, ' ', false, nlohmann::ordered_json::error_handler_t::replace);
 }
 
 void PrintTable(ComputersSeen const& seen)
