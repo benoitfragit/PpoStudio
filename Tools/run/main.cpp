@@ -1261,7 +1261,7 @@ CampaignResult PlayWith(CampaignHelpers* helpers, Campaign const& campaign, Camp
  * run interrupted at any point plays the others again and counts none twice.
  * @param due Suites to play (DueCampaigns, or CampaignsToResume).
  * @param resumed The campaigns of an interrupted run: it may have recorded a result already.
- * @param helpers Who plays them with this computer; null: nobody.
+ * @param helpers Those of the training, asked again for each suite: a stage applied after one may lose a computer. May be null.
  * @return Whether the requested suite or the common curriculum ended training, and whether a
  *         promotion changed the stage of the training environments (the caller then abandons
  *         the episodes in progress).
@@ -1269,7 +1269,7 @@ CampaignResult PlayWith(CampaignHelpers* helpers, Campaign const& campaign, Camp
 CampaignOutcome RunDueCampaigns(RunSetup const& setup, Options const& options, std::uint64_t updates,
     std::vector<std::string> due, bool resumed,
     TrainedEnvironments& training, runtime::ObserverSet& observers, runtime::RunLogWriter& journal,
-    ipc::Worker* control, runtime::CurriculumEngine* curriculum, PausedCurriculum const* paused, CampaignHelpers* helpers)
+    ipc::Worker* control, runtime::CurriculumEngine* curriculum, PausedCurriculum const* paused, RolloutHelpers* helpers)
 {
     auto const generation = runtime::VerifyPublication(setup.project);
     if (!generation || generation->update != updates)
@@ -1294,7 +1294,7 @@ CampaignOutcome RunDueCampaigns(RunSetup const& setup, Options const& options, s
         CampaignPlayers players{*actor, observers};
         players.another = [&] { return CampaignSeat{OpenActor(setup, file, generation->policyDigest), {}}; };
         ProcessControl playing(control);
-        auto report = PlayWith(helpers, {setup, suite, generation->state, generation->rewardWeights, evaluationContext},
+        auto report = PlayWith(helpers ? helpers->Campaigns() : nullptr, {setup, suite, generation->state, generation->rewardWeights, evaluationContext},
             {file, generation->policyDigest, {}, {}}, players, options.threads.value_or(0), playing).report;
         report.policySha256 = generation->policyDigest;
         // The BEST keeps the training checkpoint published with the policy: networks and optimizers.
@@ -2457,7 +2457,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         {
             outcome = RunDueCampaigns(setup, options, updates, due, resumed, environments, *observers, journal, control,
                 curriculum ? &*curriculum : nullptr, pausedCurriculum ? &*pausedCurriculum : nullptr,
-                helpers ? helpers->Campaigns() : nullptr);
+                helpers.get());
         }
         catch (RunStopped const&)
         {
