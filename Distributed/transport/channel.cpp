@@ -230,7 +230,8 @@ Channel::Channel(std::unique_ptr<ByteStream> stream, std::unique_ptr<protection:
 
 Channel::~Channel()
 {
-    if (!closed_ && sending_.try_lock_for(GoodbyePatience))
+    // Not try_lock_for: ThreadSanitizer of GCC 13 does not see the lock it takes, and reports races that are not there.
+    if (!closed_ && sending_.try_lock_until(std::chrono::system_clock::now() + GoodbyePatience))
     {
         std::lock_guard<std::timed_mutex> const lock(sending_, std::adopt_lock);
         try
