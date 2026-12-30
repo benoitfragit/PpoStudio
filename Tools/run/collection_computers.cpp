@@ -85,6 +85,10 @@ auto OrLost(Work&& work) -> decltype(work())
     {
         throw; // Of this computer.
     }
+    catch (std::length_error const& failure)
+    {
+        throw PlayerLost(failure.what()); // More than a message holds: this computer can still play it all.
+    }
     catch (std::runtime_error const& failure)
     {
         throw PlayerLost(failure.what());

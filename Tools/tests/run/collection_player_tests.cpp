@@ -178,6 +178,8 @@ void DropsWhatIsLate(Game const& game)
 
 void LosesWhoAnswersBadly(Game const& game)
 {
+    Check(Contains(game.LossWith([](tools::CollectionMessageHead, Bytes const&) -> std::vector<Bytes> { throw std::length_error("too long"); }), "too long"),
+        "a project too large for a message is played without the other computer");
     using Head = tools::CollectionMessageHead;
     auto const collected = [&](auto const& change) {
         return game.LossWith(game.Well([&game, change](Head head, Bytes const&) {
