@@ -109,6 +109,11 @@ struct ComputersEstimate final
 
     /** @brief What to tell the user: why it is refused, else the sentence. */
     std::string const& Text() const noexcept { return refused.empty() ? sentence : refused; }
+    /** @brief The first sentence of the text, then why: all that follows it. */
+    std::string Headline() const;
+    std::string Reasons() const;
+    /** @brief Whether this computer plays a part of the work. */
+    bool Counts(std::string const& id) const noexcept;
 };
 
 std::optional<ComputersEstimate> ParseComputersEstimate(std::string_view line);
@@ -148,9 +153,6 @@ struct ComputersStatus final
     std::string Times() const;
     /** @brief The computer the others wait for, or null when nobody waits long enough to matter. */
     ComputerAtWork const* Slowest() const noexcept;
-
-private:
-    std::size_t EventLength() const noexcept;
 };
 
 std::optional<ComputersStatus> ParseComputersStatus(std::string_view text);

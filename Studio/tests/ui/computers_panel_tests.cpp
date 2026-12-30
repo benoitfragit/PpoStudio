@@ -217,6 +217,29 @@ void AddedAndRemoved(std::filesystem::path const& folder)
     Check(Has(text, "Add computer...") && !Has(text, "PC-Salon"), "removed, this computer is alone again: " + text);
 }
 
+/** @brief A computer that went away while it was measured, then came back: the answer without it does not stay. */
+void MeasuredAgainWhenItReturns(std::filesystem::path const& folder)
+{
+    auto const read = [&](char const* name) {
+        std::ifstream stream(folder / name);
+        return std::string{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+    };
+    std::string const network = read("network.json");
+    std::string const estimate = read("estimate.json");
+    WriteFile(folder / "computers.json", R"({"schema":"ppokit.paired_computers/1","self":"","computers":[{"id":"21fc","name":"PC-Salon","code":"","enabled":true,"threads":0}]})");
+    WriteFile(folder / "estimate.json", R"({"schema":"ppokit.computers-estimate/1","refused":"No other computer helps. Start it.","computers":[{"id":"","name":"This computer","this":true,"environments":8}]})");
+    Host host;
+    host.context.project = folder;
+    host.panel.Session().SetRunner(PPOKIT_COMPUTERS_PROGRAM);
+    OpenPanel(host);
+    Check(!Has(host.UntilSays("No other computer helps."), "Start it."), "only the first sentence is spread in the window");
+    WriteFile(folder / "network.json", R"({"computers":[]})");
+    host.UntilSays("No other computer answers");
+    WriteFile(folder / "estimate.json", estimate);
+    WriteFile(folder / "network.json", network);
+    host.UntilSays("With PC-Salon: about 1.6x faster.");
+}
+
 void FitsASmallWindow(std::filesystem::path const& folder)
 {
     ImVec2 const size = std::exchange(ImGui::GetIO().DisplaySize, ImVec2(640.F, 480.F));
@@ -259,6 +282,7 @@ int Run()
         "computers":[{"id":"","name":"This computer","this":true,"environments":6},{"id":"21fc","name":"PC-Salon","environments":10}]})");
     WithoutTheCommand(folder);
     AddedAndRemoved(folder);
+    MeasuredAgainWhenItReturns(folder);
     FitsASmallWindow(folder);
     std::filesystem::remove_all(folder);
     ImGui::DestroyContext();

@@ -14,7 +14,7 @@ These pages are for those who change PPOStudio. The user documentation is on [th
 | team activity and shared gradients in Starteam | [MAPPO diagnostics](reference/mappo-diagnostics.md) |
 | checking and saving a trained actor | [C99 export](reference/export-c99.md) |
 | exchanging an actor with another runtime | [ONNX import and export](reference/onnx.md) |
-| `ppokit-worker`, `ppokit-run computers` and its JSON lines | [Several computers](reference/computers.md) |
+| training on two computers in two minutes, `ppokit-worker`, `ppokit-run computers` and its JSON lines | [Several computers](reference/computers.md) |
 | what is checked before a version is published | [The audit](reference/audit.md) |
 | how damaged files are tried, and the sanitizers | [Damaged files and sanitizers](reference/fuzzing.md) |
 | what works today, and the known limits | [Current state](PROGRESS.md) |

@@ -907,6 +907,9 @@ void ProjectWindow::ReadProgramLine(std::string line)
         weightsGiven_ = false;
         editor::RewardWeightsTaken(project_);
     }
+    // Nothing moves until somebody answers on the other computer: said under the bar, not only in the Console.
+    if (editor::AwaitsPermission(line)) Report(line, false);
+    else if (editor::AwaitsPermission(status_)) Report(std::string(Verb(*running_)) + ".", false);
     console_.Add(std::move(line));
 }
 
@@ -2306,6 +2309,10 @@ std::string ProjectWindow::RunStateText() const
         {
             verb = "Stopping";
         }
+        else if (editor::AwaitsPermission(status_))
+        {
+            verb = "Waiting";
+        }
         else if (control_ && control_->Connected() && control_->LastState() == ipc::State::Paused)
         {
             verb = "Paused";
@@ -2477,6 +2484,7 @@ void ProjectWindow::DrawComputers()
     }
     context.idle = !ConfigurationLocked() && !notBuilt_;
     context.lacksRandomKey = AlgorithmShares() && !training_->Document().RandomPerEnvironment();
+    if (dashboard_) context.helping = dashboard_->ComputersHelping();
     if (!computers_.Draw(context) || ConfigurationLocked()) return;
     bool const unsaved = training_->Dirty();
     training_->Document().SetRandomPerEnvironment(true);

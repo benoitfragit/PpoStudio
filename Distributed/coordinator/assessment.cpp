@@ -23,7 +23,7 @@ Assessment AssessProgram(std::string const& variant, std::string const& version)
 Assessment Assess(PairedComputer const* paired, protocol::Announcement const* self)
 {
     if (self == nullptr)
-        return {ComputerState::Offline, "Start ppokit-worker there. If it runs, let it through the firewall, or give it the address of this computer."};
+        return {ComputerState::Offline, "Start ppokit-worker there. If it runs, let ppokit-run through the firewall of this computer, or give ppokit-worker the address of this one."};
     if (self->protocol != protocol::ProtocolVersion)
     {
         std::string const version = self->version.empty() ? "another version of PPOStudio" : "PPOStudio " + self->version;

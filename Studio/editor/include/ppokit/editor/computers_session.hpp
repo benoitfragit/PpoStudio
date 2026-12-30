@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ppokit::editor {
@@ -80,6 +81,8 @@ public:
     std::optional<ComputersEstimate> const& Estimated() const noexcept { return estimate_; }
     /** @brief Why there is no answer; empty otherwise. */
     std::string const& EstimateProblem() const noexcept { return estimateProblem_; }
+    /** @brief The answer an estimate in progress awaits from the user of another computer; empty otherwise. */
+    std::string const& EstimateWaits() const noexcept { return estimateWaits_; }
     /** @brief Ends an estimate in progress: a launch needs the computers. It may be asked again. */
     void StopEstimate();
 
@@ -117,6 +120,11 @@ private:
     std::string estimateState_;
     std::optional<ComputersEstimate> estimate_;
     std::string estimateProblem_;
+    std::string estimateWaits_;
+    std::vector<std::string> estimateLines_;
 };
+
+/** @brief Whether a line of ppokit-run says that the user of another computer must allow the project there. */
+bool AwaitsPermission(std::string_view line) noexcept;
 
 } // namespace ppokit::editor

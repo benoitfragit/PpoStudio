@@ -26,6 +26,7 @@ constexpr float CodeWidthInEms = 15.F;
 constexpr float DetailColumnInEms = 8.F;
 constexpr float NameWidthInEms = 12.F;
 constexpr float ThreadsWidthInEms = 7.F;
+constexpr float AdviceWidthInEms = 28.F;
 constexpr float DotInEms = 0.55F;
 /** @brief Widths of the columns of a row: name, threads, part of the work, switch, details. */
 constexpr float RowColumnsInEms[] = {11.F, 6.F, 4.F, 4.F, 4.5F};
@@ -121,7 +122,7 @@ void ComputersPanel::TakeAnswers()
 
 std::string ComputersPanel::Promise()
 {
-    return session_.Available() && session_.OthersEnabled() && session_.Estimated() ? session_.Estimated()->Text() : std::string();
+    return session_.Available() && session_.OthersEnabled() && session_.Estimated() ? session_.Estimated()->Headline() : std::string();
 }
 
 bool ComputersPanel::Draw(ComputersContext const& context)
@@ -178,12 +179,12 @@ bool ComputersPanel::DrawOpened(ComputersContext const& context, std::vector<edi
 {
     if (!session_.Seen().problem.empty())
         StatusLine(editor::Health::Watch, "The other computers cannot be seen.", session_.Seen().problem.c_str());
-    DrawRows(others);
+    DrawRows(context, others);
     if (!problem_.empty()) StatusLine(editor::Health::Watch, "Nothing was changed.", problem_.c_str());
     return DrawPromise(context, others);
 }
 
-void ComputersPanel::DrawRows(std::vector<editor::Computer> const& others)
+void ComputersPanel::DrawRows(ComputersContext const& context, std::vector<editor::Computer> const& others)
 {
     auto const table = [](char const* id) {
         if (!ImGui::BeginTable(id, static_cast<int>(std::size(RowColumnsInEms)), ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX)) return false;
@@ -209,13 +210,17 @@ void ComputersPanel::DrawRows(std::vector<editor::Computer> const& others)
         // A table for each row: the details open under theirs at the whole width.
         if (table("row"))
         {
-            DrawRow(computer, position);
+            bool const helps = std::find(context.helping.begin(), context.helping.end(), computer.id) != context.helping.end();
+            DrawRow(computer, position, helps || session_.Estimating());
             ImGui::EndTable();
         }
         if (computer.enabled && !computer.advice.empty())
         {
             ImGui::Indent();
-            MutedWrapped(computer.advice.c_str());
+            // Its own lines: the window of the launch settings does not grow with a sentence.
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetFontSize() * AdviceWidthInEms);
+            ImGui::TextColored(MutedText, "%s", computer.advice.c_str());
+            ImGui::PopTextWrapPos();
             ImGui::Unindent();
         }
         if (opened_ == computer.id) DrawDetails(computer);
@@ -223,10 +228,12 @@ void ComputersPanel::DrawRows(std::vector<editor::Computer> const& others)
     }
 }
 
-void ComputersPanel::DrawRow(editor::Computer const& computer, std::size_t position)
+void ComputersPanel::DrawRow(editor::Computer const& computer, std::size_t position, bool helpsHere)
 {
     ImGui::TableNextColumn();
-    NameWithDot(computer.enabled ? computer.Dot() : editor::ComputerDot::Grey, computer.name, computer.enabled ? computer.StateText() : "Not used by the trainings.");
+    if (!computer.enabled) NameWithDot(editor::ComputerDot::Grey, computer.name, "Not used by the trainings.");
+    else if (helpsHere && computer.state == editor::ComputerState::Busy) NameWithDot(editor::ComputerDot::Green, computer.name, "It is helping you now.");
+    else NameWithDot(computer.Dot(), computer.name, computer.StateText());
     ImGui::TableNextColumn();
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(MutedText, "%s", ThreadsText(computer.UsedThreads()).c_str());
@@ -239,7 +246,11 @@ void ComputersPanel::DrawRow(editor::Computer const& computer, std::size_t posit
     }
     ImGui::TableNextColumn();
     bool enabled = computer.enabled;
-    if (ImGui::Checkbox("Use", &enabled)) session_.Request({enabled ? "enable" : "disable", computer.id});
+    if (ImGui::Checkbox("Use", &enabled))
+    {
+        session_.Request({enabled ? "enable" : "disable", computer.id});
+        if (enabled && session_.Estimated() && !session_.Estimated()->Counts(computer.id)) ++estimateRound_;
+    }
     if (position == 0) hotspots_.use = LastItemCenter();
     ItemTooltip("Unchecked, this computer is left alone. It stays in the list.");
     ImGui::TableNextColumn();
@@ -347,9 +358,26 @@ std::string ComputersPanel::PartOf(std::string const& id) const
     return std::to_string(editor::Percentages(parts)[static_cast<std::size_t>(part - parts.begin())]) + " %";
 }
 
+void ComputersPanel::NoticeReturns(std::vector<editor::Computer> const& others)
+{
+    for (editor::Computer const& computer : others)
+    {
+        auto const away = std::find(away_.begin(), away_.end(), computer.id);
+        if (!Answers(computer))
+        {
+            if (away == away_.end()) away_.push_back(computer.id);
+            continue;
+        }
+        if (away == away_.end()) continue;
+        away_.erase(away);
+        if (computer.enabled && !(session_.Estimated() && session_.Estimated()->Counts(computer.id))) ++estimateRound_;
+    }
+}
+
 bool ComputersPanel::DrawPromise(ComputersContext const& context, std::vector<editor::Computer> const& others)
 {
-    std::string state = context.projectState;
+    if (session_.Heard()) NoticeReturns(others);
+    std::string state = context.projectState + "\n" + std::to_string(estimateRound_);
     bool enabled = false;
     bool answers = false;
     for (editor::Computer const& computer : others)
@@ -392,9 +420,11 @@ bool ComputersPanel::DrawPromise(ComputersContext const& context, std::vector<ed
         editor::Health const health = !estimate->refused.empty() ? editor::Health::Watch
             : estimate->speedup >= editor::WorthwhileSpeedup     ? editor::Health::Good
                                                                  : editor::Health::Unknown;
-        StatusLine(health, estimate->Text().c_str());
+        StatusLine(health, estimate->Headline().c_str());
+        if (std::string const reasons = estimate->Reasons(); !reasons.empty()) HelpMark(reasons.c_str());
     }
     else if (!session_.EstimateProblem().empty()) MutedWrapped(("The gain could not be measured. " + session_.EstimateProblem()).c_str());
+    else if (!session_.EstimateWaits().empty()) StatusLine(editor::Health::Watch, session_.EstimateWaits().c_str());
     else if (session_.Estimating()) ImGui::TextColored(MutedText, "Measuring what they bring...");
     return false;
 }
@@ -421,7 +451,7 @@ void ComputersPanel::DrawAddWindow()
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5F, 0.5F));
     if (!ImGui::BeginPopupModal(AddWindow, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     watching_ = true;
-    ImGui::TextWrapped("On the other computer, start ppokit-worker. Type the code it shows.");
+    ImGui::TextWrapped("On the other computer, install PPOStudio too and start ppokit-worker. Type the code it shows.");
     ImGui::Spacing();
     DrawFound();
     ImGui::Spacing();

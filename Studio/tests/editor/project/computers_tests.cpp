@@ -83,6 +83,11 @@ void Estimates()
         R"({"schema": "ppokit.computers-estimate/1", "speedup": 1.0, "sentence": "x", "refused": "SAC trains on one computer only."})");
     Check(refused && refused->Text() == "SAC trains on one computer only.", "a refusal is what is said");
     Check(!editor::ParseComputersEstimate("Playing a little on each computer..."), "another line is no estimate");
+    auto const explained = editor::ParseComputersEstimate(R"({"schema":"ppokit.computers-estimate/1","sentence":"With PC-Salon: about 1.1x faster. Learning takes 80 %. It stays here.",
+        "computers":[{"id":""},{"id":"21fc"}]})");
+    Check(explained && explained->Headline() == "With PC-Salon: about 1.1x faster." && explained->Reasons() == "Learning takes 80 %. It stays here.", "one sentence, and why");
+    Check(explained && explained->Counts("21fc") && !explained->Counts("99"), "an estimate knows which computers it counts");
+    Check(editor::AwaitsPermission("Waiting on PC-Salon: its user must allow 'duel' there.") && !editor::AwaitsPermission("Waiting."), "a question asked on another computer");
     Check(editor::Percentages({{"", "a", 0}, {"", "b", 0}}) == std::vector<int>{0, 0}, "no part of nothing");
 }
 
@@ -111,6 +116,10 @@ void StatusOfATraining(std::filesystem::path const& folder)
     Check(alone && alone->Headline() == "This computer trains alone." && alone->Parts().empty() && alone->Event() == "PC-Salon is gone."
             && alone->EventDetail() == "The training goes on here.",
         "a computer lost leaves the others at work");
+
+    std::string const idle = R"({"id":"21fc","name":"PC-Salon","state":"idle","environments":0})";
+    Check(editor::ParseComputersStatus(StatusText(here + "," + idle))->Headline() == "This computer trains alone: another one would bring nothing here.",
+        "a computer left idle is explained");
 
     editor::ComputersStatusFile absent(folder / "nowhere");
     Check(absent.Read() == nullptr, "without the file there is nothing to say");

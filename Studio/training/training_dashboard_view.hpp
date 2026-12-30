@@ -146,6 +146,8 @@ public:
     void PollElsewhere();
     /** @brief Whether a training this studio did not start runs in the project, as of the last PollElsewhere. */
     bool TrainsElsewhere() const noexcept { return elsewhere_; }
+    /** @brief The other computers that help the training now, by their identities. */
+    std::vector<std::string> ComputersHelping();
     /** @brief Offers "Connect a terminal run" in the "..." menu, or not: a run is already followed. */
     void OfferConnection(bool offered) noexcept { connectionOffered_ = offered; }
     /** @brief True once after a click on "Connect a terminal run". */
