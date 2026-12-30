@@ -27,8 +27,18 @@ Capitals, spaces and dashes do not matter. Nothing else is typed, whatever the n
 | `test NAME` | latency and throughput |
 | `watch` | the list, printed again at each change, until Ctrl+C |
 | `watch --json` | the same for a program: see below |
+| `check [--project DIR] [--report FILE] [--seconds N]` | tries the computers together and writes a report: see below |
 
 The exit code is 0 when it is done, and the error output says what to do otherwise.
+
+## Try two computers
+
+`ppokit-run computers check` asks for the code when no computer is there, then, on throw-away copies of the project (without `--project`, the
+Pong example): measures the connection; trains then evaluates alone and shared, and compares the checkpoints and the reports byte for byte; runs
+the bench; asks for the other computer to be unplugged during a training, then plugged again. Each training and evaluation is made long enough
+to last `--seconds` (10) on this computer alone. The report, `two-computers-report.txt`, holds the verdicts, the times, the systems and the versions, and no
+code, address or folder. The exit code is 0 when nothing went wrong. In the Windows package, a double click on `test-two-computers.cmd` starts it; the
+folder of a project dropped on that file is tried instead of Pong. Pong plays too fast to gain much: only a heavy project shows a gain.
 
 ## The worker
 

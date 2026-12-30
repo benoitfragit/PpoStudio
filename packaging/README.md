@@ -4,6 +4,9 @@ People download PPOStudio from [its website](https://benoitfragit.github.io/ppos
 [packages.yml](../.github/workflows/packages.yml) makes sixteen archives: the **runtime** (the programs and three ready examples) and
 the **SDK** (the runtime, plus what a game in C++ needs), for Windows and Linux, in 64 and 32 bits, Release and Debug.
 
+The runtime also serves the second computer ([several computers](../docs/reference/computers.md)): `ppokit-worker` needs `ppokit-run` and the network
+library beside it, already a large part of the archive. One package for both computers, rather than another one to choose.
+
 ## Publish a version
 
 1. Put the version in `CMakeLists.txt` and its notes in `docs/releases/<version>.md`, and merge.
@@ -29,6 +32,7 @@ which a version already published refuses.
 | [package.py](package.py) | makes the archives of one build, and refuses one that shows more than it should |
 | [sbom.py](sbom.py) | writes `share/doc/PPOStudio/sbom.spdx.json` in each archive: the components, their versions and licences, in SPDX 2.3. A dependency it does not know stops the packaging |
 | [try_package.py](try_package.py) | uses an archive as a newcomer does |
+| [test-two-computers.cmd](test-two-computers.cmd) | in the Windows runtime: a double click starts [`computers check`](../docs/reference/computers.md#try-two-computers) |
 | [pong.md](pong.md) | the `README.md` of the Pong example in the archives |
 | [audit.py](../tests/audit/audit.py) | audits the SDK, and writes the `quality.json` that the website shows |
 | [publish.py](publish.py) | gives them to `ppostudio-production` |
