@@ -15,10 +15,12 @@
 #include "shared_campaigns.hpp"
 #include "ppokit/distributed/computers.hpp"
 #include "ppokit/distributed/progress_listener.hpp"
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -119,8 +121,10 @@ public:
 private:
     struct Known;
 
-    /** @brief Starts the program of each computer that has none. @return Their names. */
-    std::vector<std::string> Welcome(std::chrono::milliseconds patience);
+    /** @brief Starts the program of each of `present` that has none. @return Their names. */
+    std::vector<std::string> Welcome(std::vector<Helper> const& present);
+    /** @brief Whether a computer that was added does not help. */
+    bool SomeoneMissing() const;
     void MeasureAll(RolloutPlayer& here, std::size_t environments, Measure const& measure);
     /** @brief Environments for this computer, then for each of the others. */
     std::vector<std::size_t> Counts(std::size_t environments);
@@ -141,11 +145,15 @@ private:
     std::size_t hereEnvironments_ = 0;
     std::size_t limit_;
     bool gathered_ = false;
+    /** @brief The training ends: nobody is waited for any more. */
+    std::atomic<bool> closing_{false};
     ComputersForecast forecast_;
     std::unique_ptr<SharedCampaigns> campaigns_;
     std::string message_;
     /** @brief The tests share without measuring: PPOKIT_COMPUTERS_EVEN_SHARES. */
     bool even_;
+    /** @brief Waits for the missing computers while the training goes on; alone to use the session meanwhile. Last: it ends first. */
+    std::future<std::vector<Helper>> looking_;
 };
 
 } // namespace ppokit::tools

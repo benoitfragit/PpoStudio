@@ -11,12 +11,17 @@ from pathlib import Path
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
+
+from loopback_computers import LoopbackComputers, await_that
 
 RUN = Path(sys.argv[1])
 PONG, DUEL, TEAM, MEMORY = (Path(argument) for argument in sys.argv[2:6])
+WORKER = Path(sys.argv[6]) if len(sys.argv) > 6 else None
 
 
 def check(ok, message):
@@ -135,6 +140,144 @@ def threads_change_nothing(root):
     return expected
 
 
+def computers_change_nothing(root, count):
+    """Every case with `count` computers beside this one, against one thread of this one."""
+    with LoopbackComputers(RUN, WORKER, root / f"computers{count}", count, PPOKIT_COMPUTERS_EVEN_SHARES="1") as others:
+        for case in CASES:
+            reference = case.project(root, f"alone{count}")
+            case.train(reference, case.updates, "--threads", "1")
+            project = case.project(root, f"shared{count}")
+            log = case.train(project, case.updates, "--threads", "1", "--computers", env=others.environment)
+            for name in others.names:
+                check(f"{name} helps with 1 thread." in log, f"{case.name}: {name} does not help:\n{log}")
+            same(outcome(reference), outcome(project), f"{case.name} with {count} computers")
+            status = json.loads((project / "checkpoints" / "computers.json").read_text())
+            check(status["update"] == case.updates and len(status["computers"]) == count + 1, f"the status tells it: {status}")
+            check(sum(computer["environments"] for computer in status["computers"]) == case.ppo["environments"], f"shared: {status}")
+            # The saved training goes on alone, as the other one does.
+            for folder in (reference, project):
+                case.train(folder, 2, "--threads", "1", "--resume")
+            same(outcome(reference), outcome(project), f"{case.name} resumed after {count} computers")
+            check(not (project / "checkpoints" / "computers.json").exists(), "a training alone leaves no status")
+
+
+# Rollouts long enough for something to happen during one.
+LONG = Case("long", PONG, dict(environments=6, rollout_steps=150000, minibatch=50000, epochs=1, target_kl=0))
+
+
+def programs(folder):
+    """The processes of serve-collection whose files are in `folder`."""
+    found = []
+    for process in Path("/proc").glob("[0-9]*"):
+        try:
+            command = (process / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if b"serve-collection" in command and any(str(folder).encode() in word for word in command):
+            found.append(int(process.name))
+    return found
+
+
+def updates_made(project):
+    journal = project / "checkpoints" / "metrics.jsonl"
+    if not journal.exists():
+        return []
+    lines = journal.read_text().splitlines()
+    return [event for event in map(json.loads, lines) if event["event"] == "update"]
+
+
+def interrupted(root, others, label, accident, updates=4, save_every=3):
+    """A long training to which `accident` happens after its first update. @return its project, exit code and output"""
+    project = LONG.project(root, label)
+    command = LONG.command(project, updates, "--threads", "1", "--computers", "--save-every", str(save_every))
+    with open(root / f"{label}.log", "w+") as output:
+        process = subprocess.Popen(command, env=others.environment, stdout=output, stderr=output)
+        try:
+            await_that(lambda: updates_made(project) or process.poll() is not None, "the first update")
+            check(process.poll() is None, "the training ended before the accident")
+            # Past the update, into the next collection.
+            time.sleep(0.1)
+            accident(process)
+            code = process.wait(timeout=60)
+        finally:
+            process.kill()
+            process.wait()
+        output.seek(0)
+        return project, code, output.read()
+
+
+def accidents(root):
+    home = root / "accidents"
+    with LoopbackComputers(RUN, WORKER, home, 2, PPOKIT_COMPUTERS_EVEN_SHARES="1", PPOKIT_COMPUTERS_SILENCE="2") as others:
+        def goes_on(label, name, reason, accident, updates=3, save_every=3):
+            project, code, output = interrupted(root, others, label, accident, updates, save_every)
+            check(code == 0 and f"{name} no longer helps: " in output and reason in output, f"{label}: exit {code}\n{output}")
+            made = updates_made(project)
+            check([event["update"] for event in made] == list(range(1, updates + 1)), f"{label}: every update is made once")
+            told = [line for event in made for line in event.get("computers", [])]
+            check(told and told[0].startswith(f"{name} no longer helps"), f"{label}: the journal tells it: {told}")
+            check(all(event["steps"] == LONG.ppo["rollout_steps"] for event in made), f"{label}: nothing of a lost collection is read")
+            LONG.train(project, 1, "--resume")
+            return output, project
+
+        output, _ = goes_on("killed", "PC-2", "", lambda _: others.kill("PC-2"))
+        check("PC-1" in output.split("no longer helps")[1], "the other computer still plays")
+        # It connects again: the next training finds it.
+        others.start("PC-2")
+
+        # A game that hangs: its program says nothing more, its computer does.
+        goes_on("frozen", "PC-1", "it has said nothing for 2 s", lambda _: os.kill(programs(home / "PC-1")[0], signal.SIGSTOP))
+        await_that(lambda: not programs(home), "a frozen program is ended with the training")
+
+        # It comes back during the training, which is then stopped during a collection: it ends with its update, saved.
+        def back_then_stopped(process):
+            others.kill("PC-2")
+            others.start("PC-2")
+            await_that(lambda: "PC-2 helps from now on" in (root / "back.log").read_text() or process.poll() is not None, "PC-2 helps again", 40)
+            time.sleep(0.2)
+            process.send_signal(signal.SIGINT)
+        project, code, output = interrupted(root, others, "back", back_then_stopped, updates=500, save_every=1)
+        check("PC-2 no longer helps" in output and "PC-2 helps from now on" in output, f"back: a computer that came back is used after a save:\n{output}")
+        check(code == 0 and "Stopped on request at update" in output and "checkpoint saved" in output, f"back: exit {code}\n{output}")
+        made = updates_made(project)
+        check([event["update"] for event in made] == list(range(1, len(made) + 1)) and len(made) < 500, "every update is made once, until the stop")
+        await_that(lambda: not programs(home), "nothing runs elsewhere after a stop")
+
+        # The main program dies: its workers end what they were doing.
+        project, _, _ = interrupted(root, others, "dead", lambda process: process.kill(), updates=500)
+        await_that(lambda: not programs(home), "nothing runs elsewhere once the main program is dead", 20)
+        LONG.train(project, 1)
+
+
+def refusals(root):
+    def refused(project, words):
+        result = subprocess.run([str(RUN), "train", "--project", str(project), "--computers"], capture_output=True, text=True, timeout=60)
+        check(result.returncode != 0 and words in result.stdout + result.stderr, f"{words}:\n{result.stdout}{result.stderr}")
+        check(not (project / "checkpoints" / "metrics.jsonl").exists(), "a training that is refused writes nothing")
+    refused(CASES[0].project(root, "keyless", key=False), 'Add "random": "per_environment"')
+    other = CASES[0].project(root, "dqn", key=False)
+    (other / "training.json").write_text(json.dumps({"schema": "ppokit.train/1", "algorithm": "sac"}))
+    refused(other, "PPO and MAPPO are")
+
+
+def main():
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        root = Path(folder)
+        if WORKER is None:
+            threads_change_nothing(root)
+            return
+        started = time.monotonic()
+
+        def step(name):
+            print(f"{time.monotonic() - started:.1f} s: {name}", flush=True)
+        refusals(root)
+        for count in (1, 3):
+            computers_change_nothing(root, count)
+            step(f"{count + 1} computers give the bits of one")
+        if os.name == "posix" and Path("/proc").is_dir():
+            accidents(root)
+            step("computers killed, frozen, back; a stop; no program left")
+
+
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as folder:
-        threads_change_nothing(Path(folder))
+    main()

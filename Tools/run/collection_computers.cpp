@@ -6,6 +6,7 @@
 #include "collection_messages.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/distributed/environment_shares.hpp"
+#include "ppokit/distributed/paired_computers.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <charconv>
@@ -31,6 +32,8 @@ using Clock = std::chrono::steady_clock;
 /** @brief A program that plays says so twice a second; loading a game may take longer. */
 constexpr std::chrono::milliseconds DefaultSilence = 60s;
 constexpr int LoadingPatience = 5;
+/** @brief A worker that is there announces itself each second, then connects. */
+constexpr std::chrono::milliseconds LookingPatience = 3s;
 /** @brief Bytes a measure asks for in return: enough for a second of a slow network at most. */
 constexpr std::uint32_t MeasuredBytes = 1U << 20U;
 
@@ -237,17 +240,24 @@ struct TrainingComputers::Known final
 
 TrainingComputers::TrainingComputers(RunSetup const& setup, std::size_t threads, std::filesystem::path status, distributed::ProgressListener listener)
     : setup_(setup), threads_(PlayingThreads(setup, threads)), status_(std::move(status)), listener_(listener),
-      session_(setup.project.root, std::move(listener)), limit_(std::numeric_limits<std::size_t>::max()),
+      session_(setup.project.root, {listener.say, [this, stopping = listener.stopping] { return closing_ || (stopping && stopping()); }}), limit_(std::numeric_limits<std::size_t>::max()),
       even_(std::getenv("PPOKIT_COMPUTERS_EVEN_SHARES") != nullptr)
 {
 }
 
-TrainingComputers::~TrainingComputers() = default;
+TrainingComputers::~TrainingComputers() { closing_ = true; }
 
-std::vector<std::string> TrainingComputers::Welcome(std::chrono::milliseconds patience)
+bool TrainingComputers::SomeoneMissing() const
+{
+    auto const added = distributed::PairedComputers().List();
+    auto const enabled = std::count_if(added.begin(), added.end(), [](distributed::PairedComputer const& computer) { return computer.enabled; });
+    return static_cast<std::size_t>(enabled) > helpers_.size();
+}
+
+std::vector<std::string> TrainingComputers::Welcome(std::vector<Helper> const& present)
 {
     std::vector<std::string> names;
-    for (Helper const& helper : session_.Gather(patience))
+    for (Helper const& helper : present)
     {
         bool const known = std::any_of(helpers_.begin(), helpers_.end(), [&](auto const& one) { return one->helper.computer == helper.computer; })
             || std::find(excluded_.begin(), excluded_.end(), helper.computer) != excluded_.end();
@@ -329,7 +339,8 @@ std::vector<std::size_t> TrainingComputers::Counts(std::size_t environments)
 
 std::vector<RolloutHelpers::Share> TrainingComputers::ShareEnvironments(RolloutPlayer& here, std::size_t environments, Measure const& measure)
 {
-    Welcome(std::exchange(gathered_, true) ? std::chrono::milliseconds(0) : ComputersSession::Patience);
+    // Later, those that come back are those LookForLost found.
+    if (!std::exchange(gathered_, true)) Welcome(session_.Gather(ComputersSession::Patience));
     if (!even_ && !helpers_.empty()) MeasureAll(here, environments, measure);
     std::vector<std::size_t> counts = helpers_.empty() ? std::vector<std::size_t>{environments} : Counts(environments);
     counts.resize(helpers_.size() + 1, 0);
@@ -361,14 +372,23 @@ std::string TrainingComputers::Lose(RolloutPlayer& player, std::string const& re
     // Its evaluations use the same program.
     campaigns_.reset();
     helpers_.erase(found);
-    message_ = description.name + " no longer helps: " + reason + ". The training goes on from the last completed update without it, with new episodes. "
+    // The network already names the computer it speaks of.
+    std::string const named = description.name + ": ";
+    std::string const why = reason.compare(0, named.size(), named) == 0 ? reason.substr(named.size()) : reason;
+    message_ = description.name + " no longer helps: " + why + ". The training goes on from the last completed update without it, with new episodes. "
         "It is used again once ppokit-worker connects again.";
     return message_;
 }
 
 std::string TrainingComputers::LookForLost()
 {
-    std::vector<std::string> const back = Welcome(std::chrono::milliseconds(0));
+    if (!looking_.valid())
+    {
+        if (SomeoneMissing()) looking_ = std::async(std::launch::async, [this] { return session_.Gather(LookingPatience); });
+        return {};
+    }
+    if (looking_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return {};
+    std::vector<std::string> const back = Welcome(looking_.get());
     if (back.empty()) return {};
     campaigns_.reset();
     std::string names;
