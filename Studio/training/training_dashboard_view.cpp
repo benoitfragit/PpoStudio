@@ -416,6 +416,7 @@ void TrainingDashboardView::Draw(std::string const& where, std::string const& st
         ImGui::TextUnformatted(stage.c_str());
         ImGui::PopTextWrapPos();
     }
+    DrawComputers();
     // A run that ended short of its tests is not "going well", however green its checks are.
     editor::RunSummary const& summary = Trains() || Starting() ? summary_ : endedSummary_;
     StatusLine(summary.health, summary.headline.c_str(), summary.sentence.c_str());
@@ -459,6 +460,21 @@ void TrainingDashboardView::Draw(std::string const& where, std::string const& st
         pendingTab_.reset();
         ImGui::EndTabBar();
     }
+}
+
+void TrainingDashboardView::DrawComputers()
+{
+    // What the file says of a training that has ended is no longer news.
+    editor::ComputersStatus const* const status = Trains() ? computers_.Read() : nullptr;
+    if (status == nullptr || status->computers.empty()) return;
+    if (!status->message.empty()) StatusLine(editor::Health::Watch, status->Event().c_str(), status->EventDetail().c_str());
+    ImGui::TextUnformatted(status->Headline().c_str());
+    ItemTooltip(status->Times().c_str());
+    std::string const parts = status->Parts();
+    if (parts.empty()) return;
+    ContinueLine(ImGui::CalcTextSize(parts.c_str()).x);
+    ImGui::TextColored(MutedText, "%s", parts.c_str());
+    ItemTooltip(status->Times().c_str());
 }
 
 int TrainingDashboardView::TabFlags(Tab tab) const noexcept

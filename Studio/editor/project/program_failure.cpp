@@ -74,19 +74,6 @@ std::string Ended(std::string sentence)
     return sentence;
 }
 
-/** @brief The last refusal ppokit-run wrote, without its name; empty when it wrote none. */
-std::string LastRefusal(std::vector<std::string> const& lines)
-{
-    for (std::size_t line = lines.size(); line-- > 0;)
-    {
-        if (StartsWith(lines[line], RunnerPrefix))
-        {
-            return lines[line].substr(RunnerPrefix.size());
-        }
-    }
-    return {};
-}
-
 /** @brief The signal a POSIX exit code stands for; 0 when the program ended by itself, or with a code that is no signal. */
 int SignalOf(int code) noexcept
 {
@@ -100,6 +87,18 @@ bool IsButton(std::string const& what) noexcept
 }
 
 } // namespace
+
+std::string LastRefusal(std::vector<std::string> const& lines)
+{
+    for (std::size_t line = lines.size(); line-- > 0;)
+    {
+        if (StartsWith(lines[line], RunnerPrefix))
+        {
+            return lines[line].substr(RunnerPrefix.size());
+        }
+    }
+    return {};
+}
 
 std::string PlainReason(std::string const& error)
 {

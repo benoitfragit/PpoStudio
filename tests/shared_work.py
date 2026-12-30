@@ -15,7 +15,7 @@ import sys
 import tempfile
 import time
 
-from loopback_computers import LoopbackComputers, await_that
+from loopback_computers import LoopbackComputers
 
 runner, worker, example = (Path(argument).resolve() for argument in sys.argv[1:4])
 part = sys.argv[4] if len(sys.argv) > 4 else ""
@@ -181,7 +181,7 @@ def trials(shared, folder):
     for line in process.stdout:
         lines.append(line)
         # In the middle of its second trial at least: those it had not finished start again elsewhere.
-        if "on PC-Bureau" in line and shared.workers["PC-Bureau"].poll() is None:
+        if "on PC-Bureau" in line and shared.processes["PC-Bureau"].poll() is None:
             shared.kill("PC-Bureau")
     text = "".join(lines)
     # 1: the search ended, and no candidate did better than the current settings.

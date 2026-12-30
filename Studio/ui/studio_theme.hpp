@@ -4,7 +4,7 @@
  * @file studio/studio_theme.hpp
  * @brief Look of the PPOKit studio: Segoe UI and a monospace font for figures, dark surfaces
  *        separated by one-pixel lines, small rounding and a single accent (steel blue). Green
- *        says "fine" and amber "look at this"; nothing else is colored. Plus the small widgets
+ *        says "fine" and amber "look at this"; red only marks a computer that cannot be used. Plus the small widgets
  *        every view uses (headings, help markers, buttons).
  */
 #pragma once
@@ -36,6 +36,8 @@ inline constexpr ImVec4 PrimaryAccent{0.58F, 0.70F, 0.82F, 1.F};
 inline constexpr ImVec4 MutedText{0.65F, 0.714F, 0.804F, 1.F};
 /** @brief Fainter text: captions of groups, units, the technical name under a plain question. */
 inline constexpr ImVec4 FaintText{0.557F, 0.608F, 0.678F, 1.F};
+/** @brief The dot of another computer that cannot be used: away, or not the same PPOStudio. */
+inline constexpr ImVec4 UnavailableRed{0.88F, 0.42F, 0.40F, 1.F};
 /** @brief Raised surface: the hovered or selected entry of a list, a pressed button. */
 inline constexpr ImVec4 RaisedSurface{0.090F, 0.106F, 0.133F, 1.F};
 /** @brief Panel surface: the top bar, the menu, side panels. */

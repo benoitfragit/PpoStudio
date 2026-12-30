@@ -833,6 +833,7 @@ void ProjectWindow::RefreshTrainStart()
     std::optional<std::vector<std::string>> const arguments =
         schema::CommandArguments(project_, schema::ProjectCommand::Train);
     bool const runner = TrainsWithRunner();
+    computers_.Session().SetRunner(runner ? schema::FindProgram(project_, schema::ProjectCommand::Train, programs_) : std::filesystem::path());
     if (!arguments || !runner)
     {
         return;
@@ -1216,6 +1217,7 @@ bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& sui
     }
     std::string publicCommand;
     std::string curriculumNote;
+    std::string computersNote;
     try
     {
         auto launchArguments = *arguments;
@@ -1256,6 +1258,7 @@ bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& sui
         }
         // The teacher plays without any policy: an old one, of another network, does not matter.
         if (program.stem() == "ppokit-run" && launchArguments.front() != "demonstrate") VerifyLaunchCompatibility(command, launchArguments);
+        if (program.stem() == "ppokit-run" && instead.empty()) computersNote = ShareWithComputers(launchArguments);
         publicCommand = editor::QuoteCommandLine(program, launchArguments);
         std::unique_ptr<ipc::Supervisor> session;
         if (program.stem() == "ppokit-run" || project_.controlProtocol == "udp/1")
@@ -1296,7 +1299,7 @@ bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& sui
     consoleCommand_ = ConsoleCommandPrefix + publicCommand;
     console_.Add(consoleCommand_);
     loadedModel_.StartRun();
-    Report(std::string(Verb(command)) + (unsaved ? " (changes saved first)." : ".") + curriculumNote, false);
+    Report(std::string(Verb(command)) + (unsaved ? " (changes saved first)." : ".") + curriculumNote + computersNote, false);
     if (command == schema::ProjectCommand::Train)
     {
         section_ = Section::Run;
@@ -1496,7 +1499,8 @@ bool ProjectWindow::LaunchSearch(std::function<std::vector<std::string>()> const
     }
     try
     {
-        std::vector<std::string> const arguments = command();
+        std::vector<std::string> arguments = command();
+        ShareWithComputers(arguments);
         // The search supervises its own trainings: the studio has no session with it, and Stop ends it.
         process_.Start(program, arguments, project_.root);
         control_.reset();
@@ -2179,6 +2183,7 @@ ImVec2 ProjectWindow::NavigationEntryCenter(Section section) const noexcept
 void ProjectWindow::Draw()
 {
     Poll();
+    computers_.Poll();
     if (!networkRefusal_.empty() && network_ && network_->ValidationText() != networkRefusal_)
     {
         // The network was repaired, or has another problem now: the refusal no longer says what is true.
@@ -2431,6 +2436,7 @@ void ProjectWindow::DrawLaunchActions()
         {
             help += "\n\n" + trainStart_;
         }
+        if (std::string const promise = primary && offered ? computers_.Promise() : std::string(); !promise.empty()) help += "\n\n" + promise;
         bool pressed = false;
         if (primary)
         {
@@ -2450,7 +2456,53 @@ void ProjectWindow::DrawLaunchActions()
         }
         ImGui::SameLine();
     }
-    launchSettings_.Draw(project_, references_, TrainsWithRunner(), programs_);
+    launchSettings_.Draw(project_, references_, TrainsWithRunner(), programs_, [this] { DrawComputers(); });
+}
+
+bool ProjectWindow::AlgorithmShares() const
+{
+    return training_ && training_->Document().Algorithm() == nullptr;
+}
+
+void ProjectWindow::DrawComputers()
+{
+    ComputersContext context;
+    context.project = project_.root;
+    for (std::filesystem::path const& file : {project_.Manifest(), project_.Training(), project_.Task(), project_.Network()})
+    {
+        std::error_code missing;
+        auto const written = std::filesystem::last_write_time(file, missing);
+        context.projectState += missing ? "-" : std::to_string(written.time_since_epoch().count());
+        context.projectState += ' ';
+    }
+    context.idle = !ConfigurationLocked() && !notBuilt_;
+    context.lacksRandomKey = AlgorithmShares() && !training_->Document().RandomPerEnvironment();
+    if (!computers_.Draw(context) || ConfigurationLocked()) return;
+    bool const unsaved = training_->Dirty();
+    training_->Document().SetRandomPerEnvironment(true);
+    // Other changes that wait to be saved keep waiting, this one with them: Train saves them all.
+    if (!unsaved && !training_->Save()) Report(training_->Status(), true);
+    else Report("The next trainings can be shared.", false);
+}
+
+std::string ProjectWindow::ShareWithComputers(std::vector<std::string>& arguments)
+{
+    editor::ComputersSession& computers = computers_.Session();
+    // The launch needs the processor, and the other computers.
+    computers.StopEstimate();
+    if (arguments.empty() || computers.Missing() || std::find(arguments.begin(), arguments.end(), "--computers") != arguments.end()) return {};
+    bool const ready = AlgorithmShares() && training_->Document().RandomPerEnvironment();
+    switch (editor::UseOfComputers(arguments.front(), computers.OthersEnabled(), ready))
+    {
+    case editor::ComputersUse::Shared:
+        arguments.emplace_back("--computers");
+        return {};
+    case editor::ComputersUse::TrainingNotReady:
+        return " On this computer only: see Computers in Launch settings.";
+    case editor::ComputersUse::Alone:
+        break;
+    }
+    return {};
 }
 
 float ProjectWindow::RunningActionsWidth() const

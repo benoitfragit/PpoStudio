@@ -22,8 +22,7 @@ namespace {
 /** @brief Bounds of the graceful stop timeout, in seconds. */
 constexpr int MinimumStopSeconds = 1;
 constexpr int MaximumStopSeconds = 300;
-/** @brief Column of the values of the panel, and the width of its fields, in font sizes. */
-constexpr float ValueColumnInEms = 11.F;
+/** @brief Width of the fields of the panel, in font sizes. */
 constexpr float ValueFieldInEms = 15.F;
 /** @brief Bounds of an explicit number of collection threads, and the width of its field. */
 constexpr int MinimumCollectionThreads = 1;
@@ -60,7 +59,7 @@ void Field(char const* label, char const* help)
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(label);
     HelpMark(help);
-    ImGui::SameLine(ImGui::GetFontSize() * ValueColumnInEms);
+    ImGui::SameLine(ImGui::GetFontSize() * LaunchValueColumnInEms);
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * ValueFieldInEms);
 }
 
@@ -224,7 +223,7 @@ std::vector<std::string> LaunchSettings::Arguments(schema::ProjectCommand comman
 }
 
 void LaunchSettings::Draw(schema::Project const& project, std::vector<schema::PolicyReference> const& references,
-    bool runnerOptions, std::vector<std::filesystem::path> const& programs)
+    bool runnerOptions, std::vector<std::filesystem::path> const& programs, std::function<void()> const& computers)
 {
     if (ImGui::Button("Launch settings...")) ImGui::OpenPopup("Launch settings");
     ItemTooltip("Choose how the next Train, Evaluate or Play starts.");
@@ -237,12 +236,14 @@ void LaunchSettings::Draw(schema::Project const& project, std::vector<schema::Po
         ImVec2(std::max(1.F, available.x * 0.9F), std::max(1.F, maxHeight)));
     if (!ImGui::BeginPopup("Launch settings")) return;
     KeepInViewport();
+    // Escape in the window that adds a computer closes that window, not this panel with it.
+    bool const focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows | ImGuiFocusedFlags_NoPopupHierarchy);
     TitleText("Launch settings");
     HelpMark("For the launches of this window. Only explicit Save buttons write files.");
-    if (runnerOptions) DrawRunnerOptions(project, references, programs);
+    if (runnerOptions) DrawRunnerOptions(project, references, programs, computers);
     if (!runnerOptions || advancedShown_) DrawStopTimeout();
     ImGui::Spacing();
-    if (ImGui::Button("Done") || (!ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
+    if (ImGui::Button("Done") || (focused && !ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
         ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
@@ -340,7 +341,8 @@ void LaunchSettings::DrawTeamDiagnostics()
 }
 
 void LaunchSettings::DrawRunnerOptions(schema::Project const& project,
-    std::vector<schema::PolicyReference> const& references, std::vector<std::filesystem::path> const& programs)
+    std::vector<schema::PolicyReference> const& references, std::vector<std::filesystem::path> const& programs,
+    std::function<void()> const& computers)
 {
     std::error_code error;
     bool const resumable = std::filesystem::is_regular_file(project.LatestCheckpoint(), error);
@@ -363,6 +365,7 @@ void LaunchSettings::DrawRunnerOptions(schema::Project const& project,
     Field("History", "Snapshots of the agent along the training, for the Time machine.");
     DrawHistory();
     competition_.Draw(project, programs);
+    if (computers) computers();
     std::size_t const advanced = offerProbes_ || teamSlots_ ? 5 : 4;
     if (!AdvancedSettingsLink(advanced, advancedShown_)) return;
     if (offerProbes_) DrawProbes();

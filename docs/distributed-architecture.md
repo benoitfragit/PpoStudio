@@ -29,9 +29,11 @@ exchange messages through it: episodes played, steps collected, results of a tri
 | Program | `Distributed/program` | the messages of a program that a worker starts | the other modules |
 | Collection | `Tools/run/collection*` | collect the steps of some environments | network, cipher |
 
-`ppokit-run` includes only the headers of `Distributed/include/ppokit/distributed`: `computers.hpp`, `work_queue.hpp` and `folder_transfer.hpp`
-for its jobs, `computer_watch.hpp` for its [`computers` command](reference/computers.md), `program_messages.hpp` for the commands a worker starts. Studio includes none of them: it
-starts `ppokit-run computers ...` and reads JSON lines. `PPOSTUDIO_BUILD_DISTRIBUTED=OFF` removes the folder, libsodium and the
+`ppokit-run` includes only the headers of `Distributed/include/ppokit/distributed`: `computers.hpp`, `work_queue.hpp`,
+`environment_shares.hpp` and `folder_transfer.hpp` for its jobs, `computer_watch.hpp` for its [`computers` command](reference/computers.md),
+`program_messages.hpp` for the commands a worker starts. Studio includes none of them: it
+starts `ppokit-run computers ...` and reads JSON lines. Which computers are added and used, it reads in the list
+`ppokit-run` keeps (`computers/computers.json`, never the codes): a launch then needs no program that listens. `PPOSTUDIO_BUILD_DISTRIBUTED=OFF` removes the folder, libsodium and the
 options from the build. libsodium is included in one file, `Distributed/protection/sodium_protection.cpp`.
 `tests/distributed_includes.py` checks these rules.
 

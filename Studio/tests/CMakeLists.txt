@@ -36,6 +36,15 @@ target_compile_definitions(PPOKitProcessTests PRIVATE PPOKIT_ECHO_PROGRAM="$<TAR
 add_dependencies(PPOKitProcessTests ppokit_echo_program)
 add_test(NAME PPOKitProcessTests COMMAND PPOKitProcessTests)
 
+# The other computers, with a ppokit-run that has no network: what it says of them, and the programs started for it.
+add_executable(ppokit_computers_program support/computers_program.cpp)
+target_link_libraries(ppokit_computers_program PRIVATE nlohmann_json::nlohmann_json)
+add_executable(PPOKitComputersTests editor/project/computers_tests.cpp)
+target_link_libraries(PPOKitComputersTests PRIVATE PPOKit::Editor)
+target_compile_definitions(PPOKitComputersTests PRIVATE PPOKIT_COMPUTERS_PROGRAM="$<TARGET_FILE:ppokit_computers_program>")
+add_dependencies(PPOKitComputersTests ppokit_computers_program)
+add_test(NAME PPOKitComputersTests COMMAND PPOKitComputersTests)
+
 add_executable(PPOKitRunHealthTests editor/analysis/run_health_tests.cpp)
 target_link_libraries(PPOKitRunHealthTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitRunHealthTests COMMAND PPOKitRunHealthTests)

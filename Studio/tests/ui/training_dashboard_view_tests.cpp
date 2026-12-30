@@ -564,6 +564,41 @@ void RunState()
     std::filesystem::remove(path, ignored);
 }
 
+/** @brief A training shared with other computers says what they bring, and what happened to one that was lost. */
+void SharedTraining()
+{
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_dashboard_shared";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    WriteRun(folder / "metrics.jsonl", true);
+    auto const draw = [&](bool trains) {
+        studio::TrainingDashboardView view(folder / "metrics.jsonl");
+        view.Refresh();
+        if (!trains) view.TrainingEnded();
+        Frame(view);
+        std::string text;
+        Frame(view, &text);
+        return text;
+    };
+    std::string const alone = draw(true);
+    Check(!Has(alone, "PC-Salon") && !Has(alone, "computer"), "a training of one computer says nothing of computers: " + alone);
+    auto const write = [&](char const* message, char const* state) {
+        std::ofstream(folder / "computers.json") << R"({"schema":"ppokit.computers-status/1","update":3,"speedup":1.6,"message":")" << message
+            << R"(","computers":[{"id":"","name":"This computer","this":true,"state":"working","environments":8,"collect_seconds":11},)"
+            << R"({"id":"21fc","name":"PC-Salon","state":")" << state << R"(","environments":8,"collect_seconds":7,"wait_seconds":4}]})";
+    };
+    write("", "working");
+    std::string text = draw(true);
+    Check(Has(text, "1.6x faster with PC-Salon.") && Has(text, "This computer 50 %, PC-Salon 50 %") && Has(text, "The others wait for this computer."),
+        "with another one, the gain, the parts and who is waited for: " + text);
+    text = draw(false);
+    Check(!Has(text, "PC-Salon"), "a training that ended says no more of it: " + text);
+    write("PC-Salon was lost. The training goes on here.", "lost");
+    text = draw(true);
+    Check(Has(text, "PC-Salon was lost.") && Has(text, "The training goes on here."), "a computer that was lost is said: " + text);
+    std::filesystem::remove_all(folder);
+}
+
 /** @brief A training of a terminal holds the writer lock of the project: its end shows as soon as it lets it go. */
 void TerminalRun()
 {
@@ -857,6 +892,7 @@ int Run()
     MissingXrayIsAskedFor();
 #endif
     RunState();
+    SharedTraining();
     TerminalRun();
     Report();
 
