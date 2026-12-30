@@ -171,7 +171,8 @@ std::size_t ParseThreads(std::string const& text)
 void PrintComputersUsage(std::ostream& stream)
 {
     stream << "ppokit-run computers list | watch [--json] | add CODE [--name NAME] | test NAME\n"
-              "ppokit-run computers remove NAME | enable NAME | disable NAME | rename NAME NEW_NAME | threads NAME N|all\n";
+              "ppokit-run computers remove NAME | enable NAME | disable NAME | rename NAME NEW_NAME | threads NAME N|all\n"
+              "ppokit-run computers estimate --project DIR [--threads auto|N] [--json]\n";
 }
 
 int RunComputers(int argc, char** argv)

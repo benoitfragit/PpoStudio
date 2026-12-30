@@ -111,6 +111,14 @@ std::vector<std::filesystem::path> TrainingOutputs(schema::Project const& projec
         project.Journal()};
 }
 
+double Median(std::vector<double> values)
+{
+    if (values.empty()) return 0.0;
+    std::sort(values.begin(), values.end());
+    std::size_t const middle = values.size() / 2;
+    return values.size() % 2 == 1 ? values[middle] : 0.5 * (values[middle - 1] + values[middle]);
+}
+
 void WriteText(std::filesystem::path const& path, std::string const& text, char const* what)
 {
     // Binary: the bytes are the file. A `.bak` beside an exported header or a report is the user's.

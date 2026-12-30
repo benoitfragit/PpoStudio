@@ -54,10 +54,18 @@ Only `ppokit-run` listens for connections, on the main computer: let it through 
 | `train` | the environments are shared between this computer and the others; learning stays here |
 | `eval`, and the evaluations of a training | the episodes are shared |
 | `sweep`, `tune` | whole trials are shared |
-| `bench` | measures one computer, then each number of computers |
+| `bench` | trains with this computer alone, then with one more each time: collection, learning, network and waiting apart |
 
 Without the option, nothing is sent and nothing listens. With it and no computer there, the command says so and works alone.
-Training needs `"random": "per_environment"` in `training.json`, so that the result does not depend on who plays what.
+Training needs `"random": "per_environment"` in `training.json`, so that the result does not depend on who plays what. PPO and MAPPO only.
+
+At its start a training measures each computer for less than a second, then shares the environments so that the last one ends early; one that
+would only slow the others down gets none. A game that does not declare `parallelInstances` plays on one thread of each computer, and the command
+says so: if its environments share something, the result depends on who plays them.
+
+A computer that goes away, or that says nothing for 60 seconds, is left out: the collection in progress is thrown away and the training goes on
+from its last completed update, as a resumed one. When it connects again, it helps again from the next save (`--save-every`) on. Both share the
+environments again, which start new episodes; both are said, and written in the journal (key `computers` of the `update` event).
 
 `ppokit-run computers estimate --project DIR [--json]` plays a little on each computer and says, before a training, what they bring.
 With `--json`, one line:
@@ -67,7 +75,9 @@ With `--json`, one line:
  "needs_random_key": false, "refused": "", "computers": [{"id": "", "name": "This computer", "this": true, "environments": 8}]}
 ```
 
-`refused` says why this project cannot be shared (its algorithm, no computer), and is empty otherwise.
+`refused` says why this project cannot be shared (its algorithm, no computer), and is empty otherwise. `needs_random_key`: the training needs the
+key above, which only a copy of the project received for the measure. `sentence` says when others would bring nothing: no more environments than
+threads here, or a learning that takes most of the time. It foresees less than a second of playing: `bench --computers` measures whole updates.
 
 ## `checkpoints/computers.json`: `ppokit.computers-status/1`
 
@@ -94,7 +104,8 @@ the user can do; empty when all is well. `wait_seconds`: how long this computer 
 
 They are in `%APPDATA%\PPOKit` or `~/.config/ppokit`, closed to the other users. The codes are secrets: keep these files out of what you share.
 `PPOKIT_COMPUTERS_DIR` gives another folder to `ppokit-run`. `PPOKIT_COMPUTERS_LOOPBACK=PORT` keeps both programs on 127.0.0.1, on this port and
-the three next ones: for tests.
+the three next ones: for tests. So are `PPOKIT_COMPUTERS_EVEN_SHARES=1`, which shares the environments of a training equally without measuring, and
+`PPOKIT_COMPUTERS_SILENCE=SECONDS`, instead of the 60.
 
 ## `watch --json`: `ppokit.computers/1`
 

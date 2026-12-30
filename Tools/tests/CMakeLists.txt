@@ -20,6 +20,39 @@ target_compile_definitions(PPOKitCampaignPlayerTests PRIVATE
     PPOKIT_REACH_SERIAL_ENVIRONMENT="$<TARGET_FILE:reach_serial_environment>"
     PPOKIT_SHARED_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>")
 add_test(NAME PPOKitCampaignPlayerTests COMMAND PPOKitCampaignPlayerTests)
+if (PPOSTUDIO_BUILD_DISTRIBUTED)
+    # The same campaigns shared with programs that answer well, badly or no more; and ppokit-run with two real workers.
+    add_executable(PPOKitSharedCampaignTests run/shared_campaign_tests.cpp "${_run}/campaign_player.cpp" "${_run}/campaign.cpp"
+        "${_run}/actors.cpp" "${_run}/opponents.cpp" "${_run}/training_state.cpp" "${_run}/campaign_messages.cpp"
+        "${_run}/shared_campaigns.cpp" "${_run}/computers_session.cpp" "${_run}/project_copy.cpp")
+    target_link_libraries(PPOKitSharedCampaignTests PRIVATE PPOKit::XrayProbe PPOKit::Network PPOKit::Live
+        ppokit_distributed_coordinator ppokit_distributed_scheduling)
+    add_dependencies(PPOKitSharedCampaignTests generate_reach ppokit_graph_network reach_test_environment)
+    target_compile_definitions(PPOKitSharedCampaignTests PRIVATE
+        PPOKIT_REACH_DIR="${_ppokit_reach}"
+        PPOKIT_REACH_ENVIRONMENT="$<TARGET_FILE:reach_test_environment>"
+        PPOKIT_SHARED_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>")
+    add_test(NAME PPOKitSharedCampaignTests COMMAND PPOKitSharedCampaignTests)
+    # The environments of a training played by such programs, late or damaged too.
+    add_executable(PPOKitCollectionPlayerTests run/collection_player_tests.cpp "${_run}/collection.cpp" "${_run}/collection_messages.cpp"
+        "${_run}/collection_computers.cpp" "${_run}/shared_campaigns.cpp" "${_run}/campaign_messages.cpp" "${_run}/campaign_player.cpp"
+        "${_run}/campaign.cpp" "${_run}/computers_session.cpp" "${_run}/project_copy.cpp" "${_run}/actors.cpp" "${_run}/opponents.cpp"
+        "${_run}/training_state.cpp")
+    target_link_libraries(PPOKitCollectionPlayerTests PRIVATE PPOKit::XrayProbe PPOKit::Network PPOKit::Live
+        ppokit_distributed_coordinator ppokit_distributed_scheduling)
+    add_dependencies(PPOKitCollectionPlayerTests generate_reach ppokit_graph_network reach_test_environment)
+    target_compile_definitions(PPOKitCollectionPlayerTests PRIVATE
+        PPOKIT_REACH_DIR="${_ppokit_reach}"
+        PPOKIT_REACH_ENVIRONMENT="$<TARGET_FILE:reach_test_environment>"
+        PPOKIT_SHARED_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>")
+    add_test(NAME PPOKitCollectionPlayerTests COMMAND PPOKitCollectionPlayerTests)
+    if (Python3_FOUND AND TARGET duel_environment)
+        foreach (part eval trials)
+            add_test(NAME PPOKitSharedWork_${part} COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/shared_work.py"
+                "$<TARGET_FILE:ppokit-run>" "$<TARGET_FILE:ppokit-worker>" "${PROJECT_SOURCE_DIR}/examples/duel/project" ${part})
+        endforeach()
+    endif()
+endif()
 # The copy of a project, with the folders beside it that it reads.
 add_executable(PPOKitProjectCopyTests run/project_copy_tests.cpp "${_run}/project_copy.cpp")
 target_include_directories(PPOKitProjectCopyTests PRIVATE "${_run}")

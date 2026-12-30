@@ -160,6 +160,7 @@ void ReadEvent(Json const& event, RunLog& log, bool first)
             record.rewards.channels.push_back(summary);
         }
         if (event.contains("stage")) record.stage = event.at("stage").get<std::string>();
+        if (event.contains("computers")) record.computers = event.at("computers").get<std::vector<std::string>>();
         if (event.contains("team")) record.team = std::make_shared<TeamReport>(ReadTeamReport(event.at("team")));
         log.updates.push_back(std::move(record));
         return;
@@ -653,6 +654,7 @@ void RunLogWriter::WriteUpdate(UpdateRecord const& record)
     if (!record.timing.empty()) event["timing"] = Values(record.timing);
     if (!record.stage.empty()) event["stage"] = record.stage;
     if (record.team) event["team"] = TeamReportJson(*record.team);
+    if (!record.computers.empty()) event["computers"] = record.computers;
     WriteLine(event.dump());
 }
 

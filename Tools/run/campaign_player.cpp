@@ -377,6 +377,14 @@ std::vector<SeedGroupResult> PlaySeedGroups(Campaign const& campaign, std::vecto
     return results;
 }
 
+bool HoldsItsEpisodes(eval::EvaluationSuite const& suite, SeedGroupResult const& group)
+{
+    return group.group < suite.seeds.size() && group.episodes.size() == suite.episodesPerSeed
+        && std::all_of(group.episodes.begin(), group.episodes.end(), [&](eval::EpisodeResult const& episode) {
+               return episode.seed == suite.seeds[group.group] && episode.metrics.size() == suite.metrics.size();
+           });
+}
+
 CampaignResult AssembleCampaign(eval::EvaluationSuite const& suite, std::vector<SeedGroupResult> groups)
 {
     std::sort(groups.begin(), groups.end(),
@@ -396,11 +404,7 @@ CampaignResult AssembleCampaign(eval::EvaluationSuite const& suite, std::vector<
         SeedGroupResult& group = groups[expected];
         if (group.group < expected) fail(group.group, "was given twice");
         if (expected >= suite.seeds.size()) fail(expected, "is not of this suite");
-        bool const whole = group.episodes.size() == suite.episodesPerSeed
-            && std::all_of(group.episodes.begin(), group.episodes.end(), [&](eval::EpisodeResult const& episode) {
-                   return episode.seed == suite.seeds[expected] && episode.metrics.size() == suite.metrics.size();
-               });
-        if (!whole || (group.matches.empty() ? !groups.front().matches.empty() : group.matches.size() != group.episodes.size()))
+        if (!HoldsItsEpisodes(suite, group) || (group.matches.empty() ? !groups.front().matches.empty() : group.matches.size() != group.episodes.size()))
             fail(expected, "does not hold its episodes");
         if (expected == 0)
         {
@@ -414,14 +418,18 @@ CampaignResult AssembleCampaign(eval::EvaluationSuite const& suite, std::vector<
     return campaign;
 }
 
-CampaignResult PlayCampaign(Campaign const& campaign, CampaignPlayers const& players, std::size_t threads,
-    PlayControl& control)
+CampaignResult AssembleCampaign(Campaign const& campaign, std::vector<SeedGroupResult> groups)
 {
-    CampaignResult result = AssembleCampaign(
-        campaign.suite, PlaySeedGroups(campaign, AllSeedGroups(campaign.suite), players, threads, control));
+    CampaignResult result = AssembleCampaign(campaign.suite, std::move(groups));
     if (campaign.curriculum)
         result.report.curriculum = eval::CurriculumStage{campaign.curriculum->index, campaign.curriculum->name};
     return result;
+}
+
+CampaignResult PlayCampaign(Campaign const& campaign, CampaignPlayers const& players, std::size_t threads,
+    PlayControl& control)
+{
+    return AssembleCampaign(campaign, PlaySeedGroups(campaign, AllSeedGroups(campaign.suite), players, threads, control));
 }
 
 } // namespace ppokit::tools

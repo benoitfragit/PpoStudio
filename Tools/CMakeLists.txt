@@ -46,7 +46,7 @@ target_link_libraries(ppokit_xray_probe PUBLIC PPOKit::Schema PPOKit::Core PPOKi
     PPOKit::Editor nlohmann_json::nlohmann_json)
 
 # ppokit-run: trains, evaluates and plays a project from its environment and network DLLs.
-add_executable(ppokit-run run/main.cpp run/actors.cpp run/campaign.cpp run/campaign_player.cpp run/process_control.cpp run/training_state.cpp run/opponents.cpp run/demonstration_tools.cpp run/improve_tools.cpp run/ppokit_run_tools.cpp run/project_copy.cpp run/reward_probe.cpp run/stop_request.cpp)
+add_executable(ppokit-run run/main.cpp run/actors.cpp run/campaign.cpp run/campaign_player.cpp run/collection.cpp run/collection_training.cpp run/process_control.cpp run/training_state.cpp run/opponents.cpp run/demonstration_tools.cpp run/improve_tools.cpp run/ppokit_run_tools.cpp run/project_copy.cpp run/reward_probe.cpp run/stop_request.cpp run/trainee.cpp)
 ppokit_use_utf8_paths(ppokit-artifact ppokit-codegen ppokit-new ppokit-run)
 target_link_libraries(ppokit-run PRIVATE nlohmann_json::nlohmann_json PPOKit::Network PPOKit::Live PPOKit::Training PPOKit::Schema
     PPOKit::Editor PPOKit::XrayProbe PPOKit::PolicyExport PPOKit::Scaffold)
@@ -54,8 +54,10 @@ target_compile_definitions(ppokit-run PRIVATE PPOKIT_PROGRAM_REGISTRY="${PPOSTUD
     PPOSTUDIO_VERSION="${PROJECT_VERSION}")
 target_compile_definitions(ppokit-run PRIVATE PPOSTUDIO_DISTRIBUTED=$<BOOL:${PPOSTUDIO_BUILD_DISTRIBUTED}>)
 if (PPOSTUDIO_BUILD_DISTRIBUTED)
-    target_sources(ppokit-run PRIVATE run/computers_command.cpp)
-    target_link_libraries(ppokit-run PRIVATE ppokit_distributed_coordinator)
+    target_sources(ppokit-run PRIVATE run/campaign_messages.cpp run/campaign_server.cpp run/collection_computers.cpp
+        run/collection_messages.cpp run/collection_server.cpp run/computers_command.cpp
+        run/computers_measure.cpp run/computers_session.cpp run/shared_campaigns.cpp)
+    target_link_libraries(ppokit-run PRIVATE ppokit_distributed_coordinator ppokit_distributed_scheduling ppokit_distributed_program)
 endif()
 ppokit_register_program(ppokit-run)
 add_dependencies(ppokit-run ppokit_graph_network)
