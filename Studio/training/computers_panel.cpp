@@ -396,7 +396,7 @@ bool ComputersPanel::DrawPromise(ComputersContext const& context, std::vector<ed
         StatusLine(editor::Health::Watch, "This project cannot share its trainings yet.");
         HelpMark("To be shared, each environment must draw its own random numbers: the result then does not depend on which computer plays it.\n\n"
                  "This adds \"random\": \"per_environment\" to training.json. The next training learns as well, but not with exactly the same "
-                 "numbers as before. Ctrl+Z on the Training page takes it back.");
+                 "numbers as before. Ctrl+Z on the Training page takes it back, until that training has started.");
         ContinueLine(ImGui::CalcTextSize("Make it shareable").x + ImGui::GetStyle().FramePadding.x * 2.F);
         ImGui::BeginDisabled(!context.idle);
         bool const agreed = ImGui::Button("Make it shareable");
