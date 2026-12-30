@@ -33,6 +33,10 @@ ppostudio_record_license(nlohmann_json "${json_SOURCE_DIR}/LICENSE.MIT")
 
 # --- libsodium: the secrecy of what two computers say to each other ---------------
 if (PPOSTUDIO_BUILD_DISTRIBUTED)
+    # The files of the archive get the time they are extracted: another version is compiled again.
+    if (POLICY CMP0135)
+        cmake_policy(SET CMP0135 NEW)
+    endif()
     # The archive of the release, whose minisign signature was checked with the key of its author when it was chosen.
     # SOURCE_SUBDIR: see rl_tools.
     FetchContent_Declare(sodium

@@ -35,6 +35,7 @@ using Words = std::vector<std::string>;
 /** @brief A worker announces itself each second: two announcements, and the time to connect. */
 constexpr auto ListPatience = 2500ms;
 constexpr auto MeetPatience = 10s;
+constexpr auto FirstLook = 1500ms;
 constexpr auto WatchPeriod = 500ms;
 
 struct StateName final
@@ -102,7 +103,8 @@ int Watch(bool json)
     // Nobody reads any more: Studio is gone.
     while (!StopSignals::Requested() && std::cout)
     {
-        ComputersSeen const seen = watch.Look(WatchPeriod);
+        // First the time to hear each computer once: those that are there are not shown away.
+        ComputersSeen const seen = watch.Look(shown ? WatchPeriod : FirstLook);
         if (shown == seen) continue;
         if (json) std::cout << JsonLine(seen) << std::endl;
         else

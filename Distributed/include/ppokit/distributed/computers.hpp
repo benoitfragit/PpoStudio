@@ -100,7 +100,8 @@ public:
      * @param project The project inside `folder` (relative path of the folder of project.json).
      * @param name Its name, for the question asked on that computer.
      * @return How the programs started there name the project.
-     * @throws ComputerRefused when the user there does not allow it; ComputerLost
+     * @throws ComputerRefused when the user there does not allow it; ComputerLost; another std::runtime_error, that names
+     *         the file, for a folder that no computer would take: a name that Windows does not allow, too many files.
      */
     virtual std::string Offer(std::filesystem::path const& folder, std::filesystem::path const& project,
         std::string const& name) = 0;

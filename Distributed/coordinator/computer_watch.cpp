@@ -183,12 +183,12 @@ struct ComputerWatch::State final
             if (paired == nullptr)
             {
                 computer.id = protocol::Hex(self->worker);
-                computer.name = protocol::Shown(self->name);
+                computer.name = self->name;
             }
             computer.offeredThreads = self->threads;
             computer.address = transport::AddressText(address);
-            computer.variant = protocol::Shown(self->variant);
-            computer.version = protocol::Shown(self->version);
+            computer.variant = self->variant;
+            computer.version = self->version;
         }
         return computer;
     }
@@ -282,7 +282,7 @@ PairedComputer AddComputer(PairedComputers& paired, std::string const& typed, st
     }
     if (listener.Stopping()) throw std::runtime_error("stopped on request");
     std::string names;
-    for (Hub::Seen const& seen : hub.Workers()) names += (names.empty() ? "" : ", ") + protocol::Shown(seen.self.name);
+    for (Hub::Seen const& seen : hub.Workers()) names += (names.empty() ? "" : ", ") + seen.self.name;
     if (!names.empty()) throw std::runtime_error("none of the computers seen (" + names + ") has this code: check it on the computer to add");
     throw std::runtime_error("no computer announces itself. Start ppokit-worker on the computer to add, on the same network; if it runs, type there, under "
         "'Connect by address', the address " + Addresses());

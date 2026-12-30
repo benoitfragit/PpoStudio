@@ -5,7 +5,7 @@
 #   Libraries:  PPOKit::Core, PPOKit::ComponentSdk, PPOKit::Component, PPOKit::Artifacts,
 #               PPOKit::Schema (alias PPOKit::Evaluation), PPOKit::Training, PPOKit::Network,
 #               PPOKit::Live, PPOKit::Host, PPOKit::View
-#   Programs:   ppokit-run, ppokit-new, ppokit-codegen, ppokit-artifact, ppokit_graph_network,
+#   Programs:   ppokit-run, ppokit-new, ppokit-codegen, ppokit-artifact, ppokit-worker, ppokit_graph_network,
 #               and with the desktop build ppokit-studio and ppokit-viewer
 #   Helpers:    ppokit_bind_task_contract, ppokit_generate_task_layout, ppokit_generate_networks,
 #               ppokit_embed_files, ppokit_register_program, ppokit_write_program_registry

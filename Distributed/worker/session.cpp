@@ -43,7 +43,7 @@ public:
         auto const first = channel_.Receive(10s);
         if (!first) return channel_.Close("the main computer does not say what it wants");
         protocol::Introduction const introduction = protocol::DecodeIntroduction(*first);
-        name_ = protocol::Shown(introduction.name);
+        name_ = introduction.name;
         if (name_.empty()) name_ = "A computer without a name";
         if (met) met(name_);
         if (introduction.purpose == protocol::Purpose::Work)
@@ -132,7 +132,7 @@ private:
         program_.reset();
         ready_.clear();
         channel_.AllowMessages(BeforeProject);
-        std::string const name = protocol::Shown(project.name);
+        std::string const& name = project.name;
         if (name.empty()) throw Refused(RefusalReason::Impossible, "the project has no name");
         if (!project.folder.empty())
         {

@@ -179,7 +179,7 @@ void StoreKeepsWhatIsRight()
     Write(source / "game/empty.txt", "");
     Write(source / "game/copy/environment.so", "a library");
     Write(source / "game/environment.so", "a library");
-    Write(source / u8"game/été.txt", "accents");
+    Write(source / fs::u8path(u8"game/été.txt"), "accents");
 #if !defined(_WIN32)
     fs::permissions(source / "game/environment.so", fs::perms::owner_exec, fs::perm_options::add);
 #endif
@@ -188,7 +188,7 @@ void StoreKeepsWhatIsRight()
     std::string const key = Store(store, Main(1), "Game", source, &sent);
     Check(sent == 4, "the same contents under two names come once");
     Check(Read(store.Files(key) / "game/environment.so") == "a library" && Read(store.Files(key) / "game/copy/environment.so") == "a library"
-            && Read(store.Files(key) / u8"game/été.txt") == "accents" && fs::exists(store.Files(key) / "game/empty.txt"),
+            && Read(store.Files(key) / fs::u8path(u8"game/été.txt")) == "accents" && fs::exists(store.Files(key) / "game/empty.txt"),
         "the project arrives whole");
 #if !defined(_WIN32)
     Check((fs::status(store.Files(key) / "game/environment.so").permissions() & fs::perms::owner_exec) != fs::perms::none, "a program can be started");

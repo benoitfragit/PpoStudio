@@ -118,7 +118,7 @@ std::unique_ptr<ProjectStore::Arrival> ProjectStore::Begin(protocol::Identity co
     Bytes const bytes = card.Take();
     std::string const key = artifacts::Sha256Hex({reinterpret_cast<char const*>(bytes.data()), bytes.size()}).substr(0, 32);
     // make_unique has no access to the constructor.
-    std::unique_ptr<Arrival> arrival(new Arrival(*this, key, manifest));
+    std::unique_ptr<Arrival> arrival(new Arrival(key, manifest));
     if (fs::exists(folder_ / key / Card) && Holds(Files(key), manifest)) return arrival;
 
     std::uint64_t total = 0;

@@ -89,6 +89,7 @@ Add an option to the first `cmake` line, for example `-DPPOSTUDIO_BUILD_TESTS=ON
 | Option | Default | Builds |
 |---|---|---|
 | `PPOSTUDIO_BUILD_DESKTOP` | ON | `ppokit-studio` and `ppokit-viewer` (ImGui, raylib) |
+| `PPOSTUDIO_BUILD_DISTRIBUTED` | ON | `ppokit-worker` and `ppokit-run computers`: [several computers](reference/computers.md) (libsodium) |
 | `PPOSTUDIO_BUILD_GAMES` | ON | the included [Pong example](../examples/pong), and installs the other examples |
 | `PPOSTUDIO_BUILD_TESTS` | OFF | unit and integration tests; run them with `ctest --test-dir build --output-on-failure` |
 | `PPOSTUDIO_BUILD_FUZZERS` | OFF | with the tests and Clang, `ppokit-fuzz`: [look for files that break a reader](reference/fuzzing.md) |

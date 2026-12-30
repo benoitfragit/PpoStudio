@@ -46,3 +46,15 @@ add_test(NAME PPOKitNetworkTests COMMAND PPOKitNetworkTests network "${installat
 if (NOT WIN32)
     add_test(NAME PPOKitFrozenComputerTests COMMAND PPOKitNetworkTests frozen "${installation}/$<TARGET_FILE_NAME:ppokit-worker>")
 endif()
+
+# Who includes whom.
+if (Python3_FOUND)
+    add_test(NAME PPOKitDistributedIncludes COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/distributed_includes.py")
+endif()
+
+# Three computers with a network each, on Linux: skipped without the right to make them.
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME PPOKitThreeComputers COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/three_computers.sh" "$<TARGET_FILE:ppokit-run>"
+        "$<TARGET_FILE:PPOKitNetworkTests>" "${installation}/ppokit-worker")
+    set_tests_properties(PPOKitThreeComputers PROPERTIES SKIP_RETURN_CODE 77)
+endif()

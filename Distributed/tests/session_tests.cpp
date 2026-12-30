@@ -100,9 +100,12 @@ void ProgramsOfAComputer()
     CheckRefused<ComputerRefused>([&] { gathered[0]->Start("0", "serve-trial", {}); }, "does not hold", "a project that is not there");
     CheckRefused<ComputerRefused>([&] { gathered[0]->Start(key, "serve-trial", {"--project=/"}); }, "chooses the project", "another project in the arguments");
     CheckRefused<ComputerRefused>([&] { gathered[1]->Start(key, "serve-trial", {}); }, "does not hold", "a project that only the other one holds");
+#if !defined(_WIN32)
+    // Windows does not even make this file.
     Write(project / "game/aux.json", "");
     CheckRefused<protocol::ManifestRefused>([&] { gathered[1]->Offer(project, "game", "Game"); }, "aux", "a project that Windows cannot hold is not sent");
     fs::remove(project / "game/aux.json");
+#endif
 
     std::string const second = gathered[1]->Offer(project, "game", "Game");
     auto const lost = gathered[1]->Start(second, "serve-collection", {});

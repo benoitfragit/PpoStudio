@@ -61,8 +61,9 @@ public:
         WNDCLASSW kind{};
         kind.lpfnWndProc = &Window::Dispatch;
         kind.hInstance = GetModuleHandleW(nullptr);
-        kind.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        kind.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+        // IDC_ARROW and IDI_APPLICATION, whose names have the type of the ANSI functions here.
+        kind.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+        kind.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
         kind.hbrBackground = reinterpret_cast<HBRUSH>(static_cast<INT_PTR>(COLOR_BTNFACE + 1));
         kind.lpszClassName = L"PPOKitWorker";
         RegisterClassW(&kind);

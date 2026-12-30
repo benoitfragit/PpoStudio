@@ -69,9 +69,8 @@ public:
 
     private:
         friend class ProjectStore;
-        Arrival(ProjectStore& store, std::string key, protocol::Manifest manifest) : store_(store), key_(std::move(key)), manifest_(std::move(manifest)) {}
+        Arrival(std::string key, protocol::Manifest manifest) : key_(std::move(key)), manifest_(std::move(manifest)) {}
 
-        ProjectStore& store_;
         std::string key_;
         protocol::Manifest manifest_;
         /** @brief Where it is written; empty when the project is already there. */

@@ -12,6 +12,7 @@ something, read [AGENTS.md](../../AGENTS.md), the rules of the contributors.
 | [Studio](../../Studio) | Desktop application, views, training controls, [headless editor](../../Studio/editor) and [tests](../../Studio/tests) |
 | [Viewer](../../Viewer) | Replay playback, rendering, Decision X-ray and [tests](../../Viewer/tests) |
 | [Tools](../../Tools) | Command line, code generation, artifact inspection, [project generator](../../Tools/new) and [tests](../../Tools/tests) |
+| [Distributed](../../Distributed) | [Several computers](computers.md): `ppokit-worker`, what `ppokit-run` uses of it, and [tests](../../Distributed/tests). One folder per module, whose includes `tests/distributed_includes.py` checks |
 | [examples/pong](../../examples/pong) | [C++ sources](../../examples/pong/src) and [the project to open in Studio](../../examples/pong/project) |
 | [examples/lander](../../examples/lander), [examples/cart](../../examples/cart) | Two small complete games to copy, explained in [Write your own game](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/write-your-own-game) |
 | [examples/starbot](../../examples/starbot) | The game written from an empty folder in [From scratch](https://benoitfragit.github.io/ppostudio-production/manual.html?page=tutorials/from-scratch) |

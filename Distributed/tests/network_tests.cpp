@@ -114,7 +114,10 @@ bool Has(std::vector<std::string> const& notes, std::string const& words)
     return std::any_of(notes.begin(), notes.end(), [&](std::string const& note) { return note.find(words) != std::string::npos; });
 }
 
-/** @brief A main program of its own: it starts a program on each computer, says which, and stays. */
+/**
+ * @brief A main program of its own: it starts a program on each computer and says which, then says the first computer it
+ * loses, in `report` with ".lost" behind.
+ */
 int PlayMain(fs::path const& project, fs::path const& report)
 {
     NetworkComputers computers;
@@ -128,8 +131,21 @@ int PlayMain(fs::path const& project, fs::path const& report)
     }
     Write(report.u8string() + ".new", processes);
     fs::rename(report.u8string() + ".new", report);
-    std::this_thread::sleep_for(60s);
-    return EXIT_SUCCESS;
+    auto const end = std::chrono::steady_clock::now() + 60s;
+    while (std::chrono::steady_clock::now() < end)
+        for (auto const& program : programs)
+        {
+            try
+            {
+                program->Receive(100ms);
+            }
+            catch (ComputerLost const& lost)
+            {
+                Write(report.u8string() + ".lost", lost.what());
+                return EXIT_SUCCESS;
+            }
+        }
+    return EXIT_FAILURE;
 }
 
 /** @brief A computer that announces itself and does nothing else. */
