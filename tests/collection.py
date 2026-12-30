@@ -273,6 +273,13 @@ def measures(root):
         run(CASES[0].project(root, "timed"), "bench", "--computers", "--updates", "1", "--json", str(measured))
         rows = json.loads(measured.read_text())["measures"]
         check(len(rows) == 2 and rows[0]["speedup"] == 1 and rows[0]["received_bytes"] == 0, f"alone, then with PC-1: {rows}")
+        # Without other computers, a bench times the same collectors when the project has the key, and the steps of the learner otherwise.
+        for case, key in ((CASES[1], True), (CASES[1], False), (CASES[0], True)):
+            said = run(case.project(root, f"bench{key}", key=key), "bench", "--updates", "1", "--json", str(measured))
+            found = json.loads(measured.read_text())
+            check(("each with its own random generator" in said) == key, f"a bench plays as train does:\n{said}")
+            check(found["collection"]["steps"] == case.ppo["rollout_steps"] and found["update"]["rows"] > 0 and found["inference"]["single"]["median_us"] > 0,
+                  f"steps, rows and decisions are timed: {found}")
         (project / "training.json").write_text(json.dumps({"schema": "ppokit.train/1", "algorithm": "sac"}))
         check("PPO and MAPPO are" in estimate(project)["refused"], "an algorithm that is not shared is refused")
 

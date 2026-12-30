@@ -39,7 +39,7 @@ struct ComputersEstimate final
 };
 
 /**
- * @brief Plays a little on each computer and learns once here.
+ * @brief Plays a little on each computer, then makes one update with them.
  * @throws RunStopped when a stop is requested.
  */
 ComputersEstimate EstimateComputers(MeasuredProject const& project, distributed::ProgressListener const& listener);

@@ -67,7 +67,7 @@ A computer that goes away, or that says nothing for 60 seconds, is left out: the
 from its last completed update, as a resumed one. When it connects again, it helps again from the next save (`--save-every`) on. Both share the
 environments again, which start new episodes; both are said, and written in the journal (key `computers` of the `update` event).
 
-`ppokit-run computers estimate --project DIR [--json]` plays a little on each computer and says, before a training, what they bring.
+`ppokit-run computers estimate --project DIR [--json]` plays a little on each computer, then one update together, and says, before a training, what they bring.
 With `--json`, one line:
 
 ```json
