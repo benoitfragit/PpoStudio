@@ -1,0 +1,87 @@
+# Several computers: architecture
+
+[Documentation](README.md) › Several computers: architecture
+
+How PPOStudio shares its work between the cores of one computer, then between several computers.
+
+**In four sentences.** The main computer owns the project, the learning, the curriculum, BEST and LATEST. The others run
+`ppokit-worker`, a small program that receives a project, asks its user, then starts `ppokit-run` on it. The two `ppokit-run`
+exchange messages through it: episodes played, steps collected, results of a trial. Without another computer, nothing of this runs.
+
+## Modules
+
+| Module | Folder | Its only job | Does not know |
+|---|---|---|---|
+| Episodes in parallel | `Tools/run/campaign*` | play the episodes of a suite on several threads, results in order | command line, Studio, network |
+| Scheduling | `Distributed/scheduling` | split the work, put the results back in order, give lost work again | network, cipher, PPO |
+| Protection | `Distributed/protection` | make a channel secret and authentic | PPO, the messages |
+| Transport | `Distributed/transport` | find computers, carry whole messages | PPO, the actual cipher |
+| Coordinator | `Distributed/coordinator` | paired computers, projects sent, programs started there | PPO, Studio |
+| Worker | `Distributed/worker` | run what it is given, ask its user | PPO, Studio |
+| Collection | `Tools/run/collection*` | collect the steps of some environments | network, cipher |
+
+`computers.hpp` is the only header `ppokit-run` includes from `Distributed/`. Studio includes none of them: it starts
+`ppokit-run computers ...` and reads JSON lines. `PPOSTUDIO_BUILD_DISTRIBUTED=OFF` removes the folder, libsodium and the
+options from the build. libsodium is included in one file, `Distributed/protection/sodium_protection.cpp`.
+`tests/distributed_includes.py` checks these rules.
+
+## Who calls whom
+
+1. The worker announces itself by UDP broadcast, every second, on ports 47810 to 47813: its identity, name, variant and version.
+2. A main program (a `ppokit-run` that uses computers) listens on the first free one of these ports, and on a TCP port. It
+   answers the announcement of a computer it wants with an offer: its TCP port.
+3. The worker connects. Only `ppokit-run` listens on the main computer: one firewall question, on one computer.
+4. Both prove they know the code and derive two fresh keys, one per direction. Everything after that is encrypted.
+
+When announcements do not pass (another subnet, some routers), the worker is given the address of the main computer.
+
+## The code
+
+The worker draws 16 characters (80 random bits, alphabet without 0, 1, I, O... ) once and shows them. The user types them once in
+Studio. The code is the shared key: `keys = BLAKE2b(key = code, label | protocol | identities | both nonces)`, then one
+`crypto_secretstream` per direction. No certificate, no key exchange. What follows from this choice: someone who records the
+traffic and later learns the code can read it. "New code" on the worker forgets every paired computer.
+
+## The project
+
+The main computer sends the project and the folders beside it that it reads, as files named by their SHA-256. The worker checks
+each one, writes them in its own folder, and asks its user before the first program runs. The answer holds for this
+project and this computer until a library or a Python file changes, or for good if the user says so.
+
+## Training one model
+
+Collection is synchronous and learning is central. `"random": "per_environment"` in `training.json` gives each environment its own
+generator: the result no longer depends on which computer, or thread, plays it. Without the key, nothing changes.
+
+With the key, an update is:
+
+1. The learner writes a **snapshot**: actor, observation statistics, and for each environment its generator and its memory.
+   The critic is added only for a single agent, whose values are computed while collecting.
+2. Each collector plays its environments for the whole rollout from this snapshot. It returns a **segment** (rows of the rollout,
+   generators and memories after it) and a **log** (rewards by channel, episode ends, metrics, matches, state of the games).
+3. The main program checks every segment and log (version of the policy, environments, sizes, finite numbers), then gives them to the
+   learner in the order of the environments. Nothing is changed before all are valid.
+4. The log is read back step by step, environment by environment: reward ledger, curriculum, matches. This is the only order.
+5. The learner updates as always.
+
+What the key changes, on one computer as on several, so that both give the same bits:
+
+- a promotion decided on training episodes applies at the end of the update, to every environment; the episodes that ended
+  after it count for no stage;
+- in self-play, each environment draws its opponents itself, from the pool as it was when the rollout started.
+
+A computer that goes away ends the collection in progress: it is thrown away, the environments are shared again, and the training
+goes on from the last completed update with new episodes, as a resumed training does. The journal says so.
+
+## What does not change
+
+Formats of the models, replays and reports. The ABI versions: the new functions of the network library are optional. The
+bits of a training without the key. The number of environments and the size of the rollout, whatever the computers.
+
+## How to undo it
+
+`PPOSTUDIO_BUILD_DISTRIBUTED=OFF` for the network. Removing `"random"` from `training.json` gives the former generator back; a
+checkpoint written with the key is resumed with the key only.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->
