@@ -228,6 +228,42 @@ void CodesTriedInALoop(std::uint16_t port)
     Check(!hub.Next(0ms), "nobody came in");
 }
 
+/**
+ * @brief Someone without the code who answers the announcements of a worker, to make it call where it is told and to take
+ * its time: it hears the tag, as everybody does.
+ */
+void OffersOfAStranger(std::uint16_t port, fs::path const& worker, fs::path const& folder)
+{
+    transport::DatagramSocket ear(port, true);
+    std::uint16_t const other = static_cast<std::uint16_t>(port - 10000);
+    transport::StreamListener elsewhere(other, true);
+    transport::StreamListener among(static_cast<std::uint16_t>(port + 1), true);
+    Worker called(worker, folder / "called", "PC-Appele");
+    int outside = 0;
+    int inside = 0;
+    auto const end = std::chrono::steady_clock::now() + 3s;
+    std::optional<transport::DatagramSocket::Received> heard;
+    std::uint8_t program = 0;
+    while (std::chrono::steady_clock::now() < end)
+    {
+        if (auto next = ear.Receive(0ms)) heard = std::move(next);
+        if (!heard) continue;
+        protocol::Offer offer;
+        offer.tag = protocol::DecodeAnnouncement(heard->datagram.data(), heard->datagram.size())->tag;
+        offer.program[0] = ++program;
+        for (std::uint16_t const to : {other, static_cast<std::uint16_t>(port + 1)})
+        {
+            offer.port = to;
+            ear.Send(protocol::Encode(offer), heard->from);
+        }
+        // Closed at once: the worker is free to call again.
+        while (elsewhere.Accept(0ms)) ++outside;
+        while (among.Accept(0ms)) ++inside;
+    }
+    Check(outside == 0, "a worker calls no other port than those of PPOStudio (" + std::to_string(outside) + " times)");
+    Check(inside > 0 && inside < 150, "and only so often in a second (" + std::to_string(inside) + " times in 3 s)");
+}
+
 void ComputersOfANetwork(fs::path const& self, fs::path const& worker, fs::path const& folder)
 {
     fs::path const project = folder / "packed";
@@ -391,6 +427,7 @@ int main(int argc, char** argv)
         {
             OtherPrograms(port);
             CodesTriedInALoop(port);
+            OffersOfAStranger(port, worker, folder.Path());
             ComputersOfANetwork(fs::absolute(fs::u8path(argv[0])), worker, folder.Path());
         }
 #if !defined(_WIN32)
