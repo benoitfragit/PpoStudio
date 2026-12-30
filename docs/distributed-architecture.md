@@ -99,7 +99,18 @@ What the key changes, on one computer as on several, so that both give the same 
 - in self-play, each environment draws its opponents itself, from the pool as it was when the rollout started.
 
 A computer that goes away ends the collection in progress: it is thrown away, the environments are shared again, and the training
-goes on from the last completed update with new episodes, as a resumed training does. The journal says so.
+goes on from the last completed update with new episodes, as a resumed training does. The journal says so. A computer that comes back is
+taken again after a save, so that a sharing changes only where a resumed training could have started.
+
+| Part | File | Knows nothing of |
+|---|---|---|
+| Plays some environments on one thread | `RangeCollector`, [collection.hpp](../Tools/run/collection.hpp) | network, other threads |
+| Shares a rollout, merges it, reads the log | `MergedRollouts`, [collection_training.hpp](../Tools/run/collection_training.hpp) | who the players are |
+| Plays through another computer | `RemotePlayer`, [collection_computers.hpp](../Tools/run/collection_computers.hpp) | the learner |
+| Answers there | `serve-collection`, [collection_server.hpp](../Tools/run/collection_server.hpp) | the training |
+
+One computer uses the same code, with one `RangeCollector` per thread. The messages are numbered: a rollout that comes after its collection was
+given up is dropped. The evaluations of a shared training are shared too, through the same program.
 
 ## What does not change
 

@@ -6,6 +6,8 @@
  */
 #include "fuzz_target.hpp"
 
+#include "collection_messages.hpp"
+#include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/distributed/paired_computers.hpp"
 #include "protocol/messages.hpp"
 #include "protocol/wire.hpp"
@@ -241,6 +243,75 @@ std::vector<std::string> Notebooks()
     return {ReadFile(folder / "worker.json")};
 }
 
+constexpr std::size_t SharedEnvironments = 8;
+constexpr tools::EnvironmentSpan PlayedSpan{2, 2};
+constexpr tools::LogShape PlayedShape{3, 2, 2, 1};
+
+/** @brief `message` of a shared training, as this program would write it. */
+Bytes RewrittenCollection(Bytes const& message)
+{
+    using tools::CollectionMessageKind;
+    auto const [kind, number] = tools::HeadOf(message);
+    switch (kind)
+    {
+    case CollectionMessageKind::Prepare: return tools::Encode(number, tools::ReadStart(message, SharedEnvironments));
+    case CollectionMessageKind::Stage: return tools::Encode(number, tools::ReadStage(message));
+    case CollectionMessageKind::Weights: return tools::EncodeWeights(number, tools::ReadWeights(message));
+    case CollectionMessageKind::Policy: return tools::Encode(number, tools::ReadPolicy(message));
+    case CollectionMessageKind::Collect: return tools::Encode(number, tools::ReadOrder(message));
+    case CollectionMessageKind::Measure: return tools::Encode(number, tools::ReadMeasure(message));
+    case CollectionMessageKind::State: return tools::Encode(number, tools::ReadState(message));
+    case CollectionMessageKind::Rollout: return tools::Encode(number, tools::ReadRollout(message, PlayedSpan, PlayedShape));
+    case CollectionMessageKind::Speed: return tools::Encode(number, tools::ReadSpeed(message), 0);
+    case CollectionMessageKind::Working: return tools::EncodeWorking(number);
+    case CollectionMessageKind::Failed: return tools::EncodeFailed(number, tools::ReadFailed(message));
+    }
+    Broken("every kind is read");
+}
+
+void ReadCollectionMessage(std::string const& content)
+{
+    Bytes const written = RewrittenCollection(BytesOf(content));
+    if (RewrittenCollection(written) != written) Broken("a message is written as it was read");
+}
+
+std::vector<std::string> CollectionMessages()
+{
+    std::string const policy = "policy";
+    std::string const digest = artifacts::Sha256Hex(policy);
+    tools::CollectionStart start;
+    start.span = PlayedSpan;
+    start.seed = 7;
+    start.states = {std::string("state"), std::nullopt};
+    start.stage = tools::StageToPlay{"first", "{}"};
+    start.weights = {1.0, 0.5};
+    start.matches.emplace();
+    start.matchDraws = {4, 5};
+    tools::CollectionOrder const order{{"snapshot"}, {digest}};
+    tools::CollectedSpan played{"segment", tools::CollectionLog(PlayedSpan, PlayedShape)};
+    played.log.ends[1] = runtime::StepEnd::Terminated;
+    played.log.acted.assign(played.log.acted.size(), 1);
+    played.log.episodes = {{{0.5}, tools::EndedMatch{1, digest}}};
+    played.log.states = {"a", "b"};
+    played.log.matchDraws = {4, 6};
+    std::vector<std::string> messages;
+    for (Bytes const& message : {
+             tools::Encode(1, start),
+             tools::Encode(2, *start.stage),
+             tools::EncodeWeights(3, start.weights),
+             tools::Encode(4, tools::PolicyMessage{digest, policy}),
+             tools::Encode(5, order),
+             tools::Encode(6, tools::MeasureMessage{order, 400, 1000}),
+             tools::Encode(7, tools::CollectionState{start.weights, {"a", "b"}}),
+             tools::Encode(8, played),
+             tools::Encode(9, tools::PlayingSpeed{12, 0.5}, 0),
+             tools::EncodeWorking(10),
+             tools::EncodeFailed(11, "why"),
+         })
+        messages.push_back(TextOf(message));
+    return messages;
+}
+
 } // namespace
 
 std::vector<Target> DistributedTargets()
@@ -250,6 +321,7 @@ std::vector<Target> DistributedTargets()
         {"computer_manifest", ReadManifestBytes, Manifests, 20000},
         {"computer_greeting", ReadGreeting, Greetings, 20000},
         // Accepted here means turned away: nothing else may happen.
+        {"collection_message", ReadCollectionMessage, CollectionMessages, 20000},
         {"computer_stranger", MeetStranger, Strangers, 5000},
         {"paired_computers", ReadPairedComputers, PairedFiles, 1500},
         {"worker_notebook", ReadNotebook, Notebooks, 1500},
