@@ -4133,7 +4133,9 @@ int main(int argc, char** argv)
             RunSetup const setup = Prepare(options);
             try
             {
+#if PPOSTUDIO_DISTRIBUTED
                 if (options.computers) return BenchShared(setup, options);
+#endif
                 return Bench(setup, options, source);
             }
             catch (RunStopped const&)
