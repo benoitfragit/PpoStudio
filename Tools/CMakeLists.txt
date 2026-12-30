@@ -56,7 +56,7 @@ target_compile_definitions(ppokit-run PRIVATE PPOKIT_PROGRAM_REGISTRY="${PPOSTUD
 target_compile_definitions(ppokit-run PRIVATE PPOSTUDIO_DISTRIBUTED=$<BOOL:${PPOSTUDIO_BUILD_DISTRIBUTED}>)
 if (PPOSTUDIO_BUILD_DISTRIBUTED)
     target_sources(ppokit-run PRIVATE run/campaign_messages.cpp run/campaign_server.cpp run/collection_computers.cpp
-        run/collection_messages.cpp run/collection_server.cpp run/computers_command.cpp
+        run/collection_messages.cpp run/collection_server.cpp run/computers_check.cpp run/computers_command.cpp
         run/computers_measure.cpp run/computers_session.cpp run/shared_campaigns.cpp
         run/trial_computers.cpp run/trial_messages.cpp run/trial_server.cpp)
     target_link_libraries(ppokit-run PRIVATE ppokit_distributed_coordinator ppokit_distributed_scheduling ppokit_distributed_program)

@@ -6,7 +6,7 @@
   python3 try_package.py ARCHIVE... [--window]
 
 Each archive is unpacked in a folder whose name holds a space. The runtime trains Pong to a passing evaluation, plays it
-and exports it. The SDK also makes a new game with ppokit-new, builds it with the very lines it prints, trains it, then
+and exports it, then helps itself as another computer would (tests/computers_check.py, on 127.0.0.1). The SDK also makes a new game with ppokit-new, builds it with the very lines it prints, trains it, then
 builds the Lander example. With --window, the Studio must stay open for ten seconds (a display is needed).
 """
 
@@ -69,8 +69,8 @@ def check_inventory(folder, version):
 
 def try_runtime(folder, work, window):
     end = ".exe" if WINDOWS else ""
-    programs = {name: folder / "bin" / f"ppokit-{name}{end}" for name in ("run", "studio", "viewer", "new")}
-    for name in ("run", "viewer"):
+    programs = {name: folder / "bin" / f"ppokit-{name}{end}" for name in ("run", "studio", "viewer", "worker")}
+    for name in ("run", "viewer", "worker"):
         run([programs[name], "--help"], work)
     examples = folder / "share" / "PPOStudio" / "examples"
     pong = work / "my pong"
@@ -87,6 +87,8 @@ def try_runtime(folder, work, window):
     if restored.read_bytes() != (pong / "checkpoints" / "policy.ppokit").read_bytes():
         raise SystemExit("ONNX round trip changed the policy")
     run([programs["run"], "play", "--project", pong, "--policy", restored, "--episodes", "1"], work)
+    # The worker and what tries it, with a folder of settings of their own.
+    run([sys.executable, pathlib.Path(__file__).resolve().parent.parent / "tests" / "computers_check.py", programs["run"], programs["worker"]], work)
     if window:
         try:
             done = subprocess.run([programs["studio"], pong], cwd=work, timeout=10, capture_output=True, text=True)

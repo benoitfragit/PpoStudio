@@ -66,6 +66,14 @@ def readme(product, system, arch, config, version):
     if sdk:
         new = ("bin\\ppokit-new my_game --into ..\\agents" if windows else "./bin/ppokit-new my_game --into ../agents")
         more += f"\nYOUR OWN GAME IN C++\n  {new}\n  It writes a game that already learns in the folder agents, beside this one, and prints the lines that build and train it.\n"
+    if windows:
+        worker = "copy this same folder there and double-click bin\\ppokit-worker.exe"
+        attempt = "double-click test-two-computers.cmd" if not sdk else "bin\\ppokit-run computers check"
+    else:
+        worker, attempt = "copy this same folder there and start ./bin/ppokit-worker", "./bin/ppokit-run computers check"
+    more += (f"\nWITH ANOTHER COMPUTER\n  On the other computer: {worker}. It shows a code.\n"
+             f"  On this one: {attempt}. It asks for the code, tries both together and writes a report.\n"
+             "  Both need this same package: the same version, the same system, the same number of bits.\n")
     folders = ["  bin/      the programs", "  share/    the examples and the licences"]
     if sdk:
         folders.insert(1, "  include/, lib/    the C++ headers, the libraries and the CMake package")
@@ -114,6 +122,9 @@ def lay_out(install, folder, product, system, arch, config):
         for example in examples.iterdir():
             if example.name not in READY_EXAMPLES:
                 shutil.rmtree(example)
+        if system == "windows":
+            attempt = SOURCES / "packaging" / "test-two-computers.cmd"
+            (folder / attempt.name).write_text(attempt.read_text(encoding="utf-8"), encoding="utf-8", newline="\r\n")
     shutil.copyfile(SOURCES / "packaging" / "pong.md", examples / "pong" / "README.md")
     for path in folder.rglob("*"):
         if path.is_file() and path.suffix in {".md", ".txt", ".cpp", ".hpp", ".h", ".json", ".py", ".cmake"}:

@@ -37,5 +37,7 @@ if (Python3_FOUND AND TARGET duel_environment)
     add_test(NAME PPOKitCollectionTraining COMMAND ${_collection})
     if (PPOSTUDIO_BUILD_DISTRIBUTED)
         add_test(NAME PPOKitSharedTraining COMMAND ${_collection} "$<TARGET_FILE:ppokit-worker>")
+        add_test(NAME PPOKitComputersCheck COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/computers_check.py"
+            "$<TARGET_FILE:ppokit-run>" "$<TARGET_FILE:ppokit-worker>" "${PROJECT_SOURCE_DIR}/examples/pong/project")
     endif()
 endif()

@@ -18,9 +18,10 @@ def await_that(condition, what, seconds=30):
 
 
 class LoopbackComputers:
-    """Workers named PC-1, PC-2..., or as `names` says, that `ppokit-run --computers` finds with `environment`; close them at the end."""
+    """Workers named PC-1, PC-2..., or as `names` says, that `ppokit-run --computers` finds with `environment`; close them at the end.
+    With `added` false, their codes are for the caller to type."""
 
-    def __init__(self, runner, worker, folder, count=0, threads=1, names=(), **variables):
+    def __init__(self, runner, worker, folder, count=0, threads=1, names=(), added=True, **variables):
         self.runner, self.worker, self.folder, self.threads = Path(runner), Path(worker), Path(folder), threads
         # Ports of its own, so that several of these tests may run at the same time.
         port = 20000 + 4 * random.SystemRandom().randrange(2500)
@@ -30,6 +31,8 @@ class LoopbackComputers:
         self.names = list(names) or [f"PC-{number}" for number in range(1, count + 1)]
         for name in self.names:
             self.start(name)
+            if not added:
+                continue
             code = json.loads((self.folder / name / "worker.json").read_text())["code"]
             subprocess.run([self.runner, "computers", "add", code], env=self.environment, check=True, capture_output=True, timeout=60)
 

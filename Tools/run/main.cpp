@@ -112,6 +112,7 @@
 #include "campaign_server.hpp"
 #include "collection_computers.hpp"
 #include "collection_server.hpp"
+#include "computers_check.hpp"
 #include "computers_command.hpp"
 #include "computers_measure.hpp"
 #include "shared_campaigns.hpp"
@@ -3847,16 +3848,6 @@ int BenchShared(RunSetup const& setup, Options const& options)
     return 0;
 }
 
-/** @brief Gives a copy of a project the key that sharing needs, to measure what it would do. */
-void AddRandomKey(schema::Project const& copy)
-{
-    std::ifstream file(copy.Training(), std::ios::binary);
-    auto training = file ? nlohmann::ordered_json::parse(file) : nlohmann::ordered_json{{"schema", "ppokit.train/1"}};
-    file.close();
-    training["random"] = "per_environment";
-    tools::WriteText(copy.Training(), training.dump(2) + "\n", "training settings");
-}
-
 /** @brief computers estimate: what the other computers would bring to a training of this project, measured on a copy. */
 int Estimate(Options options)
 {
@@ -3876,7 +3867,7 @@ int Estimate(Options options)
             bool const lacksKey = !setup->plan.randomPerEnvironment;
             if (lacksKey)
             {
-                AddRandomKey(setup->project);
+                tools::AddRandomKey(setup->project);
                 setup = std::make_unique<RunSetup const>(Prepare(options));
             }
             std::unique_ptr<Trainee> const trainee = MeasuredTrainee(*setup, options);

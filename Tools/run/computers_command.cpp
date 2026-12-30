@@ -6,7 +6,10 @@
  */
 #include "computers_command.hpp"
 
+#include "computers_check.hpp"
+#include "trials.hpp"
 #include "ppokit/distributed/computer_watch.hpp"
+#include "ppokit/schema/program_folder.hpp"
 #include "stop_request.hpp"
 
 #include <nlohmann/json.hpp>
@@ -156,15 +159,35 @@ int Test(std::string const& name)
     return 0;
 }
 
-std::size_t ParseThreads(std::string const& text)
+std::size_t ParseCount(std::string const& text, char const* expected)
 {
-    if (text == "all") return 0;
-    std::size_t threads = 0;
-    auto const read = std::from_chars(text.data(), text.data() + text.size(), threads);
-    if (read.ec != std::errc() || read.ptr != text.data() + text.size() || threads > 65535)
-        throw std::invalid_argument("expected a number of threads or 'all', not '" + text + "'");
-    return threads;
+    std::size_t count = 0;
+    auto const read = std::from_chars(text.data(), text.data() + text.size(), count);
+    if (read.ec != std::errc() || read.ptr != text.data() + text.size() || count > 65535)
+        throw std::invalid_argument(std::string("expected ") + expected + ", not '" + text + "'");
+    return count;
 }
+
+/** @brief Without a project, the example that every package holds. */
+int Check(Words const& words, char const* program)
+{
+    ComputersCheck check;
+    check.project = schema::ProgramFolder() / ".." / "share" / "PPOStudio" / "examples" / "pong";
+    check.example = std::find(words.begin(), words.end(), "--project") == words.end();
+    check.report = "two-computers-report.txt";
+    for (std::size_t index = 0; index < words.size(); index += 2)
+    {
+        if (index + 1 == words.size()) throw std::invalid_argument(words[index] + " needs a value");
+        std::string const& value = words[index + 1];
+        if (words[index] == "--project") check.project = std::filesystem::u8path(value);
+        else if (words[index] == "--report") check.report = std::filesystem::u8path(value);
+        else if (words[index] == "--seconds") check.seconds = static_cast<double>(ParseCount(value, "a number of seconds"));
+        else throw std::invalid_argument("computers check does not know '" + words[index] + "'");
+    }
+    return CheckComputers(SelfPath(program), check);
+}
+
+std::size_t ParseThreads(std::string const& text) { return text == "all" ? 0 : ParseCount(text, "a number of threads or 'all'"); }
 
 } // namespace
 
@@ -172,7 +195,8 @@ void PrintComputersUsage(std::ostream& stream)
 {
     stream << "ppokit-run computers list | watch [--json] | add CODE [--name NAME] | test NAME\n"
               "ppokit-run computers remove NAME | enable NAME | disable NAME | rename NAME NEW_NAME | threads NAME N|all\n"
-              "ppokit-run computers estimate --project DIR [--threads auto|N] [--json]\n";
+              "ppokit-run computers estimate --project DIR [--threads auto|N] [--json]\n"
+              "ppokit-run computers check [--project DIR] [--report FILE] [--seconds N]\n";
 }
 
 int RunComputers(int argc, char** argv)
@@ -187,6 +211,7 @@ int RunComputers(int argc, char** argv)
         throw std::invalid_argument("computers " + command + " takes " + std::to_string(count) + (count == 1 ? " value" : " values") + "\n" + usage.str());
     };
     if (command == "add") return Add(std::move(words));
+    if (command == "check") return Check(words, argv[0]);
     if (command == "watch")
     {
         bool const json = !words.empty() && words.front() == "--json";

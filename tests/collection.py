@@ -167,6 +167,10 @@ LONG = Case("long", PONG, dict(environments=6, rollout_steps=150000, minibatch=5
 
 def programs(folder):
     """The processes of serve-collection whose files are in `folder`."""
+    if os.name == "nt":
+        ask = "Get-CimInstance Win32_Process -Filter \"Name='ppokit-run.exe'\" | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"
+        told = subprocess.run(["powershell", "-NoProfile", "-Command", ask], capture_output=True, encoding="utf-8", errors="replace", check=True).stdout
+        return [int(line.split(" ", 1)[0]) for line in told.splitlines() if "serve-collection" in line and folder.name in line]
     found = []
     for process in Path("/proc").glob("[0-9]*"):
         try:
@@ -225,9 +229,10 @@ def accidents(root):
         # It connects again: the next training finds it.
         others.start("PC-2")
 
-        # A game that hangs: its program says nothing more, its computer does.
-        goes_on("frozen", "PC-1", "it has said nothing for 2 s", lambda _: os.kill(programs(home / "PC-1")[0], signal.SIGSTOP))
-        await_that(lambda: not programs(home), "a frozen program is ended with the training")
+        # A game that hangs: its program says nothing more, its computer does. Windows has no signal that freezes a program.
+        if os.name != "nt":
+            goes_on("frozen", "PC-1", "it has said nothing for 2 s", lambda _: os.kill(programs(home / "PC-1")[0], signal.SIGSTOP))
+            await_that(lambda: not programs(home), "a frozen program is ended with the training")
 
         # It comes back during the training, which is then stopped during a collection: it ends with its update, saved.
         def back_then_stopped(process):
@@ -236,12 +241,14 @@ def accidents(root):
             await_that(lambda: "PC-2 helps from now on" in (root / "back.log").read_text() or process.poll() is not None, "PC-2 helps again", 40)
             time.sleep(0.2)
             process.send_signal(signal.SIGINT)
-        project, code, output = interrupted(root, others, "back", back_then_stopped, updates=500, save_every=1)
-        check("PC-2 no longer helps" in output and "PC-2 helps from now on" in output, f"back: a computer that came back is used after a save:\n{output}")
-        check(code == 0 and "Stopped on request at update" in output and "checkpoint saved" in output, f"back: exit {code}\n{output}")
-        made = updates_made(project)
-        check([event["update"] for event in made] == list(range(1, len(made) + 1)) and len(made) < 500, "every update is made once, until the stop")
-        await_that(lambda: not programs(home), "nothing runs elsewhere after a stop")
+        # On Windows, Ctrl+C reaches every program of the console, this one too.
+        if os.name != "nt":
+            project, code, output = interrupted(root, others, "back", back_then_stopped, updates=500, save_every=1)
+            check("PC-2 no longer helps" in output and "PC-2 helps from now on" in output, f"back: a computer that came back is used after a save:\n{output}")
+            check(code == 0 and "Stopped on request at update" in output and "checkpoint saved" in output, f"back: exit {code}\n{output}")
+            made = updates_made(project)
+            check([event["update"] for event in made] == list(range(1, len(made) + 1)) and len(made) < 500, "every update is made once, until the stop")
+            await_that(lambda: not programs(home), "nothing runs elsewhere after a stop")
 
         # The main program dies: its workers end what they were doing.
         project, _, _ = interrupted(root, others, "dead", lambda process: process.kill(), updates=500)
@@ -304,9 +311,9 @@ def main():
         for count in (1, 3):
             computers_change_nothing(root, count)
             step(f"{count + 1} computers give the bits of one")
-        if os.name == "posix" and Path("/proc").is_dir():
+        if os.name == "nt" or Path("/proc").is_dir():
             accidents(root)
-            step("computers killed, frozen, back; a stop; no program left")
+            step("computers killed, frozen, back; a stop; no program left" if os.name != "nt" else "a computer killed; no program left")
 
 
 if __name__ == "__main__":
