@@ -125,6 +125,7 @@
 #include "process_control.hpp"
 #include "run_setup.hpp"
 #include "step_signals.hpp"
+#include "temporary_folder.hpp"
 #include "stop_request.hpp"
 #include "trainee.hpp"
 #include "training_environments.hpp"
@@ -3733,24 +3734,11 @@ public:
     explicit ProjectCopy(fs::path const& project, std::ostream& notes = std::cout)
     {
         if (!fs::is_directory(project)) throw std::runtime_error("no project folder at " + project.string());
-        std::random_device entropy;
-        folder_ = fs::temp_directory_path()
-            / ("ppokit-bench-" + std::to_string(entropy()) + "-" + std::to_string(entropy()));
-        fs::create_directories(folder_);
-        try
-        {
-            // The runs of the project stay where they are: the bench starts from nothing.
-            tools::PackedProject const copy = tools::CopyProject(project, folder_);
-            notes << copy.notes << std::flush;
-            project_ = copy.loaded.root;
-        }
-        catch (...)
-        {
-            Remove();
-            throw;
-        }
+        // The runs of the project stay where they are: the bench starts from nothing.
+        tools::PackedProject const copy = tools::CopyProject(project, folder_.Path() / "project");
+        notes << copy.notes << std::flush;
+        project_ = copy.loaded.root;
     }
-    ~ProjectCopy() { Remove(); }
     ProjectCopy(ProjectCopy const&) = delete;
     ProjectCopy& operator=(ProjectCopy const&) = delete;
 
@@ -3758,13 +3746,7 @@ public:
     fs::path const& Project() const noexcept { return project_; }
 
 private:
-    void Remove() noexcept
-    {
-        std::error_code ignored;
-        fs::remove_all(folder_, ignored);
-    }
-
-    fs::path folder_;
+    tools::TemporaryFolder folder_{"bench"};
     fs::path project_;
 };
 

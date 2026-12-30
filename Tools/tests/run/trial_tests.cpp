@@ -2,16 +2,20 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file Tools/tests/run/trial_tests.cpp
- * @brief Who takes which trial, what becomes of one that is given back, and the messages of a trial.
+ * @brief Who takes which trial, what becomes of one that is given back, the messages of a trial, and its temporary folder.
  * @details tests/shared_work.py carries out real trials.
  */
+#include "temporary_folder.hpp"
 #include "trial_messages.hpp"
 #include "trial_sharing.hpp"
 
 #include <atomic>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
+#include <random>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -170,12 +174,44 @@ void MessagesTravelExactly()
     }
     for (std::string const text : {"", "{}", "[]", R"({"kind": "other"})"})
         Check(Refused([&] { tools::ReadTrialOrder({text.begin(), text.end()}); }) && Refused([&] { tools::ReadTrialScore({text.begin(), text.end()}); }), "contents that are not whole are refused: " + text);
+    // Found by the fuzzing: a number that no 64 bits hold has no conversion.
+    for (std::string const count : {"2222222222222222222222222", "-1", "0.5", "\"3\""})
+    {
+        std::string const text = "{\"seed\":0,\"mean_return\":0.0,\"stopped_at\":" + count + "}";
+        Check(Refused([&] { tools::ReadTrialScore({text.begin(), text.end()}); }), "a count that is no whole number is refused: " + count);
+    }
+}
+
+/** @brief A program that is killed leaves its folder: the next one removes it, and no other. */
+void AnAbandonedFolderIsRemoved()
+{
+    namespace fs = std::filesystem;
+    std::string const purpose = "test" + std::to_string(std::random_device{}());
+    fs::path const abandoned = fs::temp_directory_path() / ("ppokit-" + purpose + "-1-1");
+    fs::path const unknown = fs::temp_directory_path() / ("ppokit-" + purpose + "-2-2");
+    fs::create_directories(abandoned / "project");
+    std::ofstream(abandoned / runtime::WriterLockFileName) << "";
+    fs::create_directories(unknown);
+    {
+        tools::TemporaryFolder const first(purpose);
+        Check(!fs::exists(abandoned), "the folder of a program that is gone is removed");
+        Check(fs::exists(unknown), "a folder that has no lock yet stays");
+        fs::path second;
+        {
+            tools::TemporaryFolder const other(purpose);
+            second = other.Path();
+            Check(fs::exists(first.Path()) && fs::exists(second), "a folder in use stays");
+        }
+        Check(!fs::exists(second), "a folder goes with its object");
+    }
+    fs::remove_all(unknown);
 }
 
 } // namespace
 
 int main()
 {
+    AnAbandonedFolderIsRemoved();
     EachTrialIsDoneOnce();
     ATrialGivenBackFindsSomeone();
     ATrialKeptHereIsForThisComputer();
