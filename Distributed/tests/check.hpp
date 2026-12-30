@@ -39,15 +39,10 @@ void CheckRefused(Action&& action, std::string const& words, std::string const& 
     {
         action();
     }
-    catch (Error const& error)
-    {
-        bool const said = std::string(error.what()).find(words) != std::string::npos;
-        Check(said, description + " (said: " + error.what() + ")");
-        return;
-    }
     catch (std::exception const& error)
     {
-        Check(false, description + " (another error: " + error.what() + ")");
+        bool const said = dynamic_cast<Error const*>(&error) != nullptr && std::string(error.what()).find(words) != std::string::npos;
+        Check(said, description + " (said: " + error.what() + ")");
         return;
     }
     Check(false, description + " (accepted)");

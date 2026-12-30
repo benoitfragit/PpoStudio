@@ -104,13 +104,15 @@ public:
             opened_ = true;
         }
         if (size < TagSize) return false;
-        message.resize(size - TagSize);
+        // One byte more, so that even an empty message has an address.
+        message.resize(size - TagSize + 1);
         unsigned char tag = 0;
         if (crypto_secretstream_xchacha20poly1305_pull(&opening_, message.data(), nullptr, &tag, sealed, size, nullptr, 0) != 0)
         {
             message.clear();
             return false;
         }
+        message.pop_back();
         broken_ = false;
         return true;
     }
