@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "json_files.hpp"
-#include "ppokit_run_tools.hpp"
+
+#include "ppokit/artifacts/atomic_file.hpp"
 
 #include <fstream>
 #include <stdexcept>
@@ -9,6 +10,14 @@
 namespace ppokit::tools {
 
 namespace fs = std::filesystem;
+
+void WriteText(std::filesystem::path const& path, std::string const& text, char const* what)
+{
+    // Binary: the bytes are the file. A `.bak` beside an exported header or a report is the user's.
+    artifacts::AtomicWriteOptions options = artifacts::AtomicWriteOptions::Binary();
+    options.backupPolicy = artifacts::BackupPolicy::LeaveBackupAlone;
+    artifacts::WriteFileAtomically(path, [&text](std::ostream& out) { out << text; }, options, what);
+}
 
 Json ReadJson(fs::path const& path)
 {

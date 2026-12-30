@@ -33,6 +33,11 @@ if (PPOSTUDIO_BUILD_DISTRIBUTED)
         PPOKIT_REACH_ENVIRONMENT="$<TARGET_FILE:reach_test_environment>"
         PPOKIT_SHARED_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>")
     add_test(NAME PPOKitSharedCampaignTests COMMAND PPOKitSharedCampaignTests)
+    add_executable(PPOKitTrialTests run/trial_tests.cpp "${_run}/trial_messages.cpp" "${_run}/trial_sharing.cpp" "${_run}/trials.cpp"
+        "${_run}/json_files.cpp" "${_run}/project_copy.cpp")
+    target_include_directories(PPOKitTrialTests PRIVATE "${_run}" "${PROJECT_SOURCE_DIR}/Distributed/include")
+    target_link_libraries(PPOKitTrialTests PRIVATE PPOKit::Editor PPOKit::Network nlohmann_json::nlohmann_json)
+    add_test(NAME PPOKitTrialTests COMMAND PPOKitTrialTests)
     if (Python3_FOUND AND TARGET duel_environment)
         foreach (part eval trials)
             add_test(NAME PPOKitSharedWork_${part} COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/shared_work.py"

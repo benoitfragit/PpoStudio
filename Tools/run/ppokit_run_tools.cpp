@@ -15,7 +15,6 @@
  * guides/training-stability.md on the website. The copy of a project is that of project_copy.hpp.
  */
 #include "ppokit_run_tools.hpp"
-#include "json_files.hpp"
 #include "onnx_exchange.hpp"
 #include "demonstration_tools.hpp"
 
@@ -115,14 +114,6 @@ std::vector<std::filesystem::path> TrainingOutputs(schema::Project const& projec
 {
     return {project.Checkpoints() / "generation.json", project.LatestCheckpoint(), project.TrainingPolicy(),
         project.Journal()};
-}
-
-void WriteText(std::filesystem::path const& path, std::string const& text, char const* what)
-{
-    // Binary: the bytes are the file. A `.bak` beside an exported header or a report is the user's.
-    artifacts::AtomicWriteOptions options = artifacts::AtomicWriteOptions::Binary();
-    options.backupPolicy = artifacts::BackupPolicy::LeaveBackupAlone;
-    artifacts::WriteFileAtomically(path, [&text](std::ostream& out) { out << text; }, options, what);
 }
 
 namespace {

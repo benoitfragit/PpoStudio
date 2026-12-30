@@ -52,8 +52,8 @@ Only `ppokit-run` listens for connections, on the main computer: let it through 
 | Command | With `--computers` |
 |---|---|
 | `train` | the environments are shared between this computer and the others; learning stays here |
-| `eval`, and the evaluations of a training | the episodes are shared |
-| `sweep`, `tune` | whole trials are shared |
+| `eval`, and the evaluations of a training | the episodes are shared; the report is the same, byte for byte |
+| `sweep`, `tune` | whole trials are shared: `--parallel` at once here, and on each other computer as many as its threads hold; same results, same ranking |
 | `bench` | measures one computer, then each number of computers |
 
 Without the option, nothing is sent and nothing listens. With it and no computer there, the command says so and works alone.

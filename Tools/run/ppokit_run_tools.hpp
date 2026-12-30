@@ -8,6 +8,7 @@
  */
 #pragma once
 
+#include "json_files.hpp"
 #include "project_copy.hpp"
 
 #include "ppokit/eval/evaluation.hpp"
@@ -32,17 +33,6 @@ namespace ppokit::tools {
  *         where a project of an older ppokit-new is built from.
  */
 void RequireBuilt(schema::Project const& project);
-
-/**
- * @brief Writes `text` into `path` atomically (artifacts::WriteFileAtomically): a reader finds the
- *        former file or the new one, whole, flushed to disk; a file named like its backup is the
- *        user's and is left alone.
- * @param path File to write; its folder is created.
- * @param text Its whole content, written byte for byte.
- * @param what What the file is, in the messages.
- * @throws artifacts::ArtifactWriteError when the file cannot be written or replaced.
- */
-void WriteText(std::filesystem::path const& path, std::string const& text, char const* what);
 
 /** @brief The files a training run owns: whoever holds their writer lock holds the run of the project. */
 std::vector<std::filesystem::path> TrainingOutputs(schema::Project const& project);

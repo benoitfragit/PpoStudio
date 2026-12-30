@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "trial_server.hpp"
 
-#include "json_files.hpp"
 #include "ppokit_run_tools.hpp"
 #include "trial_messages.hpp"
 #include "ppokit/distributed/folder_transfer.hpp"

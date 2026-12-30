@@ -18,6 +18,7 @@ ppokit_distributed_test(PPOKitProtectionTests protection_tests.cpp ppokit_test_p
 ppokit_distributed_test(PPOKitProtocolTests protocol_tests.cpp ppokit_distributed_protocol)
 ppokit_distributed_test(PPOKitTransportTests transport_tests.cpp ppokit_distributed_transport ppokit_test_protection)
 
+ppokit_distributed_test(PPOKitFolderTests folder_tests.cpp ppokit_distributed_coordinator)
 ppokit_distributed_test(PPOKitWorkerTests worker_tests.cpp ppokit_distributed_worker ppokit_distributed_coordinator)
 
 # A folder that looks like an installation: ppokit-worker beside a program that stands for ppokit-run.
