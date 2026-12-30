@@ -39,8 +39,11 @@ void PrepareForProjects(fs::path const& projects)
     // A project is compared with what was sent each time: Python must not write its caches beside the sources.
     Tell("PYTHONDONTWRITEBYTECODE", "1");
     // Data that changes asks no question: it may name the libraries that came with a project, and no other of this computer,
-    // nor of the network.
-    Tell("PPOKIT_LIBRARIES_INSIDE", projects);
+    // nor of the network. Those of PPOStudio are the user's own: a Python game of another system takes its network library there.
+    fs::path folders = projects;
+    folders += "\n";
+    folders += schema::ProgramFolder().native();
+    Tell("PPOKIT_LIBRARIES_INSIDE", folders);
 }
 
 void Work(worker::Options const& options, bool window)

@@ -7,7 +7,8 @@
  * same KnownFiles, the project that was offered: a file whose contents are there is copied, not sent.
  *
  * What arrives is not trusted: the paths are those a project may have (never outside the folder, sound on Windows as on
- * Linux), the sizes are bounded, and the folder takes its place only once every SHA-256 is right.
+ * Linux), the sizes are bounded, no program comes but those of the project where it has them, and the folder takes its place
+ * only once every SHA-256 is right.
  */
 #pragma once
 

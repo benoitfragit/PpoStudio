@@ -15,8 +15,7 @@ namespace ppokit::distributed::worker {
 
 /**
  * @brief The digest of the programs of a project: it changes when one of them does, when one comes or goes, or moves.
- * @details The user allowed what the project does, not its numbers. A file is a program unless its name says that it is
- * data (json, csv, onnx...) and nothing shows the contrary: it may be started, or it begins as a library or a program does.
+ * @details The user allowed what the project does, not its numbers. A file is a program unless host::IsData.
  * @param files Where the files of `manifest` are.
  * @throws std::runtime_error for a file that cannot be read.
  */

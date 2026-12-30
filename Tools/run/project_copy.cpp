@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "project_copy.hpp"
 
+#include "ppokit/component/native_module.hpp"
 #include "ppokit/environment/python_game.hpp"
 
 #include <nlohmann/json.hpp>
@@ -573,6 +574,20 @@ private:
     std::string notes_;
 };
 
+/** @brief Puts beside `packed`'s project.json the libraries that `source` finds outside it, which another computer may not have. */
+void AddLibrariesFoundElsewhere(schema::Project const& source, PackedProject const& packed)
+{
+    for (std::string const& name : {source.environmentLibrary, source.networkLibrary})
+    {
+        if (name.empty() || fs::path(name).has_parent_path() || !schema::FindLibrary(source, name, {}).empty()) continue;
+        fs::path const found = schema::FindLibrary(source, name, component::KnownNativeModules());
+        if (found.empty()) continue;
+        fs::path place = packed.loaded.root / name;
+        if (!place.has_extension()) place += found.extension();
+        fs::copy_file(found, place, fs::copy_options::overwrite_existing);
+    }
+}
+
 PackedProject Copy(fs::path const& project, fs::path const& target, bool otherComputer)
 {
     schema::Project const source = schema::LoadProject(project);
@@ -617,7 +632,9 @@ PackedProject CopyProject(fs::path const& project, fs::path const& target)
 
 PackedProject PackProject(fs::path const& project, fs::path const& folder)
 {
-    return Copy(project, folder, true);
+    PackedProject packed = Copy(project, folder, true);
+    AddLibrariesFoundElsewhere(schema::LoadProject(project), packed);
+    return packed;
 }
 
 fs::path ProjectIn(fs::path const& copy, fs::path const& project)

@@ -127,11 +127,43 @@ void AFolderThatIsWrongLeavesNothing()
     Check(nothing(), "nothing is written for a path that leaves the folder");
 }
 
+/** @brief The user allowed the programs of the project: a folder of results brings no other, under any name, and does not move them. */
+void AFolderBringsNoProgram()
+{
+    Folders folders;
+    KnownFiles const known(folders.base);
+    auto const refused = [&](char const* path, std::string const& text, bool executable = false) {
+        fs::path const file = folders.trial / path;
+        Write(file, text);
+        if (executable) fs::permissions(file, fs::perms::owner_exec, fs::perm_options::add);
+        std::vector<Bytes> const messages = Messages(folders.trial, known);
+        {
+            FolderReceiver receiver(folders.arrived, known);
+            CheckRefused([&] { for (Bytes const& message : messages) receiver.Take(message); }, "may be a program", std::string("the program ") + path);
+        }
+        Check(!fs::exists(folders.arrived), "nothing is left of a folder with a program");
+        fs::remove(file);
+    };
+    refused("project/environment.so.1", "another library");
+    refused("project/game.py", "print()");
+    refused("project/task.json", "\x7f" "ELF");
+    refused("project/other.so", "the library");
+    refused("project/myenvironment.so", "the library");
+#if !defined(_WIN32)
+    refused("project/notes.txt", "text", true);
+#endif
+    std::vector<Bytes> const messages = Messages(folders.trial, known);
+    FolderReceiver receiver(folders.arrived, known);
+    for (Bytes const& message : messages) receiver.Take(message);
+    Check(fs::exists(folders.arrived / "project/environment.so"), "the library of the project stays allowed");
+}
+
 } // namespace
 
 int main()
 {
     AFolderArrivesWhole();
     AFolderThatIsWrongLeavesNothing();
+    AFolderBringsNoProgram();
     return Report("folder");
 }

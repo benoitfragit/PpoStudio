@@ -26,7 +26,7 @@ if (WIN32)
     target_link_libraries(ppokit_distributed_transport PUBLIC ws2_32)
 endif()
 
-ppokit_distributed_module(host host/this_computer.cpp)
+ppokit_distributed_module(host host/this_computer.cpp host/program_files.cpp)
 target_link_libraries(ppokit_distributed_host PUBLIC ppokit_engine)
 target_compile_definitions(ppokit_distributed_host PRIVATE PPOSTUDIO_VERSION="${PROJECT_VERSION}")
 if (WIN32)

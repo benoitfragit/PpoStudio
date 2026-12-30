@@ -171,7 +171,9 @@ def trials(shared, folder):
         check("$ " in (given / run / "run.log").read_text(encoding="utf-8", errors="replace"), "the log comes back")
         files = [sorted(path.relative_to(output / run).as_posix() for path in (output / run).rglob("*") if path.is_file())
                  for output in (expected, given)]
-        check(files[0] == files[1], f"other files for {run}: {set(files[0]) ^ set(files[1])}")
+        # The libraries that the build of this computer knows went to the other ones with the project.
+        others = {path for path in set(files[0]) ^ set(files[1]) if Path(path).suffix not in (".so", ".dll")}
+        check(not others, f"other files for {run}: {others}")
 
     search = ("--budget-updates", "9", "--seeds", "2", "--suite", "many", "--rank-by", "win.rate")
     tune = subprocess.Popen([runner, "tune", "--project", here, *search, "--parallel", "2"], env=shared.environment,

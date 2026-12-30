@@ -6,6 +6,8 @@
  */
 #include "project_copy.hpp"
 
+#include "ppokit/component/native_module.hpp"
+
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -200,6 +202,21 @@ void NamedFilesBesideTheProject(fs::path const& root)
         "of a build tree beside the project, only the library is copied");
 }
 
+/** @brief A library that the build of this computer knows is not on another one: it comes along. */
+void KnownLibrariesComeAlong(fs::path const& root)
+{
+    fs::path const project = root / "known" / "Game";
+    Write(project / "project.json", R"({"schema": "ppokit.project/1", "name": "Game",
+        "libraries": {"environment": "game", "network": "network"}})");
+    Write(project / "network.library", "not the network");
+    Write(root / "build" / "libgame.so", "the game");
+    component::SetKnownModules({root / "build" / "libgame.so"});
+    tools::PackedProject const packed = tools::PackProject(project, root / "known-pack");
+    component::SetKnownModules({});
+    Check(FilesOf(packed.folder).size() == 3 && fs::exists(packed.folder / "game.so"), "a library of the build is packed under the name the project gives");
+    Check(FilesOf(tools::CopyProject(project, root / "known-copy").folder).size() == 2, "a copy for this computer finds it where it is");
+}
+
 } // namespace
 
 int main()
@@ -215,6 +232,7 @@ int main()
         NothingFurtherIsCopied(root);
         MissingFilesAreNamed(root);
         NamedFilesBesideTheProject(root);
+        KnownLibrariesComeAlong(root);
     }
     catch (std::exception const& failure)
     {

@@ -1990,8 +1990,6 @@ int ExchangePolicy(int argc, char** argv)
     if (!model.empty() && model != BestRole && model != LatestRole)
         throw ToolUsageError(command + " --model is BEST or LATEST");
     schema::Project const project = schema::LoadProject(folder);
-    // Component libraries of network.json (the Visualiseurs) may be registered by the build.
-    component::SetKnownModules(KnownPrograms());
     schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
     schema::BlockGraphSchema const graphs = [&project, &task] {
         try
@@ -2264,6 +2262,8 @@ bool IsTool(int argc, char** argv)
 
 int RunTool(int argc, char** argv)
 {
+    // Libraries that a project names without holding them may be registered by the build.
+    component::SetKnownModules(KnownPrograms());
     std::string const command = argv[1];
     if (command == "check") return Check(argc, argv);
     if (command == "rewards") return Rewards(argc, argv);

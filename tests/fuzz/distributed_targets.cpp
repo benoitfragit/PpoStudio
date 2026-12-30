@@ -313,6 +313,7 @@ std::vector<std::string> CollectionMessages()
          })
         messages.push_back(TextOf(message));
     return messages;
+}
 
 /** @brief What the programs of two computers say of an evaluation. */
 void ReadCampaignMessage(std::string const& content)

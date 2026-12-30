@@ -64,7 +64,8 @@ PackedProject CopyProject(std::filesystem::path const& project, std::filesystem:
 /**
  * @brief CopyProject, for a folder that another computer receives: also refuses a JSON file that
  *        names an existing file of this computer by its absolute path, which would not be there.
- * @details The libraries of project.json are not checked: another computer may need its own.
+ * @details The copy also holds the libraries of project.json that are found elsewhere, such as those of a build
+ *          (component::KnownNativeModules). One that is not found is no error: another computer may need its own.
  */
 PackedProject PackProject(std::filesystem::path const& project, std::filesystem::path const& folder);
 

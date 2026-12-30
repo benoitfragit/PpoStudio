@@ -7,6 +7,7 @@
 #include "ppokit/component/native_module.hpp"
 #include "ppokit/abi/task_contract.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -57,27 +58,36 @@ bool IsInside(std::filesystem::path const& file, std::filesystem::path const& fo
     return !relative.empty() && *relative.begin() != "..";
 }
 
-/** @brief PPOKIT_LIBRARIES_INSIDE: the folder that a project sent by another computer may take libraries from. Empty: any. */
-std::filesystem::path OnlyFolder()
+/** @brief PPOKIT_LIBRARIES_INSIDE: the folders, one a line, that a project sent by another computer may take libraries from. None: any. */
+std::vector<std::filesystem::path> OnlyFolders()
 {
 #if defined(_WIN32)
     wchar_t const* const folder = _wgetenv(L"PPOKIT_LIBRARIES_INSIDE");
 #else
     char const* const folder = std::getenv("PPOKIT_LIBRARIES_INSIDE");
 #endif
-    return folder == nullptr ? std::filesystem::path() : std::filesystem::path(folder);
+    std::vector<std::filesystem::path> folders;
+    if (folder == nullptr) return folders;
+    std::filesystem::path::string_type const list = folder;
+    for (std::size_t start = 0; start < list.size();)
+    {
+        std::size_t const end = std::min(list.find('\n', start), list.size());
+        if (end > start) folders.emplace_back(list.substr(start, end - start));
+        start = end + 1;
+    }
+    return folders;
 }
 
-/** @brief Refuses `file` outside OnlyFolder and the temporary folder, where a project is copied to be tried. */
+/** @brief Refuses `file` outside OnlyFolders and the temporary folder, where a project is copied to be tried. */
 void RequireInside(std::filesystem::path const& file, std::string const& reference, char const* what)
 {
-    std::filesystem::path const only = OnlyFolder();
-    if (only.empty()) return;
-    std::filesystem::path const temporary = std::filesystem::temp_directory_path();
+    std::vector<std::filesystem::path> folders = OnlyFolders();
+    if (folders.empty()) return;
+    folders.push_back(std::filesystem::temp_directory_path());
     // As it is written first: only looking at a file of another computer already tells Windows to call it.
     std::filesystem::path const written = std::filesystem::absolute(file).lexically_normal();
     bool inside = false;
-    for (std::filesystem::path const& folder : {only, temporary})
+    for (std::filesystem::path const& folder : folders)
         inside = inside || (IsInside(written, folder.lexically_normal()) && IsInside(std::filesystem::weakly_canonical(written), std::filesystem::weakly_canonical(folder)));
     if (!inside) Fail(reference, std::string(what) + " is outside the folder of the projects (PPOKIT_LIBRARIES_INSIDE)");
 }
@@ -101,6 +111,11 @@ std::filesystem::path FindKnownModule(std::string const& name)
 void SetKnownModules(std::vector<std::filesystem::path> modules)
 {
     KnownModules() = std::move(modules);
+}
+
+std::vector<std::filesystem::path> const& KnownNativeModules()
+{
+    return KnownModules();
 }
 
 std::filesystem::path ResolveNativeModule(std::string const& reference, std::filesystem::path const& directory,

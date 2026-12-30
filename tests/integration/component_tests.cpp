@@ -148,6 +148,9 @@ void LibrariesStayInTheirFolder()
 #if !defined(_WIN32)
     std::filesystem::create_symlink("/bin/sh", game / "environment.so");
     Check(Contains(ErrorOf([&] { component::ResolveNativeModule("environment", game, "environment library"); }), "outside"), "a link that leads outside is refused");
+    SetVariable("PPOKIT_LIBRARIES_INSIDE", (home / "projects").u8string() + "\n/bin");
+    Check(ErrorOf([&] { component::ResolveNativeModule("/bin/sh", game, "environment library"); }).empty(), "the variable may list several folders");
+    Check(Contains(ErrorOf([&] { component::ResolveNativeModule(elsewhere, game, "environment library"); }), "outside"), "and no other");
 #endif
     SetVariable("PPOKIT_LIBRARIES_INSIDE", "");
     std::filesystem::remove_all(home, ignored);

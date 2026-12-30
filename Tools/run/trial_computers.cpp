@@ -138,7 +138,7 @@ void TrialComputers::Work(std::size_t computer, std::vector<TrialJob> const& job
     catch (std::exception const& error)
     {
         helper.computer.reset();
-        board.Say(name + " carries out no other trial: " + error.what() + " What it had not finished starts again elsewhere.");
+        board.Say(name + " carries out no other trial; what it had not finished starts again elsewhere. " + error.what());
     }
 }
 
