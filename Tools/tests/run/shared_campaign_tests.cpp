@@ -210,6 +210,9 @@ void BadAnswersAreRefused(SharedFixture& shared)
     Check(shared.Share() == shared.alone && shared.left == 1 && shared.elsewhere > 0, "late results count for nothing: " + shared.said);
     shared.Add("PC-Salon", [](tools::PlayedPacket played) { return std::vector<Bytes>{Encode(played), Encode(played)}; });
     Check(shared.Share() == shared.alone && shared.left == 1, "a result given twice counts once: " + shared.said);
+    // The same program plays the rollouts of a training: the end of one that was given up may still come.
+    shared.Add("PC-Salon", [](tools::PlayedPacket played) { return std::vector<Bytes>{Bytes(64, 'x'), Encode(played)}; });
+    Check(shared.Share() == shared.alone && shared.left == 1 && shared.elsewhere > 0 && shared.said.empty(), "what is not of an evaluation is left aside: " + shared.said);
     // Some groups never come: they are played here as well, in the end.
     auto const slow = shared.Add("PC-Salon", [](tools::PlayedPacket played) {
         if (!played.groups.empty()) played.groups.pop_back();
