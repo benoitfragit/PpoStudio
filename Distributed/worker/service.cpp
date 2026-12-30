@@ -26,13 +26,22 @@ Service::Service(Notebook& notebook, Desk& desk, Settings settings)
                 std::lock_guard<std::mutex> const lock(mutex_);
                 if (stopping_) return;
             }
-            if (std::chrono::steady_clock::now() >= next)
+            try
             {
-                Sweep();
-                Announce();
-                next += settings_.announce;
+                if (std::chrono::steady_clock::now() >= next)
+                {
+                    // From now: a computer that slept does not announce itself for the time it slept.
+                    next = std::chrono::steady_clock::now() + settings_.announce;
+                    Sweep();
+                    Announce();
+                }
+                Hear(50ms);
             }
-            Hear(50ms);
+            catch (std::exception const&)
+            {
+                // No memory or no socket left: it may be better the next time.
+                std::this_thread::sleep_for(50ms);
+            }
         }
     });
 }
@@ -101,6 +110,8 @@ void Service::Hear(std::chrono::milliseconds patience)
     auto const offer = protocol::DecodeOffer(received->datagram.data(), received->datagram.size());
     // Only who heard one of the last announcements can repeat its tag.
     if (!offer || offer->protocol != protocol::ProtocolVersion || (offer->tag != tag_ && offer->tag != formerTag_)) return;
+    // Anyone on the network heard it: the worker is sent nowhere but to a main program.
+    if (offer->port < settings_.network.firstPort || offer->port >= settings_.network.firstPort + transport::Ports) return;
     Call({received->from.address, offer->port}, offer->program, false);
 }
 
@@ -116,7 +127,7 @@ void Service::Call(transport::Endpoint const& to, protocol::Tag const& program, 
         bool const same = (connection.to.address == to.address && connection.to.port == to.port) || (!byAddress && connection.program == program);
         if (same) return;
     }
-    if (open >= MaximumConnections) return;
+    if (open >= MaximumConnections || connections_.size() >= MaximumCalls) return;
     Connection& connection = connections_.emplace_back();
     connection.to = to;
     connection.program = program;
@@ -165,9 +176,11 @@ void Service::Talk(Connection& connection)
     {
         // Nobody listens there: the usual case of the ports where no main program is.
     }
+    // Declared before the lock: a channel takes a moment to end, which the window does not wait for.
+    std::shared_ptr<transport::Channel> ended;
     std::lock_guard<std::mutex> const lock(mutex_);
     if (problem && address_) problem_ = *problem;
-    connection.channel.reset();
+    ended.swap(connection.channel);
     connection.main.clear();
     connection.over = true;
 }

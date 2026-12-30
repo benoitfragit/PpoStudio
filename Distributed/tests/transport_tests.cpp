@@ -388,6 +388,59 @@ void SlowReader(protection::Protection const& protection)
     Check(all, "and nothing is lost");
 }
 
+/** @brief A worker that has the code, and writes records that no Channel would. */
+void EmptyRecords(protection::Protection const& protection)
+{
+    auto [main, stream] = MemoryStreams();
+    auto answered = std::async(std::launch::async,
+        [&, end = std::move(main)]() mutable { return Answer(std::move(end), Main, [](auto const&) { return std::optional<PairingCode>(Code); }, {}, protection, Quick()); });
+    auto const send = [&, &there = *stream](Bytes const& frame) {
+        Bytes framed = protocol::WireWriter().Number(static_cast<std::uint32_t>(frame.size())).Take();
+        framed.insert(framed.end(), frame.begin(), frame.end());
+        there.Write(framed.data(), framed.size(), 5s);
+    };
+    auto const receive = [&, &there = *stream] {
+        auto const read = [&](std::size_t size) {
+            Bytes bytes(size);
+            for (std::size_t done = 0; done < size;) done += there.Read(bytes.data() + done, size - done, 5s);
+            return bytes;
+        };
+        Bytes const size = read(4);
+        return read(protocol::WireReader(size).Number<std::uint32_t>());
+    };
+    protocol::WorkerGreeting mine;
+    mine.self = Worker().self;
+    send(protocol::Encode(mine));
+    protocol::MainGreeting const theirs = protocol::DecodeMainGreeting(receive());
+    protection::SessionTerms terms{Code};
+    terms.side = protection::Side::Worker;
+    terms.protocol = protocol::ProtocolVersion;
+    terms.main = theirs.main;
+    terms.worker = mine.self.worker;
+    terms.mainNonce = theirs.nonce;
+    auto const session = protection.OpenSession(terms);
+    Bytes const sealed = receive();
+    Bytes proof;
+    Check(session->Open(sealed.data(), sealed.size(), proof), "the main computer proves that it has the code");
+    auto const seal = [&](void const* bytes, std::size_t size) {
+        Bytes frame;
+        session->Seal(static_cast<std::uint8_t const*>(bytes), size, frame);
+        send(frame);
+    };
+    seal("PPOStudio worker", sizeof "PPOStudio worker");
+    auto const reached = answered.get();
+    seal("\2", 1);
+    try
+    {
+        Check(!reached.channel->Receive(1s), "the rest of no message is not a message");
+    }
+    catch (ChannelClosed const& closed)
+    {
+        Check(std::string(closed.what()).find("not as long as it said") != std::string::npos, std::string("it ends the channel: ") + closed.what());
+    }
+    Check(Reason(*reached.channel, 1s) != "still open", "a record that is the rest of no message ends the channel");
+}
+
 void Tcp()
 {
     std::uint16_t port = 0;
@@ -469,6 +522,7 @@ int main()
         Strangers(*protection);
         Silence(*protection);
         SlowReader(*protection);
+        EmptyRecords(*protection);
     }
     Tcp();
     Repeated();

@@ -19,6 +19,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -47,6 +48,8 @@ public:
     static constexpr std::chrono::seconds Fresh{5};
     /** @brief Connections that have not proved who they are, at the same time. */
     static constexpr std::size_t MaximumPending = 16;
+    /** @brief Of these, from one address: who takes its time does not keep the others out. */
+    static constexpr std::size_t MaximumPendingFromOne = 4;
     /** @brief Workers remembered: names cost nothing to someone who invents them. */
     static constexpr std::size_t MaximumSeen = 64;
 
@@ -81,7 +84,9 @@ public:
 
 private:
     void Hear();
+    void HearOne();
     void Accept();
+    void AcceptOne();
     void Greet(std::unique_ptr<transport::ByteStream> stream, std::uint32_t address);
     void Remember(protocol::Announcement const& self, std::uint32_t address);
     void Stop() noexcept;
@@ -97,7 +102,8 @@ private:
     std::condition_variable changed_;
     std::map<protocol::Identity, Seen> seen_;
     std::deque<Arrival> arrivals_;
-    std::size_t pending_ = 0;
+    /** @brief The addresses of the greetings going on, once for each. */
+    std::multiset<std::uint32_t> pending_;
     std::atomic<bool> stopping_{false};
     std::vector<std::thread> threads_;
 };

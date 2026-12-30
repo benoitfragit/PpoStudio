@@ -10,8 +10,6 @@
 #include "transport/network.hpp"
 #include "worker/session.hpp"
 
-#include <atomic>
-#include <condition_variable>
 #include <cstdint>
 #include <list>
 #include <memory>
@@ -43,6 +41,8 @@ class Service final
 public:
     /** @brief Main programs connected at the same time: at work, or to see. */
     static constexpr std::size_t MaximumConnections = 8;
+    /** @brief Calls between two announcements, those that ended at once included: an offer costs nothing to who sends it. */
+    static constexpr std::size_t MaximumCalls = 32;
 
     struct Settings final
     {
@@ -99,7 +99,6 @@ private:
     protocol::Tag formerTag_{};
 
     mutable std::mutex mutex_;
-    std::condition_variable wake_;
     std::list<Connection> connections_;
     std::optional<std::uint32_t> address_;
     std::string problem_;

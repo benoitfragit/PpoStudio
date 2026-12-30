@@ -51,12 +51,15 @@ struct ManifestLimits final
 
 /** @brief The longest path of a file in a project, in bytes. */
 inline constexpr std::size_t MaximumPath = 240;
+/** @brief Folders around a file at most. */
+inline constexpr std::size_t MaximumDepth = 32;
 
 /**
  * @brief Why `path` is not the path of a file inside a folder, on Windows as on Linux; empty for a sound one.
  * @details Refused: absolute, with a drive or a server, with "..", "." or an empty part, with a backslash or a character that
- * Windows reserves, a name of a device (NUL, COM1, with any extension), a part that ends with a dot or a space, which
- * Windows drops, bytes that are not UTF-8, more than MaximumPath bytes.
+ * Windows reserves, a name of a device (NUL, COM1, with any extension), a short name (NAME~1), a part that ends with a dot or a space, which
+ * Windows drops, bytes that are not UTF-8, more than MaximumPath bytes or
+ * MaximumDepth folders.
  */
 std::string PathProblem(std::string_view path);
 

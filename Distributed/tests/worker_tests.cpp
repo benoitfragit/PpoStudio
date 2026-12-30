@@ -245,6 +245,13 @@ void StoreRefusesWhatIsWrong()
     CheckRefused<DamagedProject>([&] { store.Begin(Main(1), "P", manifest)->Take({0, 1, bytes("ood"), 3}); }, "order", "a hole");
     CheckRefused<DamagedProject>([&] { store.Begin(Main(1), "P", manifest)->Take({7, 0, bytes("good"), 4}); }, "order", "a file that was not asked");
     CheckRefused<DamagedProject>([&] { store.Begin(Main(1), "P", manifest)->Take({0, 0, bytes(""), 0}); }, "empty", "parts without an end");
+    CheckRefused<DamagedProject>(
+        [&] {
+            auto arrival = store.Begin(Main(1), "P", manifest);
+            for (fs::directory_entry const& entry : fs::directory_iterator(folder.Path() / "store")) Write(entry.path() / "files/a.txt", "here before");
+            arrival->Take({0, 0, bytes("good"), 4});
+        },
+        "same name", "a file that is another one for this disk, or that was put there meanwhile");
     CheckRefused<DamagedProject>([&] { store.Finish(store.Begin(Main(1), "P", manifest)); }, "missing", "a project that is not whole");
     Check(fs::is_empty(folder.Path() / "store"), "nothing is left of a project that failed");
     for (char const* const path : {"../a.txt", "/etc/passwd", "C:\\a", "\\\\server\\a", "a/../../b", "NUL", "com1.txt", "a./b", "", "a//b", "C:a"})
@@ -293,6 +300,11 @@ void OptionsAndTexts()
     state.desk.question = question;
     worker::View const asking = worker::MakeView(state);
     Check(asking.questionNumber == 4 && asking.question.find("PC-Bureau wants to run 'Cloudbreak'") == 0 && asking != helping, "the question names the project and the computer");
+    state.desk.question->main = "PC " + std::string(97, 'x');
+    state.desk.question->project = std::string(100, 'y');
+    std::string const crowded = worker::MakeView(state).question;
+    Check(crowded.size() < 260 && crowded.find("only if you know this project") != std::string::npos && crowded.find("...") != std::string::npos,
+        "long names, which another computer chooses, do not push the warning out of the window");
     state.desk.question->changed = true;
     Check(worker::MakeView(state).question.find("are not those you allowed") != std::string::npos, "the question says that the programs changed");
     Check(worker::Decide(false, true) == worker::Decision::Refuse && worker::Decide(true, true) == worker::Decision::AllowAlways

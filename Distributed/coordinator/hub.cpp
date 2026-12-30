@@ -53,49 +53,75 @@ void Hub::Stop() noexcept
     threads_.clear();
     // The greetings end by themselves, in time: they use this object.
     std::unique_lock<std::mutex> lock(mutex_);
-    changed_.wait(lock, [this] { return pending_ == 0; });
+    changed_.wait(lock, [this] { return pending_.empty(); });
 }
 
 void Hub::Hear()
 {
     while (!stopping_)
     {
-        auto const received = datagrams_->Receive(100ms);
-        if (!received) continue;
-        auto const self = protocol::DecodeAnnouncement(received->datagram.data(), received->datagram.size());
-        if (!self) continue;
-        Remember(*self, received->from.address);
-        if (self->protocol != protocol::ProtocolVersion || !settings_.offers(*self) || !failures_.Allows(received->from.address)) continue;
-        protocol::Offer offer;
-        offer.tag = self->tag;
-        offer.main = settings_.main;
-        offer.program = program_;
-        offer.port = port_;
-        datagrams_->Send(protocol::Encode(offer), received->from);
+        try
+        {
+            HearOne();
+        }
+        catch (std::exception const&)
+        {
+            // No memory left: this one is lost, as any may be.
+            std::this_thread::sleep_for(10ms);
+        }
     }
+}
+
+void Hub::HearOne()
+{
+    auto const received = datagrams_->Receive(100ms);
+    if (!received) return;
+    auto const self = protocol::DecodeAnnouncement(received->datagram.data(), received->datagram.size());
+    if (!self) return;
+    Remember(*self, received->from.address);
+    if (self->protocol != protocol::ProtocolVersion || !settings_.offers(*self) || !failures_.Allows(received->from.address)) return;
+    protocol::Offer offer;
+    offer.tag = self->tag;
+    offer.main = settings_.main;
+    offer.program = program_;
+    offer.port = port_;
+    datagrams_->Send(protocol::Encode(offer), received->from);
 }
 
 void Hub::Accept()
 {
     while (!stopping_)
     {
-        auto accepted = listener_->Accept(100ms);
-        // An address that fails again and again is not even answered.
-        if (!accepted || !failures_.Allows(accepted->from.address)) continue;
-        {
-            std::lock_guard<std::mutex> const lock(mutex_);
-            if (pending_ >= MaximumPending) continue;
-            ++pending_;
-        }
         try
         {
-            std::thread([this, stream = std::move(accepted->stream), address = accepted->from.address]() mutable { Greet(std::move(stream), address); }).detach();
+            AcceptOne();
         }
         catch (std::exception const&)
         {
-            std::lock_guard<std::mutex> const lock(mutex_);
-            --pending_;
+            std::this_thread::sleep_for(10ms);
         }
+    }
+}
+
+void Hub::AcceptOne()
+{
+    auto accepted = listener_->Accept(100ms);
+    // An address that fails again and again is not even answered.
+    if (!accepted || !failures_.Allows(accepted->from.address)) return;
+    std::uint32_t const address = accepted->from.address;
+    {
+        std::lock_guard<std::mutex> const lock(mutex_);
+        if (pending_.size() >= MaximumPending || pending_.count(address) >= MaximumPendingFromOne) return;
+        pending_.insert(address);
+    }
+    try
+    {
+        std::thread([this, stream = std::move(accepted->stream), address]() mutable { Greet(std::move(stream), address); }).detach();
+    }
+    catch (std::exception const&)
+    {
+        std::lock_guard<std::mutex> const lock(mutex_);
+        pending_.erase(pending_.find(address));
     }
 }
 
@@ -140,7 +166,7 @@ void Hub::Greet(std::unique_ptr<transport::ByteStream> stream, std::uint32_t add
         if (found != seen_.end()) found->second.problem = problem;
     }
     if (arrival) arrivals_.push_back(std::move(*arrival));
-    --pending_;
+    pending_.erase(pending_.find(address));
     changed_.notify_all();
 }
 

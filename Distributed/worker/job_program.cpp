@@ -28,7 +28,10 @@ JobProgram::JobProgram(Command const& command, std::uint32_t number, transport::
     }
     catch (...)
     {
-        stopping_ = true;
+        {
+            std::lock_guard<std::mutex> const lock(mutex_);
+            stopping_ = true;
+        }
         process_.Kill();
         changed_.notify_all();
         for (std::thread& thread : threads_) thread.join();

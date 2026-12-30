@@ -88,6 +88,12 @@ public:
      */
     std::unique_ptr<Arrival> Begin(protocol::Identity const& main, std::string const& name, protocol::Manifest const& manifest);
 
+    /**
+     * @brief Where the files of a complete project are before Finish: to be looked at, not started. What the user refuses never
+     * takes a place in the store, where another project could name its libraries.
+     */
+    std::filesystem::path Arrived(Arrival const& arrival) const;
+
     /** @brief Puts a complete project in place, and removes the oldest ones. @return Its key. */
     std::string Finish(std::unique_ptr<Arrival> arrival);
 

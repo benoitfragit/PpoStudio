@@ -198,6 +198,18 @@ std::pair<std::string, int> Offer(Conversation& worker, std::string const& name,
     }
 }
 
+/** @brief Whether a file somewhere in `folder` holds exactly `text`. */
+bool Holds(fs::path const& folder, std::string const& text)
+{
+    for (fs::directory_entry const& entry : fs::recursive_directory_iterator(folder))
+    {
+        if (!entry.is_regular_file()) continue;
+        std::ifstream stream(entry.path(), std::ios::binary);
+        if (std::string{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()} == text) return true;
+    }
+    return false;
+}
+
 void PermissionsOfTheUser()
 {
     using worker::Decision;
@@ -215,6 +227,24 @@ void PermissionsOfTheUser()
     auto const refused = Offer(asked, "Other", "print(1)", Decision::Refuse);
     Check(refused.first.find("did not allow 'Other'") != std::string::npos && refused.second == 1, "always is for one project");
     Check(Offer(asked, "Other", "print(1)", Decision::Allow).first.find("did not allow") != std::string::npos, "no is remembered for a while");
+    Check(Offer(asked, "Changing", "print(5)", Decision::Allow) == Outcome("ready", 1), "a project is allowed");
+    Check(Offer(asked, "Changing", "print(6)", Decision::Refuse).first.find("did not allow") != std::string::npos, "its next programs are not");
+    Check(!Holds(folder.Path() / "asked/projects", "print(6)") && Holds(folder.Path() / "asked/projects", "print(5)"),
+        "what the user refused does not stay, where another version could name it");
+    fs::path const kept = folder.Path() / "other/projects";
+    Conversation other(folder.Path() / "other", worker::Permission::Ask);
+    other.Meet(protocol::Purpose::Work);
+    Check(Offer(other, "Game", "print(5)", Decision::Allow) == Outcome("ready", 1), "a project is allowed");
+    std::thread user([&] {
+        Check(Await([&] { return other.desk.Now().question.has_value(); }), "the user is asked about the next programs");
+        auto const waiting = std::any_of(fs::directory_iterator(kept), fs::directory_iterator(), [](fs::directory_entry const& entry) {
+            return entry.path().extension() != ".new" && Holds(entry.path(), "print(6)");
+        });
+        Check(!waiting, "until the answer, they have no place in the store: this worker may be killed here");
+        other.desk.Answer(other.desk.Now().question->number, Decision::Refuse);
+    });
+    Offer(other, "Game", "print(6)", {});
+    user.join();
     protocol::Ticket const own = asked.ticket;
     asked.ticket = {};
     asked.Meet(protocol::Purpose::Work, "Someone else");

@@ -36,6 +36,8 @@ constexpr std::size_t FrameHeader = 4;
 constexpr std::size_t RecordContents = std::size_t{64} << 10U;
 /** @brief The largest thing a record holds before it is sealed: its kind, a size, contents. */
 constexpr std::size_t LargestRecord = 1 + 4 + RecordContents;
+/** @brief What a message takes in the queue beside its bytes: many small ones are not free. */
+constexpr std::size_t QueuedMessage = 64;
 /** @brief A goodbye is worth no longer wait. */
 constexpr std::chrono::milliseconds GoodbyePatience{200};
 
@@ -325,7 +327,7 @@ std::optional<Bytes> Channel::Receive(std::chrono::milliseconds patience)
     }
     Bytes message = std::move(messages_.front());
     messages_.pop_front();
-    queued_ -= message.size();
+    queued_ -= message.size() + QueuedMessage;
     changed_.notify_all();
     return message;
 }
@@ -346,14 +348,16 @@ bool Channel::TakeRecord(Bytes const& record)
     case Record::More:
     {
         std::size_t const size = reader.Left();
-        if (size > expected_ - partial_.size() || (size == 0 && partial_.size() != expected_))
+        if (size == 0 || size > expected_ - partial_.size())
             throw protocol::MalformedMessage("a message of the other computer is not as long as it said");
         std::uint8_t const* const bytes = reader.Raw(size);
+        // Twice what came at most, and never more than announced: in 32 bits, a long message fills a good part of the memory.
+        if (partial_.size() + size > partial_.capacity()) partial_.reserve(std::min(expected_, 2 * (partial_.size() + size)));
         partial_.insert(partial_.end(), bytes, bytes + size);
         if (partial_.size() != expected_) return true;
         std::unique_lock<std::mutex> lock(mutex_);
         changed_.wait(lock, [this] { return queued_ < settings_.queued || closed_; });
-        queued_ += partial_.size();
+        queued_ += partial_.size() + QueuedMessage;
         messages_.push_back(std::move(partial_));
         partial_ = Bytes();
         expected_ = 0;

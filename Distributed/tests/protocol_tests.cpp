@@ -24,6 +24,7 @@ void Texts()
     Check(Shown("PC-Salon été 测试") == "PC-Salon été 测试", "a sound text is shown as it is");
     Check(Shown("a\nb\x1b[2J\x7f") == "a?b?[2J?", "control characters do not reach the screen");
     Check(Shown("a\xE2\x80\xAE" "b") == "a?b", "nor the marks that reverse a text");
+    Check(Shown("Cloud\xE2\x80\x8B" "break\xEF\xBB\xBF\xF3\xA0\x81\x81") == "Cloud?break??", "nor characters that nobody sees");
     Check(Shown("\xFF\xC3") == "??" && Shown("\xED\xA0\x80") == "???" && Shown("\xC0\x80") == "??", "nor broken UTF-8");
     Check(Shown("éé", 3) == "é", "a long text is cut between two characters");
     Bytes const written = WireWriter().Text("éé", 3).Take();
@@ -37,13 +38,16 @@ void Texts()
 
 void Paths()
 {
-    for (char const* path : {"project.json", "a/b/c.so", "été/测试.bin", "a b/c", ".hidden/x", "a..b", "com/lpt", "COM", "COM12", "console.txt", "nul_/a"})
+    for (char const* path : {"project.json", "a/b/c.so", "été/测试.bin", "a b/c", ".hidden/x", "a..b", "com/lpt", "COM", "COM12", "console.txt", "nul_/a", "file.txt~", "~1", "a~b", "a long name~1.txt"})
         Check(PathProblem(path).empty(), std::string("a sound path is accepted: ") + path);
     for (char const* path : {"", "/etc/passwd", "../x", "a/../../x", "a/..", "./a", "a//b", "a/", "C:/x", "C:x", "\\\\server\\share", "//server/share", "a\\b",
-             "a:stream", "NUL", "nul.txt", "a/CON", "com1.log", "LPT\xC2\xB9", "COM0", "CONIN$", "aux .txt", "a.", "a ", "a./b", "a\nb", "a?b", "a*b", "a|b",
+             "a:stream", "NUL", "nul.txt", "a/CON", "com1.log", "LPT\xC2\xB9", "COM0", "CONIN$", "aux .txt", "GAMELI~1.DLL", "a/b~12", "a.", "a ", "a./b", "a\nb", "a?b", "a*b", "a|b",
              "\xFF", "a\x7F", "\xC0\xAE\xC0\xAE/x"})
         Check(!PathProblem(path).empty(), std::string("a path that could leave the folder, or that Windows changes, is refused: ") + path);
     Check(!PathProblem(std::string("a\0b", 3)).empty(), "a zero is refused");
+    std::string deep = "a";
+    for (int folder = 0; folder < 100; ++folder) deep += "/a";
+    Check(!PathProblem(deep).empty(), "folders inside folders without an end are refused: each one takes memory");
     Check(PathProblem(std::string(MaximumPath, 'a')).empty() && !PathProblem(std::string(MaximumPath + 1, 'a')).empty(), "a path has a longest size");
 }
 
