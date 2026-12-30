@@ -306,6 +306,20 @@ struct Member final
     std::vector<Mention> mentions;
 };
 
+/** @brief Whether a file or a folder of this name usually holds passwords or keys, or a history that may: no other computer receives it. */
+bool IsSecretName(std::string name)
+{
+    for (char& character : name)
+        if (character >= 'A' && character <= 'Z') character = static_cast<char>(character - 'A' + 'a');
+    for (std::string_view const whole : {".env", ".git", ".svn", ".hg", ".ssh", ".gnupg", ".aws", ".netrc", "_netrc", ".npmrc", ".pypirc", ".git-credentials"})
+        if (name == whole) return true;
+    for (std::string_view const start : {".env.", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"})
+        if (StartsWith(name, start)) return true;
+    for (std::string_view const end : {".pem", ".key", ".pfx", ".p12", ".ppk"})
+        if (name.size() > end.size() && name.compare(name.size() - end.size(), end.size(), end) == 0) return true;
+    return false;
+}
+
 /** @brief How a message calls a file of a member. */
 std::string FileOf(Member const& member, fs::path const& relative)
 {
@@ -413,9 +427,10 @@ public:
             AddCompanionsOf(index);
             if (otherComputer) RequireNoAbsolutePath(members_[index]);
         }
-        if (Alone()) return;
         // Once every member is known: the project may name a file in the checkpoints of a companion.
-        for (std::size_t index = 0; index < members_.size(); ++index) AddNamedFilesOf(index);
+        for (std::size_t index = 0; !Alone() && index < members_.size(); ++index) AddNamedFilesOf(index);
+        if (otherComputer)
+            for (Member& member : members_) KeepSecretsHere(member);
     }
 
     bool Alone() const noexcept { return members_.size() == 1; }
@@ -555,6 +570,20 @@ private:
             + " does not hold: train that project first if the game needs it.\n";
     }
 
+    /** @brief Leaves out what IsSecretName tells, with a note for each file or folder. */
+    void KeepSecretsHere(Member& member)
+    {
+        auto const secret = [&](TreeEntry const& entry) {
+            // The folder of the project itself may have any name.
+            fs::path const place = entry.relative.empty() ? member.name : entry.relative;
+            if (!MayBeSecret(place)) return false;
+            if (IsSecretName(place.filename().u8string()))
+                notes_ += "Note: " + FileOf(member, entry.relative) + " may hold a secret: it is not sent to another computer.\n";
+            return true;
+        };
+        member.entries.erase(std::remove_if(member.entries.begin(), member.entries.end(), secret), member.entries.end());
+    }
+
     static void RequireNoAbsolutePath(Member const& member)
     {
         for (Mention const& mention : member.mentions)
@@ -607,6 +636,11 @@ PackedProject Copy(fs::path const& project, fs::path const& target, bool otherCo
 }
 
 } // namespace
+
+bool MayBeSecret(fs::path const& relative)
+{
+    return std::any_of(relative.begin(), relative.end(), [](fs::path const& part) { return IsSecretName(part.u8string()); });
+}
 
 bool Within(fs::path const& path, fs::path const& folder)
 {

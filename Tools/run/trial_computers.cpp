@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "trial_computers.hpp"
 
+#include "project_copy.hpp"
 #include "trial_messages.hpp"
 
 #include <algorithm>
@@ -74,7 +75,8 @@ private:
         program_.Send(Encode(TrialMessage{TrialMessageKind::Order, trial, OrderContents(job.order)}));
         if (job.order.kind == TrialKind::NextRung)
         {
-            FolderSender sender(job.folder, known_);
+            // The copy of the project in it, made for this computer, holds what PackProject leaves out.
+            FolderSender sender(job.folder, known_, MayBeSecret);
             while (std::optional<Bytes> part = sender.Next()) program_.Send(Encode(TrialMessage{TrialMessageKind::Folder, trial, std::move(*part)}));
         }
     }
@@ -87,7 +89,7 @@ private:
         Running& running = entry->second;
         if (message.kind == TrialMessageKind::Failed)
         {
-            std::string const reason = job.order.name + ": " + std::string(message.contents.begin(), message.contents.end());
+            std::string const reason = job.order.name + ": " + distributed::ShownText({message.contents.begin(), message.contents.end()});
             // The folder that was arriving goes before another thread writes there.
             running_.erase(entry);
             board_.KeepHere(static_cast<std::size_t>(message.trial));

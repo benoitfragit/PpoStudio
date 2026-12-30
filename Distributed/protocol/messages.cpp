@@ -32,7 +32,8 @@ WireReader Read(Bytes const& message, MessageKind kind)
 std::string Name(WireReader& reader) { return Shown(reader.Text(MaximumName), MaximumName); }
 std::string Word(WireReader& reader) { return Shown(reader.Text(MaximumWord), MaximumWord); }
 
-/** @brief `text` for a log of several lines: its line ends stay. */
+} // namespace
+
 std::string ShownLines(std::string_view text)
 {
     std::string shown;
@@ -47,8 +48,6 @@ std::string ShownLines(std::string_view text)
         start = end + 1;
     }
 }
-
-} // namespace
 
 MessageKind KindOf(Bytes const& message)
 {

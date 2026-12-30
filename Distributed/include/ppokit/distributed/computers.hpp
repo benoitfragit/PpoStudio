@@ -40,6 +40,12 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+/**
+ * @brief What a program of another computer says, such as why it failed, as it can be printed and written in a JSON file.
+ * @details Its lines stay; '?' takes the place of what would command a terminal, or is not UTF-8. A long text is cut.
+ */
+std::string ShownText(std::string const& text);
+
 /** @brief What a computer says of itself. */
 struct ComputerDescription final
 {

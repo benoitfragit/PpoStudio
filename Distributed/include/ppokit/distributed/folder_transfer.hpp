@@ -15,6 +15,7 @@
 #include "ppokit/distributed/bytes.hpp"
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -41,9 +42,10 @@ public:
     /**
      * @param folder Does not change until all was sent; empty folders in it are not sent.
      * @param known Outlives this.
+     * @param leftOut Whether a file, by its path in the folder, is not to be sent; empty: every file is.
      * @throws std::runtime_error naming the file, for one that another computer would refuse.
      */
-    FolderSender(std::filesystem::path folder, KnownFiles const& known);
+    FolderSender(std::filesystem::path folder, KnownFiles const& known, std::function<bool(std::filesystem::path const&)> const& leftOut = {});
     ~FolderSender();
     /** @brief The next message, of at most a little more than 1 MiB but the first; nothing after the last. @throws std::runtime_error */
     std::optional<Bytes> Next();

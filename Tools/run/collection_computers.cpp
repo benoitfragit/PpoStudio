@@ -136,7 +136,7 @@ std::optional<Bytes> RemotePlayer::Answer(std::uint64_t number, std::chrono::mil
         if (head.number > number) throw PlayerLost("it answered an order that it was not given");
         // Of a collection that was given up.
         if (head.number < number || head.kind == CollectionMessageKind::Working) continue;
-        if (head.kind == CollectionMessageKind::Failed) throw OrderFailed(ReadFailed(*message));
+        if (head.kind == CollectionMessageKind::Failed) throw OrderFailed(distributed::ShownText(ReadFailed(*message)));
         return message;
     }
 }
