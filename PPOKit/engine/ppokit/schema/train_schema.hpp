@@ -21,6 +21,11 @@
  * lists them all). Probes (ppokit/graph/probes.hpp) measure the network blocks every `every`
  * updates; they are off without the section. A curriculum is not declared here: it is the
  * curriculum file of the project (ppokit/runtime/curriculum.hpp).
+ *
+ * "random": "per_environment" (PPO and MAPPO) gives each environment a generator of its own for
+ * its actions (ppokit/graph/environment_random.hpp): what an environment plays no longer depends
+ * on the others, so several collectors may share the environments. Without the key one generator
+ * serves them all, in turn.
  */
 #pragma once
 
@@ -60,6 +65,9 @@ struct Improvement final
     bool Asked() const noexcept { return !policy.empty() || demonstrations; }
 };
 
+/** @brief The one value of the "random" key. */
+inline constexpr char const* RandomPerEnvironment = "per_environment";
+
 /** @brief Validated content of train.json. */
 struct TrainingPlan final
 {
@@ -77,6 +85,8 @@ struct TrainingPlan final
     Improvement improvement;
     /** @brief Updates between two probed updates; 0 when the probes are off. */
     std::size_t probeEvery = 0;
+    /** @brief "random": "per_environment": the actions of each environment are drawn from its own generator. */
+    bool randomPerEnvironment = false;
 
     /** @brief The algorithm that learns a task of one agent, or of a `team`. */
     std::string AlgorithmFor(bool team) const

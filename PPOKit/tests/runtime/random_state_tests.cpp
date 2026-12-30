@@ -97,6 +97,9 @@ void CheckAfter(std::size_t draws)
     std::vector<std::uint32_t> const expected = Next(engine, 2000);
     Check(Next(ppokit::artifacts::ParseRandomText(standard, "test"), 2000) == expected,
         label + ": an engine read from the standard text continues exactly");
+    std::vector<std::uint32_t> const same = ppokit::artifacts::StandardRandomWords(engine);
+    Check(same == words && Next(ppokit::artifacts::EngineOfWords(same), 2000) == expected,
+        label + ": the standard form as numbers is that of the text, and continues exactly");
     std::ostringstream local;
     local << engine;
     Check(Next(ppokit::artifacts::ParseRandomText(local.str(), "test"), 2000) == expected,

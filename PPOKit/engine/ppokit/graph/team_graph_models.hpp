@@ -35,6 +35,7 @@
 
 #include "ppokit/core/ppo_settings.hpp"
 #include "ppokit/graph/adam.hpp"
+#include "ppokit/graph/environment_random.hpp"
 #include "ppokit/graph/graph.hpp"
 #include "ppokit/graph/policy_layout.hpp"
 #include "ppokit/graph/probes.hpp"
@@ -832,7 +833,12 @@ private:
     std::vector<float const*> normalizedRows_;
 };
 
-/** @brief Random interface of HostedTrainer on std::mt19937. */
+/**
+ * @brief Random interface of HostedTrainer on std::mt19937.
+ * @details One generator shuffles and draws the actions. With generators per environment
+ * (Environments().Derive), it only shuffles, and the actions of a row are drawn from the
+ * generator of its environment (SelectRow).
+ */
 class StandardTeamRandom final
 {
 public:
@@ -841,19 +847,34 @@ public:
     /** @brief The generator, for checkpoints. */
     std::mt19937& Engine() noexcept { return engine_; }
 
+    /** @brief The generators of the environments; none unless the owner makes them. */
+    EnvironmentGenerators& Environments() noexcept { return environments_; }
+    EnvironmentGenerators const& Environments() const noexcept { return environments_; }
+
+    /** @brief The next draws are those of agent row `row`, of `rows` rows shared equally between the environments. */
+    void SelectRow(std::size_t row, std::size_t rows) noexcept
+    {
+        selected_ = environments_.Enabled() ? row / (rows / environments_.Size()) : 0;
+    }
+
     void Shuffle(std::vector<std::size_t>& order) { std::shuffle(order.begin(), order.end(), engine_); }
 
     float Normal(float mean, float deviation)
     {
         std::normal_distribution<float> distribution(mean, deviation);
-        return distribution(engine_);
+        return distribution(Drawing());
     }
 
     /** @brief A draw in [0, 1), for Bernoulli and categorical actions. */
-    float Uniform() noexcept { return heads::UnitUniform<float>(engine_); }
+    float Uniform() noexcept { return heads::UnitUniform<float>(Drawing()); }
 
 private:
+    std::mt19937& Drawing() noexcept { return environments_.Enabled() ? environments_[selected_] : engine_; }
+
     std::mt19937 engine_;
+    EnvironmentGenerators environments_;
+    /** @brief Environment of the row the next draws are for (SelectRow). */
+    std::size_t selected_ = 0;
 };
 
 } // namespace ppokit::graph

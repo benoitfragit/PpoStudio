@@ -174,6 +174,46 @@ inline std::mt19937 ReadRandomState(std::istream& in, std::string const& source)
     return artifacts::ParseRandomText(line, source);
 }
 
+/** @brief The section "environment_rng": the generators of the environments, one per line (environment_random.hpp). */
+inline void WriteEnvironmentRandom(std::ostream& out, std::vector<std::mt19937> const& engines)
+{
+    out << "environment_rng " << engines.size() << '\n';
+    for (std::mt19937 const& engine : engines)
+    {
+        out << artifacts::StandardRandomText(engine) << '\n';
+    }
+}
+
+/**
+ * @brief Reads the generators of a section whose label was already read (ReadOptionalLabel).
+ * @throws std::runtime_error naming `source` for a missing or damaged state.
+ */
+inline std::vector<std::mt19937> ReadEnvironmentRandomAfterLabel(std::istream& in, std::string const& source)
+{
+    std::size_t count = 0;
+    if (!(in >> count) || count == 0)
+    {
+        throw std::runtime_error(source + ": damaged checkpoint: 'environment_rng' holds no generator");
+    }
+    // One after the other: a damaged count meets the end of the file, not an allocation.
+    std::vector<std::mt19937> engines;
+    for (std::size_t environment = 0; environment < count; ++environment)
+    {
+        std::string line;
+        in >> std::ws;
+        std::getline(in, line);
+        engines.push_back(artifacts::ParseRandomText(line, source));
+    }
+    return engines;
+}
+
+/** @brief Refuses to go on without the generators a checkpoint holds: the same training would play other actions. */
+inline void RefuseEnvironmentRandom(std::string const& source)
+{
+    throw std::runtime_error(source + ": in this training each environment draws its actions from a generator of its own, "
+        "and training.json no longer asks for it: put \"random\": \"per_environment\" back, or start again (--fresh)");
+}
+
 /** @brief Writes an optimizer's state as section `label`: its step count, then both moments. */
 inline void WriteAdam(std::ostream& out, char const* label, Adam::State const& state)
 {

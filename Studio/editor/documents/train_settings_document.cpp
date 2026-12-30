@@ -428,8 +428,9 @@ void TrainSettingsDocument::Render()
     if (Json improve = Improvement(); !improve.is_null()) root["improve"] = std::move(improve);
     for (auto const& item : others_.items())
     {
-        // The name the file gave ("ppo") waits while another algorithm is chosen.
-        if (item.key() != "schema" && !(own_.algorithm != nullptr && item.key() == "algorithm"))
+        // The name the file gave ("ppo") waits while another algorithm is chosen, and so does what only PPO reads.
+        bool const waits = own_.algorithm != nullptr && (item.key() == "algorithm" || item.key() == "random");
+        if (item.key() != "schema" && !waits)
         {
             root[item.key()] = item.value();
         }

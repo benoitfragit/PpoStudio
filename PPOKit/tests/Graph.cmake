@@ -70,6 +70,22 @@ target_compile_definitions(PPOKitGraphMemoryLstmTests PRIVATE
     PPOKIT_TEAM_LINE_GRAPH_PROJECT="${_fixtures}/team_line_graph")
 add_test(NAME PPOKitGraphMemoryLstmTests COMMAND PPOKitGraphMemoryLstmTests)
 
+# Rollouts shared between a learner and collectors on several threads: the learner is the one that plays alone.
+add_executable(PPOKitCollectionTests graph/collection_tests.cpp)
+ppokit_use_utf8_paths(PPOKitCollectionTests)
+target_link_libraries(PPOKitCollectionTests PRIVATE PPOKit::Schema PPOKit::Core PPOKit::Training nlohmann_json::nlohmann_json
+    Threads::Threads)
+target_compile_definitions(PPOKitCollectionTests PRIVATE PPOKIT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME PPOKitCollectionTests COMMAND PPOKitCollectionTests)
+
+# The same through the shared network library.
+add_executable(PPOKitCollectionLibraryTests graph/collection_library_tests.cpp)
+ppokit_use_utf8_paths(PPOKitCollectionLibraryTests)
+target_link_libraries(PPOKitCollectionLibraryTests PRIVATE PPOKit::Network PPOKit::Schema PPOKit::Core Threads::Threads)
+add_dependencies(PPOKitCollectionLibraryTests ppokit_graph_network)
+target_compile_definitions(PPOKitCollectionLibraryTests PRIVATE PPOKIT_SHARED_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>")
+add_test(NAME PPOKitCollectionLibraryTests COMMAND PPOKitCollectionLibraryTests)
+
 # The team learner of the shared graph backend on a declarative team project.
 add_executable(PPOKitTeamGraphLearnerTests graph/team_graph_learner_tests.cpp)
 target_link_libraries(PPOKitTeamGraphLearnerTests PRIVATE PPOKit::Network PPOKit::Core PPOKit::Schema

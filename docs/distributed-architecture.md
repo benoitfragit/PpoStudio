@@ -76,10 +76,21 @@ With the key, an update is:
    The critic is added only for a single agent, whose values are computed while collecting.
 2. Each collector plays its environments for the whole rollout from this snapshot. It returns a **segment** (rows of the rollout,
    generators and memories after it) and a **log** (rewards by channel, episode ends, metrics, matches, state of the games).
-3. The main program checks every segment and log (version of the policy, environments, sizes, finite numbers), then gives them to the
-   learner in the order of the environments. Nothing is changed before all are valid.
+3. The main program checks every log and gives the segments to the learner, in any order. The learner checks them (version and
+   digest of the policy, networks, environments, sizes, finite numbers, possible actions, teams) and changes nothing before all are valid.
 4. The log is read back step by step, environment by environment: reward ledger, curriculum, matches. This is the only order.
 5. The learner updates as always.
+
+The two messages are those of [message.hpp](../PPOKit/engine/ppokit/collection/message.hpp): little-endian, versioned, closed by a
+digest. An absent agent takes one byte. The input of a team's critic is not sent: the learner builds it from the actor block of each
+living agent, sent once per step, and again after a step only where it is not that of the next step. For 16 environments of 1024
+steps, 3 agents present of 6 and 480 observed values, a segment of everything takes about 100 MB, nearly all of it observations.
+
+The key is for PPO and MAPPO; the other algorithms refuse it. The generators come from the seed, the environment and the update they
+are made at, and are saved with the training. It can be given to a project already trained: its generators are then new.
+
+"The same bits" holds between processes that run the same build. Another build (32 against 64 bits, another compiler or standard
+library) rounds differently: the learner accepts its segments and learns from them, but the weights are not those of one computer.
 
 What the key changes, on one computer as on several, so that both give the same bits:
 

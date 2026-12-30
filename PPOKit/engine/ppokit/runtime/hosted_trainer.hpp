@@ -68,7 +68,9 @@
  * Random must provide `void Shuffle(std::vector<std::size_t>&)` and
  * `float Normal(float mean, float deviation)`, so that a client keeps its own generator
  * (and its saved state); Bernoulli and categorical heads also need `float Uniform()`
- * (a draw in [0, 1)). Rows are passed as one pointer per agent; actions are written
+ * (a draw in [0, 1)). A generator with `void SelectRow(std::size_t row, std::size_t rows)` is told
+ * the row before its draws, so that several teams stepped together may draw from generators of
+ * their own. Rows are passed as one pointer per agent; actions are written
  * agent after agent. Every buffer is allocated at construction: a team step never
  * allocates.
  */
@@ -155,6 +157,18 @@ struct HasSequenceActor<Models,
     std::void_t<decltype(std::declval<Models&>().ActorForwardSequences(std::declval<float const* const*>(),
         std::declval<float const* const*>(), std::size_t{}, std::declval<float*>()))>>
     : std::true_type
+{
+};
+
+/** @brief Whether the client's generator wants to know the row it draws for: `SelectRow(row, rows)`. */
+template<typename Random, typename = void>
+struct HasRowSelection : std::false_type
+{
+};
+
+template<typename Random>
+struct HasRowSelection<Random,
+    std::void_t<decltype(std::declval<Random&>().SelectRow(std::size_t{}, std::size_t{}))>> : std::true_type
 {
 };
 
@@ -411,6 +425,10 @@ public:
                 std::fill_n(agentActions, actionSize_, 0.F);
                 continue;
             }
+            if constexpr (HasRowSelection<Random>::value)
+            {
+                random_.SelectRow(agent, Agents());
+            }
             std::copy_n(critics[agent], row.critic.size(), row.critic.begin());
             float const* const outputs = means + agent * outputSize_;
             if (!row.learnable)
@@ -514,14 +532,79 @@ public:
         }
         rollout_.EndTeamStep();
         pending_ = false;
-        if (!rollout_.Full())
+        if (!rollout_.Full() || held_)
         {
             return false;
         }
-        Update();
-        rollout_.Clear();
+        UpdateFull();
         return true;
     }
+
+    /**
+     * @brief From now on Observe only records: a full rollout waits (RolloutFull) for UpdateFull or
+     *        ClearRollout. For a trainer that plays for another one, and learns nothing.
+     */
+    void HoldRollout() noexcept { held_ = true; }
+    bool HoldsRollout() const noexcept { return held_; }
+    bool RolloutFull() const noexcept { return rollout_.Full(); }
+
+    /** @brief Forgets the steps collected, and an action without feedback. */
+    void ClearRollout() noexcept
+    {
+        pending_ = false;
+        rollout_.Clear();
+    }
+
+    /**
+     * @brief The rollout, for a client that has the steps from elsewhere: it fills the rows of each
+     *        step and closes it (TeamRollout::EndTeamStep); UpdateFull then learns from them.
+     * @throws std::logic_error outside an update boundary.
+     */
+    Rollout& RolloutToFill()
+    {
+        if (!AtUpdateBoundary())
+        {
+            throw std::logic_error("PPOKit hosted trainer: steps from elsewhere need an empty rollout");
+        }
+        return rollout_;
+    }
+
+    /**
+     * @brief The update Observe runs when the rollout is full, with its guarantees when it fails.
+     * @throws std::logic_error when the rollout is not full.
+     */
+    void UpdateFull()
+    {
+        if (!rollout_.Full())
+        {
+            throw std::logic_error("PPOKit hosted trainer: an update requires a full rollout");
+        }
+        Update();
+        rollout_.Clear();
+    }
+
+    /**
+     * @brief Tells the diagnostics the decisions of a step that was collected elsewhere, as
+     *        ChooseActionsFromMeans tells them those it makes.
+     * @param teamStep A step of the full rollout.
+     * @param means The actor outputs of its learnable rows, `Agents() * OutputSize()` values.
+     */
+    void ReplayDecisions(std::size_t teamStep, float const* means)
+    {
+        ReadLogStd();
+        for (std::size_t agent = 0; diagnostics_ != nullptr && agent < Agents(); ++agent)
+        {
+            auto const& row = rollout_[teamStep * Agents() + agent];
+            if (row.learnable)
+            {
+                distribution_.Bind(distribution_.RowOutputs(means + agent * outputSize_, logStd_.data()), row.observation.data());
+                diagnostics_->Decision(agent, distribution_, row);
+            }
+        }
+    }
+
+    /** @brief The distribution of the actions, to check one that was drawn elsewhere (CanGive). */
+    heads::ActionDistribution<float> const& Distribution() const noexcept { return distribution_; }
 
     /** @brief Forgets an action without feedback (the simulation was reset mid-step). */
     void AbortPendingStep() noexcept { pending_ = false; }
@@ -1211,6 +1294,8 @@ private:
     /** @brief Run update count minus this trainer's (ResumeSchedules): the schedules follow the run. */
     std::int64_t scheduleOffset_ = 0;
     bool pending_ = false;
+    /** @brief HoldRollout. */
+    bool held_ = false;
     /** @brief The last update threw and was undone; its rollout is still held (UpdateFailed). */
     bool updateFailed_ = false;
     /** @brief UpdatedValues before the update in progress (BeginUpdate), restorable until it completes. */
