@@ -8,6 +8,7 @@
 
 #include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/editor/program_failure.hpp"
+#include "plot_curve.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
@@ -19,7 +20,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <initializer_list>
+#include <limits>
+#include <set>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace ppokit::studio {
@@ -97,18 +102,61 @@ std::string ValueText(double value)
     return text;
 }
 
-/** @brief "stopped.rate below 0.92": what a condition that does not hold says, in plain words. */
-std::string Shortfall(std::string const& metric, bool atLeast, double threshold)
+/** @brief Display only. The evaluator stores and compares rates as fractions. */
+std::string MetricText(std::string const& metric, double value, std::vector<schema::EpisodeMetric> const& metrics)
 {
-    return metric + (atLeast ? " below " : " above ") + ValueText(threshold);
+    if (!std::isfinite(value)) return "n/a";
+    if (editor::IsRateMetric(metric)) return ValueText(value * 100.) + "%";
+    if (metric == "mean_length") return ValueText(value) + " steps";
+    for (auto const& item : metrics)
+        if (!item.unit.empty() && item.name + ".mean" == metric) return ValueText(value) + " " + item.unit;
+    return ValueText(value);
 }
 
-/** @brief "passed", or "failed: stopped.rate below 0.92" with the first condition that does not hold. */
-std::string CampaignResult(runtime::EvaluationRecord const& campaign)
+std::string MetricLabel(std::string const& name, std::vector<schema::EpisodeMetric> const& metrics)
+{
+    if (name == "success_rate") return "Termination rate, including losses";
+    if (name == "truncation_rate") return "Truncation rate";
+    if (name == "mean_length") return "Mean episode length";
+    if (name == "mean_return") return "Mean episode return";
+    for (auto const& metric : metrics)
+        if (metric.name + (metric.kind == schema::MetricKind::Flag ? ".rate" : ".mean") == name) return metric.label;
+    return {};
+}
+
+/** @brief One choice per recorded metric. Conditions take precedence over duplicate aggregates. */
+struct CampaignMetric final
+{
+    std::string const& name;
+    double value;
+    runtime::EvaluationGate const* gate;
+};
+
+std::vector<CampaignMetric> CampaignMetrics(runtime::EvaluationRecord const& record)
+{
+    std::vector<CampaignMetric> choices;
+    std::set<std::string_view> names;
+    choices.reserve(record.gates.size() + record.metrics.size());
+    for (auto const& gate : record.gates)
+        if (names.insert(gate.metric).second) choices.push_back({gate.metric, gate.value, &gate});
+    for (auto const& item : record.metrics)
+        if (names.insert(item.first).second) choices.push_back({item.first, item.second, nullptr});
+    return choices;
+}
+
+std::string Shortfall(std::string const& metric, bool atLeast, double threshold, double value,
+    std::vector<schema::EpisodeMetric> const& metrics)
+{
+    if (!std::isfinite(value)) return metric + " n/a";
+    return metric + (atLeast ? " below " : " above ") + MetricText(metric, threshold, metrics);
+}
+
+/** @brief "passed", or the first condition that failed in plain words. */
+std::string CampaignResult(runtime::EvaluationRecord const& campaign, std::vector<schema::EpisodeMetric> const& metrics)
 {
     if (campaign.passed)
     {
-        return "passed";
+        return campaign.gates.empty() ? "No pass conditions" : "passed";
     }
     std::string reason;
     std::size_t others = 0;
@@ -120,7 +168,7 @@ std::string CampaignResult(runtime::EvaluationRecord const& campaign)
         }
         if (reason.empty())
         {
-            reason = Shortfall(gate.metric, gate.comparison == ">=", gate.threshold);
+            reason = Shortfall(gate.metric, gate.comparison == ">=", gate.threshold, gate.value, metrics);
         }
         else
         {
@@ -135,8 +183,10 @@ std::string CampaignResult(runtime::EvaluationRecord const& campaign)
 }
 
 /** @brief A numeric target alone says nothing about which episodes failed. */
-std::string ReportResult(eval::EvaluationReport const& report, bool hasFlags)
+std::string ReportResult(eval::EvaluationReport const& report, bool hasFlags,
+    std::vector<schema::EpisodeMetric> const& metrics)
 {
+    if (report.gates.empty()) return "No pass conditions";
     if (report.Passed())
     {
         return "passed";
@@ -146,10 +196,62 @@ std::string ReportResult(eval::EvaluationReport const& report, bool hasFlags)
         if (!gate.passed)
         {
             return (hasFlags ? "failed: " : "")
-                + Shortfall(gate.gate.metric, gate.gate.comparison == eval::Comparison::GreaterOrEqual, gate.gate.threshold);
+                + Shortfall(gate.gate.metric, gate.gate.comparison == eval::Comparison::GreaterOrEqual,
+                    gate.gate.threshold, gate.value, metrics);
         }
     }
     return "failed";
+}
+
+editor::Health PassHealth(bool passed)
+{
+    return passed ? editor::Health::Good : editor::Health::Watch;
+}
+
+/** @brief Never plot an earlier target under the latest campaign's rules. */
+bool SameConditions(std::vector<runtime::EvaluationGate> const& a, std::vector<runtime::EvaluationGate> const& b)
+{
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](auto const& left, auto const& right) {
+        return left.metric == right.metric && left.comparison == right.comparison && left.threshold == right.threshold;
+    });
+}
+
+editor::Series TrainingHistory(std::vector<runtime::EvaluationRecord const*> const& campaigns, CampaignMetric const& metric)
+{
+    if (!ImPlot::GetCurrentContext() || campaigns.size() < 2) return {};
+    auto const& latest = *campaigns.front();
+    double const scale = editor::IsRateMetric(metric.name) ? 100. : 1.;
+    editor::Series history;
+    std::size_t measured = 0;
+    // Keep the summary cheap on long runs. The full journal remains available in the table.
+    constexpr std::size_t limit = 128;
+    for (auto const* campaign : campaigns)
+    {
+        double const update = static_cast<double>(campaign->update);
+        if (history.updates.size() == limit || (!history.updates.empty() && update >= history.updates.back())
+            || campaign->episodes != latest.episodes || !SameConditions(campaign->gates, latest.gates)
+            || !SameConditions(campaign->goal, latest.goal)) break;
+        double value = std::numeric_limits<double>::quiet_NaN();
+        if (metric.gate)
+        {
+            for (auto const& item : campaign->gates)
+                if (item.metric == metric.name) { value = item.value; break; }
+        }
+        else
+        {
+            for (auto const& item : campaign->metrics)
+                if (item.first == metric.name) { value = item.second; break; }
+        }
+        history.updates.push_back(update);
+        value *= scale;
+        if (std::isfinite(value)) ++measured;
+        else value = std::numeric_limits<double>::quiet_NaN();
+        history.values.push_back(value);
+    }
+    if (measured < 2) return {};
+    std::reverse(history.updates.begin(), history.updates.end());
+    std::reverse(history.values.begin(), history.values.end());
+    return history;
 }
 
 /** @brief Swaps elements `index` and `index + offset` when both exist. */
@@ -178,11 +280,12 @@ ImVec2 ItemCenter()
 /** @brief Opens the rules of a suite: a row each, what it is about on the left. Closed by ImGui::EndTable. */
 bool BeginRules()
 {
-    if (!ImGui::BeginTable("rules", 2, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit))
+    bool const stacked = ImGui::GetContentRegionAvail().x < 30.F * ImGui::GetFontSize();
+    if (!ImGui::BeginTable("rules", stacked ? 1 : 2, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit))
     {
         return false;
     }
-    ImGui::TableSetupColumn("Rule", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * RuleNameInEms);
+    if (!stacked) ImGui::TableSetupColumn("Rule", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * RuleNameInEms);
     ImGui::TableSetupColumn("Values", ImGuiTableColumnFlags_WidthStretch);
     return true;
 }
@@ -202,6 +305,11 @@ bool FitsOnTheLine(float width)
 {
     float const lineEnd = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
     return ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= lineEnd;
+}
+
+float ControlWidth(char const* label)
+{
+    return ImGui::CalcTextSize(label).x + 2.F * ImGui::GetStyle().FramePadding.x;
 }
 
 } // namespace
@@ -259,6 +367,7 @@ void EvaluationView::Revert()
 
 void EvaluationView::RefreshResults() noexcept
 {
+    settingsShown_ = false;
     bestSuite_.clear();
     evaluationFile_.clear();
     matchFile_.clear();
@@ -307,12 +416,14 @@ void EvaluationView::SelectSuite(std::string const& name) noexcept
         [&name](editor::EditableSuite const& candidate) { return candidate.name == name; });
     if (suite != suites.end())
     {
+        historyMetric_.clear();
         selected_ = static_cast<std::size_t>(suite - suites.begin());
     }
 }
 
 bool EvaluationView::Draw(runtime::RunLog const* journal, bool canEvaluate, std::string const& whyNot)
 {
+    hotspots_ = {};
     bool evaluate = false;
     if (BeginViewColumn("evaluation"))
     {
@@ -328,10 +439,26 @@ bool EvaluationView::Draw(runtime::RunLog const* journal, bool canEvaluate, std:
         {
             selected_ = std::min(selected_, document_.Suites().size() - 1);
             editor::EditableSuite& suite = document_.Suite(selected_);
-            ImGui::BeginDisabled(!editingAllowed_);
-            DrawRules(suite);
-            ImGui::EndDisabled();
-            DrawResults(document_.Suites()[selected_], journal);
+            auto const& style = ImGui::GetStyle();
+            float const tabs = ControlWidth("Results") + ControlWidth("Suite settings") + style.ItemSpacing.x;
+            if (FitsOnTheLine(tabs))
+                ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - tabs);
+            if (ToggleChip("Results", !settingsShown_, "Review the recorded results for this suite."))
+                settingsShown_ = false;
+            hotspots_.results = ItemCenter();
+            ContinueLine(ControlWidth("Suite settings"));
+            if (ToggleChip("Suite settings", settingsShown_, "Choose the episodes, pass conditions and BEST criteria."))
+                settingsShown_ = true;
+            hotspots_.settings = ItemCenter();
+            ImGui::Separator();
+            DrawVerdict();
+            if (settingsShown_)
+            {
+                ImGui::BeginDisabled(!editingAllowed_);
+                DrawRules(suite);
+                ImGui::EndDisabled();
+            }
+            else DrawResults(suite, journal);
             ApplySuiteChange();
         }
     }
@@ -342,7 +469,8 @@ bool EvaluationView::Draw(runtime::RunLog const* journal, bool canEvaluate, std:
 bool EvaluationView::DrawHeader(bool canEvaluate, std::string const& whyNot)
 {
     std::string note;
-    if (document_.Dirty())
+    bool const dirty = document_.Dirty();
+    if (dirty)
     {
         note = "Unsaved changes";
     }
@@ -350,15 +478,20 @@ bool EvaluationView::DrawHeader(bool canEvaluate, std::string const& whyNot)
     {
         note = status_;
     }
-    bool const changed = editingAllowed_ && document_.Dirty();
-    std::optional<std::size_t> const action = ViewHeader("Evaluation",
+    bool const changed = editingAllowed_ && dirty;
+    std::initializer_list<ViewAction> const actions{
+        {"Evaluate now",
+            whyNot.empty() ? "Play this suite with the trained agent. Unsaved changes are saved first." : whyNot.c_str(),
+            canEvaluate && !document_.Suites().empty()},
+        {"Revert", "Drop the unsaved changes and read the files again.", changed},
+        {"Save", "Write the suites; a suite ppokit-run would refuse is not saved.", changed, true}};
+    float width = ImGui::CalcTextSize(note.c_str()).x;
+    for (auto const& button : actions) width += ControlWidth(button.label) + ImGui::GetStyle().ItemSpacing.x;
+    bool const wrap = !note.empty() && width > ImGui::GetContentRegionAvail().x;
+    auto const action = ViewHeader("Evaluation",
         "Plays the trained agent on games it never trained on, and checks what it reaches.",
-        {{"Evaluate now",
-             whyNot.empty() ? "Play this suite with the trained agent. Unsaved changes are saved first." : whyNot.c_str(),
-             canEvaluate && !document_.Suites().empty()},
-            {"Revert", "Drop the unsaved changes and read the files again.", changed},
-            {"Save", "Write the suites; a suite ppokit-run would refuse is not saved.", changed, true}},
-        note.empty() ? nullptr : note.c_str());
+        actions, note.empty() || wrap ? nullptr : note.c_str());
+    if (wrap) MutedWrapped(note.c_str());
     if (action == std::optional<std::size_t>(1))
     {
         Revert();
@@ -395,6 +528,7 @@ void EvaluationView::DrawSuiteTabs()
             : "Runs on demand only (Evaluate now).";
         if (ToggleChip(label.c_str(), index == selected_, help.c_str()))
         {
+            historyMetric_.clear();
             selected_ = index;
         }
     }
@@ -407,11 +541,12 @@ void EvaluationView::DrawSuiteTabs()
     if (ImGui::Button(add))
     {
         selected_ = document_.Add();
+        settingsShown_ = true;
+        historyMetric_.clear();
     }
     hotspots_.addSuite = ItemCenter();
     ImGui::EndDisabled();
     ItemTooltip("Ten seeds, one episode each. Choose what an agent must reach to pass.");
-    ImGui::Spacing();
 }
 
 std::optional<editor::ExportAction> EvaluationView::DrawExportButtons(Hotspots* hotspots)
@@ -444,7 +579,6 @@ std::optional<editor::ExportAction> EvaluationView::DrawExportButtons(Hotspots* 
 
 void EvaluationView::DrawResults(editor::EditableSuite const& suite, runtime::RunLog const* journal)
 {
-    SectionHeader("Results", "latest first");
     auto const file = eval::EvaluationReportPath(checkpoints_, suite.name);
     if (file.empty())
     {
@@ -462,14 +596,17 @@ void EvaluationView::DrawResults(editor::EditableSuite const& suite, runtime::Ru
             }
         }
     }
-    DrawFixedOpponent(suite.name);
-    DrawBest(suite);
+    if (document_.Dirty()) MutedWrapped("Recorded results use the conditions in effect when the agent was tested.");
+    RefreshBest(suite.name);
     DrawSavedEvaluation(file, suite.name, campaigns.empty() ? 0 : campaigns.front()->update);
+    if (!campaigns.empty()) DrawTrainingSummary(campaigns);
+    DrawBest(suite);
+    DrawFixedOpponent(suite.name);
     if (campaigns.empty())
     {
-        if (matchSummary_.empty() && matchError_.empty() && !savedEvaluation_ && evaluationError_.empty()
+        if (matchSummary_.empty() && matchError_.empty() && !savedEvaluation_ && evaluationError_.empty() && bestError_.empty()
             && !best_ && !(historicalBest_ && historicalBest_->suite == suite.name))
-            MutedWrapped("Not played yet.");
+            StatusLine(editor::Health::Unknown, "Not played yet.", "Choose Evaluate now to run this suite.");
     }
     else
     {
@@ -501,25 +638,116 @@ void EvaluationView::DrawFixedOpponent(std::string const& suite)
         StatusLine(editor::Health::Watch, "The last match cannot be read. Evaluate again.", matchError_.c_str());
 }
 
+void EvaluationView::DrawTrainingSummary(std::vector<runtime::EvaluationRecord const*> const& campaigns)
+{
+    auto const& latest = *campaigns.front();
+    auto const& metrics = document_.Metrics();
+    auto const& gates = latest.gates;
+    auto const detail = "update " + std::to_string(latest.update) + " \xC2\xB7 " + std::to_string(latest.episodes) + " episodes";
+    auto const verdict = "During training: " + CampaignResult(latest, metrics);
+    StatusLine(gates.empty() ? editor::Health::Unknown : PassHealth(latest.passed), verdict.c_str(), detail.c_str());
+
+    // Default to the first missed condition. Measurement-only campaigns have no target.
+    auto const choices = CampaignMetrics(latest);
+    if (choices.empty()) return;
+    std::size_t selected = 0;
+    for (std::size_t i = 0; i < choices.size(); ++i)
+    {
+        if (choices[i].name == historyMetric_) { selected = i; break; }
+        if (choices[i].gate && !choices[i].gate->passed && (!choices[selected].gate || choices[selected].gate->passed))
+            selected = i;
+    }
+    if (choices.size() > 1)
+    {
+        ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, 18.F * ImGui::GetFontSize()));
+        if (ImGui::BeginCombo("##history-metric", choices[selected].name.c_str()))
+        {
+            for (std::size_t i = 0; i < choices.size(); ++i)
+            {
+                if (ImGui::Selectable(choices[i].name.c_str(), i == selected))
+                {
+                    selected = i;
+                    historyMetric_ = choices[i].name;
+                }
+                if (!choices[i].gate && !hotspots_.firstMeasurement.y) hotspots_.firstMeasurement = ItemCenter();
+            }
+            ImGui::EndCombo();
+        }
+        else hotspots_.metricSelector = ItemCenter();
+    }
+    else ImGui::TextWrapped("%s", choices[selected].name.c_str());
+    auto const& metric = choices[selected].name;
+    ExplainTerminationRate(metric);
+    auto const label = MetricLabel(metric, metrics);
+    if (!label.empty() && label != metric && FitsOnTheLine(ImGui::CalcTextSize(label.c_str()).x))
+    {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        MutedWrapped(label.c_str());
+    }
+    auto const* gate = choices[selected].gate;
+    double const value = choices[selected].value;
+    editor::Series const history = TrainingHistory(campaigns, choices[selected]);
+    bool const chart = !history.values.empty();
+    bool const sideBySide = chart && ImGui::GetContentRegionAvail().x >= 38.F * ImGui::GetFontSize();
+    if (sideBySide)
+    {
+        if (!ImGui::BeginTable("training-summary", 2, ImGuiTableFlags_BordersInnerV)) return;
+        ImGui::TableSetupColumn("Result", ImGuiTableColumnFlags_WidthStretch, 1.F);
+        ImGui::TableSetupColumn("History", ImGuiTableColumnFlags_WidthStretch, 1.8F);
+        ImGui::TableNextColumn();
+    }
+    ImGui::PushTextWrapPos(0.F);
+    TitleText(MetricText(metric, value, metrics).c_str(), 1.8F);
+    ImGui::PopTextWrapPos();
+    if (gate)
+    {
+        auto const color = HealthColor(PassHealth(gate->passed));
+        ImGui::PushStyleColor(ImGuiCol_Text, color);
+        ImGui::TextWrapped("Target %s %s", gate->comparison.c_str(), MetricText(metric, gate->threshold, metrics).c_str());
+        ImGui::PopStyleColor();
+    }
+    if (!latest.goal.empty())
+        MutedWrapped(latest.goalReached ? "Training goal reached" : "Training goal not yet reached");
+    if (sideBySide) ImGui::TableNextColumn();
+    if (chart)
+    {
+        MutedWrapped("Training history");
+        ItemTooltip("Most recent campaigns with the same conditions and episode count. Training stages can vary.");
+        if (ImPlot::BeginPlot("##training-history", ImVec2(-1.F, ImGui::GetFontSize() * 8.F),
+                ImPlotFlags_NoLegend | ImPlotFlags_NoMenus))
+        {
+            ImPlot::SetupAxes("update", nullptr, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+            bool const rate = editor::IsRateMetric(metric);
+            if (rate) ImPlot::SetupAxisFormat(ImAxis_Y1, "%.4g%%");
+            if (gate && std::isfinite(gate->threshold))
+            {
+                double const threshold = gate->threshold * (rate ? 100. : 1.);
+                double const bounds[] = {history.updates.front(), history.updates.back()};
+                double const levels[] = {threshold, threshold};
+                ImPlot::SetNextLineStyle(HealthColor(PassHealth(gate->passed)));
+                ImPlot::PlotLine("Target", bounds, levels, 2);
+            }
+            ImPlot::SetNextLineStyle(PrimaryAccent);
+            PlotCurve("Observed", history, ImPlotLineFlags_None, ImPlotMarker_Circle);
+            ImPlot::EndPlot();
+        }
+    }
+    if (sideBySide) ImGui::EndTable();
+}
+
 void EvaluationView::DrawCampaigns(std::vector<runtime::EvaluationRecord const*> const& campaigns)
 {
     bool const anyGoal = std::any_of(campaigns.begin(), campaigns.end(),
         [](runtime::EvaluationRecord const* campaign) { return !campaign->goal.empty(); });
-    std::vector<runtime::EvaluationGate> const& gates = campaigns.front()->gates;
-    int const columns = 2 + static_cast<int>(gates.size()) + (anyGoal ? 1 : 0);
-    if (ImGui::BeginTable("evaluation-campaigns", columns, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp))
+    // Keep each record's own targets, including older campaigns with different gates.
+    SectionHeader("Training campaigns", "latest first");
+    if (ImGui::BeginTable("evaluation-campaigns", anyGoal ? 4 : 3, ImGuiTableFlags_BordersInnerH))
     {
-        ImGui::TableSetupColumn("Campaign");
-        for (runtime::EvaluationGate const& gate : gates)
-        {
-            // The condition is in the header: the cells keep the values.
-            ImGui::TableSetupColumn((gate.metric + " " + gate.comparison + " " + ValueText(gate.threshold)).c_str());
-        }
-        if (anyGoal)
-        {
-            ImGui::TableSetupColumn("Goal");
-        }
-        ImGui::TableSetupColumn("Result");
+        ImGui::TableSetupColumn("Campaign", ImGuiTableColumnFlags_WidthStretch, 1.2F);
+        ImGui::TableSetupColumn("Conditions", ImGuiTableColumnFlags_WidthStretch, 2.5F);
+        if (anyGoal) ImGui::TableSetupColumn("Goal", ImGuiTableColumnFlags_WidthStretch, 0.9F);
+        ImGui::TableSetupColumn("Result", ImGuiTableColumnFlags_WidthStretch, 2.F);
         ImGui::PushStyleColor(ImGuiCol_Text, MutedText);
         ImGui::TableHeadersRow();
         ImGui::PopStyleColor();
@@ -541,49 +769,54 @@ void EvaluationView::DrawCampaigns(std::vector<runtime::EvaluationRecord const*>
     {
         allCampaignsShown_ = !allCampaignsShown_;
     }
-    ImGui::SameLine();
+    ContinueLine(ImGui::CalcTextSize("Read the results again").x);
 }
 
 void EvaluationView::DrawCampaignRow(runtime::EvaluationRecord const& campaign, bool withGoal)
 {
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
-    MonoText(("update " + std::to_string(campaign.update)).c_str(), ImGui::GetStyleColorVec4(ImGuiCol_Text));
+    ImGui::TextWrapped("update %s", std::to_string(campaign.update).c_str());
     if (best_ && best_->update == campaign.update)
     {
-        ImGui::SameLine();
+        ContinueLine(ImGui::CalcTextSize("BEST").x);
         ImGui::TextColored(PrimaryAccent, "BEST");
         ItemTooltip("The policy of this update is the BEST of the suite.");
     }
     else if (campaign.promoted)
     {
-        ImGui::SameLine();
+        ContinueLine(ImGui::CalcTextSize("was BEST").x);
         ImGui::TextColored(FaintText, "was BEST");
         ItemTooltip("This campaign made its policy the BEST; a later one replaced it.");
     }
+    ImGui::TableNextColumn();
     for (runtime::EvaluationGate const& gate : campaign.gates)
     {
-        ImGui::TableNextColumn();
-        MonoText(ValueText(gate.value).c_str(),
-            gate.passed ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : HealthColor(editor::Health::Watch));
+        ImGui::PushStyleColor(ImGuiCol_Text, gate.passed ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : HealthColor(editor::Health::Watch));
+        ImGui::TextWrapped("%s  %s  (%s %s)", gate.metric.c_str(),
+            MetricText(gate.metric, gate.value, document_.Metrics()).c_str(), gate.comparison.c_str(),
+            MetricText(gate.metric, gate.threshold, document_.Metrics()).c_str());
+        ImGui::PopStyleColor();
+        ExplainTerminationRate(gate.metric);
     }
     if (withGoal)
     {
         ImGui::TableNextColumn();
         if (!campaign.goal.empty())
         {
-            ImGui::TextColored(campaign.goalReached ? HealthColor(editor::Health::Good) : MutedText,
-                campaign.goalReached ? "reached" : "not yet");
+            ImGui::PushStyleColor(ImGuiCol_Text, campaign.goalReached ? HealthColor(editor::Health::Good) : MutedText);
+            ImGui::TextWrapped("%s", campaign.goalReached ? "reached" : "not yet");
+            ImGui::PopStyleColor();
         }
     }
     ImGui::TableNextColumn();
-    ImGui::TextColored(HealthColor(campaign.passed ? editor::Health::Good : editor::Health::Watch), "%s",
-        CampaignResult(campaign).c_str());
+    ImGui::PushStyleColor(ImGuiCol_Text, campaign.gates.empty() ? MutedText : HealthColor(PassHealth(campaign.passed)));
+    ImGui::TextWrapped("%s", CampaignResult(campaign, document_.Metrics()).c_str());
+    ImGui::PopStyleColor();
 }
 
 void EvaluationView::DrawRules(editor::EditableSuite& suite)
 {
-    DrawVerdict();
     if (!BeginRules())
     {
         return;
@@ -599,17 +832,17 @@ void EvaluationView::DrawRules(editor::EditableSuite& suite)
     RuleLabel("Name");
     char name[NameCapacity];
     std::snprintf(name, sizeof(name), "%s", suite.name.c_str());
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.F);
+    ImGui::SetNextItemWidth(std::min(ImGui::GetFontSize() * 14.F, ImGui::GetContentRegionAvail().x));
     if (ImGui::InputText("##suite-name", name, sizeof(name)))
     {
         suite.name = name;
     }
     ItemTooltip("The file is eval/<name>.json; letters, digits and '_'.");
-    ImGui::SameLine();
+    ContinueLine(ControlWidth("Duplicate"));
     // Applied by Draw at the end of the frame: the suite is still being drawn.
     if (ImGui::Button("Duplicate")) suiteChange_ = SuiteChange::Duplicate;
     ItemTooltip("A copy of this suite, under a free name.");
-    ImGui::SameLine();
+    ContinueLine(ControlWidth("Remove"));
     if (ImGui::Button("Remove")) suiteChange_ = SuiteChange::Remove;
     ItemTooltip("Remove this suite; its file is deleted at the next Save.");
     ImGui::EndTable();
@@ -617,6 +850,7 @@ void EvaluationView::DrawRules(editor::EditableSuite& suite)
 
 void EvaluationView::ApplySuiteChange()
 {
+    if (suiteChange_ != SuiteChange::None) historyMetric_.clear();
     if (suiteChange_ == SuiteChange::Duplicate)
     {
         selected_ = document_.Duplicate(selected_);
@@ -720,6 +954,11 @@ void EvaluationView::DrawConditions(FillInSentence& sentence, char const* id, st
             gate.atLeast = comparison == 0;
         }
         sentence.Number("##threshold", gate.threshold, "%.4g", 5.F);
+        if (editor::IsRateMetric(gate.metric))
+        {
+            ItemTooltip("Enter a fraction between 0 and 1, for example 0.8 for 80%.");
+            sentence.Text(("(" + MetricText(gate.metric, gate.threshold, document_.Metrics()) + ")").c_str());
+        }
         if (sentence.Button("x"))
         {
             removed = index;
@@ -830,10 +1069,10 @@ void EvaluationView::DrawRanking(editor::EditableSuite& suite)
         ImGui::PushID(static_cast<int>(index) + 1000);
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(MutedText, "%zu.", index + 1);
-        ImGui::SameLine();
+        ContinueLine(ImGui::GetFontSize() * 12.F);
         MetricCombo("##metric", rank.metric);
         ExplainTerminationRate(rank.metric);
-        ImGui::SameLine();
+        ContinueLine(ImGui::GetFontSize() * 6.F);
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.F);
         if (ImGui::BeginCombo("##prefer", rank.higher ? "higher" : "lower"))
         {
@@ -847,17 +1086,17 @@ void EvaluationView::DrawRanking(editor::EditableSuite& suite)
             }
             ImGui::EndCombo();
         }
-        ImGui::SameLine();
+        ContinueLine(ControlWidth("Up"));
         if (ImGui::Button("Up"))
         {
             Move(suite.ranking, index, -1);
         }
-        ImGui::SameLine();
+        ContinueLine(ControlWidth("Down"));
         if (ImGui::Button("Down"))
         {
             Move(suite.ranking, index, 1);
         }
-        ImGui::SameLine();
+        ContinueLine(ControlWidth("Remove"));
         if (ImGui::Button("Remove"))
         {
             removed = index;
@@ -987,15 +1226,23 @@ void EvaluationView::DrawSavedEvaluation(std::filesystem::path const& file, std:
     RefreshOrigin();
     if (origin_ == EvaluatedAgent::NotRecorded) detail += " \xC2\xB7 which agent is not recorded";
     bool const former = origin_ == EvaluatedAgent::Former;
-    StatusLine(former ? editor::Health::Unknown : (result.report.Passed() ? editor::Health::Good : editor::Health::Watch),
+    auto const& metrics = document_.Metrics();
+    StatusLine(former || result.report.gates.empty() ? editor::Health::Unknown
+                                                     : (result.report.Passed() ? editor::Health::Good : editor::Health::Watch),
         ((former ? "Former agent, evaluate again: " : "Last evaluation on demand: ")
-            + ReportResult(result.report, savedEvaluation_->hasFlags)).c_str(),
+            + ReportResult(result.report, savedEvaluation_->hasFlags, metrics)).c_str(),
         detail.c_str());
     for (auto const& gate : result.report.gates)
     {
-        std::string const line = gate.gate.metric + "  " + ValueText(gate.value) + "  ("
-            + (gate.gate.comparison == eval::Comparison::GreaterOrEqual ? ">= " : "<= ") + ValueText(gate.gate.threshold) + ")";
-        MonoText(line.c_str(), gate.passed || former ? MutedText : HealthColor(editor::Health::Watch));
+        auto const& name = gate.gate.metric;
+        std::string const target = name + "  " + (gate.gate.comparison == eval::Comparison::GreaterOrEqual ? ">= " : "<= ")
+            + MetricText(name, gate.gate.threshold, metrics);
+        ImGui::PushStyleColor(ImGuiCol_Text, former ? MutedText : HealthColor(gate.passed ? editor::Health::Good : editor::Health::Watch));
+        TitleText(MetricText(name, gate.value, metrics).c_str(), result.report.gates.size() == 1 ? 1.65F : 1.F);
+        ImGui::PopStyleColor();
+        ContinueLine(ImGui::CalcTextSize(target.c_str()).x);
+        ImGui::TextWrapped("%s", target.c_str());
+        ExplainTerminationRate(name);
     }
     DrawEpisodes(watchAvailable_ && !former && !result.report.policySha256.empty());
     ImGui::Spacing();
@@ -1095,7 +1342,6 @@ void EvaluationView::RefreshBest(std::string const& suite)
 void EvaluationView::DrawBest(editor::EditableSuite const& rules)
 {
     std::string const& suite = rules.name;
-    RefreshBest(suite);
     if (!bestError_.empty())
     {
         StatusLine(editor::Health::Watch, "The BEST policy cannot be used.", bestError_.c_str());
@@ -1118,14 +1364,14 @@ void EvaluationView::DrawBest(editor::EditableSuite const& rules)
             || std::any_of(rules.ranking.begin(), rules.ranking.end(), [&](editor::EditableRank const& rank) { return rank.metric == metric; });
     };
     std::string values = "update " + std::to_string(best_->update);
-    std::string all = "termination rate " + ValueText(best_->report.successRate);
+    std::string all = "termination rate " + MetricText("success_rate", best_->report.successRate, document_.Metrics());
     if (judged("success_rate"))
     {
         values += " \xC2\xB7 " + all;
     }
     for (eval::NamedValue const& aggregate : best_->report.aggregates)
     {
-        std::string const value = aggregate.name + " " + ValueText(aggregate.value);
+        std::string const value = aggregate.name + " " + MetricText(aggregate.name, aggregate.value, document_.Metrics());
         if (judged(aggregate.name))
         {
             values += " \xC2\xB7 " + value;

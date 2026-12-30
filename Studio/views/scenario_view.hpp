@@ -154,7 +154,7 @@ public:
     editor::CurriculumResume const& SavedCurriculum() const noexcept { return savedProgress_; }
 
 private:
-    /** @brief The curriculum ppokit-run executes: where it stands, its stages in a row, the selected stage, the link to its file. */
+    /** @brief The curriculum ppokit-run executes: progress, stage list, inspector and link to its file. */
     void DrawCommonCurriculum();
     void DrawStageCheck();
     void DrawStageTools(std::size_t index);
@@ -164,7 +164,7 @@ private:
     void CheckStageRules();
     /** @brief Reads the plan of the common curriculum the way ppokit-run does, keeping its refusal for display. */
     void ReloadCurriculumPlan();
-    /** @brief The stages as a row of buttons linked by arrows (the one training is at is marked), then the selected one. */
+    /** @brief Inspect any stage without losing the position of training. Use a picker at narrow widths. */
     void DrawCurriculumStages(std::optional<editor::CurriculumProgress> const& progress);
     /**
      * @brief One stage: its promotion rule as a sentence, then what its entry of the file sets.
@@ -191,7 +191,7 @@ private:
     /** @brief What the last Save of the curriculum answered. */
     void DrawCurriculumSaveStatus() const;
     /** @brief Where the training stands in the common curriculum: its stage and the episodes counted, or that it is completed. */
-    void DrawCurriculumProgress() const;
+    void DrawCurriculumProgress(std::optional<editor::CurriculumProgress> const& progress) const;
     /**
      * @brief What the next Train finds of the curriculum: the progress saved with the training
      *        compared with the file, or nothing when the launch does not continue it.

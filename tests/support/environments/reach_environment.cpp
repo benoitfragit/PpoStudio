@@ -179,6 +179,7 @@ public:
         }
         ++steps_;
         if (learning_ && steps_ == holdAtStep_) Hold();
+        if (!learning_ && steps_ == 1 && std::filesystem::exists(project_ / "hold-evaluation.fixture")) Hold();
         if (steps_ == failAtStep_)
         {
             throw std::runtime_error("the reach environment fails at step " + std::to_string(steps_)
