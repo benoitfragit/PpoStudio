@@ -13,6 +13,7 @@ exchange messages through it: episodes played, steps collected, results of a tri
 | Module | Folder | Its only job | Does not know |
 |---|---|---|---|
 | Episodes in parallel | `Tools/run/campaign*` | play the episodes of a suite on several threads, results in order | command line, Studio, network |
+| Copy of a project | `Tools/run/project_copy*` | copy a project and the folders beside it that it reads into one folder | command line, Studio, network |
 | Scheduling | `Distributed/scheduling` | split the work, put the results back in order, give lost work again | network, cipher, PPO |
 | Protection | `Distributed/protection` | make a channel secret and authentic | PPO, the messages |
 | Transport | `Distributed/transport` | find computers, carry whole messages | PPO, the actual cipher |
@@ -47,6 +48,10 @@ traffic and later learns the code can read it. "New code" on the worker forgets 
 The main computer sends the project and the folders beside it that it reads, as files named by their SHA-256. The worker checks
 each one, writes them in its own folder, and asks its user before the first program runs. The answer holds for this
 project and this computer until a library or a Python file changes, or for good if the user says so.
+
+The folders beside the project are those `project.json` declares, such as `"companions": ["../CloudbreakPilot"]`. Without that key, they
+are those its JSON files name with `../`, and the command says which ones it took. `sweep`, `tune`, `bench` and `check` copy a project the
+same way. A path that leads further, such as `../../Shared`, is refused with the name of the file that holds it.
 
 ## Training one model
 

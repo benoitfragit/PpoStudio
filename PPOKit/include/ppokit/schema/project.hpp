@@ -44,6 +44,11 @@
  * writes its run journal. A program finds its project from its settings file
  * (ProjectFolderOf) and then keeps its checkpoints in checkpoints/.
  *
+ * An environment may read folders beside the project, such as another project it plays with:
+ * `"companions": ["../Shared"]` names them. `sweep`, `tune`, `bench`, `check` and the other
+ * computers work on a copy of the project, which then holds them too. Without the key, the copy
+ * takes the folders its JSON files name with "../"; an empty list says that there are none.
+ *
  * The projects of the repository version their two models in the project: `"checkpoints":
  * {"training": "checkpoints/latest/training.ppokit", "policy": "checkpoints/latest/policy.ppokit"}`
  * names the LATEST, which a training resumes and overwrites, and checkpoints/best holds the
@@ -121,6 +126,11 @@ struct Project final
      *        environment as configured; the curriculum file and its stages are kept.
      */
     bool curriculumEnabled = true;
+    /**
+     * @brief The folders beside the project that its environment reads ("companions"), e.g.
+     *        "../Shared"; nothing when project.json does not say: a copy then looks for them.
+     */
+    std::optional<std::vector<std::string>> companions;
     /** @brief Config file used by a native learner in place of training.json. */
     std::string learnerSettings;
     /**

@@ -12,7 +12,7 @@
  * journal,
  * `sweep` starts this same program (train, then eval) on generated copies of the project, at
  * most `--parallel` at once. The source project is never written. See
- * guides/training-stability.md on the website. CopyProject, the copy of a project, is shared with `bench`.
+ * guides/training-stability.md on the website. The copy of a project is that of project_copy.hpp.
  */
 #include "ppokit_run_tools.hpp"
 #include "onnx_exchange.hpp"
@@ -645,232 +645,6 @@ std::vector<Variant> ReadVariants(Json const& root, char const* key, char const*
     return variants;
 }
 
-/** @brief `path` made absolute and canonical, without a trailing separator. */
-fs::path Canonical(fs::path const& path)
-{
-    fs::path result = fs::weakly_canonical(fs::absolute(path)).lexically_normal();
-    return !result.has_filename() && result.has_parent_path() ? result.parent_path() : result;
-}
-
-/** @brief True when `path` is `folder` or lies below it. */
-bool Within(fs::path const& path, fs::path const& folder)
-{
-    fs::path const inner = Canonical(path);
-    fs::path const outer = Canonical(folder);
-    auto const [end, unused] = std::mismatch(outer.begin(), outer.end(), inner.begin(), inner.end());
-    (void)unused;
-    return end == outer.end();
-}
-
-/** @brief True when `path` lies in one of `folders` (Within). */
-bool WithinAny(fs::path const& path, std::vector<fs::path> const& folders)
-{
-    return std::any_of(folders.begin(), folders.end(), [&](fs::path const& folder) { return Within(path, folder); });
-}
-
-/**
- * @brief Copies the content of the folder `from` into the new folder `to` as regular files and
- *        folders: a symbolic link (or a junction) is copied as what it points to, never as a
- *        link, so that nothing written in the copy can reach the original.
- * @details A link to nothing is left out, with a note: an editor's lock file (`.#task.json`)
- * is one, and no run reads it (RequireNamedFiles refused the copy before if one did).
- * @param excluded Canonical folders left out, whatever path reaches them.
- * @param copying Canonical folders being copied, `from` last: a link to one of them, or to a
- *        folder above one, would copy it into itself.
- * @throws std::runtime_error for such a loop, or an entry that is neither a file nor a folder.
- */
-void CopyResolved(fs::path const& from, fs::path const& to, std::vector<fs::path> const& excluded,
-    std::vector<fs::path>& copying)
-{
-    fs::create_directory(to);
-    for (fs::directory_entry const& entry : fs::directory_iterator(from))
-    {
-        fs::file_status const status = fs::status(entry.path());
-        if (!fs::exists(status))
-        {
-            std::cout << "Note: " << entry.path().string() << " is a link to nothing; the copy leaves it out." << std::endl;
-            continue;
-        }
-        fs::path const source = Canonical(entry.path());
-        if (WithinAny(source, excluded)) continue;
-        fs::path const target = to / entry.path().filename();
-        if (fs::is_regular_file(status))
-        {
-            fs::copy_file(source, target);
-        }
-        else if (fs::is_directory(status))
-        {
-            auto const holds = [&](fs::path const& folder) { return Within(folder, source); };
-            if (std::any_of(copying.begin(), copying.end(), holds))
-            {
-                throw std::runtime_error(entry.path().string() + " is a link back to a folder being copied (a loop): "
-                    + "a copy of the project cannot hold it; remove the link or point it elsewhere");
-            }
-            copying.push_back(source);
-            CopyResolved(source, target, excluded, copying);
-            copying.pop_back();
-        }
-        else
-        {
-            throw std::runtime_error(entry.path().string() + " is neither a file nor a folder: a copy of the project cannot hold it");
-        }
-    }
-}
-
-/** @brief A file project.json names that the runs of a copy read, and the key that names it. */
-struct NamedFile final
-{
-    std::string key;
-    /** @brief The file, relative to the project and lexically normal. */
-    fs::path path;
-};
-
-/**
- * @brief The files of the project that project.json names and its runs read: the environment
- *        and network libraries (each file schema::LocalLibraryFiles tries), the program's
- *        settings, the native learner's settings and the curriculum.
- * @details A path that climbs out of the project is not the copy's to hold: it is left out
- * here. The program itself is not listed: the runs of sweep, tune and bench train with
- * ppokit-run, never with it.
- */
-std::vector<NamedFile> FilesNamedBy(schema::Project const& project)
-{
-    std::vector<NamedFile> named;
-    auto const add = [&named](char const* key, fs::path const& relative) {
-        fs::path const normal = relative.lexically_normal();
-        if (normal.empty() || normal.is_absolute() || *normal.begin() == "..") return;
-        named.push_back({key, normal});
-    };
-    for (auto const& [key, name] : {std::pair<char const*, std::string const*>{"libraries.environment",
-                                        &project.environmentLibrary},
-             {"libraries.network", &project.networkLibrary}})
-    {
-        for (fs::path const& file : schema::LocalLibraryFiles(project, *name)) add(key, file.lexically_relative(project.root));
-    }
-    add("settings", project.settings);
-    add("learnerSettings", project.learnerSettings);
-    add("externalCurriculum", project.externalCurriculum);
-    return named;
-}
-
-/** @brief Whether `name` starts with `prefix`. */
-bool StartsWith(std::string const& name, std::string_view prefix) noexcept
-{
-    return name.compare(0, prefix.size(), prefix) == 0;
-}
-
-/** @brief Whether a folder name is that of a build tree: `build`, `build-*`, `build_*` or `cmake-build-*`. */
-bool IsBuildTreeName(std::string const& name) noexcept
-{
-    return name == "build" || StartsWith(name, "build-") || StartsWith(name, "build_") || StartsWith(name, "cmake-build-");
-}
-
-/**
- * @brief Whether an entry at the top of a project is a folder its copies leave out, unless
- *        project.json names a file in it: hidden (version control: .git, .svn, .hg; editors:
- *        .vs, .idea...) or a build tree (IsBuildTreeName). No run reads them otherwise, and a
- *        repository or a build tree can weigh gigabytes.
- */
-bool LeftOutOfCopies(fs::directory_entry const& entry)
-{
-    std::error_code error;
-    if (!entry.is_directory(error)) return false;
-    std::string const name = entry.path().filename().string();
-    return (!name.empty() && name.front() == '.') || IsBuildTreeName(name);
-}
-
-/**
- * @brief The folders a copy of `source` into `target` leaves out, canonical: its checkpoints,
- *        the copy itself, and the folders at its top LeftOutOfCopies names, but for those that
- *        hold a file of `named` (whatever path or link leads to it).
- */
-std::vector<fs::path> LeftOut(schema::Project const& source, fs::path const& target, std::vector<NamedFile> const& named)
-{
-    std::vector<fs::path> needed;
-    for (NamedFile const& file : named)
-    {
-        std::error_code missing;
-        if (fs::exists(source.root / file.path, missing)) needed.push_back(Canonical(source.root / file.path));
-    }
-    std::vector<fs::path> excluded{Canonical(source.Checkpoints()), Canonical(target)};
-    for (fs::directory_entry const& entry : fs::directory_iterator(source.root))
-    {
-        if (!LeftOutOfCopies(entry)) continue;
-        fs::path const folder = Canonical(entry.path());
-        auto const inside = [&folder](fs::path const& file) { return Within(file, folder); };
-        if (std::none_of(needed.begin(), needed.end(), inside)) excluded.push_back(folder);
-    }
-    return excluded;
-}
-
-/** @brief The first link to nothing on the way from `root` to `root / relative`, that file included; empty when none. */
-fs::path DanglingLinkOn(fs::path const& root, fs::path const& relative)
-{
-    fs::path walked = root;
-    for (fs::path const& part : relative)
-    {
-        walked /= part;
-        std::error_code error;
-        if (fs::is_symlink(fs::symlink_status(walked, error)) && !fs::exists(walked, error)) return walked;
-    }
-    return {};
-}
-
-/**
- * @brief Refuses, before anything is copied, a copy that would lack a file project.json
- *        names: one reached through a link to nothing, or one in a folder the copy leaves out
- *        (`excluded`: the checkpoints folder).
- * @throws std::runtime_error naming the key of project.json.
- */
-void RequireNamedFiles(fs::path const& root, std::vector<NamedFile> const& named, std::vector<fs::path> const& excluded)
-{
-    for (NamedFile const& file : named)
-    {
-        std::string const what = "project.json \"" + file.key + "\" names " + file.path.generic_string();
-        fs::path const dangling = DanglingLinkOn(root, file.path);
-        if (!dangling.empty())
-        {
-            throw std::runtime_error(what + ", but " + dangling.string() + " is a link to nothing: a copy of the "
-                + "project cannot hold it; restore what it points to, or change the path");
-        }
-        std::error_code missing;
-        if (fs::exists(root / file.path, missing) && WithinAny(root / file.path, excluded))
-        {
-            throw std::runtime_error(what + ", which lies in a folder every copy of the project leaves out (its "
-                + "checkpoints): the runs could not read it; move it elsewhere in the project");
-        }
-    }
-}
-
-/**
- * @brief Refuses a throw-away copy of a project whose trainings or evaluations would write
- *        outside it: its checkpoints folder, training checkpoint, policies, journal and
- *        curriculum progress must all resolve inside the copy.
- * @details project.json names them relative to the project; one that climbs out with ".."
- * (or a root without drive on Windows) would write into whatever lies there from the copy,
- * the original project included.
- * @throws std::runtime_error naming the key of project.json.
- */
-void RequireWritesInside(schema::Project const& copy)
-{
-    std::vector<std::pair<char const*, fs::path>> written{{"checkpoints.root", copy.Checkpoints()},
-        {"checkpoints.training", copy.LatestCheckpoint()}, {"checkpoints.policy", copy.Policy()},
-        {"checkpoints.training_policy", copy.TrainingPolicy()}, {"journal", copy.Journal()}};
-    if (!copy.externalCurriculumProgress.empty())
-    {
-        written.emplace_back("externalCurriculumProgress", copy.root / copy.externalCurriculumProgress);
-    }
-    for (auto const& [key, path] : written)
-    {
-        if (!Within(path, copy.root))
-        {
-            throw std::runtime_error(std::string("project.json \"") + key + "\" leads outside the project ("
-                + path.lexically_relative(copy.root).generic_string() + "): a copy of it would write outside "
-                + "itself, into the original or the other runs; keep the files of a run inside the project folder");
-        }
-    }
-}
-
 /** @brief Folder of the base snapshot in the output of a sweep, as in the folder of a search. */
 constexpr char const* BaseFolderName = editor::TuneBaseFolderName;
 
@@ -904,7 +678,7 @@ public:
         fs::remove_all(partial_);
         try
         {
-            (void)CopyProject(project, partial_);
+            std::cout << CopyProject(project, partial_).notes << std::flush;
         }
         catch (...)
         {
@@ -1190,7 +964,8 @@ struct SweepRun final
     std::string name;
     fs::path folder;
 
-    fs::path Project() const { return folder / "project"; }
+    /** @brief Folder of the copy the run trains: the project itself, or the project and its companions (ProjectIn). */
+    fs::path Copy() const { return folder / "project"; }
     fs::path Result() const { return folder / "result.json"; }
     fs::path Log() const { return folder / "run.log"; }
 };
@@ -1207,17 +982,17 @@ Json RunRequest(SweepSpec const& spec, SweepRun const& run)
 
 /**
  * @brief Makes the throw-away copy of the project a run of a sweep or a search trains:
- *        `run.Project()`, a copy of the base snapshot (CopyProject), with the run's overrides
+ *        `run.Copy()`, a copy of the base snapshot (CopyProject), with the run's overrides
  *        applied to its training.json and task.json.
- * @param base The base snapshot of the sweep or the search (StagedSnapshot).
+ * @param base The project in the base snapshot of the sweep or the search (StagedSnapshot, ProjectIn).
  * @throws std::runtime_error when the project cannot be copied that way; the original is
  *         never written.
  */
 void PrepareCopy(fs::path const& base, SweepRun const& run)
 {
-    fs::path const target = run.Project();
+    fs::path const target = run.Copy();
     fs::remove_all(target);
-    schema::Project const copy = CopyProject(base, target);
+    schema::Project const copy = CopyProject(base, target).loaded;
     Json training = ReadJson(copy.Training());
     Json& settings = training[SettingsSection(training)];
     for (auto const& item : run.settings->values.items())
@@ -1293,7 +1068,7 @@ int RunLogged(fs::path const& program, std::vector<std::string> const& arguments
  * (ReadTrainingEnd). One that ended before the budget because its curriculum completed is
  * evaluated there and marked "curriculum_completed"; one that ended before it otherwise (a
  * time limit) is not evaluated, and Summarize counts it as failed.
- * @param base The base snapshot of the sweep (StagedSnapshot).
+ * @param base The project in the base snapshot of the sweep (StagedSnapshot, ProjectIn).
  */
 void Execute(fs::path const& self, fs::path const& base, SweepSpec const& spec, SweepRun const& run)
 {
@@ -1301,7 +1076,7 @@ void Execute(fs::path const& self, fs::path const& base, SweepSpec const& spec, 
     fs::remove(run.Log());
     PrepareCopy(base, run);
     auto const started = std::chrono::steady_clock::now();
-    std::string const copy = run.Project().string();
+    std::string const copy = ProjectIn(run.Copy(), base).string();
     std::vector<std::string> arguments{"train", "--project", copy, "--fresh", "--updates", std::to_string(spec.updates),
         "--threads", std::to_string(spec.threads)};
     if (!spec.RanksSpeed()) arguments.insert(arguments.end(), {"--evaluate-every", "1000000000"});
@@ -1310,7 +1085,7 @@ void Execute(fs::path const& self, fs::path const& base, SweepSpec const& spec, 
     double const seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     Json result{{"run", run.name}, {"settings", run.settings->name}, {"weights", run.weights->name},
         {"seed", run.seed}, {"request", RunRequest(spec, run)}, {"train_exit", trained}, {"train_seconds", seconds}};
-    schema::Project const copied = schema::LoadProject(run.Project());
+    schema::Project const copied = schema::LoadProject(copy);
     if (trained == 0)
     {
         TrainingEnd const end = ReadTrainingEnd(copied);
@@ -1457,7 +1232,7 @@ bool SameContent(fs::path const& left, fs::path const& right)
  */
 std::string ChangedSince(fs::path const& base, fs::path const& project, std::string const& suite)
 {
-    schema::Project const kept = schema::LoadProject(base);
+    schema::Project const kept = schema::LoadProject(ProjectIn(base, project));
     schema::Project const current = schema::LoadProject(project);
     if (kept.name != current.name)
     {
@@ -1488,6 +1263,25 @@ std::string ChangedSince(fs::path const& base, fs::path const& project, std::str
         }
     };
     if (identity(kept) != identity(current)) add("the suite '" + suite + "'");
+    if (kept.root == base) return changed;
+    // With companions, the snapshot holds a folder for each: every file of it was read from the one beside the project.
+    fs::path const beside = fs::canonical(current.root).parent_path();
+    for (fs::directory_entry const& companion : fs::directory_iterator(base))
+    {
+        if (companion.path() == kept.root) continue;
+        auto const differs = [&](fs::path const& file) {
+            fs::path const now = beside / file.lexically_relative(base);
+            std::error_code missing;
+            return !fs::is_regular_file(now, missing) || !SameContent(now, file);
+        };
+        bool other = companion.is_regular_file() && differs(companion.path());
+        if (companion.is_directory())
+        {
+            for (fs::directory_entry const& entry : fs::recursive_directory_iterator(companion))
+                other = other || (entry.is_regular_file() && differs(entry.path()));
+        }
+        if (other) add("../" + companion.path().filename().generic_string());
+    }
     return changed;
 }
 
@@ -1824,7 +1618,7 @@ int Sweep(int argc, char** argv)
     // The runs copy the snapshot, not the project: a resumed sweep that times its runs asks the snapshot.
     bool const keepsSnapshot = resume && fs::is_directory(base);
     if (!keepsSnapshot) RequireBuilt(schema::LoadProject(project));
-    try { ResolveRanking(keepsSnapshot && spec.RanksSpeed() ? base : project, spec); }
+    try { ResolveRanking(keepsSnapshot && spec.RanksSpeed() ? ProjectIn(base, project) : project, spec); }
     catch (std::exception const& error)
     {
         if (!keepsSnapshot || !spec.RanksSpeed()) throw;
@@ -1892,6 +1686,7 @@ int Sweep(int argc, char** argv)
         std::cout << "  The project changed since this sweep started (" << changed << "): every run, new ones included, "
                      "uses the copy made then. Choose another \"output\" to sweep the project as it is now.\n";
     }
+    fs::path const copied = ProjectIn(base, project);
     std::size_t next = 0;
     std::vector<std::string> failures;
     std::mutex lock;
@@ -1907,7 +1702,7 @@ int Sweep(int argc, char** argv)
             }
             try
             {
-                Execute(self, base, spec, *run);
+                Execute(self, copied, spec, *run);
                 std::lock_guard<std::mutex> guard(lock);
                 std::cout << "  done  " << run->name << std::endl;
             }
@@ -2037,7 +1832,7 @@ void RequireEndedByItself(int exitCode, char const* what)
  * limit), which is not evaluated and whose `stoppedAt` says where it stopped. One whose
  * curriculum completed before `updates` is evaluated there, `curriculumCompletedAt` noting
  * it.
- * @param base The base snapshot of the search, which the first rung copies (PrepareCopy).
+ * @param base The project in the base snapshot of the search, which the first rung copies (PrepareCopy).
  * @throws std::runtime_error when the run cannot be carried out for a reason outside its
  *         training (its copy, a file of the search, a program ended by the system): that is
  *         no result of its settings.
@@ -2053,7 +1848,7 @@ editor::TuneSeedScore ExecuteTuneRun(fs::path const& self, fs::path const& base,
         fs::remove(run.Log());
         PrepareCopy(base, run);
     }
-    std::string const copy = run.Project().string();
+    std::string const copy = ProjectIn(run.Copy(), base).string();
     int const trained = RunLogged(self,
         {"train", "--project", copy, first ? "--fresh" : "--resume", "--until-update", std::to_string(updates),
             "--threads", TuneTrainThreads, "--evaluate-every", NoTrainingCampaign},
@@ -2063,7 +1858,7 @@ editor::TuneSeedScore ExecuteTuneRun(fs::path const& self, fs::path const& base,
     {
         return score;
     }
-    schema::Project const copied = schema::LoadProject(run.Project());
+    schema::Project const copied = schema::LoadProject(copy);
     TrainingEnd const end = ReadTrainingEnd(copied);
     if (StoppedShort(end, updates))
     {
@@ -2453,7 +2248,7 @@ int Tune(int argc, char** argv)
     StagedSnapshot snapshot(folder, baseFolder);
     ClearSearchFolder(tuneFolder, PartialSnapshotOf(baseFolder));
     snapshot.Place();
-    schema::Project const base = schema::LoadProject(baseFolder);
+    schema::Project const base = schema::LoadProject(ProjectIn(baseFolder, folder));
     TuneSubject const subject = ReadTuneSubject(base, options);
     TuneRanking const& ranking = subject.ranking;
     std::vector<editor::TuneCandidate> const& candidates = subject.candidates;
@@ -2483,7 +2278,7 @@ int Tune(int argc, char** argv)
     bool written = true;
     for (std::size_t rung = 0; rung < search.document.rungUpdates.size(); ++rung)
     {
-        fs::path const unscored = RunRung(search, rung, self, baseFolder, ranking, options.parallel);
+        fs::path const unscored = RunRung(search, rung, self, base.root, ranking, options.parallel);
         written = UpdateTuneSummary(summary, search.document);
         if (!unscored.empty())
         {
@@ -2826,13 +2621,13 @@ int Check(int argc, char** argv)
     {
         fs::path const folder = fs::current_path();
         if (!fs::equivalent(folder.parent_path(), fs::temp_directory_path())
-            || !StartsWith(folder.filename().string(), "ppokit.check.") || !fs::is_empty(folder))
+            || folder.filename().string().rfind("ppokit.check.", 0) != 0 || !fs::is_empty(folder))
             throw ToolUsageError("check takes --project DIR");
         editor::EnvironmentReport report;
         try
         {
             RequireBuilt(schema::LoadProject(project));
-            report = CheckEnvironment(CopyProject(project, folder / "game"), folder / editor::EnvironmentCheck::PlayingMarker);
+            report = CheckEnvironment(CopyProject(project, folder / "game").loaded, folder / editor::EnvironmentCheck::PlayingMarker);
         }
         catch (std::exception const& error)
         {
@@ -2882,26 +2677,6 @@ int Demonstrations(int argc, char** argv)
 }
 
 } // namespace
-
-schema::Project CopyProject(fs::path const& project, fs::path const& target)
-{
-    schema::Project const source = schema::LoadProject(project);
-    std::vector<NamedFile> const named = FilesNamedBy(source);
-    std::vector<fs::path> const excluded = LeftOut(source, target, named);
-    RequireNamedFiles(source.root, named, excluded);
-    fs::create_directories(target);
-    std::vector<fs::path> copying{Canonical(source.root)};
-    CopyResolved(copying.front(), target, excluded, copying);
-    schema::Project copy = schema::LoadProject(source.manifestName.empty() ? target : target / source.manifestName);
-    RequireWritesInside(copy);
-    // A copy leaves the .venv of the project out: its game still runs with that Python.
-    if (environment::IsPythonGame(source.environmentLibrary))
-    {
-        std::filesystem::path const python = environment::FindPython(source.root);
-        if (!python.empty()) environment::UsePython(python);
-    }
-    return copy;
-}
 
 void RequireBuilt(schema::Project const& project)
 {

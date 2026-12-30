@@ -6281,6 +6281,60 @@ void CopiesKeepWhatProjectJsonNames(fs::path const& root)
 }
 
 /**
+ * @brief A project that plays with the one beside it, which reads it back, is swept, searched,
+ *        checked and benched on private copies of both; the originals are never written.
+ */
+void CompanionsAreCopiedToo(fs::path const& root)
+{
+    fs::path const folder = root / "companions";
+    fs::path const project = MakeProject(folder / "Mission", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    fs::path const pilot = MakeProject(folder / "Pilot", 100.0);
+    fs::create_directories(project / "config");
+    fs::create_directories(pilot / "config");
+    WriteJson(project / "config" / "control.json",
+        Json{{"pilot", {{"project", "../Pilot"}, {"policy", "checkpoints/policy.ppokit"}}}});
+    WriteJson(pilot / "config" / "pilot.json", Json{{"game", "../Mission"}});
+    Outcome const flown = Run("train --updates 1 --fresh --project \"" + pilot.string() + "\"");
+    Check(flown.code == 0, "the companion trains by itself: " + flown.output);
+    // The game refuses to start when one is missing: the copy has what the original has.
+    WriteText(project / "read-files.fixture", "../Pilot/config/pilot.json\n../Pilot/checkpoints/policy.ppokit\n"
+                                              "../Pilot/../Mission/training.json\n");
+    auto const before = Snapshot(folder);
+    std::string const at = " --project \"" + project.string() + "\"";
+    std::string const found = "config/control.json reads ../Pilot, beside the project";
+
+    Outcome const bench = Run("bench --updates 1 --threads 1" + at);
+    Check(bench.code == 0 && Contains(bench.output, found), "bench copies the companion, and says so: " + bench.output);
+    Outcome const checked = Run("check" + at);
+    Check(!Contains(checked.output, "does not find"), "check plays a copy that has its companion: " + checked.output);
+
+    fs::path const spec = root / "companions.json";
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1, 2}}, {"suite", "smoke"},
+                        {"rank_by", "mean_return"}, {"settings", Json::array({{{"name", "slow"}, {"ppo", {{"clip", 0.1}}}}})}});
+    std::string const sweep = "sweep --parallel 2 --spec \"" + spec.string() + "\"" + at;
+    Outcome const swept = Run(sweep);
+    fs::path const output = root / "companions.sweep";
+    fs::path const run = output / "slow__base__seed1" / "project";
+    Check(swept.code == 0 && Contains(swept.output, found) && fs::exists(output / "base" / "Pilot" / "project.json")
+            && fs::exists(run / "Mission" / "checkpoints" / "policy.ppokit") && fs::exists(run / "Pilot" / "checkpoints" / "policy.ppokit")
+            && !fs::exists(run / "Pilot" / "checkpoints" / "latest.ppokit"),
+        "sweep: every run has its own copy of both projects: " + swept.output);
+    Check(Snapshot(folder) == before, "neither project is written by the bench, the check and the sweep");
+    WriteJson(pilot / "config" / "pilot.json", Json{{"game", "../Mission"}, {"gain", 2}});
+    fs::remove(output / "slow__base__seed2" / "result.json");
+    Outcome const resumed = Run(sweep + " --resume");
+    Check(resumed.code == 0 && Contains(resumed.output, "changed since this sweep started (../Pilot)"),
+        "sweep: a companion that changed is told, and the sweep goes on with its own: " + resumed.output);
+
+    Outcome const searched = Run("tune --budget-updates 1 --seeds 2 --parallel 4" + at);
+    Check(searched.code == 0 && fs::exists(project / "checkpoints" / "tune" / "base" / "Pilot" / "project.json"),
+        "tune: the search runs on copies of both projects: " + searched.output);
+    Outcome const applied = Run("tune --apply" + at);
+    Check(!Contains(applied.output, "changed since the search"), "tune: the search still answers for the project: " + applied.output);
+}
+
+/**
  * @brief A link to nothing that no run reads (an editor's lock file such as `.#task.json`) is
  *        left out of the copies with a note; one that project.json names is refused, named.
  */
@@ -6584,6 +6638,7 @@ int main()
         SweepsReadTheReachedUpdateOfAnyNetwork(root);
         CopiesKeepWhatProjectJsonNames(root);
         CopiesSkipLinksToNothing(root);
+        CompanionsAreCopiedToo(root);
         RefusedSearchKeepsTheFormer(root);
         InfrastructureFailuresStopTheSearch(root);
         SearchesHoldTheirFolder(root);

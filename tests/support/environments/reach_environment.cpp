@@ -122,6 +122,13 @@ public:
         {
             throw std::runtime_error("the reach environment refuses to start (refuse-creation.fixture)");
         }
+        // Lets a test see that a copy leads to the files a game reads beside its project: one path a line.
+        std::ifstream needed(project / "read-files.fixture");
+        for (std::string file; std::getline(needed, file);)
+        {
+            if (!std::filesystem::is_regular_file(project / file))
+                throw std::runtime_error("the reach environment does not find " + file + " (read-files.fixture)");
+        }
         // Lets a test see how ppokit-run reports an environment that fails during a step.
 #if defined(PPOKIT_TEST_SERIAL_INSTANCES)
         // Lets a test read the order in which ppokit-run calls instances that take turns.

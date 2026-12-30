@@ -20,6 +20,11 @@ target_compile_definitions(PPOKitCampaignPlayerTests PRIVATE
     PPOKIT_REACH_SERIAL_ENVIRONMENT="$<TARGET_FILE:reach_serial_environment>"
     PPOKIT_SHARED_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>")
 add_test(NAME PPOKitCampaignPlayerTests COMMAND PPOKitCampaignPlayerTests)
+# The copy of a project, with the folders beside it that it reads.
+add_executable(PPOKitProjectCopyTests run/project_copy_tests.cpp "${_run}/project_copy.cpp")
+target_include_directories(PPOKitProjectCopyTests PRIVATE "${_run}")
+target_link_libraries(PPOKitProjectCopyTests PRIVATE PPOKit::Schema PPOKit::Network nlohmann_json::nlohmann_json)
+add_test(NAME PPOKitProjectCopyTests COMMAND PPOKitProjectCopyTests)
 # The shadow against the network DLL (PPO: reach; MAPPO: team_graph and team_line_graph).
 add_executable(PPOKitXrayProbeTests run/xray_probe_tests.cpp)
 add_dependencies(PPOKitXrayProbeTests generate_reach)

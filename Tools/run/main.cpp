@@ -4191,7 +4191,9 @@ public:
         try
         {
             // The runs of the project stay where they are: the bench starts from nothing.
-            (void)tools::CopyProject(project, folder_);
+            tools::PackedProject const copy = tools::CopyProject(project, folder_);
+            std::cout << copy.notes << std::flush;
+            project_ = copy.loaded.root;
         }
         catch (...)
         {
@@ -4203,7 +4205,8 @@ public:
     ProjectCopy(ProjectCopy const&) = delete;
     ProjectCopy& operator=(ProjectCopy const&) = delete;
 
-    fs::path const& Folder() const noexcept { return folder_; }
+    /** @brief The copied project, in the folder this removes. */
+    fs::path const& Project() const noexcept { return project_; }
 
 private:
     void Remove() noexcept
@@ -4213,6 +4216,7 @@ private:
     }
 
     fs::path folder_;
+    fs::path project_;
 };
 
 /** @brief What bench prints on standard error when the first stop signal arrives. */
@@ -4489,7 +4493,7 @@ int main(int argc, char** argv)
             // Installed before the copy, destroyed after it: a signal never leaves the copy behind.
             tools::StopSignals const stopSignals(BenchStopNotice);
             ProjectCopy const copy(source);
-            options.project = copy.Folder();
+            options.project = copy.Project();
             RunSetup const setup = Prepare(options);
             try
             {
