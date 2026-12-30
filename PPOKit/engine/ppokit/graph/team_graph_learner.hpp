@@ -69,6 +69,10 @@
 #include <string>
 #include <vector>
 
+namespace ppokit::collection {
+class TeamExchange;
+}
+
 namespace ppokit::graph {
 
 /** @brief The PPO settings of a hosted MAPPO update, from a learner's settings. */
@@ -162,6 +166,9 @@ public:
             critic[teamOffset_] = teamFraction;
         }
     }
+
+    /** @brief Where a row of the critic input holds the actor block of its own agent. */
+    std::size_t OwnOffset() const noexcept { return ownOffset_; }
 
 private:
     static float InverseOf(std::size_t living) noexcept
@@ -260,6 +267,15 @@ public:
     std::uint64_t Updates() const noexcept { return updates_; }
 
     /**
+     * @brief The actions of each environment are drawn from a generator of its own from now on, made
+     *        from the seed, the updates and the environment (ppokit/graph/environment_random.hpp).
+     *        Before the first decision.
+     */
+    void DrawPerEnvironment() { random_.Environments().Derive(seed_, updates_, environments_); }
+    /** @brief The generators of the environments; none without DrawPerEnvironment. */
+    EnvironmentGenerators const& EnvironmentRandom() const noexcept { return random_.Environments(); }
+
+    /**
      * @brief Threads the passes of the following updates may share their rows between
      *        (ppokit/graph/parallel.hpp); null, as after construction, for the calling thread alone.
      * @details They change the time an update takes and nothing it computes. They start at
@@ -290,6 +306,9 @@ public:
         trainer_.SetDiagnostics(nullptr);
         diagnostics_ = diagnostics;
     }
+    /** @brief Observe only records from now on, and a full rollout waits: for a learner that plays for another one. */
+    void HoldRollout() noexcept { trainer_.HoldRollout(); }
+    bool RolloutFull() const noexcept { return trainer_.RolloutFull(); }
     /** @brief True between two rollouts: nothing collected, nothing pending (save, evaluate). */
     bool AtUpdateBoundary() const noexcept { return trainer_.AtUpdateBoundary(); }
     /**
@@ -336,6 +355,10 @@ public:
             ActMeans(observations, available, actions);
             return;
         }
+        if (trainer_.RolloutFull())
+        {
+            throw std::logic_error("PPOKit team learner: the rollout is full, update first");
+        }
         for (std::size_t environment = 0; environment < environments_; ++environment)
         {
             if (episodeStarts_[environment])
@@ -353,11 +376,9 @@ public:
         {
             presence_[row] = PresenceOf(row);
         }
-        if (diagnostics_ && trainer_.AtUpdateBoundary())
+        if (trainer_.AtUpdateBoundary())
         {
-            bool const due = diagnostics_->Due(updates_);
-            if (due) diagnostics_->Begin();
-            trainer_.SetDiagnostics(due ? diagnostics_ : nullptr);
+            ScheduleDiagnostics();
         }
         trainer_.ChooseActionsFromMeans(observationRows_.data(), means_.data(), criticRows_.data(), presence_.data(),
             ActionStorage(actions));
@@ -406,10 +427,26 @@ public:
         }
         if (updated)
         {
-            ++updates_;
-            AdaptActorLearningRate();
+            CountUpdate();
         }
         return updated;
+    }
+
+    /**
+     * @brief The update of a rollout whose steps were collected elsewhere
+     *        (ppokit/collection/team_exchange.hpp): what Observe does once the last step fills it.
+     * @throws std::logic_error when the rollout is not full; std::runtime_error when the update
+     *         fails: it is then undone (UpdateFailed).
+     */
+    void Update()
+    {
+        if (!trainer_.RolloutFull())
+        {
+            throw std::logic_error("PPOKit team learner: an update requires a full rollout");
+        }
+        ReplayDecisions();
+        UpdateGuarded([this] { trainer_.UpdateFull(); });
+        CountUpdate();
     }
 
     /**
@@ -540,6 +577,9 @@ public:
     }
 
 private:
+    /** @brief Shares the environments of a rollout between learners: it reads and fills what follows. */
+    friend class collection::TeamExchange;
+
     /** @brief The agent capacity of a team task whose graphs build the critic input. */
     static std::size_t RequireTeam(schema::TaskSchema const& task, schema::BlockGraphSchema const& graphs)
     {
@@ -665,29 +705,36 @@ private:
         }
     }
 
-    /**
-     * @brief Gives the step to the trainer, which updates when it fills the rollout.
-     * @details The update shuffles with the learner's generator. When it fails, the trainer
-     * undoes the models and this puts the generator back where the update found it, so that
-     * the learner in memory is as before the call (consistent with the rollout it keeps).
-     * After an update, it keeps a copy of the generator for the save after a failure.
-     * @return True when an update was made.
-     */
+    /** @brief Gives the step to the trainer, which updates when it fills the rollout. @return True when it did. */
     bool ObserveStep()
     {
         bool const fillsRollout = trainer_.CollectedTeamSteps() + 1 == trainer_.TeamSteps();
-        if (!fillsRollout)
+        if (!fillsRollout || trainer_.HoldsRollout())
         {
             return trainer_.Observe(criticRows_.data(), rewards_.data(), ends_.data());
         }
+        bool updated = false;
+        UpdateGuarded([this, &updated] { updated = trainer_.Observe(criticRows_.data(), rewards_.data(), ends_.data()); });
+        return updated;
+    }
+
+    /**
+     * @brief Runs an update of the trainer (`update`): its passes may share their rows between the learner's threads.
+     * @details The update shuffles with the learner's generator. When it fails, the trainer
+     * undoes the models and this puts the generator back where the update found it, so that
+     * the learner in memory is as before the call (consistent with the rollout it keeps).
+     * After an update, it keeps a copy of the generators for the save after a failure.
+     */
+    template<typename Body>
+    void UpdateGuarded(Body&& update)
+    {
         std::mt19937 const generatorBefore = random_.Engine();
-        // This step runs the update: its passes may share their rows between the learner's threads.
         ParallelScope const threads(parallel_);
         try
         {
-            bool const updated = trainer_.Observe(criticRows_.data(), rewards_.data(), ends_.data());
+            update();
             randomAtLastUpdate_ = random_.Engine();
-            return updated;
+            random_.Environments().MarkUpdate();
         }
         catch (...)
         {
@@ -696,6 +743,69 @@ private:
                 random_.Engine() = generatorBefore;
             }
             throw;
+        }
+    }
+
+    /** @brief After an update: its number, and the learning rate of the next one. */
+    void CountUpdate()
+    {
+        ++updates_;
+        AdaptActorLearningRate();
+    }
+
+    /** @brief Before the first step of a rollout: whether the diagnostics follow it. */
+    void ScheduleDiagnostics()
+    {
+        if (diagnostics_ == nullptr)
+        {
+            return;
+        }
+        bool const due = diagnostics_->Due(updates_);
+        if (due) diagnostics_->Begin();
+        trainer_.SetDiagnostics(due ? diagnostics_ : nullptr);
+    }
+
+    /**
+     * @brief For the diagnostics, when they are due: the decisions of a rollout collected elsewhere, with
+     *        the actor outputs they were drawn from, computed again step after step (an actor with
+     *        memory from the states the first step started from).
+     */
+    void ReplayDecisions()
+    {
+        ScheduleDiagnostics();
+        if (diagnostics_ == nullptr || !diagnostics_->Due(updates_))
+        {
+            return;
+        }
+        std::vector<float> states(rolloutStates_.begin(), rolloutStates_.begin() + static_cast<std::ptrdiff_t>(rows_ * stateSize_));
+        std::vector<float const*> observations(rows_, nullptr);
+        std::vector<float const*> from(rows_, nullptr);
+        for (std::size_t step = 0; step < trainer_.TeamSteps(); ++step)
+        {
+            for (std::size_t row = 0; row < rows_; ++row)
+            {
+                auto const& transition = Rollout()[step * rows_ + row];
+                observations[row] = transition.learnable ? transition.observation.data() : nullptr;
+                from[row] = states.data() + row * stateSize_;
+            }
+            if (stateSize_ != 0)
+            {
+                models_.ActorMeansFromStates(observations.data(), from.data(), rows_, means_.data(), nextState_.data());
+            }
+            else
+            {
+                models_.ActorMeans(observations.data(), rows_, means_.data());
+            }
+            trainer_.ReplayDecisions(step, means_.data());
+            for (std::size_t row = 0; row < rows_; ++row)
+            {
+                // The memory of an agent that did not act, and of a new episode, is empty (AdvanceMemory, BeginEpisode).
+                bool const continues = observations[row] != nullptr && !runtime::EndsEpisode(Rollout()[step * rows_ + row].end);
+                for (std::size_t value = row * stateSize_; value < (row + 1) * stateSize_; ++value)
+                {
+                    states[value] = continues ? nextState_[value] : 0.F;
+                }
+            }
         }
     }
 
@@ -791,6 +901,7 @@ private:
             stateRows_[row] = actorState_.data() + row * stateSize_;
             playRows_[row] = playState_.data() + row * stateSize_;
         }
+        sequenceLength_ = sequenceLength;
         models_.ReserveSequences(sequenceLength);
         trainer_.UseActorSequences(sequenceLength, rolloutStates_.data(), stateSize_);
     }
@@ -995,7 +1106,7 @@ private:
             schedule_.maximumActorLearningRate));
     }
 
-    /** @brief The sections after the generator: written only for a stabilization in use. */
+    /** @brief The sections after the generator: written only for what is in use. */
     void WriteStabilization(std::ostream& out) const
     {
         if (trainer_.ValueStatistics().Enabled())
@@ -1006,6 +1117,11 @@ private:
         {
             checkpoint::WriteNumber(out, "actor_learning_rate", models_.Optimization().actorLearningRate);
         }
+        if (EnvironmentRandom().Enabled())
+        {
+            checkpoint::WriteEnvironmentRandom(
+                out, trainer_.UpdateFailed() ? EnvironmentRandom().AtLastUpdate() : EnvironmentRandom().Current());
+        }
     }
 
     /** @brief What the optional sections of a training checkpoint hold, staged before anything is applied. */
@@ -1013,6 +1129,7 @@ private:
     {
         std::optional<core::RunningMoments> valueStatistics;
         std::optional<double> actorLearningRate;
+        std::vector<std::mt19937> environmentRandom;
     };
 
     /**
@@ -1032,12 +1149,20 @@ private:
             {
                 read.actorLearningRate = checkpoint::ReadNumber(in, "actor_learning_rate", source);
             }
+            else if (*label == "environment_rng" && read.environmentRandom.empty())
+            {
+                read.environmentRandom = checkpoint::ReadEnvironmentRandomAfterLabel(in, source);
+            }
             else
             {
                 throw std::runtime_error(source + ": damaged checkpoint: unexpected section '" + *label + "'");
             }
         }
         artifacts::RequirePayloadEnd(in, source);
+        if (!read.environmentRandom.empty() && !EnvironmentRandom().Enabled())
+        {
+            checkpoint::RefuseEnvironmentRandom(source);
+        }
         if (read.valueStatistics && !trainer_.ValueStatistics().Enabled())
         {
             throw std::runtime_error(source + ": its critic learned normalized values (value_normalization "
@@ -1048,6 +1173,10 @@ private:
 
     void ApplyStabilization(Stabilization const& read)
     {
+        if (EnvironmentRandom().Enabled())
+        {
+            random_.Environments().Restore(read.environmentRandom, seed_, updates_, environments_);
+        }
         trainer_.ValueStatistics().Restore(read.valueStatistics.value_or(core::RunningMoments{}));
         if (schedule_.learningRateSchedule == core::LearningRateSchedule::KlAdaptive)
         {
@@ -1096,6 +1225,8 @@ private:
     std::vector<bool> episodeStarts_;
     /** @brief Values of the state of the actor (0: no memory; the buffers below are then empty). */
     std::size_t stateSize_ = 0;
+    /** @brief Steps of a sequence of an update of an actor with memory (0: no memory). */
+    std::size_t sequenceLength_ = 0;
     /** @brief Per row: the state its next sampled step starts from, and the one the last actor pass gave. */
     std::vector<float> actorState_;
     std::vector<float> nextState_;

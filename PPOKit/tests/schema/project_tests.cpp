@@ -368,6 +368,24 @@ int main()
     Check(LoadError(folder).find("nativeCurriculum") != std::string::npos,
         "a curriculum is the curriculum file of the project: no other key declares one");
 
+    schema::Project together = loaded;
+    schema::SaveProject(together);
+    std::string const alone = ReadText(folder / "project.json");
+    Check(!schema::LoadProject(folder).companions && alone.find("companions") == std::string::npos,
+        "a project that declares no companion is written as before");
+    together.companions = std::vector<std::string>{"../Pilot", "../Shared/"};
+    schema::SaveProject(together);
+    Check(schema::LoadProject(folder).companions == together.companions, "the companions round-trip as they are written");
+    together.companions = std::vector<std::string>{};
+    schema::SaveProject(together);
+    Check(schema::LoadProject(folder).companions == together.companions, "an empty list of companions is kept: it says there is none");
+    for (char const* const wrong : {R"("../Pilot")", R"([3])", R"(["../../Pilot"])", R"(["/Pilot"])", R"(["Pilot"])", R"([".."])",
+             R"(["../Pilot/config"])", R"(["../a/../../b"])", R"(["../Pilot", "../Pilot"])"})
+    {
+        WriteText(folder / "project.json", std::string(R"({"schema": "ppokit.project/1", "name": "x", "companions": )") + wrong + "}");
+        Check(LoadError(folder).find("companions") != std::string::npos, std::string("companions refused: ") + wrong);
+    }
+
     WriteText(folder / "project.json", R"({"schema": "ppokit.project/1", "name": "x", "program": {"executable": 3}})");
     Check(LoadError(folder).find("program.executable") != std::string::npos, "a wrong field is named");
     WriteText(folder / "project.json", R"({"schema": "ppokit.project/1", "name": "x", "colour": "blue"})");

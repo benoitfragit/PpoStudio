@@ -29,6 +29,7 @@ add_library(ppokit_studio_view STATIC
     training/team_diagnostics_view.cpp
     training/train_settings_view.cpp
     training/launch_settings.cpp
+    training/computers_panel.cpp
     training/competition_panel.cpp
     training/tune_panel.cpp
     training/demonstration_panel.cpp

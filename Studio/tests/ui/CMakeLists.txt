@@ -39,6 +39,12 @@ add_executable(PPOKitStudioImitationTests imitation_view_tests.cpp)
 target_link_libraries(PPOKitStudioImitationTests PRIVATE ppokit_studio_view)
 target_compile_definitions(PPOKitStudioImitationTests PRIVATE PPOKIT_CART_PROJECT="${PROJECT_SOURCE_DIR}/examples/cart")
 add_test(NAME PPOKitStudioImitationTests COMMAND PPOKitStudioImitationTests)
+# "Computers" of the launch settings, with a ppokit-run that has no network.
+add_executable(PPOKitStudioComputersTests computers_panel_tests.cpp)
+target_link_libraries(PPOKitStudioComputersTests PRIVATE ppokit_studio_view)
+target_compile_definitions(PPOKitStudioComputersTests PRIVATE PPOKIT_COMPUTERS_PROGRAM="$<TARGET_FILE:ppokit_computers_program>")
+add_dependencies(PPOKitStudioComputersTests ppokit_computers_program)
+add_test(NAME PPOKitStudioComputersTests COMMAND PPOKitStudioComputersTests)
 # The project window and its overview run headless on a copy of the reach project.
 add_executable(PPOKitStudioProjectTests project_window_tests.cpp)
 target_link_libraries(PPOKitStudioProjectTests PRIVATE ppokit_studio_view nlohmann_json::nlohmann_json)
@@ -51,9 +57,10 @@ target_compile_definitions(PPOKitStudioProjectTests PRIVATE
     PPOKIT_REACH_ENVIRONMENT="$<TARGET_FILE:reach_environment>"
     PPOKIT_REACH_NETWORK="$<TARGET_FILE:reach_network>"
     PPOKIT_RUN_PROGRAM="$<TARGET_FILE:ppokit-run>"
+    PPOKIT_COMPUTERS_PROGRAM="$<TARGET_FILE:ppokit_computers_program>"
     PPOKIT_TEST_COMPONENTS="$<TARGET_FILE:ppokit_test_components>"
     PPOKIT_TEST_VIEW="$<TARGET_FILE:ppokit_test_view>")
-add_dependencies(PPOKitStudioProjectTests ppokit-run reach_environment reach_network ppokit_test_components
+add_dependencies(PPOKitStudioProjectTests ppokit-run ppokit_computers_program reach_environment reach_network ppokit_test_components
     ppokit_test_view)
 if (PPOSTUDIO_PPOTRIAL_DIR)
     # With a PPOTrial checkout (optional), its projects are also opened read-only by the navigation tests.

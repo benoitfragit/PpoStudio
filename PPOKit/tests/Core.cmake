@@ -35,7 +35,7 @@ target_link_libraries(PPOKitCategoricalPolicyTests PRIVATE PPOKit::Schema PPOKit
 add_test(NAME PPOKitCategoricalPolicyTests COMMAND PPOKitCategoricalPolicyTests)
 
 add_executable(PPOKitAllocationTests core/allocation_tests.cpp)
-target_link_libraries(PPOKitAllocationTests PRIVATE PPOKit::Core PPOKit::Artifacts)
+target_link_libraries(PPOKitAllocationTests PRIVATE PPOKit::Schema PPOKit::Core PPOKit::Artifacts Threads::Threads)
 add_test(NAME PPOKitAllocationTests COMMAND PPOKitAllocationTests)
 
 add_executable(PPOKitArtifactTests artifacts/artifact_tests.cpp)

@@ -12,6 +12,7 @@ class Duel final
 {
 public:
     static constexpr std::size_t MetricCount = 1;
+    static constexpr bool ParallelInstances = true; // two games share nothing
     Duel(std::filesystem::path const&, std::uint64_t seed) : seed_(seed) {}
 
     void Reset(float* observation, float*)

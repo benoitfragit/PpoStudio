@@ -7,7 +7,10 @@
 #pragma once
 
 #include "ppokit/algorithms/algorithm.hpp"
+#include "ppokit/collection/team_exchange.hpp"
 #include "ppokit/graph/team_graph_learner.hpp"
+
+#include <optional>
 
 namespace ppokit::algorithms {
 
@@ -15,9 +18,14 @@ class MappoAlgorithm final : public TeamAlgorithm
 {
 public:
     explicit MappoAlgorithm(AlgorithmSetup const& setup)
-        : learner_(setup.task, setup.graphs, setup.plan.Settings(), setup.plan.RolloutSteps(),
-              setup.plan.Environments(), setup.plan.SequenceLength())
+        : learner_(setup.task, setup.graphs, setup.plan.Settings(), setup.RolloutSteps(),
+              setup.Environments(), setup.plan.SequenceLength())
     {
+        if (setup.plan.randomPerEnvironment)
+        {
+            learner_.DrawPerEnvironment();
+            exchange_.emplace(learner_, schema::ArtifactIdentityOf(setup.task, setup.graphs));
+        }
     }
 
     std::size_t Environments() const noexcept override { return learner_.Environments(); }
@@ -32,6 +40,14 @@ public:
         return learner_.Observe(observations, available, rewards, ends);
     }
     void RestartEpisode() override { learner_.RestartEpisode(); }
+    void Update() override { learner_.Update(); }
+
+    collection::RolloutSharing* Sharing() noexcept override { return Exchange(); }
+    /** @brief Sharing, with the side of a collector; null when the environments share a generator. */
+    collection::TeamExchange* Exchange() noexcept { return exchange_ ? &*exchange_ : nullptr; }
+    /** @brief Observe only records from now on: for a collector (HostedTrainer::HoldRollout). */
+    void HoldRollout() noexcept { learner_.HoldRollout(); }
+    bool RolloutFull() const noexcept { return learner_.RolloutFull(); }
 
     std::uint64_t Updates() const noexcept override { return learner_.Updates(); }
     runtime::TeamUpdateStatistics const& LastUpdate() const noexcept override { return learner_.LastUpdate(); }
@@ -63,6 +79,7 @@ public:
 
 private:
     graph::TeamGraphLearner learner_;
+    std::optional<collection::TeamExchange> exchange_;
 };
 
 } // namespace ppokit::algorithms

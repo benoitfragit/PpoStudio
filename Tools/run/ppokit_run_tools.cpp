@@ -12,7 +12,7 @@
  * journal,
  * `sweep` starts this same program (train, then eval) on generated copies of the project, at
  * most `--parallel` at once. The source project is never written. See
- * guides/training-stability.md on the website. CopyProject, the copy of a project, is shared with `bench`.
+ * guides/training-stability.md on the website. The copy of a project is that of project_copy.hpp.
  */
 #include "ppokit_run_tools.hpp"
 #include "onnx_exchange.hpp"
@@ -21,6 +21,11 @@
 #include "ppokit/editor/imitation_progress.hpp"
 #include "reward_probe.hpp"
 #include "stop_request.hpp"
+#include "trial_sharing.hpp"
+#include "trials.hpp"
+#if PPOSTUDIO_DISTRIBUTED
+#include "trial_computers.hpp"
+#endif
 #include "xray_shift.hpp"
 #include "assistant_xray.hpp"
 
@@ -111,18 +116,17 @@ std::vector<std::filesystem::path> TrainingOutputs(schema::Project const& projec
         project.Journal()};
 }
 
-void WriteText(std::filesystem::path const& path, std::string const& text, char const* what)
+double Median(std::vector<double> values)
 {
-    // Binary: the bytes are the file. A `.bak` beside an exported header or a report is the user's.
-    artifacts::AtomicWriteOptions options = artifacts::AtomicWriteOptions::Binary();
-    options.backupPolicy = artifacts::BackupPolicy::LeaveBackupAlone;
-    artifacts::WriteFileAtomically(path, [&text](std::ostream& out) { out << text; }, options, what);
+    if (values.empty()) return 0.0;
+    std::sort(values.begin(), values.end());
+    std::size_t const middle = values.size() / 2;
+    return values.size() % 2 == 1 ? values[middle] : 0.5 * (values[middle - 1] + values[middle]);
 }
 
 namespace {
 
 namespace fs = std::filesystem;
-using Json = nlohmann::ordered_json;
 
 /** @brief The value of option `name` at `index`, moving past it. */
 std::string Value(int argc, char** argv, int& index, std::string const& name)
@@ -151,95 +155,6 @@ std::size_t Count(std::string const& text, std::string const& name, bool zero)
         throw ToolUsageError(name + " requires a " + (zero ? "non-negative" : "positive") + " integer: '" + text + "'");
     }
     return static_cast<std::size_t>(value);
-}
-
-Json ReadJson(fs::path const& path)
-{
-    std::ifstream in(path, std::ios::binary);
-    if (!in)
-    {
-        throw std::runtime_error("cannot read " + path.string());
-    }
-    try
-    {
-        return Json::parse(in);
-    }
-    catch (Json::parse_error const& error)
-    {
-        throw std::runtime_error(path.string() + ": " + error.what());
-    }
-}
-
-/** @brief Writes a JSON document into `path` atomically (WriteText), indented as people read it. */
-void WriteJson(fs::path const& path, Json const& value, char const* what)
-{
-    WriteText(path, value.dump(2) + "\n", what);
-}
-
-/** @brief This program, to start it again for each run of a sweep. */
-fs::path SelfPath(char const* argv0)
-{
-#if defined(_WIN32)
-    std::wstring buffer(32768, L'\0');
-    DWORD const length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
-    if (length != 0 && length < buffer.size())
-    {
-        buffer.resize(length);
-        return fs::path(buffer);
-    }
-#else
-    std::error_code error;
-    fs::path const self = fs::read_symlink("/proc/self/exe", error);
-    if (!error)
-    {
-        return self;
-    }
-#endif
-    return fs::absolute(argv0);
-}
-
-/** @brief Joins the threads of a vector when it goes, however the scope ends: none is left joinable. */
-class JoinAll final
-{
-public:
-    explicit JoinAll(std::vector<std::thread>& threads) noexcept : threads_(threads) {}
-    ~JoinAll()
-    {
-        for (std::thread& thread : threads_)
-        {
-            if (thread.joinable()) thread.join();
-        }
-    }
-    JoinAll(JoinAll const&) = delete;
-    JoinAll& operator=(JoinAll const&) = delete;
-
-private:
-    std::vector<std::thread>& threads_;
-};
-
-/**
- * @brief Runs `work` on `threads` threads, the calling one among them, and returns once every
- *        one has returned.
- * @details `work` takes its tasks from a shared queue until none is left, so fewer threads only
- * take longer: when the system refuses a thread (std::system_error), the threads already
- * started and the calling one share the tasks. The threads are joined however the calling
- * thread leaves, so none is ever destroyed joinable (which would end the program).
- */
-template <typename Work>
-void RunOnThreads(std::size_t threads, Work const& work)
-{
-    std::vector<std::thread> helpers;
-    JoinAll const joined(helpers);
-    try
-    {
-        helpers.reserve(threads > 1 ? threads - 1 : 0);
-        for (std::size_t helper = 1; helper < threads; ++helper) helpers.emplace_back(std::cref(work));
-    }
-    catch (std::system_error const&)
-    {
-        // Fewer threads than asked: those started and this one do the work.
-    }
-    work();
 }
 
 /** @brief The suites of eval/, in file-name order, read with the episode metrics of the task. */
@@ -547,13 +462,6 @@ TuneRanking ChooseRanking(eval::EvaluationSuite const& suite, std::string const&
 // ---------------------------------------------------------------------------------------------
 // ppokit-run sweep
 
-/** @brief A named set of overrides: training.json "ppo" (or "dqn", "sac") values, or task.json reward weights. */
-struct Variant final
-{
-    std::string name;
-    Json values = Json::object();
-};
-
 /** @brief One configuration of a sweep, by the names of its settings and of its weights. */
 struct SweepReference final
 {
@@ -561,35 +469,16 @@ struct SweepReference final
     std::string weights;
 };
 
-struct SweepSpec final
+struct SweepSpec final : TrialRules
 {
     fs::path output;
-    std::uint64_t updates = 0;
     std::vector<std::uint64_t> seeds;
-    /** @brief The section of training.json the settings go to (SettingsSection). */
-    std::string section = "ppo";
     std::vector<Variant> settings;
     std::vector<Variant> weights;
-    std::string suite;
-    /** @brief "rank_by": a metric the suite reports (built-in or of the task) or editor::FirstPassUpdate; empty for the
-               suite's own goal (ChooseRanking). */
-    std::string rankBy;
     bool higherIsBetter = true;
-    /** @brief True to rank by learning speed ("rank_by": editor::FirstPassUpdate): the runs evaluate during training. */
-    bool RanksSpeed() const { return rankBy == editor::FirstPassUpdate; }
-    std::size_t threads = 1;
     /** @brief "reference": the configuration the others are compared with, seed by seed; empty for a ranking alone. */
     std::optional<SweepReference> reference;
 };
-
-/** @brief The section of training.json that holds the settings and the seed of its algorithm. */
-char const* SettingsSection(Json const& training)
-{
-    schema::TrainingPlan named;
-    if (training.is_object() && training.contains("algorithm") && training.at("algorithm").is_string())
-        named.algorithm = training.at("algorithm").get<std::string>();
-    return named.Section();
-}
 
 bool IsName(std::string const& name)
 {
@@ -645,232 +534,6 @@ std::vector<Variant> ReadVariants(Json const& root, char const* key, char const*
     return variants;
 }
 
-/** @brief `path` made absolute and canonical, without a trailing separator. */
-fs::path Canonical(fs::path const& path)
-{
-    fs::path result = fs::weakly_canonical(fs::absolute(path)).lexically_normal();
-    return !result.has_filename() && result.has_parent_path() ? result.parent_path() : result;
-}
-
-/** @brief True when `path` is `folder` or lies below it. */
-bool Within(fs::path const& path, fs::path const& folder)
-{
-    fs::path const inner = Canonical(path);
-    fs::path const outer = Canonical(folder);
-    auto const [end, unused] = std::mismatch(outer.begin(), outer.end(), inner.begin(), inner.end());
-    (void)unused;
-    return end == outer.end();
-}
-
-/** @brief True when `path` lies in one of `folders` (Within). */
-bool WithinAny(fs::path const& path, std::vector<fs::path> const& folders)
-{
-    return std::any_of(folders.begin(), folders.end(), [&](fs::path const& folder) { return Within(path, folder); });
-}
-
-/**
- * @brief Copies the content of the folder `from` into the new folder `to` as regular files and
- *        folders: a symbolic link (or a junction) is copied as what it points to, never as a
- *        link, so that nothing written in the copy can reach the original.
- * @details A link to nothing is left out, with a note: an editor's lock file (`.#task.json`)
- * is one, and no run reads it (RequireNamedFiles refused the copy before if one did).
- * @param excluded Canonical folders left out, whatever path reaches them.
- * @param copying Canonical folders being copied, `from` last: a link to one of them, or to a
- *        folder above one, would copy it into itself.
- * @throws std::runtime_error for such a loop, or an entry that is neither a file nor a folder.
- */
-void CopyResolved(fs::path const& from, fs::path const& to, std::vector<fs::path> const& excluded,
-    std::vector<fs::path>& copying)
-{
-    fs::create_directory(to);
-    for (fs::directory_entry const& entry : fs::directory_iterator(from))
-    {
-        fs::file_status const status = fs::status(entry.path());
-        if (!fs::exists(status))
-        {
-            std::cout << "Note: " << entry.path().string() << " is a link to nothing; the copy leaves it out." << std::endl;
-            continue;
-        }
-        fs::path const source = Canonical(entry.path());
-        if (WithinAny(source, excluded)) continue;
-        fs::path const target = to / entry.path().filename();
-        if (fs::is_regular_file(status))
-        {
-            fs::copy_file(source, target);
-        }
-        else if (fs::is_directory(status))
-        {
-            auto const holds = [&](fs::path const& folder) { return Within(folder, source); };
-            if (std::any_of(copying.begin(), copying.end(), holds))
-            {
-                throw std::runtime_error(entry.path().string() + " is a link back to a folder being copied (a loop): "
-                    + "a copy of the project cannot hold it; remove the link or point it elsewhere");
-            }
-            copying.push_back(source);
-            CopyResolved(source, target, excluded, copying);
-            copying.pop_back();
-        }
-        else
-        {
-            throw std::runtime_error(entry.path().string() + " is neither a file nor a folder: a copy of the project cannot hold it");
-        }
-    }
-}
-
-/** @brief A file project.json names that the runs of a copy read, and the key that names it. */
-struct NamedFile final
-{
-    std::string key;
-    /** @brief The file, relative to the project and lexically normal. */
-    fs::path path;
-};
-
-/**
- * @brief The files of the project that project.json names and its runs read: the environment
- *        and network libraries (each file schema::LocalLibraryFiles tries), the program's
- *        settings, the native learner's settings and the curriculum.
- * @details A path that climbs out of the project is not the copy's to hold: it is left out
- * here. The program itself is not listed: the runs of sweep, tune and bench train with
- * ppokit-run, never with it.
- */
-std::vector<NamedFile> FilesNamedBy(schema::Project const& project)
-{
-    std::vector<NamedFile> named;
-    auto const add = [&named](char const* key, fs::path const& relative) {
-        fs::path const normal = relative.lexically_normal();
-        if (normal.empty() || normal.is_absolute() || *normal.begin() == "..") return;
-        named.push_back({key, normal});
-    };
-    for (auto const& [key, name] : {std::pair<char const*, std::string const*>{"libraries.environment",
-                                        &project.environmentLibrary},
-             {"libraries.network", &project.networkLibrary}})
-    {
-        for (fs::path const& file : schema::LocalLibraryFiles(project, *name)) add(key, file.lexically_relative(project.root));
-    }
-    add("settings", project.settings);
-    add("learnerSettings", project.learnerSettings);
-    add("externalCurriculum", project.externalCurriculum);
-    return named;
-}
-
-/** @brief Whether `name` starts with `prefix`. */
-bool StartsWith(std::string const& name, std::string_view prefix) noexcept
-{
-    return name.compare(0, prefix.size(), prefix) == 0;
-}
-
-/** @brief Whether a folder name is that of a build tree: `build`, `build-*`, `build_*` or `cmake-build-*`. */
-bool IsBuildTreeName(std::string const& name) noexcept
-{
-    return name == "build" || StartsWith(name, "build-") || StartsWith(name, "build_") || StartsWith(name, "cmake-build-");
-}
-
-/**
- * @brief Whether an entry at the top of a project is a folder its copies leave out, unless
- *        project.json names a file in it: hidden (version control: .git, .svn, .hg; editors:
- *        .vs, .idea...) or a build tree (IsBuildTreeName). No run reads them otherwise, and a
- *        repository or a build tree can weigh gigabytes.
- */
-bool LeftOutOfCopies(fs::directory_entry const& entry)
-{
-    std::error_code error;
-    if (!entry.is_directory(error)) return false;
-    std::string const name = entry.path().filename().string();
-    return (!name.empty() && name.front() == '.') || IsBuildTreeName(name);
-}
-
-/**
- * @brief The folders a copy of `source` into `target` leaves out, canonical: its checkpoints,
- *        the copy itself, and the folders at its top LeftOutOfCopies names, but for those that
- *        hold a file of `named` (whatever path or link leads to it).
- */
-std::vector<fs::path> LeftOut(schema::Project const& source, fs::path const& target, std::vector<NamedFile> const& named)
-{
-    std::vector<fs::path> needed;
-    for (NamedFile const& file : named)
-    {
-        std::error_code missing;
-        if (fs::exists(source.root / file.path, missing)) needed.push_back(Canonical(source.root / file.path));
-    }
-    std::vector<fs::path> excluded{Canonical(source.Checkpoints()), Canonical(target)};
-    for (fs::directory_entry const& entry : fs::directory_iterator(source.root))
-    {
-        if (!LeftOutOfCopies(entry)) continue;
-        fs::path const folder = Canonical(entry.path());
-        auto const inside = [&folder](fs::path const& file) { return Within(file, folder); };
-        if (std::none_of(needed.begin(), needed.end(), inside)) excluded.push_back(folder);
-    }
-    return excluded;
-}
-
-/** @brief The first link to nothing on the way from `root` to `root / relative`, that file included; empty when none. */
-fs::path DanglingLinkOn(fs::path const& root, fs::path const& relative)
-{
-    fs::path walked = root;
-    for (fs::path const& part : relative)
-    {
-        walked /= part;
-        std::error_code error;
-        if (fs::is_symlink(fs::symlink_status(walked, error)) && !fs::exists(walked, error)) return walked;
-    }
-    return {};
-}
-
-/**
- * @brief Refuses, before anything is copied, a copy that would lack a file project.json
- *        names: one reached through a link to nothing, or one in a folder the copy leaves out
- *        (`excluded`: the checkpoints folder).
- * @throws std::runtime_error naming the key of project.json.
- */
-void RequireNamedFiles(fs::path const& root, std::vector<NamedFile> const& named, std::vector<fs::path> const& excluded)
-{
-    for (NamedFile const& file : named)
-    {
-        std::string const what = "project.json \"" + file.key + "\" names " + file.path.generic_string();
-        fs::path const dangling = DanglingLinkOn(root, file.path);
-        if (!dangling.empty())
-        {
-            throw std::runtime_error(what + ", but " + dangling.string() + " is a link to nothing: a copy of the "
-                + "project cannot hold it; restore what it points to, or change the path");
-        }
-        std::error_code missing;
-        if (fs::exists(root / file.path, missing) && WithinAny(root / file.path, excluded))
-        {
-            throw std::runtime_error(what + ", which lies in a folder every copy of the project leaves out (its "
-                + "checkpoints): the runs could not read it; move it elsewhere in the project");
-        }
-    }
-}
-
-/**
- * @brief Refuses a throw-away copy of a project whose trainings or evaluations would write
- *        outside it: its checkpoints folder, training checkpoint, policies, journal and
- *        curriculum progress must all resolve inside the copy.
- * @details project.json names them relative to the project; one that climbs out with ".."
- * (or a root without drive on Windows) would write into whatever lies there from the copy,
- * the original project included.
- * @throws std::runtime_error naming the key of project.json.
- */
-void RequireWritesInside(schema::Project const& copy)
-{
-    std::vector<std::pair<char const*, fs::path>> written{{"checkpoints.root", copy.Checkpoints()},
-        {"checkpoints.training", copy.LatestCheckpoint()}, {"checkpoints.policy", copy.Policy()},
-        {"checkpoints.training_policy", copy.TrainingPolicy()}, {"journal", copy.Journal()}};
-    if (!copy.externalCurriculumProgress.empty())
-    {
-        written.emplace_back("externalCurriculumProgress", copy.root / copy.externalCurriculumProgress);
-    }
-    for (auto const& [key, path] : written)
-    {
-        if (!Within(path, copy.root))
-        {
-            throw std::runtime_error(std::string("project.json \"") + key + "\" leads outside the project ("
-                + path.lexically_relative(copy.root).generic_string() + "): a copy of it would write outside "
-                + "itself, into the original or the other runs; keep the files of a run inside the project folder");
-        }
-    }
-}
-
 /** @brief Folder of the base snapshot in the output of a sweep, as in the folder of a search. */
 constexpr char const* BaseFolderName = editor::TuneBaseFolderName;
 
@@ -904,7 +567,7 @@ public:
         fs::remove_all(partial_);
         try
         {
-            (void)CopyProject(project, partial_);
+            std::cout << CopyProject(project, partial_).notes << std::flush;
         }
         catch (...)
         {
@@ -964,52 +627,6 @@ runtime::WriterLock HoldFolder(fs::path const& folder)
         throw std::runtime_error("cannot lock " + folder.string() + " for this search or sweep (" + failure.what()
             + "): this one was not started; check that the folder can be written");
     }
-}
-
-/** @brief How the training of a copy ended, read once it has exited with code 0. */
-struct TrainingEnd final
-{
-    /** @brief The update of its last published generation; 0 without one. */
-    std::uint64_t reached = 0;
-    /** @brief Whether the curriculum it ran completed: its last stage passed its promotion. */
-    bool curriculumCompleted = false;
-};
-
-/** @brief Whether the curriculum a copy runs has completed, as its status file says (CurriculumStatus). */
-bool CurriculumCompleted(schema::Project const& copy)
-{
-    if (!copy.RunsCommonCurriculum()) return false;
-    std::ifstream in(copy.CurriculumStatus(), std::ios::binary);
-    if (!in) return false;
-    std::optional<editor::CurriculumProgress> const progress =
-        editor::ReadCurriculumProgress(editor::SettingsJson::parse(in, nullptr, false));
-    return progress && progress->completed;
-}
-
-/**
- * @brief How the training of a copy ended, from what ppokit-run writes for every learner: the
- *        update of the generation it published (checkpoints/generation.json, whatever format
- *        the network keeps its own checkpoints in) and the status of its curriculum.
- * @throws std::runtime_error when the generation cannot be read.
- */
-TrainingEnd ReadTrainingEnd(schema::Project const& copy)
-{
-    TrainingEnd end;
-    if (std::optional<runtime::PublishedGeneration> const generation = runtime::ReadPublicationManifest(copy))
-    {
-        end.reached = generation->update;
-    }
-    end.curriculumCompleted = CurriculumCompleted(copy);
-    return end;
-}
-
-/**
- * @brief Whether a training that ended with exit code 0 stopped short of `budget` for another
- *        reason than a completed curriculum (a time limit): it is then not scored.
- */
-bool StoppedShort(TrainingEnd const& end, std::uint64_t budget) noexcept
-{
-    return end.reached < budget && !end.curriculumCompleted;
 }
 
 /** @brief Why a training that stopped short of its budget (StoppedShort) is not scored. */
@@ -1181,182 +798,6 @@ SweepSpec ReadSweep(fs::path const& path, fs::path const& project)
     return spec;
 }
 
-/** @brief One training run of the sweep: a settings variant, a weight variant, a seed. */
-struct SweepRun final
-{
-    Variant const* settings = nullptr;
-    Variant const* weights = nullptr;
-    std::uint64_t seed = 0;
-    std::string name;
-    fs::path folder;
-
-    fs::path Project() const { return folder / "project"; }
-    fs::path Result() const { return folder / "result.json"; }
-    fs::path Log() const { return folder / "run.log"; }
-};
-
-/** @brief What a run was asked, kept in its result.json: a later --resume compares only like with like. */
-Json RunRequest(SweepSpec const& spec, SweepRun const& run)
-{
-    Json request{{"updates", spec.updates}, {"suite", spec.suite}, {spec.section, run.settings->values},
-        {"rewards", run.weights->values}};
-    // Without its evaluations during training, a finished run cannot tell when it passed.
-    if (spec.RanksSpeed()) request["evaluates_during_training"] = true;
-    return request;
-}
-
-/**
- * @brief Makes the throw-away copy of the project a run of a sweep or a search trains:
- *        `run.Project()`, a copy of the base snapshot (CopyProject), with the run's overrides
- *        applied to its training.json and task.json.
- * @param base The base snapshot of the sweep or the search (StagedSnapshot).
- * @throws std::runtime_error when the project cannot be copied that way; the original is
- *         never written.
- */
-void PrepareCopy(fs::path const& base, SweepRun const& run)
-{
-    fs::path const target = run.Project();
-    fs::remove_all(target);
-    schema::Project const copy = CopyProject(base, target);
-    Json training = ReadJson(copy.Training());
-    Json& settings = training[SettingsSection(training)];
-    for (auto const& item : run.settings->values.items())
-    {
-        settings[item.key()] = item.value();
-    }
-    settings["seed"] = run.seed;
-    WriteJson(copy.Training(), training, "training settings of a run");
-    if (!run.weights->values.empty())
-    {
-        Json task = ReadJson(copy.Task());
-        for (auto const& item : run.weights->values.items())
-        {
-            if (!task.contains("rewards") || !task.at("rewards").contains(item.key()) || !item.value().is_number())
-            {
-                throw std::runtime_error("sweep: weights '" + run.weights->name + "': '" + item.key()
-                    + "' is not a reward channel of task.json, or its weight is not a number");
-            }
-            task["rewards"][item.key()]["weight"] = item.value();
-        }
-        WriteJson(copy.Task(), task, "task of a run");
-    }
-}
-
-/**
- * @brief Whether the result of a sweep run is of a training that ended with exit code 0 before
- *        the `budget` and whose curriculum did not complete (a time limit): its "updates" fall
- *        short, and it has no "curriculum_completed".
- */
-bool StoppedBeforeTheBudget(Json const& result, std::uint64_t budget)
-{
-    return result.value("train_exit", -1) == 0 && result.value("updates", std::uint64_t{0}) < budget
-        && !result.value("curriculum_completed", false);
-}
-
-/** @brief File of a run's reward weights, beside its copy (`train --reward-weights`). */
-constexpr char const* RunRewardWeightsFile = "reward_weights.json";
-
-/**
- * @brief Gives a run of a weights variant its weights: written beside its copy and passed to
- *        `train --reward-weights`. The copy shares the environment library, whose weights
- *        are compiled from task.json: the copy's task.json alone would change nothing.
- */
-void AddRewardWeights(SweepRun const& run, std::vector<std::string>& arguments)
-{
-    if (run.weights->values.empty()) return;
-    fs::path const file = run.folder / RunRewardWeightsFile;
-    WriteJson(file, run.weights->values, "reward weights of a run");
-    arguments.insert(arguments.end(), {"--reward-weights", file.string()});
-}
-
-/** @brief Runs `program arguments` in `folder`, appending its output to `log`; its exit code. */
-int RunLogged(fs::path const& program, std::vector<std::string> const& arguments, fs::path const& folder,
-    fs::path const& log)
-{
-    editor::Process process;
-    process.Start(program, arguments, folder);
-    std::ofstream out(log, std::ios::binary | std::ios::app);
-    out << "$ " << process.CommandLine() << '\n';
-    while (process.Running())
-    {
-        for (std::string const& line : process.TakeLines()) out << line << '\n';
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    }
-    for (std::string const& line : process.TakeLines()) out << line << '\n';
-    return process.ExitCode().value_or(-1);
-}
-
-/**
- * @brief Trains one run on its copy for the common budget, then evaluates its last policy on
- *        the suite (seeds disjoint from training: the suite's own), and records the figures.
- * @details For a training that ended with exit code 0, "updates" is the update it reached
- * (ReadTrainingEnd). One that ended before the budget because its curriculum completed is
- * evaluated there and marked "curriculum_completed"; one that ended before it otherwise (a
- * time limit) is not evaluated, and Summarize counts it as failed.
- * @param base The base snapshot of the sweep (StagedSnapshot).
- */
-void Execute(fs::path const& self, fs::path const& base, SweepSpec const& spec, SweepRun const& run)
-{
-    fs::create_directories(run.folder);
-    fs::remove(run.Log());
-    PrepareCopy(base, run);
-    auto const started = std::chrono::steady_clock::now();
-    std::string const copy = run.Project().string();
-    std::vector<std::string> arguments{"train", "--project", copy, "--fresh", "--updates", std::to_string(spec.updates),
-        "--threads", std::to_string(spec.threads)};
-    if (!spec.RanksSpeed()) arguments.insert(arguments.end(), {"--evaluate-every", "1000000000"});
-    AddRewardWeights(run, arguments);
-    int const trained = RunLogged(self, arguments, run.folder, run.Log());
-    double const seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-    Json result{{"run", run.name}, {"settings", run.settings->name}, {"weights", run.weights->name},
-        {"seed", run.seed}, {"request", RunRequest(spec, run)}, {"train_exit", trained}, {"train_seconds", seconds}};
-    schema::Project const copied = schema::LoadProject(run.Project());
-    if (trained == 0)
-    {
-        TrainingEnd const end = ReadTrainingEnd(copied);
-        result["updates"] = end.reached;
-        if (end.curriculumCompleted && end.reached < spec.updates) result["curriculum_completed"] = true;
-    }
-    if (fs::exists(copied.Journal()))
-    {
-        runtime::RunLog const log = runtime::LoadRunLog(copied.Journal());
-        std::uint64_t steps = 0;
-        for (runtime::UpdateRecord const& update : log.updates) steps += update.rewards.steps;
-        result["transitions"] = steps;
-        if (spec.RanksSpeed() && trained == 0)
-        {
-            // Never passed: one update after the budget, worse than any run that passed.
-            std::uint64_t first = spec.updates + 1;
-            for (runtime::EvaluationRecord const& evaluation : log.evaluations)
-                if (evaluation.suite == spec.suite && evaluation.passed) first = std::min(first, evaluation.update);
-            result[editor::FirstPassUpdate] = first;
-        }
-        result["transitions_per_second"] = seconds > 0.0 ? static_cast<double>(steps) / seconds : 0.0;
-    }
-    bool const complete = trained == 0 && !StoppedBeforeTheBudget(result, spec.updates);
-    int const evaluated = !complete
-        ? -1
-        : RunLogged(self, {"eval", "--project", copy, "--suite", spec.suite, "--model", "LATEST"}, run.folder, run.Log());
-    result["eval_exit"] = evaluated;
-    fs::path const report = copied.Checkpoints() / ("evaluation_" + spec.suite + ".json");
-    if (complete && fs::exists(report))
-    {
-        Json const evaluation = ReadJson(report);
-        result["metrics"] = evaluation.value("metrics", Json::object());
-        result["aggregates"] = evaluation.value("aggregates", Json::object());
-        result["passed"] = evaluation.value("passed", false);
-    }
-    WriteJson(run.Result(), result, "result of a run");
-}
-
-double Median(std::vector<double> values)
-{
-    if (values.empty()) return 0.0;
-    std::sort(values.begin(), values.end());
-    std::size_t const middle = values.size() / 2;
-    return values.size() % 2 == 1 ? values[middle] : 0.5 * (values[middle - 1] + values[middle]);
-}
-
 /**
  * @brief The value of the ranking metric in a run's result: a built-in metric ("metrics") or
  *        one of the task ("aggregates", e.g. success.rate); nothing when the run has none.
@@ -1457,7 +898,7 @@ bool SameContent(fs::path const& left, fs::path const& right)
  */
 std::string ChangedSince(fs::path const& base, fs::path const& project, std::string const& suite)
 {
-    schema::Project const kept = schema::LoadProject(base);
+    schema::Project const kept = schema::LoadProject(ProjectIn(base, project));
     schema::Project const current = schema::LoadProject(project);
     if (kept.name != current.name)
     {
@@ -1488,6 +929,25 @@ std::string ChangedSince(fs::path const& base, fs::path const& project, std::str
         }
     };
     if (identity(kept) != identity(current)) add("the suite '" + suite + "'");
+    if (kept.root == base) return changed;
+    // With companions, the snapshot holds a folder for each: every file of it was read from the one beside the project.
+    fs::path const beside = fs::canonical(current.root).parent_path();
+    for (fs::directory_entry const& companion : fs::directory_iterator(base))
+    {
+        if (companion.path() == kept.root) continue;
+        auto const differs = [&](fs::path const& file) {
+            fs::path const now = beside / file.lexically_relative(base);
+            std::error_code missing;
+            return !fs::is_regular_file(now, missing) || !SameContent(now, file);
+        };
+        bool other = companion.is_regular_file() && differs(companion.path());
+        if (companion.is_directory())
+        {
+            for (fs::directory_entry const& entry : fs::recursive_directory_iterator(companion))
+                other = other || (entry.is_regular_file() && differs(entry.path()));
+        }
+        if (other) add("../" + companion.path().filename().generic_string());
+    }
     return changed;
 }
 
@@ -1798,12 +1258,43 @@ bool HoldsRuns(fs::path const& output, fs::path const& base)
     return false;
 }
 
+/** @brief A run of a sweep or of a search as RunTrials takes it. */
+TrialJob JobOf(TrialKind kind, TrialRules const& rules, SweepRun const& run)
+{
+    return {{kind, rules, *run.settings, *run.weights, run.seed, run.name}, run.folder};
+}
+
+/** @brief Whether this program can use other computers. @throws ToolUsageError when it was built without them. */
+bool AllowComputers()
+{
+#if PPOSTUDIO_DISTRIBUTED
+    return true;
+#else
+    throw ToolUsageError("--computers: this PPOStudio was built without the work on several computers");
+#endif
+}
+
+void SayLine(std::string const& line) { std::cout << line << std::endl; }
+
+/** @brief The computers that carry out trials of the base snapshot `base` with this one; null without `wanted`. */
+std::unique_ptr<TrialHelpers> OpenHelpers(bool wanted, fs::path const& base)
+{
+#if PPOSTUDIO_DISTRIBUTED
+    if (wanted) return std::make_unique<TrialComputers>(base, distributed::ProgressListener{&SayLine, {}});
+#else
+    static_cast<void>(wanted);
+    static_cast<void>(base);
+#endif
+    return nullptr;
+}
+
 int Sweep(int argc, char** argv)
 {
     fs::path project;
     fs::path specPath;
     std::size_t parallel = 1;
     bool resume = false;
+    bool computers = false;
     for (int index = 2; index < argc; ++index)
     {
         std::string const argument = argv[index];
@@ -1811,6 +1302,7 @@ int Sweep(int argc, char** argv)
         else if (argument == "--spec") specPath = Value(argc, argv, index, argument);
         else if (argument == "--parallel") parallel = Count(Value(argc, argv, index, argument), argument, false);
         else if (argument == "--resume") resume = true;
+        else if (argument == "--computers") computers = AllowComputers();
         else throw ToolUsageError("unknown argument '" + argument + "'");
     }
     if (project.empty() || specPath.empty())
@@ -1824,7 +1316,7 @@ int Sweep(int argc, char** argv)
     // The runs copy the snapshot, not the project: a resumed sweep that times its runs asks the snapshot.
     bool const keepsSnapshot = resume && fs::is_directory(base);
     if (!keepsSnapshot) RequireBuilt(schema::LoadProject(project));
-    try { ResolveRanking(keepsSnapshot && spec.RanksSpeed() ? base : project, spec); }
+    try { ResolveRanking(keepsSnapshot && spec.RanksSpeed() ? ProjectIn(base, project) : project, spec); }
     catch (std::exception const& error)
     {
         if (!keepsSnapshot || !spec.RanksSpeed()) throw;
@@ -1892,33 +1384,24 @@ int Sweep(int argc, char** argv)
         std::cout << "  The project changed since this sweep started (" << changed << "): every run, new ones included, "
                      "uses the copy made then. Choose another \"output\" to sweep the project as it is now.\n";
     }
-    std::size_t next = 0;
-    std::vector<std::string> failures;
-    std::mutex lock;
-    RunOnThreads(std::min(parallel, pending.size()), [&] {
-        for (;;)
-        {
-            SweepRun const* run = nullptr;
-            {
-                std::lock_guard<std::mutex> guard(lock);
-                if (next == pending.size()) return;
-                run = pending[next++];
-                std::cout << "  start " << run->name << std::endl;
-            }
-            try
-            {
-                Execute(self, base, spec, *run);
-                std::lock_guard<std::mutex> guard(lock);
-                std::cout << "  done  " << run->name << std::endl;
-            }
-            catch (std::exception const& error)
-            {
-                std::lock_guard<std::mutex> guard(lock);
-                failures.push_back(run->name + ": " + error.what());
-                std::cout << "  failed " << run->name << ": " << error.what() << std::endl;
-            }
-        }
-    });
+    fs::path const copied = ProjectIn(base, project);
+    std::vector<TrialJob> jobs;
+    for (SweepRun const* run : pending) jobs.push_back(JobOf(TrialKind::Sweep, spec, *run));
+    std::unique_ptr<TrialHelpers> const helpers = OpenHelpers(computers && !jobs.empty(), copied);
+    bool failed = false;
+    TrialEvents events;
+    events.say = SayLine;
+    events.started = [&](std::size_t trial, std::string const& computer) {
+        std::cout << "  start " << jobs[trial].order.name << (computer.empty() ? "" : " on " + computer) << std::endl;
+    };
+    events.finished = [&](std::size_t trial, TrialOutcome const& outcome) {
+        std::string const& name = jobs[trial].order.name;
+        failed = failed || !outcome.problem.empty();
+        if (outcome.problem.empty()) std::cout << "  done  " << name << std::endl;
+        else std::cout << "  failed " << name << ": " << outcome.problem << std::endl;
+        return true;
+    };
+    RunTrials(jobs, parallel, {self, {}, nullptr}, copied, helpers.get(), events);
     Json const summary = Summarize(spec, runs);
     WriteJson(spec.output / "summary.json", summary, "sweep summary");
     std::string const text = FormatSummary(summary);
@@ -1931,7 +1414,7 @@ int Sweep(int argc, char** argv)
         throw std::runtime_error("sweep: no run was evaluated, so nothing is ranked: read the run.log files in "
             + spec.output.string() + ", correct the project or the settings, then start again in another output folder");
     }
-    return failures.empty() ? 0 : 1;
+    return failed ? 1 : 0;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1939,10 +1422,6 @@ int Sweep(int argc, char** argv)
 
 /** @brief Folder of the runs of a search, in checkpoints/tune. */
 constexpr char const* TuneRunsFolder = "runs";
-/** @brief Threads of each training of a search: one, so that a run is the same whatever runs beside it. */
-constexpr char const* TuneTrainThreads = "1";
-/** @brief `--evaluate-every` of the trainings of a sweep and of a search: no campaign during training. */
-constexpr char const* NoTrainingCampaign = "1000000000";
 constexpr std::uint64_t LargestSeed = std::numeric_limits<std::uint32_t>::max();
 
 struct TuneOptions final
@@ -1950,6 +1429,7 @@ struct TuneOptions final
     fs::path project;
     std::uint64_t budget = editor::DefaultTuneBudgetUpdates;
     std::size_t parallel = 1;
+    bool computers = false;
     std::size_t seeds = editor::DefaultTuneSeeds;
     std::string suite;
     std::string rankBy;
@@ -1975,6 +1455,11 @@ TuneOptions ReadTuneOptions(int argc, char** argv)
             continue;
         }
         options.searchOption = true;
+        if (argument == "--computers")
+        {
+            options.computers = AllowComputers();
+            continue;
+        }
         if (argument == "--budget-updates") options.budget = Count(Value(argc, argv, index, argument), argument, false);
         else if (argument == "--parallel") options.parallel = Count(Value(argc, argv, index, argument), argument, false);
         else if (argument == "--seeds") options.seeds = Count(Value(argc, argv, index, argument), argument, false);
@@ -2015,172 +1500,10 @@ std::vector<std::uint64_t> TuneSeeds(Json const& training, std::size_t count)
     return seeds;
 }
 
-/**
- * @brief Refuses a program of a run that the system ended (editor::EndedByItself): that says
- *        nothing of the settings the run tries.
- * @param what What the program did, for the message ("training", "evaluation").
- * @throws std::runtime_error naming it and its exit code.
- */
-void RequireEndedByItself(int exitCode, char const* what)
-{
-    if (EndedByItself(exitCode)) return;
-    throw std::runtime_error(std::string("its ") + what + " was ended by the system (exit code " + std::to_string(exitCode)
-        + ": a signal, such as a kill for lack of memory, or a crash)");
-}
-
-/**
- * @brief Trains one run of a search up to `updates` (from scratch at the first rung, resumed
- *        afterwards), evaluates its last policy on the suite and returns what it scored.
- * @details A training that ended with an error it reported (exit code 1 to 128: a divergence, say), or whose
- * evaluation reported nothing, is the candidate's failed seed: its score stays empty. So is
- * one that ended before `updates` with exit code 0 without completing its curriculum (a time
- * limit), which is not evaluated and whose `stoppedAt` says where it stopped. One whose
- * curriculum completed before `updates` is evaluated there, `curriculumCompletedAt` noting
- * it.
- * @param base The base snapshot of the search, which the first rung copies (PrepareCopy).
- * @throws std::runtime_error when the run cannot be carried out for a reason outside its
- *         training (its copy, a file of the search, a program ended by the system): that is
- *         no result of its settings.
- */
-editor::TuneSeedScore ExecuteTuneRun(fs::path const& self, fs::path const& base, SweepRun const& run, bool first,
-    std::uint64_t updates, TuneRanking const& ranking)
-{
-    editor::TuneSeedScore score;
-    score.seed = run.seed;
-    if (first)
-    {
-        fs::create_directories(run.folder);
-        fs::remove(run.Log());
-        PrepareCopy(base, run);
-    }
-    std::string const copy = run.Project().string();
-    int const trained = RunLogged(self,
-        {"train", "--project", copy, first ? "--fresh" : "--resume", "--until-update", std::to_string(updates),
-            "--threads", TuneTrainThreads, "--evaluate-every", NoTrainingCampaign},
-        run.folder, run.Log());
-    RequireEndedByItself(trained, "training");
-    if (trained != 0)
-    {
-        return score;
-    }
-    schema::Project const copied = schema::LoadProject(run.Project());
-    TrainingEnd const end = ReadTrainingEnd(copied);
-    if (StoppedShort(end, updates))
-    {
-        score.stoppedAt = end.reached;
-        return score;
-    }
-    if (end.reached < updates) score.curriculumCompletedAt = end.reached;
-    fs::path const report = copied.Checkpoints() / ("evaluation_" + ranking.suite + ".json");
-    fs::remove(report);
-    int const evaluated = RunLogged(self, {"eval", "--project", copy, "--suite", ranking.suite, "--model", "LATEST"},
-        run.folder, run.Log());
-    RequireEndedByItself(evaluated, "evaluation");
-    if (!fs::exists(report))
-    {
-        return score;
-    }
-    Json const document = ReadJson(report);
-    Json const metrics = document.value("metrics", Json::object());
-    // The metrics of every task ("mean_return", "success_rate") and those the task declares.
-    Json const aggregates = document.value("aggregates", Json::object());
-    if (metrics.contains(ranking.metric) && metrics.at(ranking.metric).is_number())
-    {
-        score.score = metrics.at(ranking.metric).get<double>();
-    }
-    else if (aggregates.contains(ranking.metric) && aggregates.at(ranking.metric).is_number())
-    {
-        score.score = aggregates.at(ranking.metric).get<double>();
-    }
-    if (metrics.contains("mean_return") && metrics.at("mean_return").is_number())
-    {
-        score.meanReturn = metrics.at("mean_return").get<double>();
-    }
-    return score;
-}
-
 bool IsScored(editor::TuneSeedScore const& score) noexcept
 {
     return score.score.has_value();
 }
-
-/** @brief The runs of one rung, shared between the workers that execute them. */
-class TuneRung final
-{
-public:
-    TuneRung(fs::path self, fs::path base, std::vector<SweepRun const*> runs, bool first, std::uint64_t updates,
-        TuneRanking ranking)
-        : self_(std::move(self)), base_(std::move(base)), runs_(std::move(runs)), first_(first),
-          updates_(updates), ranking_(std::move(ranking)), scores_(runs_.size())
-    {
-    }
-
-    /**
-     * @brief Executes every run, at most `parallel` at once, until one cannot be carried out
-     *        (NotCarriedOut); returns their scores in the order of the runs.
-     */
-    std::vector<editor::TuneSeedScore> const& Run(std::size_t parallel)
-    {
-        RunOnThreads(std::min(parallel, runs_.size()), [this] { Work(); });
-        return scores_;
-    }
-
-    /**
-     * @brief The first run that could not be carried out (ExecuteTuneRun threw), and why;
-     *        nothing when every run was. The runs not started by then were left alone.
-     */
-    std::optional<std::string> const& NotCarriedOut() const noexcept { return notCarriedOut_; }
-
-private:
-    /** @brief Takes the next run until none is left, or one could not be carried out. */
-    void Work()
-    {
-        for (;;)
-        {
-            std::size_t index = 0;
-            {
-                std::lock_guard<std::mutex> guard(lock_);
-                if (next_ == runs_.size() || notCarriedOut_) return;
-                index = next_++;
-            }
-            SweepRun const& run = *runs_[index];
-            editor::TuneSeedScore score;
-            score.seed = run.seed;
-            std::string note;
-            try
-            {
-                score = ExecuteTuneRun(self_, base_, run, first_, updates_, ranking_);
-                if (score.stoppedAt) note = StoppedEarly(*score.stoppedAt, updates_);
-                if (score.curriculumCompletedAt) note = CompletedEarly(*score.curriculumCompletedAt, updates_);
-            }
-            catch (std::exception const& error)
-            {
-                note = std::string("not carried out: ") + error.what();
-                std::lock_guard<std::mutex> guard(lock_);
-                if (!notCarriedOut_)
-                {
-                    notCarriedOut_ = run.name + " could not be carried out: " + error.what() + " (see " + run.Log().string() + ")";
-                }
-            }
-            std::lock_guard<std::mutex> guard(lock_);
-            scores_[index] = score;
-            std::cout << editor::TuneRunLine(++done_, runs_.size(), run.settings->name, score.seed, score.score)
-                      << (note.empty() ? "" : " (" + note + ")") << std::endl;
-        }
-    }
-
-    fs::path self_;
-    fs::path base_;
-    std::vector<SweepRun const*> runs_;
-    bool first_;
-    std::uint64_t updates_;
-    TuneRanking ranking_;
-    std::vector<editor::TuneSeedScore> scores_;
-    std::mutex lock_;
-    std::size_t next_ = 0;
-    std::size_t done_ = 0;
-    std::optional<std::string> notCarriedOut_;
-};
 
 /** @brief A search in progress: its document, the variant and the runs of each candidate. */
 struct TuneSearch final
@@ -2287,33 +1610,60 @@ std::string ActiveNames(TuneSearch const& search)
  * @brief Runs and ranks one rung.
  * @param base The base snapshot of the search, which the first rung copies.
  * @return Empty when at least one run was scored; else the log of a run, which says why none was.
+ * @param helpers The other computers; null for none.
  * @throws std::runtime_error, the rung left unranked, when a run could not be carried out
- *         (TuneRung::NotCarriedOut): a failure outside the training is no result of the
+ *         (ExecuteTrial threw): a failure outside the training is no result of the
  *         candidate's settings, so it must not rank them.
  */
 fs::path RunRung(TuneSearch& search, std::size_t rung, fs::path const& self, fs::path const& base,
-    TuneRanking const& ranking, std::size_t parallel)
+    TuneRanking const& ranking, std::size_t parallel, TrialHelpers* helpers)
 {
-    std::vector<SweepRun const*> runs;
+    TrialRules rules;
+    rules.updates = search.document.rungUpdates[rung];
+    rules.suite = ranking.suite;
+    rules.rankBy = ranking.metric;
+    std::vector<TrialJob> jobs;
     for (std::size_t const candidate : search.active)
     {
-        for (SweepRun const& run : search.runs[candidate]) runs.push_back(&run);
+        for (SweepRun const& run : search.runs[candidate])
+            jobs.push_back(JobOf(rung == 0 ? TrialKind::FirstRung : TrialKind::NextRung, rules, run));
     }
-    std::uint64_t const updates = search.document.rungUpdates[rung];
-    std::cout << editor::TuneRungLine(rung + 1, search.document.rungUpdates.size(), search.active.size(), runs.size(), updates)
+    std::cout << editor::TuneRungLine(rung + 1, search.document.rungUpdates.size(), search.active.size(), jobs.size(), rules.updates)
               << std::endl;
-    TuneRung work(self, base, runs, rung == 0, updates, ranking);
-    std::vector<editor::TuneSeedScore> const& scores = work.Run(parallel);
-    if (work.NotCarriedOut())
+    std::vector<editor::TuneSeedScore> scores(jobs.size());
+    std::size_t done = 0;
+    // The first run that could not be carried out, and why: those not started by then are left alone.
+    std::optional<std::string> notCarriedOut;
+    TrialEvents events;
+    events.say = SayLine;
+    events.finished = [&](std::size_t trial, TrialOutcome const& outcome) {
+        editor::TuneSeedScore const& score = scores[trial] = outcome.score;
+        TrialJob const& job = jobs[trial];
+        std::string note = outcome.computer.empty() ? "" : "on " + outcome.computer;
+        auto const add = [&note](std::string const& more) { note += (note.empty() ? "" : "; ") + more; };
+        if (score.stoppedAt) add(StoppedEarly(*score.stoppedAt, rules.updates));
+        if (score.curriculumCompletedAt) add(CompletedEarly(*score.curriculumCompletedAt, rules.updates));
+        if (!outcome.problem.empty())
+        {
+            add("not carried out: " + outcome.problem);
+            if (!notCarriedOut)
+                notCarriedOut = job.order.name + " could not be carried out: " + outcome.problem + " (see " + (job.folder / "run.log").string() + ")";
+        }
+        std::cout << editor::TuneRunLine(++done, jobs.size(), job.order.settings.name, score.seed, score.score)
+                  << (note.empty() ? "" : " (" + note + ")") << std::endl;
+        return !notCarriedOut;
+    };
+    RunTrials(jobs, parallel, {self, {}, nullptr}, base, helpers, events);
+    if (notCarriedOut)
     {
-        throw std::runtime_error("tune: the run " + *work.NotCarriedOut() + ". That is no result of its settings, "
+        throw std::runtime_error("tune: the run " + *notCarriedOut + ". That is no result of its settings, "
             + "so the search stops here, rung " + std::to_string(rung + 1) + " unranked: remove the cause (a smaller "
             + "--parallel when memory ran out) and run tune again");
     }
     CloseRung(search, rung, scores);
     if (std::none_of(scores.begin(), scores.end(), IsScored))
     {
-        return runs.front()->Log();
+        return jobs.front().folder / "run.log";
     }
     if (!search.document.complete)
     {
@@ -2453,7 +1803,7 @@ int Tune(int argc, char** argv)
     StagedSnapshot snapshot(folder, baseFolder);
     ClearSearchFolder(tuneFolder, PartialSnapshotOf(baseFolder));
     snapshot.Place();
-    schema::Project const base = schema::LoadProject(baseFolder);
+    schema::Project const base = schema::LoadProject(ProjectIn(baseFolder, folder));
     TuneSubject const subject = ReadTuneSubject(base, options);
     TuneRanking const& ranking = subject.ranking;
     std::vector<editor::TuneCandidate> const& candidates = subject.candidates;
@@ -2480,10 +1830,11 @@ int Tune(int argc, char** argv)
     fs::path const self = SelfPath(argv[0]);
     fs::path const summary = editor::TuneSummaryPath(project.Checkpoints());
     WriteText(summary, editor::TuneSummaryText(search.document), "tune summary");
+    std::unique_ptr<TrialHelpers> const helpers = OpenHelpers(options.computers, base.root);
     bool written = true;
     for (std::size_t rung = 0; rung < search.document.rungUpdates.size(); ++rung)
     {
-        fs::path const unscored = RunRung(search, rung, self, baseFolder, ranking, options.parallel);
+        fs::path const unscored = RunRung(search, rung, self, base.root, ranking, options.parallel, helpers.get());
         written = UpdateTuneSummary(summary, search.document);
         if (!unscored.empty())
         {
@@ -2639,8 +1990,6 @@ int ExchangePolicy(int argc, char** argv)
     if (!model.empty() && model != BestRole && model != LatestRole)
         throw ToolUsageError(command + " --model is BEST or LATEST");
     schema::Project const project = schema::LoadProject(folder);
-    // Component libraries of network.json (the Visualiseurs) may be registered by the build.
-    component::SetKnownModules(KnownPrograms());
     schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
     schema::BlockGraphSchema const graphs = [&project, &task] {
         try
@@ -2826,13 +2175,13 @@ int Check(int argc, char** argv)
     {
         fs::path const folder = fs::current_path();
         if (!fs::equivalent(folder.parent_path(), fs::temp_directory_path())
-            || !StartsWith(folder.filename().string(), "ppokit.check.") || !fs::is_empty(folder))
+            || folder.filename().string().rfind("ppokit.check.", 0) != 0 || !fs::is_empty(folder))
             throw ToolUsageError("check takes --project DIR");
         editor::EnvironmentReport report;
         try
         {
             RequireBuilt(schema::LoadProject(project));
-            report = CheckEnvironment(CopyProject(project, folder / "game"), folder / editor::EnvironmentCheck::PlayingMarker);
+            report = CheckEnvironment(CopyProject(project, folder / "game").loaded, folder / editor::EnvironmentCheck::PlayingMarker);
         }
         catch (std::exception const& error)
         {
@@ -2883,26 +2232,6 @@ int Demonstrations(int argc, char** argv)
 
 } // namespace
 
-schema::Project CopyProject(fs::path const& project, fs::path const& target)
-{
-    schema::Project const source = schema::LoadProject(project);
-    std::vector<NamedFile> const named = FilesNamedBy(source);
-    std::vector<fs::path> const excluded = LeftOut(source, target, named);
-    RequireNamedFiles(source.root, named, excluded);
-    fs::create_directories(target);
-    std::vector<fs::path> copying{Canonical(source.root)};
-    CopyResolved(copying.front(), target, excluded, copying);
-    schema::Project copy = schema::LoadProject(source.manifestName.empty() ? target : target / source.manifestName);
-    RequireWritesInside(copy);
-    // A copy leaves the .venv of the project out: its game still runs with that Python.
-    if (environment::IsPythonGame(source.environmentLibrary))
-    {
-        std::filesystem::path const python = environment::FindPython(source.root);
-        if (!python.empty()) environment::UsePython(python);
-    }
-    return copy;
-}
-
 void RequireBuilt(schema::Project const& project)
 {
     std::string const& library = project.environmentLibrary;
@@ -2933,6 +2262,8 @@ bool IsTool(int argc, char** argv)
 
 int RunTool(int argc, char** argv)
 {
+    // Libraries that a project names without holding them may be registered by the build.
+    component::SetKnownModules(KnownPrograms());
     std::string const command = argv[1];
     if (command == "check") return Check(argc, argv);
     if (command == "rewards") return Rewards(argc, argv);
@@ -2957,11 +2288,11 @@ void PrintToolUsage(std::ostream& stream)
               "                      --delta D --lower L --upper U\n"
               "ppokit-run compare --project A --project B [--suite NAME] [--html]\n"
               "ppokit-run report (--project DIR [--journal FILE] | --journal FILE) [--output FILE.html]\n"
-              "ppokit-run sweep --project DIR --spec FILE [--parallel N] [--resume]\n"
+              "ppokit-run sweep --project DIR --spec FILE [--parallel N] [--computers] [--resume]\n"
               "ppokit-run export --project DIR --output FILE.h [--model BEST|LATEST | --policy FILE] [--name PREFIX]\n"
               "ppokit-run export-onnx --project DIR --output FILE.onnx [--model BEST|LATEST | --policy FILE]\n"
               "ppokit-run import-onnx --project DIR --input FILE.onnx --output FILE.ppokit\n"
-              "ppokit-run tune --project DIR [--budget-updates N] [--parallel P] [--seeds S] [--suite NAME] [--rank-by METRIC]\n"
+              "ppokit-run tune --project DIR [--budget-updates N] [--parallel P] [--computers] [--seeds S] [--suite NAME] [--rank-by METRIC]\n"
               "ppokit-run tune --project DIR --apply\n"
               "ppokit-run demonstrations --project DIR\n";
 }

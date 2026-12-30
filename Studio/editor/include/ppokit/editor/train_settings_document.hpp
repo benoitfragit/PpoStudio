@@ -79,6 +79,11 @@ public:
     /** @brief Probes every `every` updates; 0 turns them off (the section leaves the file). */
     void SetProbeEvery(std::size_t every);
 
+    /** @brief Whether each environment has its own generator ("random": "per_environment"): PPO and MAPPO alone read it. */
+    bool RandomPerEnvironment() const { return others_.contains("random"); }
+    /** @brief Gives each environment its own generator, or one to all. */
+    void SetRandomPerEnvironment(bool own);
+
     bool CanUndo() const noexcept { return !undo_.empty(); }
     bool CanRedo() const noexcept { return !redo_.empty(); }
     void Undo();
@@ -122,9 +127,12 @@ private:
         std::array<bool, core::PpoParameterCount> set{};
         std::size_t probeEvery = 0;
         OwnSettings own;
+        bool randomPerEnvironment = false;
     };
 
     static std::size_t Index(core::PpoParameter parameter) noexcept { return static_cast<std::size_t>(parameter); }
+    State Current() const { return {values_, set_, probeEvery_, own_, RandomPerEnvironment()}; }
+    void KeepRandom(bool own);
     /** @brief Keeps the current state for Undo, before a change. */
     void Remember();
     void Restore(State const& state);

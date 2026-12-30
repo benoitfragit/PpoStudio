@@ -27,6 +27,8 @@ A target is one reader, and what it promises. The files are in [tests/fuzz](../.
 | [record_targets.cpp](../../tests/fuzz/record_targets.cpp) | journals, history, live frames, replays, X-rays | a frame holds the values it announces |
 | [studio_targets.cpp](../../tests/fuzz/studio_targets.cpp) | what Studio opens, edits and reads from the programs | saved twice, a network is the same file; undo undoes; the training reads what Studio writes |
 | [learner_targets.cpp](../../tests/fuzz/learner_targets.cpp) | `resume_*`: a damaged training file; `learn_*`: a network nobody drew. PPO, LSTM, DQN, SAC, MAPPO, and the copy of a teacher for `resume_` | a refused file leaves the learner as it was; actions are finite; saved and read again, a learner plays the same |
+| [distributed_targets.cpp](../../tests/fuzz/distributed_targets.cpp) | what [another computer](computers.md) sends: messages, lists of files, greetings, shared rollouts, episodes played, trials and their folders; the files that keep the others | an accepted path stays in its folder; nobody comes in without the code; a message is written as it was read |
+| [learner_targets.cpp](../../tests/fuzz/learner_targets.cpp) | `segment_*`, `snapshot_*`: the damaged messages of a learner and its collectors, sealed again so that their digest does not refuse them first. PPO, LSTM, MAPPO | a refused message changes nothing; an update that fails after an accepted one saves the last completed one; a collector plays the same after any other snapshot |
 
 A target whose sound files are refused fails: its damaged ones would all be refused for the same reason, and prove nothing.
 
@@ -62,7 +64,7 @@ Correct the reader, and add the content to its unit test: the campaign may not f
 
 ## Add a reader
 
-Add a function and a line to the table at the end of one of the four files: its name, the function, sound contents and the number of tries.
+Add a function and a line to the table at the end of one of the five files: its name, the function, sound contents and the number of tries.
 Sound contents come from the examples when they hold such files, else from the program that writes them, else from
 [tests/fuzz/seeds](../../tests/fuzz/seeds).
 

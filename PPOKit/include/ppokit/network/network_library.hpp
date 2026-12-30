@@ -22,11 +22,36 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ppokit::schema { struct TaskSchema; }
 
 namespace ppokit::network {
+
+/**
+ * @brief The optional functions that collect apart from learning (network_abi.h), for the agent
+ *        count of the task: all of them, or none.
+ */
+struct CollectionFunctions final
+{
+    PpokitGraphCollectorCreate create = nullptr;
+    decltype(&ppokit_collector_load) load = nullptr;
+    decltype(&ppokit_collector_restart_episode) restartEpisode = nullptr;
+    decltype(&ppokit_collector_act) act = nullptr;
+    decltype(&ppokit_collector_observe) observe = nullptr;
+    decltype(&ppokit_collector_full) full = nullptr;
+    decltype(&ppokit_collector_segment) segment = nullptr;
+    decltype(&ppokit_collector_error) error = nullptr;
+    decltype(&ppokit_collector_destroy) destroy = nullptr;
+    /** @brief Of a learner of one agent. */
+    decltype(&ppokit_learner_snapshot) snapshot = nullptr;
+    decltype(&ppokit_learner_merge) merge = nullptr;
+    /** @brief Of the learner of a team. */
+    decltype(&ppokit_team_learner_snapshot) teamSnapshot = nullptr;
+    decltype(&ppokit_team_learner_merge) teamMerge = nullptr;
+    decltype(&ppokit_team_learner_update) teamUpdate = nullptr;
+};
 
 /** @brief Function table of a loaded network DLL. */
 struct NetworkFunctions final
@@ -78,6 +103,8 @@ struct NetworkFunctions final
     decltype(&ppokit_learner_decide_all) learnerDecideAll = nullptr;
     decltype(&ppokit_learner_value_all) learnerValueAll = nullptr;
     decltype(&ppokit_team_learner_set_threads) teamLearnerSetThreads = nullptr;
+    /** @brief Read them only when NetworkLibrary::CollectsApart. */
+    CollectionFunctions collection;
 };
 
 /** @brief Backend name of a graph network DLL built for one task. */
@@ -122,6 +149,11 @@ public:
     PpokitNetworkInfo const& Info() const noexcept { return info_; }
     /** @brief Check the optional v1 interface before creating a learner. */
     bool SupportsSingleAgentProbes() const;
+    /**
+     * @brief Whether the library collects apart from learning: Collector, and the Snapshot and Merge of
+     *        its learners. Without it, each of them throws std::runtime_error.
+     */
+    bool CollectsApart() const noexcept;
     NetworkFunctions const& Functions() const noexcept { return functions_; }
     std::filesystem::path const& Path() const noexcept { return path_; }
 
@@ -130,6 +162,7 @@ private:
     friend class Learner;
     friend class TeamPolicy;
     friend class TeamLearner;
+    friend class Collector;
     NetworkLibrary() = default;
 
     std::filesystem::path path_;
@@ -227,6 +260,19 @@ public:
      * @return False when the library has no such option: its updates stay as they are.
      */
     bool SetUpdateThreads(std::size_t threads);
+    /**
+     * @brief What a Collector needs to play environments `first` to `first + count - 1` for the next
+     *        rollout. Between two rollouts only.
+     * @return Bytes of the learner, valid until its next call.
+     * @throws std::runtime_error with the DLL's reason, or without NetworkLibrary::CollectsApart.
+     */
+    std::string_view Snapshot(std::size_t first, std::size_t count);
+    /**
+     * @brief Takes the segments of collectors that hold, together, every environment once, in any
+     *        order: Full, then Update.
+     * @throws std::runtime_error, the learner unchanged, when one of them is refused.
+     */
+    void Merge(std::vector<std::string_view> const& segments);
     PpokitNetworkInfo const& Info() const noexcept { return library_->Info(); }
 
 private:
@@ -307,6 +353,12 @@ public:
     std::uint64_t Updates() const;
     /** @brief As Learner::SetUpdateThreads. */
     bool SetUpdateThreads(std::size_t threads);
+    /** @brief As Learner::Snapshot. */
+    std::string_view Snapshot(std::size_t first, std::size_t count);
+    /** @brief As Learner::Merge; Update follows. */
+    void Merge(std::vector<std::string_view> const& segments);
+    /** @brief The update of a merged rollout; read it as an update of Observe (Statistics, Probes, Diagnostics). */
+    void Update();
     PpokitNetworkInfo const& Info() const noexcept { return library_->Info(); }
 
 private:
@@ -316,6 +368,58 @@ private:
 
     std::shared_ptr<NetworkLibrary const> library_;
     PpokitTeamLearner* learner_ = nullptr;
+};
+
+/**
+ * @brief Plays some environments of a learner's rollout, for one agent or a team, maybe on another
+ *        computer. Every call throws the DLL's reason.
+ * @details The networks come from the same project files as the learner's; what they know, from a
+ * snapshot. Collectors share nothing: each may run on its own thread.
+ *
+ * @code
+ * collector.Load(learner.Snapshot(first, collector.Environments()));
+ * while (!collector.Full())
+ * {
+ *     collector.Act(observations, available, actions);
+ *     // ... every environment steps ...
+ *     collector.Observe(observations, available, rewards, ends);
+ * }
+ * learner.Merge({collector.Segment(), another.Segment()});
+ * @endcode
+ */
+class Collector final
+{
+public:
+    /** @throws std::runtime_error without NetworkLibrary::CollectsApart, or with the DLL's reason. */
+    Collector(std::shared_ptr<NetworkLibrary const> library, std::filesystem::path const& project,
+        std::size_t environments);
+    ~Collector();
+    Collector(Collector const&) = delete;
+    Collector& operator=(Collector const&) = delete;
+
+    /** @brief Environments played together. */
+    std::size_t Environments() const noexcept { return environments_; }
+    /** @brief Starts a collection; what was being collected is forgotten. Unchanged when it throws. */
+    void Load(std::string_view snapshot);
+    /** @brief The environments were reset: every episode starts at the next Act. After Load, before its first Act. */
+    void RestartEpisode();
+    /** @brief One buffer per environment, as TeamLearner::Act; `available` is unused (null) for a single agent. */
+    void Act(float const* const* observations, std::uint8_t const* const* available, float* const* actions);
+    /** @brief One buffer and one end per environment, as TeamLearner::Observe. */
+    void Observe(float const* const* observations, std::uint8_t const* const* available,
+        double const* const* rewards, std::uint32_t const* ends);
+    /** @brief Every environment has played its steps. */
+    bool Full() const;
+    /** @brief The steps collected, for the Merge of the learner. @return Bytes valid until the next call. */
+    std::string_view Segment();
+    PpokitNetworkInfo const& Info() const noexcept { return library_->Info(); }
+
+private:
+    void Require(int code, char const* call) const;
+
+    std::shared_ptr<NetworkLibrary const> library_;
+    PpokitCollector* collector_ = nullptr;
+    std::size_t environments_ = 0;
 };
 
 } // namespace ppokit::network

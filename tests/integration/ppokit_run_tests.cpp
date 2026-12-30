@@ -197,7 +197,7 @@ void OptionsBelongToTheirCommands()
         "train --until-update 5 --threads auto --history-every 5 --history-keep 4 --probe-every 5 --save-every 5",
         "train --no-curriculum --reward-weights w.json", "train --curriculum c.json --curriculum-threshold 0.5",
         "train --restart-curriculum --curriculum-objective-layout l", "eval --best --suite s",
-        "eval --policy p --curriculum-stage s --environment-state e", "eval --model LATEST --suite s --replay --xray",
+        "eval --policy p --curriculum-stage s --environment-state e", "eval --model LATEST --suite s --replay --xray", "eval --suite s --threads 4", "eval --threads auto",
         "play --episodes 1000000 --realtime --step-seconds 0.2 --model LATEST --suite s", "play --best --suite s",
         "timeline --suite s --episodes 3 --xray", "bench --updates 1 --threads 1 --json b.json", "transfer --from f"};
     for (std::string const& line : accepted)
@@ -4938,6 +4938,85 @@ void UpdateThreadsChangeNothing(fs::path const& root)
     }
 }
 
+/**
+ * @brief The threads of a campaign change nothing: the reports of `eval` are the same bytes on
+ *        1, 2, 4 and "auto" threads, with observers and with a team; so are the journal and the
+ *        BEST of a training that plays campaigns. A suite that needs one thread says why.
+ */
+void CampaignThreadsChangeNothing(fs::path const& root)
+{
+    auto const manySeeds = [](fs::path const& project, std::string const& name) {
+        Json suite = ReadJson(project / "eval" / (name + ".json"));
+        suite["seeds"]["count"] = 24;
+        WriteJson(project / "eval" / (name + ".json"), suite);
+    };
+    auto const reach = [&](fs::path const& folder) {
+        fs::path const project = MakeProject(folder, 100.0);
+        WriteSuite(project, "line", ">= 0", 2);
+        manySeeds(project, "line");
+        return project;
+    };
+    auto const team = [&](fs::path const& folder) {
+        fs::path const project = MakeTeamGraphProject(folder, 2);
+        fs::create_directories(project / "eval");
+        fs::copy_file(MakeTeamProject(folder.string() + "-suite", 3) / "eval" / "line.json", project / "eval" / "line.json");
+        manySeeds(project, "line");
+        return project;
+    };
+    struct Case final
+    {
+        char const* name;
+        std::function<fs::path(fs::path const&)> make;
+    };
+    for (Case const& item : {Case{"reach", reach}, Case{"team", team}})
+    {
+        std::vector<fs::path> projects;
+        for (char const* threads : {"1", "4"})
+        {
+            projects.push_back(item.make(root / (std::string("campaign-threads-") + item.name + "-" + threads)));
+            Outcome const outcome = Run(std::string("train --updates 4 --fresh --threads ") + threads + " --project \""
+                + projects.back().string() + "\"");
+            Check(outcome.code == 0 && Contains(outcome.output, "evaluation 'line' at update 4"),
+                std::string(item.name) + " plays its campaigns while training: " + outcome.output);
+            if (outcome.code != 0) return;
+        }
+        Check(SameRun(projects[0], projects[1])
+                && ReadJson(projects[0] / "checkpoints" / "best" / "line.json").at("report").at("episodes")
+                    == ReadJson(projects[1] / "checkpoints" / "best" / "line.json").at("report").at("episodes"),
+            std::string("the threads of the campaigns change neither the journal nor the BEST: ") + item.name);
+
+        std::string expected;
+        for (char const* threads : {"1", "2", "4", "40", "auto"})
+        {
+            Outcome const outcome = Run(std::string("eval --suite line --threads ") + threads + " --project \""
+                + projects[0].string() + "\"");
+            Check(outcome.code == 0 && !Contains(outcome.output, "One thread plays"),
+                std::string(item.name) + " is evaluated on " + threads + " thread(s): " + outcome.output);
+            std::string const report = ReadText(projects[0] / "checkpoints" / "evaluation_line.json");
+            if (expected.empty()) expected = report;
+            Check(!report.empty() && report == expected,
+                std::string("the report is the same, byte for byte, on ") + threads + " thread(s): " + item.name);
+        }
+        Check(Json::parse(expected).at("episodes").size() == 48, "every seed is played");
+    }
+
+    // A library that does not declare parallel instances: the same report, and the reason.
+    fs::path const project = root / "campaign-threads-reach-1";
+    std::string const expected = ReadText(project / "checkpoints" / "evaluation_line.json");
+    Json manifest = ReadJson(project / "project.json");
+    manifest["libraries"]["environment"] = PPOKIT_REACH_SERIAL_ENVIRONMENT;
+    WriteJson(project / "project.json", manifest);
+    std::string const at = " --project \"" + project.string() + "\"";
+    Outcome const alone = Run("eval --suite line --threads 4" + at);
+    Check(alone.code == 0 && Contains(alone.output, "One thread plays the suite 'line': ")
+            && Json::parse(ReadText(project / "checkpoints" / "evaluation_line.json")).at("episodes")
+                == Json::parse(expected).at("episodes"),
+        "a library without parallel instances is played by one thread, which says why: " + alone.output);
+    Outcome const automatic = Run("eval --suite line" + at);
+    Check(automatic.code == 0 && !Contains(automatic.output, "One thread plays"),
+        "nothing is said when no thread count was asked: " + automatic.output);
+}
+
 /** @brief Every regular file under `folder`, with its size and last write time. */
 std::map<std::string, std::pair<std::uintmax_t, fs::file_time_type>> FilesOf(fs::path const& folder)
 {
@@ -6213,6 +6292,60 @@ void CopiesKeepWhatProjectJsonNames(fs::path const& root)
 }
 
 /**
+ * @brief A project that plays with the one beside it, which reads it back, is swept, searched,
+ *        checked and benched on private copies of both; the originals are never written.
+ */
+void CompanionsAreCopiedToo(fs::path const& root)
+{
+    fs::path const folder = root / "companions";
+    fs::path const project = MakeProject(folder / "Mission", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    fs::path const pilot = MakeProject(folder / "Pilot", 100.0);
+    fs::create_directories(project / "config");
+    fs::create_directories(pilot / "config");
+    WriteJson(project / "config" / "control.json",
+        Json{{"pilot", {{"project", "../Pilot"}, {"policy", "checkpoints/policy.ppokit"}}}});
+    WriteJson(pilot / "config" / "pilot.json", Json{{"game", "../Mission"}});
+    Outcome const flown = Run("train --updates 1 --fresh --project \"" + pilot.string() + "\"");
+    Check(flown.code == 0, "the companion trains by itself: " + flown.output);
+    // The game refuses to start when one is missing: the copy has what the original has.
+    WriteText(project / "read-files.fixture", "../Pilot/config/pilot.json\n../Pilot/checkpoints/policy.ppokit\n"
+                                              "../Pilot/../Mission/training.json\n");
+    auto const before = Snapshot(folder);
+    std::string const at = " --project \"" + project.string() + "\"";
+    std::string const found = "config/control.json reads ../Pilot, beside the project";
+
+    Outcome const bench = Run("bench --updates 1 --threads 1" + at);
+    Check(bench.code == 0 && Contains(bench.output, found), "bench copies the companion, and says so: " + bench.output);
+    Outcome const checked = Run("check" + at);
+    Check(!Contains(checked.output, "does not find"), "check plays a copy that has its companion: " + checked.output);
+
+    fs::path const spec = root / "companions.json";
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1, 2}}, {"suite", "smoke"},
+                        {"rank_by", "mean_return"}, {"settings", Json::array({{{"name", "slow"}, {"ppo", {{"clip", 0.1}}}}})}});
+    std::string const sweep = "sweep --parallel 2 --spec \"" + spec.string() + "\"" + at;
+    Outcome const swept = Run(sweep);
+    fs::path const output = root / "companions.sweep";
+    fs::path const run = output / "slow__base__seed1" / "project";
+    Check(swept.code == 0 && Contains(swept.output, found) && fs::exists(output / "base" / "Pilot" / "project.json")
+            && fs::exists(run / "Mission" / "checkpoints" / "policy.ppokit") && fs::exists(run / "Pilot" / "checkpoints" / "policy.ppokit")
+            && !fs::exists(run / "Pilot" / "checkpoints" / "latest.ppokit"),
+        "sweep: every run has its own copy of both projects: " + swept.output);
+    Check(Snapshot(folder) == before, "neither project is written by the bench, the check and the sweep");
+    WriteJson(pilot / "config" / "pilot.json", Json{{"game", "../Mission"}, {"gain", 2}});
+    fs::remove(output / "slow__base__seed2" / "result.json");
+    Outcome const resumed = Run(sweep + " --resume");
+    Check(resumed.code == 0 && Contains(resumed.output, "changed since this sweep started (../Pilot)"),
+        "sweep: a companion that changed is told, and the sweep goes on with its own: " + resumed.output);
+
+    Outcome const searched = Run("tune --budget-updates 1 --seeds 2 --parallel 4" + at);
+    Check(searched.code == 0 && fs::exists(project / "checkpoints" / "tune" / "base" / "Pilot" / "project.json"),
+        "tune: the search runs on copies of both projects: " + searched.output);
+    Outcome const applied = Run("tune --apply" + at);
+    Check(!Contains(applied.output, "changed since the search"), "tune: the search still answers for the project: " + applied.output);
+}
+
+/**
  * @brief A link to nothing that no run reads (an editor's lock file such as `.#task.json`) is
  *        left out of the copies with a note; one that project.json names is refused, named.
  */
@@ -6516,6 +6649,7 @@ int main()
         SweepsReadTheReachedUpdateOfAnyNetwork(root);
         CopiesKeepWhatProjectJsonNames(root);
         CopiesSkipLinksToNothing(root);
+        CompanionsAreCopiedToo(root);
         RefusedSearchKeepsTheFormer(root);
         InfrastructureFailuresStopTheSearch(root);
         SearchesHoldTheirFolder(root);
@@ -6582,6 +6716,7 @@ int main()
         TeamMemoryOnSeveralEnvironments(root);
         SeparateManifestRuns(root);
         Bench(root);
+        CampaignThreadsChangeNothing(root);
         UpdateThreadsChangeNothing(root);
         LibrariesSeeTheirCallOrder(root);
 

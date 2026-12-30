@@ -513,7 +513,7 @@ XrayAudit AuditProjectDecisions(schema::Project const& project, std::filesystem:
         for (std::size_t index = 0; index < audit.records; ++index)
         {
             reader.Read(index, record);
-            // RunCampaign records a zero-based prefix. An omitted or reordered episode
+            // PlayCampaign records a zero-based prefix. An omitted or reordered episode
             // must not silently change the population being inspected.
             if (record.episode != audit.episodes || record.step != step
                 || record.terminal != (end != PPOKIT_STEP_RUNNING) || (record.terminal && record.end != end))

@@ -214,6 +214,15 @@ typedef struct PpokitPolicy PpokitPolicy;
 typedef struct PpokitLearner PpokitLearner;
 typedef struct PpokitTeamPolicy PpokitTeamPolicy;
 typedef struct PpokitTeamLearner PpokitTeamLearner;
+/** @brief Plays some environments of a learner's rollout without learning (see "Collecting apart"). */
+typedef struct PpokitCollector PpokitCollector;
+
+/** @brief Bytes of a library, read-only: valid until the next call on the handle that gave them. */
+typedef struct PpokitBytes
+{
+    const void* data;
+    size_t size;
+} PpokitBytes;
 
 /** @brief Shared graph export ppokit_graph_policy_open; expectedContract is the task semantic hash. */
 typedef PpokitPolicy* (*PpokitGraphPolicyOpen)(const char* project, const char* policyFile,
@@ -254,6 +263,15 @@ typedef int (*PpokitReadProbeV1)(const PpokitLearner* learner, uint32_t index, P
 typedef int (*PpokitSetTeamDiagnosticsV1)(PpokitTeamLearner* learner, uint32_t every,
     const char* roles, const char* identities);
 typedef int (*PpokitTeamDiagnosticsV1)(PpokitTeamLearner* learner, const char** result);
+
+/**
+ * @brief Optional shared graph export ppokit_graph_collector_create, for one agent or a team:
+ *        the networks of a project, made to collect the steps of `environments` environments.
+ * @details The project must ask for one generator per environment (training.json "random":
+ * "per_environment"). expectedContract is the task semantic hash.
+ */
+typedef PpokitCollector* (*PpokitGraphCollectorCreate)(const char* project, uint32_t environments,
+    uint64_t expectedContract, char* error, size_t errorSize);
 
 /** @brief Fills `info`; never fails. */
 PPOKIT_NETWORK_EXPORT void ppokit_network_info(PpokitNetworkInfo* info);
@@ -458,6 +476,84 @@ PPOKIT_NETWORK_EXPORT const char* ppokit_team_learner_error(const PpokitTeamLear
 PPOKIT_NETWORK_EXPORT void ppokit_team_learner_destroy(PpokitTeamLearner* learner);
 /** @brief Optional (see ppokit_learner_set_threads): the threads of a team learner's updates. */
 PPOKIT_NETWORK_EXPORT int ppokit_team_learner_set_threads(PpokitTeamLearner* learner, uint32_t threads);
+
+/* ---- Collecting apart from learning (optional) --------------------------------------- */
+/* All of these functions or none, for the agent count of the task. They need training.json
+   "random": "per_environment": the steps of an environment then depend on this environment
+   alone, whoever plays it, and a learner that merges the segments of several collectors is, bit
+   for bit, the learner that collected everything itself. One update:
+
+     ppokit_learner_snapshot(learner, first, count, &snapshot);        for each collector
+     ppokit_collector_load(collector, snapshot.data, snapshot.size);   (maybe on another computer)
+     while (!ppokit_collector_full(collector)) {
+         ppokit_collector_act(collector, observations, available, actions);
+         ... every environment steps ...
+         ppokit_collector_observe(collector, observations, available, rewards, ends);
+     }
+     ppokit_collector_segment(collector, &segment);
+     ppokit_learner_merge(learner, segments, segmentCount);            every environment once
+     ppokit_learner_update(learner, &statistics);
+
+   A team uses ppokit_team_learner_snapshot, _merge and _update, then ppokit_team_learner_statistics.
+   Collectors are independent of each other: each may run on its own thread. */
+
+/**
+ * @brief Starts a collection from a snapshot; what was being collected is forgotten.
+ * @details Fails, the collector unchanged, for damaged bytes, for other networks and for
+ * another number of environments than the collector was made for.
+ */
+PPOKIT_NETWORK_EXPORT int ppokit_collector_load(PpokitCollector* collector, const void* snapshot, size_t size);
+/**
+ * @brief The host reset its environments: every episode starts at the next act (see
+ *        ppokit_team_learner_restart_episode). After a load, before its first act.
+ */
+PPOKIT_NETWORK_EXPORT int ppokit_collector_restart_episode(PpokitCollector* collector);
+/**
+ * @brief Samples the actions of every environment of the collector.
+ * @param collector The collector.
+ * @param observations One buffer per environment: agentCapacity rows of observations.
+ * @param available One buffer per environment, the present agents; unused for a single agent (may be NULL).
+ * @param actions One buffer per environment, receives agentCapacity rows of actions (absent rows 0).
+ */
+PPOKIT_NETWORK_EXPORT int ppokit_collector_act(PpokitCollector* collector, const float* const* observations,
+    const uint8_t* const* available, float* const* actions);
+/**
+ * @brief Records the step every environment made after the actions.
+ * @details The buffers are those of ppokit_team_learner_observe: next decision observations and
+ * availability (after begin_step for a continuing episode, before the reset at its end),
+ * agentCapacity rewards and one end per environment. A failed act or observe ends the
+ * collection: load a snapshot to start another.
+ */
+PPOKIT_NETWORK_EXPORT int ppokit_collector_observe(PpokitCollector* collector, const float* const* observations,
+    const uint8_t* const* available, const double* const* rewards, const uint32_t* ends);
+/** @brief 1 when every environment has played its steps: time for ppokit_collector_segment. */
+PPOKIT_NETWORK_EXPORT int ppokit_collector_full(const PpokitCollector* collector);
+/** @brief The steps collected, for the learner; fails before the collection is full. */
+PPOKIT_NETWORK_EXPORT int ppokit_collector_segment(PpokitCollector* collector, PpokitBytes* segment);
+PPOKIT_NETWORK_EXPORT const char* ppokit_collector_error(const PpokitCollector* collector);
+PPOKIT_NETWORK_EXPORT void ppokit_collector_destroy(PpokitCollector* collector);
+
+/**
+ * @brief What a collector needs to play environments `first` to `first + count - 1` for the
+ *        next rollout. Between two rollouts only.
+ */
+PPOKIT_NETWORK_EXPORT int ppokit_learner_snapshot(PpokitLearner* learner, uint32_t first, uint32_t count,
+    PpokitBytes* snapshot);
+/**
+ * @brief Takes the segments that hold, together, every environment once, in any order. The
+ *        rollout is then full: ppokit_learner_update learns from it.
+ * @details Fails, the learner unchanged, when one segment is damaged, comes from other networks
+ * or another policy than the learner's present one, or when an environment is missing or given twice.
+ */
+PPOKIT_NETWORK_EXPORT int ppokit_learner_merge(PpokitLearner* learner, const PpokitBytes* segments, uint32_t count);
+/** @brief ppokit_learner_snapshot of a team learner. */
+PPOKIT_NETWORK_EXPORT int ppokit_team_learner_snapshot(PpokitTeamLearner* learner, uint32_t first, uint32_t count,
+    PpokitBytes* snapshot);
+/** @brief ppokit_learner_merge of a team learner; ppokit_team_learner_update follows. */
+PPOKIT_NETWORK_EXPORT int ppokit_team_learner_merge(PpokitTeamLearner* learner, const PpokitBytes* segments,
+    uint32_t count);
+/** @brief The update of a merged rollout; its results are read as after ppokit_team_learner_observe. */
+PPOKIT_NETWORK_EXPORT int ppokit_team_learner_update(PpokitTeamLearner* learner);
 
 #ifdef __cplusplus
 }

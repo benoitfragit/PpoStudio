@@ -324,6 +324,66 @@ void LaunchSettingsPanel(std::filesystem::path const& folder)
     io.DisplaySize = previousSize;
 }
 
+/** @brief The folder where ppokit-run keeps the other computers, for this program and those it starts. */
+void UseComputersFolder(std::filesystem::path const& folder)
+{
+    std::filesystem::create_directories(folder);
+#if defined(_WIN32)
+    _putenv_s("PPOKIT_COMPUTERS_DIR", folder.string().c_str());
+#else
+    ::setenv("PPOKIT_COMPUTERS_DIR", folder.c_str(), 1);
+#endif
+}
+
+/** @brief What is started here uses the other computers once some are enabled, and the Console shows it. */
+void CommandsForSeveralComputers(std::filesystem::path const& folder, std::filesystem::path const& unused)
+{
+    using Command = schema::ProjectCommand;
+    std::filesystem::path const computers = folder / "computers";
+    UseComputersFolder(computers);
+    std::filesystem::path const project = CopyReach(folder / "project");
+    {
+        studio::ProjectWindow trained(project, {RunnerProgram()});
+        Check(trained.Launch(Command::Train), "an agent to evaluate");
+        WaitForProgram(trained);
+    }
+    // A ppokit-run without a network: it ends at once, and writes down how it was called.
+    std::filesystem::path const runner = folder / RunnerProgram().filename();
+    std::filesystem::copy_file(PPOKIT_COMPUTERS_PROGRAM, runner, std::filesystem::copy_options::overwrite_existing);
+    studio::ProjectWindow window(project, {runner});
+    auto const command = [&] {
+        WaitForProgram(window);
+        std::string last;
+        for (std::string const& line : window.ConsoleLines())
+            if (line.rfind("> ", 0) == 0) last = line;
+        return last;
+    };
+    Check(window.Launch(Command::Train) && command().find("--computers") == std::string::npos && window.Status().find("computer") == std::string::npos,
+        "without another computer the command of Train is as before: " + window.Status());
+
+    std::ofstream(computers / "computers.json") << R"({"schema":"ppokit.paired_computers/1","self":"","computers":[
+        {"id":"21fc","name":"PC-Salon","code":"","enabled":true,"threads":0}]})";
+    Check(window.Launch(Command::Train) && window.Status() == "Training. On this computer only: see Computers in Launch settings.",
+        "a training without its own generators runs here, and it is said: " + window.Status());
+    Check(command().find("--computers") == std::string::npos, "and is not given what ppokit-run would refuse");
+    window.Training()->Document().SetRandomPerEnvironment(true);
+    Check(window.Launch(Command::Train) && command().find(" --computers") != std::string::npos, "once it can be shared, it is: " + command());
+    Check(window.Launch(Command::Evaluate) && command().find(" --computers") != std::string::npos, "Evaluate is shared: " + window.Status());
+    Check(window.Launch(Command::Inference) && command().find("--computers") == std::string::npos, "Play is not: " + window.Status());
+    Check(window.LaunchTune() && command().find(" --computers") != std::string::npos, "so is a search of settings: " + command());
+    std::ofstream(computers / "no_computers") << "";
+    studio::ProjectWindow older(project, {runner});
+    for (int frame = 0; frame < 200 && !older.Computers().Session().Missing(); ++frame)
+    {
+        Frame(older);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    Check(older.Computers().Session().Missing() && older.Launch(Command::Train), "a ppokit-run without these commands trains");
+    WaitForProgram(older);
+    Check(!ConsoleHas(older, "--computers"), "and is not asked for them");
+    UseComputersFolder(unused);
+}
+
 /** @brief A real ppokit-run receives Stop even while its Studio session is negotiating. */
 void SupervisedProject(std::filesystem::path const& folder)
 {
@@ -4305,6 +4365,8 @@ int Run()
     std::filesystem::path const root = std::filesystem::temp_directory_path() / "ppokit_project_window_tests";
     std::error_code removed;
     std::filesystem::remove_all(root, removed);
+    // Never the computers of the person who runs the tests.
+    UseComputersFolder(root / "computers");
     std::filesystem::path const folder = CopyReach(root / "reach");
     std::vector<std::filesystem::path> const programs{RunnerProgram()};
     {
@@ -4317,6 +4379,7 @@ int Run()
     }
     LaunchChoices();
     LaunchSettingsPanel(folder);
+    CommandsForSeveralComputers(root / "several_computers", root / "computers");
     SupervisedProject(root / "supervised");
     WatchedEnvironment(root / "watched_environment");
     StopTraining(folder, programs);

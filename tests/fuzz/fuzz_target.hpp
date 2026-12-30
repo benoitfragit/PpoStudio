@@ -35,6 +35,8 @@ std::vector<Target> ProjectTargets();
 std::vector<Target> RecordTargets();
 std::vector<Target> StudioTargets();
 std::vector<Target> LearnerTargets();
+/** @brief With PPOSTUDIO_BUILD_DISTRIBUTED only. */
+std::vector<Target> DistributedTargets();
 /** @brief All of the above. */
 std::vector<Target> const& Targets();
 

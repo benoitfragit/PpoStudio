@@ -87,6 +87,12 @@ with tempfile.TemporaryDirectory() as folder:
     check(result["opponent"]["draws"] == len(result["episodes"]) == 3,
           "identical actors should always draw on the three qualification seeds")
     check(not (a / "evaluation_qualification.json").exists(), "match replaced qualification")
+    # Each thread plays with its own opponent: the report of the matches does not depend on their number.
+    reports = []
+    for threads in ("1", "4", "auto"):
+        run(first, "eval", "--opponent", "checkpoints/policy.ppokit", "--threads", threads, expected_exit=3)
+        reports.append((a / "match_qualification.json").read_bytes())
+    check(reports[0] == reports[1] == reports[2], "the threads changed the match report")
     run(first, "train", "--updates", "1", failure="--competition")
     # A bad script must fail before --fresh archives the working generation or opens a new journal.
     saved = {path.relative_to(a): path.read_bytes() for path in a.rglob("*") if path.is_file()}

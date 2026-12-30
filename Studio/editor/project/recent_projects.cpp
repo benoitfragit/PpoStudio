@@ -6,6 +6,7 @@
  */
 #include "ppokit/editor/recent_projects.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
+#include "ppokit/runtime/user_folders.hpp"
 
 #include <cstdlib>
 #include <fstream>
@@ -57,27 +58,7 @@ std::filesystem::path Normal(std::filesystem::path const& folder)
 
 } // namespace
 
-std::filesystem::path DefaultRecentProjectsFile()
-{
-#if defined(_WIN32)
-    wchar_t const* const appData = _wgetenv(L"APPDATA");
-    std::filesystem::path const base = appData != nullptr ? std::filesystem::path(appData) : std::filesystem::path(".");
-    return base / "PPOKit" / "recent_projects.txt";
-#else
-    char const* const config = std::getenv("XDG_CONFIG_HOME");
-    char const* const home = std::getenv("HOME");
-    std::filesystem::path base = ".";
-    if (config != nullptr && config[0] != '\0')
-    {
-        base = config;
-    }
-    else if (home != nullptr)
-    {
-        base = std::filesystem::path(home) / ".config";
-    }
-    return base / "ppokit" / "recent_projects.txt";
-#endif
-}
+std::filesystem::path DefaultRecentProjectsFile() { return runtime::UserConfigurationFolder() / "recent_projects.txt"; }
 
 std::filesystem::path DefaultProjectsFolder()
 {

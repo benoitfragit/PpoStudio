@@ -55,6 +55,9 @@ The user documentation is on [the website](https://benoitfragit.github.io/ppostu
 - **Formats.** Checkpoints `ppokit.artifact/1`, BEST manifests `ppokit.best/2`, generations
   `ppokit.generation/2`. Older formats are not read.
 
+- **Several computers.** Another computer that runs `ppokit-worker` can play a part of a training, of an evaluation, of a sweep or of a
+  search; `ppokit-run computers check` tries two together. See [Several computers](reference/computers.md).
+
 - **A public SDK.** Only the [public headers](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/cpp-api#public-headers) are installed; the engine is compiled in the programs and `ppokit_graph_network`.
 
 - **Measured in public.** The website plays seven public games with each version, beside the scores published by CleanRL, SB3 Zoo and
@@ -69,6 +72,7 @@ The user documentation is on [the website](https://benoitfragit.github.io/ppostu
 - Reward weights are compiled into the environment library (not those of a Python game, read in `task.json`). A run started in the Studio takes those of
   `task.json`; on the command line, rebuild after a change or use `--reward-weights`. `sweep` and `tune`
   keep the compiled ones.
+- The work on several computers was tested on one machine, with simulated networks on Linux. It has not been tried on two real computers.
 - A Python game has no replay, no Decision X-ray and no Time machine: it draws itself, in its own window, with `play`.
 - Time budgets (`--max-seconds`, `max_seconds`) limit one invocation; they take no part in
   a curriculum's promotion decision and do not measure convergence. A model is qualified

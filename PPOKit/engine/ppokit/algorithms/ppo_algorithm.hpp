@@ -8,6 +8,7 @@
 
 #include "ppokit/algorithms/algorithm.hpp"
 #include "ppokit/algorithms/starting_point.hpp"
+#include "ppokit/collection/agent_exchange.hpp"
 #include "ppokit/graph/graph_learner.hpp"
 #include "ppokit/runtime/rollout.hpp"
 
@@ -24,14 +25,20 @@ public:
         : learner_(schema::BuildGraph(setup.graphs.actor), schema::BuildGraph(StateCritic(setup)),
               schema::MakePolicyLayout(setup.graphs, setup.task), setup.plan.Settings(), setup.task.observation.size,
               setup.task.actionSize),
-          buffer_(setup.plan.RolloutSteps(), setup.task.observation.size, setup.task.actionSize, setup.plan.Environments())
+          buffer_(setup.RolloutSteps(), setup.task.observation.size, setup.task.actionSize, setup.Environments())
     {
         learner_.SetSequenceLength(setup.plan.SequenceLength());
-        learner_.ReserveEnvironments(setup.plan.Environments());
-        learner_.ReserveRollout(setup.plan.RolloutSteps());
+        learner_.ReserveEnvironments(setup.Environments());
+        learner_.ReserveRollout(setup.RolloutSteps());
+        if (setup.plan.randomPerEnvironment)
+        {
+            learner_.DrawPerEnvironment();
+            exchange_.emplace(learner_, buffer_, schema::ArtifactIdentityOf(setup.task, setup.graphs));
+        }
         row_.observation.resize(setup.task.observation.size);
         row_.action.resize(setup.task.actionSize);
-        if (setup.plan.improvement.Asked())
+        // A collector plays the policies it is sent.
+        if (setup.plan.improvement.Asked() && setup.collects == 0)
         {
             learner_.LoadPolicy(StartingPolicy(setup), schema::ArtifactIdentityOf(setup.task, setup.graphs));
             if (learner_.GaussianHead() != nullptr)
@@ -105,6 +112,10 @@ public:
         learner_.LoadTraining(file, expected);
     }
 
+    collection::RolloutSharing* Sharing() noexcept override { return Exchange(); }
+    /** @brief Sharing, with the side of a collector; null when the environments share a generator. */
+    collection::AgentExchange* Exchange() noexcept { return exchange_ ? &*exchange_ : nullptr; }
+
     void SetParallel(graph::Parallel* threads) noexcept override { learner_.SetParallel(threads); }
     graph::GraphProbes ActorProbes() override { return learner_.ActorProbes(); }
     std::optional<graph::GraphProbes> CriticProbes() override { return learner_.CriticProbes(); }
@@ -131,6 +142,7 @@ private:
     runtime::DynamicRolloutBuffer buffer_;
     /** @brief The step being appended, allocated once. */
     runtime::DynamicTransition row_;
+    std::optional<collection::AgentExchange> exchange_;
 };
 
 } // namespace ppokit::algorithms

@@ -5,11 +5,13 @@
  * @brief Reading, writing and checking project folders.
  */
 #include "ppokit/schema/project.hpp"
+#include "ppokit/schema/program_folder.hpp"
 
 #include "json_validation.hpp"
 
 #include "ppokit/artifacts/atomic_file.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <stdexcept>
@@ -108,6 +110,31 @@ std::string RelativeFile(Json const& document, char const* key, char const* exam
         errors.Fail(key, std::string("must be a file of the project folder, e.g. \"") + example + "\"");
     }
     return value.get<std::string>();
+}
+
+/** @brief The folders beside the project it reads: each one is ".." and one name. Nothing when the key is absent. */
+std::optional<std::vector<std::string>> ReadCompanions(Json const& document, ErrorReporter const& errors)
+{
+    if (!document.contains("companions")) return std::nullopt;
+    Json const& list = document.at("companions");
+    if (!list.is_array()) errors.Fail("companions", "must be a list of folders beside the project, e.g. [\"../Shared\"]");
+    std::vector<std::string> companions;
+    for (Json const& item : list)
+    {
+        std::string const written = item.is_string() ? item.get<std::string>() : item.dump();
+        std::filesystem::path const relative = std::filesystem::path(written).lexically_normal();
+        auto part = relative.begin();
+        bool const above = item.is_string() && part != relative.end() && *part == ".." && ++part != relative.end();
+        // "../Shared/" ends with an empty part.
+        bool const beside = above && !part->empty() && *part != ".." && (++part == relative.end() || part->empty());
+        if (!beside)
+            errors.Fail("companions", "'" + written + "' is not a folder beside the project, e.g. \"../Shared\": put it there, "
+                + "in the folder that holds the project, and name it so");
+        if (std::find(companions.begin(), companions.end(), written) != companions.end())
+            errors.Fail("companions", "names '" + written + "' twice");
+        companions.push_back(written);
+    }
+    return companions;
 }
 
 /** @brief Upgrade only the retired built-in module names; never redirect custom libraries. */
@@ -257,7 +284,7 @@ Project LoadProject(std::filesystem::path const& input)
     Json const document = detail::ParseRootObject(detail::ReadTextFile(manifest), errors);
     detail::RequireKnownKeys(
         document, {"schema", "name", "program", "settings", "networkEditable", "journal", "libraries", "checkpoints", "runProfile",
-            "learnerSettings", "controlProtocol", "externalCurriculum", "externalCurriculumProgress", "curriculumEnabled"},
+            "learnerSettings", "controlProtocol", "externalCurriculum", "externalCurriculumProgress", "curriculumEnabled", "companions"},
         "", errors);
     if (!document.contains("schema") || document.at("schema") != ProjectSchema)
     {
@@ -341,6 +368,7 @@ Project LoadProject(std::filesystem::path const& input)
             errors.Fail("curriculumEnabled", "requires externalCurriculum, the curriculum ppokit-run executes");
         project.curriculumEnabled = document.at("curriculumEnabled").get<bool>();
     }
+    project.companions = ReadCompanions(document, errors);
     project.journal = RelativeFile(document, "journal", "checkpoints/latest/metrics.jsonl", errors);
     if (document.contains("networkEditable"))
     {
@@ -361,6 +389,7 @@ void SaveProject(Project const& project)
     if (!project.externalCurriculum.empty()) document["externalCurriculum"] = project.externalCurriculum;
     if (!project.externalCurriculumProgress.empty()) document["externalCurriculumProgress"] = project.externalCurriculumProgress;
     if (!project.curriculumEnabled && !project.externalCurriculum.empty()) document["curriculumEnabled"] = false;
+    if (project.companions) document["companions"] = *project.companions;
     if (!project.learnerSettings.empty()) document["learnerSettings"] = project.learnerSettings;
     if (project.environmentRunProfile) document["runProfile"] = "environment/1";
     if (!project.controlProtocol.empty()) document["controlProtocol"] = project.controlProtocol;
@@ -622,9 +651,6 @@ std::vector<std::filesystem::path> LocalLibraryFiles(Project const& project, std
     return files;
 }
 
-namespace {
-
-/** @brief The folder of the running program, or an empty path when the system does not tell. */
 std::filesystem::path ProgramFolder()
 {
 #if defined(_WIN32)
@@ -638,8 +664,6 @@ std::filesystem::path ProgramFolder()
     return std::filesystem::read_symlink("/proc/self/exe", error).parent_path();
 #endif
 }
-
-} // namespace
 
 std::filesystem::path FindLibrary(Project const& project, std::string const& name,
     std::vector<std::filesystem::path> const& knownPrograms)

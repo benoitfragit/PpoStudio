@@ -53,6 +53,10 @@ std::vector<Target> const& Targets()
         std::vector<Target> targets;
         for (auto const& group : {ProjectTargets(), RecordTargets(), StudioTargets(), LearnerTargets()})
             targets.insert(targets.end(), group.begin(), group.end());
+#if PPOSTUDIO_DISTRIBUTED
+        std::vector<Target> const distributed = DistributedTargets();
+        targets.insert(targets.end(), distributed.begin(), distributed.end());
+#endif
         return targets;
     }();
     return all;

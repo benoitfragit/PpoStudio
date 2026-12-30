@@ -13,11 +13,12 @@
  * ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N] [--fresh | --resume] [--until-passed SUITE]
  *                  [--evaluate-every N] [--max-seconds S] [--threads auto|N] [--probe-every N]
  * ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--replay [--xray] | --report-file FILE]
+ *                  [--threads auto|N]
  * ppokit-run play  --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE] [--realtime [--step-seconds S]]
  * ppokit-run timeline --project DIR [--suite NAME] [--episodes E] [--xray]
  * ppokit-run improve --project DIR [--algorithm sac|ppo] [--settings FILE] [--best | --policy FILE]
  * ppokit-run transfer --project DIR --from FILE
- * ppokit-run bench --project DIR [--updates N] [--threads auto|N] [--json FILE]
+ * ppokit-run bench --project DIR [--updates N] [--threads auto|N] [--computers] [--json FILE]
  * @endverbatim
  *
  * Decision X-ray: `eval --replay --xray` and `timeline --xray` record, beside each replay, what
@@ -72,7 +73,13 @@
  * the environments and the processor allow, but only when the steps cost enough for
  * threads to pay; the environments of a Python game, whose processes already work at the
  * same time, stay on one thread. The observers watch one environment, the
- * first unless the Studio chooses another. Evaluation and play use one environment.
+ * first unless the Studio chooses another. Play uses one environment.
+ *
+ * Campaigns: the seeds of a suite are shared between the threads of `--threads` (train and eval;
+ * auto: one per processor), each with its own environment and its own policy (campaign_player.hpp).
+ * The report is the same, byte for byte, whatever the number of threads. One thread plays a suite whose
+ * seeds share one environment, a library that does not declare parallel instances, a Python game, the
+ * teacher, and a campaign that is recorded (--replay, timeline).
  *
  * Updates: the same `--threads` (auto: one per processor) is given to the learner of a PPOKit
  * graph network library, which shares the large passes of an update between its threads
@@ -96,10 +103,33 @@
  * Studio Stop; a second Ctrl+C kills it. A stopped run exits 0, except a run of
  * `--until-passed SUITE` whose suite has not passed: exit 3, as when its budget ends.
  */
+#include "actors.hpp"
+#include "campaign.hpp"
+#include "campaign_helpers.hpp"
+#include "campaign_player.hpp"
+#include "collection_training.hpp"
+#if PPOSTUDIO_DISTRIBUTED
+#include "campaign_server.hpp"
+#include "collection_computers.hpp"
+#include "collection_server.hpp"
+#include "computers_check.hpp"
+#include "computers_command.hpp"
+#include "computers_measure.hpp"
+#include "shared_campaigns.hpp"
+#include "trial_server.hpp"
+#endif
 #include "demonstration_tools.hpp"
 #include "improve_tools.hpp"
+#include "measured_training.hpp"
 #include "ppokit_run_tools.hpp"
+#include "process_control.hpp"
+#include "run_setup.hpp"
+#include "step_signals.hpp"
+#include "temporary_folder.hpp"
 #include "stop_request.hpp"
+#include "trainee.hpp"
+#include "training_environments.hpp"
+#include "training_state.hpp"
 #include "xray_probe.hpp"
 #include "ppokit/editor/curriculum_document.hpp"
 #include "ppokit/editor/evaluation_replay.hpp"
@@ -173,6 +203,7 @@ namespace {
 
 namespace fs = std::filesystem;
 using namespace ppokit;
+using namespace ppokit::tools;
 
 /** @brief A mistake on the command line: printed with the usage, exit code 2. */
 class UsageError final : public std::runtime_error
@@ -255,8 +286,10 @@ struct Options final
     /** @brief improve: the algorithm that goes on, and a training.json that holds its settings. */
     std::string improveAlgorithm;
     fs::path improveSettings;
-    /** @brief train: threads that step the environments (--threads N); nothing or 0 for "auto". */
+    /** @brief train, bench: threads that step the environments; train, eval: threads that play the campaigns (--threads N); nothing or 0 for "auto". */
     std::optional<std::size_t> threads;
+    /** @brief train, eval, bench: share the work with the computers added (--computers). */
+    bool computers = false;
     /** @brief eval: record the world frames of the campaign's episodes beside its report (--replay). */
     bool replay = false;
     /** @brief train: updates between two snapshots of the learning history (--history-every N); 0 keeps none. */
@@ -269,6 +302,8 @@ struct Options final
     bool xray = false;
     /** @brief bench: also write the measures to this file (--json FILE, ppokit.bench/1). */
     fs::path json;
+    /** @brief computers estimate: answer with one line of JSON (--json). */
+    bool answerJson = false;
     /**
      * @brief train: the reward weights the run starts with (--reward-weights FILE, a JSON
      *        object {"Channel": weight}); the channels it does not name keep the weights of
@@ -280,10 +315,13 @@ struct Options final
 /** @brief timeline: episodes of each snapshot's campaign recorded in its replay, when --episodes does not say. */
 constexpr std::uint64_t DefaultTimelineEpisodes = 1;
 
+#if PPOSTUDIO_DISTRIBUTED
+/** @brief What an evaluation shared with other computers prints on standard error when the first stop signal arrives. */
+constexpr char EvaluationStopNotice[] = "Stopping the evaluation (Ctrl+C again to kill)...\n";
+#endif
+
 /** @brief Exit code of a training that never passed its --until-passed suite, or an evaluation that failed. */
 constexpr int NotPassedExitCode = 3;
-/** @brief An evaluation episode longer than this is an error: the environment must end its episodes. */
-constexpr std::size_t MaximumEvaluationSteps = 10000000;
 
 std::uint64_t ReadCount(std::string const& option, std::string const& text)
 {
@@ -329,7 +367,14 @@ enum CommandSet : unsigned
     BenchCommand = 32U,
     DemonstrateCommand = 64U,
     ImproveCommand = 128U,
+    /** @brief Started by ppokit-worker for another computer, never by a user: no help mentions it. */
+    ServeEpisodesCommand = 256U,
+    ServeCollectionCommand = 512U,
+    EstimateCommand = 1024U,
 };
+
+/** @brief The two words a user types; the other `computers` commands are those of tools::RunComputers. */
+constexpr char EstimateName[] = "computers estimate";
 
 struct CommandName final
 {
@@ -339,7 +384,13 @@ struct CommandName final
 
 constexpr CommandName Commands[] = {{"train", TrainCommand}, {"eval", EvalCommand}, {"play", PlayCommand},
     {"timeline", TimelineCommand}, {"transfer", TransferCommand}, {"bench", BenchCommand},
-    {"demonstrate", DemonstrateCommand}, {"improve", ImproveCommand}};
+    {"demonstrate", DemonstrateCommand}, {"improve", ImproveCommand},
+#if PPOSTUDIO_DISTRIBUTED
+    {"serve-episodes", ServeEpisodesCommand},
+    {"serve-collection", ServeCollectionCommand},
+    {EstimateName, EstimateCommand},
+#endif
+};
 
 struct OptionScope final
 {
@@ -351,10 +402,11 @@ struct OptionScope final
 /** @brief Every option of ParseOptions and the commands it applies to. */
 constexpr OptionScope OptionScopes[] = {
     {"--project", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | TransferCommand | BenchCommand
-            | DemonstrateCommand | ImproveCommand},
+            | DemonstrateCommand | ImproveCommand | ServeEpisodesCommand | ServeCollectionCommand | EstimateCommand},
     {"--control", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | DemonstrateCommand | ImproveCommand},
     {"--updates", TrainCommand | BenchCommand},
-    {"--threads", TrainCommand | BenchCommand},
+    {"--threads", TrainCommand | EvalCommand | BenchCommand | ServeEpisodesCommand | ServeCollectionCommand | EstimateCommand},
+    {"--computers", TrainCommand | EvalCommand | BenchCommand},
     {"--until-update", TrainCommand},
     {"--save-every", TrainCommand},
     {"--fresh", TrainCommand},
@@ -399,7 +451,7 @@ constexpr OptionScope OptionScopes[] = {
     {"--from", TransferCommand},
     {"--algorithm", ImproveCommand},
     {"--settings", ImproveCommand},
-    {"--json", BenchCommand},
+    {"--json", BenchCommand | EstimateCommand},
 };
 
 /** @brief "play", "play and eval" or "train, eval and play": the commands of a set, for a message. */
@@ -467,6 +519,14 @@ Options ParseOptions(int argc, char** argv)
         else if (argument == "--teacher")
         {
             options.teacher = true;
+        }
+        else if (argument == "--computers")
+        {
+            options.computers = true;
+        }
+        else if (argument == "--json" && command->command == EstimateCommand)
+        {
+            options.answerJson = true;
         }
         else if (argument == "--replay")
         {
@@ -679,6 +739,9 @@ Options ParseOptions(int argc, char** argv)
     if (options.model == "BEST") options.best = true;
     if (options.command == "transfer" && options.from.empty())
         throw UsageError("transfer takes --from FILE");
+#if !PPOSTUDIO_DISTRIBUTED
+    if (options.computers) throw UsageError("--computers: this PPOStudio was built without the work on several computers");
+#endif
     if (options.xray && options.command == "eval" && !options.replay)
         throw UsageError("--xray goes with --replay: the X-ray is recorded beside the replay");
     if (!options.reportFile.empty() && (options.suite.empty() || options.replay))
@@ -728,44 +791,23 @@ void PrintUsage(std::ostream& stream)
               "                 [--evaluate-every N] [--max-seconds S] [--threads auto|N] [--probe-every N] [--reward-weights FILE]\n"
               "                 [--team-diagnostics-every N [--team-roles A,B] [--team-identities X,Y]]\n"
               "                 [--no-curriculum | --curriculum FILE] [--history-every N [--history-keep K]] [--competition FILE]\n"
-              "                 [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage] [--restart-curriculum]\n"
+              "                 [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage] [--restart-curriculum] [--computers]\n"
               "ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--environment-state FILE]\n"
               "                 [--curriculum-stage NAME] [--replay [--xray] | --report-file NEW_FILE] [--teacher] [--opponent FILE]\n"
+              "                 [--threads auto|N] [--computers]\n"
               "ppokit-run play  --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE]\n"
               "                 [--realtime [--step-seconds S]] [--curriculum-stage NAME] [--teacher]\n"
               "ppokit-run demonstrate --project DIR [--episodes N] [--seed S] [--name NAME] [--best | --model ROLE | --policy FILE] [--reward-weights FILE]\n"
               "ppokit-run improve --project DIR [--algorithm sac|ppo] [--settings FILE] [--best | --policy FILE] [--reward-weights FILE]\n"
               "ppokit-run timeline --project DIR [--suite NAME] [--episodes E] [--xray]\n"
               "ppokit-run transfer --project DIR --from FILE\n"
-              "ppokit-run bench --project DIR [--updates N] [--threads auto|N] [--json FILE]\n"
+              "ppokit-run bench --project DIR [--updates N] [--threads auto|N] [--computers] [--json FILE]\n"
               "train, eval, play, timeline, demonstrate, improve: [--control PORT/SESSION] from the Studio\n";
     tools::PrintToolUsage(stream);
+#if PPOSTUDIO_DISTRIBUTED
+    tools::PrintComputersUsage(stream);
+#endif
 }
-
-/** @brief A project, its task and observers, and its two libraries, checked together. */
-using RunSetupNetwork = std::shared_ptr<network::NetworkLibrary const>;
-
-struct RunSetup final
-{
-    schema::Project project;
-    schema::TaskSchema task;
-    schema::BlockGraphSchema graphs;
-    /** @brief training.json, or its defaults without one; the values below are read from it. */
-    schema::TrainingPlan plan;
-    core::PpoSettings settings;
-    /** @brief training.json "sequence_length": the sequences a network with memory is trained through. */
-    std::size_t sequenceLength = tools::XrayProbeSetup::DefaultSequenceLength;
-    /** @brief Environments a training run steps together (training.json "environments"). */
-    std::size_t environments = 1;
-    /** @brief Environment steps collected per update, all environments together (training.json "rollout_steps"). */
-    std::size_t rolloutSteps = core::PpoParameterValues{}.RolloutSteps();
-    std::optional<PpokitRunProfileV1> profile;
-    std::shared_ptr<environment::EnvironmentLibrary const> environment;
-    std::shared_ptr<network::NetworkLibrary const> network;
-    /** @brief Suites of eval/, in file-name order. */
-    std::vector<eval::EvaluationSuite> suites;
-    std::vector<schema::PolicyReference> references;
-};
 
 /** @brief The suites of the project's eval/ folder, read with the task's episode metrics. */
 std::vector<eval::EvaluationSuite> LoadSuites(schema::Project const& project, schema::TaskSchema const& task)
@@ -925,198 +967,6 @@ RunSetup Prepare(Options& options)
     return setup;
 }
 
-/**
- * @brief The buffers of the run loop, agentCapacity rows each: the state the agents act on
- *        (`current`), and what the step returns.
- */
-struct StepSignals final
-{
-    std::size_t agents;
-    std::size_t channelCount;
-    std::vector<float> current;
-    std::vector<std::uint8_t> currentAvailable;
-    std::vector<float> observation;
-    std::vector<std::uint8_t> available;
-    std::vector<float> world;
-    std::vector<float> action;
-    std::vector<double> rewards;
-    std::vector<double> channels;
-    /** @brief The channels in float, as the observers read them. */
-    std::vector<float> channelValues;
-    /** @brief What the environment receives instead of `action` with "map": "tanh" (Commands). */
-    schema::ActionCommands mapping;
-    std::vector<float> commands;
-
-    StepSignals(PpokitEnvironmentInfo const& info, schema::TaskSchema const& task)
-        : agents(info.agentCapacity), channelCount(info.rewardChannels),
-          current(agents * info.observationSize), currentAvailable(agents),
-          observation(agents * info.observationSize), available(agents), world(agents * info.worldSize),
-          action(agents * info.actionSize), rewards(agents), channels(agents * info.rewardChannels),
-          channelValues(agents * info.rewardChannels), mapping(task)
-    {
-        if (mapping.Needed()) commands.reserve(action.size());
-    }
-
-    /** @brief The actions as the environment and the observers receive them. */
-    float const* Commands() { return mapping.Of(action.data(), agents, commands); }
-    /** @brief `action` holds commands already, not what a policy writes: Commands gives them as they are. */
-    void TakeCommands() { mapping = schema::ActionCommands(); }
-
-    float* World() noexcept { return world.empty() ? nullptr : world.data(); }
-
-    /** @brief Starts an episode into `current`. */
-    void Reset(environment::Environment& environment)
-    {
-        environment.Reset(current.data(), currentAvailable.data(), World());
-    }
-
-    /**
-     * @brief Publish the physical step to observers, then prepare the state used by the next decision.
-     * A truncation bootstraps on the final observation returned by Step. Only a continuing episode
-     * has a BeginStep, whose observation and availability must also be the learner's bootstrap inputs.
-     */
-    runtime::StepEnd Step(environment::Environment& environment, runtime::ObserverSet& observers)
-    {
-        auto const end = environment.Step(Commands(), observation.data(), available.data(), World(), rewards.data(),
-            channels.data());
-        observers.Notify(Observed());
-        if (!runtime::EndsEpisode(end))
-        {
-            environment.BeginStep(observation.data(), available.data(), World());
-        }
-        return end;
-    }
-
-    /** @brief The step's reward for the team: the mean over the agents that acted (the reward of one agent). */
-    double TeamReward() const noexcept
-    {
-        double sum = 0.0;
-        std::size_t acted = 0;
-        for (std::size_t agent = 0; agent < agents; ++agent)
-        {
-            if (currentAvailable[agent] != 0)
-            {
-                sum += rewards[agent];
-                ++acted;
-            }
-        }
-        return acted == 0 ? 0.0 : sum / static_cast<double>(acted);
-    }
-
-    /** @brief Once the learner and reward ledger have consumed the acting rows, rotate the decision buffers. */
-    void Advance() noexcept
-    {
-        current.swap(observation);
-        currentAvailable.swap(available);
-    }
-
-    /** @brief The step as the observers see it. */
-    runtime::ObservedStep Observed()
-    {
-        std::transform(channels.begin(), channels.end(), channelValues.begin(),
-            [](double value) { return static_cast<float>(value); });
-        runtime::ObservedStep step;
-        step.agents = agents;
-        step.observation = observation.data();
-        step.world = world.empty() ? nullptr : world.data();
-        step.actions = Commands();
-        step.rewards = channelValues.data();
-        return step;
-    }
-};
-
-/** @brief Deterministic actions of a saved policy, for a single agent or a team. */
-class Actor
-{
-public:
-    virtual ~Actor() = default;
-    /** @brief Actions of the present agents of `signals.current` into `signals.action`. */
-    virtual void Act(StepSignals& signals) = 0;
-    /** @brief An episode starts: a policy with a memory (a gru block) forgets the previous one. */
-    virtual void StartEpisode() = 0;
-    /** @brief The environment of the episodes that follow, for an actor that is part of it. */
-    virtual void Enter(environment::Environment& /*environment*/, StepSignals& /*signals*/) {}
-};
-
-class SingleActor final : public Actor
-{
-public:
-    SingleActor(RunSetupNetwork const& network, fs::path const& project, fs::path const& policyFile)
-        : policy_(network, project, policyFile)
-    {
-    }
-    void Act(StepSignals& signals) override { policy_.Act(signals.current.data(), signals.action.data(), true); }
-    void StartEpisode() override { policy_.StartEpisode(); }
-
-private:
-    network::Policy policy_;
-};
-
-class TeamActor final : public Actor
-{
-public:
-    TeamActor(RunSetupNetwork const& network, fs::path const& project, fs::path const& policyFile)
-        : policy_(network, project, policyFile)
-    {
-    }
-    void Act(StepSignals& signals) override
-    {
-        policy_.Act(signals.current.data(), signals.currentAvailable.data(), signals.action.data());
-    }
-    void StartEpisode() override { policy_.StartEpisode(); }
-
-private:
-    network::TeamPolicy policy_;
-};
-
-/** @brief The teacher of the environment being played. */
-class TeacherActor final : public Actor
-{
-public:
-    explicit TeacherActor(schema::TaskSchema const& task) : task_(task) {}
-
-    void Act(StepSignals& signals) override
-    {
-        environment_->Teacher(signals.action.data());
-        // Said here, before the game plays it and before a recording replaces a good one.
-        demonstrations::RequirePlayable(task_, signals.current.data(), signals.action.data());
-        // The game receives what a policy could send, which is also what a recording holds.
-        for (schema::ActionGroup const& group : task_.actions)
-        {
-            if (group.head != schema::ActionHead::Gaussian || group.mapping == schema::ActionMapping::None) continue;
-            for (std::size_t axis = group.offset; axis < group.offset + group.Size(); ++axis)
-            {
-                float& command = signals.action[axis];
-                if (std::isfinite(command))
-                    command = std::clamp(command, static_cast<float>(group.lowerBound), static_cast<float>(group.upperBound));
-            }
-        }
-    }
-    void StartEpisode() override {}
-    void Enter(environment::Environment& environment, StepSignals& signals) override
-    {
-        environment_ = &environment;
-        signals.TakeCommands();
-    }
-
-private:
-    schema::TaskSchema const& task_;
-    environment::Environment* environment_ = nullptr;
-};
-
-/** @brief Open the actor and verify that its file still matches the selected generation. */
-std::unique_ptr<Actor> OpenActor(RunSetup const& setup, fs::path const& file, std::string const& digest)
-{
-    std::unique_ptr<Actor> actor;
-    if (setup.network->Info().agentCapacity > 1)
-        actor = std::make_unique<TeamActor>(setup.network, setup.project.root, file);
-    else
-        actor = std::make_unique<SingleActor>(setup.network, setup.project.root, file);
-    if (artifacts::Sha256OfFile(file) != digest)
-        throw std::runtime_error("policy changed while opening: " + file.string());
-    return actor;
-}
-
 /** @brief Weights in force at update `updates` of an earlier journal of this run, if any. */
 std::vector<double> WeightsInForce(fs::path const& journal, std::uint64_t updates, std::size_t channels)
 {
@@ -1144,20 +994,6 @@ std::vector<double> WeightsInForce(fs::path const& journal, std::uint64_t update
     return weights;
 }
 
-/**
- * @brief Where the wall time of one update went. A team learner optimizes inside the Record
- *        of its last step: its record time then holds its update.
- */
-struct CollectionTimes final
-{
-    std::chrono::steady_clock::duration decide{};
-    std::chrono::steady_clock::duration environment{};
-    std::chrono::steady_clock::duration record{};
-    std::chrono::steady_clock::duration collection{};
-    std::chrono::steady_clock::duration update{};
-    std::uint64_t environmentSteps = 0;
-};
-
 /** @brief The times of an update as journal metrics (seconds, environment steps per second). */
 void AppendTimes(runtime::NamedValues& metrics, CollectionTimes const& times)
 {
@@ -1174,728 +1010,8 @@ void AppendTimes(runtime::NamedValues& metrics, CollectionTimes const& times)
         total > 0.0 ? static_cast<double>(times.environmentSteps) / total : 0.0);
 }
 
-/** @brief A single agent's update, in the journal's names. */
-runtime::NamedValues Metrics(PpokitUpdateStatistics const& statistics, schema::TrainingPlan const& plan)
-{
-    core::UpdateStatistics converted;
-    converted.updates = statistics.updates;
-    converted.policyLoss = statistics.policyLoss;
-    converted.valueLoss = statistics.valueLoss;
-    converted.entropy = statistics.entropy;
-    converted.approximateKl = statistics.approximateKl;
-    converted.clipFraction = statistics.clipFraction;
-    converted.explainedVariance = statistics.explainedVariance;
-    converted.actorKlSkips = static_cast<std::size_t>(statistics.actorKlSkips);
-    converted.actorGradientNorm = statistics.actorGradientNorm;
-    converted.criticGradientNorm = statistics.criticGradientNorm;
-    converted.actorLearningRate = statistics.actorLearningRate;
-    converted.criticLearningRate = statistics.criticLearningRate;
-    converted.entropyCoefficient = statistics.entropyCoefficient;
-    converted.valueClipFraction = statistics.valueClipFraction;
-    converted.valueMean = statistics.valueMean;
-    converted.valueDeviation = statistics.valueDeviation;
-    converted.normalizationKl = statistics.normalizationKl;
-    return runtime::UpdateMetrics(plan, converted);
-}
-
-/** @brief A team learner's update, in the journal's names (those of an in-process team learner). */
-runtime::NamedValues TeamMetrics(PpokitUpdateStatistics const& statistics)
-{
-    runtime::TeamUpdateStatistics converted;
-    converted.update = statistics.updates;
-    converted.policyLoss = static_cast<float>(statistics.policyLoss);
-    converted.valueLoss = static_cast<float>(statistics.valueLoss);
-    converted.entropy = static_cast<float>(statistics.entropy);
-    converted.approximateKl = static_cast<float>(statistics.approximateKl);
-    converted.clipFraction = static_cast<float>(statistics.clipFraction);
-    converted.explainedVariance = static_cast<float>(statistics.explainedVariance);
-    converted.actorKlSkips = static_cast<std::size_t>(statistics.actorKlSkips);
-    converted.advantageAbsMean = static_cast<float>(statistics.advantageAbsMean);
-    converted.actionStdMean = static_cast<float>(statistics.actionStdMean);
-    converted.learnableRows = static_cast<std::size_t>(statistics.learnableRows);
-    converted.criticRows = static_cast<std::size_t>(statistics.criticRows);
-    converted.entropyCoefficient = static_cast<float>(statistics.entropyCoefficient);
-    converted.valueClipFraction = static_cast<float>(statistics.valueClipFraction);
-    converted.valueMean = static_cast<float>(statistics.valueMean);
-    converted.valueDeviation = static_cast<float>(statistics.valueDeviation);
-    converted.normalizationKl = static_cast<float>(statistics.normalizationKl);
-    runtime::NamedValues metrics = runtime::PpoMetrics(converted);
-    runtime::NamedValues const optimizer = runtime::OptimizerMetrics(statistics.actorGradientNorm,
-        statistics.criticGradientNorm, statistics.actorLearningRate, statistics.criticLearningRate);
-    metrics.insert(metrics.end(), optimizer.begin(), optimizer.end());
-    return metrics;
-}
-
-/** @brief A team learner's settings, in the journal's names. */
-runtime::NamedValues TeamSettingsValues(PpokitTeamSettings const& settings)
-{
-    runtime::TeamPpoSettings converted;
-    converted.gamma = static_cast<float>(settings.gamma);
-    converted.lambda = static_cast<float>(settings.lambda);
-    converted.clip = static_cast<float>(settings.clip);
-    converted.entropyCoefficient = static_cast<float>(settings.entropyCoefficient);
-    converted.epochs = settings.epochs;
-    converted.minibatch = settings.minibatch;
-    converted.entropySchedule = static_cast<core::EntropySchedule>(settings.entropySchedule);
-    converted.valueNormalization = static_cast<core::ValueNormalization>(settings.valueNormalization);
-    converted.finalEntropyCoefficient = static_cast<float>(settings.finalEntropyCoefficient);
-    converted.entropyScheduleUpdates = static_cast<std::size_t>(settings.entropyScheduleUpdates);
-    converted.valueClip = static_cast<float>(settings.valueClip);
-    runtime::NamedValues values = runtime::PpoSettingsValues(converted);
-    // The actor rate schedule belongs to the team learner, not to the hosted trainer.
-    values.emplace_back("learning_rate_schedule", static_cast<double>(settings.learningRateSchedule));
-    values.emplace_back("minimum_actor_learning_rate", settings.minimumActorLearningRate);
-    values.emplace_back("maximum_actor_learning_rate", settings.maximumActorLearningRate);
-    return values;
-}
-
-/** @brief Probes of an update grouped by network, as `probes` events (actor first). */
-std::vector<runtime::ProbeRecord> ProbeRecords(std::uint64_t update, std::vector<PpokitBlockProbe> const& probes)
-{
-    std::vector<runtime::ProbeRecord> records;
-    for (PpokitBlockProbe const& probe : probes)
-    {
-        if (records.empty() || records.back().network != probe.network)
-        {
-            records.push_back({update, probe.network, {}});
-        }
-        runtime::BlockProbe block;
-        block.block = probe.block;
-        block.type = probe.type;
-        block.samples = static_cast<std::size_t>(probe.samples);
-        block.mean = probe.mean;
-        block.deviation = probe.deviation;
-        block.minimum = probe.minimum;
-        block.maximum = probe.maximum;
-        block.deadShare = probe.deadShare;
-        block.saturatedShare = probe.saturatedShare;
-        block.hasGradient = probe.hasGradient != 0;
-        block.gradientNorm = probe.gradientNorm;
-        records.back().blocks.push_back(std::move(block));
-    }
-    return records;
-}
-
-/** @brief How one played episode went. */
-struct PlayedEpisode final
-{
-    double episodeReturn = 0.0;
-    std::size_t steps = 0;
-    runtime::StepEnd end = runtime::StepEnd::Running;
-};
-
-/** @brief Pacing of a played episode: as fast as possible, or one step every `stepSeconds`. */
-struct Pace final
-{
-    bool realtime = false;
-    double stepSeconds = 0.0;
-};
-
-/** @brief Safe cancellation of play or a campaign. Partial episodes are never reported or promoted. */
-struct RunStopped {};
-
-/**
- * @brief At a step of play or of a campaign: stops on a Studio stop, or on a stop signal of a
- *        training (StopSignals), which then needs no full campaign to be heard.
- * @throws RunStopped when a stop is requested.
- */
-void CheckPlaying(ipc::Worker* control)
-{
-    if (tools::StopSignals::Requested()) throw RunStopped{};
-    if (control && !control->Continue(&tools::StopSignals::Requested)) throw RunStopped{};
-}
-
-/** @brief Keep a stopped or paused real-time simulation responsive even with a long step interval. */
-void PaceStep(Pace const& pace, ipc::Worker* control)
-{
-    if (!pace.realtime) return;
-    auto const duration = std::chrono::duration<double>(pace.stepSeconds);
-    if (!control) { std::this_thread::sleep_for(duration); return; }
-    auto const end = std::chrono::steady_clock::now() + duration;
-    auto now = std::chrono::steady_clock::now();
-    while (now < end)
-    {
-        CheckPlaying(control);
-        std::this_thread::sleep_until(std::min<decltype(end)>(end, now + std::chrono::milliseconds(10)));
-        now = std::chrono::steady_clock::now();
-    }
-}
-
-/**
- * @brief Plays one episode from `signals.current` (the first state) with the policy's
- *        deterministic actions; the observers see every step.
- * @throws std::runtime_error when the episode does not end within MaximumEvaluationSteps.
- */
-/** @brief Where the world frames of an episode are recorded, and the episode's place in its campaign. */
-struct EpisodeRecording final
-{
-    view::ReplayWriter* writer = nullptr;
-    std::uint32_t episode = 0;
-    /** @brief The decision X-ray of the recorded episodes; null: none. Record i is replay frame i. */
-    tools::XrayProbe* xray = nullptr;
-    /** @brief Takes what the agent sees and what the environment receives, decision by decision. */
-    demonstrations::Recorder* decisions = nullptr;
-
-    /** @brief Records the world after step `step` of the episode (0: its first state). */
-    void Record(StepSignals const& signals, std::size_t step) const
-    {
-        if (writer == nullptr || signals.world.empty()) return;
-        if (!writer->Write(episode, static_cast<std::uint32_t>(step), static_cast<std::uint32_t>(signals.agents),
-                signals.world.data()))
-            throw std::runtime_error("the replay file can no longer be written");
-    }
-};
-
-PlayedEpisode PlayEpisode(environment::Environment& environment, Actor& actor, StepSignals& signals,
-    runtime::ObserverSet& observers, Pace const& pace, ipc::Worker* control,
-    EpisodeRecording const& recording = EpisodeRecording{}, tools::Opponent* opponent = nullptr)
-{
-    PlayedEpisode played;
-    actor.Enter(environment, signals);
-    actor.StartEpisode();
-    if (recording.decisions) recording.decisions->StartEpisode();
-    if (recording.xray) recording.xray->StartEpisode(recording.episode);
-    recording.Record(signals, 0);
-    while (!runtime::EndsEpisode(played.end))
-    {
-        CheckPlaying(control);
-        if (played.steps == MaximumEvaluationSteps)
-        {
-            throw std::runtime_error("an episode exceeded " + std::to_string(MaximumEvaluationSteps)
-                + " steps: the environment must terminate or truncate its episodes");
-        }
-        actor.Act(signals);
-        if (opponent) opponent->Decide(environment);
-        if (recording.xray)
-            recording.xray->Decide(signals.current.data(), signals.currentAvailable.data(), signals.action.data());
-        played.end = signals.Step(environment, observers);
-        if (recording.decisions)
-            recording.decisions->Add(signals.current.data(), signals.Commands(), static_cast<float>(signals.TeamReward()),
-                played.end == runtime::StepEnd::Terminated);
-        // Before Advance: the probe reads the state the step led to when it ended the episode.
-        if (recording.xray)
-            recording.xray->Close(signals.rewards.data(), signals.channels.empty() ? nullptr : signals.channels.data(),
-                played.end, signals.observation.data(), signals.available.data());
-        played.episodeReturn += signals.TeamReward();
-        ++played.steps;
-        recording.Record(signals, played.steps);
-        if (!runtime::EndsEpisode(played.end))
-        {
-            signals.Advance();
-        }
-        PaceStep(pace, control);
-    }
-    return played;
-}
-
-/** @brief Apply weight overrides only after validating the full channel vector. */
-std::vector<double> EffectiveWeights(environment::Environment& environment, std::size_t channels,
-    std::vector<double> const& requested)
-{
-    std::vector<double> weights(channels);
-    environment.Weights(weights.data());
-    if (requested.empty() || requested == weights) return weights;
-    if (requested.size() != channels || !std::all_of(requested.begin(), requested.end(),
-            [](double value) { return std::isfinite(value); }))
-        throw std::runtime_error("evaluation reward vector is incompatible with the task");
-    environment.SetWeights(requested.data());
-    environment.Weights(weights.data());
-    return weights;
-}
-
-/** @brief Transactional training state stored in one publication generation: the Studio reads it with the same reader. */
-using TrainingStateEnvelope = editor::RunTrainingState;
-
-/**
- * @brief Progress of a curriculum that is switched off, carried unchanged from generation to
- *        generation so that switching it on again continues where it stopped.
- */
-struct PausedCurriculum final
-{
-    /** @brief CurriculumEngine::StateJson of the last generation trained with the curriculum. */
-    std::string state;
-    /** @brief Update of that generation; the updates trained since count for no stage. */
-    std::uint64_t since = 0;
-};
-
-TrainingStateEnvelope DecodeTrainingState(std::string const& text)
-{
-    return editor::DecodeRunTrainingState(text);
-}
-
-/**
- * @brief The state published with a generation.
- * @param environments Training state of each environment of the run, environment 0 first. A
- *        single environment is written as before several could step together.
- * @param curriculum The curriculum that runs, or nullptr.
- * @param paused Without a running curriculum: the progress of the one switched off, or nullptr.
- */
-std::string EncodeTrainingState(std::vector<std::string> environments, runtime::CurriculumEngine const* curriculum,
-    PausedCurriculum const* paused, tools::Competition const* competition)
-{
-    nlohmann::json state{{"schema", editor::RunTrainingStateSchema}, {"environment", std::move(environments.at(0))}};
-    if (environments.size() > 1)
-    {
-        state["other_environments"] = std::vector<std::string>(
-            std::make_move_iterator(environments.begin() + 1), std::make_move_iterator(environments.end()));
-    }
-    if (competition) state["competition"] = competition->State();
-    if (curriculum != nullptr) state["curriculum"] = curriculum->StateJson();
-    else if (paused != nullptr)
-    {
-        state["curriculum"] = paused->state;
-        state["curriculum_paused_since"] = paused->since;
-    }
-    return state.dump();
-}
-
-/**
- * @brief Seed of environment `index` of a training run.
- * @details Environment 0 keeps the run's seed: a run of one environment is the run it always
- * was. The others take a seed derived from it and their index (the SplitMix64 finalizer), so
- * that environments of neighbouring seeds do not replay each other's episodes.
- */
-std::uint64_t EnvironmentSeed(std::uint64_t seed, std::size_t index) noexcept
-{
-    if (index == 0)
-    {
-        return seed;
-    }
-    std::uint64_t mixed = seed + 0x9E3779B97F4A7C15ULL * static_cast<std::uint64_t>(index);
-    mixed = (mixed ^ (mixed >> 30)) * 0xBF58476D1CE4E5B9ULL;
-    mixed = (mixed ^ (mixed >> 27)) * 0x94D049BB133111EBULL;
-    return mixed ^ (mixed >> 31);
-}
-
-/**
- * @brief Seed of the environments of a run resumed at update `update` (0: a fresh run, whose
- *        environments start from `seed`).
- * @details An environment starts its episodes again from its seed: a resume with the seed of
- * the first start would collect the first episodes of the run again. Two mixes, so that no
- * resume takes the seed of another environment of the run; 32 bits, as every game accepts.
- */
-std::uint64_t ResumedSeed(std::uint64_t seed, std::uint64_t update) noexcept
-{
-    constexpr std::size_t remix = 1;
-    constexpr unsigned kept = 32;
-    return update == 0 ? seed : EnvironmentSeed(EnvironmentSeed(seed, static_cast<std::size_t>(update)), remix) >> kept;
-}
-
-/** @brief One environment of a training run: its instance, the buffers of its steps and where its episode stands. */
-struct TrainedEnvironment final
-{
-    TrainedEnvironment(RunSetup const& setup, std::uint64_t seed)
-        : environment(setup.environment, setup.project.root, seed), signals(setup.environment->Info(), setup.task),
-          acted(setup.environment->Info().agentCapacity, 0),
-          shaping(PotentialChannels(setup.task), setup.environment->Info().agentCapacity, setup.settings.gamma)
-    {
-    }
-
-    /** @brief Per reward channel: whether task.json makes it a potential (runtime/potential_shaping.hpp). */
-    static std::vector<bool> PotentialChannels(schema::TaskSchema const& task)
-    {
-        std::vector<bool> potential;
-        for (schema::RewardChannel const& channel : task.rewards) potential.push_back(channel.potential);
-        return potential;
-    }
-
-    environment::Environment environment;
-    StepSignals signals;
-    /** @brief Agents that acted in the episode in progress: the reward ledger closes their episodes at its end. */
-    std::vector<std::uint8_t> acted;
-    /** @brief The next step starts an episode (JSBSim resumes at a new episode: the reset waits for that step). */
-    bool needsReset = true;
-    /** @brief How the last step ended. */
-    runtime::StepEnd end = runtime::StepEnd::Running;
-    /** @brief A curriculum stage chosen while the episode was running waits for its end. */
-    bool stagePending = false;
-    /** @brief Number of the curriculum stage change the episode in progress began under. */
-    std::uint64_t episodeStage = 0;
-    /** @brief The curriculum stage last given to the instance (ApplyCurriculumStage), empty before any. */
-    std::string appliedStage;
-    /** @brief The curriculum stage the episode in progress is played at: appliedStage when it began. */
-    std::string playedStage;
-    /** @brief Potential-based shaping of the channels task.json marks as potentials (none: nothing). */
-    runtime::PotentialShaping shaping;
-};
-
-/**
- * @brief The environments a training run steps together, and the threads that step them.
- * @details Every environment has its own instance and buffers; a reset or a step of one
- * touches nothing of another, so they may run on several threads (StepPool) without any lock.
- * What reads or changes several of them (the learner, the journal, the curriculum, the
- * observers) runs on the caller's thread, between two steps, in environment order.
- * Environments are created and destroyed one at a time, on the caller's thread.
- *
- * Threads: a given number of them step the environments from the first step on. When the
- * number is left to the run ("auto"), the first steps run on the caller's thread and are
- * timed: the threads are created only if they would save more than they cost (ChooseThreads).
- * The choice changes the speed and no result.
- *
- * The environments of a Python game each have a process that works for them: "auto" keeps them on
- * the caller's thread, which asks all of them before it waits for the first (python_requests.hpp).
- *
- * Environments of a library that does not declare parallel instances may share state: they
- * take turns on the caller's thread, in an order that does not depend on the environment the
- * observers watch (every step, the observers, then every begin_step).
- *
- * Curriculum: a stage always applies between two episodes. A change decided at an update
- * boundary applies to every environment at once (the caller abandons the episodes in
- * progress); a change decided when an episode ends applies at once to the environments
- * between two episodes, and to each other one when its own episode ends. An episode that
- * began under an earlier stage does not count for the promotion of the new one
- * (CountsForStage).
- */
-class TrainingEnvironments final
-{
-public:
-    /**
-     * @param seed Seed of environment 0; the others derive theirs (EnvironmentSeed).
-     * @param threads Threads that step the environments, the caller's included; one when the
-     *        library does not declare parallel instances.
-     * @param measured The threads are used only if the first steps show that they pay ("auto").
-     */
-    TrainingEnvironments(RunSetup const& setup, std::uint64_t seed, std::size_t count, std::size_t threads,
-        bool measured)
-        : threads_(std::min(threads, count)), takeTurns_(setup.environment->Info().parallelInstances == 0)
-    {
-        if (takeTurns_ && threads_ != 1)
-        {
-            throw std::logic_error("environments that may share state step on one thread");
-        }
-        bool const python = environment::IsPythonGame(setup.environment->Path());
-        measuring_ = measured && threads_ > 1 && !python;
-        asksFirst_ = python && count > 1 && (measured || threads_ == 1);
-        if (threads_ > 1 && !measuring_ && !asksFirst_)
-        {
-            pool_ = std::make_unique<runtime::StepPool>(count, threads_);
-        }
-        environments_.reserve(count);
-        for (std::size_t index = 0; index < count; ++index)
-        {
-            environments_.push_back(std::make_unique<TrainedEnvironment>(setup, EnvironmentSeed(seed, index)));
-        }
-    }
-
-    std::unique_ptr<tools::Competition> competition;
-    std::size_t Count() const noexcept { return environments_.size(); }
-    /** @brief Threads that step the environments now, the caller's included. */
-    std::size_t Threads() const noexcept { return pool_ ? pool_->Threads() : 1; }
-    /** @brief Threads the run takes if the first steps show that they pay; 0 when nothing is left to choose. */
-    std::size_t ThreadsConsidered() const noexcept { return measuring_ ? threads_ : 0; }
-    TrainedEnvironment& At(std::size_t index) { return *environments_[index]; }
-    TrainedEnvironment const& At(std::size_t index) const { return *environments_[index]; }
-
-    void SetLearning(bool learning)
-    {
-        for (auto const& entry : environments_) entry->environment.SetLearning(learning);
-    }
-
-    /** @brief The training state of every environment, environment 0 first. */
-    std::vector<std::string> TrainingStates() const
-    {
-        std::vector<std::string> states;
-        states.reserve(environments_.size());
-        for (auto const& entry : environments_) states.push_back(entry->environment.TrainingState());
-        return states;
-    }
-
-    /**
-     * @brief Gives every environment the state saved for it; an environment the saved run did
-     *        not have starts from the empty state, as in a fresh run.
-     */
-    void RestoreTrainingStates(TrainingStateEnvelope const& state)
-    {
-        environments_[0]->environment.RestoreTrainingState(state.environment);
-        for (std::size_t index = 1; index < environments_.size(); ++index)
-        {
-            bool const saved = index - 1 < state.otherEnvironments.size();
-            environments_[index]->environment.RestoreTrainingState(
-                saved ? state.otherEnvironments[index - 1] : std::string{});
-        }
-    }
-
-    /** @brief A fresh run: every environment forgets what it may have read of an earlier one. */
-    void ForgetTrainingStates()
-    {
-        for (auto const& entry : environments_) entry->environment.RestoreTrainingState({});
-    }
-
-    /**
-     * @brief Weights of the reward channels of every environment.
-     * @param previous Weights in force: put back in the environments already changed when one refuses.
-     */
-    void SetWeights(std::vector<double> const& weights, std::vector<double> const& previous)
-    {
-        for (std::size_t index = 0; index < environments_.size(); ++index)
-        {
-            try
-            {
-                environments_[index]->environment.SetWeights(weights.data());
-            }
-            catch (...)
-            {
-                for (std::size_t changed = 0; changed < index; ++changed)
-                {
-                    environments_[changed]->environment.SetWeights(previous.data());
-                }
-                throw;
-            }
-        }
-        // The last potential was reported with the old weight: shaping starts again from the
-        // next state, as at the start of an episode (a term that depends on that state alone).
-        for (auto& entry : environments_)
-        {
-            entry->shaping.Reset();
-        }
-    }
-
-    /**
-     * @brief The curriculum stage of every environment, at once: the caller starts new episodes
-     *        everywhere before the next step (an update boundary, a campaign's promotion).
-     */
-    void ApplyStage(std::string const& name, std::string const& payload)
-    {
-        ++stage_;
-        for (auto const& entry : environments_)
-        {
-            entry->environment.ApplyCurriculumStage(name, payload);
-            entry->appliedStage = name;
-            entry->stagePending = false;
-        }
-    }
-
-    /**
-     * @brief A stage decided when an episode ended: at once for the environments between two
-     *        episodes, at the end of its own episode for each other one (ApplyPendingStage).
-     */
-    void ChangeStage(std::string const& name, std::string const& payload)
-    {
-        ++stage_;
-        for (auto const& entry : environments_)
-        {
-            entry->stagePending = !entry->needsReset;
-            if (entry->needsReset)
-            {
-                entry->environment.ApplyCurriculumStage(name, payload);
-                entry->appliedStage = name;
-            }
-        }
-    }
-
-    /** @brief Gives an environment whose episode just ended the stage that was waiting for it. */
-    void ApplyPendingStage(TrainedEnvironment& entry, std::string const& name, std::string const& payload)
-    {
-        if (entry.stagePending && entry.needsReset)
-        {
-            entry.environment.ApplyCurriculumStage(name, payload);
-            entry.appliedStage = name;
-            entry.stagePending = false;
-        }
-    }
-
-    /** @brief Whether the episode an environment just ended began under the stage now in force. */
-    bool CountsForStage(TrainedEnvironment const& entry) const noexcept { return entry.episodeStage == stage_; }
-
-    /** @brief Every environment starts an episode at its next step (the episodes in progress are abandoned). */
-    void RestartEpisodes() noexcept
-    {
-        for (auto const& entry : environments_) entry->needsReset = true;
-    }
-
-    /** @brief Starts an episode in every environment whose last one ended, or that has none yet. */
-    void ResetEnded()
-    {
-        bool any = false;
-        for (auto const& entry : environments_)
-        {
-            if (entry->needsReset)
-            {
-                entry->episodeStage = stage_;
-                entry->playedStage = entry->appliedStage;
-                any = true;
-            }
-        }
-        if (any)
-        {
-            if (asksFirst_)
-            {
-                for (auto const& entry : environments_)
-                {
-                    if (entry->needsReset) environment::AskReset(entry->environment);
-                }
-            }
-            RunOnEach(&ResetOne);
-        }
-    }
-
-    /**
-     * @brief One step of every environment from its `signals.action`, then what each one acts
-     *        on next (begin_step) when its episode goes on.
-     * @param observers Called with the step of environment `observed`, between its step and its
-     *        begin_step, on the caller's thread.
-     * @param observed The environment the observers watch; none when it is not below Count().
-     */
-    void Step(runtime::ObserverSet& observers, std::size_t observed)
-    {
-        bool const watching = observed < environments_.size();
-        // Environments that take turns prepare their next step after the observers, whichever is watched.
-        observed_ = takeTurns_ ? AllWait : observed;
-        if (measuring_)
-        {
-            MeasureStep();
-        }
-        else
-        {
-            if (asksFirst_)
-            {
-                for (auto const& entry : environments_)
-                {
-                    environment::AskStep(entry->environment, entry->signals.Commands());
-                }
-            }
-            RunOnEach(&StepOne);
-        }
-        for (auto const& entry : environments_)
-        {
-            entry->needsReset = runtime::EndsEpisode(entry->end);
-        }
-        if (watching)
-        {
-            observers.Notify(environments_[observed]->signals.Observed());
-        }
-        for (std::size_t index = 0; index < environments_.size(); ++index)
-        {
-            TrainedEnvironment& entry = *environments_[index];
-            if ((takeTurns_ || index == observed) && !entry.needsReset)
-            {
-                BeginNextStep(entry);
-            }
-        }
-    }
-
-private:
-    /** @brief StepPool job: the reset of environment `index`, when it needs one. */
-    static void ResetOne(void* context, std::size_t index)
-    {
-        TrainedEnvironment& entry = *static_cast<TrainingEnvironments*>(context)->environments_[index];
-        if (entry.needsReset)
-        {
-            entry.signals.Reset(entry.environment);
-        }
-    }
-
-    /**
-     * @brief StepPool job: the step of environment `index`, then its begin_step. An environment
-     *        that waits (the watched one, or all of them: observed_) stops after its step: the
-     *        observers see it first (Step).
-     */
-    static void StepOne(void* context, std::size_t index)
-    {
-        TrainingEnvironments& self = *static_cast<TrainingEnvironments*>(context);
-        TrainedEnvironment& entry = *self.environments_[index];
-        StepSignals& signals = entry.signals;
-        entry.end = entry.environment.Step(signals.Commands(), signals.observation.data(), signals.available.data(),
-            signals.World(), signals.rewards.data(), signals.channels.data());
-        bool const waits = self.observed_ == AllWait || index == self.observed_;
-        if (!waits && !runtime::EndsEpisode(entry.end))
-        {
-            BeginNextStep(entry);
-        }
-    }
-
-    /** @brief Runs a job on every environment: a plain loop on one thread, the pool on several. */
-    void RunOnEach(runtime::StepPool::Job job)
-    {
-        if (pool_)
-        {
-            pool_->Run(job, this);
-            return;
-        }
-        for (std::size_t index = 0; index < environments_.size(); ++index)
-        {
-            job(this, index);
-        }
-    }
-
-    /** @brief One of the first steps of a run that chooses its threads: on the caller's thread, timed. */
-    void MeasureStep()
-    {
-        auto const start = std::chrono::steady_clock::now();
-        RunOnEach(&StepOne);
-        fastestStep_ = std::min(fastestStep_, std::chrono::steady_clock::now() - start);
-        if (++measuredSteps_ == MeasuredSteps)
-        {
-            ChooseThreads();
-        }
-    }
-
-    /**
-     * @brief Takes the threads when they would save more than they cost.
-     * @details On `threads_` threads the steps of the environments take about 1/threads_ of the
-     * time they take one after the other. The fastest of the measured steps is the one that
-     * counts: it is not lengthened by whatever else the machine was doing, and a step that
-     * pays at its fastest always pays.
-     */
-    void ChooseThreads()
-    {
-        measuring_ = false;
-        auto const saved = fastestStep_ - fastestStep_ / static_cast<std::int64_t>(threads_);
-        // In tenths of a microsecond: the steps of a small environment take less than one.
-        std::ostringstream shown;
-        shown << std::fixed << std::setprecision(1)
-              << std::chrono::duration<double, std::micro>(fastestStep_).count();
-        std::string const microseconds = shown.str();
-        if (saved < WorthThreads)
-        {
-            std::cout << "Collection stays on one thread: a step of the " << environments_.size()
-                      << " environments takes " << microseconds << " us, too little for threads to pay." << std::endl;
-            return;
-        }
-        pool_ = std::make_unique<runtime::StepPool>(environments_.size(), threads_);
-        std::cout << "Collection goes on on " << threads_ << " threads: a step of the " << environments_.size()
-                  << " environments takes " << microseconds << " us." << std::endl;
-    }
-
-    /** @brief The state the agents of a continuing episode act on next (see StepSignals::Step). */
-    static void BeginNextStep(TrainedEnvironment& entry)
-    {
-        StepSignals& signals = entry.signals;
-        entry.environment.BeginStep(signals.observation.data(), signals.available.data(), signals.World());
-    }
-
-    /** @brief Value of observed_ when every environment waits for the observers before its begin_step. */
-    static constexpr std::size_t AllWait = std::numeric_limits<std::size_t>::max();
-
-    /** @brief Steps timed before a run chooses its threads. */
-    static constexpr std::size_t MeasuredSteps = 64;
-    /**
-     * @brief What threads must save at each step to be taken: well above what handing the
-     *        steps to them costs (about a microsecond when they are awake, tens when asleep).
-     */
-    static constexpr std::chrono::microseconds WorthThreads{25};
-
-    std::vector<std::unique_ptr<TrainedEnvironment>> environments_;
-    /** @brief Threads the environments step on when there are several of them (the size of the pool). */
-    std::size_t threads_;
-    /** @brief The threads beyond the caller's; none while the environments step on the caller's thread. */
-    std::unique_ptr<runtime::StepPool> pool_;
-    /** @brief The first steps are being timed to choose the threads (MeasureStep). */
-    bool measuring_ = false;
-    std::size_t measuredSteps_ = 0;
-    std::chrono::steady_clock::duration fastestStep_ = std::chrono::steady_clock::duration::max();
-    /** @brief Python games on the caller's thread: every request is sent before the first answer is read. */
-    bool asksFirst_ = false;
-    /** @brief The environments may share state (no parallel instances declared): see the class comment. */
-    bool takeTurns_;
-    /** @brief Environment watched during the step in progress, or AllWait (read by the step jobs). */
-    std::size_t observed_ = 0;
-    /** @brief Number of curriculum stage changes so far (see CountsForStage). */
-    std::uint64_t stage_ = 0;
-};
-
 /** @brief The studio's weights, applied to every environment of the run, the ledger and the journal. */
-runtime::WeightAnswer ApplyWeights(runtime::WeightRequest const& request, TrainingEnvironments& environments,
+runtime::WeightAnswer ApplyWeights(runtime::WeightRequest const& request, TrainedEnvironments& environments,
     runtime::RewardLedger& ledger, runtime::RunLogWriter& journal, std::uint64_t fromUpdate)
 {
     std::vector<double> const previous = ledger.Weights();
@@ -1948,23 +1064,24 @@ std::optional<std::size_t> ChannelIndex(std::vector<schema::RewardChannel> const
     return std::nullopt;
 }
 
+/** @brief The reward weights of the environment library, as an environment of the run reports them. */
+std::vector<double> LibraryWeights(RunSetup const& setup, environment::Environment& environment)
+{
+    std::vector<double> weights(setup.task.rewards.size());
+    environment.Weights(weights.data());
+    return weights;
+}
+
 /**
  * @brief The weights --reward-weights FILE asks for: those the run would have without it, with
  *        the ones the file names replaced.
- * @param weights The weights of the resumed run; empty for a new one, which has the library's.
- * @param environment An environment of the run, which reports the library's weights.
+ * @param weights The weights of the resumed run, or the library's (LibraryWeights) for a new one.
  * @param file A JSON object {"Channel": weight}: channels of task.json, finite numbers.
  * @throws std::runtime_error for a file that is not such an object.
  */
-std::vector<double> RequestedWeights(RunSetup const& setup, environment::Environment& environment, std::vector<double> weights,
-    fs::path const& file)
+std::vector<double> RequestedWeights(RunSetup const& setup, std::vector<double> weights, fs::path const& file)
 {
     std::vector<schema::RewardChannel> const& rewards = setup.task.rewards;
-    if (weights.empty())
-    {
-        weights.resize(rewards.size());
-        environment.Weights(weights.data());
-    }
     if (weights.size() != rewards.size())
         throw std::runtime_error("the reward weights of the run do not fit the rewards of task.json");
     std::ifstream input(file);
@@ -1984,14 +1101,6 @@ std::vector<double> RequestedWeights(RunSetup const& setup, environment::Environ
     }
     return weights;
 }
-
-struct CurriculumEvaluationContext final
-{
-    std::string name;
-    std::string payload;
-    /** @brief Place of the stage in the curriculum, as reports record it. */
-    std::size_t index = 0;
-};
 
 /**
  * @brief The stage play or eval was asked to play (--curriculum-stage NAME), read from the
@@ -2016,82 +1125,6 @@ std::optional<CurriculumEvaluationContext> RequestedStage(RunSetup const& setup,
         }
     }
     throw UsageError("unknown --curriculum-stage '" + options.curriculumStage + "'");
-}
-
-/**
- * @brief One campaign of `suite`: for each seed, an environment created with it; each episode
- *        starts with reset_evaluation (its place in the campaign) and reports its metrics.
- * @param trainingState The environment's training state the campaign is played at (the
- *        training run's, e.g. its curriculum level); nothing: as the environment starts.
- * @param recordedEpisodes Episodes of the campaign whose frames go to `replay`, from the
- *        first: the score covers the whole suite, the recording only these.
- * @param xray Decision X-ray of the recorded episodes (the probe never changes a signal);
- *        null: none. It follows the replay, so that its record i is replay frame i.
- */
-eval::EvaluationReport RunCampaign(RunSetup const& setup, eval::EvaluationSuite const& suite, Actor& actor,
-    runtime::ObserverSet& observers, std::optional<std::string> const& trainingState,
-    std::vector<double> const& weights, ipc::Worker* control, nlohmann::json* context = nullptr,
-    CurriculumEvaluationContext const* curriculum = nullptr, view::ReplayWriter* replay = nullptr,
-    std::uint64_t recordedEpisodes = std::numeric_limits<std::uint64_t>::max(), tools::XrayProbe* xray = nullptr,
-    tools::Opponent* opponent = nullptr)
-{
-    eval::EvaluationReport report;
-    report.suite = suite.name;
-    runtime::MatchRecord matches;
-    if (curriculum) report.curriculum = eval::CurriculumStage{curriculum->index, curriculum->name};
-    StepSignals signals(setup.environment->Info(), setup.task);
-    std::vector<double> metrics(setup.task.metrics.size());
-    auto const total = static_cast<std::uint32_t>(suite.Episodes());
-    std::uint32_t index = 0;
-    std::unique_ptr<environment::Environment> instance;
-    for (std::uint32_t const seed : suite.seeds)
-    {
-        CheckPlaying(control);
-        if (!instance || !suite.campaignEnvironment)
-        {
-            instance = std::make_unique<environment::Environment>(setup.environment, setup.project.root, seed);
-            instance->SetLearning(false);
-            if (trainingState) instance->RestoreTrainingState(DecodeTrainingState(*trainingState).environment);
-            if (curriculum) instance->ApplyCurriculumStage(curriculum->name, curriculum->payload);
-            auto const effective = EffectiveWeights(*instance, setup.task.rewards.size(), weights);
-            if (context && index == 0)
-            {
-                (*context)["effective_environment_state"] = instance->TrainingState();
-                (*context)["reward_weights"] = effective;
-            }
-        }
-        auto& environment = *instance;
-        for (std::size_t repeat = 0; repeat < suite.episodesPerSeed; ++repeat)
-        {
-            if (opponent) opponent->Begin(environment, seed, {});
-            environment.ResetEvaluation(
-                seed, index, total, signals.current.data(), signals.currentAvailable.data(), signals.World());
-            bool const recorded = index < recordedEpisodes;
-            PlayedEpisode const played =
-                PlayEpisode(environment, actor, signals, observers, Pace{}, control,
-                    EpisodeRecording{recorded ? replay : nullptr, index, recorded ? xray : nullptr}, opponent);
-            if (opponent)
-            {
-                matches.Add(opponent->Result(environment));
-                if (context) (*context)["opponent"] = {{"sha256", opponent->Digest()}, {"wins", matches.wins},
-                    {"draws", matches.draws}, {"losses", matches.losses}};
-            }
-            eval::EpisodeResult result;
-            result.seed = seed;
-            result.episodeReturn = played.episodeReturn;
-            result.length = played.steps;
-            result.terminated = played.end == runtime::StepEnd::Terminated;
-            if (!metrics.empty())
-            {
-                environment.EpisodeMetrics(metrics.data());
-                result.metrics = metrics;
-            }
-            report.episodes.push_back(std::move(result));
-            ++index;
-        }
-    }
-    eval::Summarize(suite, report);
-    return report;
 }
 
 /** @brief Gates or goal conditions as the journal writes them. */
@@ -2213,6 +1246,14 @@ struct CampaignOutcome final
     bool trainingStageChanged = false;
 };
 
+/** @brief The campaign played with `helpers`, or by this computer alone when it is null. */
+CampaignResult PlayWith(CampaignHelpers* helpers, Campaign const& campaign, CampaignFiles const& files,
+    CampaignPlayers const& players, std::size_t threads, PlayControl& control)
+{
+    if (helpers != nullptr) return helpers->Play(campaign, files, players, threads, control);
+    return PlayCampaign(campaign, players, threads, control);
+}
+
 /**
  * @brief Evaluate the just-published generation with its own actor, environment state and weights,
  *        and report each result to the common curriculum engine.
@@ -2221,14 +1262,15 @@ struct CampaignOutcome final
  * run interrupted at any point plays the others again and counts none twice.
  * @param due Suites to play (DueCampaigns, or CampaignsToResume).
  * @param resumed The campaigns of an interrupted run: it may have recorded a result already.
+ * @param helpers Those of the training, asked again for each suite: a stage applied after one may lose a computer. May be null.
  * @return Whether the requested suite or the common curriculum ended training, and whether a
  *         promotion changed the stage of the training environments (the caller then abandons
  *         the episodes in progress).
  */
 CampaignOutcome RunDueCampaigns(RunSetup const& setup, Options const& options, std::uint64_t updates,
     std::vector<std::string> due, bool resumed,
-    TrainingEnvironments& training, runtime::ObserverSet& observers, runtime::RunLogWriter& journal,
-    ipc::Worker* control, runtime::CurriculumEngine* curriculum, PausedCurriculum const* paused)
+    TrainedEnvironments& training, runtime::ObserverSet& observers, runtime::RunLogWriter& journal,
+    ipc::Worker* control, runtime::CurriculumEngine* curriculum, PausedCurriculum const* paused, RolloutHelpers* helpers)
 {
     auto const generation = runtime::VerifyPublication(setup.project);
     if (!generation || generation->update != updates)
@@ -2250,8 +1292,11 @@ CampaignOutcome RunDueCampaigns(RunSetup const& setup, Options const& options, s
             continue;
         }
         auto const actor = OpenActor(setup, file, generation->policyDigest);
-        auto report = RunCampaign(setup, suite, *actor, observers, generation->state,
-            generation->rewardWeights, control, nullptr, evaluationContext ? &*evaluationContext : nullptr);
+        CampaignPlayers players{*actor, observers};
+        players.another = [&] { return CampaignSeat{OpenActor(setup, file, generation->policyDigest), {}}; };
+        ProcessControl playing(control);
+        auto report = PlayWith(helpers ? helpers->Campaigns() : nullptr, {setup, suite, generation->state, generation->rewardWeights, evaluationContext},
+            {file, generation->policyDigest, {}, {}}, players, options.threads.value_or(0), playing).report;
         report.policySha256 = generation->policyDigest;
         // The BEST keeps the training checkpoint published with the policy: networks and optimizers.
         eval::BestCandidate const candidate{file, setup.project.LatestCheckpoint(), generation->trainingDigest};
@@ -2326,415 +1371,6 @@ CampaignOutcome RunDueCampaigns(RunSetup const& setup, Options const& options, s
 }
 
 /**
- * @brief What learns in a training run: a single-agent learner (decide, append, update when
- *        full) or a team learner (act, observe; it updates by itself).
- */
-class Trainee
-{
-public:
-    virtual ~Trainee() = default;
-    /** @brief Environments the learner collects from at each step (network_abi.h). */
-    virtual std::size_t Environments() const = 0;
-    /**
-     * @brief The actions of every environment from its `signals.current`, into its
-     *        `signals.action`, environment 0 first (the sampling draws in that order).
-     */
-    virtual void Decide(TrainingEnvironments& environments) = 0;
-    /** @brief Records the step every environment just made (TrainingEnvironments::Step), in the same order. */
-    virtual void Record(TrainingEnvironments& environments) = 0;
-    /**
-     * @brief The episodes in progress were abandoned between two rollouts (the environments
-     *        are about to be reset): the next Decide opens new episodes.
-     */
-    virtual void RestartEpisode() = 0;
-    /** @brief Whether the rollout is complete: time for Update. */
-    virtual bool Ready() const = 0;
-    /** @brief The update (made now, or by the team learner at its last step). */
-    virtual PpokitUpdateStatistics Update() = 0;
-    /** @brief Write both members of a completed update into the unpublished staging directory. */
-    virtual void Save(fs::path const& training, fs::path const& policy) = 0;
-    /**
-     * @brief Whether the learner undoes an update that fails (network::UndoesFailedUpdates):
-     *        only then is its state after a failure the one of the last completed update.
-     */
-    virtual bool UndoesFailedUpdates() const = 0;
-    virtual void Load(fs::path const& trainingFile) = 0;
-    virtual std::uint64_t Updates() const = 0;
-    /** @brief The PPO settings of the journal header (`plan`: training.json's). */
-    virtual runtime::NamedValues SettingsValues(schema::TrainingPlan const& plan) const = 0;
-    /** @brief The update's metrics, in the journal's names. */
-    virtual runtime::NamedValues UpdateMetrics(PpokitUpdateStatistics const& statistics) const = 0;
-    /** @brief Probes of the last update, when the learner made some. */
-    virtual std::vector<runtime::ProbeRecord> UpdateProbes(std::uint64_t update) const = 0;
-    virtual std::shared_ptr<runtime::TeamReport const> TeamSample() const { return {}; }
-    /**
-     * @brief Threads the updates may compute on, the caller's included (0: one per processor).
-     * @return False when the network library has no such option (its updates stay as they are).
-     */
-    virtual bool SetUpdateThreads(std::size_t threads) = 0;
-};
-
-class SingleTrainee final : public Trainee
-{
-public:
-    SingleTrainee(RunSetupNetwork const& network, fs::path const& project, std::uint32_t probeEvery,
-        schema::TrainingPlan const& plan)
-        : learner_(network, project), probeEvery_(probeEvery), plan_(plan),
-          undoesFailedUpdates_(network::UndoesFailedUpdates(network->Info().backend)),
-          logProbabilities_(learner_.Environments()), values_(learner_.Environments()),
-          nextValues_(learner_.Environments()), observations_(learner_.Environments()),
-          actions_(learner_.Environments()), valued_(learner_.Environments())
-    {
-        if (probeEvery_ != 0) learner_.SetProbeInterval(probeEvery_);
-    }
-
-    std::size_t Environments() const override { return values_.size(); }
-
-    /**
-     * @brief Every environment's decision from one call: the learner runs its networks once
-     *        over all of them and draws the actions in environment order, which gives what
-     *        deciding for each in turn gives, bit for bit (network_abi.h). A library without
-     *        ppokit_learner_decide_all sees what it always saw: Decide for each environment in turn.
-     */
-    void Decide(TrainingEnvironments& environments) override
-    {
-        // The buffers of an environment swap at each step: their addresses are read again.
-        for (std::size_t index = 0; index < values_.size(); ++index)
-        {
-            StepSignals& signals = environments.At(index).signals;
-            observations_[index] = signals.current.data();
-            actions_[index] = signals.action.data();
-        }
-        learner_.DecideAll(observations_.data(), actions_.data(), logProbabilities_.data(), values_.data());
-    }
-
-    /**
-     * @brief Stores each environment's transition as the in-process collector does.
-     * @details A library that values several observations in one call (Learner::ValuesAtOnce)
-     * is asked once; another sees the calls it always saw, environment after environment.
-     */
-    void Record(TrainingEnvironments& environments) override
-    {
-        if (learner_.ValuesAtOnce())
-        {
-            RecordValuedAtOnce(environments);
-        }
-        else
-        {
-            RecordInTurn(environments);
-        }
-    }
-    /**
-     * @brief Between two rollouts a single agent's learner holds no step of the episode; only
-     *        networks with a memory (a gru block) have something to forget.
-     */
-    void RestartEpisode() override { learner_.RestartEpisode(); }
-    bool Ready() const override { return learner_.Full(); }
-    PpokitUpdateStatistics Update() override { return learner_.Update(); }
-    void Save(fs::path const& training, fs::path const& policy) override { learner_.Save(training, policy); }
-    bool UndoesFailedUpdates() const override { return undoesFailedUpdates_; }
-    void Load(fs::path const& trainingFile) override { learner_.Load(trainingFile); }
-    std::uint64_t Updates() const override { return learner_.Updates(); }
-    runtime::NamedValues SettingsValues(schema::TrainingPlan const& plan) const override
-    {
-        return runtime::SettingsValues(plan);
-    }
-    runtime::NamedValues UpdateMetrics(PpokitUpdateStatistics const& statistics) const override
-    {
-        return Metrics(statistics, plan_);
-    }
-    std::vector<runtime::ProbeRecord> UpdateProbes(std::uint64_t update) const override
-    {
-        if (probeEvery_ == 0 || update % probeEvery_ != 0) return {};
-        return ProbeRecords(update, learner_.Probes());
-    }
-    bool SetUpdateThreads(std::size_t threads) override { return learner_.SetUpdateThreads(threads); }
-
-private:
-    /** @brief The transition of environment `index`'s step, but for its next value. */
-    PpokitTransition TransitionOf(TrainedEnvironment const& entry, std::size_t index) const noexcept
-    {
-        StepSignals const& signals = entry.signals;
-        PpokitTransition transition{};
-        transition.observation = signals.current.data();
-        transition.action = signals.action.data();
-        transition.logProbability = logProbabilities_[index];
-        transition.value = values_[index];
-        transition.reward = signals.rewards[0];
-        transition.end = static_cast<std::uint32_t>(entry.end);
-        return transition;
-    }
-
-    /**
-     * @brief For each environment in turn, environment 0 first: Value of the step it is
-     *        bootstrapped on (a step that did not terminate), then Append.
-     * @details The calls, and their order, of the libraries written before ValueAll: a
-     * library that keeps a state between them sees what it always saw.
-     */
-    void RecordInTurn(TrainingEnvironments& environments)
-    {
-        for (std::size_t index = 0; index < values_.size(); ++index)
-        {
-            TrainedEnvironment const& entry = environments.At(index);
-            auto const environment = static_cast<std::uint32_t>(index);
-            PpokitTransition transition = TransitionOf(entry, index);
-            if (entry.end != runtime::StepEnd::Terminated)
-            {
-                transition.nextValue = learner_.Value(entry.signals.observation.data(), environment);
-            }
-            learner_.Append(transition, environment);
-        }
-    }
-
-    /** @brief One ValueAll for every step that did not terminate, then Append for each environment in turn. */
-    void RecordValuedAtOnce(TrainingEnvironments& environments)
-    {
-        std::size_t bootstrapped = 0;
-        for (std::size_t index = 0; index < values_.size(); ++index)
-        {
-            TrainedEnvironment const& entry = environments.At(index);
-            if (entry.end != runtime::StepEnd::Terminated)
-            {
-                valued_[bootstrapped] = static_cast<std::uint32_t>(index);
-                observations_[bootstrapped] = entry.signals.observation.data();
-                ++bootstrapped;
-            }
-        }
-        learner_.ValueAll(valued_.data(), observations_.data(), nextValues_.data(), bootstrapped);
-        bootstrapped = 0;
-        for (std::size_t index = 0; index < values_.size(); ++index)
-        {
-            TrainedEnvironment const& entry = environments.At(index);
-            PpokitTransition transition = TransitionOf(entry, index);
-            if (entry.end != runtime::StepEnd::Terminated)
-            {
-                transition.nextValue = nextValues_[bootstrapped++];
-            }
-            learner_.Append(transition, static_cast<std::uint32_t>(index));
-        }
-    }
-
-    network::Learner learner_;
-    std::uint32_t const probeEvery_;
-    /** @brief Names the metrics of its algorithm. */
-    schema::TrainingPlan const plan_;
-    /** @brief The backend undoes a failed update (network::UndoesFailedUpdates). */
-    bool undoesFailedUpdates_ = false;
-    /** @brief What the learner decided for each environment, kept until its step is recorded. */
-    std::vector<double> logProbabilities_;
-    std::vector<double> values_;
-    /** @brief The values the steps being recorded are bootstrapped on, in the order of `valued_`. */
-    std::vector<double> nextValues_;
-    /** @brief One buffer per environment, as the learner takes them (network_abi.h). */
-    std::vector<float const*> observations_;
-    std::vector<float*> actions_;
-    /** @brief The environments whose step being recorded did not terminate. */
-    std::vector<std::uint32_t> valued_;
-};
-
-class TeamTrainee final : public Trainee
-{
-public:
-    /**
-     * @param network The team's network library.
-     * @param project Folder of the project.
-     * @param rolloutSteps training.json "rollout_steps": with the PPOKit graph backend, the
-     *        steps of all environments together that fill a rollout (the step that fills it
-     *        runs the update).
-     */
-    TeamTrainee(RunSetupNetwork const& network, fs::path const& project, std::size_t rolloutSteps,
-        Options const* options)
-        : learner_(network, project), graphBackend_(network->Info().backend != nullptr
-              && std::string(network->Info().backend) == PPOKIT_GRAPH_DYNAMIC_BACKEND),
-          undoesFailedUpdates_(network::UndoesFailedUpdates(network->Info().backend)),
-          stepsPerUpdate_(rolloutSteps / std::max<std::size_t>(learner_.Environments(), 1)),
-          observations_(learner_.Environments()), available_(learner_.Environments()),
-          actions_(learner_.Environments()), rewards_(learner_.Environments()), ends_(learner_.Environments())
-    {
-        if (options && options->teamEvery)
-            learner_.SetDiagnostics(options->teamEvery, options->teamRoles, options->teamIdentities);
-    }
-
-    std::shared_ptr<runtime::TeamReport const> TeamSample() const override
-    {
-        auto const json = learner_.Diagnostics();
-        if (json.empty()) throw std::runtime_error("Missing scheduled MAPPO diagnostic sample.");
-        return std::make_shared<runtime::TeamReport>(runtime::DecodeTeamReport(json));
-    }
-
-    std::size_t Environments() const override { return ends_.size(); }
-
-    void Decide(TrainingEnvironments& environments) override
-    {
-        // The buffers of an environment swap at each step: their addresses are read again.
-        for (std::size_t index = 0; index < ends_.size(); ++index)
-        {
-            StepSignals& signals = environments.At(index).signals;
-            observations_[index] = signals.current.data();
-            available_[index] = signals.currentAvailable.data();
-            actions_[index] = signals.action.data();
-        }
-        learner_.Act(observations_.data(), available_.data(), actions_.data(), false);
-    }
-
-    void Record(TrainingEnvironments& environments) override
-    {
-        for (std::size_t index = 0; index < ends_.size(); ++index)
-        {
-            TrainedEnvironment const& entry = environments.At(index);
-            observations_[index] = entry.signals.observation.data();
-            available_[index] = entry.signals.available.data();
-            rewards_[index] = entry.signals.rewards.data();
-            ends_[index] = static_cast<std::uint32_t>(entry.end);
-        }
-        try
-        {
-            updated_ = learner_.Observe(observations_.data(), available_.data(), rewards_.data(), ends_.data());
-        }
-        catch (std::exception const& failure)
-        {
-            // A native team learner says nothing of the state a failure leaves it in: the run ends on it.
-            if (!undoesFailedUpdates_) throw;
-            if (!FillsRollout()) throw std::runtime_error(RefusedStep(failure.what()));
-            KeepFailure(failure.what());
-        }
-        observedSteps_ = updated_ ? 0 : observedSteps_ + 1;
-    }
-    void RestartEpisode() override { learner_.RestartEpisode(); }
-    bool Ready() const override { return updated_; }
-    /**
-     * @brief The statistics of the update the learner made at its last step.
-     * @throws std::runtime_error with the learner's message when that step failed (KeepFailure).
-     */
-    PpokitUpdateStatistics Update() override
-    {
-        updated_ = false;
-        if (failure_) throw std::runtime_error(*failure_);
-        return learner_.Statistics();
-    }
-    void Save(fs::path const& training, fs::path const& policy) override { learner_.Save(training, policy); }
-    bool UndoesFailedUpdates() const override { return undoesFailedUpdates_; }
-    void Load(fs::path const& trainingFile) override { learner_.Load(trainingFile); }
-    std::uint64_t Updates() const override { return learner_.Updates(); }
-    runtime::NamedValues SettingsValues(schema::TrainingPlan const& plan) const override
-    {
-        auto values = TeamSettingsValues(learner_.Settings());
-        core::PpoSettings const settings = plan.Settings();
-        if (graphBackend_)
-        {
-            // These graph optimizer and distribution settings come from training.json;
-            // native team backends may instead own their settings independently.
-            values.emplace_back("target_kl", settings.targetKl);
-            values.emplace_back("max_gradient_norm", settings.maxGradientNorm);
-            values.emplace_back("actor_learning_rate", settings.actorLearningRate);
-            values.emplace_back("critic_learning_rate", settings.criticLearningRate);
-            values.emplace_back("initial_log_std", settings.initialLogStd);
-            values.emplace_back("minimum_log_std", settings.minimumLogStd);
-            values.emplace_back("maximum_log_std", settings.maximumLogStd);
-        }
-        return values;
-    }
-    runtime::NamedValues UpdateMetrics(PpokitUpdateStatistics const& statistics) const override
-    {
-        return TeamMetrics(statistics);
-    }
-    std::vector<runtime::ProbeRecord> UpdateProbes(std::uint64_t update) const override
-    {
-        return ProbeRecords(update, learner_.Probes());
-    }
-    bool SetUpdateThreads(std::size_t threads) override { return learner_.SetUpdateThreads(threads); }
-
-private:
-    /**
-     * @brief A team learner updates inside its last Record: a failure there is kept and
-     *        thrown by Update, where the run handles an update its learner could not make
-     *        (EndAfterFailedUpdate), as for a single agent.
-     * @details The PPOKit team learner undid a failed update and then accepts to save the
-     * state of the last completed one; after any other failure (a step it refused during the
-     * rollout) it refuses the save, and the run ends without one, as it did.
-     */
-    void KeepFailure(std::string cause)
-    {
-        failure_ = std::move(cause);
-        updated_ = true;
-    }
-
-    /**
-     * @brief Whether the step being recorded is the one that fills the rollout, so the one
-     *        that runs the update: a failure of any other step is a step the learner refused.
-     * @details Without a known rollout length every failure is taken for the update's, as before.
-     */
-    bool FillsRollout() const noexcept { return stepsPerUpdate_ == 0 || observedSteps_ + 1 == stepsPerUpdate_; }
-
-    /** @brief The message of a step the learner refused during a rollout: no update was made nor undone. */
-    std::string RefusedStep(std::string const& cause) const
-    {
-        return "the team learner refused step " + std::to_string(observedSteps_ + 1) + " of the rollout of update "
-            + std::to_string(learner_.Updates() + 1) + " (nothing of that rollout is saved): " + cause;
-    }
-
-    network::TeamLearner learner_;
-    /** @brief The shared graph module: its settings come from training.json (SettingsValues). */
-    bool graphBackend_ = false;
-    /** @brief The backend undoes a failed update (network::UndoesFailedUpdates). */
-    bool undoesFailedUpdates_ = false;
-    /** @brief Steps recorded per update (Record calls), 0 when unknown; and those since the last update. */
-    std::size_t stepsPerUpdate_ = 0;
-    std::size_t observedSteps_ = 0;
-    /** @brief What the learner reported when its last Record failed; reported by Update. */
-    std::optional<std::string> failure_;
-    /** @brief One buffer per environment, as the learner takes them (network_abi.h). */
-    std::vector<float const*> observations_;
-    std::vector<std::uint8_t const*> available_;
-    std::vector<float*> actions_;
-    std::vector<double const*> rewards_;
-    std::vector<std::uint32_t> ends_;
-    bool updated_ = false;
-};
-
-std::unique_ptr<Trainee> CreateTrainee(RunSetup const& setup, Options const* options = nullptr)
-{
-    RunSetupNetwork const& network = setup.network;
-    fs::path const& project = setup.project.root;
-    if (network->Info().agentCapacity > 1)
-    {
-        return std::make_unique<TeamTrainee>(network, project, setup.rolloutSteps, options);
-    }
-    return std::make_unique<SingleTrainee>(network, project, options ? options->probeEvery : 0, setup.plan);
-}
-
-/**
- * @brief Records the step's weighted channels of every agent of an environment that acted;
- *        closes their episodes at its end.
- * @param firstStream Ledger stream of the environment's first agent (its agents follow).
- */
-void RecordStep(runtime::RewardLedger& ledger, TrainedEnvironment& entry, std::size_t firstStream)
-{
-    StepSignals const& signals = entry.signals;
-    for (std::size_t agent = 0; agent < signals.agents; ++agent)
-    {
-        if (signals.currentAvailable[agent] != 0)
-        {
-            ledger.RecordWeighted(firstStream + agent, signals.channels.data() + agent * signals.channelCount,
-                signals.rewards[agent]);
-            entry.acted[agent] = 1;
-        }
-    }
-    if (!entry.needsReset)
-    {
-        return;
-    }
-    for (std::size_t agent = 0; agent < signals.agents; ++agent)
-    {
-        if (entry.acted[agent] != 0)
-        {
-            ledger.EndEpisode(firstStream + agent);
-            entry.acted[agent] = 0;
-        }
-    }
-}
-
-/**
  * @brief Forgets the episodes in progress of a training run, abandoned between two rollouts
  *        because the curriculum gave the training environments another stage.
  * @details A stage may rebuild the world (another team, another scenario), so the episodes
@@ -2742,20 +1378,10 @@ void RecordStep(runtime::RewardLedger& ledger, TrainedEnvironment& entry, std::s
  * episodes at its next decision, and the journal does not add the rewards of an abandoned
  * episode to the next one. Harmless for an episode that had just ended.
  */
-void AbandonEpisodes(Trainee& trainee, runtime::RewardLedger& ledger, TrainingEnvironments& environments)
+void AbandonEpisodes(Trainee& trainee, runtime::RewardLedger& ledger, TrainedEnvironments& environments)
 {
     trainee.RestartEpisode();
-    for (std::size_t index = 0; index < environments.Count(); ++index)
-    {
-        TrainedEnvironment& entry = environments.At(index);
-        for (std::size_t agent = 0; agent < entry.acted.size(); ++agent)
-        {
-            ledger.AbandonEpisode(index * entry.acted.size() + agent);
-            entry.acted[agent] = 0;
-        }
-        entry.shaping.Reset();
-    }
-    environments.RestartEpisodes();
+    environments.AbandonEpisodes(ledger);
 }
 
 /**
@@ -2829,18 +1455,18 @@ private:
 };
 
 /**
- * @brief Gives a resumed run's environments the states saved with its checkpoint.
+ * @brief The states saved beside a checkpoint that was published without them.
+ * @return Nothing when none was ever saved: the environments keep the state they read themselves.
  * @throws std::runtime_error when states were saved but none of the checkpoint's update.
  */
-void RestoreResumedEnvironments(TrainingEnvironments& environments, fs::path const& checkpoints,
-    std::uint64_t updates)
+std::optional<TrainingStateEnvelope> StatesBesideCheckpoint(fs::path const& checkpoints, std::uint64_t updates)
 {
     std::vector<runtime::SavedTrainingState> const saved = runtime::ReadTrainingStates(checkpoints);
     if (saved.empty())
     {
         // A checkpoint of an earlier ppokit-run: the environment keeps the state it read itself.
         std::cout << "No environment state saved with this checkpoint: the environment keeps its own.\n";
-        return;
+        return std::nullopt;
     }
     std::optional<std::string> const state = runtime::TrainingStateOfUpdate(saved, updates);
     if (!state)
@@ -2849,7 +1475,37 @@ void RestoreResumedEnvironments(TrainingEnvironments& environments, fs::path con
             + " has no environment state of update " + std::to_string(updates)
             + ", the update of the checkpoint: the checkpoint and the states are of different runs");
     }
-    environments.RestoreTrainingStates(DecodeTrainingState(*state));
+    return DecodeTrainingState(*state);
+}
+
+/**
+ * @brief The environments of a training whose generators are its own (training.json "random"), as they start.
+ * @param resumed A training that goes on; a new one forgets what the environments may have read of an earlier one.
+ * @param saved What its environments were at; nothing for those that keep the state they read themselves.
+ */
+CollectionStart StartOfEnvironments(RunSetup const& setup, std::uint64_t seed, bool resumed,
+    std::optional<TrainingStateEnvelope> const& saved, runtime::CurriculumEngine const* curriculum)
+{
+    CollectionStart start;
+    start.span = {0, setup.environments};
+    start.seed = seed;
+    start.states.assign(setup.environments, resumed && !saved ? std::nullopt : std::optional<std::string>(std::string()));
+    if (saved)
+    {
+        start.states.front() = saved->environment;
+        for (std::size_t index = 1; index < std::min(start.states.size(), saved->otherEnvironments.size() + 1); ++index)
+            start.states[index] = saved->otherEnvironments[index - 1];
+    }
+    if (curriculum) start.stage = StageToPlay{curriculum->ActiveStageName(), curriculum->StagePayload()};
+    return start;
+}
+
+/** @brief Seed of the environments of a training that starts, or starts again, at update `update`. */
+std::uint64_t EnvironmentSeedAt(RunSetup const& setup, std::uint64_t update)
+{
+    if (!setup.profile) return ResumedSeed(setup.settings.seed + 1, update);
+    if (setup.profile->randomizeTrainingSeed != 0) return std::random_device{}();
+    return update == 0 ? setup.profile->trainingSeed : setup.environment->RunProfile(setup.project.root, update).trainingSeed;
 }
 
 /**
@@ -2878,7 +1534,7 @@ struct UpdateBoundary final
  * @param curriculum Curriculum of the run, or null.
  * @param paused Curriculum progress carried by a run without curriculum, or null.
  */
-UpdateBoundary ReadBoundary(TrainingEnvironments const& environments, std::vector<double> const& weights,
+UpdateBoundary ReadBoundary(TrainedEnvironments const& environments, std::vector<double> const& weights,
     runtime::CurriculumEngine const* curriculum, PausedCurriculum const* paused)
 {
     UpdateBoundary boundary{EncodeTrainingState(environments.TrainingStates(), curriculum, paused, environments.competition.get()), weights, {}};
@@ -2900,7 +1556,7 @@ void PublishBoundary(Trainee& trainee, schema::Project const& project, UpdateBou
 }
 
 /** @brief Stage both artifacts and publish them with the state of their update. */
-void SaveRun(Trainee& trainee, schema::Project const& project, TrainingEnvironments const& environments,
+void SaveRun(Trainee& trainee, schema::Project const& project, TrainedEnvironments const& environments,
     std::vector<double> const& weights, runtime::CurriculumEngine const* curriculum, PausedCurriculum const* paused,
     std::vector<std::string> const& campaigns = {})
 {
@@ -3069,6 +1725,37 @@ std::size_t GiveUpdateThreads(Trainee& trainee, Options const& options)
     return threads > 1 && trainee.SetUpdateThreads(requested) ? threads : 1;
 }
 
+/**
+ * @brief Why the environments of this project cannot be shared between computers; empty when they can.
+ * @param keyToCome The key they need is not asked for: it is about to be added.
+ */
+std::string WhyNotShared(RunSetup const& setup, bool keyToCome = false)
+{
+    std::string const file = setup.project.Training().filename().string();
+    std::string const algorithm = setup.plan.AlgorithmFor(setup.task.maximumAgents > 1);
+    if (algorithm != "ppo" && algorithm != "mappo")
+        return "a training with \"" + algorithm + "\" is not shared between computers: PPO and MAPPO are";
+    if (!setup.plan.randomPerEnvironment && !keyToCome)
+        return "the environments share one random generator: the result would depend on who plays them. Add \"random\": \"per_environment\" at "
+               "the top of " + file;
+    return {};
+}
+
+/** @brief Refuses a training with a generator per environment that its network library cannot play apart. */
+void RequireCollectionApart(RunSetup const& setup)
+{
+    if (setup.network->CollectsApart()) return;
+    throw std::runtime_error(setup.project.Training().filename().string() + " asks for \"random\": \"per_environment\", but the network library "
+        + setup.network->Path().filename().string() + " does not play its environments apart: build it with this PPOStudio, or remove the key");
+}
+
+/** @brief Says how many threads play the environments of a training apart from its learner. */
+void AnnounceApart(std::size_t environments, std::size_t threads)
+{
+    std::cout << "Collecting from " << environments << " environments, each with its own random generator, on " << threads
+              << (threads == 1 ? " thread." : " threads.") << std::endl;
+}
+
 /** @brief Says how a run of several environments collects; a run of one prints what it always did. */
 void AnnounceCollection(RunSetup const& setup, TrainingEnvironments const& environments)
 {
@@ -3120,36 +1807,6 @@ void WatchRequestedEnvironment(ipc::Worker& control, RunSetup const& setup, std:
                   << requested << "." << std::endl;
     }
     std::cout << "The observers now watch environment " << requested << "." << std::endl;
-}
-
-/**
- * @brief Gives the curriculum the episode an environment just ended, for a promotion on
- *        training episodes: the stage it was played at, whether the stage's flag metric
- *        measured it, and with what result. Only an episode played at the stage being learned
- *        counts for its promotion: one of a rehearsal block, or begun before any stage was
- *        applied, counts for none.
- * @throws std::runtime_error when the criterion's metric is not a flag of task.json.
- */
-runtime::CurriculumDecision RecordCurriculumEpisode(RunSetup const& setup, runtime::CurriculumEngine& curriculum,
-    TrainedEnvironment& entry)
-{
-    std::optional<std::size_t> const played = curriculum.StageIndex(entry.playedStage);
-    if (!played)
-        return {false, false, "Episode played at no stage of the curriculum ignored."};
-    std::vector<double> metrics(setup.task.metrics.size());
-    if (!metrics.empty()) entry.environment.EpisodeMetrics(metrics.data());
-    std::string metric = curriculum.Criterion().metric;
-    if (metric.size() > 5 && metric.compare(metric.size() - 5, 5, ".rate") == 0)
-        metric.resize(metric.size() - 5);
-    auto const found = std::find_if(setup.task.metrics.begin(), setup.task.metrics.end(),
-        [&](schema::EpisodeMetric const& candidate) { return candidate.name == metric; });
-    if (found == setup.task.metrics.end())
-        throw std::runtime_error("curriculum episode metric '" + metric + "' is absent from task.json");
-    if (found->kind != schema::MetricKind::Flag)
-        throw std::runtime_error("curriculum episode metric '" + metric + "' must be a task flag");
-    std::size_t const index = static_cast<std::size_t>(found - setup.task.metrics.begin());
-    bool const eligible = std::isfinite(metrics[index]);
-    return curriculum.RecordEpisode(*played, eligible, eligible && metrics[index] >= 0.5);
 }
 
 /**
@@ -3462,6 +2119,8 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         throw UsageError("Team labels require --team-diagnostics-every N.");
     if (options.teamEvery && setup.task.maximumAgents < 2)
         throw UsageError("--team-diagnostics-every requires a MAPPO team.");
+    if (options.computers)
+        if (std::string const reason = WhyNotShared(setup); !reason.empty()) throw UsageError("--computers: " + reason + ".");
     if (options.probeEvery != 0 && setup.task.maximumAgents > 1)
         throw UsageError("--probe-every is for a single agent and this project is a team. Remove the option and set "
                          "\"probes\": { \"every\": 10 } in training.json.");
@@ -3486,8 +2145,9 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     // From here to the journal nothing of a former run is moved or written: a run that is
     // refused (learner, curriculum, options, environment, observers) leaves the project as it is.
     if (setup.plan.Imitates()) AnnounceImitation(setup, options);
-    std::unique_ptr<Trainee> const trainee = CreateTrainee(setup, &options);
+    std::unique_ptr<Trainee> const trainee = CreateTrainee(setup, {options.probeEvery, options.teamEvery, options.teamRoles, options.teamIdentities});
     RequireEnvironments(setup, *trainee);
+    if (setup.plan.randomPerEnvironment) RequireCollectionApart(setup);
     (void)GiveUpdateThreads(*trainee, options);
     std::optional<runtime::PublishedGeneration> generation;
     if (resume)
@@ -3596,28 +2256,51 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     std::uint64_t const target = options.untilCurriculum ? std::numeric_limits<std::uint64_t>::max()
         : (absoluteLimit ? *absoluteLimit : startUpdate + additional);
     std::uint64_t const saveEvery = options.saveEvery.value_or(setup.profile ? setup.profile->checkpointEvery : defaultSaveInterval);
-    std::uint64_t environmentSeed = ResumedSeed(setup.settings.seed + 1, startUpdate);
-    if (setup.profile)
+    // One stop decision for the Studio (control channel) and the terminal (Ctrl+C, SIGTERM). Waiting for the computers can be stopped too.
+    std::optional<tools::StopSignals> stopSignals;
+    std::unique_ptr<RolloutHelpers> helpers;
+    std::error_code noStatus;
+    fs::remove(checkpoints / "computers.json", noStatus);
+#if PPOSTUDIO_DISTRIBUTED
+    if (options.computers)
     {
-        if (setup.profile->randomizeTrainingSeed != 0) environmentSeed = std::random_device{}();
-        else if (startUpdate == 0) environmentSeed = setup.profile->trainingSeed;
-        else environmentSeed = setup.environment->RunProfile(project.root, startUpdate).trainingSeed;
+        if (setup.environment->Info().parallelInstances == 0)
+            std::cout << "The environment library " << setup.environment->Path().filename().string()
+                      << " does not declare parallel instances: one thread plays on each computer. Should its environments share something "
+                         "that changes, such as one random generator, the result depends on who plays them.\n";
+        stopSignals.emplace(tools::TrainingStopNotice);
+        helpers = std::make_unique<TrainingComputers>(setup, CollectionThreads(setup, options), checkpoints / "computers.json",
+            distributed::ProgressListener{[](std::string const& line) { std::cout << line << std::endl; }, &tools::StopSignals::Requested});
     }
-    // "auto" (nothing, or 0) leaves the choice to the run: it takes the threads only if they pay.
-    TrainingEnvironments environments(setup, environmentSeed, setup.environments,
-        CollectionThreads(setup, options), options.threads.value_or(0) == 0);
-    environments.SetLearning(true);
-    if (generation) environments.RestoreTrainingStates(DecodeTrainingState(generation->state));
-    else if (resume) RestoreResumedEnvironments(environments, checkpoints, startUpdate);
+#endif
+    std::uint64_t const environmentSeed = EnvironmentSeedAt(setup, startUpdate);
+    std::optional<TrainingStateEnvelope> savedStates;
+    if (generation) savedStates = DecodeTrainingState(generation->state);
+    else if (resume) savedStates = StatesBesideCheckpoint(checkpoints, startUpdate);
+    // With a generator per environment the rollouts are played apart from the learner; otherwise it decides at each step.
+    std::unique_ptr<TrainingEnvironments> stepped;
+    std::unique_ptr<MergedRollouts> merged;
+    std::size_t const threads = CollectionThreads(setup, options);
+    if (setup.plan.randomPerEnvironment)
+    {
+        merged = std::make_unique<MergedRollouts>(setup, *trainee,
+            StartOfEnvironments(setup, environmentSeed, resume, savedStates, curriculum ? &*curriculum : nullptr),
+            [&setup](std::uint64_t update) { return EnvironmentSeedAt(setup, update); }, threads, checkpoints / "opponents", helpers.get());
+    }
     else
     {
+        // "auto" (nothing, or 0) leaves the choice to the run: it takes the threads only if they pay.
+        stepped = std::make_unique<TrainingEnvironments>(setup, environmentSeed, setup.environments, threads,
+            options.threads.value_or(0) == 0);
+        stepped->SetLearning(true);
+        if (savedStates) stepped->RestoreTrainingStates(*savedStates);
         // A fresh run: what the environments may have read of an earlier one (a curriculum) goes.
         // The former run is still in place here (it is archived below): the empty state is
         // what makes an environment forget it, as the environment ABI says.
-        environments.ForgetTrainingStates();
+        else if (!resume) stepped->ForgetTrainingStates();
+        if (curriculum) stepped->ApplyStage(curriculum->ActiveStageName(), curriculum->StagePayload());
     }
-    if (curriculum)
-        environments.ApplyStage(curriculum->ActiveStageName(), curriculum->StagePayload());
+    TrainedEnvironments& environments = merged ? static_cast<TrainedEnvironments&>(*merged) : *stepped;
     std::uint64_t updates = trainee->Updates();
     nlohmann::json matchState;
     if (generation)
@@ -3660,8 +2343,16 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     else if (resume) restoredWeights = WeightsInForce(journalPath, updates, channels);
     std::vector<double> const formerWeights = restoredWeights;
     if (!options.rewardWeights.empty())
-        restoredWeights = RequestedWeights(setup, environments.At(0).environment, std::move(restoredWeights), options.rewardWeights);
-    auto const weights = EffectiveTrainingWeights(environments, channels, restoredWeights);
+    {
+        if (restoredWeights.empty() && stepped) restoredWeights = LibraryWeights(setup, stepped->At(0).environment);
+        else if (restoredWeights.empty())
+        {
+            environment::Environment probe(setup.environment, project.root, environmentSeed);
+            restoredWeights = LibraryWeights(setup, probe);
+        }
+        restoredWeights = RequestedWeights(setup, std::move(restoredWeights), options.rewardWeights);
+    }
+    auto const weights = merged ? merged->Prepare(restoredWeights) : EffectiveTrainingWeights(*stepped, channels, restoredWeights);
 
     if (setup.plan.improvement.demonstrations) tools::CheckDemonstratedWeights(project, setup.task, weights, resume);
 
@@ -3747,7 +2438,8 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     if (!setup.plan.Imitates())
     {
         std::cout << "Training environment seed " << environmentSeed << ", checkpoint every " << saveEvery << ".\n";
-        AnnounceCollection(setup, environments);
+        if (stepped) AnnounceCollection(setup, *stepped);
+        else AnnounceApart(environments.Count(), merged->Threads());
     }
     if (curriculum)
         std::cout << "Curriculum stage " << curriculum->Stage() + 1 << "/" << curriculum->Stages()
@@ -3757,8 +2449,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
                   << curriculumFile.filename().string() << " or train with --no-curriculum.\n";
     else if (options.untilCurriculum) std::cout << "Training '" << setup.task.name << "' until the curriculum completes.\n";
     else std::cout << "Training '" << setup.task.name << "' up to update " << target << ".\n";
-    // One stop decision for the Studio (control channel) and the terminal (Ctrl+C, SIGTERM).
-    tools::StopSignals const stopSignals(tools::TrainingStopNotice);
+    if (!stopSignals) stopSignals.emplace(tools::TrainingStopNotice);
     tools::StopGate<ipc::Worker> stopGate(control);
     // Plays the campaigns due on the generation of this update; false when a stop interrupted one.
     auto const playCampaigns = [&](std::vector<std::string> const& due, bool resumed, CampaignOutcome& outcome) {
@@ -3766,7 +2457,8 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         try
         {
             outcome = RunDueCampaigns(setup, options, updates, due, resumed, environments, *observers, journal, control,
-                curriculum ? &*curriculum : nullptr, pausedCurriculum ? &*pausedCurriculum : nullptr);
+                curriculum ? &*curriculum : nullptr, pausedCurriculum ? &*pausedCurriculum : nullptr,
+                helpers.get());
         }
         catch (RunStopped const&)
         {
@@ -3805,6 +2497,17 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         stagePassed = options.oneCurriculumStage && curriculum && curriculum->Stage() != initialCurriculumStage;
         if (stagePassed) std::cout << "The selected curriculum stage passed at update " << updates << "." << std::endl;
     }
+    RolloutReaders const readers{setup, *trainee, ledger, curriculum ? &*curriculum : nullptr, observers, observed,
+        [&] {
+            if (control && environments.Count() > 1)
+                WatchRequestedEnvironment(*control, setup, environments.Count(), observed, observers);
+        },
+        // Stop is latched. Publish only after all collected transitions have been optimized.
+        [&] { (void)stopGate.Continue(); },
+        [&](runtime::CurriculumDecision const& decision) {
+            curriculumStageStarted = std::chrono::steady_clock::now();
+            std::cout << "curriculum: " << decision.reason << std::endl;
+        }};
     while (!stagePassed && updates < target && (!curriculum || !curriculum->Completed()))
     {
         if (!stopGate.Continue())
@@ -3820,72 +2523,11 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             return StoppedExitCode(options, updates);
         }
         CollectionTimes times;
+        // The stage a merged rollout is played at, before an episode of it decides another.
+        std::string const playedStage = curriculum ? curriculum->ActiveStageName() : std::string();
         auto const collectionStarted = std::chrono::steady_clock::now();
-        while (!trainee->Ready())
-        {
-            // One step of every environment: the learner decides for all of them, they step
-            // (on the collection threads), then everything shared reads them in their order.
-            if (control && environments.Count() > 1)
-                WatchRequestedEnvironment(*control, setup, environments.Count(), observed, observers);
-            if (competition)
-                for (std::size_t i = 0; i < environments.Count(); ++i)
-                    if (environments.At(i).needsReset) competition->Begin(i, environments.At(i).environment);
-            environments.ResetEnded();
-            auto const decideStarted = std::chrono::steady_clock::now();
-            trainee->Decide(environments);
-            if (competition)
-                for (std::size_t i = 0; i < environments.Count(); ++i)
-                    competition->Decide(i, environments.At(i).environment);
-            auto const stepStarted = std::chrono::steady_clock::now();
-            // Without observers nobody watches: every environment then prepares its next step itself.
-            environments.Step(*observers, observers->Size() != 0 ? observed : environments.Count());
-            for (std::size_t index = 0; index < environments.Count(); ++index)
-            {
-                // Potential channels become gamma Phi(s') - Phi(s) before the learner and the ledger read them.
-                TrainedEnvironment& entry = environments.At(index);
-                if (entry.shaping.Enabled())
-                {
-                    StepSignals& signals = entry.signals;
-                    entry.shaping.Apply(signals.rewards.data(), signals.channels.data(), signals.currentAvailable.data(),
-                        signals.available.data(), entry.end);
-                }
-            }
-            auto const recordStarted = std::chrono::steady_clock::now();
-            trainee->Record(environments);
-            auto const recorded = std::chrono::steady_clock::now();
-            times.decide += stepStarted - decideStarted;
-            times.environment += recordStarted - stepStarted;
-            times.record += recorded - recordStarted;
-            times.environmentSteps += environments.Count();
-            for (std::size_t index = 0; index < environments.Count(); ++index)
-            {
-                TrainedEnvironment& entry = environments.At(index);
-                RecordStep(ledger, entry, index * agents);
-                if (competition && entry.needsReset) competition->Finish(index, entry.environment);
-                if (entry.needsReset && curriculum
-                    && curriculum->Criterion().source == runtime::PromotionSource::Episode
-                    && environments.CountsForStage(entry))
-                {
-                    std::size_t const active = curriculum->ActiveStage();
-                    runtime::CurriculumDecision const decision = RecordCurriculumEpisode(setup, *curriculum, entry);
-                    // The active stage: after a promotion, the new stage's schedule at this
-                    // update; after the completion, the final stage.
-                    if (decision.changed || curriculum->ActiveStage() != active)
-                        environments.ChangeStage(curriculum->ActiveStageName(), curriculum->StagePayload());
-                    if (decision.changed)
-                    {
-                        curriculumStageStarted = std::chrono::steady_clock::now();
-                        std::cout << "curriculum: " << decision.reason << std::endl;
-                    }
-                }
-                // A stage decided while this episode was running applies now that it has ended.
-                if (curriculum)
-                    environments.ApplyPendingStage(entry, curriculum->ActiveStageName(), curriculum->StagePayload());
-                if (!entry.needsReset) entry.signals.Advance();
-            }
-            // Stop is latched. Publish only after all collected transitions have been optimized.
-            (void)stopGate.Continue();
-        }
+        bool const stageDecided = merged && merged->Play(readers, times);
+        if (stepped) PlayWithLearner(*stepped, readers, times);
         auto const updateStarted = std::chrono::steady_clock::now();
         PpokitUpdateStatistics statistics{};
         try
@@ -3898,17 +2540,18 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         }
         times.update = std::chrono::steady_clock::now() - updateStarted;
         times.collection = updateStarted - collectionStarted;
+        if (merged) merged->Learned(statistics.updates, times.update);
         updates = statistics.updates;
         // Before the save of this update: the common engine owns promotion and rehearsal.
         bool curriculumEnded = false;
         // The stage this update trained in (and collected its rewards in), before any promotion.
-        std::string const trainedStage = curriculum ? curriculum->ActiveStageName() : std::string();
+        std::string const trainedStage = merged || !curriculum ? playedStage : curriculum->ActiveStageName();
         if (curriculum)
         {
             std::size_t const active = curriculum->ActiveStage();
             runtime::CurriculumDecision const decision = curriculum->RecordUpdate(updates);
             curriculumEnded = decision.completed;
-            if (decision.changed || curriculum->ActiveStage() != active)
+            if (stageDecided || decision.changed || curriculum->ActiveStage() != active)
             {
                 environments.ApplyStage(curriculum->ActiveStageName(), curriculum->StagePayload());
                 AbandonEpisodes(*trainee, ledger, environments);
@@ -3923,6 +2566,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         record.stage = trainedStage;
         if (options.teamEvery && updates % options.teamEvery == 0) record.team = trainee->TeamSample();
         AppendTimes(record.timing, times);
+        if (merged) record.computers = merged->TakeNews();
         journal.WriteUpdate(record);
         for (runtime::ProbeRecord const& probes : trainee->UpdateProbes(updates))
         {
@@ -3969,6 +2613,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             PublishBoundary(*trainee, project, boundary, due);
             if (competition) competition->Prune();
             published = updates;
+            if (merged && !last && !stop) merged->Saved();
         }
         else if (curriculum && (curriculum->Stage() != statusStage || curriculum->Completed() != statusCompleted))
         {
@@ -4400,11 +3045,12 @@ int Play(RunSetup const& setup, Options const& options, ipc::Worker* control)
     runtime::ObserverSet observers(
         setup.task, setup.graphs.observers, setup.environment->Info().agentCapacity, setup.settings.seed);
     StepSignals signals(setup.environment->Info(), setup.task);
+    ProcessControl playing(control);
     double returnSum = 0.0;
     std::size_t played = 0;
     while (played < episodes)
     {
-        CheckPlaying(control);
+        playing.Check();
         if (setup.profile)
         {
             auto const index = static_cast<std::uint32_t>(played);
@@ -4416,7 +3062,7 @@ int Play(RunSetup const& setup, Options const& options, ipc::Worker* control)
             signals.Reset(environment);
         }
         PlayedEpisode const episode =
-            PlayEpisode(environment, *actor, signals, observers, Pace{options.realtime, options.stepSeconds}, control);
+            PlayEpisode(environment, *actor, signals, observers, Pace{options.realtime, options.stepSeconds}, playing);
         returnSum += episode.episodeReturn;
         ++played;
         std::cout << "episode " << played << ": return " << episode.episodeReturn << ", " << episode.steps
@@ -4488,7 +3134,7 @@ struct XrayRecording final
     std::unique_ptr<view::XrayWriter> file;
     std::unique_ptr<tools::XrayProbe> probe;
 
-    /** @brief The probe RunCampaign records with; null when there is no X-ray. */
+    /** @brief The probe PlayCampaign records with; null when there is no X-ray. */
     tools::XrayProbe* Probe() const noexcept { return probe.get(); }
 };
 
@@ -4585,13 +3231,27 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
     runtime::ObserverSet observers(
         setup.task, setup.graphs.observers, setup.environment->Info().agentCapacity, setup.settings.seed);
     std::optional<CurriculumEvaluationContext> const requested = RequestedStage(setup, options);
-    std::unique_ptr<tools::Opponent> opponent;
-    if (!options.opponent.empty())
+    fs::path const opponentFile = setup.project.root / options.opponent;
+    std::string const opponentDigest = options.opponent.empty() ? std::string() : artifacts::Sha256OfFile(opponentFile);
+    auto const openOpponent = [&] {
+        std::unique_ptr<tools::Opponent> opened;
+        if (options.opponent.empty()) return opened;
+        opened = std::make_unique<tools::Opponent>(*setup.environment, setup.network, setup.project.root);
+        opened->Load(opponentFile, opponentDigest);
+        return opened;
+    };
+    std::unique_ptr<tools::Opponent> const opponent = openOpponent();
+    std::unique_ptr<CampaignHelpers> helpers;
+#if PPOSTUDIO_DISTRIBUTED
+    // Caught so that a stop also removes the copy of the project that was sent.
+    std::optional<tools::StopSignals> stopSignals;
+    if (options.computers)
     {
-        auto const path = setup.project.root / options.opponent;
-        opponent = std::make_unique<tools::Opponent>(*setup.environment, setup.network, setup.project.root);
-        opponent->Load(path, artifacts::Sha256OfFile(path));
+        stopSignals.emplace(EvaluationStopNotice);
+        helpers = std::make_unique<EvaluationComputers>(setup.project.root,
+            distributed::ProgressListener{[](std::string const& line) { std::cout << line << std::endl; }, &tools::StopSignals::Requested});
     }
+#endif
     bool passed = true;
     for (eval::EvaluationSuite const& suite : setup.suites)
     {
@@ -4611,8 +3271,25 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
         auto replay = OpenReplay(setup, options, suite);
         fs::path const replayFile = ReplayPath(ReportPath(setup, options, suite.name));
         XrayRecording const xray = replay ? OpenXray(setup, options.xray, policyFile, replayFile) : XrayRecording{};
-        auto report = RunCampaign(setup, suite, *actor, observers, selected.state, selected.weights, control, &context,
-            stage ? &*stage : nullptr, replay.get(), std::numeric_limits<std::uint64_t>::max(), xray.Probe(), opponent.get());
+        CampaignPlayers players{*actor, observers, opponent.get()};
+        players.recording.replay = replay.get();
+        players.recording.xray = xray.Probe();
+        // The teacher is part of the environment: only the threads of a policy can open it again.
+        if (!options.teacher)
+            players.another = [&] { return CampaignSeat{OpenActor(setup, selected.file, selected.digest), openOpponent()}; };
+        Campaign const campaign{setup, suite, selected.state, selected.weights, stage};
+        std::string const alone = WhyOneThread(campaign, players);
+        if (!helpers && options.threads.value_or(1) > 1 && !alone.empty())
+            std::cout << "One thread plays the suite '" << suite.name << "': " << alone << "." << std::endl;
+        ProcessControl playing(control);
+        CampaignResult played = PlayWith(helpers.get(), campaign, {selected.file, selected.digest, opponentFile, opponentDigest},
+            players, options.threads.value_or(0), playing);
+        auto& report = played.report;
+        context["effective_environment_state"] = played.context.environmentState;
+        context["reward_weights"] = played.context.rewardWeights;
+        if (opponent)
+            context["opponent"] = {{"sha256", opponent->Digest()}, {"wins", played.matches.wins},
+                {"draws", played.matches.draws}, {"losses", played.matches.losses}};
         if (replay)
         {
             std::cout << "Replay of " << replay->Frames() << " frames: " << replayFile.string() << '\n';
@@ -4691,20 +3368,21 @@ int Demonstrate(RunSetup const& setup, Options const& options, ipc::Worker* cont
     if (selected.state) environment.RestoreTrainingState(DecodeTrainingState(*selected.state).environment);
     if (selected.stage) environment.ApplyCurriculumStage(selected.stage->name, selected.stage->payload);
     std::vector<double> requestedWeights;
-    if (!options.rewardWeights.empty()) requestedWeights = RequestedWeights(setup, environment, {}, options.rewardWeights);
+    if (!options.rewardWeights.empty()) requestedWeights = RequestedWeights(setup, LibraryWeights(setup, environment), options.rewardWeights);
     // The rewards of the file are counted with them.
     std::vector<double> const weights = EffectiveWeights(environment, setup.task.rewards.size(), requestedWeights);
     runtime::ObserverSet observers(setup.task, {}, 1, setup.settings.seed);
     StepSignals signals(setup.environment->Info(), setup.task);
     demonstrations::Recorder recorder(setup.task);
     std::uint64_t const episodes = options.episodes.value_or(DefaultDemonstrationEpisodes);
+    ProcessControl playing(control);
     double returns = 0.0;
     for (std::uint64_t episode = 0; episode < episodes; ++episode)
     {
         signals.Reset(environment);
         EpisodeRecording recording;
         recording.decisions = &recorder;
-        returns += PlayEpisode(environment, *actor, signals, observers, Pace{}, control, recording).episodeReturn;
+        returns += PlayEpisode(environment, *actor, signals, observers, Pace{}, playing, recording).episodeReturn;
     }
     returns /= static_cast<double>(episodes);
     tools::SaveRecording(file, recorder, setup.task,
@@ -4747,7 +3425,7 @@ int Improve(RunSetup const& setup, Options const& options, ipc::Worker* control)
     {
         environment::Environment environment(setup.environment, project.root, setup.settings.seed);
         std::vector<double> requested;
-        if (!options.rewardWeights.empty()) requested = RequestedWeights(setup, environment, {}, options.rewardWeights);
+        if (!options.rewardWeights.empty()) requested = RequestedWeights(setup, LibraryWeights(setup, environment), options.rewardWeights);
         tools::CheckDemonstratedWeights(
             project, setup.task, EffectiveWeights(environment, setup.task.rewards.size(), requested), false);
     }
@@ -4852,8 +3530,10 @@ nlohmann::ordered_json TimelineEntry(RunSetup const& setup, eval::EvaluationSuit
         XrayRecording const xray =
             replay ? OpenXray(setup, withXray, policy, folder / replayName, false) : XrayRecording{};
         if (xray.probe && !xray.probe->Header().hasValue) ++valueNotes[xray.probe->ValueNote()];
-        report = RunCampaign(setup, suite, *actor, observers, context.state, context.weights, control, nullptr, nullptr,
-            replay.get(), recordedEpisodes, xray.Probe());
+        ProcessControl playing(control);
+        // One thread: the recording follows the episodes.
+        report = PlayCampaign({setup, suite, context.state, context.weights, {}},
+            {*actor, observers, nullptr, {replay.get(), recordedEpisodes, xray.Probe()}, {}}, 1, playing).report;
         // Named where CommitTimeline puts it: the staging folder is gone when the line is read.
         FinishXray(xray, runtime::TimelineFolder(setup.project.Checkpoints(), suite.name) / replayName);
     }
@@ -5042,15 +3722,6 @@ double Quantile(std::vector<double> values, double share)
     return values[std::min(values.size() - 1, rank == 0 ? 0 : rank - 1)];
 }
 
-/** @brief Median of `values`: the mean of the two middle ones when their number is even. */
-double Median(std::vector<double> values)
-{
-    if (values.empty()) return 0.0;
-    std::sort(values.begin(), values.end());
-    std::size_t const middle = values.size() / 2;
-    return values.size() % 2 == 1 ? values[middle] : 0.5 * (values[middle - 1] + values[middle]);
-}
-
 /**
  * @brief A project copied as sweep and tune copy it (tools::CopyProject: without its
  *        checkpoints, hidden folders and build trees) into a folder of its own, removed at the
@@ -5059,38 +3730,24 @@ double Median(std::vector<double> values)
 class ProjectCopy final
 {
 public:
-    explicit ProjectCopy(fs::path const& project)
+    /** @param notes Told what is not copied. */
+    explicit ProjectCopy(fs::path const& project, std::ostream& notes = std::cout)
     {
         if (!fs::is_directory(project)) throw std::runtime_error("no project folder at " + project.string());
-        std::random_device entropy;
-        folder_ = fs::temp_directory_path()
-            / ("ppokit-bench-" + std::to_string(entropy()) + "-" + std::to_string(entropy()));
-        fs::create_directories(folder_);
-        try
-        {
-            // The runs of the project stay where they are: the bench starts from nothing.
-            (void)tools::CopyProject(project, folder_);
-        }
-        catch (...)
-        {
-            Remove();
-            throw;
-        }
+        // The runs of the project stay where they are: the bench starts from nothing.
+        tools::PackedProject const copy = tools::CopyProject(project, folder_.Path() / "project");
+        notes << copy.notes << std::flush;
+        project_ = copy.loaded.root;
     }
-    ~ProjectCopy() { Remove(); }
     ProjectCopy(ProjectCopy const&) = delete;
     ProjectCopy& operator=(ProjectCopy const&) = delete;
 
-    fs::path const& Folder() const noexcept { return folder_; }
+    /** @brief The copied project, in the folder this removes. */
+    fs::path const& Project() const noexcept { return project_; }
 
 private:
-    void Remove() noexcept
-    {
-        std::error_code ignored;
-        fs::remove_all(folder_, ignored);
-    }
-
-    fs::path folder_;
+    tools::TemporaryFolder folder_{"bench"};
+    fs::path project_;
 };
 
 /** @brief What bench prints on standard error when the first stop signal arrives. */
@@ -5146,10 +3803,199 @@ BenchLatency TimeDecisions(Actor& actor, StepSignals& signals, std::vector<Bench
     return latency;
 }
 
+/** @brief The seed of a fresh training run that does not draw its own. */
+std::uint64_t BenchSeed(RunSetup const& setup) { return setup.profile ? setup.profile->trainingSeed : setup.settings.seed + 1; }
+
+/** @brief The stage a new training of this project starts with; nothing without a curriculum. */
+std::optional<StageToPlay> FirstStage(RunSetup const& setup, Options const& options)
+{
+    if (!setup.project.RunsCommonCurriculum()) return std::nullopt;
+    runtime::CurriculumEngine const curriculum(
+        SelectedCurriculumPlan(runtime::LoadOrchestrationPlan(setup.project.root / setup.project.externalCurriculum), options));
+    return StageToPlay{curriculum.ActiveStageName(), curriculum.StagePayload()};
+}
+
+#if PPOSTUDIO_DISTRIBUTED
+/** @brief A new learner of `setup`, on the threads asked for. */
+std::unique_ptr<Trainee> MeasuredTrainee(RunSetup const& setup, Options const& options)
+{
+    std::unique_ptr<Trainee> trainee = CreateTrainee(setup);
+    RequireEnvironments(setup, *trainee);
+    RequireCollectionApart(setup);
+    (void)GiveUpdateThreads(*trainee, options);
+    return trainee;
+}
+
+/** @brief bench --computers: the same training by one computer, then by one more each time. */
+int BenchShared(RunSetup const& setup, Options const& options)
+{
+    if (std::string const reason = WhyNotShared(setup); !reason.empty()) throw UsageError("--computers: " + reason + ".");
+    std::unique_ptr<Trainee> const trainee = MeasuredTrainee(setup, options);
+    tools::BenchComputers({setup, *trainee, BenchSeed(setup), FirstStage(setup, options), CollectionThreads(setup, options)},
+        options.updates.value_or(DefaultBenchUpdates), options.json,
+        {[](std::string const& line) { std::cout << line << std::endl; }, &tools::StopSignals::Requested});
+    return 0;
+}
+
+/** @brief computers estimate: what the other computers would bring to a training of this project, measured on a copy. */
+int Estimate(Options options)
+{
+    tools::RequireBuilt(schema::LoadProject(options.project));
+    tools::StopSignals const stopSignals("Stopping the estimate (Ctrl+C again to kill)...\n");
+    tools::ComputersEstimate estimate;
+    try
+    {
+        // With --json, only the answer goes to the standard output.
+        std::ostream& notes = options.answerJson ? std::cerr : std::cout;
+        ProjectCopy const copy(options.project, notes);
+        options.project = copy.Project();
+        auto setup = std::make_unique<RunSetup const>(Prepare(options));
+        estimate.refused = WhyNotShared(*setup, true);
+        if (estimate.refused.empty())
+        {
+            bool const lacksKey = !setup->plan.randomPerEnvironment;
+            if (lacksKey)
+            {
+                tools::AddRandomKey(setup->project);
+                setup = std::make_unique<RunSetup const>(Prepare(options));
+            }
+            std::unique_ptr<Trainee> const trainee = MeasuredTrainee(*setup, options);
+            estimate = tools::EstimateComputers({*setup, *trainee, BenchSeed(*setup), FirstStage(*setup, options), CollectionThreads(*setup, options)},
+                {[&notes](std::string const& line) { notes << line << std::endl; }, &tools::StopSignals::Requested});
+            estimate.needsRandomKey = lacksKey;
+        }
+        else estimate.sentence = estimate.refused;
+    }
+    catch (RunStopped const&)
+    {
+        std::cerr << "Estimate stopped on request." << std::endl;
+        return 1;
+    }
+    if (options.answerJson) std::cout << tools::EstimateJson(estimate) << std::endl;
+    else
+    {
+        std::cout << estimate.sentence << std::endl;
+        if (estimate.needsRandomKey)
+            std::cout << "To share its training, add \"random\": \"per_environment\" at the top of its training settings." << std::endl;
+    }
+    return 0;
+}
+#endif
+
+/** @brief What the updates of a bench took, one value for each. */
+struct BenchUpdates final
+{
+    std::vector<double> decide, environment, record, collection, update, stepsPerSecond, rowsPerSecond;
+    /** @brief Of the last update. */
+    std::uint64_t steps = 0;
+    std::uint64_t rows = 0;
+
+    void Add(CollectionTimes const& times, std::uint64_t learnedRows)
+    {
+        auto const seconds = [](std::chrono::steady_clock::duration duration) { return std::chrono::duration<double>(duration).count(); };
+        steps = times.environmentSteps;
+        rows = learnedRows;
+        decide.push_back(seconds(times.decide));
+        environment.push_back(seconds(times.environment));
+        record.push_back(seconds(times.record));
+        collection.push_back(seconds(times.collection));
+        update.push_back(seconds(times.update));
+        stepsPerSecond.push_back(collection.back() > 0.0 ? static_cast<double>(steps) / collection.back() : 0.0);
+        rowsPerSecond.push_back(update.back() > 0.0 ? static_cast<double>(rows) / update.back() : 0.0);
+    }
+};
+
+/** @brief bench: new environments that step with their learner, as those of a training without "random". */
+class BenchSteps final
+{
+public:
+    BenchSteps(RunSetup const& setup, Trainee& trainee, Options const& options)
+        : trainee_(trainee), team_(setup.environment->Info().agentCapacity > 1),
+          environments_(setup, BenchSeed(setup), setup.environments, CollectionThreads(setup, options), options.threads.value_or(0) == 0),
+          observers_(setup.task, {}, setup.environment->Info().agentCapacity, setup.settings.seed)
+    {
+        environments_.SetLearning(true);
+        environments_.ForgetTrainingStates();
+        if (std::optional<StageToPlay> const stage = FirstStage(setup, options)) environments_.ApplyStage(stage->name, stage->payload);
+    }
+
+    TrainingEnvironments const& Environments() const noexcept { return environments_; }
+    /** @brief Some states of the collection: what the inference is timed on. */
+    std::vector<BenchState> const& States() const noexcept { return states_; }
+
+    /** @brief One step of every environment, recorded by the learner. */
+    void Step(CollectionTimes& times)
+    {
+        using Clock = std::chrono::steady_clock;
+        environments_.ResetEnded();
+        if (states_.size() < BenchKeptStates && steps_ % 7 == 0)
+        {
+            StepSignals const& signals = environments_.At(steps_ % environments_.Count()).signals;
+            states_.push_back({signals.current, signals.currentAvailable});
+        }
+        auto const decideStarted = Clock::now();
+        trainee_.Decide(environments_);
+        auto const stepStarted = Clock::now();
+        environments_.Step(observers_, environments_.Count());
+        for (std::size_t index = 0; index < environments_.Count(); ++index)
+        {
+            StepSignals const& signals = environments_.At(index).signals;
+            agentSteps_ += static_cast<std::uint64_t>(
+                std::count(signals.currentAvailable.begin(), signals.currentAvailable.end(), std::uint8_t{1}));
+        }
+        environments_.ShapeRewards();
+        auto const recordStarted = Clock::now();
+        trainee_.Record(environments_);
+        auto const recorded = Clock::now();
+        times.decide += stepStarted - decideStarted;
+        times.environment += recordStarted - stepStarted;
+        // A team learner updates inside the record of the step that fills its rollout.
+        (team_ && trainee_.Ready() ? times.update : times.record) += recorded - recordStarted;
+        times.environmentSteps += environments_.Count();
+        ++steps_;
+        for (std::size_t index = 0; index < environments_.Count(); ++index)
+        {
+            TrainedEnvironment& entry = environments_.At(index);
+            if (!entry.needsReset) entry.signals.Advance();
+        }
+    }
+
+    TimedUpdate Update()
+    {
+        TimedUpdate update;
+        agentSteps_ = 0;
+        while (!trainee_.Ready()) Step(update.times);
+        update.times.collection = update.times.decide + update.times.environment + update.times.record;
+        auto const started = std::chrono::steady_clock::now();
+        update.statistics = trainee_.Update();
+        update.times.update += std::chrono::steady_clock::now() - started;
+        // An algorithm that does not count its rows learns from every step of an agent.
+        if (update.statistics.learnableRows == 0) update.statistics.learnableRows = agentSteps_;
+        return update;
+    }
+
+    /** @brief Steps until there are enough states, for a bench that timed other environments; the rollout in progress is of no use then. */
+    void KeepStates()
+    {
+        trainee_.RestartEpisode();
+        CollectionTimes ignored;
+        while (states_.size() < BenchKeptStates && !trainee_.Ready()) Step(ignored);
+    }
+
+private:
+    Trainee& trainee_;
+    bool team_;
+    TrainingEnvironments environments_;
+    runtime::ObserverSet observers_;
+    std::vector<BenchState> states_;
+    std::uint64_t steps_ = 0;
+    std::uint64_t agentSteps_ = 0;
+};
+
 /**
  * @brief bench: a fixed measure of the project's speed (collection, update, inference).
  * @details A new learner with the seed of training.json collects and updates `--updates`
- * times as train does (same loop, same threads, the curriculum's first stage when the project
+ * times as train does (with its learner or apart from it, on the same threads, the curriculum's first stage when the project
  * runs one; an algorithm that fills a replay memory first does so before, untimed), without observers, journal, evaluation nor save; then the policy it reached is
  * saved once and timed through the network library's policy, as play calls it. `setup` is a
  * copy of the project (ProjectCopy): nothing is written into the project itself. Every
@@ -5158,40 +4004,35 @@ BenchLatency TimeDecisions(Actor& actor, StepSignals& signals, std::vector<Bench
  */
 int Bench(RunSetup const& setup, Options const& options, fs::path const& source)
 {
-    using Clock = std::chrono::steady_clock;
-    auto const seconds = [](Clock::duration duration) { return std::chrono::duration<double>(duration).count(); };
     schema::Project const& project = setup.project;
     if (setup.plan.Imitates())
         throw UsageError("bench times the steps of a training, and imitation makes none: it learns from files");
     std::uint64_t const updates = options.updates.value_or(DefaultBenchUpdates);
     std::unique_ptr<Trainee> const trainee = CreateTrainee(setup);
     RequireEnvironments(setup, *trainee);
+    if (setup.plan.randomPerEnvironment) RequireCollectionApart(setup);
     std::size_t const updateThreads = GiveUpdateThreads(*trainee, options);
-    // The seed of a fresh training run that does not draw its own.
-    std::uint64_t const environmentSeed = setup.profile ? setup.profile->trainingSeed : setup.settings.seed + 1;
-    TrainingEnvironments environments(setup, environmentSeed, setup.environments, CollectionThreads(setup, options),
-        options.threads.value_or(0) == 0);
-    environments.SetLearning(true);
-    environments.ForgetTrainingStates();
-    if (project.RunsCommonCurriculum())
-    {
-        runtime::CurriculumEngine curriculum(
-            SelectedCurriculumPlan(runtime::LoadOrchestrationPlan(project.root / project.externalCurriculum), options));
-        environments.ApplyStage(curriculum.ActiveStageName(), curriculum.StagePayload());
-    }
     std::size_t const agents = setup.environment->Info().agentCapacity;
     bool const team = agents > 1;
-    runtime::ObserverSet observers(setup.task, {}, agents, setup.settings.seed);
     std::cout << "Benchmark of '" << setup.task.name << "' (" << source.string() << "): " << updates
-              << " updates, " << environments.Count() << (environments.Count() == 1 ? " environment" : " environments")
+              << " updates, " << setup.environments << (setup.environments == 1 ? " environment" : " environments")
               << ", nothing is written into the project.\n";
-    AnnounceCollection(setup, environments);
+    // With a generator per environment, train plays the rollouts apart from the learner: so does this.
+    MeasuredProject const measured{setup, *trainee, BenchSeed(setup), FirstStage(setup, options), CollectionThreads(setup, options)};
+    std::unique_ptr<tools::MeasuredTraining> apart;
+    std::unique_ptr<BenchSteps> stepped;
+    if (setup.plan.randomPerEnvironment)
+    {
+        apart = std::make_unique<tools::MeasuredTraining>(measured, nullptr, &tools::StopSignals::Requested);
+        AnnounceApart(setup.environments, apart->Threads());
+    }
+    else
+    {
+        stepped = std::make_unique<BenchSteps>(setup, *trainee, options);
+        AnnounceCollection(setup, stepped->Environments());
+    }
 
-    std::vector<double> decide, environment, record, collection, update, stepsPerSecond, rowsPerSecond;
-    std::vector<BenchState> states;
-    std::uint64_t steps = 0;
-    std::uint64_t rows = 0;
-    std::uint64_t collected = 0;
+    BenchUpdates measures;
     // An update that waits for the replay memory computes nothing: its speed would say nothing.
     std::uint64_t const filling = FillingUpdates(setup, false);
     if (filling != 0) std::cout << "First, untimed: " << filling << " updates that fill the replay memory.\n";
@@ -5199,71 +4040,21 @@ int Bench(RunSetup const& setup, Options const& options, fs::path const& source)
     {
         // Ctrl+C ends the bench here; main removes its copy of the project.
         if (tools::StopSignals::Requested()) throw RunStopped{};
-        Clock::duration decideTime{}, environmentTime{}, recordTime{}, updateTime{};
-        std::uint64_t updateSteps = 0;
-        std::uint64_t agentSteps = 0;
-        while (!trainee->Ready())
-        {
-            environments.ResetEnded();
-            if (states.size() < BenchKeptStates && collected % 7 == 0)
-            {
-                StepSignals const& signals = environments.At(collected % environments.Count()).signals;
-                states.push_back({signals.current, signals.currentAvailable});
-            }
-            auto const decideStarted = Clock::now();
-            trainee->Decide(environments);
-            auto const stepStarted = Clock::now();
-            environments.Step(observers, environments.Count());
-            for (std::size_t index = 0; index < environments.Count(); ++index)
-            {
-                TrainedEnvironment& entry = environments.At(index);
-                StepSignals& signals = entry.signals;
-                agentSteps += static_cast<std::uint64_t>(
-                    std::count_if(signals.currentAvailable.begin(), signals.currentAvailable.end(),
-                        [](std::uint8_t present) { return present != 0; }));
-                if (entry.shaping.Enabled())
-                {
-                    entry.shaping.Apply(signals.rewards.data(), signals.channels.data(), signals.currentAvailable.data(),
-                        signals.available.data(), entry.end);
-                }
-            }
-            auto const recordStarted = Clock::now();
-            trainee->Record(environments);
-            auto const recorded = Clock::now();
-            decideTime += stepStarted - decideStarted;
-            environmentTime += recordStarted - stepStarted;
-            // A team learner updates inside the record of the step that fills its rollout.
-            if (team && trainee->Ready()) updateTime += recorded - recordStarted;
-            else recordTime += recorded - recordStarted;
-            updateSteps += environments.Count();
-            ++collected;
-            for (std::size_t index = 0; index < environments.Count(); ++index)
-            {
-                TrainedEnvironment& entry = environments.At(index);
-                if (!entry.needsReset) entry.signals.Advance();
-            }
-        }
-        auto const updateStarted = Clock::now();
-        PpokitUpdateStatistics const statistics = trainee->Update();
-        updateTime += Clock::now() - updateStarted;
-        if (made < filling) continue;
-        std::uint64_t const updateRows = team ? (statistics.learnableRows != 0 ? statistics.learnableRows : agentSteps)
-                                              : updateSteps;
-        double const collectionSeconds = seconds(decideTime) + seconds(environmentTime) + seconds(recordTime);
-        decide.push_back(seconds(decideTime));
-        environment.push_back(seconds(environmentTime));
-        record.push_back(seconds(recordTime));
-        collection.push_back(collectionSeconds);
-        update.push_back(seconds(updateTime));
-        stepsPerSecond.push_back(collectionSeconds > 0.0 ? static_cast<double>(updateSteps) / collectionSeconds : 0.0);
-        rowsPerSecond.push_back(seconds(updateTime) > 0.0 ? static_cast<double>(updateRows) / seconds(updateTime) : 0.0);
-        steps = updateSteps;
-        rows = updateRows;
+        TimedUpdate const update = apart ? apart->Update() : stepped->Update();
+        if (made >= filling) measures.Add(update.times, team ? update.statistics.learnableRows : update.times.environmentSteps);
     }
+    std::size_t const threads = apart ? apart->Threads() : stepped->Environments().Threads();
 
     // Inference: the policy the bench reached, through the network library's policy as play opens it.
     fs::path const policyFile = project.root / "bench-policy.ppokit";
     trainee->Save({}, policyFile);
+    if (apart)
+    {
+        apart.reset();
+        stepped = std::make_unique<BenchSteps>(setup, *trainee, options);
+        stepped->KeepStates();
+    }
+    std::vector<BenchState> const& states = stepped->States();
     std::unique_ptr<Actor> actor;
     if (team) actor = std::make_unique<TeamActor>(setup.network, project.root, policyFile);
     else actor = std::make_unique<SingleActor>(setup.network, project.root, policyFile);
@@ -5274,27 +4065,27 @@ int Bench(RunSetup const& setup, Options const& options, fs::path const& source)
     std::optional<BenchLatency> whole;
     if (team) whole = TimeDecisions(*actor, signals, states, std::vector<std::uint8_t>(agents, 1));
 
-    double const collectionMedian = Median(collection);
+    double const collectionMedian = Median(measures.collection);
     auto const share = [collectionMedian](double part) { return collectionMedian > 0.0 ? 100.0 * part / collectionMedian : 0.0; };
     std::ostringstream table;
     table << std::fixed;
-    table << "  collection   " << std::setprecision(0) << Median(stepsPerSecond) << " environment steps/s  ("
-          << std::setprecision(4) << collectionMedian << " s for " << steps << " steps)\n"
-          << "    decide       " << std::setprecision(4) << Median(decide) << " s  " << std::setprecision(1)
-          << share(Median(decide)) << " %\n"
-          << "    environment  " << std::setprecision(4) << Median(environment) << " s  " << std::setprecision(1)
-          << share(Median(environment)) << " %\n"
-          << "    record       " << std::setprecision(4) << Median(record) << " s  " << std::setprecision(1)
-          << share(Median(record)) << " %\n"
-          << "  update       " << std::setprecision(4) << Median(update) << " s/update  " << std::setprecision(0)
-          << Median(rowsPerSecond) << " rows/s  (" << rows << " rows)\n"
+    table << "  collection   " << std::setprecision(0) << Median(measures.stepsPerSecond) << " environment steps/s  ("
+          << std::setprecision(4) << collectionMedian << " s for " << measures.steps << " steps)\n"
+          << "    decide       " << std::setprecision(4) << Median(measures.decide) << " s  " << std::setprecision(1)
+          << share(Median(measures.decide)) << " %\n"
+          << "    environment  " << std::setprecision(4) << Median(measures.environment) << " s  " << std::setprecision(1)
+          << share(Median(measures.environment)) << " %\n"
+          << "    record       " << std::setprecision(4) << Median(measures.record) << " s  " << std::setprecision(1)
+          << share(Median(measures.record)) << " %\n"
+          << "  update       " << std::setprecision(4) << Median(measures.update) << " s/update  " << std::setprecision(0)
+          << Median(measures.rowsPerSecond) << " rows/s  (" << measures.rows << " rows)\n"
           << "  inference    1 agent: median " << std::setprecision(2) << single.median << " us, p99 " << single.p99
           << " us";
     if (whole)
         table << "; " << whole->agents << " agents: median " << whole->median << " us, p99 " << whole->p99 << " us";
     table << "  (" << BenchInferenceCalls << " calls)\n";
     std::cout << table.str() << "Medians over " << updates << (updates == 1 ? " update" : " updates")
-              << "; collection on " << environments.Threads() << (environments.Threads() == 1 ? " thread" : " threads")
+              << "; collection on " << threads << (threads == 1 ? " thread" : " threads")
               << ", updates on up to " << updateThreads << ", " << std::max(1U, std::thread::hardware_concurrency()) << " processors." << std::endl;
 
     if (!options.json.empty())
@@ -5311,18 +4102,18 @@ int Bench(RunSetup const& setup, Options const& options, fs::path const& source)
         document["learner"] = setup.plan.AlgorithmFor(team);
         document["seed"] = setup.settings.seed;
         document["updates"] = updates;
-        document["environments"] = environments.Count();
+        document["environments"] = setup.environments;
         document["agents"] = agents;
         document["threads"] = Json{{"requested", options.threads.value_or(0) == 0 ? Json("auto") : Json(*options.threads)},
-            {"collection", environments.Threads()}, {"update", updateThreads},
+            {"collection", threads}, {"update", updateThreads},
             {"processors", std::max(1U, std::thread::hardware_concurrency())}};
-        document["collection"] = Json{{"steps", steps}, {"steps_per_second", Median(stepsPerSecond)},
-            {"seconds", collectionMedian}, {"decide_seconds", Median(decide)},
-            {"environment_seconds", Median(environment)}, {"record_seconds", Median(record)}};
-        document["update"] = Json{{"rows", rows}, {"seconds", Median(update)},
-            {"minimum_seconds", *std::min_element(update.begin(), update.end())},
-            {"maximum_seconds", *std::max_element(update.begin(), update.end())},
-            {"rows_per_second", Median(rowsPerSecond)}};
+        document["collection"] = Json{{"steps", measures.steps}, {"steps_per_second", Median(measures.stepsPerSecond)},
+            {"seconds", collectionMedian}, {"decide_seconds", Median(measures.decide)},
+            {"environment_seconds", Median(measures.environment)}, {"record_seconds", Median(measures.record)}};
+        document["update"] = Json{{"rows", measures.rows}, {"seconds", Median(measures.update)},
+            {"minimum_seconds", *std::min_element(measures.update.begin(), measures.update.end())},
+            {"maximum_seconds", *std::max_element(measures.update.begin(), measures.update.end())},
+            {"rows_per_second", Median(measures.rowsPerSecond)}};
         document["inference"] = Json{{"calls", BenchInferenceCalls}, {"single", latency(single)},
             {"team", whole ? latency(*whole) : Json(nullptr)}};
         fs::path const file = fs::absolute(options.json);
@@ -5356,7 +4147,22 @@ int main(int argc, char** argv)
         {
             return tools::RunTool(argc, argv);
         }
+#if PPOSTUDIO_DISTRIBUTED
+        std::string estimate = EstimateName;
+        if (first == "computers" && argc > 2 && argv[2] == std::string_view("estimate"))
+        {
+            // Its options are those of a command that opens a project.
+            argv[2] = estimate.data();
+            --argc;
+            ++argv;
+        }
+        else if (first == "computers") return tools::RunComputers(argc, argv);
+        if (first == "serve-trial") return tools::ServeTrials(argc, argv);
+#endif
         Options options = ParseOptions(argc, argv);
+#if PPOSTUDIO_DISTRIBUTED
+        if (options.command == EstimateName) return Estimate(options);
+#endif
         if (options.command == "bench")
         {
             // Measured on a copy: the project keeps its checkpoints and journal untouched.
@@ -5367,10 +4173,13 @@ int main(int argc, char** argv)
             // Installed before the copy, destroyed after it: a signal never leaves the copy behind.
             tools::StopSignals const stopSignals(BenchStopNotice);
             ProjectCopy const copy(source);
-            options.project = copy.Folder();
+            options.project = copy.Project();
             RunSetup const setup = Prepare(options);
             try
             {
+#if PPOSTUDIO_DISTRIBUTED
+                if (options.computers) return BenchShared(setup, options);
+#endif
                 return Bench(setup, options, source);
             }
             catch (RunStopped const&)
@@ -5379,6 +4188,19 @@ int main(int argc, char** argv)
                 return 0;
             }
         }
+#if PPOSTUDIO_DISTRIBUTED
+        if (options.command == "serve-episodes")
+        {
+            // First of all: what is printed from here on is no message.
+            distributed::ProgramMessages messages;
+            return ServeEpisodes(Prepare(options), options.threads.value_or(1), messages);
+        }
+        if (options.command == "serve-collection")
+        {
+            distributed::ProgramMessages messages;
+            return ServeCollection(Prepare(options), options.threads.value_or(1), messages);
+        }
+#endif
         if (!options.controlEndpoint.empty())
             control = std::make_unique<ipc::Worker>(options.controlEndpoint, options.command == "train");
         RunSetup const setup = Prepare(options);

@@ -74,6 +74,11 @@ struct UpdateRecord final
     std::string stage;
     /** Optional shared-actor sample, only in measured updates. */
     std::shared_ptr<TeamReport const> team{};
+    /**
+     * @brief What happened to the computers that share the training since the last update ("computers"; usually nothing):
+     *        sentences for the user. The environments then started new episodes.
+     */
+    std::vector<std::string> computers{};
 };
 
 /** @brief One `weights` event: the new weights apply from update `fromUpdate`. */

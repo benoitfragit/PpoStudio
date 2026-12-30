@@ -325,13 +325,27 @@ void TrainSettingsDocument::SetProbeEvery(std::size_t every)
     Render();
 }
 
+void TrainSettingsDocument::KeepRandom(bool own)
+{
+    if (own) others_["random"] = "per_environment";
+    else others_.erase("random");
+}
+
+void TrainSettingsDocument::SetRandomPerEnvironment(bool own)
+{
+    if (own == RandomPerEnvironment()) return;
+    Remember();
+    KeepRandom(own);
+    Render();
+}
+
 void TrainSettingsDocument::Undo()
 {
     if (undo_.empty())
     {
         return;
     }
-    redo_.push_back({values_, set_, probeEvery_, own_});
+    redo_.push_back(Current());
     Restore(undo_.back());
     undo_.pop_back();
 }
@@ -342,14 +356,14 @@ void TrainSettingsDocument::Redo()
     {
         return;
     }
-    undo_.push_back({values_, set_, probeEvery_, own_});
+    undo_.push_back(Current());
     Restore(redo_.back());
     redo_.pop_back();
 }
 
 void TrainSettingsDocument::Remember()
 {
-    undo_.push_back({values_, set_, probeEvery_, own_});
+    undo_.push_back(Current());
     redo_.clear();
 }
 
@@ -359,6 +373,7 @@ void TrainSettingsDocument::Restore(State const& state)
     set_ = state.set;
     probeEvery_ = state.probeEvery;
     own_ = state.own;
+    KeepRandom(state.randomPerEnvironment);
     Render();
 }
 
@@ -428,8 +443,9 @@ void TrainSettingsDocument::Render()
     if (Json improve = Improvement(); !improve.is_null()) root["improve"] = std::move(improve);
     for (auto const& item : others_.items())
     {
-        // The name the file gave ("ppo") waits while another algorithm is chosen.
-        if (item.key() != "schema" && !(own_.algorithm != nullptr && item.key() == "algorithm"))
+        // The name the file gave ("ppo") waits while another algorithm is chosen, and so does what only PPO reads.
+        bool const waits = own_.algorithm != nullptr && (item.key() == "algorithm" || item.key() == "random");
+        if (item.key() != "schema" && !waits)
         {
             root[item.key()] = item.value();
         }

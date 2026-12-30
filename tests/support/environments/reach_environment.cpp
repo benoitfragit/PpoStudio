@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <csignal>
@@ -59,6 +60,30 @@ unsigned long long FixtureStep(std::filesystem::path const& file)
     return step;
 }
 
+/** @brief The step that fails for the environment of `seed`: fail-seeds.fixture holds pairs "seed step"; 0: none. */
+unsigned long long FailingStepOf(std::filesystem::path const& file, unsigned long long seed)
+{
+    unsigned long long failing = 0;
+    unsigned long long step = 0;
+    std::ifstream input(file);
+    while (input >> failing >> step)
+    {
+        if (failing == seed) return step;
+    }
+    return 0;
+}
+
+/** @brief Calls of environments in progress, of every instance: watch-creation.fixture. */
+std::atomic<int> callsInProgress{0};
+
+struct CallInProgress final
+{
+    CallInProgress() noexcept { ++callsInProgress; }
+    ~CallInProgress() { --callsInProgress; }
+    CallInProgress(CallInProgress const&) = delete;
+    CallInProgress& operator=(CallInProgress const&) = delete;
+};
+
 /**
  * @brief Ends this process as the system ends one it kills (kill-seed.fixture): SIGKILL on
  *        POSIX, as for a process killed for lack of memory; on Windows the exit code of a
@@ -89,12 +114,20 @@ public:
           deferClock_(std::filesystem::exists(project / "defer-clock.fixture")),
           slowStep_(std::filesystem::exists(project / "slow-step.fixture")),
           project_(project),
+          seed_(seed),
           stagedState_(std::filesystem::exists(project / "stage-state.fixture"))
     {
         // Lets a test see what ppokit-run has done by the time an environment cannot be created.
         if (std::filesystem::exists(project / "refuse-creation.fixture"))
         {
             throw std::runtime_error("the reach environment refuses to start (refuse-creation.fixture)");
+        }
+        // Lets a test see that a copy leads to the files a game reads beside its project: one path a line.
+        std::ifstream needed(project / "read-files.fixture");
+        for (std::string file; std::getline(needed, file);)
+        {
+            if (!std::filesystem::is_regular_file(project / file))
+                throw std::runtime_error("the reach environment does not find " + file + " (read-files.fixture)");
         }
         // Lets a test see how ppokit-run reports an environment that fails during a step.
 #if defined(PPOKIT_TEST_SERIAL_INSTANCES)
@@ -108,12 +141,25 @@ public:
         unsigned long long const killedSeed = FixtureStep(project / "kill-seed.fixture");
         if (killedSeed != 0 && seed == killedSeed) EndAsKilled();
         failAtStep_ = FixtureStep(project / "fail-step.fixture");
+        if (failAtStep_ == 0) failAtStep_ = FailingStepOf(project / "fail-seeds.fixture", seed);
+        // An environment is created and destroyed while no other one is called (environment_abi.h).
+        watchCreation_ = std::filesystem::exists(project / "watch-creation.fixture");
+        RequireNoCall();
         unboundedFromStep_ = FixtureStep(project / "unbounded-step.fixture");
         holdAtStep_ = FixtureStep(project / "hold-step.fixture");
     }
 
+    ~ReachEnvironment()
+    {
+        // Too late for a refusal: the test finds the file.
+        if (watchCreation_ && callsInProgress != 0) std::ofstream(project_ / "destroyed-during-a-call.txt") << "";
+    }
+    ReachEnvironment(ReachEnvironment const&) = delete;
+    ReachEnvironment& operator=(ReachEnvironment const&) = delete;
+
     void Reset(float* observation, float* world)
     {
+        CallInProgress const call;
         episodeSteps_ = 0;
         auto const first = task_.Reset();
         std::copy(first.begin(), first.end(), observation);
@@ -123,6 +169,7 @@ public:
 
     ppokit::runtime::StepEnd Step(float const* action, float* observation, float* world, double* rewardChannels)
     {
+        CallInProgress const call;
         NoteCall("step");
         if (slowStep_)
         {
@@ -136,7 +183,8 @@ public:
         if (steps_ == failAtStep_)
         {
             throw std::runtime_error("the reach environment fails at step " + std::to_string(steps_)
-                + " (fail-step.fixture)");
+                + (FixtureStep(project_ / "fail-step.fixture") != 0
+                        ? std::string(" (fail-step.fixture)") : " of seed " + std::to_string(seed_) + " (fail-seeds.fixture)"));
         }
         reach_example::Action applied{};
         std::copy(action, action + applied.size(), applied.begin());
@@ -234,6 +282,12 @@ public:
     }
 
 private:
+    void RequireNoCall() const
+    {
+        if (watchCreation_ && callsInProgress != 0)
+            throw std::runtime_error("an environment is created while another one is called");
+    }
+    bool watchCreation_ = false;
 #if defined(PPOKIT_TEST_SERIAL_INSTANCES)
     /** @brief Shared by the instances, as the state of a library that does not declare parallel instances may be. */
     static std::ofstream& Calls()
@@ -286,6 +340,7 @@ private:
     bool const deferClock_;
     bool const slowStep_;
     std::filesystem::path const project_;
+    std::uint64_t const seed_;
     /** @brief stage-state.fixture: the stage is kept in the training state and "near" ends episodes early. */
     bool const stagedState_;
     std::string stage_;

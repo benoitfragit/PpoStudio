@@ -31,6 +31,7 @@
 
 #include "assistant_xray.hpp"
 
+#include "ppokit/editor/computers.hpp"
 #include "ppokit/editor/learning_guide.hpp"
 #include "ppokit/editor/live_weights.hpp"
 #include "ppokit/editor/probe_series.hpp"
@@ -145,6 +146,8 @@ public:
     void PollElsewhere();
     /** @brief Whether a training this studio did not start runs in the project, as of the last PollElsewhere. */
     bool TrainsElsewhere() const noexcept { return elsewhere_; }
+    /** @brief The other computers that help the training now, by their identities. */
+    std::vector<std::string> ComputersHelping();
     /** @brief Offers "Connect a terminal run" in the "..." menu, or not: a run is already followed. */
     void OfferConnection(bool offered) noexcept { connectionOffered_ = offered; }
     /** @brief True once after a click on "Connect a terminal run". */
@@ -170,6 +173,8 @@ private:
     int TabFlags(Tab tab) const noexcept;
     /** @brief Where the run is, whether it still trains, the report and the "..." menu, then the journal error if any. */
     void DrawRunLine(std::string const& where);
+    /** @brief How the computers share the training in progress; nothing for a training of this one alone. */
+    void DrawComputers();
     /** @brief The "..." menu, rarely needed: Follow, Reload and the connection to a run of a terminal. */
     void DrawMoreMenu();
     /** @brief "starting", "training", "ended" or "stopped or paused". */
@@ -223,6 +228,7 @@ private:
 
     std::filesystem::path path_;
     std::filesystem::path checkpoints_;
+    editor::ComputersStatusFile computers_{checkpoints_};
     std::optional<schema::Project> project_;
     std::vector<std::string> findings_;
     std::string auditText_;

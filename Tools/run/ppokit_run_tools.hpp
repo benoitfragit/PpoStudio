@@ -3,9 +3,13 @@
 /**
  * @file tools/ppokit_run_tools.hpp
  * @brief The commands of ppokit-run that need no library of the project: `rewards`, `report`, `sweep`,
- *        `export`, `xray-audit`, `xray-shift` and `tune`; and the project copy and file writer they share with `bench`.
+ *        `export`, `xray-audit`, `xray-shift` and `tune`; and what they share with the others, the copy of a project
+ *        (project_copy.hpp) and the file writer.
  */
 #pragma once
+
+#include "json_files.hpp"
+#include "project_copy.hpp"
 
 #include "ppokit/eval/evaluation.hpp"
 #include "ppokit/schema/project.hpp"
@@ -19,27 +23,6 @@
 namespace ppokit::tools {
 
 /**
- * @brief Copies the project in `project` into the new or empty folder `target` as a
- *        throw-away project that is whole by itself: the one copy of `sweep`, `tune` and
- *        `bench`.
- * @details Left out: the project's checkpoints folder (wherever project.json puts it, whatever
- * path or link reaches it), the copy itself, links to nothing (with a note on the standard
- * output), and the folders at the top of the project that no run reads: hidden folders
- * (version control: .git, .svn, .hg; editors: .vs, .idea...) and build trees (build,
- * build-*, build_*, cmake-build-*), unless they hold a file project.json names (its
- * libraries, settings, learnerSettings, externalCurriculum). Symbolic links are copied as
- * what they point to. The copy must hold every file project.json names, and keep every file
- * a run writes inside itself (checkpoints, journal, curriculum progress), or it is refused,
- * the key of project.json named.
- * @return The copy, as loaded from `target`.
- * @throws std::runtime_error for a link that loops, a file project.json names that is reached
- *         through a link to nothing or lies in the checkpoints folder (refused before anything
- *         is copied), or a file of a run that would be written outside the copy; schema errors
- *         of project.json. The original is never written.
- */
-schema::Project CopyProject(std::filesystem::path const& project, std::filesystem::path const& target);
-
-/**
  * @brief Refuses a project that is not built yet: one with a CMakeLists.txt whose environment
  *        library is neither beside project.json nor among the libraries of the PPOStudio build.
  * @details Every command asks it of the project it was given, before `sweep`, `tune` and
@@ -51,16 +34,8 @@ schema::Project CopyProject(std::filesystem::path const& project, std::filesyste
  */
 void RequireBuilt(schema::Project const& project);
 
-/**
- * @brief Writes `text` into `path` atomically (artifacts::WriteFileAtomically): a reader finds the
- *        former file or the new one, whole, flushed to disk; a file named like its backup is the
- *        user's and is left alone.
- * @param path File to write; its folder is created.
- * @param text Its whole content, written byte for byte.
- * @param what What the file is, in the messages.
- * @throws artifacts::ArtifactWriteError when the file cannot be written or replaced.
- */
-void WriteText(std::filesystem::path const& path, std::string const& text, char const* what);
+/** @brief Median of `values`: the mean of the two middle ones when their number is even; 0 without values. */
+double Median(std::vector<double> values);
 
 /** @brief The files a training run owns: whoever holds their writer lock holds the run of the project. */
 std::vector<std::filesystem::path> TrainingOutputs(schema::Project const& project);

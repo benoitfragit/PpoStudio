@@ -53,6 +53,12 @@ auto PlanOption(std::vector<std::string> const& args)
         throw std::runtime_error("Give --competition one settings file in project.json, for example competition.json.");
     return flag;
 }
+/** @brief Width of what fills the panel. Not that of the window: the window takes the width of its contents, and the two would grow together once it scrolls. */
+float FieldWidth()
+{
+    constexpr float FieldWidthInEms = 26.5F;
+    return ImGui::GetFontSize() * FieldWidthInEms;
+}
 } // namespace
 
 void CompetitionPanel::Load(schema::Project const& project)
@@ -204,7 +210,7 @@ void CompetitionPanel::DrawScores(schema::Project const& project, bool opening, 
     bool const compact = advanced && ImGui::GetMainViewport()->WorkSize.y < 50.F * ImGui::GetFontSize();
     int const rows = compact ? 3 : 9;
     bool const scroll = std::count(results_.begin(), results_.end(), '\n') > rows;
-    if (scroll) ImGui::BeginChild("match-scores", ImVec2(0.F, static_cast<float>(rows) * ImGui::GetTextLineHeight()));
+    if (scroll) ImGui::BeginChild("match-scores", ImVec2(FieldWidth(), static_cast<float>(rows) * ImGui::GetTextLineHeight()));
     ImGui::TextUnformatted(results_.c_str());
     if (scroll) ImGui::EndChild();
 }
@@ -222,7 +228,7 @@ void CompetitionPanel::Draw(schema::Project const& project, std::vector<fs::path
         ImGui::TextUnformatted("Evaluation opponent (optional)");
         HelpMark("Leave blank for the usual evaluation. Choose a .ppokit policy for a separate score in Evaluation.");
         bool const browse = NativeDialogsAvailable();
-        ImGui::SetNextItemWidth(browse ? -ImGui::GetFrameHeight() - 2.F * ImGui::GetStyle().ItemSpacing.x : -1.F);
+        ImGui::SetNextItemWidth(FieldWidth() - (browse ? ImGui::GetFrameHeight() + 2.F * ImGui::GetStyle().ItemSpacing.x : 0.F));
         ImGui::InputTextWithHint("##opponent", "checkpoints/policy.ppokit", opponent_.data(), opponent_.size());
         if (browse)
         {

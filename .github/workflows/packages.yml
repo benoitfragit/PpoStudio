@@ -177,7 +177,10 @@ jobs:
           apt-get install -y -qq python3 cmake make xvfb xauth $compiler $libraries
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: packaging/try_package.py
+          sparse-checkout: |
+            packaging/try_package.py
+            tests/computers_check.py
+            tests/loopback_computers.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
         with:
@@ -198,7 +201,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: packaging/try_package.py
+          sparse-checkout: |
+            packaging/try_package.py
+            tests/computers_check.py
+            tests/loopback_computers.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
         with:

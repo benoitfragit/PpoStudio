@@ -125,8 +125,11 @@ inline std::string Join(Words const& words)
 
 } // namespace random_state_detail
 
-/** @brief The standard text of an engine's state: its last 624 values, separated by spaces. */
-inline std::string StandardRandomText(std::mt19937 const& engine)
+/** @brief Number of 32-bit words of the standard form of an engine's state. */
+inline constexpr std::size_t RandomStateWords = random_state_detail::StateSize;
+
+/** @brief The standard form of an engine's state: its last 624 values. */
+inline std::vector<std::uint32_t> StandardRandomWords(std::mt19937 const& engine)
 {
     namespace detail = random_state_detail;
     std::ostringstream local;
@@ -135,14 +138,46 @@ inline std::string StandardRandomText(std::mt19937 const& engine)
     detail::Words const words = detail::ReadWords(local.str());
     if (words.size() == detail::StateSize)
     {
-        return detail::Join(words);
+        return words;
     }
     if (words.size() != detail::StateSize + 1U || words.back() == 0U || words.back() > detail::StateSize)
     {
         throw std::logic_error("PPOKit random state: unexpected text of std::mt19937 in this library");
     }
     detail::Words const buffer(words.begin(), words.end() - 1);
-    return detail::Join(detail::StandardFromBuffer(buffer, words.back()));
+    return detail::StandardFromBuffer(buffer, words.back());
+}
+
+/** @brief The standard text of an engine's state: its last 624 values, separated by spaces. */
+inline std::string StandardRandomText(std::mt19937 const& engine)
+{
+    return random_state_detail::Join(StandardRandomWords(engine));
+}
+
+/**
+ * @brief An engine from the standard form of its state (StandardRandomWords).
+ * @throws std::runtime_error for anything else than 624 words.
+ */
+inline std::mt19937 EngineOfWords(std::vector<std::uint32_t> const& words)
+{
+    namespace detail = random_state_detail;
+    if (words.size() != detail::StateSize)
+    {
+        throw std::runtime_error("the random state holds " + std::to_string(words.size()) + " numbers, expected 624");
+    }
+    std::string local = detail::Join(words);
+    if (detail::LocalWordCount() == detail::StateSize + 1U)
+    {
+        local += " 624"; // libstdc++: the next value starts a new block from these 624.
+    }
+    std::istringstream stream(local);
+    stream.imbue(std::locale::classic());
+    std::mt19937 engine;
+    if (!(stream >> engine))
+    {
+        throw std::runtime_error("unreadable random state");
+    }
+    return engine;
 }
 
 /**
@@ -158,39 +193,22 @@ inline std::mt19937 ParseRandomText(std::string const& text, std::string const& 
     try
     {
         words = detail::ReadWords(text);
+        bool const libstdcxx = words.size() == detail::StateSize + 1U;
+        if (libstdcxx && (words.back() == 0U || words.back() > detail::StateSize))
+        {
+            throw std::runtime_error("random state position out of range");
+        }
+        if (libstdcxx)
+        {
+            detail::Words const buffer(words.begin(), words.end() - 1);
+            words = detail::StandardFromBuffer(buffer, words.back());
+        }
+        return EngineOfWords(words);
     }
     catch (std::runtime_error const& error)
     {
         throw std::runtime_error(source + ": damaged checkpoint: " + error.what());
     }
-    bool const libstdcxx = words.size() == detail::StateSize + 1U;
-    if (libstdcxx && (words.back() == 0U || words.back() > detail::StateSize))
-    {
-        throw std::runtime_error(source + ": damaged checkpoint: random state position out of range");
-    }
-    if (libstdcxx)
-    {
-        detail::Words const buffer(words.begin(), words.end() - 1);
-        words = detail::StandardFromBuffer(buffer, words.back());
-    }
-    if (words.size() != detail::StateSize)
-    {
-        throw std::runtime_error(source + ": damaged checkpoint: the random state holds "
-            + std::to_string(words.size()) + " numbers, expected 624");
-    }
-    std::string local = detail::Join(words);
-    if (detail::LocalWordCount() == detail::StateSize + 1U)
-    {
-        local += " 624"; // libstdc++: the next value starts a new block from these 624.
-    }
-    std::istringstream stream(local);
-    stream.imbue(std::locale::classic());
-    std::mt19937 engine;
-    if (!(stream >> engine))
-    {
-        throw std::runtime_error(source + ": damaged checkpoint: unreadable random state");
-    }
-    return engine;
 }
 
 } // namespace ppokit::artifacts

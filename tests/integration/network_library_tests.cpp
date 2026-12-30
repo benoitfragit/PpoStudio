@@ -304,6 +304,15 @@ int main()
     {
         auto const library = network::NetworkLibrary::Open(PPOKIT_REACH_NETWORK);
         library->VerifyTaskContract(reach_example::TaskLayout::SemanticHash);
+        Check(!library->CollectsApart(), "a library without the optional functions says that it does not collect apart");
+        try
+        {
+            network::Collector const none(library, project, 1);
+            Check(false, "a collector of such a library is refused");
+        }
+        catch (std::runtime_error const&)
+        {
+        }
         // Only a backend that undoes a failed update may have its state saved after one (ppokit-run).
         Check(network::UndoesFailedUpdates(library->Info().backend)
                 && network::UndoesFailedUpdates(PPOKIT_GRAPH_DYNAMIC_BACKEND)

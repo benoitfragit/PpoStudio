@@ -152,6 +152,20 @@ void EditsAndKeepsTheRestOfTheFile()
     document.Undo();
     Check(document.CanUndo() && document.CanRedo(), "both histories are kept");
 
+    // One generator per environment: a key beside the sections, which an undo takes back whatever was done meanwhile.
+    std::string const oneGenerator = document.Text();
+    document.SetRandomPerEnvironment(true);
+    Check(document.RandomPerEnvironment() && Contains(document.Text(), "\"random\": \"per_environment\"")
+            && ppokit::schema::ParseTrainingPlan(document.Text(), "train.json").randomPerEnvironment,
+        "each environment can have its own generator");
+    std::string const ownGenerators = document.Text();
+    document.SetRandomPerEnvironment(true);
+    document.Undo();
+    Check(!document.RandomPerEnvironment() && document.Text() == oneGenerator, "one undo takes the key back");
+    document.Redo();
+    Check(document.Text() == ownGenerators, "and a redo puts it again");
+    document.Undo();
+
     // Probes: a section of their own, absent when off.
     document.SetProbeEvery(10);
     Check(Contains(document.Text(), "\"probes\": {\n    \"every\": 10"), "probes on: written with their interval");

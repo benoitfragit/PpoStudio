@@ -31,7 +31,7 @@ constexpr int StopSignalNumbers[] = {
 
 using Handler = void (*)(int);
 
-/** @brief Raised by the handler; the only state a signal handler may portably write. */
+/** @brief The first signal received, or 0; the only state a signal handler may portably write. */
 volatile std::sig_atomic_t stopRequested = 0;
 
 /** @brief The handlers in place before StopSignals, in the order of StopSignalNumbers. */
@@ -60,7 +60,7 @@ void WriteNotice() noexcept
 extern "C" void OnStopSignal(int signal)
 {
     WriteNotice();
-    stopRequested = 1;
+    stopRequested = signal;
     // The next one is not caught: a run that does not reach its boundary can still be ended.
     std::signal(signal, SIG_DFL);
 }
@@ -99,6 +99,11 @@ StopSignals::~StopSignals()
 bool StopSignals::Requested() noexcept
 {
     return stopRequested != 0;
+}
+
+int StopSignals::Signal() noexcept
+{
+    return stopRequested;
 }
 
 } // namespace ppokit::tools
