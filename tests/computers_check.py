@@ -37,7 +37,7 @@ def main():
             (game / "training.json").write_text(json.dumps(training))
             project = ["--project", game]
         with LoopbackComputers(RUN, WORKER, root / "computers", names=("PC-Salon",), added=False, PPOKIT_COMPUTERS_EVEN_SHARES="1") as others:
-            code = json.loads((root / "computers" / "PC-Salon" / "worker.json").read_text())["code"]
+            code = others.code("PC-Salon")
             command = [RUN, "computers", "check", *project, "--report", report, "--seconds", "1"]
             process = subprocess.Popen(command, env=others.environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                        encoding="utf-8", errors="replace")

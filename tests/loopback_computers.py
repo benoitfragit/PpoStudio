@@ -10,11 +10,13 @@ import time
 
 
 def await_that(condition, what, seconds=30):
+    """What `condition` gives once it is true."""
     end = time.monotonic() + seconds
-    while not condition():
+    while not (found := condition()):
         if time.monotonic() > end:
             raise RuntimeError("waited too long: " + what)
         time.sleep(0.02)
+    return found
 
 
 class LoopbackComputers:
@@ -33,8 +35,7 @@ class LoopbackComputers:
             self.start(name)
             if not added:
                 continue
-            code = json.loads((self.folder / name / "worker.json").read_text())["code"]
-            subprocess.run([self.runner, "computers", "add", code], env=self.environment, check=True, capture_output=True, timeout=60)
+            subprocess.run([self.runner, "computers", "add", self.code(name)], env=self.environment, check=True, capture_output=True, timeout=60)
 
     def start(self, name):
         home = self.folder / name
@@ -42,8 +43,16 @@ class LoopbackComputers:
         with open(home / "worker.log", "ab") as log:
             self.processes[name] = subprocess.Popen([self.worker, "--no-window", "--allow-project", "always", "--threads", str(self.threads),
                                                      "--name", name, "--config", home], env=self.environment, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
-        settings = home / "worker.json"
-        await_that(lambda: settings.exists() and b'"code"' in settings.read_bytes(), name + " draws a code")
+        self.code(name)
+
+    def code(self, name):
+        def drawn():
+            try:
+                return json.loads((self.folder / name / "worker.json").read_text())["code"]
+            except (OSError, ValueError, KeyError):
+                # Not written yet, or, on Windows, being replaced.
+                return None
+        return await_that(drawn, name + " draws a code")
 
     def kill(self, name):
         self.processes[name].kill()
