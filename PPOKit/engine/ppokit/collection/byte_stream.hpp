@@ -15,6 +15,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace ppokit::collection {
 
@@ -82,7 +83,7 @@ public:
     void F32(float value) { Numbers(&value, 1); }
     void Floats(float const* values, std::size_t count) { Numbers(values, count); }
     void Words(std::uint32_t const* values, std::size_t count) { Numbers(values, count); }
-    void Text(std::string const& text)
+    void Text(std::string_view text)
     {
         U64(text.size());
         out_.append(text);
@@ -156,6 +157,22 @@ public:
         RequireFinite(special == 0);
     }
     void Words(std::uint32_t* values, std::size_t count) { Numbers(values, count); }
+
+    /** @brief The next `size` bytes as they are, valid as long as those that are read. */
+    std::string_view Take(std::uint64_t size)
+    {
+        if (size > left_)
+        {
+            throw std::runtime_error("cut short");
+        }
+        auto const count = static_cast<std::size_t>(size);
+        std::string_view const taken(reinterpret_cast<char const*>(next_), count);
+        next_ += count;
+        left_ -= count;
+        return taken;
+    }
+    /** @brief A text as ByteWriter::Text wrote it. */
+    std::string_view Text() { return Take(U64()); }
 
     /** @brief Every byte was read. @throws std::runtime_error when some are left. */
     void RequireEnd() const

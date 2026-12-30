@@ -29,3 +29,9 @@ if (Python3_FOUND AND TARGET duel_environment)
     add_test(NAME PPOKitDuel COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/competition.py"
         "$<TARGET_FILE:ppokit-run>" "${PROJECT_SOURCE_DIR}/examples/duel/project")
 endif()
+# One training, whoever plays its environments.
+if (Python3_FOUND AND TARGET duel_environment)
+    add_test(NAME PPOKitCollectionTraining COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/collection.py"
+        "$<TARGET_FILE:ppokit-run>" "${PROJECT_SOURCE_DIR}/examples/pong/project" "${PROJECT_SOURCE_DIR}/examples/duel/project"
+        "${CMAKE_CURRENT_BINARY_DIR}/scaffold/team" "${CMAKE_CURRENT_BINARY_DIR}/scaffold/memory")
+endif()

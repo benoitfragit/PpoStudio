@@ -7,6 +7,7 @@
 #include <fstream>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 
 namespace ppokit::tools {
@@ -112,7 +113,7 @@ std::uint64_t Count(Json const& doc, char const* name)
     return doc.at(name).get<std::uint64_t>();
 }
 
-Json Record(runtime::MatchRecord const& record)
+Json RecordJson(runtime::MatchRecord const& record)
 {
     return {{"wins", record.wins}, {"draws", record.draws}, {"losses", record.losses}};
 }
@@ -137,7 +138,44 @@ double Uniform(std::uint64_t key)
 {
     return static_cast<double>(Mix(key) >> 11) * 0x1.0p-53;
 }
+constexpr std::uint64_t DrawStep = 0x9e3779b97f4a7c15ULL;
+
+/** @brief The policy a match meets among `pool`; nothing for the script. */
+std::optional<std::size_t> DrawOpponent(std::uint64_t key, double scripted, std::size_t pool)
+{
+    if (Uniform(key) < scripted) return std::nullopt;
+    return static_cast<std::size_t>(Uniform(key + 1) * static_cast<double>(pool));
+}
+
+std::uint64_t MatchSeed(std::uint64_t key) { return Mix(key + 2); }
 } // namespace
+
+RangeOpponents::RangeOpponents(environment::EnvironmentLibrary const& game,
+    std::shared_ptr<network::NetworkLibrary const> const& network, fs::path const& project, MatchTerms terms, std::size_t first,
+    std::vector<std::uint64_t> draws, fs::path folder)
+    : terms_(std::move(terms)), first_(first), draws_(std::move(draws)), folder_(std::move(folder))
+{
+    seats_.reserve(draws_.size());
+    for (std::size_t index = 0; index < draws_.size(); ++index) seats_.push_back({Opponent(game, network, project), {}});
+}
+
+void RangeOpponents::Begin(std::size_t index, environment::Environment& game)
+{
+    Seat& seat = seats_.at(index);
+    // One lane per environment: the number of an environment is mixed before the draws are added.
+    std::uint64_t const lane = Mix(terms_.seed + DrawStep * (static_cast<std::uint64_t>(first_ + index) + 1));
+    std::uint64_t const key = lane + DrawStep * (++draws_.at(index));
+    auto const drawn = DrawOpponent(key, terms_.scripted, pool_.size());
+    seat.playing = drawn ? pool_.at(*drawn) : std::string();
+    if (drawn) seat.actor.Load(folder_ / (seat.playing + ".ppokit"), seat.playing);
+    seat.actor.Begin(game, MatchSeed(key), drawn ? std::string() : terms_.script);
+}
+
+EndedMatch RangeOpponents::Finish(std::size_t index, environment::Environment& game) const
+{
+    Seat const& seat = seats_.at(index);
+    return {seat.actor.Result(game), seat.playing};
+}
 
 Competition::Competition(schema::Project const& project, environment::EnvironmentLibrary const& game,
     std::shared_ptr<network::NetworkLibrary const> network, std::size_t count,
@@ -233,17 +271,48 @@ void Competition::Begin(std::size_t index, environment::Environment& game)
 {
     if (draws_ == std::numeric_limits<std::uint64_t>::max()) throw std::overflow_error("too many match draws");
     auto& slot = slots_.at(index);
-    auto const key = seed_ + 0x9e3779b97f4a7c15ULL * (++draws_);
-    if (Uniform(key) < plan_.scripted)
+    auto const key = seed_ + DrawStep * (++draws_);
+    auto const chosen = DrawOpponent(key, plan_.scripted, pool_.size());
+    if (!chosen)
     {
         slot.playing.reset();
-        slot.actor.Begin(game, Mix(key + 2), plan_.script);
+        slot.actor.Begin(game, MatchSeed(key), plan_.script);
         return;
     }
-    auto const chosen = static_cast<std::size_t>(Uniform(key + 1) * static_cast<double>(pool_.size()));
-    slot.playing = pool_.at(chosen);
+    slot.playing = pool_.at(*chosen);
     slot.actor.Load(File(slot.playing->digest), slot.playing->digest);
-    slot.actor.Begin(game, Mix(key + 2), {});
+    slot.actor.Begin(game, MatchSeed(key), {});
+}
+
+std::vector<std::string> Competition::Pool() const
+{
+    std::vector<std::string> digests;
+    for (auto const& entry : pool_) digests.push_back(entry->digest);
+    return digests;
+}
+
+void Competition::CountDraws(std::vector<std::uint64_t> const& draws)
+{
+    environmentDraws_.resize(slots_.size(), 0);
+    if (draws.size() != slots_.size()) throw std::logic_error("the matches of every environment are counted together");
+    std::uint64_t made = 0;
+    for (std::size_t index = 0; index < draws.size(); ++index)
+    {
+        if (draws[index] < environmentDraws_[index]) throw std::runtime_error("fewer matches drawn than before");
+        made += draws[index] - environmentDraws_[index];
+    }
+    if (made > std::numeric_limits<std::uint64_t>::max() - draws_) throw std::overflow_error("too many match draws");
+    draws_ += made;
+    environmentDraws_ = draws;
+}
+
+void Competition::Record(EndedMatch const& match)
+{
+    if (match.opponent.empty()) script_.Add(match.result);
+    else
+        for (auto const& entry : pool_)
+            if (entry->digest == match.opponent) entry->record.Add(match.result);
+    total_.Add(match.result);
 }
 
 void Competition::Decide(std::size_t index, environment::Environment& game)
@@ -264,9 +333,11 @@ Json Competition::State() const
 {
     Json history = Json::array();
     for (auto const& p : pool_)
-        history.push_back({{"sha256", p->digest}, {"update", p->update}, {"record", Record(p->record)}});
-    return {{"schema", StateSchema}, {"contract", contract_}, {"starts", draws_},
-        {"total", Record(total_)}, {"script", Record(script_)}, {"history", std::move(history)}};
+        history.push_back({{"sha256", p->digest}, {"update", p->update}, {"record", RecordJson(p->record)}});
+    Json state{{"schema", StateSchema}, {"contract", contract_}, {"starts", draws_},
+        {"total", RecordJson(total_)}, {"script", RecordJson(script_)}, {"history", std::move(history)}};
+    if (!environmentDraws_.empty()) state["environment_starts"] = environmentDraws_;
+    return state;
 }
 
 void Competition::Restore(Json const& state, std::uint64_t generation)
@@ -274,6 +345,17 @@ void Competition::Restore(Json const& state, std::uint64_t generation)
     if (state.at("schema") != StateSchema || state.at("contract") != contract_)
         throw std::runtime_error("competition settings, seed, parallelism or project changed since publication");
     draws_ = Count(state, "starts");
+    if (state.contains("environment_starts"))
+    {
+        std::uint64_t left = draws_;
+        for (Json const& starts : state.at("environment_starts"))
+        {
+            if (!starts.is_number_unsigned() || starts.get<std::uint64_t>() > left) throw std::runtime_error("invalid match count");
+            environmentDraws_.push_back(starts.get<std::uint64_t>());
+            left -= environmentDraws_.back();
+        }
+        if (environmentDraws_.size() != slots_.size()) throw std::runtime_error("matches of another number of environments");
+    }
     total_ = ReadRecord(state.at("total"), draws_);
     script_ = ReadRecord(state.at("script"), total_.Games());
     auto const& history = state.at("history");

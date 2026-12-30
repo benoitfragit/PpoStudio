@@ -14,6 +14,7 @@
 #include "ppokit/environment/python_requests.hpp"
 #include "ppokit/runtime/observers.hpp"
 #include "ppokit/runtime/potential_shaping.hpp"
+#include "ppokit/runtime/reward_ledger.hpp"
 #include "ppokit/runtime/step_pool.hpp"
 #include <algorithm>
 #include <chrono>
@@ -100,6 +101,35 @@ struct TrainedEnvironment final
     runtime::PotentialShaping shaping;
 };
 
+/** @brief The environments of a training as its loop sees them between two rollouts, whoever steps them. */
+class TrainedEnvironments
+{
+public:
+    TrainedEnvironments() = default;
+    TrainedEnvironments(TrainedEnvironments const&) = delete;
+    TrainedEnvironments& operator=(TrainedEnvironments const&) = delete;
+    virtual ~TrainedEnvironments() = default;
+
+    virtual std::size_t Count() const noexcept = 0;
+    /** @brief The training state of every environment, environment 0 first. */
+    virtual std::vector<std::string> TrainingStates() const = 0;
+    /**
+     * @brief Weights of the reward channels of every environment.
+     * @param previous Weights in force: put back in the environments already changed when one refuses.
+     */
+    virtual void SetWeights(std::vector<double> const& weights, std::vector<double> const& previous) = 0;
+    /**
+     * @brief The curriculum stage of every environment, at once: the caller starts new episodes
+     *        everywhere before the next step (an update boundary, a campaign's promotion).
+     */
+    virtual void ApplyStage(std::string const& name, std::string const& payload) = 0;
+    /** @brief Forgets the episodes in progress, abandoned between two rollouts: `ledger` adds their rewards to no episode. */
+    virtual void AbandonEpisodes(runtime::RewardLedger& ledger) = 0;
+
+    /** @brief The opponents of a self-play training; none otherwise. */
+    std::unique_ptr<tools::Competition> competition;
+};
+
 /**
  * @brief The environments a training run steps together, and the threads that step them.
  * @details Every environment has its own instance and buffers; a reset or a step of one
@@ -127,7 +157,7 @@ struct TrainedEnvironment final
  * began under an earlier stage does not count for the promotion of the new one
  * (CountsForStage).
  */
-class TrainingEnvironments final
+class TrainingEnvironments final : public TrainedEnvironments
 {
 public:
     /**
@@ -135,9 +165,10 @@ public:
      * @param threads Threads that step the environments, the caller's included; one when the
      *        library does not declare parallel instances.
      * @param measured The threads are used only if the first steps show that they pay ("auto").
+     * @param first Number in the training of the first of these environments.
      */
     TrainingEnvironments(RunSetup const& setup, std::uint64_t seed, std::size_t count, std::size_t threads,
-        bool measured)
+        bool measured, std::size_t first = 0)
         : threads_(std::min(threads, count)), takeTurns_(setup.environment->Info().parallelInstances == 0)
     {
         if (takeTurns_ && threads_ != 1)
@@ -154,12 +185,11 @@ public:
         environments_.reserve(count);
         for (std::size_t index = 0; index < count; ++index)
         {
-            environments_.push_back(std::make_unique<TrainedEnvironment>(setup, EnvironmentSeed(seed, index)));
+            environments_.push_back(std::make_unique<TrainedEnvironment>(setup, EnvironmentSeed(seed, first + index)));
         }
     }
 
-    std::unique_ptr<tools::Competition> competition;
-    std::size_t Count() const noexcept { return environments_.size(); }
+    std::size_t Count() const noexcept override { return environments_.size(); }
     /** @brief Threads that step the environments now, the caller's included. */
     std::size_t Threads() const noexcept { return pool_ ? pool_->Threads() : 1; }
     /** @brief Threads the run takes if the first steps show that they pay; 0 when nothing is left to choose. */
@@ -172,8 +202,7 @@ public:
         for (auto const& entry : environments_) entry->environment.SetLearning(learning);
     }
 
-    /** @brief The training state of every environment, environment 0 first. */
-    std::vector<std::string> TrainingStates() const
+    std::vector<std::string> TrainingStates() const override
     {
         std::vector<std::string> states;
         states.reserve(environments_.size());
@@ -202,11 +231,7 @@ public:
         for (auto const& entry : environments_) entry->environment.RestoreTrainingState({});
     }
 
-    /**
-     * @brief Weights of the reward channels of every environment.
-     * @param previous Weights in force: put back in the environments already changed when one refuses.
-     */
-    void SetWeights(std::vector<double> const& weights, std::vector<double> const& previous)
+    void SetWeights(std::vector<double> const& weights, std::vector<double> const& previous) override
     {
         for (std::size_t index = 0; index < environments_.size(); ++index)
         {
@@ -231,11 +256,7 @@ public:
         }
     }
 
-    /**
-     * @brief The curriculum stage of every environment, at once: the caller starts new episodes
-     *        everywhere before the next step (an update boundary, a campaign's promotion).
-     */
-    void ApplyStage(std::string const& name, std::string const& payload)
+    void ApplyStage(std::string const& name, std::string const& payload) override
     {
         ++stage_;
         for (auto const& entry : environments_)
@@ -281,7 +302,34 @@ public:
     /** @brief Every environment starts an episode at its next step (the episodes in progress are abandoned). */
     void RestartEpisodes() noexcept
     {
-        for (auto const& entry : environments_) entry->needsReset = true;
+        for (auto const& entry : environments_)
+        {
+            std::fill(entry->acted.begin(), entry->acted.end(), std::uint8_t{0});
+            entry->shaping.Reset();
+            entry->needsReset = true;
+        }
+    }
+
+    void AbandonEpisodes(runtime::RewardLedger& ledger) override
+    {
+        std::size_t stream = 0;
+        for (auto const& entry : environments_)
+            for (std::size_t agent = 0; agent < entry->acted.size(); ++agent) ledger.AbandonEpisode(stream++);
+        RestartEpisodes();
+    }
+
+    /**
+     * @brief Potential channels become gamma Phi(s') - Phi(s), after a step and before the learner and the ledger read them.
+     */
+    void ShapeRewards()
+    {
+        for (auto const& entry : environments_)
+        {
+            if (!entry->shaping.Enabled()) return;
+            StepSignals& signals = entry->signals;
+            entry->shaping.Apply(signals.rewards.data(), signals.channels.data(), signals.currentAvailable.data(),
+                signals.available.data(), entry->end);
+        }
     }
 
     /** @brief Starts an episode in every environment whose last one ended, or that has none yet. */
