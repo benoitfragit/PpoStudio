@@ -394,7 +394,7 @@ bool ComputersPanel::DrawPromise(ComputersContext const& context, std::vector<ed
                                                                  : editor::Health::Unknown;
         StatusLine(health, estimate->Text().c_str());
     }
-    else if (!session_.EstimateProblem().empty()) MutedWrapped(session_.EstimateProblem().c_str());
+    else if (!session_.EstimateProblem().empty()) MutedWrapped(("The gain could not be measured. " + session_.EstimateProblem()).c_str());
     else if (session_.Estimating()) ImGui::TextColored(MutedText, "Measuring what they bring...");
     return false;
 }
