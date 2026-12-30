@@ -70,6 +70,73 @@ struct TeamDiagnosticExtension final
     PpokitTeamDiagnosticsV1 read = nullptr;
 };
 
+/** @brief Finds the functions that collect apart from learning, for one agent or a team; all of them or none. */
+CollectionFunctions BindCollection(void* module, bool team)
+{
+    CollectionFunctions f;
+    BindOptional(module, "ppokit_graph_collector_create", f.create);
+    BindOptional(module, "ppokit_collector_load", f.load);
+    BindOptional(module, "ppokit_collector_restart_episode", f.restartEpisode);
+    BindOptional(module, "ppokit_collector_act", f.act);
+    BindOptional(module, "ppokit_collector_observe", f.observe);
+    BindOptional(module, "ppokit_collector_full", f.full);
+    BindOptional(module, "ppokit_collector_segment", f.segment);
+    BindOptional(module, "ppokit_collector_error", f.error);
+    BindOptional(module, "ppokit_collector_destroy", f.destroy);
+    bool complete = f.create && f.load && f.restartEpisode && f.act && f.observe && f.full && f.segment && f.error
+        && f.destroy;
+    if (team)
+    {
+        BindOptional(module, "ppokit_team_learner_snapshot", f.teamSnapshot);
+        BindOptional(module, "ppokit_team_learner_merge", f.teamMerge);
+        BindOptional(module, "ppokit_team_learner_update", f.teamUpdate);
+        complete = complete && f.teamSnapshot && f.teamMerge && f.teamUpdate;
+    }
+    else
+    {
+        BindOptional(module, "ppokit_learner_snapshot", f.snapshot);
+        BindOptional(module, "ppokit_learner_merge", f.merge);
+        complete = complete && f.snapshot && f.merge;
+    }
+    return complete ? f : CollectionFunctions{};
+}
+
+/** @brief The functions that collect apart. @throws std::runtime_error when the library has none. */
+CollectionFunctions const& RequireCollection(NetworkLibrary const& library)
+{
+    if (!library.CollectsApart())
+    {
+        throw std::runtime_error(library.Path().string() + ": this network library cannot collect apart from learning: rebuild it");
+    }
+    return library.Functions().collection;
+}
+
+/** @brief A count for the C interface. @throws std::length_error for one it cannot hold. */
+std::uint32_t Count32(std::size_t count)
+{
+    if (count > std::numeric_limits<std::uint32_t>::max())
+    {
+        throw std::length_error("network library: count too large");
+    }
+    return static_cast<std::uint32_t>(count);
+}
+
+std::string_view ViewOf(PpokitBytes const& bytes) noexcept
+{
+    return {static_cast<char const*>(bytes.data), bytes.size};
+}
+
+std::vector<PpokitBytes> BytesOf(std::vector<std::string_view> const& views)
+{
+    std::vector<PpokitBytes> bytes;
+    bytes.reserve(views.size());
+    for (std::string_view const view : views)
+    {
+        bytes.push_back({view.data(), view.size()});
+    }
+    return bytes;
+}
+
 /** @brief Refuses a single-agent object on a team DLL, or the reverse. */
 void RequireKind(NetworkLibrary const& library, bool team)
 {
@@ -190,6 +257,10 @@ std::shared_ptr<NetworkLibrary const> NetworkLibrary::Open(std::string const& re
         Bind(module, "ppokit_team_learner_destroy", f.teamLearnerDestroy, path);
         BindOptional(module, "ppokit_team_learner_set_threads", f.teamLearnerSetThreads);
     }
+    if (dynamicGraph)
+    {
+        f.collection = BindCollection(module, library->info_.agentCapacity > 1);
+    }
     return library;
 }
 
@@ -207,6 +278,11 @@ void NetworkLibrary::VerifyTaskContract(std::uint64_t expected) const
 bool NetworkLibrary::SupportsSingleAgentProbes() const
 {
     return info_.agentCapacity == 1 && graphContract_ && ProbeExtension(handle_).Available();
+}
+
+bool NetworkLibrary::CollectsApart() const noexcept
+{
+    return functions_.collection.create != nullptr;
 }
 
 NetworkLibrary::~NetworkLibrary()
@@ -341,6 +417,19 @@ bool Learner::SetUpdateThreads(std::size_t threads)
     }
     Require(library_->Functions().learnerSetThreads(learner_, static_cast<std::uint32_t>(threads)), "set threads");
     return true;
+}
+
+std::string_view Learner::Snapshot(std::size_t first, std::size_t count)
+{
+    PpokitBytes bytes{};
+    Require(RequireCollection(*library_).snapshot(learner_, Count32(first), Count32(count), &bytes), "snapshot");
+    return ViewOf(bytes);
+}
+
+void Learner::Merge(std::vector<std::string_view> const& segments)
+{
+    std::vector<PpokitBytes> const bytes = BytesOf(segments);
+    Require(RequireCollection(*library_).merge(learner_, bytes.data(), Count32(bytes.size())), "merge");
 }
 
 std::size_t Learner::Environments() const
@@ -528,6 +617,24 @@ void TeamLearner::Require(int code, char const* call) const
     }
 }
 
+std::string_view TeamLearner::Snapshot(std::size_t first, std::size_t count)
+{
+    PpokitBytes bytes{};
+    Require(RequireCollection(*library_).teamSnapshot(learner_, Count32(first), Count32(count), &bytes), "snapshot");
+    return ViewOf(bytes);
+}
+
+void TeamLearner::Merge(std::vector<std::string_view> const& segments)
+{
+    std::vector<PpokitBytes> const bytes = BytesOf(segments);
+    Require(RequireCollection(*library_).teamMerge(learner_, bytes.data(), Count32(bytes.size())), "merge");
+}
+
+void TeamLearner::Update()
+{
+    Require(RequireCollection(*library_).teamUpdate(learner_), "update");
+}
+
 std::size_t TeamLearner::Environments() const
 {
     return library_->Functions().teamLearnerEnvironments(learner_);
@@ -642,6 +749,65 @@ void TeamLearner::Load(std::filesystem::path const& trainingFile)
 std::uint64_t TeamLearner::Updates() const
 {
     return library_->Functions().teamLearnerUpdates(learner_);
+}
+
+Collector::Collector(std::shared_ptr<NetworkLibrary const> library, std::filesystem::path const& project,
+    std::size_t environments)
+    : library_(std::move(library)), environments_(environments)
+{
+    std::array<char, ErrorCapacity> error{};
+    collector_ = RequireCollection(*library_).create(project.string().c_str(), Count32(environments),
+        *library_->graphContract_, error.data(), error.size());
+    if (collector_ == nullptr)
+    {
+        throw std::runtime_error(std::string("collector: ") + error.data());
+    }
+}
+
+Collector::~Collector()
+{
+    library_->Functions().collection.destroy(collector_);
+}
+
+void Collector::Require(int code, char const* call) const
+{
+    if (code != 0)
+    {
+        throw std::runtime_error(std::string("collector ") + call + ": " + library_->Functions().collection.error(collector_));
+    }
+}
+
+void Collector::Load(std::string_view snapshot)
+{
+    Require(library_->Functions().collection.load(collector_, snapshot.data(), snapshot.size()), "load");
+}
+
+void Collector::RestartEpisode()
+{
+    Require(library_->Functions().collection.restartEpisode(collector_), "restart episode");
+}
+
+void Collector::Act(float const* const* observations, std::uint8_t const* const* available, float* const* actions)
+{
+    Require(library_->Functions().collection.act(collector_, observations, available, actions), "act");
+}
+
+void Collector::Observe(float const* const* observations, std::uint8_t const* const* available,
+    double const* const* rewards, std::uint32_t const* ends)
+{
+    Require(library_->Functions().collection.observe(collector_, observations, available, rewards, ends), "observe");
+}
+
+bool Collector::Full() const
+{
+    return library_->Functions().collection.full(collector_) != 0;
+}
+
+std::string_view Collector::Segment()
+{
+    PpokitBytes bytes{};
+    Require(library_->Functions().collection.segment(collector_, &bytes), "segment");
+    return ViewOf(bytes);
 }
 
 } // namespace ppokit::network
