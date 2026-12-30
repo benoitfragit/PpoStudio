@@ -9,6 +9,7 @@
  */
 #pragma once
 
+#include "campaign_helpers.hpp"
 #include "collection.hpp"
 #include "trainee.hpp"
 #include "training_environments.hpp"
@@ -104,6 +105,8 @@ public:
     /** @brief Looks for the computers that are missing. @return What to tell the user when one came back; empty otherwise. */
     virtual std::string LookForLost() = 0;
     virtual void Report(UpdateWork const& work) = 0;
+    /** @brief Who plays the evaluations of the training with this program; null when nobody helps. */
+    virtual CampaignHelpers* Campaigns() = 0;
 };
 
 /** @brief The environments of a training whose rollouts are played apart from the learner (training.json "random"). */

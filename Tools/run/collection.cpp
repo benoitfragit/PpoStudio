@@ -269,11 +269,15 @@ void RunTogether(std::size_t count, std::size_t here, std::function<void(std::si
         if (failure) std::rethrow_exception(failure);
 }
 
-LocalPlayer::LocalPlayer(RunSetup const& setup, std::size_t threads, std::filesystem::path opponents)
-    : setup_(setup), threads_(threads), opponents_(std::move(opponents))
+std::size_t PlayingThreads(RunSetup const& setup, std::size_t threads)
 {
-    // The processes of a Python game already play at the same time, asked together by one thread (python_requests.hpp).
-    if (setup.environment->Info().parallelInstances == 0 || environment::IsPythonGame(setup.environment->Path())) threads_ = 1;
+    bool const one = setup.environment->Info().parallelInstances == 0 || environment::IsPythonGame(setup.environment->Path());
+    return one ? 1 : std::max<std::size_t>(threads, 1);
+}
+
+LocalPlayer::LocalPlayer(RunSetup const& setup, std::size_t threads, std::filesystem::path opponents)
+    : setup_(setup), threads_(PlayingThreads(setup, threads)), opponents_(std::move(opponents))
+{
 }
 
 CollectionState LocalPlayer::Prepare(CollectionStart const& start)

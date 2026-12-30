@@ -110,6 +110,8 @@
 #include "collection_training.hpp"
 #if PPOSTUDIO_DISTRIBUTED
 #include "campaign_server.hpp"
+#include "collection_computers.hpp"
+#include "collection_server.hpp"
 #include "computers_command.hpp"
 #include "shared_campaigns.hpp"
 #endif
@@ -281,7 +283,7 @@ struct Options final
     fs::path improveSettings;
     /** @brief train, bench: threads that step the environments; train, eval: threads that play the campaigns (--threads N); nothing or 0 for "auto". */
     std::optional<std::size_t> threads;
-    /** @brief eval: share the work with the computers added (--computers). */
+    /** @brief train, eval: share the work with the computers added (--computers). */
     bool computers = false;
     /** @brief eval: record the world frames of the campaign's episodes beside its report (--replay). */
     bool replay = false;
@@ -360,6 +362,7 @@ enum CommandSet : unsigned
     ImproveCommand = 128U,
     /** @brief Started by ppokit-worker for another computer, never by a user: no help mentions it. */
     ServeEpisodesCommand = 256U,
+    ServeCollectionCommand = 512U,
 };
 
 struct CommandName final
@@ -373,6 +376,7 @@ constexpr CommandName Commands[] = {{"train", TrainCommand}, {"eval", EvalComman
     {"demonstrate", DemonstrateCommand}, {"improve", ImproveCommand},
 #if PPOSTUDIO_DISTRIBUTED
     {"serve-episodes", ServeEpisodesCommand},
+    {"serve-collection", ServeCollectionCommand},
 #endif
 };
 
@@ -386,11 +390,11 @@ struct OptionScope final
 /** @brief Every option of ParseOptions and the commands it applies to. */
 constexpr OptionScope OptionScopes[] = {
     {"--project", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | TransferCommand | BenchCommand
-            | DemonstrateCommand | ImproveCommand | ServeEpisodesCommand},
+            | DemonstrateCommand | ImproveCommand | ServeEpisodesCommand | ServeCollectionCommand},
     {"--control", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | DemonstrateCommand | ImproveCommand},
     {"--updates", TrainCommand | BenchCommand},
-    {"--threads", TrainCommand | EvalCommand | BenchCommand | ServeEpisodesCommand},
-    {"--computers", EvalCommand},
+    {"--threads", TrainCommand | EvalCommand | BenchCommand | ServeEpisodesCommand | ServeCollectionCommand},
+    {"--computers", TrainCommand | EvalCommand},
     {"--until-update", TrainCommand},
     {"--save-every", TrainCommand},
     {"--fresh", TrainCommand},
@@ -771,7 +775,7 @@ void PrintUsage(std::ostream& stream)
               "                 [--evaluate-every N] [--max-seconds S] [--threads auto|N] [--probe-every N] [--reward-weights FILE]\n"
               "                 [--team-diagnostics-every N [--team-roles A,B] [--team-identities X,Y]]\n"
               "                 [--no-curriculum | --curriculum FILE] [--history-every N [--history-keep K]] [--competition FILE]\n"
-              "                 [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage] [--restart-curriculum]\n"
+              "                 [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage] [--restart-curriculum] [--computers]\n"
               "ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--environment-state FILE]\n"
               "                 [--curriculum-stage NAME] [--replay [--xray] | --report-file NEW_FILE] [--teacher] [--opponent FILE]\n"
               "                 [--threads auto|N] [--computers]\n"
@@ -1705,6 +1709,19 @@ std::size_t GiveUpdateThreads(Trainee& trainee, Options const& options)
     return threads > 1 && trainee.SetUpdateThreads(requested) ? threads : 1;
 }
 
+/** @brief Why the environments of this project cannot be shared between computers; empty when they can. */
+std::string WhyNotShared(RunSetup const& setup)
+{
+    std::string const file = setup.project.Training().filename().string();
+    std::string const algorithm = setup.plan.AlgorithmFor(setup.task.maximumAgents > 1);
+    if (algorithm != "ppo" && algorithm != "mappo")
+        return "a training with \"" + algorithm + "\" is not shared between computers: PPO and MAPPO are";
+    if (!setup.plan.randomPerEnvironment)
+        return "the environments share one random generator: the result would depend on who plays them. Add \"random\": \"per_environment\" at "
+               "the top of " + file;
+    return {};
+}
+
 /** @brief Refuses a training with a generator per environment that its network library cannot play apart. */
 void RequireCollectionApart(RunSetup const& setup)
 {
@@ -2076,6 +2093,8 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         throw UsageError("Team labels require --team-diagnostics-every N.");
     if (options.teamEvery && setup.task.maximumAgents < 2)
         throw UsageError("--team-diagnostics-every requires a MAPPO team.");
+    if (options.computers)
+        if (std::string const reason = WhyNotShared(setup); !reason.empty()) throw UsageError("--computers: " + reason + ".");
     if (options.probeEvery != 0 && setup.task.maximumAgents > 1)
         throw UsageError("--probe-every is for a single agent and this project is a team. Remove the option and set "
                          "\"probes\": { \"every\": 10 } in training.json.");
@@ -2211,6 +2230,23 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     std::uint64_t const target = options.untilCurriculum ? std::numeric_limits<std::uint64_t>::max()
         : (absoluteLimit ? *absoluteLimit : startUpdate + additional);
     std::uint64_t const saveEvery = options.saveEvery.value_or(setup.profile ? setup.profile->checkpointEvery : defaultSaveInterval);
+    // One stop decision for the Studio (control channel) and the terminal (Ctrl+C, SIGTERM). Waiting for the computers can be stopped too.
+    std::optional<tools::StopSignals> stopSignals;
+    std::unique_ptr<RolloutHelpers> helpers;
+    std::error_code noStatus;
+    fs::remove(checkpoints / "computers.json", noStatus);
+#if PPOSTUDIO_DISTRIBUTED
+    if (options.computers)
+    {
+        if (setup.environment->Info().parallelInstances == 0)
+            std::cout << "The environment library " << setup.environment->Path().filename().string()
+                      << " does not declare parallel instances: one thread plays on each computer. Should its environments share something "
+                         "that changes, such as one random generator, the result depends on who plays them.\n";
+        stopSignals.emplace(tools::TrainingStopNotice);
+        helpers = std::make_unique<TrainingComputers>(setup, CollectionThreads(setup, options), checkpoints / "computers.json",
+            distributed::ProgressListener{[](std::string const& line) { std::cout << line << std::endl; }, &tools::StopSignals::Requested});
+    }
+#endif
     std::uint64_t const environmentSeed = EnvironmentSeedAt(setup, startUpdate);
     std::optional<TrainingStateEnvelope> savedStates;
     if (generation) savedStates = DecodeTrainingState(generation->state);
@@ -2223,7 +2259,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     {
         merged = std::make_unique<MergedRollouts>(setup, *trainee,
             StartOfEnvironments(setup, environmentSeed, resume, savedStates, curriculum ? &*curriculum : nullptr),
-            [&setup](std::uint64_t update) { return EnvironmentSeedAt(setup, update); }, threads, checkpoints / "opponents", nullptr);
+            [&setup](std::uint64_t update) { return EnvironmentSeedAt(setup, update); }, threads, checkpoints / "opponents", helpers.get());
     }
     else
     {
@@ -2388,8 +2424,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
                   << curriculumFile.filename().string() << " or train with --no-curriculum.\n";
     else if (options.untilCurriculum) std::cout << "Training '" << setup.task.name << "' until the curriculum completes.\n";
     else std::cout << "Training '" << setup.task.name << "' up to update " << target << ".\n";
-    // One stop decision for the Studio (control channel) and the terminal (Ctrl+C, SIGTERM).
-    tools::StopSignals const stopSignals(tools::TrainingStopNotice);
+    if (!stopSignals) stopSignals.emplace(tools::TrainingStopNotice);
     tools::StopGate<ipc::Worker> stopGate(control);
     // Plays the campaigns due on the generation of this update; false when a stop interrupted one.
     auto const playCampaigns = [&](std::vector<std::string> const& due, bool resumed, CampaignOutcome& outcome) {
@@ -2397,7 +2432,8 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         try
         {
             outcome = RunDueCampaigns(setup, options, updates, due, resumed, environments, *observers, journal, control,
-                curriculum ? &*curriculum : nullptr, pausedCurriculum ? &*pausedCurriculum : nullptr, nullptr);
+                curriculum ? &*curriculum : nullptr, pausedCurriculum ? &*pausedCurriculum : nullptr,
+                helpers ? helpers->Campaigns() : nullptr);
         }
         catch (RunStopped const&)
         {
@@ -2479,6 +2515,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         }
         times.update = std::chrono::steady_clock::now() - updateStarted;
         times.collection = updateStarted - collectionStarted;
+        if (merged) merged->Learned(statistics.updates, times.update);
         updates = statistics.updates;
         // Before the save of this update: the common engine owns promotion and rehearsal.
         bool curriculumEnded = false;
@@ -2504,6 +2541,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         record.stage = trainedStage;
         if (options.teamEvery && updates % options.teamEvery == 0) record.team = trainee->TeamSample();
         AppendTimes(record.timing, times);
+        if (merged) record.computers = merged->TakeNews();
         journal.WriteUpdate(record);
         for (runtime::ProbeRecord const& probes : trainee->UpdateProbes(updates))
         {
@@ -2550,6 +2588,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             PublishBoundary(*trainee, project, boundary, due);
             if (competition) competition->Prune();
             published = updates;
+            if (merged && !last && !stop) merged->Saved();
         }
         else if (curriculum && (curriculum->Stage() != statusStage || curriculum->Completed() != statusCompleted))
         {
@@ -4008,6 +4047,11 @@ int main(int argc, char** argv)
             // First of all: what is printed from here on is no message.
             distributed::ProgramMessages messages;
             return ServeEpisodes(Prepare(options), options.threads.value_or(1), messages);
+        }
+        if (options.command == "serve-collection")
+        {
+            distributed::ProgramMessages messages;
+            return ServeCollection(Prepare(options), options.threads.value_or(1), messages);
         }
 #endif
         if (!options.controlEndpoint.empty())

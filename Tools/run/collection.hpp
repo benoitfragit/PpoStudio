@@ -242,12 +242,19 @@ public:
     virtual PlayingSpeed Measure(CollectionOrder const& order, std::chrono::milliseconds limit) = 0;
 };
 
+/**
+ * @brief Threads that play the environments of this project on a computer that lends `threads`.
+ * @details Environments that may share state take turns. The processes of a Python game already play at the same time, asked
+ * together by one thread (python_requests.hpp).
+ */
+std::size_t PlayingThreads(RunSetup const& setup, std::size_t threads);
+
 /** @brief The span shared between threads, the caller's included: each has its environments and its networks. */
 class LocalPlayer final : public RolloutPlayer
 {
 public:
     /**
-     * @param threads At most. Environments that may share state, and the processes of a Python game, are played on one.
+     * @param threads At most (PlayingThreads).
      * @param opponents As RangeCollector's.
      */
     LocalPlayer(RunSetup const& setup, std::size_t threads, std::filesystem::path opponents);

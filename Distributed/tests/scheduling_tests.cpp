@@ -6,7 +6,7 @@
  *        shared between unequal computers, against every other sharing.
  */
 #include "check.hpp"
-#include "scheduling/environment_shares.hpp"
+#include "ppokit/distributed/environment_shares.hpp"
 #include "ppokit/distributed/work_queue.hpp"
 
 #include <algorithm>

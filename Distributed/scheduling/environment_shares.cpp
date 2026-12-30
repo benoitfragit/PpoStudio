@@ -4,7 +4,7 @@
  * @file Distributed/scheduling/environment_shares.cpp
  * @brief Sharing the environments of a training between computers of unequal speeds.
  */
-#include "scheduling/environment_shares.hpp"
+#include "ppokit/distributed/environment_shares.hpp"
 
 #include <algorithm>
 #include <cmath>
