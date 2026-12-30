@@ -51,7 +51,7 @@ std::string AddressText(std::uint32_t address);
 /** @brief Four numbers with dots, spaces around allowed. */
 std::optional<std::uint32_t> ParseAddress(std::string const& text);
 
-/** @brief The IPv4 networks this computer is on, without the loopback. */
+/** @brief The IPv4 networks this computer is on, without the loopback; none when the system does not say. */
 struct LocalNetwork final
 {
     std::uint32_t address = 0;

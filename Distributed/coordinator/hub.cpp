@@ -60,19 +60,32 @@ void Hub::Hear()
 {
     while (!stopping_)
     {
-        auto const received = datagrams_->Receive(100ms);
-        if (!received) continue;
-        auto const self = protocol::DecodeAnnouncement(received->datagram.data(), received->datagram.size());
-        if (!self) continue;
-        Remember(*self, received->from.address);
-        if (self->protocol != protocol::ProtocolVersion || !settings_.offers(*self) || !failures_.Allows(received->from.address)) continue;
-        protocol::Offer offer;
-        offer.tag = self->tag;
-        offer.main = settings_.main;
-        offer.program = program_;
-        offer.port = port_;
-        datagrams_->Send(protocol::Encode(offer), received->from);
+        try
+        {
+            HearOne();
+        }
+        catch (std::exception const&)
+        {
+            // No memory left: this one is lost, as any may be.
+            std::this_thread::sleep_for(10ms);
+        }
     }
+}
+
+void Hub::HearOne()
+{
+    auto const received = datagrams_->Receive(100ms);
+    if (!received) return;
+    auto const self = protocol::DecodeAnnouncement(received->datagram.data(), received->datagram.size());
+    if (!self) return;
+    Remember(*self, received->from.address);
+    if (self->protocol != protocol::ProtocolVersion || !settings_.offers(*self) || !failures_.Allows(received->from.address)) return;
+    protocol::Offer offer;
+    offer.tag = self->tag;
+    offer.main = settings_.main;
+    offer.program = program_;
+    offer.port = port_;
+    datagrams_->Send(protocol::Encode(offer), received->from);
 }
 
 void Hub::Accept()

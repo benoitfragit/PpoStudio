@@ -81,6 +81,7 @@ public:
 
 private:
     void Hear();
+    void HearOne();
     void Accept();
     void Greet(std::unique_ptr<transport::ByteStream> stream, std::uint32_t address);
     void Remember(protocol::Announcement const& self, std::uint32_t address);

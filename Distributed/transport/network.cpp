@@ -242,7 +242,6 @@ std::optional<std::uint32_t> ParseAddress(std::string const& text)
 
 std::vector<LocalNetwork> LocalNetworks()
 {
-    live::StartSockets();
     std::vector<LocalNetwork> networks;
     auto const add = [&networks](sockaddr const* address, sockaddr const* mask) {
         std::uint32_t const own = From(*reinterpret_cast<sockaddr_in const*>(address)).address;
@@ -250,7 +249,15 @@ std::vector<LocalNetwork> LocalNetworks()
         if (own != 0) networks.push_back({own, own | ~network});
     };
 #if defined(_WIN32)
-    std::intptr_t const socket = Open(SOCK_DGRAM, IPPROTO_UDP);
+    std::intptr_t socket = NoSocket;
+    try
+    {
+        socket = Open(SOCK_DGRAM, IPPROTO_UDP);
+    }
+    catch (std::runtime_error const&)
+    {
+        return networks;
+    }
     std::vector<INTERFACE_INFO> interfaces(64);
     DWORD bytes = 0;
     if (WSAIoctl(Native(socket), SIO_GET_INTERFACE_LIST, nullptr, 0, interfaces.data(),
