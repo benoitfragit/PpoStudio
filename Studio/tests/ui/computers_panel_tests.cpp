@@ -188,7 +188,7 @@ void AddedAndRemoved(std::filesystem::path const& folder)
     host.Type(" k7qm-4txb 9rwd-2hpc ");
     host.Click(host.panel.Spots().confirmAdd);
     text = host.UntilSays("With PC-Salon: about 1.6x faster.");
-    Check(!Has(text, "ppokit-worker") && Has(text, "This computer and PC-Salon") && Has(text, "16 threads") && Has(text, "38 %") && Has(text, "63 %"),
+    Check(!Has(text, "ppokit-worker") && Has(text, "This computer and PC-Salon") && Has(text, "16 threads") && Has(text, "38 %") && Has(text, "62 %"),
         "added, it has its row, its part, and the sentence of the estimate: " + text);
     for (int frame = 0; frame < 30; ++frame) host.Frame();
     Check(Calls(folder, "computers estimate") == 1, "the estimate is asked once");
@@ -203,7 +203,7 @@ void AddedAndRemoved(std::filesystem::path const& folder)
     host.Frame();
     host.Click(host.panel.Spots().details);
     text = host.Frame();
-    Check(Has(text, "Rename") && Has(text, "192.168.1.21") && Has(text, "2.9.0, linux-x64") && Has(text, "Test"), "its details open on a click: " + text);
+    Check(Has(text, "Rename") && Has(text, "192.168.1.21") && Has(text, "PPOStudio 2.9.0 (linux-x64)") && Has(text, "Test"), "its details open on a click: " + text);
     host.Click(host.panel.Spots().use);
     host.Until([&](std::string const&) { return Calls(folder, "computers disable 21fc") == 1 && host.panel.Session().Requested() == nullptr; });
     text = host.Frame();

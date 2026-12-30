@@ -77,14 +77,13 @@ void Estimates()
     auto const estimate = editor::ParseComputersEstimate(R"({"schema": "ppokit.computers-estimate/1", "speedup": 1.6,
         "sentence": "With PC-Salon: about 1.6x faster.", "needs_random_key": false, "refused": "",
         "computers": [{"id": "", "name": "This computer", "this": true, "environments": 6}, {"id": "21fc", "name": "PC-Salon", "environments": 10}]})");
-    Check(estimate && estimate->Text() == "With PC-Salon: about 1.6x faster." && editor::TotalEnvironments(estimate->parts) == 16
-            && editor::PartText(estimate->parts[1].environments, 16) == "63 %",
-        "an estimate gives its sentence and the parts");
+    Check(estimate && estimate->Text() == "With PC-Salon: about 1.6x faster." && editor::Percentages(estimate->parts) == std::vector<int>{38, 62},
+        "an estimate gives its sentence, and parts that add up to 100 %");
     auto const refused = editor::ParseComputersEstimate(
         R"({"schema": "ppokit.computers-estimate/1", "speedup": 1.0, "sentence": "x", "refused": "SAC trains on one computer only."})");
     Check(refused && refused->Text() == "SAC trains on one computer only.", "a refusal is what is said");
     Check(!editor::ParseComputersEstimate("Playing a little on each computer..."), "another line is no estimate");
-    Check(editor::PartText(1, 0).empty(), "no part of nothing");
+    Check(editor::Percentages({{"", "a", 0}, {"", "b", 0}}) == std::vector<int>{0, 0}, "no part of nothing");
 }
 
 std::string StatusText(std::string const& computers, std::string const& message = "", double speedup = 1.62)
@@ -108,8 +107,9 @@ void StatusOfATraining(std::filesystem::path const& folder)
     Check(editor::ParseComputersStatus(StatusText(here + "," + salon, "", 1.0))->Headline() == "No faster with PC-Salon.", "no gain is said too");
     Check(editor::ParseComputersStatus(StatusText(here + "," + salon, "", 0.0))->Headline() == "Training with PC-Salon.", "nor is one invented");
     std::string const lost = R"({"id":"21fc","name":"PC-Salon","state":"lost","environments":0})";
-    auto const alone = editor::ParseComputersStatus(StatusText(here + "," + lost, "PC-Salon is gone."));
-    Check(alone && alone->Headline() == "This computer trains alone." && alone->Parts() == "This computer 100 %" && alone->message == "PC-Salon is gone.",
+    auto const alone = editor::ParseComputersStatus(StatusText(here + "," + lost, "PC-Salon is gone. The training goes on here."));
+    Check(alone && alone->Headline() == "This computer trains alone." && alone->Parts().empty() && alone->Event() == "PC-Salon is gone."
+            && alone->EventDetail() == "The training goes on here.",
         "a computer lost leaves the others at work");
 
     editor::ComputersStatusFile absent(folder / "nowhere");

@@ -467,11 +467,13 @@ void TrainingDashboardView::DrawComputers()
     // What the file says of a training that has ended is no longer news.
     editor::ComputersStatus const* const status = Trains() ? computers_.Read() : nullptr;
     if (status == nullptr || status->computers.empty()) return;
-    if (!status->message.empty()) StatusLine(editor::Health::Watch, status->message.c_str());
+    if (!status->message.empty()) StatusLine(editor::Health::Watch, status->Event().c_str(), status->EventDetail().c_str());
     ImGui::TextUnformatted(status->Headline().c_str());
     ItemTooltip(status->Times().c_str());
-    ContinueLine(ImGui::CalcTextSize(status->Parts().c_str()).x);
-    ImGui::TextColored(MutedText, "%s", status->Parts().c_str());
+    std::string const parts = status->Parts();
+    if (parts.empty()) return;
+    ContinueLine(ImGui::CalcTextSize(parts.c_str()).x);
+    ImGui::TextColored(MutedText, "%s", parts.c_str());
     ItemTooltip(status->Times().c_str());
 }
 

@@ -22,8 +22,6 @@ using Json = nlohmann::json;
 
 /** @brief Time between two looks at checkpoints/computers.json. */
 constexpr auto LookPeriod = std::chrono::seconds(1);
-/** @brief Under this gain, the other computers are not said to make a training faster. */
-constexpr double WorthwhileSpeedup = 1.05;
 /** @brief Part of an update a computer must spend waiting for the slowest one to be worth a word. */
 constexpr double WorthwhileWait = 0.15;
 
@@ -200,6 +198,20 @@ std::optional<ComputersStatus> ParseComputersStatus(std::string_view text)
     return status;
 }
 
+std::string ComputersStatus::Event() const { return message.substr(0, EventLength()); }
+
+std::string ComputersStatus::EventDetail() const
+{
+    std::size_t const start = message.find_first_not_of(' ', EventLength());
+    return start == std::string::npos ? std::string() : message.substr(start);
+}
+
+std::size_t ComputersStatus::EventLength() const noexcept
+{
+    std::size_t const end = message.find(". ");
+    return end == std::string::npos ? message.size() : end + 1;
+}
+
 std::string ComputersStatus::Headline() const
 {
     std::vector<std::string> others;
@@ -215,10 +227,10 @@ std::string ComputersStatus::Parts() const
 {
     std::vector<ComputerPart> parts;
     for (ComputerAtWork const& computer : computers) parts.push_back(computer.part);
-    std::size_t const total = TotalEnvironments(parts);
+    std::vector<int> const percentages = Percentages(parts);
     std::string text;
-    for (ComputerPart const& part : parts)
-        if (part.environments != 0) text += (text.empty() ? "" : ", ") + part.name + " " + PartText(part.environments, total);
+    for (std::size_t index = 0; index < parts.size(); ++index)
+        if (percentages[index] != 0 && percentages[index] != 100) text += (text.empty() ? "" : ", ") + parts[index].name + " " + std::to_string(percentages[index]) + " %";
     if (ComputerAtWork const* const slowest = Slowest())
         text += (text.empty() ? "" : ". ") + std::string("The others wait for ") + (slowest->here ? "this computer" : slowest->part.name) + ".";
     return text;
@@ -283,17 +295,22 @@ ComputersStatus const* ComputersStatusFile::Read()
     return status_ ? &*status_ : nullptr;
 }
 
-std::string PartText(std::size_t environments, std::size_t total)
-{
-    if (total == 0) return {};
-    return std::to_string(std::lround(100.0 * static_cast<double>(environments) / static_cast<double>(total))) + " %";
-}
-
-std::size_t TotalEnvironments(std::vector<ComputerPart> const& parts) noexcept
+std::vector<int> Percentages(std::vector<ComputerPart> const& parts)
 {
     std::size_t total = 0;
     for (ComputerPart const& part : parts) total += part.environments;
-    return total;
+    std::vector<int> percentages;
+    // Each bound is rounded, not each part: 6 and 10 of 16 are 38 % and 62 %, not 101 % together.
+    std::size_t before = 0;
+    int shown = 0;
+    for (ComputerPart const& part : parts)
+    {
+        before += part.environments;
+        int const bound = total == 0 ? 0 : static_cast<int>(std::lround(100.0 * static_cast<double>(before) / static_cast<double>(total)));
+        percentages.push_back(bound - shown);
+        shown = bound;
+    }
+    return percentages;
 }
 
 std::string TypedCode(std::string_view typed)

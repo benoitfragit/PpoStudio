@@ -20,6 +20,9 @@
 
 namespace ppokit::editor {
 
+/** @brief Under this gain, the other computers are not said to make a training faster. */
+inline constexpr double WorthwhileSpeedup = 1.05;
+
 enum class ComputerState : std::uint8_t
 {
     Ready,
@@ -133,14 +136,21 @@ struct ComputersStatus final
     std::string message;
     std::vector<ComputerAtWork> computers;
 
+    /** @brief The first sentence of the message: what happened. */
+    std::string Event() const;
+    /** @brief The rest of the message: what was done and what to do. */
+    std::string EventDetail() const;
     /** @brief "1.6x faster with PC-Salon": what the other computers bring. */
     std::string Headline() const;
-    /** @brief "This computer 50 %, PC-Salon 50 %", then who makes the others wait, if one does. */
+    /** @brief "This computer 50 %, PC-Salon 50 %", then who makes the others wait, if one does; empty for one that works alone. */
     std::string Parts() const;
     /** @brief One line per computer: the seconds of the last update it spent playing, sending and waiting. */
     std::string Times() const;
     /** @brief The computer the others wait for, or null when nobody waits long enough to matter. */
     ComputerAtWork const* Slowest() const noexcept;
+
+private:
+    std::size_t EventLength() const noexcept;
 };
 
 std::optional<ComputersStatus> ParseComputersStatus(std::string_view text);
@@ -160,10 +170,8 @@ private:
     std::optional<std::chrono::steady_clock::time_point> lookedAt_;
 };
 
-/** @brief "50 %": the part `environments` is of `total`; empty without a total. */
-std::string PartText(std::size_t environments, std::size_t total);
-/** @brief The environments of all the computers together. */
-std::size_t TotalEnvironments(std::vector<ComputerPart> const& parts) noexcept;
+/** @brief The part of the environments each computer plays, in whole percents that add up to 100; all 0 without environments. */
+std::vector<int> Percentages(std::vector<ComputerPart> const& parts);
 
 /** @brief Characters of the code of a computer. */
 inline constexpr std::size_t PairingCodeLength = 16;

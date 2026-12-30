@@ -212,7 +212,12 @@ void ComputersPanel::DrawRows(std::vector<editor::Computer> const& others)
             DrawRow(computer, position);
             ImGui::EndTable();
         }
-        if (computer.enabled && !computer.advice.empty()) MutedWrapped(computer.advice.c_str());
+        if (computer.enabled && !computer.advice.empty())
+        {
+            ImGui::Indent();
+            MutedWrapped(computer.advice.c_str());
+            ImGui::Unindent();
+        }
         if (opened_ == computer.id) DrawDetails(computer);
         ImGui::PopID();
     }
@@ -280,17 +285,14 @@ void ComputersPanel::DrawDetails(editor::Computer const& computer)
     if (!measure_.empty())
     {
         ImGui::SameLine();
-        ImGui::TextUnformatted(measure_.c_str());
+        ImGui::TextWrapped("%s", measure_.c_str());
     }
     if (!computer.address.empty())
     {
         Detail("Address");
         ImGui::TextUnformatted(computer.address.c_str());
-    }
-    if (!computer.version.empty())
-    {
-        Detail("PPOStudio");
-        ImGui::TextUnformatted((computer.version + (computer.variant.empty() ? "" : ", " + computer.variant)).c_str());
+        ImGui::SameLine();
+        ImGui::TextColored(MutedText, "PPOStudio %s (%s)", computer.version.c_str(), computer.variant.c_str());
     }
     DrawRemoval(computer);
     ImGui::EndGroup();
@@ -341,7 +343,8 @@ std::string ComputersPanel::PartOf(std::string const& id) const
     if (!session_.Estimated()) return {};
     std::vector<editor::ComputerPart> const& parts = session_.Estimated()->parts;
     auto const part = std::find_if(parts.begin(), parts.end(), [&](editor::ComputerPart const& candidate) { return candidate.id == id; });
-    return part == parts.end() ? std::string() : editor::PartText(part->environments, editor::TotalEnvironments(parts));
+    if (part == parts.end()) return {};
+    return std::to_string(editor::Percentages(parts)[static_cast<std::size_t>(part - parts.begin())]) + " %";
 }
 
 bool ComputersPanel::DrawPromise(ComputersContext const& context, std::vector<editor::Computer> const& others)
@@ -366,6 +369,7 @@ bool ComputersPanel::DrawPromise(ComputersContext const& context, std::vector<ed
         HelpMark("To be shared, each environment must draw its own random numbers: the result then does not depend on which computer plays it.\n\n"
                  "This adds \"random\": \"per_environment\" to training.json. The next training learns as well, but not with exactly the same "
                  "numbers as before. Ctrl+Z on the Training page takes it back.");
+        ContinueLine(ImGui::CalcTextSize("Make it shareable").x + ImGui::GetStyle().FramePadding.x * 2.F);
         ImGui::BeginDisabled(!context.idle);
         bool const agreed = ImGui::Button("Make it shareable");
         hotspots_.randomKey = LastItemCenter();
@@ -383,7 +387,13 @@ bool ComputersPanel::DrawPromise(ComputersContext const& context, std::vector<ed
         return false;
     }
     if (context.idle) session_.Estimate(context.project, state);
-    if (session_.Estimated()) MutedWrapped(session_.Estimated()->Text().c_str());
+    if (std::optional<editor::ComputersEstimate> const& estimate = session_.Estimated())
+    {
+        editor::Health const health = !estimate->refused.empty() ? editor::Health::Watch
+            : estimate->speedup >= editor::WorthwhileSpeedup     ? editor::Health::Good
+                                                                 : editor::Health::Unknown;
+        StatusLine(health, estimate->Text().c_str());
+    }
     else if (!session_.EstimateProblem().empty()) MutedWrapped(session_.EstimateProblem().c_str());
     else if (session_.Estimating()) ImGui::TextColored(MutedText, "Measuring what they bring...");
     return false;
@@ -411,7 +421,7 @@ void ComputersPanel::DrawAddWindow()
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5F, 0.5F));
     if (!ImGui::BeginPopupModal(AddWindow, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     watching_ = true;
-    ImGui::TextWrapped("On the other computer, start ppokit-worker. It shows a code: type it here.");
+    ImGui::TextWrapped("On the other computer, start ppokit-worker. Type the code it shows.");
     ImGui::Spacing();
     DrawFound();
     ImGui::Spacing();
@@ -475,7 +485,7 @@ void ComputersPanel::DrawNotShown()
     std::vector<std::string> const& addresses = session_.Seen().addresses;
     if (addresses.empty()) return;
     ImGui::Bullet();
-    ImGui::TextWrapped("Still nothing? On the other computer, choose \"Connect by address...\" and type:");
+    ImGui::TextWrapped("Still nothing? On the other computer, choose Connect by address (or start ppokit-worker --connect), with this one:");
     ImGui::Indent();
     for (std::string const& address : addresses)
     {
