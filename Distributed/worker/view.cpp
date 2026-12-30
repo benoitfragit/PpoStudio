@@ -15,8 +15,9 @@ namespace {
 
 std::string StateLine(ServiceState const& state)
 {
+    if (state.desk.question) return "Waiting for your answer";
     if (state.desk.busy) return "Helping " + state.desk.main + (state.desk.project.empty() ? "" : ": " + state.desk.project);
-    if (state.mains.empty()) return "Waiting";
+    if (state.mains.empty()) return "Waiting for your main computer.\nTo add this one: in Studio, Launch settings, Add computer.";
     std::string mains;
     for (std::string const& main : state.mains) mains += (mains.empty() ? "" : ", ") + main;
     return "Waiting, connected to " + mains;

@@ -230,8 +230,9 @@ private:
         top += 18 + Gap;
         Put(code_, true, Margin, top, Inside, 40);
         top += 40 + Gap;
-        Put(state_, true, Margin, top, Inside, 18);
-        top += 18 + Gap;
+        int const stateHeight = view_.state.find('\n') == std::string::npos ? 18 : 34;
+        Put(state_, true, Margin, top, Inside, stateHeight);
+        top += stateHeight + Gap;
         bool const problem = !view_.problem.empty();
         Put(problem_, problem, Margin, top, Inside, 34);
         if (problem) top += 34 + Gap;

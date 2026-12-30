@@ -5,9 +5,38 @@
 `ppokit-worker` lends a computer to the trainings of another one. `ppokit-run computers` lists, adds and measures these computers.
 Why it is made this way: [Several computers: architecture](../distributed-architecture.md).
 
-## Add a computer
+## In two minutes, with Studio
 
-On the computer that helps, install the same package of PPOStudio and start `ppokit-worker`. It shows a code. On the main computer:
+You trained a project on this computer, and another one is free on the same network.
+
+1. **On the other computer**, install the same package of PPOStudio as here: same version, same system. Nothing of your project is copied by hand.
+   Start `ppokit-worker`, beside Studio in the folder of the package. It shows a code, such as `K7QM-4TXB-9RWD-2HPC`. Leave it open.
+2. **Here**, in Studio, open your project: **Launch settings...**, then **Add computer...** The other computer appears. Type its code, once for all.
+3. If Studio says that this project cannot share its trainings yet, press **Make it shareable**. It then sends the project to the other computer.
+4. **On the other computer**, answer the question: tick **Always allow this project from this computer**, then **Allow** (in a terminal: `a`, then
+5. **Here**, Studio says what the other computer brings, for example "With PC-Salon: about 1.6x faster." Press **Train**, as usual. **Evaluate** and
+   **Find good settings** use it too.
+
+To allow a project is to let its programs do on that computer all that its user can do there. Allow only the projects you know. It is asked again when
+a library or a Python file of the project changes.
+
+### It does not appear
+
+- Both computers must be on the same network. A guest Wi-Fi or a VPN often separates them.
+- The firewall that matters is the one of the computer where Studio runs. If Windows asks about `ppokit-run`, allow it on private networks. On Linux,
+  let ports 47810 to 47813 through, in TCP and UDP.
+- Still nothing: **It does not appear**, in the window of Studio, gives the address of this computer. On the other one, press **Connect by
+  address...** and type it, or start `ppokit-worker --connect ADDRESS`.
+
+### Later
+
+Start `ppokit-worker` on the other computer when you want its help: the code is not typed again. Closed in the middle of a training, it is left
+out and the training goes on; started again, it helps again. **Stop** ends the work on both. To leave a computer alone, uncheck **Use** in
+**Launch settings...**.
+
+## Add a computer without Studio
+
+Start `ppokit-worker` on the other computer, then here:
 
 ```sh
 ppokit-run computers add K7QM-4TXB-9RWD-2HPC

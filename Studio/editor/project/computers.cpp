@@ -34,7 +34,7 @@ struct StateWord final
 };
 constexpr StateWord StateWords[] = {
     {ComputerState::Ready, "ready", ComputerDot::Green, "Ready to help."},
-    {ComputerState::Busy, "busy", ComputerDot::Orange, "Busy: it is helping a program now."},
+    {ComputerState::Busy, "busy", ComputerDot::Orange, "Busy: it helps another program now."},
     {ComputerState::Offline, "offline", ComputerDot::Red, "Not there: it is off, or ppokit-worker is not started on it."},
     {ComputerState::NotAdded, "not_added", ComputerDot::Grey, "Found on the network. Type its code to add it."},
     {ComputerState::CodeChanged, "code_changed", ComputerDot::Red, "Its code changed: add it again."},
@@ -100,6 +100,19 @@ std::string Together(std::vector<std::string> const& names)
 {
     if (names.size() > 2) return std::to_string(names.size()) + " other computers";
     return names.size() == 2 ? names[0] + " and " + names[1] : names.empty() ? std::string() : names[0];
+}
+
+/** @brief Where the first sentence of a text ends: "about 1.6x faster. Why." counts its first dot for nothing. */
+std::size_t FirstSentenceLength(std::string const& text) noexcept
+{
+    std::size_t const end = text.find(". ");
+    return end == std::string::npos ? text.size() : end + 1;
+}
+
+std::string AfterFirstSentence(std::string const& text)
+{
+    std::size_t const start = text.find_first_not_of(' ', FirstSentenceLength(text));
+    return start == std::string::npos ? std::string() : text.substr(start);
 }
 
 std::string OneDecimal(double value, char const* unit)
@@ -198,26 +211,29 @@ std::optional<ComputersStatus> ParseComputersStatus(std::string_view text)
     return status;
 }
 
-std::string ComputersStatus::Event() const { return message.substr(0, EventLength()); }
+std::string ComputersEstimate::Headline() const { return Text().substr(0, FirstSentenceLength(Text())); }
 
-std::string ComputersStatus::EventDetail() const
+std::string ComputersEstimate::Reasons() const { return AfterFirstSentence(Text()); }
+
+bool ComputersEstimate::Counts(std::string const& id) const noexcept
 {
-    std::size_t const start = message.find_first_not_of(' ', EventLength());
-    return start == std::string::npos ? std::string() : message.substr(start);
+    return std::any_of(parts.begin(), parts.end(), [&](ComputerPart const& part) { return part.id == id; });
 }
 
-std::size_t ComputersStatus::EventLength() const noexcept
-{
-    std::size_t const end = message.find(". ");
-    return end == std::string::npos ? message.size() : end + 1;
-}
+std::string ComputersStatus::Event() const { return message.substr(0, FirstSentenceLength(message)); }
+
+std::string ComputersStatus::EventDetail() const { return AfterFirstSentence(message); }
 
 std::string ComputersStatus::Headline() const
 {
     std::vector<std::string> others;
     for (ComputerAtWork const& computer : computers)
         if (computer.working && !computer.here) others.push_back(computer.part.name);
-    if (others.empty()) return "This computer trains alone.";
+    if (others.empty())
+    {
+        bool const spare = std::any_of(computers.begin(), computers.end(), [](ComputerAtWork const& computer) { return !computer.here && !computer.lost; });
+        return spare ? "This computer trains alone: another one would bring nothing here." : "This computer trains alone.";
+    }
     if (speedup <= 0.0) return "Training with " + Together(others) + ".";
     if (speedup < WorthwhileSpeedup) return "No faster with " + Together(others) + ".";
     return OneDecimal(speedup, "x faster with ") + Together(others) + ".";

@@ -31,6 +31,8 @@ struct ComputersContext final
     bool idle = true;
     /** @brief The project trains with PPO or MAPPO without `"random": "per_environment"`: the panel offers to add it. */
     bool lacksRandomKey = false;
+    /** @brief The computers that help a training of this project now, by their identities. */
+    std::vector<std::string> helping;
 };
 
 /** @brief Color of a dot: green, orange, red, or grey while nothing is known. */
@@ -72,8 +74,11 @@ private:
     void TakeAnswers();
     /** @brief The rows of the computers and the sentence under them. */
     bool DrawOpened(ComputersContext const& context, std::vector<editor::Computer> const& others);
-    void DrawRows(std::vector<editor::Computer> const& others);
-    void DrawRow(editor::Computer const& computer, std::size_t position);
+    void DrawRows(ComputersContext const& context, std::vector<editor::Computer> const& others);
+    /** @param helpsHere What keeps this computer busy is this project. */
+    void DrawRow(editor::Computer const& computer, std::size_t position, bool helpsHere);
+    /** @brief Measures again when a computer the estimate does not count comes back. */
+    void NoticeReturns(std::vector<editor::Computer> const& others);
     void DrawDetails(editor::Computer const& computer);
     void DrawThreads(editor::Computer const& computer);
     void DrawRemoval(editor::Computer const& computer);
@@ -107,6 +112,10 @@ private:
     std::string addProblem_;
     /** @brief The computers an estimate counts: those that answered since the studio is open. */
     std::vector<std::string> counted_;
+    /** @brief The computers that did not answer when last seen. */
+    std::vector<std::string> away_;
+    /** @brief How many times something the project does not show asked for another estimate. */
+    int estimateRound_ = 0;
 };
 
 } // namespace ppokit::studio

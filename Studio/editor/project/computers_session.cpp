@@ -248,6 +248,8 @@ void ComputersSession::Estimate(fs::path const& project, std::string const& stat
     estimate_.reset();
     estimateProblem_.clear();
     estimateState_ = state;
+    estimateWaits_.clear();
+    estimateLines_.clear();
     try
     {
         Start(estimating_, {"computers", "estimate", "--project", project.u8string(), "--json"});
@@ -269,11 +271,23 @@ void ComputersSession::StopEstimate()
 
 void ComputersSession::PollEstimate()
 {
-    if (!estimateAsked_ || estimate_ || !estimateProblem_.empty() || estimating_.Running()) return;
-    std::vector<std::string> const lines = estimating_.TakeLines();
-    for (std::string const& line : lines)
+    if (!estimateAsked_ || estimate_ || !estimateProblem_.empty()) return;
+    bool const running = estimating_.Running();
+    for (std::string& line : estimating_.TakeLines())
+    {
+        estimateWaits_ = AwaitsPermission(line) ? line : std::string();
+        estimateLines_.push_back(std::move(line));
+    }
+    if (running) return;
+    estimateWaits_.clear();
+    for (std::string const& line : estimateLines_)
         if (std::optional<ComputersEstimate> estimate = ParseComputersEstimate(line)) estimate_ = std::move(estimate);
-    if (!estimate_) estimateProblem_ = FailureText(lines);
+    if (!estimate_) estimateProblem_ = FailureText(estimateLines_);
+}
+
+bool AwaitsPermission(std::string_view line) noexcept
+{
+    return line.rfind("Waiting on ", 0) == 0 && line.find(" must allow ") != std::string_view::npos;
 }
 
 } // namespace ppokit::editor

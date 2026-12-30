@@ -477,6 +477,16 @@ void TrainingDashboardView::DrawComputers()
     ItemTooltip(status->Times().c_str());
 }
 
+std::vector<std::string> TrainingDashboardView::ComputersHelping()
+{
+    std::vector<std::string> helping;
+    editor::ComputersStatus const* const status = Trains() ? computers_.Read() : nullptr;
+    if (status == nullptr) return helping;
+    for (editor::ComputerAtWork const& computer : status->computers)
+        if (!computer.here && !computer.lost) helping.push_back(computer.part.id);
+    return helping;
+}
+
 int TrainingDashboardView::TabFlags(Tab tab) const noexcept
 {
     return pendingTab_ == tab ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;

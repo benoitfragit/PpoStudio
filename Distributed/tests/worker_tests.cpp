@@ -286,7 +286,7 @@ void OptionsAndTexts()
 
     worker::ServiceState state;
     state.name = "PC-Salon";
-    Check(worker::MakeView(state).state == "Waiting", "a worker that waits");
+    Check(worker::MakeView(state).state.find("Waiting for your main computer.\nTo add this one: in Studio") == 0, "a worker that waits says what to do");
     state.mains = {"PC-Bureau"};
     Check(worker::MakeView(state).state == "Waiting, connected to PC-Bureau", "a worker that is seen");
     state.desk.busy = true;
@@ -301,6 +301,7 @@ void OptionsAndTexts()
     state.desk.question = question;
     worker::View const asking = worker::MakeView(state);
     Check(asking.questionNumber == 4 && asking.question.find("PC-Bureau wants to run 'Cloudbreak'") == 0 && asking != helping, "the question names the project and the computer");
+    Check(asking.state == "Waiting for your answer", "it does not say that it helps before it may");
     state.desk.question->main = "PC " + std::string(97, 'x');
     state.desk.question->project = std::string(100, 'y');
     std::string const crowded = worker::MakeView(state).question;
