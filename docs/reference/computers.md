@@ -13,12 +13,13 @@ You trained a project on this computer, and another one is free on the same netw
    Start `ppokit-worker`, beside Studio in the folder of the package. It shows a code, such as `K7QM-4TXB-9RWD-2HPC`. Leave it open.
 2. **Here**, in Studio, open your project: **Launch settings...**, then **Add computer...** The other computer appears. Type its code, once for all.
 3. If Studio says that this project cannot share its trainings yet, press **Make it shareable**. It then sends the project to the other computer.
-4. **On the other computer**, answer the question: tick **Always allow this project from this computer**, then **Allow** (in a terminal: `a`, then
+4. **On the other computer**, answer the question: tick **Do not ask again for this project** if it is yours, then **Allow**. In a terminal, type `a`
+   and Enter.
 5. **Here**, Studio says what the other computer brings, for example "With PC-Salon: about 1.6x faster." Press **Train**, as usual. **Evaluate** and
    **Find good settings** use it too.
 
-To allow a project is to let its programs do on that computer all that its user can do there. Allow only the projects you know. It is asked again when
-a library or a Python file of the project changes.
+To allow a project is to let its programs do on that computer all that its user can do there. Allow only the projects you know. Without the
+tick, the question comes back when a library or a Python file of the project changes; with it, never for a project of this name from this computer.
 
 ### It does not appear
 
@@ -71,7 +72,7 @@ The exit code is 0 when it is done, and the error output says what to do otherwi
 | `--no-window` | on Windows, the terminal instead of the window |
 | `--config DIR` | another folder for the code, the permissions and the projects |
 
-"Always allow this project from this computer" goes by the name of the project: the main computer chooses it.
+"Do not ask again for this project" goes by the main computer and the name of the project, which that computer chooses.
 
 Only `ppokit-run` listens for connections, on the main computer: let it through the firewall, on private networks, in TCP and UDP, ports
 47810 to 47813. Four main programs can use the others at the same time; Studio takes one of these ports while it watches them.

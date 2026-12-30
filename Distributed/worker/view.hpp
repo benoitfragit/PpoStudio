@@ -31,13 +31,13 @@ struct View final
 
 View MakeView(ServiceState const& state);
 
-/** @brief The decision of the two buttons and of the box "Always allow this project from this computer". */
+/** @brief The decision of the two buttons and of the box "Do not ask again for this project". */
 Decision Decide(bool allow, bool always) noexcept;
 
 /** @brief What a person typed under a question: y, a or n, or the whole word. */
 std::optional<Decision> ParseDecision(std::string const& typed);
 
-inline constexpr char AlwaysText[] = "Always allow this project from this computer";
+inline constexpr char AlwaysText[] = "Do not ask again for this project";
 inline constexpr char NewCodeWarning[] = "Every main computer will have to be given the new code. Draw one?";
 inline constexpr char CloseWarning[] = "This computer is helping another one. Close anyway?";
 
