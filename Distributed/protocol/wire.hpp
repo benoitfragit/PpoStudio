@@ -124,8 +124,8 @@ private:
 };
 
 /**
- * @brief A text of another computer, fit to be shown: sound UTF-8, one line, no control character nor mark that reverses
- * the direction of what follows, at most `most` bytes. What is not is replaced by '?'.
+ * @brief A text of another computer, fit to be shown: sound UTF-8, one line, no control character, no mark that reverses
+ * the direction of what follows, no character that nobody sees, at most `most` bytes. What is not is replaced by '?'.
  */
 std::string Shown(std::string_view text, std::size_t most = 100);
 

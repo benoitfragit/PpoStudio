@@ -39,8 +39,11 @@ std::string Shown(std::string_view text, std::size_t most)
         bool const control = character < 0x20U || (character >= 0x7FU && character < 0xA0U) || character == 0x2028U || character == 0x2029U;
         bool const direction = character == 0x061CU || character == 0x200EU || character == 0x200FU || (character >= 0x202AU && character <= 0x202EU)
             || (character >= 0x2066U && character <= 0x2069U);
+        // Spaces without a width and the like: two names that look the same would not be.
+        bool const unseen = character == 0xADU || (character >= 0x200BU && character <= 0x200DU) || (character >= 0x2060U && character <= 0x2064U)
+            || character == 0xFEFFU || (character >= 0xE0000U && character <= 0xE007FU);
         if (!sound) at = start + 1;
-        std::string_view const written = sound && !control && !direction ? text.substr(start, at - start) : std::string_view("?");
+        std::string_view const written = sound && !control && !direction && !unseen ? text.substr(start, at - start) : std::string_view("?");
         if (shown.size() + written.size() > most) break;
         shown += written;
     }

@@ -164,6 +164,8 @@ void ProjectStore::Arrival::Take(protocol::FilePart const& part)
     if (offset_ == 0)
     {
         fs::create_directories(path.parent_path());
+        // The names that this disk takes for one are its own affair: capitals, accents, and links put there meanwhile.
+        if (fs::exists(fs::symlink_status(path))) throw DamagedProject("'" + file.path + "' has the same name as another file on its disk");
         file_ = std::ofstream(path, std::ios::binary);
         digest_ = artifacts::Sha256();
     }

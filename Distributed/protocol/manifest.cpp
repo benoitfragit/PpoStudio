@@ -16,7 +16,6 @@ namespace {
 std::string Folded(std::string_view text)
 {
     std::string folded;
-    WireWriter characters;
     for (std::size_t at = 0; at < text.size();)
     {
         std::uint32_t character = 0;
@@ -30,10 +29,12 @@ std::string Folded(std::string_view text)
         else if ((character >= 0x100U && character <= 0x137U) || (character >= 0x14AU && character <= 0x177U) || (character >= 0x1E00U && character <= 0x1EFFU)
             || (character >= 0x460U && character <= 0x52FU))
             character &= ~1U;
-        characters.Number(character);
+        // One byte for most characters: a list of files may hold a million names of folders.
+        if (character >= 0x80U)
+            for (unsigned const shift : {16U, 8U, 0U}) folded += static_cast<char>(shift == 16U ? 0x80U | (character >> shift) : (character >> shift) & 0xFFU);
+        else folded += static_cast<char>(character);
     }
-    Bytes const bytes = characters.Take();
-    return {bytes.begin(), bytes.end()};
+    return folded;
 }
 
 /** @brief CON, NUL, COM1..., that Windows opens as a device whatever follows the first dot. */
@@ -51,12 +52,23 @@ bool IsDevice(std::string_view part)
     return (number.size() == 1 && number[0] >= '0' && number[0] <= '9') || number == "\xC2\xB9" || number == "\xC2\xB2" || number == "\xC2\xB3";
 }
 
+/** @brief GAMELI~1.DLL: the other name that Windows may give to gamelibrary.dll. */
+bool IsShortName(std::string_view part)
+{
+    std::size_t const dot = part.find('.');
+    std::string_view const name = part.substr(0, dot);
+    std::size_t const mark = name.rfind('~');
+    if (name.size() > 8 || mark == std::string_view::npos || mark == 0 || mark + 1 == name.size() || (dot != std::string_view::npos && part.size() - dot > 4)) return false;
+    return std::all_of(name.begin() + static_cast<std::ptrdiff_t>(mark) + 1, name.end(), [](char digit) { return digit >= '0' && digit <= '9'; });
+}
+
 std::string PartProblem(std::string_view part)
 {
     if (part.empty()) return "has an empty part";
     if (part == "." || part == "..") return "holds '.' or '..'";
     if (part.back() == '.' || part.back() == ' ') return "has a part that ends with a dot or a space";
     if (IsDevice(part)) return "holds a name that Windows reserves";
+    if (IsShortName(part)) return "holds a name such as NAME~1, which is another file for Windows";
     return {};
 }
 
@@ -74,6 +86,7 @@ std::string PathProblem(std::string_view path)
         if (character < 0x80U && std::string_view("\\:*?\"<>|").find(static_cast<char>(character)) != std::string_view::npos)
             return std::string("holds the character ") + static_cast<char>(character) + ", which is not allowed in a file name everywhere";
     }
+    if (static_cast<std::size_t>(std::count(path.begin(), path.end(), '/')) > MaximumDepth) return "is in more than " + std::to_string(MaximumDepth) + " folders";
     for (std::size_t start = 0;;)
     {
         std::size_t const end = path.find('/', start);

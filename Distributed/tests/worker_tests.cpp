@@ -245,6 +245,13 @@ void StoreRefusesWhatIsWrong()
     CheckRefused<DamagedProject>([&] { store.Begin(Main(1), "P", manifest)->Take({0, 1, bytes("ood"), 3}); }, "order", "a hole");
     CheckRefused<DamagedProject>([&] { store.Begin(Main(1), "P", manifest)->Take({7, 0, bytes("good"), 4}); }, "order", "a file that was not asked");
     CheckRefused<DamagedProject>([&] { store.Begin(Main(1), "P", manifest)->Take({0, 0, bytes(""), 0}); }, "empty", "parts without an end");
+    CheckRefused<DamagedProject>(
+        [&] {
+            auto arrival = store.Begin(Main(1), "P", manifest);
+            for (fs::directory_entry const& entry : fs::directory_iterator(folder.Path() / "store")) Write(entry.path() / "files/a.txt", "here before");
+            arrival->Take({0, 0, bytes("good"), 4});
+        },
+        "same name", "a file that is another one for this disk, or that was put there meanwhile");
     CheckRefused<DamagedProject>([&] { store.Finish(store.Begin(Main(1), "P", manifest)); }, "missing", "a project that is not whole");
     Check(fs::is_empty(folder.Path() / "store"), "nothing is left of a project that failed");
     for (char const* const path : {"../a.txt", "/etc/passwd", "C:\\a", "\\\\server\\a", "a/../../b", "NUL", "com1.txt", "a./b", "", "a//b", "C:a"})
