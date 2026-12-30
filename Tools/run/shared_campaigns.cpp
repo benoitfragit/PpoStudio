@@ -262,12 +262,19 @@ private:
                 Keep(index + 1, std::move(*played));
                 ahead.Answered(finished, Held(index));
             }
-            // Its answer to the last packet may still come: it bears the number of this campaign.
-            helper.program->Send(Encode(CampaignOver{number}));
         }
         catch (std::exception const& error)
         {
             problem = error.what();
+        }
+        try
+        {
+            // Whatever happened: this program may have other work. Its last answer may still come, with the number of this campaign.
+            helper.program->Send(Encode(CampaignOver{number}));
+        }
+        catch (std::exception const& error)
+        {
+            if (problem.empty()) problem = error.what();
         }
         std::lock_guard<std::mutex> const lock(mutex_);
         left_[index] = !problem.empty();
