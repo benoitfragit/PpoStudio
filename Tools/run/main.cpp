@@ -115,6 +115,7 @@
 #include "computers_command.hpp"
 #include "computers_measure.hpp"
 #include "shared_campaigns.hpp"
+#include "trial_server.hpp"
 #endif
 #include "demonstration_tools.hpp"
 #include "improve_tools.hpp"
@@ -4114,6 +4115,7 @@ int main(int argc, char** argv)
             ++argv;
         }
         else if (first == "computers") return tools::RunComputers(argc, argv);
+        if (first == "serve-trial") return tools::ServeTrials(argc, argv);
 #endif
         Options options = ParseOptions(argc, argv);
 #if PPOSTUDIO_DISTRIBUTED

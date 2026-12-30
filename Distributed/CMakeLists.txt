@@ -35,7 +35,7 @@ endif()
 
 ppokit_distributed_module(coordinator coordinator/paired_computers.cpp coordinator/project_files.cpp coordinator/hub.cpp
     coordinator/meeting.cpp coordinator/assessment.cpp coordinator/remote_computer.cpp coordinator/network_computers.cpp
-    coordinator/computer_watch.cpp)
+    coordinator/computer_watch.cpp coordinator/folder_transfer.cpp)
 target_link_libraries(ppokit_distributed_coordinator PUBLIC ppokit_distributed_transport ppokit_distributed_host PPOKit::Artifacts)
 target_link_libraries(ppokit_distributed_coordinator PRIVATE nlohmann_json::nlohmann_json)
 # json_validation.hpp: reading a JSON file with errors that name the key, written once.

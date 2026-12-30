@@ -9,13 +9,13 @@ PROJECT is examples/duel/project, whose libraries are built.
 from pathlib import Path
 import contextlib
 import json
-import os
-import random
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+
+from loopback_computers import LoopbackComputers, await_that
 
 runner, worker, example = (Path(argument).resolve() for argument in sys.argv[1:4])
 part = sys.argv[4] if len(sys.argv) > 4 else ""
@@ -26,37 +26,11 @@ def check(ok, message):
         raise RuntimeError(message)
 
 
-def await_that(condition, what, seconds=30):
-    end = time.monotonic() + seconds
-    while not condition():
-        check(time.monotonic() < end, "waited too long: " + what)
-        time.sleep(0.02)
-
-
-class Computers:
+class Computers(LoopbackComputers):
     """Two workers, added on this one."""
 
     def __init__(self, folder):
-        self.folder = folder
-        # Ports of its own, so that several of these tests may run at the same time.
-        port = 20000 + 4 * random.SystemRandom().randrange(2500)
-        self.environment = dict(os.environ, PPOKIT_COMPUTERS_LOOPBACK=str(port), PPOKIT_COMPUTERS_DIR=str(folder / "computers"))
-        self.workers = {}
-        for name in ("PC-Salon", "PC-Bureau"):
-            self.start(name)
-            self.run("computers", "add", json.loads((folder / name / "worker.json").read_text())["code"])
-
-    def start(self, name):
-        home = self.folder / name
-        with open(self.folder / (name + ".log"), "ab") as log:
-            self.workers[name] = subprocess.Popen(
-                [worker, "--no-window", "--allow-project", "always", "--threads", "2", "--name", name, "--config", home],
-                env=self.environment, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
-        await_that(lambda: (home / "worker.json").exists() and b'"code"' in (home / "worker.json").read_bytes(), name + " draws a code")
-
-    def kill(self, name):
-        self.workers[name].kill()
-        self.workers[name].wait()
+        super().__init__(runner, worker, folder, threads=2, names=("PC-Salon", "PC-Bureau"))
 
     def run(self, *arguments, expected_exit=0):
         result = subprocess.run([runner, *arguments], env=self.environment, capture_output=True, encoding="utf-8", errors="replace")
@@ -67,20 +41,11 @@ class Computers:
         return subprocess.Popen([runner, *arguments], env=self.environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 encoding="utf-8", errors="replace")
 
-    def close(self):
-        for process in self.workers.values():
-            process.kill()
-            process.wait()
-
 
 @contextlib.contextmanager
 def computers():
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-        shared = Computers(Path(folder))
-        try:
-            yield shared, Path(folder)
-        finally:
-            shared.close()
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder, Computers(Path(folder)) as shared:
+        yield shared, Path(folder)
 
 
 def write_suite(project, name, seeds, **more):
@@ -151,7 +116,85 @@ def evaluations(shared, folder):
     check(report == expected and "works alone" in text, text)
 
 
-with computers() as (shared, folder):
-    if part in ("", "eval"):
-        evaluations(shared, folder)
+# What two runs of the same trial do not share: the time, and the folder they were made in.
+TIMES = ("train_seconds", "transitions_per_second")
+
+
+def results(output):
+    """The figures of each run of a sweep or of a search, by its name."""
+    found = {}
+    for file in sorted(output.glob("**/result.json")):
+        result = json.loads(file.read_text())
+        found[file.parent.name] = {key: value for key, value in result.items() if key not in TIMES}
+    return found
+
+
+def without_times(value):
+    if isinstance(value, dict):
+        return {key: without_times(entry) for key, entry in value.items() if "second" not in key}
+    return [without_times(entry) for entry in value] if isinstance(value, list) else value
+
+
+def policy(run):
+    """The weights of the last policy of a run: its first line also holds the date."""
+    return (next(run.glob("project/**/checkpoints/policy.ppokit"))).read_bytes().split(b"\n", 1)[1]
+
+
+def copy_example(folder, name):
+    project = folder / name / "duel"
+    shutil.copytree(example, project, ignore=shutil.ignore_patterns("checkpoints"))
+    # A folder beside the project that it reads: the trials need it too.
+    (folder / name / "Rules").mkdir()
+    (folder / name / "Rules/notes.json").write_text("{}")
+    manifest = json.loads((project / "project.json").read_text())
+    (project / "project.json").write_text(json.dumps(dict(manifest, companions=["../Rules"])))
+    write_suite(project, "many", 20)
+    return project
+
+
+def trials(shared, folder):
+    here, elsewhere = copy_example(folder, "here"), copy_example(folder, "elsewhere")
+    spec = {"schema": "ppokit.sweep/1", "updates": 6, "seeds": [1, 2, 3], "suite": "many", "rank_by": "win.rate",
+            "settings": [{"name": "current"}, {"name": "slow", "ppo": {"actor_learning_rate": 0.0001}},
+                         {"name": "wide", "ppo": {"entropy_coefficient": 0.123456789012345678}}]}
+    for project in (here, elsewhere):
+        (project.parent / "sweep.json").write_text(json.dumps(spec))
+    shared.run("sweep", "--project", here, "--spec", here.parent / "sweep.json", "--parallel", "2")
+    text = shared.run("sweep", "--project", elsewhere, "--spec", elsewhere.parent / "sweep.json", "--computers")
+    check("on PC-Salon" in text and "on PC-Bureau" in text, "two computers take their part of a sweep:\n" + text)
+    expected, given = here.parent / "sweep.sweep", elsewhere.parent / "sweep.sweep"
+    check(results(expected) == results(given) and len(results(given)) == 9, "other computers changed the results of a sweep")
+    summaries = [without_times(json.loads((output / "summary.json").read_text())) for output in (expected, given)]
+    check(summaries[0] == summaries[1], "other computers changed the ranking of a sweep")
+    for run in sorted(results(given)):
+        check(policy(expected / run) == policy(given / run), "other weights for " + run)
+        check("$ " in (given / run / "run.log").read_text(encoding="utf-8", errors="replace"), "the log comes back")
+        files = [sorted(path.relative_to(output / run).as_posix() for path in (output / run).rglob("*") if path.is_file())
+                 for output in (expected, given)]
+        check(files[0] == files[1], f"other files for {run}: {set(files[0]) ^ set(files[1])}")
+
+    search = ("--budget-updates", "9", "--seeds", "2", "--suite", "many", "--rank-by", "win.rate")
+    tune = subprocess.Popen([runner, "tune", "--project", here, *search, "--parallel", "2"], env=shared.environment,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    process = shared.open("tune", "--project", elsewhere, *search, "--computers")
+    lines = []
+    for line in process.stdout:
+        lines.append(line)
+        # In the middle of its second trial at least: those it had not finished start again elsewhere.
+        if "on PC-Bureau" in line and shared.workers["PC-Bureau"].poll() is None:
+            shared.kill("PC-Bureau")
+    text = "".join(lines)
+    # 1: the search ended, and no candidate did better than the current settings.
+    check(process.wait() in (0, 1) and process.returncode == tune.wait(), text)
+    check("PC-Bureau carries out no other trial" in text and "on PC-Salon" in text, text)
+    rungs = [index for index, line in enumerate(lines) if line.lower().startswith("rung ")]
+    check(len(rungs) > 1 and any("on PC-Salon" in line for line in lines[rungs[1]:]), "a trial goes on elsewhere from its folder:\n" + text)
+    summaries = [without_times(json.loads((project / "checkpoints/tune/summary.json").read_text())) for project in (here, elsewhere)]
+    check(summaries[0]["state"] == "complete" and summaries[0] == summaries[1], "other computers changed the search")
+
+
+for name, work in (("eval", evaluations), ("trials", trials)):
+    if part in ("", name):
+        with computers() as (shared, folder):
+            work(shared, folder)
 print("shared work: the files of one computer")

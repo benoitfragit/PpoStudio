@@ -7,7 +7,8 @@ target_compile_definitions(ppokit_fuzz_targets PRIVATE PPOKIT_SOURCE_DIR="${PROJ
     PPOSTUDIO_DISTRIBUTED=$<BOOL:${PPOSTUDIO_BUILD_DISTRIBUTED}>)
 if (PPOSTUDIO_BUILD_DISTRIBUTED)
     set(_run "${PROJECT_SOURCE_DIR}/Tools/run")
-    target_sources(ppokit_fuzz_targets PRIVATE distributed_targets.cpp "${_run}/collection_messages.cpp" "${_run}/collection.cpp"
+    target_sources(ppokit_fuzz_targets PRIVATE distributed_targets.cpp "${_run}/campaign_messages.cpp" "${_run}/trial_messages.cpp"
+        "${_run}/collection_messages.cpp" "${_run}/collection.cpp"
         "${_run}/campaign.cpp" "${_run}/opponents.cpp" "${_run}/actors.cpp" "${_run}/training_state.cpp")
     target_include_directories(ppokit_fuzz_targets PRIVATE "${_run}")
     target_link_libraries(ppokit_fuzz_targets PRIVATE ppokit_distributed_coordinator ppokit_distributed_worker PPOKit::XrayProbe PPOKit::Network)

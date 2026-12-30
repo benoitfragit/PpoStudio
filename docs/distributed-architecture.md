@@ -14,6 +14,10 @@ exchange messages through it: episodes played, steps collected, results of a tri
 |---|---|---|---|
 | Episodes in parallel | `Tools/run/campaign*` | play the episodes of a suite on several threads, results in order | command line, Studio, network |
 | Copy of a project | `Tools/run/project_copy*` | copy a project and the folders beside it that it reads into one folder | command line, Studio, network |
+| Computers of a command | `Tools/run/computers_session*` | gather them, send the project, say who helps | what is shared |
+| Shared episodes | `Tools/run/campaign_messages*`, `campaign_server*`, `shared_campaigns*` | give the seeds of a suite to several computers | the training, the command line |
+| Trials | `Tools/run/trials*` | carry out one trial of `sweep` or `tune` in its folder | the other trials, the ranking, the other computers |
+| Shared trials | `Tools/run/trial_*` | decide who carries out which trial, here or elsewhere | what a trial tries, the ranking |
 | Scheduling | `Distributed/scheduling` | split the work, put the results back in order, give lost work again | network, cipher, PPO |
 | Protection | `Distributed/protection` | make a channel secret and authentic | PPO, the messages |
 | Protocol | `Distributed/protocol` | the bytes of each message and of the list of files, and what is refused in them | network, cipher |
@@ -25,8 +29,8 @@ exchange messages through it: episodes played, steps collected, results of a tri
 | Program | `Distributed/program` | the messages of a program that a worker starts | the other modules |
 | Collection | `Tools/run/collection*` | collect the steps of some environments | network, cipher |
 
-`ppokit-run` includes only the headers of `Distributed/include/ppokit/distributed`: `computers.hpp` for its jobs, `computer_watch.hpp` for
-its [`computers` command](reference/computers.md), `program_messages.hpp` for the commands a worker starts. Studio includes none of them: it
+`ppokit-run` includes only the headers of `Distributed/include/ppokit/distributed`: `computers.hpp`, `work_queue.hpp` and `folder_transfer.hpp`
+for its jobs, `computer_watch.hpp` for its [`computers` command](reference/computers.md), `program_messages.hpp` for the commands a worker starts. Studio includes none of them: it
 starts `ppokit-run computers ...` and reads JSON lines. `PPOSTUDIO_BUILD_DISTRIBUTED=OFF` removes the folder, libsodium and the
 options from the build. libsodium is included in one file, `Distributed/protection/sodium_protection.cpp`.
 `tests/distributed_includes.py` checks these rules.
@@ -68,6 +72,22 @@ project does there, it does with the rights of that user: nothing confines it.
 The folders beside the project are those `project.json` declares, such as `"companions": ["../CloudbreakPilot"]`. Without that key, they
 are those its JSON files name with `../`, and the command says which ones it took. `sweep`, `tune`, `bench` and `check` copy a project the
 same way. A path that leads further, such as `../../Shared`, is refused with the name of the file that holds it.
+
+## Evaluations, sweeps and searches
+
+**Evaluations.** The unit is a seed of the suite, with all its episodes: it gives the same results wherever it is played. The main program sends the
+suite, the policy (its bytes and their SHA-256), the opponent, the training state, the stage and the weights, then packets of seeds: large
+ones first, small ones at the end. It plays its own packets at the same time. A result counts once, under the number of its packet; its
+doubles travel as their bits. The report is therefore that of one computer, byte for byte. A suite that one thread must play alone is
+played here, and the command says why.
+
+**Trials.** A trial of `sweep` or `tune` stays on one computer, which holds the base snapshot. It receives what the trial tries and, for the next
+rungs of a search, the folder of the trial so far. It sends the whole folder back, without the files of the snapshot. The folder takes its place
+at once, when every SHA-256 is right. The files are those of a local trial, but for the times and the paths written in the logs. A
+computer carries out as many trials at once as the threads it lends hold; the ranking is made here and does not know who did what.
+
+**When something fails.** The work of a computer that goes away is given to the others. So is the work of one that says it cannot do it, and that one
+gets no more: if the game or the settings are to blame, this computer ends up with the work and gives its usual message.
 
 ## Training one model
 

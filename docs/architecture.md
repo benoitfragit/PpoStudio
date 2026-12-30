@@ -70,7 +70,7 @@ Three choices explain the rest:
 | Program | `main` | What it is for |
 |---|---|---|
 | `ppokit-run` | [Tools/run/main.cpp](../Tools/run/main.cpp) | everything about a project: `train`, `eval`, `play`, `timeline`, `transfer`, `bench` |
-| same program | [Tools/run/ppokit_run_tools.cpp](../Tools/run/ppokit_run_tools.cpp) | `report`, `compare`, `rewards`, `sweep`, `tune`, `export`, `xray-audit`, `xray-shift` |
+| same program | [Tools/run/ppokit_run_tools.cpp](../Tools/run/ppokit_run_tools.cpp), and [trials.cpp](../Tools/run/trials.cpp) for one trial | `report`, `compare`, `rewards`, `sweep`, `tune`, `export`, `xray-audit`, `xray-shift` |
 | same program | [Tools/run/computers_command.cpp](../Tools/run/computers_command.cpp) | `computers`: [the other computers that help](reference/computers.md); `computers estimate` is in main.cpp |
 | `ppokit-worker` | [Distributed/worker/main.cpp](../Distributed/worker/main.cpp) | lends a computer to the trainings of another one |
 | `ppokit-studio` | [Studio/main.cpp](../Studio/main.cpp) | the desktop application; one project is one [ProjectWindow](../Studio/app/project_window.cpp) |

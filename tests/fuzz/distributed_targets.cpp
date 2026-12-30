@@ -8,10 +8,13 @@
 
 #include "collection_messages.hpp"
 #include "ppokit/artifacts/sha256.hpp"
+#include "campaign_messages.hpp"
+#include "ppokit/distributed/folder_transfer.hpp"
 #include "ppokit/distributed/paired_computers.hpp"
 #include "protocol/messages.hpp"
 #include "protocol/wire.hpp"
 #include "transport/channel.hpp"
+#include "trial_messages.hpp"
 #include "worker/notebook.hpp"
 
 #include <algorithm>
@@ -310,6 +313,117 @@ std::vector<std::string> CollectionMessages()
          })
         messages.push_back(TextOf(message));
     return messages;
+
+/** @brief What the programs of two computers say of an evaluation. */
+void ReadCampaignMessage(std::string const& content)
+{
+    Bytes const message = BytesOf(content);
+    Bytes written;
+    switch (tools::KindOfCampaignMessage(message))
+    {
+    case tools::CampaignMessageKind::Campaign: written = tools::Encode(tools::ReadCampaignOrder(message)); break;
+    case tools::CampaignMessageKind::Packet: written = tools::Encode(tools::ReadCampaignPacket(message)); break;
+    case tools::CampaignMessageKind::Played: written = tools::Encode(tools::ReadPlayedPacket(message)); break;
+    case tools::CampaignMessageKind::Failed: written = tools::Encode(tools::ReadFailedPacket(message)); break;
+    }
+    if (written != message) Broken("a message of an evaluation is written as it was read");
+}
+
+std::vector<std::string> CampaignMessages()
+{
+    tools::CampaignOrder order;
+    order.suite = "{}";
+    order.policy = "policy";
+    order.trainingState = "state";
+    order.weights = {1.0, 0.5};
+    order.curriculum = tools::CurriculumEvaluationContext{"far", "{}", 1};
+    tools::SeedGroupResult group;
+    group.episodes.push_back({7, 1.5, 20, true, {0.5, 1.0}});
+    group.matches = {1};
+    group.context = tools::CampaignContext{"state", {1.0}};
+    return {TextOf(tools::Encode(order)), TextOf(tools::Encode(tools::CampaignPacket{1, 2, {3, 5}})), TextOf(tools::Encode(tools::PlayedPacket{1, 2, {group}})),
+        TextOf(tools::Encode(tools::FailedPacket{1, 2, "why"}))};
+}
+
+/** @brief What they say of a trial: the message, then what it holds. */
+void ReadTrial(std::string const& content)
+{
+    Bytes const bytes = BytesOf(content);
+    tools::TrialMessage const message = tools::ReadTrialMessage(bytes);
+    if (tools::Encode(message) != bytes) Broken("a message of a trial is written as it was read");
+    if (message.kind == tools::TrialMessageKind::Order)
+    {
+        Bytes const written = tools::OrderContents(tools::ReadTrialOrder(message.contents));
+        if (tools::OrderContents(tools::ReadTrialOrder(written)) != written) Broken("an order is written as it was read");
+    }
+    if (message.kind == tools::TrialMessageKind::Done) tools::ReadTrialScore(message.contents);
+}
+
+std::vector<std::string> Trials()
+{
+    tools::TrialOrder order;
+    order.name = "slow__base__seed1";
+    order.settings = {"slow", {{"actor_learning_rate", 0.001}}};
+    order.weights = {"base", tools::Json::object()};
+    editor::TuneSeedScore score;
+    score.score = 0.5;
+    score.stoppedAt = 3;
+    return {TextOf(tools::Encode({tools::TrialMessageKind::Order, 1, tools::OrderContents(order)})),
+        TextOf(tools::Encode({tools::TrialMessageKind::Done, 1, tools::ScoreContents(score)}))};
+}
+
+/** @brief Nothing but the two folders is in `root`: no file that arrives leaves its own, and none is left half written. */
+void CheckOnly(std::filesystem::path const& root)
+{
+    for (std::filesystem::directory_entry const& entry : std::filesystem::directory_iterator(root))
+        if (entry.path().filename() != "known" && entry.path().filename() != "arrived") Broken("a folder that arrives stays in its place");
+}
+
+/** @brief A folder that arrives: its messages, each behind its size on four bytes. Whatever they hold, nothing is written elsewhere. */
+void ReceiveFolder(std::string const& content)
+{
+    std::filesystem::path const root = Scratch() / "folder";
+    std::filesystem::create_directories(root / "known");
+    WriteFile(root / "known/environment.so", "library");
+    distributed::KnownFiles const known(root / "known");
+    Bytes const bytes = BytesOf(content);
+    protocol::WireReader reader(bytes);
+    try
+    {
+        distributed::FolderReceiver receiver(root / "arrived", known);
+        while (reader.Left() != 0)
+        {
+            std::size_t const size = reader.Number<std::uint32_t>();
+            std::uint8_t const* const message = reader.Raw(size);
+            receiver.Take(Bytes(message, message + size));
+        }
+    }
+    catch (...)
+    {
+        CheckOnly(root);
+        throw;
+    }
+    CheckOnly(root);
+}
+
+std::vector<std::string> SentFolders()
+{
+    std::filesystem::path const root = Scratch() / "folder-seed";
+    std::filesystem::create_directories(root / "known");
+    std::filesystem::create_directories(root / "trial/checkpoints");
+    WriteFile(root / "known/environment.so", "library");
+    WriteFile(root / "trial/environment.so", "library");
+    WriteFile(root / "trial/checkpoints/latest.ppokit", "weights");
+    WriteFile(root / "trial/run.log", "");
+    distributed::KnownFiles const known(root / "known");
+    distributed::FolderSender sender(root / "trial", known);
+    std::string conversation;
+    while (auto const message = sender.Next())
+    {
+        protocol::WireWriter size;
+        conversation += TextOf(size.Number(static_cast<std::uint32_t>(message->size())).Take()) + TextOf(*message);
+    }
+    return {conversation};
 }
 
 } // namespace
@@ -319,9 +433,12 @@ std::vector<Target> DistributedTargets()
     return {
         {"computer_message", ReadMessage, Messages, 20000},
         {"computer_manifest", ReadManifestBytes, Manifests, 20000},
+        {"campaign_message", ReadCampaignMessage, CampaignMessages, 20000},
+        {"collection_message", ReadCollectionMessage, CollectionMessages, 20000},
+        {"trial_message", ReadTrial, Trials, 20000},
+        {"trial_folder", ReceiveFolder, SentFolders, 1500},
         {"computer_greeting", ReadGreeting, Greetings, 20000},
         // Accepted here means turned away: nothing else may happen.
-        {"collection_message", ReadCollectionMessage, CollectionMessages, 20000},
         {"computer_stranger", MeetStranger, Strangers, 5000},
         {"paired_computers", ReadPairedComputers, PairedFiles, 1500},
         {"worker_notebook", ReadNotebook, Notebooks, 1500},
