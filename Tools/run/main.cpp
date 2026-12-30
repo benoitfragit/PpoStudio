@@ -111,6 +111,7 @@
 #include "campaign_server.hpp"
 #include "computers_command.hpp"
 #include "shared_campaigns.hpp"
+#include "trial_server.hpp"
 #endif
 #include "demonstration_tools.hpp"
 #include "improve_tools.hpp"
@@ -4535,6 +4536,7 @@ int main(int argc, char** argv)
         }
 #if PPOSTUDIO_DISTRIBUTED
         if (first == "computers") return tools::RunComputers(argc, argv);
+        if (first == "serve-trial") return tools::ServeTrials(argc, argv);
 #endif
         Options options = ParseOptions(argc, argv);
         if (options.command == "bench")
