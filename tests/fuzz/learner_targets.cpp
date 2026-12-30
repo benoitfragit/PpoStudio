@@ -6,7 +6,9 @@
  */
 #include "fuzz_target.hpp"
 
+#include "ppokit/algorithms/collectors.hpp"
 #include "ppokit/algorithms/registry.hpp"
+#include "ppokit/collection/message.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/task_schema.hpp"
 #include "ppokit/schema/train_schema.hpp"
@@ -46,6 +48,14 @@ constexpr Lesson Sac{"sac", "tanks",
     false};
 constexpr Lesson Imitation{"imitation", "tanks", R"({"schema":"ppokit.train/1","algorithm":"imitation","imitation":{"minibatch":8}})", false};
 constexpr Lesson Mappo{"mappo", "starteam", R"({"schema":"ppokit.train/1","ppo":{"rollout_steps":32,"minibatch":16,"epochs":2}})", true};
+
+/** @brief Trainings whose environments are shared, for the messages between a learner and its collectors. */
+constexpr Lesson SharedPpo{"shared-ppo", "cart",
+    R"({"schema":"ppokit.train/1","random":"per_environment","ppo":{"environments":2,"rollout_steps":16,"minibatch":8,"epochs":1}})", false};
+constexpr Lesson SharedLstm{"shared-lstm", "storm",
+    R"({"schema":"ppokit.train/1","random":"per_environment","ppo":{"environments":2,"rollout_steps":16,"minibatch":8,"epochs":1,"sequence_length":4}})", false};
+constexpr Lesson SharedMappo{"shared-mappo", "starteam",
+    R"({"schema":"ppokit.train/1","random":"per_environment","ppo":{"environments":2,"rollout_steps":16,"minibatch":8,"epochs":1}})", true};
 
 /** @brief The same network with layers of a few units. */
 std::string Small(std::string const& network)
@@ -357,6 +367,171 @@ std::vector<std::string> SmallNetworks()
     return networks;
 }
 
+/** @brief A learner and a collector of all its environments, and what they told each other for one rollout. */
+class Exchange final
+{
+public:
+    explicit Exchange(Lesson const& lesson)
+        : task_(schema::LoadTaskSchema(Sources() / "examples" / lesson.example / "task.json")),
+          graphs_(schema::ParseBlockGraph(NetworkOf(lesson), "network.json", task_)), plan_(schema::ParseTrainingPlan(lesson.plan, "training.json")),
+          identity_(schema::ArtifactIdentityOf(task_, graphs_)), team_(lesson.team)
+    {
+        algorithms::AlgorithmSetup setup{task_, graphs_, plan_, Scratch()};
+        setup.collects = plan_.Environments();
+        collector_ = algorithms::MakeCollector(setup);
+        Renew();
+        snapshot_ = std::string(Sharing().Snapshot(0, collector_->Environments()));
+        collector_->Load(snapshot_);
+        Play(1);
+        segment_ = std::string(collector_->Segment());
+        state_ = State();
+    }
+
+    std::string const& Snapshot() const noexcept { return snapshot_; }
+    std::string const& Segment() const noexcept { return segment_; }
+
+    /** @brief The learner is as built, or says what an accepted segment did to it. */
+    void Merge(std::string const& segment)
+    {
+        try
+        {
+            Sharing().Merge({segment});
+        }
+        catch (std::exception const&)
+        {
+            if (State() != state_) Broken("a refused segment leaves the learner as it was");
+            throw;
+        }
+        try
+        {
+            team_ ? teamLearner_->Update() : static_cast<void>(learner_->Update());
+        }
+        catch (std::exception const&)
+        {
+            // Finite numbers may still be too large to learn from: the update is undone.
+            if (Saved() != saved_) Broken("an update that fails after a merge leaves the last completed one");
+        }
+        Renew();
+    }
+
+    /** @brief A refused snapshot leaves the collection as it was; an accepted one is played. */
+    void Load(std::string const& snapshot)
+    {
+        try
+        {
+            collector_->Load(snapshot);
+        }
+        catch (std::exception const&)
+        {
+            if (std::string(collector_->Segment()) != segment_) Broken("a refused snapshot leaves the collection as it was");
+            throw;
+        }
+        try
+        {
+            Play(2);
+            (void)collector_->Segment();
+        }
+        catch (std::exception const&)
+        {
+            // Weights that are finite and huge give actions that are not: the collector says so.
+        }
+        collector_->Load(snapshot_);
+        Play(1);
+        if (std::string(collector_->Segment()) != segment_) Broken("a collector plays the same after any other snapshot");
+    }
+
+private:
+    collection::RolloutSharing& Sharing() { return team_ ? *teamLearner_->Sharing() : *learner_->Sharing(); }
+
+    void Renew()
+    {
+        algorithms::AlgorithmSetup const setup{task_, graphs_, plan_, Scratch()};
+        team_ ? static_cast<void>(teamLearner_ = algorithms::MakeTeam(setup)) : static_cast<void>(learner_ = algorithms::MakeSingleAgent(setup));
+        saved_ = Saved();
+    }
+
+    std::string Saved()
+    {
+        fs::path const file = Scratch() / "shared.ppokit";
+        team_ ? teamLearner_->SaveTraining(file, identity_) : learner_->SaveTraining(file, identity_);
+        return WithoutDate(ReadFile(file));
+    }
+
+    /** @brief A snapshot is only for a learner with an empty rollout. */
+    std::string State() { return Saved() + std::string(Sharing().Snapshot(0, collector_->Environments())); }
+
+    void Play(std::uint32_t seed)
+    {
+        std::mt19937 draw(seed);
+        auto const unit = [&draw] { return static_cast<float>(draw() % 2001) / 1000.F - 1.F; };
+        std::size_t const environments = collector_->Environments();
+        std::vector<float> observations(task_.maximumAgents * task_.observation.size);
+        std::vector<std::vector<float>> actions(environments, std::vector<float>(task_.maximumAgents * task_.actionSize));
+        std::vector<double> rewards(task_.maximumAgents);
+        // The last agent is not there.
+        std::vector<std::uint8_t> available(task_.maximumAgents, 1);
+        if (team_) available.back() = 0;
+        std::vector<float const*> const seen(environments, observations.data());
+        std::vector<std::uint8_t const*> const present(environments, available.data());
+        std::vector<double const*> const paid(environments, rewards.data());
+        std::vector<float*> decided;
+        for (std::vector<float>& each : actions) decided.push_back(each.data());
+        std::generate(observations.begin(), observations.end(), unit);
+        while (!collector_->Full())
+        {
+            collector_->Act(seen.data(), present.data(), decided.data());
+            std::generate(observations.begin(), observations.end(), unit);
+            std::generate(rewards.begin(), rewards.end(), unit);
+            std::vector<runtime::StepEnd> const ends(environments, draw() % 4 == 0 ? runtime::StepEnd::Terminated : runtime::StepEnd::Running);
+            collector_->Observe(seen.data(), present.data(), paid.data(), ends.data());
+        }
+    }
+
+    schema::TaskSchema task_;
+    schema::BlockGraphSchema graphs_;
+    schema::TrainingPlan plan_;
+    artifacts::ArtifactIdentity identity_;
+    bool team_;
+    std::unique_ptr<collection::Collector> collector_;
+    std::unique_ptr<algorithms::SingleAgentAlgorithm> learner_;
+    std::unique_ptr<algorithms::TeamAlgorithm> teamLearner_;
+    std::string snapshot_;
+    std::string segment_;
+    std::string state_;
+    std::string saved_;
+};
+
+template<Lesson const& Taught>
+Exchange& Shared()
+{
+    static Exchange exchange(Taught);
+    return exchange;
+}
+
+/** @brief The bytes with the digest a sender would give them: else every damage would be refused for its digest alone. */
+std::string Sealed(std::string content)
+{
+    if (content.size() < collection::DigestSize) return content;
+    content.resize(content.size() - collection::DigestSize);
+    std::string sealed;
+    collection::ByteWriter out(sealed);
+    for (char const byte : content) out.U8(static_cast<std::uint8_t>(byte));
+    collection::Seal(out);
+    return sealed;
+}
+
+template<Lesson const& Taught>
+void ReadSegment(std::string const& content) { Shared<Taught>().Merge(Sealed(content)); }
+
+template<Lesson const& Taught>
+void ReadSnapshot(std::string const& content) { Shared<Taught>().Load(Sealed(content)); }
+
+template<Lesson const& Taught>
+std::vector<std::string> Segments() { return {Shared<Taught>().Segment()}; }
+
+template<Lesson const& Taught>
+std::vector<std::string> Snapshots() { return {Shared<Taught>().Snapshot()}; }
+
 } // namespace
 
 std::vector<Target> LearnerTargets()
@@ -368,6 +543,12 @@ std::vector<Target> LearnerTargets()
         {"resume_sac", ResumeTraining<Sac>, TrainingFiles<Sac>, 400},
         {"resume_imitation", ResumeTraining<Imitation>, TrainingFiles<Imitation>, 400},
         {"resume_mappo", ResumeTraining<Mappo>, TrainingFiles<Mappo>, 400},
+        {"segment_ppo", ReadSegment<SharedPpo>, Segments<SharedPpo>, 1000},
+        {"segment_lstm", ReadSegment<SharedLstm>, Segments<SharedLstm>, 1000},
+        {"segment_mappo", ReadSegment<SharedMappo>, Segments<SharedMappo>, 1000},
+        {"snapshot_ppo", ReadSnapshot<SharedPpo>, Snapshots<SharedPpo>, 500},
+        {"snapshot_lstm", ReadSnapshot<SharedLstm>, Snapshots<SharedLstm>, 500},
+        {"snapshot_mappo", ReadSnapshot<SharedMappo>, Snapshots<SharedMappo>, 500},
         {"learn_ppo", LearnNetwork<Ppo>, ItsNetwork<Ppo>, 3000, SmallNetworks, true},
         {"learn_lstm", LearnNetwork<Lstm>, ItsNetwork<Lstm>, 3000, SmallNetworks, true},
         {"learn_dqn", LearnNetwork<Dqn>, ItsNetwork<Dqn>, 3000, SmallNetworks, true},

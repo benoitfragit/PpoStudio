@@ -305,6 +305,7 @@ flowchart TB
 | Start from a copy | [starting_point.hpp](../PPOKit/engine/ppokit/algorithms/starting_point.hpp) | what SAC and PPO share to go on from a policy: its weights, its deviation, the demonstrations as first memories |
 | Replay memory | [replay_memory.hpp](../PPOKit/engine/ppokit/algorithms/replay_memory.hpp) | the past steps DQN and SAC learn from again |
 | Algorithms | [algorithm.hpp](../PPOKit/engine/ppokit/algorithms/algorithm.hpp), [registry.hpp](../PPOKit/engine/ppokit/algorithms/registry.hpp) | what `training.json` calls `algorithm`: the interface and the table of names |
+| Shared rollouts | [collection.hpp](../PPOKit/engine/ppokit/collection/collection.hpp), [collectors.hpp](../PPOKit/engine/ppokit/algorithms/collectors.hpp) | PPO and MAPPO: other learners play some of the environments ([how](distributed-architecture.md#training-one-model)) |
 | Update | [ppo_update_engine.hpp](../PPOKit/engine/ppokit/runtime/ppo_update_engine.hpp) | the order of the samples and of the epochs, for PPO and MAPPO |
 | Formulas | [core/](../PPOKit/engine/ppokit/core), [heads/](../PPOKit/engine/ppokit/heads) | GAE, clipped objective, schedules, normalizations, Gaussian, Bernoulli and categorical actions |
 
