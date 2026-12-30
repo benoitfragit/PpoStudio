@@ -24,14 +24,23 @@ namespace fs = std::filesystem;
 using namespace ppokit;
 using namespace ppokit::distributed;
 
-/** @brief A project is compared with what was sent each time: Python must not write its caches beside the sources. */
-void KeepProjectsClean()
+/** @brief A variable for the programs it starts. */
+void Tell(char const* name, fs::path const& value)
 {
 #if defined(_WIN32)
-    _putenv_s("PYTHONDONTWRITEBYTECODE", "1");
+    _wputenv_s(fs::path(name).c_str(), value.c_str());
 #else
-    ::setenv("PYTHONDONTWRITEBYTECODE", "1", 1);
+    ::setenv(name, value.c_str(), 1);
 #endif
+}
+
+void PrepareForProjects(fs::path const& projects)
+{
+    // A project is compared with what was sent each time: Python must not write its caches beside the sources.
+    Tell("PYTHONDONTWRITEBYTECODE", "1");
+    // Data that changes asks no question: it may name the libraries that came with a project, and no other of this computer,
+    // nor of the network.
+    Tell("PPOKIT_LIBRARIES_INSIDE", projects);
 }
 
 void Work(worker::Options const& options, bool window)
@@ -47,6 +56,7 @@ void Work(worker::Options const& options, bool window)
     {
         throw std::runtime_error("ppokit-worker already runs on this computer. Look for its window, or give another folder with --config.");
     }
+    PrepareForProjects(folder / "projects");
     worker::Notebook notebook(folder);
     if (!options.name.empty()) notebook.SetName(options.name);
     if (options.threads) notebook.SetThreads(*options.threads);
@@ -85,7 +95,6 @@ int main(int argc, char** argv)
             std::cout << "ppokit-worker " << host::Version() << "\n";
             return EXIT_SUCCESS;
         }
-        KeepProjectsClean();
 #if defined(_WIN32)
         window = options.window;
         if (window) worker::LeaveOwnConsole();

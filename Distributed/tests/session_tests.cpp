@@ -198,6 +198,18 @@ std::pair<std::string, int> Offer(Conversation& worker, std::string const& name,
     }
 }
 
+/** @brief Whether a file somewhere in `folder` holds exactly `text`. */
+bool Holds(fs::path const& folder, std::string const& text)
+{
+    for (fs::directory_entry const& entry : fs::recursive_directory_iterator(folder))
+    {
+        if (!entry.is_regular_file()) continue;
+        std::ifstream stream(entry.path(), std::ios::binary);
+        if (std::string{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()} == text) return true;
+    }
+    return false;
+}
+
 void PermissionsOfTheUser()
 {
     using worker::Decision;
@@ -215,6 +227,10 @@ void PermissionsOfTheUser()
     auto const refused = Offer(asked, "Other", "print(1)", Decision::Refuse);
     Check(refused.first.find("did not allow 'Other'") != std::string::npos && refused.second == 1, "always is for one project");
     Check(Offer(asked, "Other", "print(1)", Decision::Allow).first.find("did not allow") != std::string::npos, "no is remembered for a while");
+    Check(Offer(asked, "Changing", "print(5)", Decision::Allow) == Outcome("ready", 1), "a project is allowed");
+    Check(Offer(asked, "Changing", "print(6)", Decision::Refuse).first.find("did not allow") != std::string::npos, "its next programs are not");
+    Check(!Holds(folder.Path() / "asked/projects", "print(6)") && Holds(folder.Path() / "asked/projects", "print(5)"),
+        "what the user refused does not stay, where another version could name it");
     protocol::Ticket const own = asked.ticket;
     asked.ticket = {};
     asked.Meet(protocol::Purpose::Work, "Someone else");

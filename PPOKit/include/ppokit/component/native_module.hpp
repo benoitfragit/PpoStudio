@@ -28,7 +28,9 @@ void SetKnownModules(std::vector<std::filesystem::path> modules);
  * @param reference A path, or a bare library name.
  * @param directory Folder of the file that names the reference; bare names are tried there first.
  * @param what What is looked for, for the message, e.g. "component library".
- * @throws std::runtime_error listing every file tried.
+ * @throws std::runtime_error listing every file tried; also, when the environment variable PPOKIT_LIBRARIES_INSIDE names
+ *         a folder, for a file that is neither there nor in the temporary folder nor among the known modules.
+ *         ppokit-worker sets it: the data of a project of another computer then names no library but those that came along.
  */
 std::filesystem::path ResolveNativeModule(std::string const& reference, std::filesystem::path const& directory,
     char const* what);

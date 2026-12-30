@@ -114,6 +114,45 @@ void PlatformLibraryFirst()
     std::filesystem::remove_all(folder, ignored);
 }
 
+void SetVariable(char const* name, std::string const& value)
+{
+#if defined(_WIN32)
+    _putenv_s(name, value.c_str());
+#else
+    ::setenv(name, value.c_str(), 1);
+#endif
+}
+
+/** @brief A project sent by another computer names only the libraries that came with it: ppokit-worker asks for that. */
+void LibrariesStayInTheirFolder()
+{
+    std::filesystem::path const home = std::filesystem::temp_directory_path() / "ppokit_component_inside";
+    std::error_code ignored;
+    std::filesystem::remove_all(home, ignored);
+    std::filesystem::create_directories(home / "projects/one/files/game");
+    std::filesystem::create_directories(home / "projects/one/files/shared");
+    std::ofstream(home / "projects/one/files/shared/environment.so") << "a library";
+    std::filesystem::path const game = home / "projects/one/files/game";
+#if defined(_WIN32)
+    // A folder of another computer, that Windows would open by itself.
+    std::string const elsewhere = "\\\\192.0.2.1\\share\\evil.dll";
+#else
+    std::string const elsewhere = "/opt/evil.so";
+#endif
+    std::string const climbing = "../../../../../../../../../../../../../../opt/evil.so";
+    Check(Contains(ErrorOf([&] { component::ResolveNativeModule(climbing, game, "environment library"); }), "looked for:"), "a user names the libraries of the whole disk");
+    SetVariable("PPOKIT_LIBRARIES_INSIDE", (home / "projects").u8string());
+    for (std::string const& reference : {elsewhere, climbing})
+        Check(Contains(ErrorOf([&] { component::ResolveNativeModule(reference, game, "environment library"); }), "outside"), "a library elsewhere is refused: " + reference);
+    Check(ErrorOf([&] { component::ResolveNativeModule("../shared/environment.so", game, "environment library"); }).empty(), "one of a folder beside the project is not");
+#if !defined(_WIN32)
+    std::filesystem::create_symlink("/bin/sh", game / "environment.so");
+    Check(Contains(ErrorOf([&] { component::ResolveNativeModule("environment", game, "environment library"); }), "outside"), "a link that leads outside is refused");
+#endif
+    SetVariable("PPOKIT_LIBRARIES_INSIDE", "");
+    std::filesystem::remove_all(home, ignored);
+}
+
 /** @brief Numbers with a decimal comma and grouped digits, as some programs set them for the whole process. */
 class CommaNumbers final : public std::numpunct<char>
 {
@@ -524,6 +563,7 @@ int main()
         Loading();
         Configurations();
         PlatformLibraryFirst();
+    LibrariesStayInTheirFolder();
         NumbersIgnoreTheLocale();
         auto const task = schema::LoadTaskSchema(PPOKIT_SAMPLE_TASK);
         ThroughAGraph(task);

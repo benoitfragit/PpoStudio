@@ -165,7 +165,7 @@ private:
             if (!always)
             {
                 bool const changed = !fresh && !alwaysAllowed && grant->code != code;
-                if (changed) alwaysAllowed = Ask(name, true) == Decision::AllowAlways;
+                if (changed) alwaysAllowed = AskAgain(name, key) == Decision::AllowAlways;
                 if (fresh || changed) workshop_.notebook.Allow(main_, {name, code, alwaysAllowed});
             }
             folder_ = project.folder;
@@ -216,6 +216,20 @@ private:
         if (!decision) throw Refused(RefusalReason::NotAllowed, "nobody answered the question about '" + project + "'");
         if (*decision == Decision::Refuse) throw Refused(RefusalReason::NotAllowed, "its user did not allow '" + project + "'");
         return *decision;
+    }
+
+    /** @brief The programs of `project` changed; they do not stay here when they are refused. */
+    Decision AskAgain(std::string const& project, std::string const& key)
+    {
+        try
+        {
+            return Ask(project, true);
+        }
+        catch (Refused const&)
+        {
+            workshop_.store.Discard(key);
+            throw;
+        }
     }
 
     void Start(protocol::Start const& start)

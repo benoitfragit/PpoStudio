@@ -33,9 +33,11 @@ options from the build. libsodium is included in one file, `Distributed/protecti
 
 ## Who calls whom
 
-1. The worker announces itself by UDP broadcast, every second, on ports 47810 to 47813: its identity, name, variant and version.
+1. The worker announces itself by UDP broadcast, every second, on ports 47810 to 47813: its identity, name, variant, version, threads,
+   whether it is busy, and a number that changes with its code.
 2. A main program (a `ppokit-run` that uses computers) listens on the first free one of these ports, and on a TCP port. It
-   answers the announcement of a computer it wants with an offer: its TCP port.
+   answers the announcement of a computer it wants with an offer: its TCP port. Anyone can answer: the worker calls only the four ports
+   above, at most 32 times a second, and says nothing more before the other end proves that it has the code.
 3. The worker connects. Only `ppokit-run` listens on the main computer: one firewall question, on one computer.
 4. Both prove they know the code and derive two fresh keys, one per direction. Everything after that is encrypted.
 
@@ -59,7 +61,8 @@ identity of another finds none of its permissions.
 The main computer sends the project and the folders beside it that it reads, as files named by their SHA-256. The worker checks
 each one and writes them in its own folder. Its user is asked first: nothing is written before a project is allowed. The answer holds for this
 project and this computer until a program in it changes (a library, a Python file, any file that is not known to be data), or for good if
-the user says so. What an allowed project does there, it does with the rights of that user: nothing confines it.
+the user says so. Its data may change without a question, so it names no library but those that came along: `ppokit-worker` sets
+`PPOKIT_LIBRARIES_INSIDE` for that, and removes the new programs of a project when its user refuses them. What an allowed project does there, it does with the rights of that user: nothing confines it.
 
 The folders beside the project are those `project.json` declares, such as `"companions": ["../CloudbreakPilot"]`. Without that key, they
 are those its JSON files name with `../`, and the command says which ones it took. `sweep`, `tune`, `bench` and `check` copy a project the

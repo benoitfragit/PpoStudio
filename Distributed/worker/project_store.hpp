@@ -91,6 +91,9 @@ public:
     /** @brief Puts a complete project in place, and removes the oldest ones. @return Its key. */
     std::string Finish(std::unique_ptr<Arrival> arrival);
 
+    /** @brief Removes a project that the user refused: another one could name its libraries. */
+    void Discard(std::string const& key) { std::filesystem::remove_all(folder_ / key); }
+
     std::filesystem::path Files(std::string const& key) const { return folder_ / key / "files"; }
     /** @brief The working directory of its programs, which is created. */
     std::filesystem::path Work(std::string const& key) const;
