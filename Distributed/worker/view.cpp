@@ -6,6 +6,8 @@
  */
 #include "worker/view.hpp"
 
+#include "protocol/wire.hpp"
+
 #include <tuple>
 
 namespace ppokit::distributed::worker {
@@ -20,11 +22,20 @@ std::string StateLine(ServiceState const& state)
     return "Waiting, connected to " + mains;
 }
 
+/** @brief A name that another computer chose: a long one would push the question out of the window. */
+std::string Short(std::string const& name)
+{
+    std::string const shown = protocol::Shown(name, 40);
+    return shown.size() < name.size() ? shown + "..." : name;
+}
+
 std::string QuestionText(Question const& question)
 {
+    std::string const main = Short(question.main);
+    std::string const project = Short(question.project);
     if (question.changed)
-        return "The programs of '" + question.project + "', sent by " + question.main + ", are not those you allowed. Let them run on this computer?";
-    return question.main + " wants to run '" + question.project + "' on this computer. Its programs can do all that you can do here: allow it only if you "
+        return "The programs of '" + project + "', sent by " + main + ", are not those you allowed. Let them run on this computer?";
+    return main + " wants to run '" + project + "' on this computer. Its programs can do all that you can do here: allow it only if you "
         "know this project.";
 }
 

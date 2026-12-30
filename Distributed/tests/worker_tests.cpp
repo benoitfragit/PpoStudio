@@ -300,6 +300,11 @@ void OptionsAndTexts()
     state.desk.question = question;
     worker::View const asking = worker::MakeView(state);
     Check(asking.questionNumber == 4 && asking.question.find("PC-Bureau wants to run 'Cloudbreak'") == 0 && asking != helping, "the question names the project and the computer");
+    state.desk.question->main = "PC " + std::string(97, 'x');
+    state.desk.question->project = std::string(100, 'y');
+    std::string const crowded = worker::MakeView(state).question;
+    Check(crowded.size() < 260 && crowded.find("only if you know this project") != std::string::npos && crowded.find("...") != std::string::npos,
+        "long names, which another computer chooses, do not push the warning out of the window");
     state.desk.question->changed = true;
     Check(worker::MakeView(state).question.find("are not those you allowed") != std::string::npos, "the question says that the programs changed");
     Check(worker::Decide(false, true) == worker::Decision::Refuse && worker::Decide(true, true) == worker::Decision::AllowAlways
