@@ -5,15 +5,17 @@
 #include "campaign_messages.hpp"
 #include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/distributed/work_queue.hpp"
-#include "ppokit/runtime/step_pool.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <mutex>
+#include <set>
 #include <stdexcept>
 #include <system_error>
 #include <thread>
@@ -25,8 +27,8 @@ namespace {
 using namespace std::chrono_literals;
 using distributed::Bytes;
 using distributed::scheduling::Packet;
-using distributed::scheduling::PacketSize;
 using distributed::scheduling::Verdict;
+using distributed::scheduling::WorkAhead;
 using distributed::scheduling::WorkResults;
 
 /** @brief How often a thread that waits looks whether the campaign still goes on. */
@@ -42,18 +44,20 @@ std::string ReadPolicy(std::filesystem::path const& file, std::string const& dig
     return contents;
 }
 
-/** @brief A campaign while it is shared: what its threads have in common. */
-class Sharing final
+/**
+ * @brief A campaign while it is shared: what its threads have in common.
+ * @details It gives the groups to the threads of this computer one at a time, as they are free, and keeps each other computer a
+ * little ahead of its own (WorkAhead). Once none waits, a computer with a free thread also plays what another one has not finished:
+ * the results are the same, and the first one counts.
+ */
+class Sharing final : private SeedGroupFeed
 {
 public:
     Sharing(Campaign const& campaign, std::vector<CampaignProgram> const& programs, CampaignPlayers const& players,
         std::size_t threads, PlayControl& control, SharedCampaigns::Say const& say)
         : campaign_(campaign), programs_(programs), players_(players), threads_(threads), control_(control), say_(say),
-          work_(campaign.suite.seeds.size()), left_(programs.size())
+          has_(campaign.suite.seeds.size()), work_(campaign.suite.seeds.size()), given_(programs.size() + 1), left_(programs.size())
     {
-        hereThreads_ = runtime::CollectionThreads(threads, campaign.suite.seeds.size());
-        allThreads_ = hereThreads_;
-        for (CampaignProgram const& program : programs) allThreads_ += program.threads;
     }
 
     /** @brief @param order The campaign, encoded. @throws as CampaignHelpers::Play. */
@@ -110,63 +114,131 @@ private:
         {
             std::lock_guard<std::mutex> const lock(mutex_);
             lines.swap(lines_);
+            toSay_.store(false);
         }
         for (std::string const& line : lines)
             if (say_) say_(line);
     }
 
+    /** @brief The control of the caller, whose thread also says what the others have to say. */
+    class SayingControl final : public PlayControl
+    {
+    public:
+        explicit SayingControl(Sharing& sharing) : sharing_(sharing) {}
+        bool Paused() override
+        {
+            if (sharing_.toSay_.load(std::memory_order_relaxed)) sharing_.PassOn();
+            return sharing_.control_.Paused();
+        }
+        void WaitForResume() override { sharing_.control_.WaitForResume(); }
+
+    private:
+        Sharing& sharing_;
+    };
+
     /** @brief The part of the caller's thread, and of those it starts. A failure of the game leaves the rest to PlayWhatIsLeft. */
     void PlayHere()
     {
-        for (;;)
+        SayingControl control(*this);
+        try
         {
-            PassOn();
-            control_.Check();
-            std::optional<Packet> packet;
-            {
-                std::unique_lock<std::mutex> lock(mutex_);
-                if (work_.Done()) return;
-                packet = work_.Take(Here, PacketSize(work_.Waiting(), hereThreads_, allThreads_));
-                // The others play the last ones: they may come back if one of them goes away.
-                if (!packet) changed_.wait_for(lock, AskEvery);
-            }
-            if (!packet) continue;
-            std::vector<SeedGroupResult> played;
-            try
-            {
-                played = PlaySeedGroups(campaign_, packet->items, players_, threads_, control_);
-            }
-            catch (RunStopped const&)
-            {
-                throw;
-            }
-            catch (...)
-            {
-                return;
-            }
-            Keep(packet->number, std::move(played), false);
+            PlaySeedGroups(campaign_, *this, players_, threads_, control);
         }
+        catch (RunStopped const&)
+        {
+            throw;
+        }
+        catch (...)
+        {
+            // Not always the failure that one computer alone would have met.
+        }
+    }
+
+    // The feed of the threads of this computer.
+    std::size_t Most() const noexcept override { return has_.size(); }
+    std::optional<std::size_t> Take(std::chrono::milliseconds patience) override
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        std::vector<std::size_t> group = GiveTo(Here, 1, 1);
+        if (group.empty() && !work_.Done())
+        {
+            changed_.wait_for(lock, patience);
+            group = GiveTo(Here, 1, 1);
+        }
+        return group.empty() ? std::nullopt : std::optional<std::size_t>(group.front());
+    }
+    bool Ended() const noexcept override { return done_.load(std::memory_order_relaxed); }
+    bool Wanted(std::size_t group) const noexcept override { return !has_[group].load(std::memory_order_relaxed); }
+    void Give(SeedGroupResult result) override
+    {
+        std::vector<SeedGroupResult> played;
+        played.push_back(std::move(result));
+        Keep(Here, std::move(played));
     }
 
     /** @brief Once nobody else plays: the groups nobody finished, in their order, so that the first failure is that of one computer. */
     void PlayWhatIsLeft()
     {
-        for (std::size_t computer = 0; computer <= programs_.size(); ++computer) work_.Lose(computer);
-        if (std::optional<Packet> const packet = work_.Take(Here, work_.Waiting()))
-            Keep(packet->number, PlaySeedGroups(campaign_, packet->items, players_, threads_, control_), false);
+        std::vector<std::size_t> groups;
+        {
+            std::lock_guard<std::mutex> const lock(mutex_);
+            for (std::size_t computer = 0; computer <= programs_.size(); ++computer) Lose(computer);
+            groups = GiveTo(Here, work_.Waiting(), 0);
+        }
+        Keep(Here, PlaySeedGroups(campaign_, groups, players_, threads_, control_));
     }
 
-    /** @brief Counts each result once. @throws std::runtime_error for one that this packet did not ask. */
-    void Keep(std::uint64_t packet, std::vector<SeedGroupResult> played, bool elsewhere)
+    /**
+     * @brief Under the lock: groups for a computer, in increasing order.
+     * @param most Those that wait, at most.
+     * @param free When none waits, its threads that have nothing to play: as many groups that others have not finished.
+     */
+    std::vector<std::size_t> GiveTo(std::size_t computer, std::size_t most, std::size_t free)
+    {
+        std::vector<std::size_t> groups;
+        auto const add = [&](std::optional<Packet> const& packet) {
+            if (!packet) return false;
+            for (std::size_t const group : packet->items) given_[computer][group] = packet->number;
+            groups.insert(groups.end(), packet->items.begin(), packet->items.end());
+            return true;
+        };
+        if (work_.Waiting() != 0)
+        {
+            if (most != 0) add(work_.Take(computer, most));
+            return groups;
+        }
+        while (groups.size() < free && add(work_.TakeAgain(computer))) {}
+        std::sort(groups.begin(), groups.end());
+        return groups;
+    }
+
+    /** @brief Under the lock: what `computer` had not finished is for the others. @return How many groups. */
+    std::size_t Lose(std::size_t computer)
+    {
+        given_[computer].clear();
+        return work_.Lose(computer);
+    }
+
+    /** @brief Keeps the results that nobody gave before. @throws std::runtime_error, and keeps none, when one was not asked of `computer`. */
+    void Keep(std::size_t computer, std::vector<SeedGroupResult> played)
     {
         std::lock_guard<std::mutex> const lock(mutex_);
+        std::map<std::size_t, std::uint64_t>& given = given_[computer];
+        std::set<std::size_t> groups;
+        for (SeedGroupResult const& result : played)
+            if (given.count(result.group) == 0 || !groups.insert(result.group).second)
+                throw std::runtime_error("it answered seeds that it was not asked, or twice.");
         for (SeedGroupResult& result : played)
         {
             std::size_t const group = result.group;
-            if (work_.Accept(packet, group, std::move(result)) != Verdict::Accepted)
-                throw std::runtime_error("it answered seeds that it was not asked, or twice.");
-            if (elsewhere) ++elsewhere_;
+            auto const packet = given.find(group);
+            if (work_.Accept(packet->second, group, std::move(result)) == Verdict::Accepted && computer != Here) ++elsewhere_;
+            given.erase(packet);
+            has_[group].store(true, std::memory_order_relaxed);
         }
+        // Whoever waits does so for the end, or for a group: finished results bring none.
+        if (!work_.Done()) return;
+        done_.store(true);
         changed_.notify_all();
     }
 
@@ -175,50 +247,67 @@ private:
     {
         CampaignProgram const& helper = programs_[index];
         std::string problem;
-        /** @brief It has seeds whose results did not come: when the campaign ends without them, it is not asked again. */
-        bool busy = false;
         try
         {
             helper.program->Send(order);
-            while (std::optional<Packet> const packet = Next(helper, index))
+            WorkAhead ahead(helper.threads);
+            CampaignPacket packet{number, 0, {}};
+            while (Next(index, ahead, packet.groups))
             {
-                busy = true;
-                helper.program->Send(Encode(CampaignPacket{number, packet->number, packet->items}));
-                std::optional<std::vector<SeedGroupResult>> played = Await(*helper.program, number, *packet);
+                ++packet.number;
+                helper.program->Send(Encode(packet));
+                std::optional<std::vector<SeedGroupResult>> played = Await(*helper.program, packet);
                 if (!played) break;
-                Keep(packet->number, std::move(*played), true);
-                busy = false;
+                std::size_t const finished = played->size();
+                Keep(index + 1, std::move(*played));
+                ahead.Answered(finished, Held(index));
             }
+            // Its answer to the last packet may still come: it bears the number of this campaign.
+            helper.program->Send(Encode(CampaignOver{number}));
         }
         catch (std::exception const& error)
         {
             problem = error.what();
         }
         std::lock_guard<std::mutex> const lock(mutex_);
-        left_[index] = busy || !problem.empty();
-        std::size_t const given = work_.Lose(index + 1);
+        left_[index] = !problem.empty();
+        std::size_t const given = Lose(index + 1);
         if (!problem.empty())
         {
             lines_.push_back(helper.computer + " plays no more of this evaluation: " + problem
                 + (given == 0 ? "" : " Its " + std::to_string(given) + (given == 1 ? " seed is" : " seeds are") + " played by the others."));
+            toSay_.store(true);
         }
         changed_.notify_all();
     }
 
-    /** @brief The next groups for a program; nothing once all are done, or the campaign ends. */
-    std::optional<Packet> Next(CampaignProgram const& helper, std::size_t index)
+    /** @brief The groups that the program `index` has not finished. */
+    std::size_t Held(std::size_t index)
+    {
+        std::lock_guard<std::mutex> const lock(mutex_);
+        return given_[index + 1].size();
+    }
+
+    /**
+     * @brief The next groups for the program `index`; none when it only has to say what it has finished.
+     * @return False once all are done, or the campaign ends.
+     */
+    bool Next(std::size_t index, WorkAhead const& ahead, std::vector<std::size_t>& groups)
     {
         std::unique_lock<std::mutex> lock(mutex_);
         for (;;)
         {
-            if (ending_ || work_.Done()) return std::nullopt;
-            if (auto packet = work_.Take(index + 1, PacketSize(work_.Waiting(), helper.threads, allThreads_))) return packet;
+            if (ending_ || work_.Done()) return false;
+            std::size_t const held = given_[index + 1].size();
+            std::size_t const threads = programs_[index].threads;
+            groups = GiveTo(index + 1, ahead.Wanted(held), threads > held ? threads - held : 0);
+            if (held != 0 || !groups.empty()) return true;
             changed_.wait(lock);
         }
     }
 
-    /** @brief The results of `packet`; nothing when the campaign ends before. @throws std::exception when it cannot play it. */
-    std::optional<std::vector<SeedGroupResult>> Await(distributed::RemoteProgram& program, std::uint64_t number, Packet const& packet)
+    /** @brief The results that answer `packet`; nothing once the campaign has no use for them. @throws std::exception when it cannot play. */
+    std::optional<std::vector<SeedGroupResult>> Await(distributed::RemoteProgram& program, CampaignPacket const& packet)
     {
         for (;;)
         {
@@ -226,30 +315,29 @@ private:
             if (!message)
             {
                 std::lock_guard<std::mutex> const lock(mutex_);
-                if (ending_) return std::nullopt;
+                if (ending_ || work_.Done()) return std::nullopt;
                 continue;
             }
             if (KindOfCampaignMessage(*message) == CampaignMessageKind::Failed)
             {
                 FailedPacket const failed = ReadFailedPacket(*message);
-                if (failed.campaign == number && failed.number == packet.number) throw std::runtime_error(failed.reason);
+                if (failed.campaign == packet.campaign && failed.number == packet.number) throw std::runtime_error(failed.reason);
                 continue; // Of an evaluation that is over.
             }
             PlayedPacket played = ReadPlayedPacket(*message);
-            if (played.campaign != number || played.number != packet.number) continue;
-            Require(played.groups, packet);
+            if (played.campaign != packet.campaign || played.number != packet.number) continue;
+            Require(played.groups);
             return std::move(played.groups);
         }
     }
 
     /** @brief Refuses results that the campaign cannot hold, before any of them counts. */
-    void Require(std::vector<SeedGroupResult> const& groups, Packet const& packet) const
+    void Require(std::vector<SeedGroupResult> const& groups) const
     {
-        bool const whole = groups.size() == packet.items.size()
-            && std::all_of(groups.begin(), groups.end(), [&](SeedGroupResult const& group) {
-                   return HoldsItsEpisodes(campaign_.suite, group) && group.matches.size() == (players_.opponent == nullptr ? 0 : group.episodes.size())
-                       && group.context.has_value() == (group.group == 0);
-               });
+        bool const whole = std::all_of(groups.begin(), groups.end(), [&](SeedGroupResult const& group) {
+            return HoldsItsEpisodes(campaign_.suite, group) && group.matches.size() == (players_.opponent == nullptr ? 0 : group.episodes.size())
+                && group.context.has_value() == (group.group == 0);
+        });
         if (!whole) throw std::runtime_error("its results are not those of the seeds it was asked.");
     }
 
@@ -257,14 +345,19 @@ private:
     std::vector<CampaignProgram> const& programs_;
     CampaignPlayers const& players_;
     std::size_t const threads_;
-    std::size_t hereThreads_ = 1;
-    std::size_t allThreads_ = 1;
     PlayControl& control_;
     SharedCampaigns::Say const& say_;
+    /** @brief For each group, whether its result is there; read without the lock at each step of an episode. */
+    std::vector<std::atomic<bool>> has_;
+    std::atomic<bool> done_{false};
+    /** @brief `lines_` is not empty. */
+    std::atomic<bool> toSay_{false};
     /** @brief Guards what follows. */
     std::mutex mutex_;
     std::condition_variable changed_;
     WorkResults<SeedGroupResult> work_;
+    /** @brief For each computer, the groups it has not finished and the number they were given under. */
+    std::vector<std::map<std::size_t, std::uint64_t>> given_;
     std::vector<bool> left_;
     std::deque<std::string> lines_;
     std::size_t elsewhere_ = 0;

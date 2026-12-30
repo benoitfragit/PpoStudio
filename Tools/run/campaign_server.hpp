@@ -22,7 +22,8 @@ namespace ppokit::tools {
 /**
  * @brief Answers the messages of campaign_messages.hpp.
  * @details Apart from the loop that reads them, so that a program which already serves something else (the collection of a
- * training) also plays its evaluations: IsCampaignMessage tells its messages apart.
+ * training) also plays its evaluations: IsCampaignMessage tells its messages apart. Threads of its own play between two messages,
+ * until the main program says that the campaign is over: nothing else is asked of this program before.
  */
 class CampaignServer final
 {
@@ -37,7 +38,8 @@ public:
 
     /**
      * @brief Does what `message` asks.
-     * @return The answer to a packet, FailedPacket included; nothing for a campaign, whose failure is told to its packets.
+     * @return The answer to a packet, FailedPacket included, after a short time at most; nothing for a campaign, whose failure is
+     *         told to its packets, nor for its end.
      * @throws std::runtime_error for a message that is damaged or not expected.
      */
     std::optional<distributed::Bytes> Answer(distributed::Bytes const& message);

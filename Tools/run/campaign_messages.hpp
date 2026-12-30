@@ -3,8 +3,9 @@
 /**
  * @file Tools/run/campaign_messages.hpp
  * @brief The messages of a campaign whose seed groups are played by several computers.
- * @details The main program sends a campaign, then packets of seed groups of it, one at a time. For each packet the other
- * one answers with the groups played, or says why it could not. Every number is little-endian, and a double travels as its
+ * @details The main program sends a campaign, then packets of seed groups of it, each once the former one is answered. The other
+ * one plays without waiting for the next packet, and answers each of them, soon, with what it has finished since its last answer,
+ * or says why it cannot play. In the end the main program says that the campaign is over. Every number is little-endian, and a double travels as its
  * bits, so that a report does not depend on who played what. Both programs are of the same version of PPOStudio (Computers::Gather);
  * the format has its own version all the same, for a message that would come from elsewhere.
  *
@@ -30,6 +31,7 @@ enum class CampaignMessageKind : std::uint8_t
     Packet = 2,
     Played = 3,
     Failed = 4,
+    Over = 5,
 };
 
 /** @brief What a campaign plays, whole: nothing is read from the project but its libraries, task, networks and settings. */
@@ -49,19 +51,21 @@ struct CampaignOrder final
     std::optional<CurriculumEvaluationContext> curriculum;
 };
 
-/** @brief Seed groups to play, or that could not be. */
+/** @brief Seed groups to play after those already sent. */
 struct CampaignPacket final
 {
     std::uint64_t campaign = 0;
     std::uint64_t number = 0;
-    /** @brief In increasing order. */
+    /** @brief In increasing order; none to hear only what is finished. */
     std::vector<std::size_t> groups;
 };
 
+/** @brief The answer to the packet `number`. */
 struct PlayedPacket final
 {
     std::uint64_t campaign = 0;
     std::uint64_t number = 0;
+    /** @brief Those finished since the last answer, whatever the packet they came with. */
     std::vector<SeedGroupResult> groups;
 };
 
@@ -70,6 +74,12 @@ struct FailedPacket final
     std::uint64_t campaign = 0;
     std::uint64_t number = 0;
     std::string reason;
+};
+
+/** @brief Nothing more of this campaign is of use: what is still being played is left. It has no answer. */
+struct CampaignOver final
+{
+    std::uint64_t campaign = 0;
 };
 
 /** @brief Whether `message` is one of these, of any version: a program that serves several kinds of work asks it. */
@@ -82,11 +92,13 @@ distributed::Bytes Encode(CampaignOrder const& order);
 distributed::Bytes Encode(CampaignPacket const& packet);
 distributed::Bytes Encode(PlayedPacket const& played);
 distributed::Bytes Encode(FailedPacket const& failed);
+distributed::Bytes Encode(CampaignOver const& over);
 
 /** @throws std::runtime_error also when a policy is not the one whose digest the message holds. */
 CampaignOrder ReadCampaignOrder(distributed::Bytes const& message);
 CampaignPacket ReadCampaignPacket(distributed::Bytes const& message);
 PlayedPacket ReadPlayedPacket(distributed::Bytes const& message);
 FailedPacket ReadFailedPacket(distributed::Bytes const& message);
+CampaignOver ReadCampaignOver(distributed::Bytes const& message);
 
 } // namespace ppokit::tools

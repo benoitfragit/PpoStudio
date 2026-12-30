@@ -65,16 +65,22 @@ public:
     std::optional<std::size_t> TryTake(std::string const& computer);
     /** @brief A trial that was not finished waits again, before the others. */
     void GiveBack(std::size_t trial);
+    /** @brief The same for one that another computer could not carry out: only this one takes it, and says what is wrong. */
+    void KeepHere(std::size_t trial);
     void Finish(std::size_t trial, TrialOutcome const& outcome);
     void Say(std::string const& line);
 
 private:
     std::optional<std::size_t> Next(std::string const& computer);
+    /** @brief Whether a trial waits that `computer` may take. */
+    bool Waits(std::string const& computer) const { return !waiting_.empty() || (computer.empty() && !here_.empty()); }
 
     TrialEvents const& events_;
     std::mutex mutex_;
     std::condition_variable changed_;
     std::deque<std::size_t> waiting_;
+    /** @brief Those that wait for this computer. */
+    std::deque<std::size_t> here_;
     /** @brief Trials that are not finished, waiting or not. */
     std::size_t left_;
     bool closed_ = false;

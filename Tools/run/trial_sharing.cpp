@@ -16,9 +16,10 @@ TrialBoard::TrialBoard(std::size_t trials, TrialEvents const& events) : events_(
 
 std::optional<std::size_t> TrialBoard::Next(std::string const& computer)
 {
-    if (closed_ || waiting_.empty()) return std::nullopt;
-    std::size_t const trial = waiting_.front();
-    waiting_.pop_front();
+    if (closed_ || !Waits(computer)) return std::nullopt;
+    std::deque<std::size_t>& from = computer.empty() && !here_.empty() ? here_ : waiting_;
+    std::size_t const trial = from.front();
+    from.pop_front();
     if (events_.started) events_.started(trial, computer);
     return trial;
 }
@@ -26,7 +27,7 @@ std::optional<std::size_t> TrialBoard::Next(std::string const& computer)
 std::optional<std::size_t> TrialBoard::Take(std::string const& computer)
 {
     std::unique_lock<std::mutex> lock(mutex_);
-    changed_.wait(lock, [this] { return closed_ || left_ == 0 || !waiting_.empty(); });
+    changed_.wait(lock, [&] { return closed_ || left_ == 0 || Waits(computer); });
     return Next(computer);
 }
 
@@ -40,6 +41,13 @@ void TrialBoard::GiveBack(std::size_t trial)
 {
     std::lock_guard<std::mutex> const lock(mutex_);
     waiting_.push_front(trial);
+    changed_.notify_all();
+}
+
+void TrialBoard::KeepHere(std::size_t trial)
+{
+    std::lock_guard<std::mutex> const lock(mutex_);
+    here_.push_back(trial);
     changed_.notify_all();
 }
 

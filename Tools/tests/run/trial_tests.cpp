@@ -101,6 +101,23 @@ void ATrialGivenBackFindsSomeone()
     Check(found && !board.Take("PC-Salon"), "it is done here, then nothing is left");
 }
 
+void ATrialKeptHereIsForThisComputer()
+{
+    tools::TrialEvents events;
+    tools::TrialBoard board(2, events);
+    auto const failed = board.Take("PC-Salon");
+    board.KeepHere(*failed);
+    auto const other = board.Take("PC-Salon");
+    Check(other && *other != *failed && !board.TryTake("PC-Salon"), "another computer does not take it again");
+    Check(board.TryTake({}) == failed && !board.TryTake({}), "this one does");
+    std::atomic<bool> left{false};
+    std::thread there([&] { left = !board.Take("PC-Salon"); });
+    board.Finish(*failed, {});
+    board.Finish(*other, {});
+    there.join();
+    Check(left, "the end lets everyone go");
+}
+
 void AProblemStartsNoOther()
 {
     tools::TrialEvents events;
@@ -161,6 +178,7 @@ int main()
 {
     EachTrialIsDoneOnce();
     ATrialGivenBackFindsSomeone();
+    ATrialKeptHereIsForThisComputer();
     AProblemStartsNoOther();
     MessagesTravelExactly();
     if (failures == 0) std::cout << "trial tests passed\n";

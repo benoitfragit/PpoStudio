@@ -7,7 +7,7 @@
  *
  * @code
  * WorkResults<EpisodeResult> work(episodes);
- * while (auto packet = work.Take(computer, PacketSize(work.Waiting(), threads, allThreads)))
+ * while (auto packet = work.Take(computer, most))
  *     for (std::size_t item : packet->items) work.Accept(packet->number, item, Play(item));
  * work.Lose(computer);                      // it went away: what it had not finished is given again
  * std::vector<EpisodeResult> results = std::move(work).InOrder();   // whoever played them
@@ -42,7 +42,7 @@ enum class Verdict : std::uint8_t
     Accepted,
     /** @brief The packet was taken back from its computer: its items were given to another. */
     Late,
-    /** @brief The item of this packet already has its result. */
+    /** @brief The item already has its result, from this packet or from another one. */
     Duplicate,
     /** @brief No such packet, or the item is not in it. */
     Unknown,
@@ -61,10 +61,17 @@ public:
      */
     std::optional<Packet> Take(std::size_t computer, std::size_t most);
 
+    /**
+     * @brief An item that another computer has not finished, for `computer` to do as well: the first result counts.
+     * @details The last one given to the others, which is the furthest from its end. An item is done by two computers at most.
+     * @return Nothing when no such item is left.
+     */
+    std::optional<Packet> TakeAgain(std::size_t computer);
+
     /** @brief A result for `item` arrived under the number of its packet; only Accepted counts it. */
     Verdict Finish(std::uint64_t packet, std::size_t item);
 
-    /** @brief `computer` went away: what it had not finished waits again. @return How many items. */
+    /** @brief `computer` went away: what it had not finished, and nobody else does, waits again. @return How many items. */
     std::size_t Lose(std::size_t computer);
 
     /** @brief Items that wait for a computer. */
@@ -82,11 +89,19 @@ private:
         bool taken = false;
     };
 
+    /** @brief A new packet of `items` for `computer`. */
+    Packet Give(std::size_t computer, std::vector<std::size_t> items);
+
     std::size_t items_;
     std::size_t finished_ = 0;
     std::uint64_t next_ = 1;
     std::set<std::size_t> waiting_;
     std::map<std::uint64_t, Given> packets_;
+    /** @brief The packets with an item that is awaited: those of `packets_` neither finished nor taken back. */
+    std::set<std::uint64_t> open_;
+    /** @brief For each item, how many computers do it now. */
+    std::vector<std::size_t> doing_;
+    std::vector<bool> done_;
 };
 
 /** @brief A WorkQueue that keeps the results, and gives them back in the order of the items. */
@@ -97,6 +112,8 @@ public:
     explicit WorkResults(std::size_t items) : queue_(items), results_(items) {}
 
     std::optional<Packet> Take(std::size_t computer, std::size_t most) { return queue_.Take(computer, most); }
+
+    std::optional<Packet> TakeAgain(std::size_t computer) { return queue_.TakeAgain(computer); }
 
     /** @brief Keeps `result` when it is Accepted, and forgets it otherwise. */
     Verdict Accept(std::uint64_t packet, std::size_t item, Result result)
@@ -127,10 +144,23 @@ private:
 };
 
 /**
- * @brief How many items to give to a computer that runs `threads` of the `allThreads` of the job.
- * @details Half of its share of what waits, in whole rounds of its threads: large packets first, which spare
- * messages, small ones at the end, so that the slowest computer does not make the others wait for long.
+ * @brief How much work a computer holds, so that its threads never wait for an answer of the main one.
+ * @details One item for each of its threads, and as many ahead as it finishes between two of its answers: one when the items are
+ * long, so that a slow computer keeps little, and many when they are short, so that a slow network carries few messages.
  */
-std::size_t PacketSize(std::size_t waiting, std::size_t threads, std::size_t allThreads) noexcept;
+class WorkAhead final
+{
+public:
+    explicit WorkAhead(std::size_t threads) noexcept;
+
+    /** @brief How many items to add to the `held` ones it has not finished. */
+    std::size_t Wanted(std::size_t held) const noexcept;
+    /** @brief An answer came, with `finished` items; it still held `held` when it left. */
+    void Answered(std::size_t finished, std::size_t held) noexcept;
+
+private:
+    std::size_t threads_;
+    std::size_t ahead_ = 1;
+};
 
 } // namespace ppokit::distributed::scheduling

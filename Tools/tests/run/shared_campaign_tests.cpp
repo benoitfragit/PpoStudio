@@ -52,6 +52,11 @@ public:
             order = tools::ReadCampaignOrder(message);
             return;
         }
+        if (tools::KindOfCampaignMessage(message) == tools::CampaignMessageKind::Over)
+        {
+            over = tools::ReadCampaignOver(message).campaign;
+            return;
+        }
         tools::CampaignPacket const packet = tools::ReadCampaignPacket(message);
         tools::PlayedPacket played{packet.campaign, packet.number, {}};
         for (std::size_t const group : packet.groups) played.groups.push_back(results_.at(group));
@@ -72,6 +77,8 @@ public:
 
     std::optional<tools::CampaignOrder> order;
     std::atomic<int> packets{0};
+    /** @brief The last campaign it was told is over. */
+    std::uint64_t over = 0;
 
 private:
     std::vector<tools::SeedGroupResult> const& results_;
@@ -176,12 +183,12 @@ void BadAnswersAreRefused(SharedFixture& shared)
         Check(shared.left == 0 && Contains(shared.said, "PC-Salon plays no more of this evaluation: " + reason), what + ": " + shared.said);
     };
     std::string const notThose = "its results are not those";
-    damaged("a group is missing", notThose, [](auto& played) { played.groups.pop_back(); });
     damaged("an episode is missing", notThose, [](auto& played) { played.groups.back().episodes.pop_back(); });
     damaged("a metric is missing", notThose, [](auto& played) { played.groups.back().episodes.back().metrics.pop_back(); });
     damaged("matches of nobody", notThose, [](auto& played) { played.groups.back().matches = {1, 1}; });
     damaged("the context of another group", notThose, [](auto& played) { played.groups.back().context.emplace(); });
     damaged("a group that does not exist", notThose, [](auto& played) { played.groups.back().group = 4000; });
+    damaged("a group that it was not asked", "it answered seeds", [&](auto& played) { played.groups.push_back(shared.results.back()); });
     damaged("a group given twice", "it answered seeds", [](auto& played) { played.groups.back() = played.groups.front(); });
 
     shared.Add("PC-Salon", [](tools::PlayedPacket played) {
@@ -203,6 +210,13 @@ void BadAnswersAreRefused(SharedFixture& shared)
     Check(shared.Share() == shared.alone && shared.left == 1 && shared.elsewhere > 0, "late results count for nothing: " + shared.said);
     shared.Add("PC-Salon", [](tools::PlayedPacket played) { return std::vector<Bytes>{Encode(played), Encode(played)}; });
     Check(shared.Share() == shared.alone && shared.left == 1, "a result given twice counts once: " + shared.said);
+    // Some groups never come: they are played here as well, in the end.
+    auto const slow = shared.Add("PC-Salon", [](tools::PlayedPacket played) {
+        if (!played.groups.empty()) played.groups.pop_back();
+        return std::vector<Bytes>{Encode(played)};
+    });
+    Check(shared.Share() == shared.alone && shared.left == 1 && shared.elsewhere > 0 && shared.said.empty(), "nobody waits for a slow computer: " + shared.said);
+    Check(slow->over == slow->order->number, "it is told that the rest is of no use");
 }
 
 void LostComputersChangeNothing(SharedFixture& shared)
@@ -245,16 +259,18 @@ void AFailureIsThatOfOneComputer(SharedFixture& shared)
 
 void AStopEndsIt(SharedFixture& shared)
 {
-    // Its answer never comes.
+    // Its answer never comes, and this computer takes its time.
     shared.Add("PC-Salon", [](tools::PlayedPacket const&) { return std::vector<Bytes>{}; });
     auto const start = std::chrono::steady_clock::now();
     TestControl control([start] { return std::chrono::steady_clock::now() - start > std::chrono::milliseconds(300); });
     tools::SharedCampaigns campaigns(std::move(shared.programs), {});
     shared.programs.clear();
+    Walker slow([] { std::this_thread::sleep_for(std::chrono::milliseconds(5)); });
+    tools::CampaignPlayers const players = shared.Players();
     bool stopped = false;
     try
     {
-        (void)campaigns.Play(shared.campaign, shared.files, shared.Players(), 1, control);
+        (void)campaigns.Play(shared.campaign, shared.files, {slow, players.observers, nullptr, {}, players.another}, 1, control);
     }
     catch (tools::RunStopped const&)
     {
@@ -296,6 +312,7 @@ void MessagesTravelExactly()
             && read.groups[0].context->environmentState.size() == 3, "every bit of a result travels");
     CheckBounds("a result", message, tools::ReadPlayedPacket);
     CheckBounds("a packet", Encode(tools::CampaignPacket{1, 2, {3, 5}}), tools::ReadCampaignPacket);
+    CheckBounds("an end", Encode(tools::CampaignOver{1}), tools::ReadCampaignOver);
     CheckBounds("a failure", Encode(tools::FailedPacket{1, 2, "why"}), tools::ReadFailedPacket);
 
     tools::CampaignOrder order;

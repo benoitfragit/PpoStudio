@@ -23,6 +23,9 @@ using distributed::KnownFiles;
 /** @brief How often a computer that has room for another trial is asked whether one came back. */
 constexpr std::chrono::milliseconds AskEvery{200};
 
+/** @brief Trials that a computer may fail to carry out one after the other: more are its own doing. */
+constexpr int FailuresInARow = 2;
+
 /** @brief The trials that one computer carries out. */
 class RemoteTrials final
 {
@@ -44,7 +47,7 @@ public:
     RemoteTrials(RemoteTrials const&) = delete;
     RemoteTrials& operator=(RemoteTrials const&) = delete;
 
-    /** @throws std::exception when the computer is lost, or cannot carry out a trial. */
+    /** @throws std::exception when the computer is lost, or carries out no trial it is given. */
     void Work()
     {
         for (;;)
@@ -83,7 +86,15 @@ private:
         TrialJob const& job = jobs_[static_cast<std::size_t>(message.trial)];
         Running& running = entry->second;
         if (message.kind == TrialMessageKind::Failed)
-            throw std::runtime_error(job.order.name + ": " + std::string(message.contents.begin(), message.contents.end()));
+        {
+            std::string const reason = job.order.name + ": " + std::string(message.contents.begin(), message.contents.end());
+            // The folder that was arriving goes before another thread writes there.
+            running_.erase(entry);
+            board_.KeepHere(static_cast<std::size_t>(message.trial));
+            if (++failures_ == FailuresInARow) throw std::runtime_error(reason);
+            board_.Say(computer_ + " could not carry out a trial, which this computer does. " + reason);
+            return;
+        }
         if (message.kind == TrialMessageKind::Done && !running.score)
         {
             running.score = ReadTrialScore(message.contents);
@@ -98,6 +109,7 @@ private:
         outcome.score = *running.score;
         outcome.computer = computer_;
         running_.erase(entry);
+        failures_ = 0;
         board_.Finish(static_cast<std::size_t>(message.trial), outcome);
     }
 
@@ -115,6 +127,8 @@ private:
     std::vector<TrialJob> const& jobs_;
     TrialBoard& board_;
     std::map<std::uint64_t, Running> running_;
+    /** @brief Trials it could not carry out since the last one it did. */
+    int failures_ = 0;
 };
 
 } // namespace

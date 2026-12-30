@@ -32,6 +32,7 @@
 #include "ppokit/runtime/competition.hpp"
 #include "ppokit/runtime/observers.hpp"
 #include "ppokit/view/replay.hpp"
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -165,6 +166,34 @@ std::vector<std::size_t> AllSeedGroups(eval::EvaluationSuite const& suite);
 
 /** @brief Why a campaign is played by the caller's thread alone, whatever the threads asked; empty when it need not be. */
 std::string WhyOneThread(Campaign const& campaign, CampaignPlayers const& players);
+
+/**
+ * @brief The seed groups that threads play, given one at a time to the one that is free, and what becomes of their results.
+ * @details Every thread that plays calls it, several at once.
+ */
+class SeedGroupFeed
+{
+public:
+    virtual ~SeedGroupFeed() = default;
+    /** @brief The groups there may be, at most: no more threads are used. */
+    virtual std::size_t Most() const noexcept = 0;
+    /** @brief The next group; nothing when none came within `patience`: Ended tells whether one may still come. */
+    virtual std::optional<std::size_t> Take(std::chrono::milliseconds patience) = 0;
+    /** @brief No group will be given any more. */
+    virtual bool Ended() const noexcept = 0;
+    /** @brief Whether the result of a group being played still counts: asked before each step, and left when it does not. */
+    virtual bool Wanted(std::size_t) const noexcept { return true; }
+    virtual void Give(SeedGroupResult result) = 0;
+};
+
+/**
+ * @brief Plays the groups of `feed` until it has ended: a thread that is free takes the next one, whatever the others do.
+ * @details The threads and the control are those of the other PlaySeedGroups. Each result is given at once: those given before a
+ *        failure stay. After a failure, only groups of lower numbers are still played.
+ * @throws RunStopped when `control` stops the campaign; else the failure of the lowest group that failed.
+ */
+void PlaySeedGroups(Campaign const& campaign, SeedGroupFeed& feed, CampaignPlayers const& players, std::size_t threads,
+    PlayControl& control);
 
 /**
  * @brief Plays `groups` of a campaign.
