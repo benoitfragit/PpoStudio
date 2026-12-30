@@ -4,7 +4,7 @@
  * @file studio/tests/evaluation_view_tests.cpp
  * @brief The Evaluation page, run headless: suites read with the task's metrics, added from
  *        the page, edited, refused when ppokit-run would refuse them, saved (and renamed);
- *        results before rules, the rules as sentences, the campaigns of a journal (latest
+ *        results and settings, the rules as sentences, the campaigns of a journal (latest
  *        first, the missed condition in plain words, the BEST marked) and "Evaluate now".
  */
 #include "evaluation_view.hpp"
@@ -17,6 +17,7 @@
 
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <implot.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -25,6 +26,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <string>
 
 namespace {
@@ -227,6 +229,71 @@ ppokit::runtime::RunLog LongJournal(std::string const& suite)
     return log;
 }
 
+/** @brief Exercise a real ImPlot context as well as the ImGui-only frames in Run. */
+void TrainingResults(fs::path const& root)
+{
+    EvaluationView view(root / "eval", root / "checkpoints", LandingMetrics());
+    auto& suite = view.Document().Suite(view.Document().Add());
+    suite.gates = {{"stop_m.mean", false, 300.}};
+    suite.name = "landing";
+    Check(view.Save(), "the test suite is valid");
+    auto journal = LongJournal(suite.name);
+    auto* context = ImPlot::CreateContext();
+    auto const initial = Frame(view, &journal);
+    Check(Has(initial, "Training history") && Has(initial, "95%") && Has(initial, ">= 92%")
+            && !Has(initial, "Pass if") && !Has(initial, "<= 300 m"),
+        "results open first and use the recorded conditions even after the suite changed: " + initial);
+    for (auto& campaign : journal.evaluations)
+        campaign.metrics = {{"stopped.rate", campaign.gates.front().value}, {"mean_length", 32.}};
+    Frame(view, &journal);
+    Click(view, &journal, view.LastHotspots().metricSelector);
+    Click(view, &journal, view.LastHotspots().firstMeasurement);
+    auto const other = Frame(view, &journal);
+    Check(Has(other, "32 steps") && Has(other, "Training history") && !Has(other, "Target")
+            && Has(other, "During training: passed") && Has(other, ">= 92%") && !view.Dirty(),
+        "a measured metric outside the pass conditions has a curve without inheriting a threshold: " + other);
+    for (auto& campaign : journal.evaluations) campaign.metrics.clear();
+    auto& latest = journal.evaluations.back();
+    latest.gates = {{"stop_m.mean", "<=", 420., 445., false}};
+    latest.passed = false;
+    auto const changed = Frame(view, &journal);
+    Check(Has(changed, "445 m") && Has(changed, "<= 420 m") && Has(changed, "<= 450 m")
+            && !Has(changed, "Training history"),
+        "a new upper bound cannot relabel the old campaigns: " + changed);
+    latest.gates.front().value = std::numeric_limits<double>::quiet_NaN();
+    auto const missing = Frame(view, &journal);
+    Check(Has(missing, "n/a") && !Has(missing, "stop_m.mean above 420"),
+        "an unavailable metric has no direction: " + missing);
+    for (auto& campaign : journal.evaluations)
+    {
+        campaign.gates.clear();
+        campaign.goal.clear();
+        campaign.passed = true;
+    }
+    auto const empty = Frame(view, &journal);
+    Check(Has(empty, "No pass conditions") && !Has(empty, "Training history"),
+        "a suite without conditions or measurements has no invented curve: " + empty);
+    for (auto& campaign : journal.evaluations)
+        campaign.metrics = {{"mean_return", -static_cast<double>(campaign.update)}};
+    auto& io = ImGui::GetIO();
+    auto const original = io.DisplaySize;
+    io.DisplaySize = ImVec2(420.F, 650.F);
+    auto const measured = Frame(view, &journal);
+    Check(Has(measured, "mean_return") && Has(measured, "-80") && Has(measured, "Training history")
+            && !Has(measured, "Target"),
+        "measure-only history uses recorded metrics and has no threshold: " + measured);
+    io.DisplaySize = original;
+    ImPlot::DestroyContext(context);
+    view.SetEditingAllowed(false);
+    Frame(view, &journal);
+    Click(view, &journal, view.LastHotspots().settings);
+    Click(view, &journal, view.LastHotspots().addSuite);
+    Check(!view.Dirty() && view.Document().Suites().size() == 1 && Has(Frame(view, &journal), "Pass if"),
+        "settings stay readable and locked during a run");
+    Click(view, &journal, view.LastHotspots().results);
+    Check(!view.Dirty() && Has(Frame(view, &journal), "mean_return"), "return to results during a run");
+}
+
 int Run()
 {
     // Even before opening the panel, do not treat a start option as the plan file.
@@ -316,15 +383,30 @@ int Run()
         std::size_t const added = 0;
         auto const fresh = Frame(view, nullptr);
         Check(Has(fresh, "Unsaved changes") && !Has(fresh, "cannot run")
-                && fresh.find("Pass if") < fresh.find("Results"),
-            "a new suite is selected, valid, and says what it checks before its results: " + fresh);
+                && Has(fresh, "Suite settings") && Has(fresh, "Pass if") && Has(fresh, "Results"),
+            "a new suite opens its settings with a link to the results: " + fresh);
         Check(Has(fresh, "Play") && Has(fresh, "seeds from") && Has(fresh, "game(s) each: 10 in all.")
                 && Has(fresh, "Pass if") && Has(fresh, "+ condition") && Has(fresh, "Metrics")
                 && Has(fresh, "[ ] Run it every") && !Has(fresh, "Goal reached when"),
             "the rules are a row each; a suite that does not run during training has no end condition: " + fresh);
         Check(Has(fresh, "success_rate also counts a lost game as a success."), "a condition that a losing agent passes says so: " + fresh);
-        Check(Has(fresh, "Not played yet."), "a suite never played says so");
+        Click(view, nullptr, view.LastHotspots().results);
+        auto const unplayed = Frame(view, nullptr);
+        Check(Has(unplayed, "Not played yet.") && !Has(unplayed, "Pass if"), "an empty result links back to settings");
+        Click(view, nullptr, view.LastHotspots().settings);
         Check(view.Dirty() && view.Document().Problem(added).empty(), "a new suite is valid as it is");
+        auto const originalSize = io.DisplaySize;
+        auto& padding = ImGui::GetStyle().FramePadding;
+        auto const originalPadding = padding;
+        io.DisplaySize.x = 406.F;
+        padding.x = 20.F;
+        auto const narrow = Frame(view, nullptr);
+        auto const note = narrow.find("Unsaved changes");
+        Check(note != std::string::npos && narrow.rfind("Unsaved changes") == note
+                && ppokit::studio::ViewActionCenter(2).x + 2.F * padding.x <= io.DisplaySize.x,
+            "on a narrow page Save stays inside the window and the unsaved note appears once: " + narrow);
+        io.DisplaySize = originalSize;
+        padding = originalPadding;
         auto const& names = view.Document().MetricNames();
         Check(names.back() == "stop_m.mean" && names[names.size() - 2] == "stopped.rate",
             "the gates may use the task's episode metrics");
@@ -345,6 +427,8 @@ int Run()
                 && Has(edited, "stopped.rate \xE2\x86\x91 \xC2\xB7 stop_m.mean \xE2\x86\x93") && Has(edited, "Change")
                 && !Has(edited, "Add a criterion"),
             "frequency, end condition and BEST criteria are sentences; the criteria editor is behind Change: " + edited);
+        Check(Has(edited, "92%") && suite.gates.front().threshold == 0.92,
+            "the rate has a percent preview without changing the saved fraction");
         view.SetRankingShown(true);
         Check(Has(Frame(view, nullptr), "Add a criterion"), "Change opens the editor of the BEST criteria");
         view.SetRankingShown(false);
@@ -375,6 +459,8 @@ int Run()
                 && parsed.goal.size() == 1 && parsed.goal[0].comparison == ppokit::eval::Comparison::LessOrEqual,
             "ppokit-run reads the saved suite as edited");
 
+        Frame(view, nullptr); // Saving a renamed suite can move the controls.
+        Click(view, nullptr, view.LastHotspots().results);
         auto const packaged = Frame(view, nullptr);
         Check(packaged.find("Packaged BEST") != std::string::npos && packaged.find("update 610") != std::string::npos,
             "a suite with a packaged historical BEST shows its update before any promotion");
@@ -420,6 +506,7 @@ int Run()
         missedReport["passed"] = false;
         auto const missed = show(missedReport);
         Check(Has(missed, "1 failed out of 2") && Has(missed, "Episode 2") && Has(missed, "stopped")
+                && Has(missed, "50%") && Has(missed, ">= 92%")
                 && !Has(missed, "[ Watch ]"), "a task without a viewer lists the missed condition");
         auto scores = standalone;
         scores["gates"][0]["metric"] = "mean_return";
@@ -573,9 +660,9 @@ int Run()
             Check(Has(latest, "update 80") && Has(latest, "update 40") && !Has(latest, "update 30")
                     && latest.find("update 80") < latest.find("update 40") && Has(latest, "Show all 8 campaigns"),
                 "the five latest campaigns are listed, latest first, the others behind a link: " + latest);
-            Check(Has(latest, "failed: stopped.rate below 0.92 (+1 more)") && Has(latest, "passed") && Has(latest, "not yet")
-                    && Has(latest, "stopped.rate >= 0.92") && Has(latest, "stop_m.mean <= 450"),
-                "a failed campaign names the condition it missed; the conditions head the columns: " + latest);
+            Check(Has(latest, "failed: stopped.rate below 92% (+1 more)") && Has(latest, "passed") && Has(latest, "not yet")
+                    && Has(latest, ">= 92%") && Has(latest, "stop_m.mean") && Has(latest, "<= 450 m"),
+                "the history separates verdict and goal and shows all recorded targets with their units: " + latest);
             view.SetAllCampaignsShown(true);
             auto const all = Frame(view, &campaigns);
             Check(Has(all, "update 10") && Has(all, "Show the latest campaigns only"), "\"Show all\" lists every campaign");
@@ -632,6 +719,7 @@ int Run()
     ASaveStoppedHalfWay(root / "half_way");
     RenamedByItsCaseOnly(root / "case");
     OneConditionPerMetric(root / "one_condition");
+    TrainingResults(root / "training_results");
     fs::remove_all(root, ignored);
     ImGui::DestroyContext();
     if (failures != 0)
