@@ -183,21 +183,28 @@ void ProjectStore::Arrival::Take(protocol::FilePart const& part)
     ++next_;
 }
 
+fs::path ProjectStore::Arrived(Arrival const& arrival) const
+{
+    if (!arrival.Complete()) throw DamagedProject("files are missing");
+    if (arrival.aside_.empty()) return Files(arrival.key_);
+    fs::path files = arrival.aside_ / "files";
+    std::map<std::string, fs::path> arrived;
+    for (std::uint32_t const index : arrival.missing_)
+        arrived.emplace(HexOf(arrival.manifest_.files[index]), files / fs::u8path(arrival.manifest_.files[index].path));
+    for (protocol::ManifestFile const& file : arrival.manifest_.files)
+    {
+        fs::path const path = files / fs::u8path(file.path);
+        if (!fs::exists(path)) Place(arrived.at(HexOf(file)), path, file.executable);
+    }
+    return files;
+}
+
 std::string ProjectStore::Finish(std::unique_ptr<Arrival> arrival)
 {
-    if (!arrival->Complete()) throw DamagedProject("files are missing");
+    Arrived(*arrival);
     std::string const key = arrival->key_;
     if (!arrival->aside_.empty())
     {
-        fs::path const files = arrival->aside_ / "files";
-        std::map<std::string, fs::path> arrived;
-        for (std::uint32_t const index : arrival->missing_)
-            arrived.emplace(HexOf(arrival->manifest_.files[index]), files / fs::u8path(arrival->manifest_.files[index].path));
-        for (protocol::ManifestFile const& file : arrival->manifest_.files)
-        {
-            fs::path const path = files / fs::u8path(file.path);
-            if (!fs::exists(path)) Place(arrived.at(HexOf(file)), path, file.executable);
-        }
         fs::remove_all(folder_ / key);
         artifacts::RenameWhileHeld(arrival->aside_, folder_ / key);
         arrival->aside_.clear();

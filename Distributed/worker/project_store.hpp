@@ -88,11 +88,14 @@ public:
      */
     std::unique_ptr<Arrival> Begin(protocol::Identity const& main, std::string const& name, protocol::Manifest const& manifest);
 
+    /**
+     * @brief Where the files of a complete project are before Finish: to be looked at, not started. What the user refuses never
+     * takes a place in the store, where another project could name its libraries.
+     */
+    std::filesystem::path Arrived(Arrival const& arrival) const;
+
     /** @brief Puts a complete project in place, and removes the oldest ones. @return Its key. */
     std::string Finish(std::unique_ptr<Arrival> arrival);
-
-    /** @brief Removes a project that the user refused: another one could name its libraries. */
-    void Discard(std::string const& key) { std::filesystem::remove_all(folder_ / key); }
 
     std::filesystem::path Files(std::string const& key) const { return folder_ / key / "files"; }
     /** @brief The working directory of its programs, which is created. */

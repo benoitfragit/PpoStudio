@@ -231,6 +231,20 @@ void PermissionsOfTheUser()
     Check(Offer(asked, "Changing", "print(6)", Decision::Refuse).first.find("did not allow") != std::string::npos, "its next programs are not");
     Check(!Holds(folder.Path() / "asked/projects", "print(6)") && Holds(folder.Path() / "asked/projects", "print(5)"),
         "what the user refused does not stay, where another version could name it");
+    fs::path const kept = folder.Path() / "other/projects";
+    Conversation other(folder.Path() / "other", worker::Permission::Ask);
+    other.Meet(protocol::Purpose::Work);
+    Check(Offer(other, "Game", "print(5)", Decision::Allow) == Outcome("ready", 1), "a project is allowed");
+    std::thread user([&] {
+        Check(Await([&] { return other.desk.Now().question.has_value(); }), "the user is asked about the next programs");
+        auto const waiting = std::any_of(fs::directory_iterator(kept), fs::directory_iterator(), [](fs::directory_entry const& entry) {
+            return entry.path().extension() != ".new" && Holds(entry.path(), "print(6)");
+        });
+        Check(!waiting, "until the answer, they have no place in the store: this worker may be killed here");
+        other.desk.Answer(other.desk.Now().question->number, Decision::Refuse);
+    });
+    Offer(other, "Game", "print(6)", {});
+    user.join();
     protocol::Ticket const own = asked.ticket;
     asked.ticket = {};
     asked.Meet(protocol::Purpose::Work, "Someone else");

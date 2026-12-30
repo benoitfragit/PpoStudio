@@ -62,7 +62,7 @@ The main computer sends the project and the folders beside it that it reads, as 
 each one and writes them in its own folder. Its user is asked first: nothing is written before a project is allowed. The answer holds for this
 project and this computer until a program in it changes (a library, a Python file, any file that is not known to be data), or for good if
 the user says so. Its data may change without a question, so it names no library but those that came along: `ppokit-worker` sets
-`PPOKIT_LIBRARIES_INSIDE` for that, and removes the new programs of a project when its user refuses them. What an allowed
+`PPOKIT_LIBRARIES_INSIDE` for that, and the new programs of a project take their place there once its user allows them. What an allowed
 project does there, it does with the rights of that user: nothing confines it.
 
 The folders beside the project are those `project.json` declares, such as `"companions": ["../CloudbreakPilot"]`. Without that key, they
