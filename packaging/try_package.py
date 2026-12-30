@@ -80,6 +80,13 @@ def try_runtime(folder, work, window):
     run([programs["run"], "eval", "--project", pong, "--suite", "pong_confirmation", "--replay"], work)
     run([programs["run"], "play", "--project", pong, "--episodes", "2"], work)
     run([programs["run"], "export", "--project", pong, "--output", work / "agent" / "pong_policy.h"], work)
+    model = work / "agent" / "pong.onnx"
+    restored = work / "agent" / "restored.ppokit"
+    run([programs["run"], "export-onnx", "--project", pong, "--model", "LATEST", "--output", model], work)
+    run([programs["run"], "import-onnx", "--project", pong, "--input", model, "--output", restored], work)
+    if restored.read_bytes() != (pong / "checkpoints" / "policy.ppokit").read_bytes():
+        raise SystemExit("ONNX round trip changed the policy")
+    run([programs["run"], "play", "--project", pong, "--policy", restored, "--episodes", "1"], work)
     if window:
         try:
             done = subprocess.run([programs["studio"], pong], cwd=work, timeout=10, capture_output=True, text=True)

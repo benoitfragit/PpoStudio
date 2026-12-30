@@ -2220,9 +2220,20 @@ void ProjectWindow::Draw()
     ImGui::PopStyleVar();
     DrawSection();
     ImGui::EndChild();
-    if (evaluation_ && evaluation_->TakeExportRequest())
-        exportPanel_ = std::make_unique<ExportPanel>(project_.root, programs_);
-    if (exportPanel_ && !exportPanel_->Draw()) exportPanel_.reset();
+    if (evaluation_)
+    {
+        if (auto const action = evaluation_->TakeExportRequest())
+            exportPanel_ = std::make_unique<ExportPanel>(project_, programs_, *action);
+    }
+    if (exportPanel_)
+    {
+        auto const& play = project_.program.inference;
+        bool const canSelect = play && !play->arguments.empty() && play->arguments.front() == "play"
+            && std::find(play->arguments.begin(), play->arguments.end(), "--teacher") == play->arguments.end()
+            && TrainsWithRunner()
+            && std::filesystem::path(schema::CommandExecutable(project_, schema::ProjectCommand::Inference)).stem() == "ppokit-run";
+        if (!exportPanel_->Draw(canSelect ? &launchSettings_ : nullptr, lastOnnxExport_)) exportPanel_.reset();
+    }
 }
 
 bool ProjectWindow::PlayerFits() const
@@ -3256,8 +3267,8 @@ void ProjectWindow::DrawEvaluation()
             "Plays the trained agent on games it never trained on, and checks what it reaches.");
         // With a task, the first line of the view says which suite does not read (DrawSectionIssues).
         if (!task_) MutedWrapped("The suites need a valid task.json first: their metrics come from it.");
-        else if (ImGui::Button("Export C99"))
-            exportPanel_ = std::make_unique<ExportPanel>(project_.root, programs_);
+        else if (auto const action = EvaluationView::DrawExportButtons())
+            exportPanel_ = std::make_unique<ExportPanel>(project_, programs_, *action);
     }
     EndViewColumn();
 }

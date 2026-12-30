@@ -743,6 +743,7 @@ private:
     /** @brief The suites of eval/, once task.json reads (their metrics come from it). */
     std::unique_ptr<EvaluationView> evaluation_;
     std::unique_ptr<ExportPanel> exportPanel_;
+    std::filesystem::path lastOnnxExport_;
     std::unique_ptr<TrainingDashboardView> dashboard_;
     /** @brief The Overview as last read, and when: it is read again after OverviewPeriod. */
     OverviewModel overview_;

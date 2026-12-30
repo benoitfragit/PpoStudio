@@ -290,9 +290,9 @@ bool EvaluationView::TakeRecordingRequest() noexcept
     return std::exchange(recordingRequested_, false);
 }
 
-bool EvaluationView::TakeExportRequest() noexcept
+std::optional<editor::ExportAction> EvaluationView::TakeExportRequest() noexcept
 {
-    return std::exchange(exportAsked_, false);
+    return std::exchange(exportAsked_, std::nullopt);
 }
 
 std::string EvaluationView::SelectedSuite() const
@@ -317,6 +317,8 @@ bool EvaluationView::Draw(runtime::RunLog const* journal, bool canEvaluate, std:
     if (BeginViewColumn("evaluation"))
     {
         evaluate = DrawHeader(canEvaluate, whyNot);
+        if (auto const action = DrawExportButtons(&hotspots_)) exportAsked_ = action;
+        ImGui::Separator();
         DrawSuiteTabs();
         if (document_.Suites().empty())
         {
@@ -409,11 +411,35 @@ void EvaluationView::DrawSuiteTabs()
     hotspots_.addSuite = ItemCenter();
     ImGui::EndDisabled();
     ItemTooltip("Ten seeds, one episode each. Choose what an agent must reach to pass.");
-    ContinueLine(ImGui::CalcTextSize("Export C99").x + style.FramePadding.x * 2.F);
-    if (ImGui::Button("Export C99")) exportAsked_ = true;
-    hotspots_.exportC99 = ItemCenter();
-    ItemTooltip("Check and save a trained actor, its C test and a memory and computation report.");
     ImGui::Spacing();
+}
+
+std::optional<editor::ExportAction> EvaluationView::DrawExportButtons(Hotspots* hotspots)
+{
+    using Action = editor::ExportAction;
+    std::optional<Action> selected;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Policy");
+    ContinueLine(ImGui::CalcTextSize("Export").x + ImGui::GetStyle().FramePadding.x * 2.F);
+    if (ImGui::Button("Export")) ImGui::OpenPopup("export-format");
+    if (hotspots) hotspots->exportMenu = ItemCenter();
+    ItemTooltip("Save a trained actor as C99 or ONNX.");
+    ImGui::SetNextWindowPos({ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y}, ImGuiCond_Appearing);
+    if (ImGui::BeginPopup("export-format"))
+    {
+        if (ImGui::MenuItem("C99")) selected = Action::ExportC99;
+        if (hotspots) hotspots->exportC99 = ItemCenter();
+        ItemTooltip("Save the actor, its C test and a memory and computation report.");
+        if (ImGui::MenuItem("ONNX")) selected = Action::ExportOnnx;
+        if (hotspots) hotspots->exportOnnx = ItemCenter();
+        ItemTooltip("Save an ONNX model for inference.");
+        ImGui::EndPopup();
+    }
+    ContinueLine(ImGui::CalcTextSize("Import ONNX").x + ImGui::GetStyle().FramePadding.x * 2.F);
+    if (ImGui::Button("Import ONNX")) selected = Action::ImportOnnx;
+    if (hotspots) hotspots->importOnnx = ItemCenter();
+    ItemTooltip("Check an ONNX model against this project and save a separate PPOKit policy.");
+    return selected;
 }
 
 void EvaluationView::DrawResults(editor::EditableSuite const& suite, runtime::RunLog const* journal)

@@ -10,25 +10,31 @@
 
 namespace ppokit::studio {
 
+struct LaunchSettings;
+
 /** @brief Lives only while the project shows the modal. Closing cancels and drops its temporary files. */
 class ExportPanel final
 {
 public:
-    ExportPanel(std::filesystem::path const& project, std::vector<std::filesystem::path> const& programs);
+    ExportPanel(schema::Project const& project, std::vector<std::filesystem::path> const& programs,
+        editor::ExportAction action);
     /** @return False once closed. */
-    bool Draw();
+    bool Draw(LaunchSettings* settings, std::filesystem::path& lastOnnxExport);
 
 private:
-    void Form();
+    void Source(std::filesystem::path const& lastOnnxExport);
+    void Form(std::filesystem::path const& lastOnnxExport);
+    void Result(LaunchSettings* settings);
     void Check();
 
+    std::filesystem::path root_;
     std::filesystem::path project_;
     std::filesystem::path runner_;
     editor::ExportSession job_;
     editor::ExportRequest request_;
     int source_ = 0;
     std::string destination_;
-    std::string policy_;
+    std::string input_;
     std::string problem_;
     bool opening_ = true;
 };

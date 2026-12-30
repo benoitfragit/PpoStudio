@@ -3,6 +3,7 @@
 #include "export_panel.hpp"
 
 #include "file_dialogs.hpp"
+#include "launch_settings.hpp"
 #include "open_file.hpp"
 #include "studio_icons.hpp"
 #include "studio_theme.hpp"
@@ -16,6 +17,7 @@
 namespace ppokit::studio {
 namespace {
 namespace fs = std::filesystem;
+using Action = editor::ExportAction;
 
 void Field(char const* id, std::string& value, bool browse = false)
 {
@@ -30,11 +32,27 @@ void NextButton(char const* label)
     ContinueLine(ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.F);
 }
 
+// A suggestion only. The session still checks the chosen path at Check and at Save.
+std::string FreeOnnxName(fs::path const& folder, Action action)
+{
+    auto const extension = action == Action::ImportOnnx ? ".ppokit" : ".onnx";
+    for (std::size_t index = 1; ; ++index)
+    {
+        std::string const name = index == 1 ? "agent" : "agent_" + std::to_string(index);
+        std::error_code error;
+        auto const status = fs::symlink_status(folder / (name + extension), error);
+        if (error || status.type() == fs::file_type::not_found) return name;
+    }
+}
+
 } // namespace
 
-ExportPanel::ExportPanel(fs::path const& project, std::vector<fs::path> const& programs)
-    : project_(project), destination_((project / "export").u8string())
+ExportPanel::ExportPanel(schema::Project const& project, std::vector<fs::path> const& programs, Action action)
+    : root_(fs::absolute(project.root)), project_(project.manifestName.empty() ? root_ : project.Manifest()),
+      destination_((root_ / (action == Action::ImportOnnx ? "import" : "export")).u8string())
 {
+    request_.action = action;
+    if (action != Action::ExportC99) request_.name = FreeOnnxName(fs::u8path(destination_), action);
     // Use the runner beside Studio or registered by its build, even for projects with a custom Train command.
 #ifdef _WIN32
     constexpr char Runner[] = "ppokit-run.exe";
@@ -49,34 +67,67 @@ ExportPanel::ExportPanel(fs::path const& project, std::vector<fs::path> const& p
         }
 }
 
-void ExportPanel::Form()
+void ExportPanel::Source(fs::path const& lastOnnxExport)
 {
-    bool const browse = NativeDialogsAvailable();
-    constexpr char const* Choices[] = {"LATEST", "BEST", "Policy file"};
-    ImGui::TextUnformatted("Trained actor (saved project files only)");
-    ImGui::SetNextItemWidth(-1.F);
-    ImGui::Combo("##source", &source_, Choices, 3);
-    if (source_ == 2)
+    bool const importing = request_.action == Action::ImportOnnx;
+    bool useLast = false;
+    if (importing)
     {
-        Field("##policy", policy_, browse);
+        ImGui::TextUnformatted("ONNX model (.onnx)");
+        if (!lastOnnxExport.empty())
+        {
+            NextButton("Use last export");
+            useLast = ImGui::Button("Use last export");
+            ItemTooltip(lastOnnxExport.u8string().c_str());
+        }
+    }
+    else
+    {
+        constexpr char const* Choices[] = {"LATEST", "BEST", "Policy file"};
+        ImGui::TextUnformatted("Trained actor (saved project files only)");
+        ImGui::SetNextItemWidth(-1.F);
+        ImGui::Combo("##source", &source_, Choices, 3);
+    }
+    if (importing || source_ == 2)
+    {
+        bool const browse = NativeDialogsAvailable();
+        Field(importing ? "##onnx" : "##policy", input_, browse);
+        // Override any final edit committed when the field lost focus.
+        if (useLast) input_ = lastOnnxExport.u8string();
         if (browse)
         {
             ImGui::SameLine();
-            if (IconButton("choose-policy", StudioIcon::Open, "Choose a policy file"))
-                if (auto file = PickPolicy(project_)) policy_ = file->u8string();
+            if (IconButton("choose-policy", StudioIcon::Open, importing ? "Choose an ONNX file" : "Choose a policy file"))
+                if (auto file = importing ? PickOnnx(root_) : PickPolicy(root_)) input_ = file->u8string();
         }
         MutedWrapped("Use an absolute path or a path relative to the project.");
     }
     else if (source_ == 1) MutedWrapped("BEST uses the first saved suite with a best agent, in file name order.");
     else MutedWrapped("LATEST uses the last training save.");
+}
 
+void ExportPanel::Form(fs::path const& lastOnnxExport)
+{
+    Source(lastOnnxExport);
+    bool const browse = NativeDialogsAvailable();
+    bool const importing = request_.action == Action::ImportOnnx;
     ImGui::TextUnformatted("Destination folder");
     Field("##destination", destination_, browse);
     if (browse)
     {
         ImGui::SameLine();
         if (IconButton("choose-folder", StudioIcon::Open, "Choose a destination"))
-            if (auto folder = PickFolder(project_, L"Where to save the exported actor")) destination_ = folder->u8string();
+            if (auto folder = PickFolder(root_, importing ? L"Where to save the policy" : L"Where to save the exported actor"))
+                destination_ = folder->u8string();
+    }
+    if (request_.action != Action::ExportC99)
+    {
+        ImGui::TextUnformatted(importing ? "Policy file name (.ppokit)" : "Model file name (.onnx)");
+        Field("##name", request_.name);
+        MutedWrapped(importing ? "Use this policy for Play and Evaluate. It cannot resume training. "
+                                 "Without a checkpoint, Train starts from scratch. LATEST and BEST stay unchanged."
+                               : "Export the actor for inference. Training state stays in the project.");
+        return;
     }
     ImGui::TextUnformatted("File name without .h");
     Field("##name", request_.name);
@@ -97,31 +148,16 @@ void ExportPanel::Check()
     {
         request_.source = static_cast<editor::ExportSource>(source_);
         request_.destination = fs::u8path(destination_);
-        request_.policy = fs::u8path(policy_);
+        if (request_.action == Action::ImportOnnx) request_.onnx = fs::u8path(input_);
+        else request_.policy = fs::u8path(input_);
         job_.Start(runner_, project_, request_);
     }
     catch (std::exception const& error) { problem_ = error.what(); }
 }
 
-bool ExportPanel::Draw()
+void ExportPanel::Result(LaunchSettings* settings)
 {
-    constexpr char Title[] = "Export C99";
-    if (opening_)
-    {
-        ImGui::OpenPopup(Title);
-        opening_ = false;
-    }
-    auto const size = ImGui::GetIO().DisplaySize;
-    float const em = ImGui::GetFontSize();
-    ImGui::SetNextWindowSize({std::min(size.x * .92F, 36.F * em), std::min(size.y * .90F, 33.F * em)});
-    if (!ImGui::BeginPopupModal(Title, nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings))
-        return false;
-
-    job_.Poll();
-    bool const editing = !job_.Ready() && !job_.Saved() && !job_.Busy();
-    if (editing) Form();
-    else if (job_.Busy()) MutedWrapped("Checking the saved project and generating the C files...");
-    else
+    if (request_.action == Action::ExportC99)
     {
         if (problem_.empty())
             StatusLine(editor::Health::Good, job_.Saved() ? "Saved all three files." : "Compatible. Ready to save.");
@@ -132,7 +168,58 @@ bool ExportPanel::Draw()
         CopyLink("Copy folder path", job_.Destination().u8string());
         auto const& name = request_.name;
         ImGui::TextWrapped("%s.h, %s_test.c, %s_report.md", name.c_str(), name.c_str(), name.c_str());
+        return;
     }
+    bool const importing = request_.action == Action::ImportOnnx;
+    auto const output = job_.OutputFile().u8string();
+    if (problem_.empty())
+    {
+        auto const saved = importing ? "Saved the PPOKit policy." : "Saved the ONNX model.";
+        StatusLine(editor::Health::Good, job_.Saved() ? saved : "Compatible. Ready to save.");
+    }
+    ImGui::TextWrapped("%s", output.c_str());
+    CopyLink("Copy file path", output);
+    if (!importing || !job_.Saved() || !settings) return;
+    auto& play = settings->inference;
+    if (output.size() >= play.customFile.size())
+    {
+        MutedWrapped("The path is too long for Play. Move the policy to a shorter path.");
+        return;
+    }
+    if (play.role != "CUSTOM" || output != play.customFile.data())
+    {
+        if (ImGui::Button("Use for Play"))
+        {
+            play.role = "CUSTOM";
+            std::copy_n(output.c_str(), output.size() + 1, play.customFile.begin());
+        }
+        ItemTooltip("Select this policy for Play in this window. Change it in Launch settings.");
+    }
+    else StatusLine(editor::Health::Good, "Selected for Play in this window. Change it in Launch settings.");
+}
+
+bool ExportPanel::Draw(LaunchSettings* settings, fs::path& lastOnnxExport)
+{
+    bool const c99 = request_.action == Action::ExportC99;
+    auto const title = c99 ? "Export C99" : (request_.action == Action::ImportOnnx ? "Import ONNX" : "Export ONNX");
+    if (opening_)
+    {
+        ImGui::OpenPopup(title);
+        opening_ = false;
+    }
+    auto const size = ImGui::GetIO().DisplaySize;
+    float const em = ImGui::GetFontSize();
+    ImGui::SetNextWindowSize({std::min(size.x * .92F, 36.F * em), std::min(size.y * .90F, 33.F * em)});
+    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings))
+        return false;
+
+    job_.Poll();
+    bool const editing = !job_.Ready() && !job_.Saved() && !job_.Busy();
+    if (editing) Form(lastOnnxExport);
+    else if (job_.Busy())
+        MutedWrapped(c99 ? "Checking the saved project and generating the C files..."
+                         : "Checking the ONNX model against the saved project...");
+    else Result(settings);
     ImGui::Separator();
     if (editing)
     {
@@ -140,9 +227,10 @@ bool ExportPanel::Draw()
     }
     else if (job_.Ready())
     {
-        if (AccentButton("Save files"))
+        if (AccentButton(c99 ? "Save files" : "Save file"))
         {
             job_.Save();
+            if (job_.Saved() && request_.action == Action::ExportOnnx) lastOnnxExport = job_.OutputFile();
             problem_.clear();
             if (job_.Ready()) problem_ = "Save failed. Resolve the issue below and retry, or choose Edit.";
         }
@@ -156,7 +244,7 @@ bool ExportPanel::Draw()
     else if (job_.Saved())
     {
         if (ImGui::Button("Open folder") && !OpenWithDefaultProgram(job_.Destination()))
-            problem_ = "Could not open this folder. Copy its path above.";
+            problem_ = "Could not open this folder. Copy the path above.";
     }
     if (editing || !job_.Busy()) NextButton("Cancel");
     bool const close = ImGui::Button(job_.Saved() ? "Close" : "Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);

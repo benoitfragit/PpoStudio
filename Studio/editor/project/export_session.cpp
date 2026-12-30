@@ -4,11 +4,17 @@
 
 #include "ppokit/artifacts/sha256.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <random>
 #include <stdexcept>
 #include <string_view>
-#ifndef _WIN32
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <unistd.h>
 #endif
 
@@ -81,7 +87,7 @@ void RequireModelName(std::string const& name)
     // This file name also becomes a quoted C include and a compiler input.
     if (name.empty() || name.front() == '-' || name.size() > 100
         || name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos)
-        throw std::runtime_error("Use up to 100 letters, digits, underscores or hyphens for the file name. Omit .h.");
+        throw std::runtime_error("Use up to 100 letters, digits, underscores or hyphens for the file name, without the extension.");
     std::string upper = name;
     for (char& ch : upper) if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
     if (upper == "CON" || upper == "AUX" || upper == "NUL" || upper == "PRN"
@@ -90,10 +96,62 @@ void RequireModelName(std::string const& name)
         throw std::runtime_error("Choose a portable file name. " + name + " is reserved on Windows.");
 }
 
+// Canonicalize the existing prefix, including symlinks, and compare complete
+// path components. The reserved files and their parents may not exist yet.
+fs::path Resolved(fs::path const& path)
+{
+    auto const result = fs::weakly_canonical(fs::absolute(path)).lexically_normal();
+    return result.has_filename() ? result : result.parent_path();
+}
+
+bool SamePart(fs::path const& left, fs::path const& right)
+{
+#ifdef _WIN32
+    return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_EQUAL;
+#else
+    return left == right;
+#endif
+}
+
 } // namespace
+
+void RequireOnnxDestination(schema::Project const& project, fs::path const& output)
+{
+    auto const file = Resolved(output);
+    for (auto const& reserved : {project.Checkpoints(), project.TrainingPolicy(), project.LatestCheckpoint(), project.Policy()})
+    {
+        // weakly_canonical leaves dangling links unresolved. Creating their target
+        // could install a policy into a managed slot through a different path.
+        for (auto part = fs::absolute(reserved); !part.empty() && !fs::exists(part); part = part.parent_path())
+        {
+            if (fs::is_symlink(part))
+                throw std::runtime_error("Repair the broken checkpoint link before converting: " + part.u8string());
+            if (part == part.root_path()) break;
+        }
+        auto const path = Resolved(reserved);
+        auto const common = std::mismatch(path.begin(), path.end(), file.begin(), file.end(), SamePart);
+        if (common.first == path.end() || common.second == file.end())
+            throw std::runtime_error(file.u8string() + " is reserved for project checkpoints. Choose another destination.");
+    }
+}
 
 ExportSession::ExportSession() : compiler_(LocalCompiler()) {}
 ExportSession::~ExportSession() { Cancel(); }
+
+// Keep the runner's explanation without exposing the private ONNX staging path.
+std::string ExportSession::Diagnostic(std::string text) const
+{
+    if (onnxProject_.empty() || text.find(".ppokit-export-") == std::string::npos) return text;
+    if (stage_.empty()) return "Cannot create a temporary folder in " + destination_.u8string();
+    for (auto const& path : {stage_.u8string(), stage_.generic_u8string(), stage_.filename().u8string()})
+    {
+        if (path.empty()) continue;
+        std::size_t pos = 0;
+        while ((pos = text.find(path, pos)) != std::string::npos)
+            text.replace(pos, path.size(), "temporary folder");
+    }
+    return text;
+}
 
 void ExportSession::ClearStage()
 {
@@ -101,7 +159,11 @@ void ExportSession::ClearStage()
     if (stage_.empty()) return;
     std::error_code error;
     fs::remove_all(stage_, error);
-    if (error) log_ += "\nRemove the temporary folder manually: " + stage_.u8string() + "\n";
+    if (error)
+    {
+        if (onnxProject_.empty()) log_ += "\nRemove the temporary folder manually: " + stage_.u8string() + "\n";
+        else log_ += "\nCould not remove temporary files in " + destination_.u8string() + ".\n";
+    }
     stage_.clear();
 }
 
@@ -110,6 +172,7 @@ void ExportSession::Cancel()
     state_ = State::Idle;
     log_.clear();
     ClearStage();
+    onnxProject_.clear();
 }
 
 void ExportSession::RequireFreeNames() const
@@ -122,14 +185,14 @@ void ExportSession::RequireFreeNames() const
     }
 }
 
-std::array<std::string, 3> ExportSession::StagedDigests() const
+std::vector<std::string> ExportSession::StagedDigests() const
 {
-    std::array<std::string, 3> digests;
+    std::vector<std::string> digests(names_.size());
     for (std::size_t i = 0; i < names_.size(); ++i)
     {
         auto const path = stage_ / names_[i];
         if (!fs::is_regular_file(fs::symlink_status(path)))
-            throw std::runtime_error("Missing export file: " + names_[i].u8string());
+            throw std::runtime_error("Missing output file: " + names_[i].u8string());
         digests[i] = artifacts::Sha256OfFile(path);
     }
     return digests;
@@ -140,23 +203,38 @@ void ExportSession::Start(fs::path const& runner, fs::path const& project, Expor
     Cancel();
     try
     {
-        if (runner.empty()) throw std::runtime_error("Install ppokit-run beside Studio to export.");
-        RequireModelName(request.name);
-        if (request.destination.empty()) throw std::runtime_error("Choose a destination folder.");
-        if (request.prefix.empty()) throw std::runtime_error("Enter a C prefix, for example policy.");
-        if (request.source == ExportSource::File && request.policy.empty())
+        bool const importing = request.action == ExportAction::ImportOnnx;
+        bool const c99 = request.action == ExportAction::ExportC99;
+        if (runner.empty()) throw std::runtime_error("Install ppokit-run beside Studio to convert a policy.");
+        if (importing && request.onnx.empty()) throw std::runtime_error("Choose an ONNX file.");
+        if (!importing && request.source == ExportSource::File && request.policy.empty())
             throw std::runtime_error("Choose a policy file.");
-        if (request.verify && compiler_.empty()) throw std::runtime_error("No C compiler found on PATH.");
-        verify_ = request.verify;
-        names_ = {request.name + ".h", request.name + "_test.c", request.name + "_report.md"};
-        destination_ = fs::absolute(project / request.destination);
+        if (request.destination.empty()) throw std::runtime_error("Choose a destination folder.");
+        verify_ = c99 && request.verify;
+        if (verify_ && compiler_.empty()) throw std::runtime_error("No C compiler found on PATH.");
+        if (c99 && request.prefix.empty()) throw std::runtime_error("Enter a C prefix, for example policy.");
+        std::string const extension = importing ? ".ppokit" : ".onnx";
+        if (!c99 && request.name.size() >= extension.size()
+            && request.name.compare(request.name.size() - extension.size(), extension.size(), extension) == 0)
+            request.name.resize(request.name.size() - extension.size());
+        RequireModelName(request.name);
+        if (c99) names_ = {request.name + ".h", request.name + "_test.c", request.name + "_report.md"};
+        else names_ = {request.name + extension};
+        auto const selected = schema::LoadProject(fs::absolute(project));
+        destination_ = selected.root / request.destination;
+        onnxProject_ = c99 ? fs::path{} : fs::absolute(project);
+        if (!c99) RequireOnnxDestination(selected, OutputFile());
+        RequireFreeNames();
         fs::create_directories(destination_);
         destination_ = fs::canonical(destination_);
-        RequireFreeNames();
         stage_ = StageIn(destination_);
-        std::vector<std::string> arguments{"export", "--project", fs::absolute(project).u8string(),
-            "--output", names_[0].u8string(), "--name", request.prefix};
-        if (request.source == ExportSource::File)
+        auto const command = c99 ? "export" : (importing ? "import-onnx" : "export-onnx");
+        std::vector<std::string> arguments{command, "--project", fs::absolute(project).u8string(),
+            "--output", c99 ? names_.front().u8string() : (stage_ / names_.front()).u8string()};
+        if (c99) arguments.insert(arguments.end(), {"--name", request.prefix});
+        if (importing)
+            arguments.insert(arguments.end(), {"--input", (selected.root / request.onnx).u8string()});
+        else if (request.source == ExportSource::File)
             arguments.insert(arguments.end(), {"--policy", request.policy.u8string()});
         else
             arguments.insert(arguments.end(), {"--model", request.source == ExportSource::Best ? "BEST" : "LATEST"});
@@ -166,8 +244,9 @@ void ExportSession::Start(fs::path const& runner, fs::path const& project, Expor
     }
     catch (std::exception const& error)
     {
+        auto const reason = Diagnostic(error.what());
         Cancel();
-        log_ += error.what();
+        log_ += reason;
     }
 }
 
@@ -190,10 +269,19 @@ void ExportSession::Poll()
         constexpr std::size_t MaximumLog = 32768;
         for (auto const& line : process_->TakeLines())
         {
-            log_ += line + "\n";
+            // The runner saved only a temporary file. The panel shows the final path.
+            if (!onnxProject_.empty() && line.rfind("Saved ", 0) == 0) continue;
+            log_ += Diagnostic(line) + "\n";
             if (log_.size() > MaximumLog) log_.erase(0, log_.size() - MaximumLog);
         }
         if (!code) return;
+        if (*code != 0 && !onnxProject_.empty())
+        {
+            if (log_.empty()) log_ = "The ONNX check stopped without reporting a reason (exit " + std::to_string(*code) + ").";
+            state_ = State::Idle;
+            ClearStage();
+            return;
+        }
         if (*code != 0)
             throw std::runtime_error("Failed (exit " + std::to_string(*code) + "): " + process_->CommandLine());
         if (state_ == State::Exporting)
@@ -213,7 +301,7 @@ void ExportSession::Poll()
     }
     catch (std::exception const& error)
     {
-        log_ += error.what();
+        log_ += Diagnostic(error.what());
         state_ = State::Idle;
         ClearStage();
     }
@@ -227,17 +315,20 @@ void ExportSession::Save()
     try
     {
         if (StagedDigests() != checkedDigests_)
-            throw std::runtime_error("The temporary export changed.");
+            throw std::runtime_error("The temporary output changed.");
     }
     catch (std::exception const& error)
     {
+        auto const reason = Diagnostic(error.what());
         Cancel();
-        log_ += std::string(error.what()) + " Check compatibility again before saving.";
+        log_ += reason + " Check compatibility again before saving.";
         return;
     }
     std::size_t written = 0;
     try
     {
+        // A project may have reassigned its checkpoint slots between Check and Save.
+        if (!onnxProject_.empty()) RequireOnnxDestination(schema::LoadProject(onnxProject_), OutputFile());
         RequireFreeNames();
         for (auto const& name : names_)
         {
@@ -246,7 +337,7 @@ void ExportSession::Save()
             fs::create_hard_link(stage_ / name, destination_ / name, error);
             if (error == std::errc::operation_not_supported || error == std::errc::function_not_supported)
                 throw std::runtime_error("Choose a local folder that supports hard links, such as NTFS or ext4.");
-            if (error) throw fs::filesystem_error("Cannot save the export", destination_ / name, error);
+            if (error) throw fs::filesystem_error("Cannot save the output", destination_ / name, error);
             ++written;
         }
         state_ = State::Saved;
@@ -261,7 +352,7 @@ void ExportSession::Save()
             if (fs::equivalent(path, stage_ / names_[index], ec)) fs::remove(path, ec);
             if (ec) log_ += "Check the partially saved file: " + path.u8string() + "\n";
         }
-        log_ += std::string(error.what()) + "\n";
+        log_ += Diagnostic(error.what()) + "\n";
     }
 }
 

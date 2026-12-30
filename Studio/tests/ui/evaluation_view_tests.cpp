@@ -272,10 +272,23 @@ int Run()
                 && Has(empty, "No test yet") && Has(empty, "+ Add suite") && !Has(empty, "Results"),
             "the empty evaluation view says how to create a suite: " + empty);
 
-        Check(Has(empty, "Export C99"), "Export is available even without a suite");
+        Check(Has(empty, "[ Export ]") && !Has(empty, "[ Export C99 ]") && !Has(empty, "[ Export ONNX ]")
+                && view.LastHotspots().exportMenu.y < view.LastHotspots().addSuite.y
+                && Has(empty, "[ Import ONNX ]") && view.LastHotspots().importOnnx.y < view.LastHotspots().addSuite.y,
+            "one Export button and an independent import above the suite tabs");
+        Click(view, nullptr, view.LastHotspots().exportMenu);
+        Check(!view.TakeExportRequest(), "opening the format menu alone does not export");
         Click(view, nullptr, view.LastHotspots().exportC99);
-        Check(view.TakeExportRequest() && !view.TakeExportRequest() && !view.Dirty(),
+        using Action = ppokit::editor::ExportAction;
+        Check(view.TakeExportRequest() == Action::ExportC99 && !view.TakeExportRequest() && !view.Dirty(),
             "a click requests an export once without editing the project");
+        Click(view, nullptr, view.LastHotspots().exportMenu);
+        Click(view, nullptr, view.LastHotspots().exportOnnx);
+        Check(view.TakeExportRequest() == Action::ExportOnnx && !view.TakeExportRequest() && !view.Dirty(),
+            "ONNX export is a one-shot request");
+        Click(view, nullptr, view.LastHotspots().importOnnx);
+        Check(view.TakeExportRequest() == Action::ImportOnnx && !view.TakeExportRequest() && !view.Dirty(),
+            "ONNX import leaves the project untouched");
         Click(view, nullptr, view.LastHotspots().addSuite);
         Check(view.Document().Suites().size() == 1, "\"+ Add suite\" adds a suite");
         Check(view.Document().Suites().front().gates.front().metric == "success_rate",

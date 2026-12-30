@@ -1,6 +1,6 @@
 # PPOStudio: current state
 
-Version 2.6.1. This file says, in a few lines, what works today and what is known not to.
+Version 2.9.0. This file says, in a few lines, what works today and what is known not to.
 The user documentation is on [the website](https://benoitfragit.github.io/ppostudio-production/manual.html).
 
 ## What is in place
@@ -48,6 +48,7 @@ The user documentation is on [the website](https://benoitfragit.github.io/ppostu
 - **Tools in the Studio.** Watch an AI learn Pong in one click, change the weight of a reward for the
   next training, see what each reward is worth over an episode, try one change on several seeds and confirm it on new ones, open the report, try another
   input in a replay. See [Studio](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/studio) and [My agent does not learn](https://benoitfragit.github.io/ppostudio-production/manual.html?page=guides/why-not-learning).
+- **ONNX.** [Export a trained actor or import a compatible model](reference/onnx.md) in Evaluation or with `ppokit-run export-onnx` and `import-onnx`.
 - **Shipping.** `export` writes the trained actor as one self-contained C99 header, written to follow MISRA C, with
   a test for the target board and a report of its memory and operations; see
   [Ship your agent](https://benoitfragit.github.io/ppostudio-production/manual.html?page=guides/ship-your-agent).
