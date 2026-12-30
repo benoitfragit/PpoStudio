@@ -148,6 +148,10 @@ public:
     void Saved();
     /** @brief What happened to the players since the last call, for the user and the journal. */
     std::vector<std::string> TakeNews() { return std::exchange(news_, {}); }
+    /** @brief Who did what in the last rollout. */
+    UpdateWork const& Work() const noexcept { return work_; }
+    /** @brief Whether this is the work of this program, not that of a helper. */
+    bool IsHere(PlayerWork const& work) const noexcept { return work.player == &local_; }
     /** @brief Threads of this program that play. */
     std::size_t Threads() const { return local_.Spans().size(); }
 

@@ -44,6 +44,9 @@ void RequireBuilt(schema::Project const& project);
  */
 void WriteText(std::filesystem::path const& path, std::string const& text, char const* what);
 
+/** @brief Median of `values`: the mean of the two middle ones when their number is even; 0 without values. */
+double Median(std::vector<double> values);
+
 /** @brief The files a training run owns: whoever holds their writer lock holds the run of the project. */
 std::vector<std::filesystem::path> TrainingOutputs(schema::Project const& project);
 

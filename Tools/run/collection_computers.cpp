@@ -349,6 +349,7 @@ std::vector<RolloutHelpers::Share> TrainingComputers::ShareEnvironments(RolloutP
     forecast_.computers = {{"", "This computer", true, counts.front()}};
     std::string sentence = "This computer plays " + Plural(counts.front(), "environment");
     std::size_t first = counts.front();
+    std::size_t const used = std::min(limit_, helpers_.size());
     for (std::size_t index = 0; index < helpers_.size(); ++index)
     {
         Known& one = *helpers_[index];
@@ -356,9 +357,9 @@ std::vector<RolloutHelpers::Share> TrainingComputers::ShareEnvironments(RolloutP
         shares.push_back({one.player.get(), {first, one.environments}});
         first += one.environments;
         forecast_.computers.push_back({one.helper.computer->Description().id, one.helper.Name(), false, one.environments});
-        sentence += (index + 1 == helpers_.size() ? " and " : ", ") + one.helper.Name() + " " + std::to_string(one.environments);
+        if (index < used) sentence += (index + 1 == used ? " and " : ", ") + one.helper.Name() + " " + std::to_string(one.environments);
     }
-    if (!helpers_.empty()) listener_.Say(sentence + ".");
+    if (used != 0) listener_.Say(sentence + ".");
     return shares;
 }
 

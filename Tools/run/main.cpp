@@ -18,7 +18,7 @@
  * ppokit-run timeline --project DIR [--suite NAME] [--episodes E] [--xray]
  * ppokit-run improve --project DIR [--algorithm sac|ppo] [--settings FILE] [--best | --policy FILE]
  * ppokit-run transfer --project DIR --from FILE
- * ppokit-run bench --project DIR [--updates N] [--threads auto|N] [--json FILE]
+ * ppokit-run bench --project DIR [--updates N] [--threads auto|N] [--computers] [--json FILE]
  * @endverbatim
  *
  * Decision X-ray: `eval --replay --xray` and `timeline --xray` record, beside each replay, what
@@ -113,6 +113,7 @@
 #include "collection_computers.hpp"
 #include "collection_server.hpp"
 #include "computers_command.hpp"
+#include "computers_measure.hpp"
 #include "shared_campaigns.hpp"
 #endif
 #include "demonstration_tools.hpp"
@@ -283,7 +284,7 @@ struct Options final
     fs::path improveSettings;
     /** @brief train, bench: threads that step the environments; train, eval: threads that play the campaigns (--threads N); nothing or 0 for "auto". */
     std::optional<std::size_t> threads;
-    /** @brief train, eval: share the work with the computers added (--computers). */
+    /** @brief train, eval, bench: share the work with the computers added (--computers). */
     bool computers = false;
     /** @brief eval: record the world frames of the campaign's episodes beside its report (--replay). */
     bool replay = false;
@@ -297,6 +298,8 @@ struct Options final
     bool xray = false;
     /** @brief bench: also write the measures to this file (--json FILE, ppokit.bench/1). */
     fs::path json;
+    /** @brief computers estimate: answer with one line of JSON (--json). */
+    bool answerJson = false;
     /**
      * @brief train: the reward weights the run starts with (--reward-weights FILE, a JSON
      *        object {"Channel": weight}); the channels it does not name keep the weights of
@@ -363,7 +366,11 @@ enum CommandSet : unsigned
     /** @brief Started by ppokit-worker for another computer, never by a user: no help mentions it. */
     ServeEpisodesCommand = 256U,
     ServeCollectionCommand = 512U,
+    EstimateCommand = 1024U,
 };
+
+/** @brief The two words a user types; the other `computers` commands are those of tools::RunComputers. */
+constexpr char EstimateName[] = "computers estimate";
 
 struct CommandName final
 {
@@ -377,6 +384,7 @@ constexpr CommandName Commands[] = {{"train", TrainCommand}, {"eval", EvalComman
 #if PPOSTUDIO_DISTRIBUTED
     {"serve-episodes", ServeEpisodesCommand},
     {"serve-collection", ServeCollectionCommand},
+    {EstimateName, EstimateCommand},
 #endif
 };
 
@@ -390,11 +398,11 @@ struct OptionScope final
 /** @brief Every option of ParseOptions and the commands it applies to. */
 constexpr OptionScope OptionScopes[] = {
     {"--project", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | TransferCommand | BenchCommand
-            | DemonstrateCommand | ImproveCommand | ServeEpisodesCommand | ServeCollectionCommand},
+            | DemonstrateCommand | ImproveCommand | ServeEpisodesCommand | ServeCollectionCommand | EstimateCommand},
     {"--control", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | DemonstrateCommand | ImproveCommand},
     {"--updates", TrainCommand | BenchCommand},
-    {"--threads", TrainCommand | EvalCommand | BenchCommand | ServeEpisodesCommand | ServeCollectionCommand},
-    {"--computers", TrainCommand | EvalCommand},
+    {"--threads", TrainCommand | EvalCommand | BenchCommand | ServeEpisodesCommand | ServeCollectionCommand | EstimateCommand},
+    {"--computers", TrainCommand | EvalCommand | BenchCommand},
     {"--until-update", TrainCommand},
     {"--save-every", TrainCommand},
     {"--fresh", TrainCommand},
@@ -439,7 +447,7 @@ constexpr OptionScope OptionScopes[] = {
     {"--from", TransferCommand},
     {"--algorithm", ImproveCommand},
     {"--settings", ImproveCommand},
-    {"--json", BenchCommand},
+    {"--json", BenchCommand | EstimateCommand},
 };
 
 /** @brief "play", "play and eval" or "train, eval and play": the commands of a set, for a message. */
@@ -511,6 +519,10 @@ Options ParseOptions(int argc, char** argv)
         else if (argument == "--computers")
         {
             options.computers = true;
+        }
+        else if (argument == "--json" && command->command == EstimateCommand)
+        {
+            options.answerJson = true;
         }
         else if (argument == "--replay")
         {
@@ -785,7 +797,7 @@ void PrintUsage(std::ostream& stream)
               "ppokit-run improve --project DIR [--algorithm sac|ppo] [--settings FILE] [--best | --policy FILE] [--reward-weights FILE]\n"
               "ppokit-run timeline --project DIR [--suite NAME] [--episodes E] [--xray]\n"
               "ppokit-run transfer --project DIR --from FILE\n"
-              "ppokit-run bench --project DIR [--updates N] [--threads auto|N] [--json FILE]\n"
+              "ppokit-run bench --project DIR [--updates N] [--threads auto|N] [--computers] [--json FILE]\n"
               "train, eval, play, timeline, demonstrate, improve: [--control PORT/SESSION] from the Studio\n";
     tools::PrintToolUsage(stream);
 #if PPOSTUDIO_DISTRIBUTED
@@ -1709,14 +1721,17 @@ std::size_t GiveUpdateThreads(Trainee& trainee, Options const& options)
     return threads > 1 && trainee.SetUpdateThreads(requested) ? threads : 1;
 }
 
-/** @brief Why the environments of this project cannot be shared between computers; empty when they can. */
-std::string WhyNotShared(RunSetup const& setup)
+/**
+ * @brief Why the environments of this project cannot be shared between computers; empty when they can.
+ * @param keyToCome The key they need is not asked for: it is about to be added.
+ */
+std::string WhyNotShared(RunSetup const& setup, bool keyToCome = false)
 {
     std::string const file = setup.project.Training().filename().string();
     std::string const algorithm = setup.plan.AlgorithmFor(setup.task.maximumAgents > 1);
     if (algorithm != "ppo" && algorithm != "mappo")
         return "a training with \"" + algorithm + "\" is not shared between computers: PPO and MAPPO are";
-    if (!setup.plan.randomPerEnvironment)
+    if (!setup.plan.randomPerEnvironment && !keyToCome)
         return "the environments share one random generator: the result would depend on who plays them. Add \"random\": \"per_environment\" at "
                "the top of " + file;
     return {};
@@ -3697,15 +3712,6 @@ double Quantile(std::vector<double> values, double share)
     return values[std::min(values.size() - 1, rank == 0 ? 0 : rank - 1)];
 }
 
-/** @brief Median of `values`: the mean of the two middle ones when their number is even. */
-double Median(std::vector<double> values)
-{
-    if (values.empty()) return 0.0;
-    std::sort(values.begin(), values.end());
-    std::size_t const middle = values.size() / 2;
-    return values.size() % 2 == 1 ? values[middle] : 0.5 * (values[middle - 1] + values[middle]);
-}
-
 /**
  * @brief A project copied as sweep and tune copy it (tools::CopyProject: without its
  *        checkpoints, hidden folders and build trees) into a folder of its own, removed at the
@@ -3714,7 +3720,8 @@ double Median(std::vector<double> values)
 class ProjectCopy final
 {
 public:
-    explicit ProjectCopy(fs::path const& project)
+    /** @param notes Told what is not copied. */
+    explicit ProjectCopy(fs::path const& project, std::ostream& notes = std::cout)
     {
         if (!fs::is_directory(project)) throw std::runtime_error("no project folder at " + project.string());
         std::random_device entropy;
@@ -3725,7 +3732,7 @@ public:
         {
             // The runs of the project stay where they are: the bench starts from nothing.
             tools::PackedProject const copy = tools::CopyProject(project, folder_);
-            std::cout << copy.notes << std::flush;
+            notes << copy.notes << std::flush;
             project_ = copy.loaded.root;
         }
         catch (...)
@@ -3805,6 +3812,95 @@ BenchLatency TimeDecisions(Actor& actor, StepSignals& signals, std::vector<Bench
     return latency;
 }
 
+/** @brief The seed of a fresh training run that does not draw its own. */
+std::uint64_t BenchSeed(RunSetup const& setup) { return setup.profile ? setup.profile->trainingSeed : setup.settings.seed + 1; }
+
+/** @brief The stage a new training of this project starts with; nothing without a curriculum. */
+std::optional<StageToPlay> FirstStage(RunSetup const& setup, Options const& options)
+{
+    if (!setup.project.RunsCommonCurriculum()) return std::nullopt;
+    runtime::CurriculumEngine const curriculum(
+        SelectedCurriculumPlan(runtime::LoadOrchestrationPlan(setup.project.root / setup.project.externalCurriculum), options));
+    return StageToPlay{curriculum.ActiveStageName(), curriculum.StagePayload()};
+}
+
+#if PPOSTUDIO_DISTRIBUTED
+/** @brief A new learner of `setup`, on the threads asked for. */
+std::unique_ptr<Trainee> MeasuredTrainee(RunSetup const& setup, Options const& options)
+{
+    std::unique_ptr<Trainee> trainee = CreateTrainee(setup);
+    RequireEnvironments(setup, *trainee);
+    RequireCollectionApart(setup);
+    (void)GiveUpdateThreads(*trainee, options);
+    return trainee;
+}
+
+/** @brief bench --computers: the same training by one computer, then by one more each time. */
+int BenchShared(RunSetup const& setup, Options const& options)
+{
+    if (std::string const reason = WhyNotShared(setup); !reason.empty()) throw UsageError("--computers: " + reason + ".");
+    std::unique_ptr<Trainee> const trainee = MeasuredTrainee(setup, options);
+    tools::BenchComputers({setup, *trainee, BenchSeed(setup), FirstStage(setup, options), CollectionThreads(setup, options)},
+        options.updates.value_or(DefaultBenchUpdates), options.json,
+        {[](std::string const& line) { std::cout << line << std::endl; }, &tools::StopSignals::Requested});
+    return 0;
+}
+
+/** @brief Gives a copy of a project the key that sharing needs, to measure what it would do. */
+void AddRandomKey(schema::Project const& copy)
+{
+    std::ifstream file(copy.Training(), std::ios::binary);
+    auto training = file ? nlohmann::ordered_json::parse(file) : nlohmann::ordered_json{{"schema", "ppokit.train/1"}};
+    file.close();
+    training["random"] = "per_environment";
+    tools::WriteText(copy.Training(), training.dump(2) + "\n", "training settings");
+}
+
+/** @brief computers estimate: what the other computers would bring to a training of this project, measured on a copy. */
+int Estimate(Options options)
+{
+    tools::RequireBuilt(schema::LoadProject(options.project));
+    tools::StopSignals const stopSignals("Stopping the estimate (Ctrl+C again to kill)...\n");
+    tools::ComputersEstimate estimate;
+    try
+    {
+        // With --json, only the answer goes to the standard output.
+        std::ostream& notes = options.answerJson ? std::cerr : std::cout;
+        ProjectCopy const copy(options.project, notes);
+        options.project = copy.Project();
+        auto setup = std::make_unique<RunSetup const>(Prepare(options));
+        estimate.refused = WhyNotShared(*setup, true);
+        if (estimate.refused.empty())
+        {
+            bool const lacksKey = !setup->plan.randomPerEnvironment;
+            if (lacksKey)
+            {
+                AddRandomKey(setup->project);
+                setup = std::make_unique<RunSetup const>(Prepare(options));
+            }
+            std::unique_ptr<Trainee> const trainee = MeasuredTrainee(*setup, options);
+            estimate = tools::EstimateComputers({*setup, *trainee, BenchSeed(*setup), FirstStage(*setup, options), CollectionThreads(*setup, options)},
+                {[&notes](std::string const& line) { notes << line << std::endl; }, &tools::StopSignals::Requested});
+            estimate.needsRandomKey = lacksKey;
+        }
+        else estimate.sentence = estimate.refused;
+    }
+    catch (RunStopped const&)
+    {
+        std::cerr << "Estimate stopped on request." << std::endl;
+        return 1;
+    }
+    if (options.answerJson) std::cout << tools::EstimateJson(estimate) << std::endl;
+    else
+    {
+        std::cout << estimate.sentence << std::endl;
+        if (estimate.needsRandomKey)
+            std::cout << "To share its training, add \"random\": \"per_environment\" at the top of its training settings." << std::endl;
+    }
+    return 0;
+}
+#endif
+
 /**
  * @brief bench: a fixed measure of the project's speed (collection, update, inference).
  * @details A new learner with the seed of training.json collects and updates `--updates`
@@ -3826,18 +3922,11 @@ int Bench(RunSetup const& setup, Options const& options, fs::path const& source)
     std::unique_ptr<Trainee> const trainee = CreateTrainee(setup);
     RequireEnvironments(setup, *trainee);
     std::size_t const updateThreads = GiveUpdateThreads(*trainee, options);
-    // The seed of a fresh training run that does not draw its own.
-    std::uint64_t const environmentSeed = setup.profile ? setup.profile->trainingSeed : setup.settings.seed + 1;
-    TrainingEnvironments environments(setup, environmentSeed, setup.environments, CollectionThreads(setup, options),
+    TrainingEnvironments environments(setup, BenchSeed(setup), setup.environments, CollectionThreads(setup, options),
         options.threads.value_or(0) == 0);
     environments.SetLearning(true);
     environments.ForgetTrainingStates();
-    if (project.RunsCommonCurriculum())
-    {
-        runtime::CurriculumEngine curriculum(
-            SelectedCurriculumPlan(runtime::LoadOrchestrationPlan(project.root / project.externalCurriculum), options));
-        environments.ApplyStage(curriculum.ActiveStageName(), curriculum.StagePayload());
-    }
+    if (std::optional<StageToPlay> const stage = FirstStage(setup, options)) environments.ApplyStage(stage->name, stage->payload);
     std::size_t const agents = setup.environment->Info().agentCapacity;
     bool const team = agents > 1;
     runtime::ObserverSet observers(setup.task, {}, agents, setup.settings.seed);
@@ -4016,9 +4105,20 @@ int main(int argc, char** argv)
             return tools::RunTool(argc, argv);
         }
 #if PPOSTUDIO_DISTRIBUTED
-        if (first == "computers") return tools::RunComputers(argc, argv);
+        std::string estimate = EstimateName;
+        if (first == "computers" && argc > 2 && argv[2] == std::string_view("estimate"))
+        {
+            // Its options are those of a command that opens a project.
+            argv[2] = estimate.data();
+            --argc;
+            ++argv;
+        }
+        else if (first == "computers") return tools::RunComputers(argc, argv);
 #endif
         Options options = ParseOptions(argc, argv);
+#if PPOSTUDIO_DISTRIBUTED
+        if (options.command == EstimateName) return Estimate(options);
+#endif
         if (options.command == "bench")
         {
             // Measured on a copy: the project keeps its checkpoints and journal untouched.
@@ -4033,6 +4133,7 @@ int main(int argc, char** argv)
             RunSetup const setup = Prepare(options);
             try
             {
+                if (options.computers) return BenchShared(setup, options);
                 return Bench(setup, options, source);
             }
             catch (RunStopped const&)

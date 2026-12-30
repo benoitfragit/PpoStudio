@@ -249,6 +249,34 @@ def accidents(root):
         LONG.train(project, 1)
 
 
+def measures(root):
+    """What the other computers would bring: foreseen, then timed, without a trace in the project."""
+    def run(project, *command):
+        result = subprocess.run([str(RUN), *command, "--project", str(project), "--threads", "1"], env=environment, capture_output=True, text=True, timeout=60)
+        check(result.returncode == 0 and not (project / "checkpoints").exists(), f"{command}: exit {result.returncode}\n{result.stdout}{result.stderr}")
+        return result.stdout
+
+    def estimate(project):
+        lines = run(project, "computers", "estimate", "--json").splitlines()
+        check(len(lines) == 1, f"one line and nothing else: {lines}")
+        return json.loads(lines[0])
+    project = CASES[0].project(root, "measured", key=False)
+    before = (project / "training.json").read_bytes()
+    with LoopbackComputers(RUN, WORKER, root / "measures", 1) as others:
+        environment = others.environment
+        found = estimate(project)
+        check(found["schema"] == "ppokit.computers-estimate/1" and found["needs_random_key"] and found["refused"] == "" and found["sentence"], f"{found}")
+        check(found["speedup"] > 0 and [computer["name"] for computer in found["computers"]] == ["This computer", "PC-1"], f"{found}")
+        check(sum(computer["environments"] for computer in found["computers"]) == CASES[0].ppo["environments"], f"{found}")
+        check((project / "training.json").read_bytes() == before, "the key is not added for the user")
+        measured = root / "bench.json"
+        run(CASES[0].project(root, "timed"), "bench", "--computers", "--updates", "1", "--json", str(measured))
+        rows = json.loads(measured.read_text())["measures"]
+        check(len(rows) == 2 and rows[0]["speedup"] == 1 and rows[0]["received_bytes"] == 0, f"alone, then with PC-1: {rows}")
+        (project / "training.json").write_text(json.dumps({"schema": "ppokit.train/1", "algorithm": "sac"}))
+        check("PPO and MAPPO are" in estimate(project)["refused"], "an algorithm that is not shared is refused")
+
+
 def refusals(root):
     def refused(project, words):
         result = subprocess.run([str(RUN), "train", "--project", str(project), "--computers"], capture_output=True, text=True, timeout=60)
@@ -271,6 +299,8 @@ def main():
         def step(name):
             print(f"{time.monotonic() - started:.1f} s: {name}", flush=True)
         refusals(root)
+        measures(root)
+        step("what other computers bring is foreseen and timed")
         for count in (1, 3):
             computers_change_nothing(root, count)
             step(f"{count + 1} computers give the bits of one")
