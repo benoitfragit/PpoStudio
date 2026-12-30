@@ -105,9 +105,14 @@
  */
 #include "actors.hpp"
 #include "campaign.hpp"
+#include "campaign_helpers.hpp"
 #include "campaign_player.hpp"
 #include "collection_training.hpp"
+#if PPOSTUDIO_DISTRIBUTED
+#include "campaign_server.hpp"
 #include "computers_command.hpp"
+#include "shared_campaigns.hpp"
+#endif
 #include "demonstration_tools.hpp"
 #include "improve_tools.hpp"
 #include "ppokit_run_tools.hpp"
@@ -276,6 +281,8 @@ struct Options final
     fs::path improveSettings;
     /** @brief train, bench: threads that step the environments; train, eval: threads that play the campaigns (--threads N); nothing or 0 for "auto". */
     std::optional<std::size_t> threads;
+    /** @brief eval: share the work with the computers added (--computers). */
+    bool computers = false;
     /** @brief eval: record the world frames of the campaign's episodes beside its report (--replay). */
     bool replay = false;
     /** @brief train: updates between two snapshots of the learning history (--history-every N); 0 keeps none. */
@@ -298,6 +305,11 @@ struct Options final
 
 /** @brief timeline: episodes of each snapshot's campaign recorded in its replay, when --episodes does not say. */
 constexpr std::uint64_t DefaultTimelineEpisodes = 1;
+
+#if PPOSTUDIO_DISTRIBUTED
+/** @brief What an evaluation shared with other computers prints on standard error when the first stop signal arrives. */
+constexpr char EvaluationStopNotice[] = "Stopping the evaluation (Ctrl+C again to kill)...\n";
+#endif
 
 /** @brief Exit code of a training that never passed its --until-passed suite, or an evaluation that failed. */
 constexpr int NotPassedExitCode = 3;
@@ -346,6 +358,8 @@ enum CommandSet : unsigned
     BenchCommand = 32U,
     DemonstrateCommand = 64U,
     ImproveCommand = 128U,
+    /** @brief Started by ppokit-worker for another computer, never by a user: no help mentions it. */
+    ServeEpisodesCommand = 256U,
 };
 
 struct CommandName final
@@ -356,7 +370,11 @@ struct CommandName final
 
 constexpr CommandName Commands[] = {{"train", TrainCommand}, {"eval", EvalCommand}, {"play", PlayCommand},
     {"timeline", TimelineCommand}, {"transfer", TransferCommand}, {"bench", BenchCommand},
-    {"demonstrate", DemonstrateCommand}, {"improve", ImproveCommand}};
+    {"demonstrate", DemonstrateCommand}, {"improve", ImproveCommand},
+#if PPOSTUDIO_DISTRIBUTED
+    {"serve-episodes", ServeEpisodesCommand},
+#endif
+};
 
 struct OptionScope final
 {
@@ -368,10 +386,11 @@ struct OptionScope final
 /** @brief Every option of ParseOptions and the commands it applies to. */
 constexpr OptionScope OptionScopes[] = {
     {"--project", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | TransferCommand | BenchCommand
-            | DemonstrateCommand | ImproveCommand},
+            | DemonstrateCommand | ImproveCommand | ServeEpisodesCommand},
     {"--control", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | DemonstrateCommand | ImproveCommand},
     {"--updates", TrainCommand | BenchCommand},
-    {"--threads", TrainCommand | EvalCommand | BenchCommand},
+    {"--threads", TrainCommand | EvalCommand | BenchCommand | ServeEpisodesCommand},
+    {"--computers", EvalCommand},
     {"--until-update", TrainCommand},
     {"--save-every", TrainCommand},
     {"--fresh", TrainCommand},
@@ -484,6 +503,10 @@ Options ParseOptions(int argc, char** argv)
         else if (argument == "--teacher")
         {
             options.teacher = true;
+        }
+        else if (argument == "--computers")
+        {
+            options.computers = true;
         }
         else if (argument == "--replay")
         {
@@ -696,6 +719,9 @@ Options ParseOptions(int argc, char** argv)
     if (options.model == "BEST") options.best = true;
     if (options.command == "transfer" && options.from.empty())
         throw UsageError("transfer takes --from FILE");
+#if !PPOSTUDIO_DISTRIBUTED
+    if (options.computers) throw UsageError("--computers: this PPOStudio was built without the work on several computers");
+#endif
     if (options.xray && options.command == "eval" && !options.replay)
         throw UsageError("--xray goes with --replay: the X-ray is recorded beside the replay");
     if (!options.reportFile.empty() && (options.suite.empty() || options.replay))
@@ -748,7 +774,7 @@ void PrintUsage(std::ostream& stream)
               "                 [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage] [--restart-curriculum]\n"
               "ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--environment-state FILE]\n"
               "                 [--curriculum-stage NAME] [--replay [--xray] | --report-file NEW_FILE] [--teacher] [--opponent FILE]\n"
-              "                 [--threads auto|N]\n"
+              "                 [--threads auto|N] [--computers]\n"
               "ppokit-run play  --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE]\n"
               "                 [--realtime [--step-seconds S]] [--curriculum-stage NAME] [--teacher]\n"
               "ppokit-run demonstrate --project DIR [--episodes N] [--seed S] [--name NAME] [--best | --model ROLE | --policy FILE] [--reward-weights FILE]\n"
@@ -1200,6 +1226,14 @@ struct CampaignOutcome final
     bool trainingStageChanged = false;
 };
 
+/** @brief The campaign played with `helpers`, or by this computer alone when it is null. */
+CampaignResult PlayWith(CampaignHelpers* helpers, Campaign const& campaign, CampaignFiles const& files,
+    CampaignPlayers const& players, std::size_t threads, PlayControl& control)
+{
+    if (helpers != nullptr) return helpers->Play(campaign, files, players, threads, control);
+    return PlayCampaign(campaign, players, threads, control);
+}
+
 /**
  * @brief Evaluate the just-published generation with its own actor, environment state and weights,
  *        and report each result to the common curriculum engine.
@@ -1208,6 +1242,7 @@ struct CampaignOutcome final
  * run interrupted at any point plays the others again and counts none twice.
  * @param due Suites to play (DueCampaigns, or CampaignsToResume).
  * @param resumed The campaigns of an interrupted run: it may have recorded a result already.
+ * @param helpers Who plays them with this computer; null: nobody.
  * @return Whether the requested suite or the common curriculum ended training, and whether a
  *         promotion changed the stage of the training environments (the caller then abandons
  *         the episodes in progress).
@@ -1215,7 +1250,7 @@ struct CampaignOutcome final
 CampaignOutcome RunDueCampaigns(RunSetup const& setup, Options const& options, std::uint64_t updates,
     std::vector<std::string> due, bool resumed,
     TrainedEnvironments& training, runtime::ObserverSet& observers, runtime::RunLogWriter& journal,
-    ipc::Worker* control, runtime::CurriculumEngine* curriculum, PausedCurriculum const* paused)
+    ipc::Worker* control, runtime::CurriculumEngine* curriculum, PausedCurriculum const* paused, CampaignHelpers* helpers)
 {
     auto const generation = runtime::VerifyPublication(setup.project);
     if (!generation || generation->update != updates)
@@ -1240,8 +1275,8 @@ CampaignOutcome RunDueCampaigns(RunSetup const& setup, Options const& options, s
         CampaignPlayers players{*actor, observers};
         players.another = [&] { return CampaignSeat{OpenActor(setup, file, generation->policyDigest), {}}; };
         ProcessControl playing(control);
-        auto report = PlayCampaign({setup, suite, generation->state, generation->rewardWeights, evaluationContext},
-            players, options.threads.value_or(0), playing).report;
+        auto report = PlayWith(helpers, {setup, suite, generation->state, generation->rewardWeights, evaluationContext},
+            {file, generation->policyDigest, {}, {}}, players, options.threads.value_or(0), playing).report;
         report.policySha256 = generation->policyDigest;
         // The BEST keeps the training checkpoint published with the policy: networks and optimizers.
         eval::BestCandidate const candidate{file, setup.project.LatestCheckpoint(), generation->trainingDigest};
@@ -2362,7 +2397,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         try
         {
             outcome = RunDueCampaigns(setup, options, updates, due, resumed, environments, *observers, journal, control,
-                curriculum ? &*curriculum : nullptr, pausedCurriculum ? &*pausedCurriculum : nullptr);
+                curriculum ? &*curriculum : nullptr, pausedCurriculum ? &*pausedCurriculum : nullptr, nullptr);
         }
         catch (RunStopped const&)
         {
@@ -3142,6 +3177,17 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
         return opened;
     };
     std::unique_ptr<tools::Opponent> const opponent = openOpponent();
+    std::unique_ptr<CampaignHelpers> helpers;
+#if PPOSTUDIO_DISTRIBUTED
+    // Caught so that a stop also removes the copy of the project that was sent.
+    std::optional<tools::StopSignals> stopSignals;
+    if (options.computers)
+    {
+        stopSignals.emplace(EvaluationStopNotice);
+        helpers = std::make_unique<EvaluationComputers>(setup.project.root,
+            distributed::ProgressListener{[](std::string const& line) { std::cout << line << std::endl; }, &tools::StopSignals::Requested});
+    }
+#endif
     bool passed = true;
     for (eval::EvaluationSuite const& suite : setup.suites)
     {
@@ -3169,10 +3215,11 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
             players.another = [&] { return CampaignSeat{OpenActor(setup, selected.file, selected.digest), openOpponent()}; };
         Campaign const campaign{setup, suite, selected.state, selected.weights, stage};
         std::string const alone = WhyOneThread(campaign, players);
-        if (options.threads.value_or(1) > 1 && !alone.empty())
+        if (!helpers && options.threads.value_or(1) > 1 && !alone.empty())
             std::cout << "One thread plays the suite '" << suite.name << "': " << alone << "." << std::endl;
         ProcessControl playing(control);
-        CampaignResult played = PlayCampaign(campaign, players, options.threads.value_or(0), playing);
+        CampaignResult played = PlayWith(helpers.get(), campaign, {selected.file, selected.digest, opponentFile, opponentDigest},
+            players, options.threads.value_or(0), playing);
         auto& report = played.report;
         context["effective_environment_state"] = played.context.environmentState;
         context["reward_weights"] = played.context.rewardWeights;
@@ -3955,6 +4002,14 @@ int main(int argc, char** argv)
                 return 0;
             }
         }
+#if PPOSTUDIO_DISTRIBUTED
+        if (options.command == "serve-episodes")
+        {
+            // First of all: what is printed from here on is no message.
+            distributed::ProgramMessages messages;
+            return ServeEpisodes(Prepare(options), options.threads.value_or(1), messages);
+        }
+#endif
         if (!options.controlEndpoint.empty())
             control = std::make_unique<ipc::Worker>(options.controlEndpoint, options.command == "train");
         RunSetup const setup = Prepare(options);

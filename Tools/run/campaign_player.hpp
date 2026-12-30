@@ -179,11 +179,17 @@ std::string WhyOneThread(Campaign const& campaign, CampaignPlayers const& player
 std::vector<SeedGroupResult> PlaySeedGroups(Campaign const& campaign, std::vector<std::size_t> const& groups,
     CampaignPlayers const& players, std::size_t threads, PlayControl& control);
 
+/** @brief Whether `group` holds every episode of its seed, with the metrics of the suite. */
+bool HoldsItsEpisodes(eval::EvaluationSuite const& suite, SeedGroupResult const& group);
+
 /**
  * @brief The report of a campaign from the results of its groups, whatever their order.
  * @throws std::runtime_error naming a group that is missing, given twice, unknown to the suite or not whole.
  */
 CampaignResult AssembleCampaign(eval::EvaluationSuite const& suite, std::vector<SeedGroupResult> groups);
+
+/** @brief The same for a campaign played at a stage of a curriculum, which its report names. */
+CampaignResult AssembleCampaign(Campaign const& campaign, std::vector<SeedGroupResult> groups);
 
 /** @brief Plays a whole campaign: PlaySeedGroups on every group, then AssembleCampaign. */
 CampaignResult PlayCampaign(Campaign const& campaign, CampaignPlayers const& players, std::size_t threads,
