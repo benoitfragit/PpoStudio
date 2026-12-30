@@ -59,6 +59,8 @@ public:
      * @return True from the first signal on.
      */
     static bool Requested() noexcept;
+    /** @brief The number of that signal, for who ends the process as it would have done; 0 before. */
+    static int Signal() noexcept;
 };
 
 /**

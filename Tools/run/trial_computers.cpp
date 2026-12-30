@@ -134,7 +134,7 @@ private:
 } // namespace
 
 TrialComputers::TrialComputers(std::filesystem::path const& base, distributed::ProgressListener const& listener)
-    : session_(base, listener), helpers_(session_.Gather(ComputersSession::Patience))
+    : session_(base, listener), folder_(session_.Folder()), helpers_(session_.Gather(ComputersSession::Patience))
 {
     if (!helpers_.empty()) known_ = std::make_unique<KnownFiles>(session_.Packed().folder);
 }

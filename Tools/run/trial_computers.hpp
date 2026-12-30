@@ -7,6 +7,7 @@
 #pragma once
 
 #include "computers_session.hpp"
+#include "removed_on_stop.hpp"
 #include "trial_sharing.hpp"
 #include "ppokit/distributed/folder_transfer.hpp"
 
@@ -34,6 +35,8 @@ public:
 
 private:
     ComputersSession session_;
+    /** @brief Ctrl+C ends a sweep or a search at once, wherever it is. */
+    RemovedOnStop folder_;
     /** @brief One that was lost keeps its place, without a computer. */
     std::vector<Helper> helpers_;
     std::unique_ptr<distributed::KnownFiles> known_;

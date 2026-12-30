@@ -9,13 +9,15 @@ PROJECT is examples/duel/project, whose libraries are built.
 from pathlib import Path
 import contextlib
 import json
+import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 
-from loopback_computers import LoopbackComputers
+from loopback_computers import LoopbackComputers, await_that
 
 runner, worker, example = (Path(argument).resolve() for argument in sys.argv[1:4])
 part = sys.argv[4] if len(sys.argv) > 4 else ""
@@ -174,6 +176,19 @@ def trials(shared, folder):
         # The libraries that the build of this computer knows went to the other ones with the project.
         others = {path for path in set(files[0]) ^ set(files[1]) if Path(path).suffix not in (".so", ".dll")}
         check(not others, f"other files for {run}: {others}")
+
+    if os.name != "nt":
+        # Ctrl+C ends a sweep at once, and leaves no copy of the project among the temporary files.
+        (folder / "temporary").mkdir()
+        spec_file = elsewhere.parent / "stopped.json"
+        spec_file.write_text(json.dumps(spec))
+        stopped = subprocess.Popen([runner, "sweep", "--project", elsewhere, "--spec", spec_file, "--computers"], stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, env=dict(shared.environment, TMPDIR=str(folder / "temporary")))
+        copies = lambda: list((folder / "temporary").glob("ppokit-computers-*/project/*"))
+        await_that(copies, "the project is copied")
+        stopped.send_signal(signal.SIGINT)
+        check(stopped.wait(timeout=30) == -signal.SIGINT, "Ctrl+C ends a sweep")
+        check(not list((folder / "temporary").iterdir()), "a sweep that was stopped leaves its copy of the project")
 
     search = ("--budget-updates", "9", "--seeds", "2", "--suite", "many", "--rank-by", "win.rate")
     tune = subprocess.Popen([runner, "tune", "--project", here, *search, "--parallel", "2"], env=shared.environment,
