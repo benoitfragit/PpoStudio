@@ -57,6 +57,9 @@ struct ProgramFailure final
     std::string text;
 };
 
+/** @brief The last refusal ppokit-run wrote, without its name; empty when it wrote none. */
+std::string LastRefusal(std::vector<std::string> const& lines);
+
 /**
  * @brief The reason a file reader gave, without the internal code of the JSON library
  *        ("[json.exception.parse_error.101] "): what remains says where the file is wrong.

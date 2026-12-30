@@ -12,10 +12,15 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
 namespace ppokit::studio {
+/** @brief Column of the values of the panel, in font sizes. */
+inline constexpr float LaunchValueColumnInEms = 11.F;
+
 struct LaunchSettings final
 {
     enum class Start { Project, Resume, Fresh };
@@ -70,9 +75,10 @@ struct LaunchSettings final
      * @param runnerOptions True when the project is run by ppokit-run: the panel then offers
      *        the training start, the update budget and the policy of each command. A project
      *        with its own program only has the stop timeout.
+     * @param computers Draws the line of the other computers, after the common choices; nothing without it.
      */
     void Draw(schema::Project const& project, std::vector<schema::PolicyReference> const& references,
-        bool runnerOptions, std::vector<std::filesystem::path> const& programs = {});
+        bool runnerOptions, std::vector<std::filesystem::path> const& programs = {}, std::function<void()> const& computers = {});
 
     /** @brief Shows or hides the choices rarely needed, as a click on their link does. */
     void SetAdvancedShown(bool shown) noexcept { advancedShown_ = shown; }
@@ -95,7 +101,7 @@ private:
     void DrawTeamDiagnostics();
     /** @brief Choices that become ppokit-run arguments: training start, budget, policies. */
     void DrawRunnerOptions(schema::Project const& project, std::vector<schema::PolicyReference> const& references,
-        std::vector<std::filesystem::path> const& programs);
+        std::vector<std::filesystem::path> const& programs, std::function<void()> const& computers);
     /** @brief Whether the choices rarely needed are shown. */
     bool advancedShown_ = false;
     void DrawStopTimeout();

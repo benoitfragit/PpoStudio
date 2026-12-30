@@ -18,6 +18,7 @@
 #pragma once
 
 #include "evaluation_view.hpp"
+#include "computers_panel.hpp"
 #include "export_panel.hpp"
 #include "graph_editor_view.hpp"
 #include "overview_view.hpp"
@@ -331,6 +332,8 @@ public:
     TimeMachineView& TimeMachine() noexcept { return timeMachine_; }
     /** @brief The choices of the next launches ("Keep learning history", the training start...). */
     LaunchSettings& Launching() noexcept { return launchSettings_; }
+    /** @brief "Computers" of the launch settings. */
+    ComputersPanel& Computers() noexcept { return computers_; }
 
 private:
     /** @brief Reads the files of the project and builds the views that are not built yet; the problems go to openIssues_. */
@@ -410,6 +413,15 @@ private:
     /** @brief What keeps the algorithm from training, one line per problem; empty when nothing does. */
     std::string UnreadyText() const;
     void DrawLaunchActions();
+    /** @brief The line "Computers" of the launch settings, and what it asks. */
+    void DrawComputers();
+    /** @brief Whether the algorithm of the project shares its trainings: PPO and MAPPO. */
+    bool AlgorithmShares() const;
+    /**
+     * @brief Adds `--computers` to a command of ppokit-run that the other computers enabled can share.
+     * @return What to add to the status: a training that cannot be shared yet runs here. Empty otherwise.
+     */
+    std::string ShareWithComputers(std::vector<std::string>& arguments);
     /** @brief Width of DrawLaunchActions. */
     float LaunchActionsWidth() const;
     /** @brief Pause or Resume, then Stop: the actions of a program that runs. */
@@ -724,6 +736,7 @@ private:
     std::string projectError_;
     ScenarioView scenario_;
     LaunchSettings launchSettings_;
+    ComputersPanel computers_;
     /** @brief The Time machine page: it reads the checkpoints folder, which a reload does not move. */
     TimeMachineView timeMachine_;
     /** @brief Why the viewer cannot open a replay (no viewer, no Visualiseur); empty when it can. And when it was checked. */

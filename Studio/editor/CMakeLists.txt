@@ -5,6 +5,8 @@ add_library(ppokit_editor STATIC
     project/recent_projects.cpp
     project/process.cpp
     project/export_session.cpp
+    project/computers.cpp
+    project/computers_session.cpp
     project/console_lines.cpp
     project/file_texts.cpp
     project/loaded_model.cpp

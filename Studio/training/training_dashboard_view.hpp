@@ -31,6 +31,7 @@
 
 #include "assistant_xray.hpp"
 
+#include "ppokit/editor/computers.hpp"
 #include "ppokit/editor/learning_guide.hpp"
 #include "ppokit/editor/live_weights.hpp"
 #include "ppokit/editor/probe_series.hpp"
@@ -170,6 +171,8 @@ private:
     int TabFlags(Tab tab) const noexcept;
     /** @brief Where the run is, whether it still trains, the report and the "..." menu, then the journal error if any. */
     void DrawRunLine(std::string const& where);
+    /** @brief How the computers share the training in progress; nothing for a training of this one alone. */
+    void DrawComputers();
     /** @brief The "..." menu, rarely needed: Follow, Reload and the connection to a run of a terminal. */
     void DrawMoreMenu();
     /** @brief "starting", "training", "ended" or "stopped or paused". */
@@ -223,6 +226,7 @@ private:
 
     std::filesystem::path path_;
     std::filesystem::path checkpoints_;
+    editor::ComputersStatusFile computers_{checkpoints_};
     std::optional<schema::Project> project_;
     std::vector<std::string> findings_;
     std::string auditText_;
