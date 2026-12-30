@@ -47,6 +47,42 @@ The exit code is 0 when it is done, and the error output says what to do otherwi
 Only `ppokit-run` listens for connections, on the main computer: let it through the firewall, on private networks, in TCP and UDP, ports
 47810 to 47813. Four main programs can use the others at the same time; Studio takes one of these ports while it watches them.
 
+## Using them
+
+| Command | With `--computers` |
+|---|---|
+| `train` | the environments are shared between this computer and the others; learning stays here |
+| `eval`, and the evaluations of a training | the episodes are shared |
+| `sweep`, `tune` | whole trials are shared |
+| `bench` | measures one computer, then each number of computers |
+
+Without the option, nothing is sent and nothing listens. With it and no computer there, the command says so and works alone.
+Training needs `"random": "per_environment"` in `training.json`, so that the result does not depend on who plays what.
+
+`ppokit-run computers estimate --project DIR [--json]` plays a little on each computer and says, before a training, what they bring.
+With `--json`, one line:
+
+```json
+{"schema": "ppokit.computers-estimate/1", "speedup": 1.6, "sentence": "With PC-Salon: about 1.6x faster.",
+ "needs_random_key": false, "refused": "", "computers": [{"id": "", "name": "This computer", "this": true, "environments": 8}]}
+```
+
+`refused` says why this project cannot be shared (its algorithm, no computer), and is empty otherwise.
+
+## `checkpoints/computers.json`: `ppokit.computers-status/1`
+
+Written again after each update of a shared training, and when a computer comes or goes; removed when a training starts without other computers.
+
+```json
+{"schema": "ppokit.computers-status/1", "update": 12, "speedup": 1.6, "message": "",
+ "computers": [{"id": "", "name": "This computer", "this": true, "state": "working", "threads": 4, "environments": 8,
+                "collect_seconds": 11.2, "network_seconds": 0.0, "wait_seconds": 0.4,
+                "sent_bytes": 0, "received_bytes": 0, "latency_ms": 0.0}]}
+```
+
+`state`: `working`, `lost`, or `idle` when it brings nothing here. `message`: the last thing that happened, what was done and what
+the user can do; empty when all is well. `wait_seconds`: how long this computer waited for the slowest one.
+
 ## Where things are kept
 
 | File | Contents |
