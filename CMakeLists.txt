@@ -7,6 +7,7 @@ option(PPOSTUDIO_BUILD_DESKTOP "Build the desktop programs (ppokit-studio, ppoki
 option(PPOSTUDIO_BUILD_TESTS "Build the unit and integration tests (CTest)" OFF)
 option(PPOSTUDIO_BUILD_FUZZERS "Build ppokit-fuzz, with the tests: libFuzzer, so Clang (docs/reference/fuzzing.md)" OFF)
 option(PPOSTUDIO_BUILD_GAMES "Build the mini-games (examples/): environment DLLs trained by ppokit-run" ON)
+option(PPOSTUDIO_BUILD_DISTRIBUTED "Build ppokit-worker and the work on several computers (Distributed/, libsodium)" ON)
 option(PPOSTUDIO_BUILD_DOCS "Build the HTML documentation (Doxygen), installed in share/doc/PPOStudio/html" OFF)
 set(PPOSTUDIO_PPOTRIAL_DIR "" CACHE PATH
     "Optional PPOTrial checkout: the studio tests then also open its shipped projects")
@@ -39,6 +40,10 @@ find_package(Threads REQUIRED)
 include(PPOKit/cmake/PPOKitTask.cmake)
 add_subdirectory(PPOKit)
 add_subdirectory(Studio studio)
+# Before Tools: ppokit-run links it when it is there.
+if (PPOSTUDIO_BUILD_DISTRIBUTED)
+    add_subdirectory(Distributed)
+endif()
 add_subdirectory(Tools)
 if (PPOSTUDIO_BUILD_DESKTOP)
     add_subdirectory(Viewer viewer)

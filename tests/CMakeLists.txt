@@ -19,6 +19,10 @@ foreach(product PPOKit Studio Tools Viewer)
     add_subdirectory("${PROJECT_SOURCE_DIR}/${product}/tests" "${product}")
 endforeach()
 
+if (PPOSTUDIO_BUILD_DISTRIBUTED)
+    add_subdirectory("${PROJECT_SOURCE_DIR}/Distributed/tests" Distributed)
+endif()
+
 add_executable(PPOKitCompetitionTests competition.cpp)
 add_test(NAME PPOKitCompetitionTests COMMAND PPOKitCompetitionTests)
 if (Python3_FOUND AND TARGET duel_environment)

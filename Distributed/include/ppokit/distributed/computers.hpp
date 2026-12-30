@@ -12,6 +12,8 @@
  */
 #pragma once
 
+#include "ppokit/distributed/bytes.hpp"
+
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -23,8 +25,6 @@
 #include <vector>
 
 namespace ppokit::distributed {
-
-using Bytes = std::vector<std::uint8_t>;
 
 /** @brief A computer went away, or stopped answering: its work is to be given to another. */
 class ComputerLost final : public std::runtime_error
@@ -72,7 +72,10 @@ class RemoteProgram
 public:
     /** @brief Kills the program if it still runs. */
     virtual ~RemoteProgram() = default;
-    /** @throws ComputerLost */
+    /**
+     * @brief Sends a message of at most MaximumProgramMessage bytes; returns once it is on its way.
+     * @throws ComputerLost; std::length_error for a longer message.
+     */
     virtual void Send(Bytes const& message) = 0;
     /**
      * @brief The next message of the program; nothing when `patience` ran out first.
@@ -102,8 +105,11 @@ public:
     virtual std::string Offer(std::filesystem::path const& folder, std::filesystem::path const& project,
         std::string const& name) = 0;
     /**
-     * @brief Starts `ppokit-run command --project <project> arguments...` there.
-     * @details Only the commands made for this (serve-episodes, serve-collection, serve-trial) are accepted.
+     * @brief Starts `ppokit-run command --project <project> --threads <Threads()> arguments...` there.
+     * @details Only the commands made for this (serve-episodes, serve-collection, serve-trial) are accepted, one
+     * program at a time: starting one ends the former. The other computer writes `--project` and `--threads`
+     * itself, so `arguments` holds neither. The program talks through distributed::ProgramMessages.
+     * @throws ComputerRefused, with what to do; ComputerLost
      */
     virtual std::unique_ptr<RemoteProgram> Start(std::string const& project, std::string const& command,
         std::vector<std::string> const& arguments) = 0;
