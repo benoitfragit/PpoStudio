@@ -3,6 +3,7 @@
 # Third-party dependencies of PPOStudio, fetched at configure time and pinned.
 #
 #   Always:  nlohmann_json (MIT).
+#   Several computers (PPOSTUDIO_BUILD_DISTRIBUTED): libsodium (ISC), used by one source file of Distributed/protection.
 #   Tests:   rl_tools (MIT, header-only, CPU backend), the reference the learner is compared with.
 #   Desktop: Dear ImGui (MIT), ImPlot (MIT), imnodes (MIT), raylib (zlib, with GLFW: zlib), rlImGui (zlib).
 #
@@ -29,6 +30,20 @@ set(JSON_Install ON CACHE BOOL "Install nlohmann_json with PPOStudio" FORCE)
 FetchContent_Declare(json GIT_REPOSITORY https://github.com/nlohmann/json.git GIT_TAG v3.12.0 GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(json)
 ppostudio_record_license(nlohmann_json "${json_SOURCE_DIR}/LICENSE.MIT")
+
+# --- libsodium: the secrecy of what two computers say to each other ---------------
+if (PPOSTUDIO_BUILD_DISTRIBUTED)
+    # The archive of the release, whose minisign signature was checked with the key of its author when it was chosen.
+    # SOURCE_SUBDIR: see rl_tools.
+    FetchContent_Declare(sodium
+        URL https://github.com/jedisct1/libsodium/releases/download/1.0.22-RELEASE/libsodium-1.0.22.tar.gz
+        URL_HASH SHA256=adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349
+        SOURCE_SUBDIR sources-only)
+    FetchContent_MakeAvailable(sodium)
+    include("${CMAKE_CURRENT_LIST_DIR}/Libsodium.cmake")
+    ppostudio_add_libsodium("${sodium_SOURCE_DIR}")
+    ppostudio_record_license(libsodium "${sodium_SOURCE_DIR}/LICENSE")
+endif()
 
 # --- rl_tools: PPOKitBackendLearnerTests only, never installed -------------------
 if (PPOSTUDIO_BUILD_TESTS)

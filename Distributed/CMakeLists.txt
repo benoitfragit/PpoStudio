@@ -12,3 +12,6 @@ function(ppokit_distributed_module name)
 endfunction()
 
 ppokit_distributed_module(scheduling scheduling/work_queue.cpp scheduling/environment_shares.cpp)
+
+ppokit_distributed_module(protection protection/pairing_code.cpp protection/sodium_protection.cpp)
+target_link_libraries(ppokit_distributed_protection PRIVATE ppostudio_sodium)

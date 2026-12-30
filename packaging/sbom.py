@@ -24,6 +24,7 @@ NOTICES = "Files of its copy bundled in {}, which carry their notices. See THIRD
 # FetchContent name: (name, supplier, licence, copyright). rltools serves the tests: no package holds it.
 FETCHED = {
     "json": ("nlohmann/json", "Person: Niels Lohmann", "MIT", "Copyright (c) 2013-2025 Niels Lohmann"),
+    "sodium": ("libsodium", "Person: Frank Denis", "ISC", "Copyright (c) 2013-2026 Frank Denis"),
     "imgui": ("Dear ImGui", "Person: Omar Cornut", "MIT", "Copyright (c) 2014-2025 Omar Cornut"),
     "implot": ("ImPlot", "Person: Evan Pezent", "MIT", "Copyright (c) 2020 Evan Pezent"),
     "imnodes": ("imnodes", "Person: Johann Muszynski", "MIT", "Copyright (c) 2019 Johann Muszynski"),
@@ -50,12 +51,17 @@ BUNDLED = [
 
 
 def fetched():
-    """The name, address and Git reference of each dependency."""
+    """The address and the version of each dependency: a Git repository and its tag, or the archive of a release."""
     text = (SOURCES / "cmake" / "Dependencies.cmake").read_text(encoding="utf-8")
     found = {}
     for block in re.findall(r"FetchContent_Declare\((.*?)\)\s*$", text, re.S | re.M):
         name = block.split()[0]
-        found[name] = (re.search(r"GIT_REPOSITORY\s+(\S+)", block).group(1), re.search(r"GIT_TAG\s+(\S+)", block).group(1))
+        archive = re.search(r"\sURL\s+(\S+/[a-z]+-([0-9.]+)\.tar\.gz)", block)
+        if archive:
+            found[name] = (archive.group(1), archive.group(2))
+        else:
+            address, tag = (re.search(rf"{key}\s+(\S+)", block).group(1) for key in ("GIT_REPOSITORY", "GIT_TAG"))
+            found[name] = (f"git+{address}@{tag}", tag)
     if set(found) != set(FETCHED) | NOT_SHIPPED:
         raise SystemExit(f"sbom.py does not describe the dependencies of cmake/Dependencies.cmake: {sorted(set(found) ^ (set(FETCHED) | NOT_SHIPPED))}")
     return found
@@ -96,14 +102,14 @@ def bill(product, system, arch, config, version):
     references = fetched()
     for key, (title, supplier, licence, text) in FETCHED.items():
         address, tag = references[key]
-        add(title, supplier, licence, text, identifier(key), re.sub(r"^v(?=\d)", "", tag), f"git+{address}@{tag}", main)
+        add(title, supplier, licence, text, identifier(key), re.sub(r"^v(?=\d)", "", tag), address, main)
     for title, supplier, licence, text, parent in BUNDLED:
-        host, tag = FETCHED[parent][0], references[parent][1]
-        add(title, supplier, licence, text, identifier(parent, title), f"copy in {host} {tag}", f"git+{references[parent][0]}@{tag}",
-            identifier(parent), NOTICES.format(host))
+        host, (address, tag) = FETCHED[parent][0], references[parent]
+        add(title, supplier, licence, text, identifier(parent, title), f"copy in {host} {tag}", address, identifier(parent),
+            NOTICES.format(host))
     if system == "windows":
         add("dirent", "Person: Kevlin Henney", "NOASSERTION", "Kevlin Henney", identifier("raylib", "dirent"), "copy in raylib 5.5",
-            f"git+{references['raylib'][0]}@{references['raylib'][1]}", identifier("raylib"), NOTICES.format("raylib"))
+            references["raylib"][0], identifier("raylib"), NOTICES.format("raylib"))
         if config == "release":
             add("Microsoft Visual C++ runtime", "Organization: Microsoft Corporation", "NOASSERTION", "Microsoft Corporation",
                 identifier("msvc-runtime"), "14 (Visual Studio 2022)", "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist",
