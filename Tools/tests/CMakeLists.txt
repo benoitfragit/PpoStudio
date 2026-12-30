@@ -8,6 +8,18 @@ add_executable(PPOKitStopRequestTests run/stop_request_tests.cpp "${PROJECT_SOUR
 target_include_directories(PPOKitStopRequestTests PRIVATE ${PROJECT_SOURCE_DIR}/Tools/run)
 target_compile_features(PPOKitStopRequestTests PRIVATE cxx_std_17)
 add_test(NAME PPOKitStopRequestTests COMMAND PPOKitStopRequestTests)
+# The campaigns on several threads, with the reach game and scripted policies.
+set(_run "${PROJECT_SOURCE_DIR}/Tools/run")
+add_executable(PPOKitCampaignPlayerTests run/campaign_player_tests.cpp "${_run}/campaign_player.cpp" "${_run}/campaign.cpp"
+    "${_run}/actors.cpp" "${_run}/opponents.cpp" "${_run}/training_state.cpp")
+target_link_libraries(PPOKitCampaignPlayerTests PRIVATE PPOKit::XrayProbe PPOKit::Network PPOKit::Live)
+add_dependencies(PPOKitCampaignPlayerTests generate_reach ppokit_graph_network reach_test_environment reach_serial_environment)
+target_compile_definitions(PPOKitCampaignPlayerTests PRIVATE
+    PPOKIT_REACH_DIR="${_ppokit_reach}"
+    PPOKIT_REACH_ENVIRONMENT="$<TARGET_FILE:reach_test_environment>"
+    PPOKIT_REACH_SERIAL_ENVIRONMENT="$<TARGET_FILE:reach_serial_environment>"
+    PPOKIT_SHARED_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>")
+add_test(NAME PPOKitCampaignPlayerTests COMMAND PPOKitCampaignPlayerTests)
 # The shadow against the network DLL (PPO: reach; MAPPO: team_graph and team_line_graph).
 add_executable(PPOKitXrayProbeTests run/xray_probe_tests.cpp)
 add_dependencies(PPOKitXrayProbeTests generate_reach)

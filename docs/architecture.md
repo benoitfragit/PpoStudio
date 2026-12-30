@@ -222,13 +222,16 @@ sequenceDiagram
 | the loop | `Train`, same file; `SingleTrainee` for one agent, `TeamTrainee` for a team |
 | the update | `Update` of the algorithm, [below](#inside-the-engine) |
 | the save | `PublishGeneration` in [publication.cpp](../PPOKit/src/runtime/publication.cpp) |
-| the evaluation and the BEST | `RunDueCampaigns` in the same `main.cpp`, then [best_store.cpp](../PPOKit/src/eval/best_store.cpp) |
+| the evaluation and the BEST | `RunDueCampaigns` in the same `main.cpp` and [campaign_player.hpp](../Tools/run/campaign_player.hpp), then [best_store.cpp](../PPOKit/src/eval/best_store.cpp) |
 
 - **A team updates inside its last recorded step.** Its library has no separate update call: `ppokit-run` then only reads the statistics.
 - **Pause, Stop and reward weights** travel from Studio to the run in UDP, on this computer only ([control.hpp](../PPOKit/engine/ppokit/ipc/control.hpp)).
   A training stops at the end of an update, after a save.
 - **Threads change the speed, never the result.** [StepPool](../PPOKit/engine/ppokit/runtime/step_pool.hpp) steps the games that allow it at the same time;
   [UpdateThreads](../PPOKit/engine/ppokit/runtime/update_threads.hpp) shares the large passes of an update. The random draws keep their order.
+  An evaluation shares its seeds the same way: each thread plays whole seeds with its own game and its own policy, and the report keeps the
+  order of the suite. One thread plays the suites that share one environment, the games that do not declare `parallelInstances`, the Python
+  games, and the campaigns that are recorded.
 
 ## Inside the engine
 

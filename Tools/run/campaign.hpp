@@ -2,26 +2,23 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file Tools/run/campaign.hpp
- * @brief Plays episodes without learning: one episode, or the campaign of an evaluation suite.
+ * @brief Plays one episode without learning; campaign_player.hpp plays the suites made of them.
+ * @details Knows neither the command line, nor Studio: what stops an episode is a PlayControl.
  */
 #pragma once
 
 #include "actors.hpp"
 #include "opponents.hpp"
+#include "play_control.hpp"
 #include "run_setup.hpp"
 #include "step_signals.hpp"
 #include "xray_probe.hpp"
 #include "ppokit/demonstrations/demonstrations.hpp"
-#include "ppokit/eval/evaluation.hpp"
-#include "ppokit/ipc/control.hpp"
 #include "ppokit/runtime/observers.hpp"
 #include "ppokit/runtime/step_end.hpp"
 #include "ppokit/view/replay.hpp"
-#include <nlohmann/json.hpp>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -43,18 +40,8 @@ struct Pace final
     double stepSeconds = 0.0;
 };
 
-/** @brief Safe cancellation of play or a campaign. Partial episodes are never reported or promoted. */
-struct RunStopped {};
-
-/**
- * @brief At a step of play or of a campaign: stops on a Studio stop, or on a stop signal of a
- *        training (StopSignals), which then needs no full campaign to be heard.
- * @throws RunStopped when a stop is requested.
- */
-void CheckPlaying(ipc::Worker* control);
-
 /** @brief Keep a stopped or paused real-time simulation responsive even with a long step interval. */
-void PaceStep(Pace const& pace, ipc::Worker* control);
+void PaceStep(Pace const& pace, PlayControl& control);
 
 /** @brief Where the world frames of an episode are recorded, and the episode's place in its campaign. */
 struct EpisodeRecording final
@@ -82,7 +69,7 @@ struct EpisodeRecording final
  * @throws std::runtime_error when the episode does not end within MaximumEvaluationSteps.
  */
 PlayedEpisode PlayEpisode(environment::Environment& environment, Actor& actor, StepSignals& signals,
-    runtime::ObserverSet& observers, Pace const& pace, ipc::Worker* control,
+    runtime::ObserverSet& observers, Pace const& pace, PlayControl& control,
     EpisodeRecording const& recording = EpisodeRecording{}, tools::Opponent* opponent = nullptr);
 
 /** @brief Apply weight overrides only after validating the full channel vector. */
@@ -97,22 +84,5 @@ struct CurriculumEvaluationContext final
     /** @brief Place of the stage in the curriculum, as reports record it. */
     std::size_t index = 0;
 };
-
-/**
- * @brief One campaign of `suite`: for each seed, an environment created with it; each episode
- *        starts with reset_evaluation (its place in the campaign) and reports its metrics.
- * @param trainingState The environment's training state the campaign is played at (the
- *        training run's, e.g. its curriculum level); nothing: as the environment starts.
- * @param recordedEpisodes Episodes of the campaign whose frames go to `replay`, from the
- *        first: the score covers the whole suite, the recording only these.
- * @param xray Decision X-ray of the recorded episodes (the probe never changes a signal);
- *        null: none. It follows the replay, so that its record i is replay frame i.
- */
-eval::EvaluationReport RunCampaign(RunSetup const& setup, eval::EvaluationSuite const& suite, Actor& actor,
-    runtime::ObserverSet& observers, std::optional<std::string> const& trainingState,
-    std::vector<double> const& weights, ipc::Worker* control, nlohmann::json* context = nullptr,
-    CurriculumEvaluationContext const* curriculum = nullptr, view::ReplayWriter* replay = nullptr,
-    std::uint64_t recordedEpisodes = std::numeric_limits<std::uint64_t>::max(), tools::XrayProbe* xray = nullptr,
-    tools::Opponent* opponent = nullptr);
 
 } // namespace ppokit::tools

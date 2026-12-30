@@ -197,7 +197,7 @@ void OptionsBelongToTheirCommands()
         "train --until-update 5 --threads auto --history-every 5 --history-keep 4 --probe-every 5 --save-every 5",
         "train --no-curriculum --reward-weights w.json", "train --curriculum c.json --curriculum-threshold 0.5",
         "train --restart-curriculum --curriculum-objective-layout l", "eval --best --suite s",
-        "eval --policy p --curriculum-stage s --environment-state e", "eval --model LATEST --suite s --replay --xray",
+        "eval --policy p --curriculum-stage s --environment-state e", "eval --model LATEST --suite s --replay --xray", "eval --suite s --threads 4", "eval --threads auto",
         "play --episodes 1000000 --realtime --step-seconds 0.2 --model LATEST --suite s", "play --best --suite s",
         "timeline --suite s --episodes 3 --xray", "bench --updates 1 --threads 1 --json b.json", "transfer --from f"};
     for (std::string const& line : accepted)
@@ -4927,6 +4927,85 @@ void UpdateThreadsChangeNothing(fs::path const& root)
     }
 }
 
+/**
+ * @brief The threads of a campaign change nothing: the reports of `eval` are the same bytes on
+ *        1, 2, 4 and "auto" threads, with observers and with a team; so are the journal and the
+ *        BEST of a training that plays campaigns. A suite that needs one thread says why.
+ */
+void CampaignThreadsChangeNothing(fs::path const& root)
+{
+    auto const manySeeds = [](fs::path const& project, std::string const& name) {
+        Json suite = ReadJson(project / "eval" / (name + ".json"));
+        suite["seeds"]["count"] = 24;
+        WriteJson(project / "eval" / (name + ".json"), suite);
+    };
+    auto const reach = [&](fs::path const& folder) {
+        fs::path const project = MakeProject(folder, 100.0);
+        WriteSuite(project, "line", ">= 0", 2);
+        manySeeds(project, "line");
+        return project;
+    };
+    auto const team = [&](fs::path const& folder) {
+        fs::path const project = MakeTeamGraphProject(folder, 2);
+        fs::create_directories(project / "eval");
+        fs::copy_file(MakeTeamProject(folder.string() + "-suite", 3) / "eval" / "line.json", project / "eval" / "line.json");
+        manySeeds(project, "line");
+        return project;
+    };
+    struct Case final
+    {
+        char const* name;
+        std::function<fs::path(fs::path const&)> make;
+    };
+    for (Case const& item : {Case{"reach", reach}, Case{"team", team}})
+    {
+        std::vector<fs::path> projects;
+        for (char const* threads : {"1", "4"})
+        {
+            projects.push_back(item.make(root / (std::string("campaign-threads-") + item.name + "-" + threads)));
+            Outcome const outcome = Run(std::string("train --updates 4 --fresh --threads ") + threads + " --project \""
+                + projects.back().string() + "\"");
+            Check(outcome.code == 0 && Contains(outcome.output, "evaluation 'line' at update 4"),
+                std::string(item.name) + " plays its campaigns while training: " + outcome.output);
+            if (outcome.code != 0) return;
+        }
+        Check(SameRun(projects[0], projects[1])
+                && ReadJson(projects[0] / "checkpoints" / "best" / "line.json").at("report").at("episodes")
+                    == ReadJson(projects[1] / "checkpoints" / "best" / "line.json").at("report").at("episodes"),
+            std::string("the threads of the campaigns change neither the journal nor the BEST: ") + item.name);
+
+        std::string expected;
+        for (char const* threads : {"1", "2", "4", "40", "auto"})
+        {
+            Outcome const outcome = Run(std::string("eval --suite line --threads ") + threads + " --project \""
+                + projects[0].string() + "\"");
+            Check(outcome.code == 0 && !Contains(outcome.output, "One thread plays"),
+                std::string(item.name) + " is evaluated on " + threads + " thread(s): " + outcome.output);
+            std::string const report = ReadText(projects[0] / "checkpoints" / "evaluation_line.json");
+            if (expected.empty()) expected = report;
+            Check(!report.empty() && report == expected,
+                std::string("the report is the same, byte for byte, on ") + threads + " thread(s): " + item.name);
+        }
+        Check(Json::parse(expected).at("episodes").size() == 48, "every seed is played");
+    }
+
+    // A library that does not declare parallel instances: the same report, and the reason.
+    fs::path const project = root / "campaign-threads-reach-1";
+    std::string const expected = ReadText(project / "checkpoints" / "evaluation_line.json");
+    Json manifest = ReadJson(project / "project.json");
+    manifest["libraries"]["environment"] = PPOKIT_REACH_SERIAL_ENVIRONMENT;
+    WriteJson(project / "project.json", manifest);
+    std::string const at = " --project \"" + project.string() + "\"";
+    Outcome const alone = Run("eval --suite line --threads 4" + at);
+    Check(alone.code == 0 && Contains(alone.output, "One thread plays the suite 'line': ")
+            && Json::parse(ReadText(project / "checkpoints" / "evaluation_line.json")).at("episodes")
+                == Json::parse(expected).at("episodes"),
+        "a library without parallel instances is played by one thread, which says why: " + alone.output);
+    Outcome const automatic = Run("eval --suite line" + at);
+    Check(automatic.code == 0 && !Contains(automatic.output, "One thread plays"),
+        "nothing is said when no thread count was asked: " + automatic.output);
+}
+
 /** @brief Every regular file under `folder`, with its size and last write time. */
 std::map<std::string, std::pair<std::uintmax_t, fs::file_time_type>> FilesOf(fs::path const& folder)
 {
@@ -6571,6 +6650,7 @@ int main()
         TeamMemoryOnSeveralEnvironments(root);
         SeparateManifestRuns(root);
         Bench(root);
+        CampaignThreadsChangeNothing(root);
         UpdateThreadsChangeNothing(root);
         LibrariesSeeTheirCallOrder(root);
 

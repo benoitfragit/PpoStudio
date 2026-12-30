@@ -13,6 +13,7 @@
  * ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N] [--fresh | --resume] [--until-passed SUITE]
  *                  [--evaluate-every N] [--max-seconds S] [--threads auto|N] [--probe-every N]
  * ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--replay [--xray] | --report-file FILE]
+ *                  [--threads auto|N]
  * ppokit-run play  --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE] [--realtime [--step-seconds S]]
  * ppokit-run timeline --project DIR [--suite NAME] [--episodes E] [--xray]
  * ppokit-run improve --project DIR [--algorithm sac|ppo] [--settings FILE] [--best | --policy FILE]
@@ -72,7 +73,13 @@
  * the environments and the processor allow, but only when the steps cost enough for
  * threads to pay; the environments of a Python game, whose processes already work at the
  * same time, stay on one thread. The observers watch one environment, the
- * first unless the Studio chooses another. Evaluation and play use one environment.
+ * first unless the Studio chooses another. Play uses one environment.
+ *
+ * Campaigns: the seeds of a suite are shared between the threads of `--threads` (train and eval;
+ * auto: one per processor), each with its own environment and its own policy (campaign_player.hpp).
+ * The report is the same, byte for byte, whatever the number of threads. One thread plays a suite whose
+ * seeds share one environment, a library that does not declare parallel instances, a Python game, the
+ * teacher, and a campaign that is recorded (--replay, timeline).
  *
  * Updates: the same `--threads` (auto: one per processor) is given to the learner of a PPOKit
  * graph network library, which shares the large passes of an update between its threads
@@ -98,9 +105,11 @@
  */
 #include "actors.hpp"
 #include "campaign.hpp"
+#include "campaign_player.hpp"
 #include "demonstration_tools.hpp"
 #include "improve_tools.hpp"
 #include "ppokit_run_tools.hpp"
+#include "process_control.hpp"
 #include "run_setup.hpp"
 #include "step_signals.hpp"
 #include "stop_request.hpp"
@@ -262,7 +271,7 @@ struct Options final
     /** @brief improve: the algorithm that goes on, and a training.json that holds its settings. */
     std::string improveAlgorithm;
     fs::path improveSettings;
-    /** @brief train: threads that step the environments (--threads N); nothing or 0 for "auto". */
+    /** @brief train, bench: threads that step the environments; train, eval: threads that play the campaigns (--threads N); nothing or 0 for "auto". */
     std::optional<std::size_t> threads;
     /** @brief eval: record the world frames of the campaign's episodes beside its report (--replay). */
     bool replay = false;
@@ -359,7 +368,7 @@ constexpr OptionScope OptionScopes[] = {
             | DemonstrateCommand | ImproveCommand},
     {"--control", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | DemonstrateCommand | ImproveCommand},
     {"--updates", TrainCommand | BenchCommand},
-    {"--threads", TrainCommand | BenchCommand},
+    {"--threads", TrainCommand | EvalCommand | BenchCommand},
     {"--until-update", TrainCommand},
     {"--save-every", TrainCommand},
     {"--fresh", TrainCommand},
@@ -736,6 +745,7 @@ void PrintUsage(std::ostream& stream)
               "                 [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage] [--restart-curriculum]\n"
               "ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--environment-state FILE]\n"
               "                 [--curriculum-stage NAME] [--replay [--xray] | --report-file NEW_FILE] [--teacher] [--opponent FILE]\n"
+              "                 [--threads auto|N]\n"
               "ppokit-run play  --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE]\n"
               "                 [--realtime [--step-seconds S]] [--curriculum-stage NAME] [--teacher]\n"
               "ppokit-run demonstrate --project DIR [--episodes N] [--seed S] [--name NAME] [--best | --model ROLE | --policy FILE] [--reward-weights FILE]\n"
@@ -1336,8 +1346,11 @@ CampaignOutcome RunDueCampaigns(RunSetup const& setup, Options const& options, s
             continue;
         }
         auto const actor = OpenActor(setup, file, generation->policyDigest);
-        auto report = RunCampaign(setup, suite, *actor, observers, generation->state,
-            generation->rewardWeights, control, nullptr, evaluationContext ? &*evaluationContext : nullptr);
+        CampaignPlayers players{*actor, observers};
+        players.another = [&] { return CampaignSeat{OpenActor(setup, file, generation->policyDigest), {}}; };
+        ProcessControl playing(control);
+        auto report = PlayCampaign({setup, suite, generation->state, generation->rewardWeights, evaluationContext},
+            players, options.threads.value_or(0), playing).report;
         report.policySha256 = generation->policyDigest;
         // The BEST keeps the training checkpoint published with the policy: networks and optimizers.
         eval::BestCandidate const candidate{file, setup.project.LatestCheckpoint(), generation->trainingDigest};
@@ -3486,11 +3499,12 @@ int Play(RunSetup const& setup, Options const& options, ipc::Worker* control)
     runtime::ObserverSet observers(
         setup.task, setup.graphs.observers, setup.environment->Info().agentCapacity, setup.settings.seed);
     StepSignals signals(setup.environment->Info(), setup.task);
+    ProcessControl playing(control);
     double returnSum = 0.0;
     std::size_t played = 0;
     while (played < episodes)
     {
-        CheckPlaying(control);
+        playing.Check();
         if (setup.profile)
         {
             auto const index = static_cast<std::uint32_t>(played);
@@ -3502,7 +3516,7 @@ int Play(RunSetup const& setup, Options const& options, ipc::Worker* control)
             signals.Reset(environment);
         }
         PlayedEpisode const episode =
-            PlayEpisode(environment, *actor, signals, observers, Pace{options.realtime, options.stepSeconds}, control);
+            PlayEpisode(environment, *actor, signals, observers, Pace{options.realtime, options.stepSeconds}, playing);
         returnSum += episode.episodeReturn;
         ++played;
         std::cout << "episode " << played << ": return " << episode.episodeReturn << ", " << episode.steps
@@ -3574,7 +3588,7 @@ struct XrayRecording final
     std::unique_ptr<view::XrayWriter> file;
     std::unique_ptr<tools::XrayProbe> probe;
 
-    /** @brief The probe RunCampaign records with; null when there is no X-ray. */
+    /** @brief The probe PlayCampaign records with; null when there is no X-ray. */
     tools::XrayProbe* Probe() const noexcept { return probe.get(); }
 };
 
@@ -3671,13 +3685,16 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
     runtime::ObserverSet observers(
         setup.task, setup.graphs.observers, setup.environment->Info().agentCapacity, setup.settings.seed);
     std::optional<CurriculumEvaluationContext> const requested = RequestedStage(setup, options);
-    std::unique_ptr<tools::Opponent> opponent;
-    if (!options.opponent.empty())
-    {
-        auto const path = setup.project.root / options.opponent;
-        opponent = std::make_unique<tools::Opponent>(*setup.environment, setup.network, setup.project.root);
-        opponent->Load(path, artifacts::Sha256OfFile(path));
-    }
+    fs::path const opponentFile = setup.project.root / options.opponent;
+    std::string const opponentDigest = options.opponent.empty() ? std::string() : artifacts::Sha256OfFile(opponentFile);
+    auto const openOpponent = [&] {
+        std::unique_ptr<tools::Opponent> opened;
+        if (options.opponent.empty()) return opened;
+        opened = std::make_unique<tools::Opponent>(*setup.environment, setup.network, setup.project.root);
+        opened->Load(opponentFile, opponentDigest);
+        return opened;
+    };
+    std::unique_ptr<tools::Opponent> const opponent = openOpponent();
     bool passed = true;
     for (eval::EvaluationSuite const& suite : setup.suites)
     {
@@ -3697,8 +3714,24 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
         auto replay = OpenReplay(setup, options, suite);
         fs::path const replayFile = ReplayPath(ReportPath(setup, options, suite.name));
         XrayRecording const xray = replay ? OpenXray(setup, options.xray, policyFile, replayFile) : XrayRecording{};
-        auto report = RunCampaign(setup, suite, *actor, observers, selected.state, selected.weights, control, &context,
-            stage ? &*stage : nullptr, replay.get(), std::numeric_limits<std::uint64_t>::max(), xray.Probe(), opponent.get());
+        CampaignPlayers players{*actor, observers, opponent.get()};
+        players.recording.replay = replay.get();
+        players.recording.xray = xray.Probe();
+        // The teacher is part of the environment: only the threads of a policy can open it again.
+        if (!options.teacher)
+            players.another = [&] { return CampaignSeat{OpenActor(setup, selected.file, selected.digest), openOpponent()}; };
+        Campaign const campaign{setup, suite, selected.state, selected.weights, stage};
+        std::string const alone = WhyOneThread(campaign, players);
+        if (options.threads.value_or(1) > 1 && !alone.empty())
+            std::cout << "One thread plays the suite '" << suite.name << "': " << alone << "." << std::endl;
+        ProcessControl playing(control);
+        CampaignResult played = PlayCampaign(campaign, players, options.threads.value_or(0), playing);
+        auto& report = played.report;
+        context["effective_environment_state"] = played.context.environmentState;
+        context["reward_weights"] = played.context.rewardWeights;
+        if (opponent)
+            context["opponent"] = {{"sha256", opponent->Digest()}, {"wins", played.matches.wins},
+                {"draws", played.matches.draws}, {"losses", played.matches.losses}};
         if (replay)
         {
             std::cout << "Replay of " << replay->Frames() << " frames: " << replayFile.string() << '\n';
@@ -3784,13 +3817,14 @@ int Demonstrate(RunSetup const& setup, Options const& options, ipc::Worker* cont
     StepSignals signals(setup.environment->Info(), setup.task);
     demonstrations::Recorder recorder(setup.task);
     std::uint64_t const episodes = options.episodes.value_or(DefaultDemonstrationEpisodes);
+    ProcessControl playing(control);
     double returns = 0.0;
     for (std::uint64_t episode = 0; episode < episodes; ++episode)
     {
         signals.Reset(environment);
         EpisodeRecording recording;
         recording.decisions = &recorder;
-        returns += PlayEpisode(environment, *actor, signals, observers, Pace{}, control, recording).episodeReturn;
+        returns += PlayEpisode(environment, *actor, signals, observers, Pace{}, playing, recording).episodeReturn;
     }
     returns /= static_cast<double>(episodes);
     tools::SaveRecording(file, recorder, setup.task,
@@ -3938,8 +3972,10 @@ nlohmann::ordered_json TimelineEntry(RunSetup const& setup, eval::EvaluationSuit
         XrayRecording const xray =
             replay ? OpenXray(setup, withXray, policy, folder / replayName, false) : XrayRecording{};
         if (xray.probe && !xray.probe->Header().hasValue) ++valueNotes[xray.probe->ValueNote()];
-        report = RunCampaign(setup, suite, *actor, observers, context.state, context.weights, control, nullptr, nullptr,
-            replay.get(), recordedEpisodes, xray.Probe());
+        ProcessControl playing(control);
+        // One thread: the recording follows the episodes.
+        report = PlayCampaign({setup, suite, context.state, context.weights, {}},
+            {*actor, observers, nullptr, {replay.get(), recordedEpisodes, xray.Probe()}, {}}, 1, playing).report;
         // Named where CommitTimeline puts it: the staging folder is gone when the line is read.
         FinishXray(xray, runtime::TimelineFolder(setup.project.Checkpoints(), suite.name) / replayName);
     }
