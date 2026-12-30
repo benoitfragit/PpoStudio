@@ -221,7 +221,7 @@ inline std::uint64_t Digest(void const* data, std::size_t size) noexcept
     constexpr unsigned Shift = 32U;
     auto const* next = static_cast<unsigned char const*>(data);
     std::uint64_t state = static_cast<std::uint64_t>(size);
-    auto const mix = [&state](std::uint64_t word) {
+    auto const mix = [&](std::uint64_t word) {
         state = (state ^ word) * Multiplier;
         state ^= state >> Shift;
     };

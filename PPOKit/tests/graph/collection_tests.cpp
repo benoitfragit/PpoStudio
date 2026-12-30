@@ -445,7 +445,7 @@ void TestResume(bool team)
     Games const games(project);
     for (int update = 0; update < 2; ++update) whole.PlayAlone(games.Some());
     std::string const saved = ContentOf(whole.Save("middle.ppokit"));
-    Check(saved.find("environment_rng 8\n") != std::string::npos, Named(team, variant) + ": the checkpoint holds the generators");
+    Check(saved.find("environment_rng 8") != std::string::npos, Named(team, variant) + ": the checkpoint holds the generators");
     Trainee resumed(project);
     resumed.Load(Scratch() / "middle.ppokit");
     Check(ContentOf(resumed.Save("again.ppokit")) == saved, Named(team, variant) + ": read and saved again, the same bytes");

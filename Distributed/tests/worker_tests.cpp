@@ -209,6 +209,7 @@ void StoreKeepsWhatIsRight()
 #endif
 
     Write(source / "game/project.json", "{\"a\": 3}");
+    std::this_thread::sleep_for(20ms);
     std::string const next = Store(store, Main(1), "Game", source, &sent);
     Check(next != key && sent == 1, "only what changed is sent");
     Store(store, Main(2), "Game", source, &sent);

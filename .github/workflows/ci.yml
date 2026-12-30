@@ -137,7 +137,8 @@ jobs:
         shell: bash
         env:
           SCCACHE_GHA_ENABLED: ${{ runner.os == 'Windows' && 'true' || '' }}
-        run: cmake --build build --parallel
+        # Every error of a push in one run, not the first ones only.
+        run: cmake --build build --parallel -- -k 0
 
       - name: Test
         run: ctest --test-dir build --output-on-failure --parallel 2
