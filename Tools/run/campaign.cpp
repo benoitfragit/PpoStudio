@@ -69,6 +69,13 @@ PlayedEpisode PlayEpisode(environment::Environment& environment, Actor& actor, S
     return played;
 }
 
+std::string BlockForOneThread(schema::BlockNetworkSpec const& network)
+{
+    for (schema::BlockSpec const& block : network.blocks)
+        if (block.type == schema::BlockType::Component && !block.component.manifest->capabilities.threadSafe) return block.name;
+    return {};
+}
+
 std::vector<double> EffectiveWeights(environment::Environment& environment, std::size_t channels,
     std::vector<double> const& requested)
 {

@@ -325,6 +325,7 @@ private:
                 if (ending_ || work_.Done()) return std::nullopt;
                 continue;
             }
+            if (!IsCampaignMessage(*message)) continue; // Of a rollout that was given up.
             if (KindOfCampaignMessage(*message) == CampaignMessageKind::Failed)
             {
                 FailedPacket const failed = ReadFailedPacket(*message);

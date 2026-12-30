@@ -76,6 +76,9 @@ PlayedEpisode PlayEpisode(environment::Environment& environment, Actor& actor, S
 std::vector<double> EffectiveWeights(environment::Environment& environment, std::size_t channels,
     std::vector<double> const& requested);
 
+/** @brief The name of a component of `network` that does not declare itself thread safe: two threads never run it together; empty when none. */
+std::string BlockForOneThread(schema::BlockNetworkSpec const& network);
+
 /** @brief The curriculum stage a campaign is played at. */
 struct CurriculumEvaluationContext final
 {
