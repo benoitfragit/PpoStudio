@@ -3330,6 +3330,25 @@ void SignalEndsABenchWithoutLeftovers(fs::path const& root)
 constexpr std::size_t EndlessCampaignEpisodes = 1000;
 constexpr std::size_t EndlessCampaignSeeds = 100000;
 
+/** @brief Interrupt the first evaluation step. The journal update precedes the checkpoint it evaluates. */
+Outcome SignalDuringCampaign(fs::path const& project, std::vector<std::string> const& arguments, int signal)
+{
+    fs::path const hold = project / "hold-evaluation.fixture";
+    fs::path const output = project / "interrupted.txt";
+    WriteText(hold, "");
+    pid_t const child = StartRunner(arguments, output);
+    if (child <= 0) throw std::runtime_error("could not start the campaign in " + project.string());
+
+    bool const evaluating = WaitForFile(project / "held.txt");
+    bool const sent = kill(child, evaluating ? signal : SIGKILL) == 0;
+    std::ofstream(project / "release.txt") << "";
+    Outcome const stopped = FinishRunner(child, output);
+    fs::remove(hold);
+    if (!evaluating || !sent)
+        throw std::runtime_error("could not interrupt the evaluation in " + project.string() + ": " + stopped.output);
+    return stopped;
+}
+
 /**
  * @brief A stop signal during an evaluation campaign of a training is heard at the next step
  *        of the campaign, not after it; and a run asked to train --until-passed that is
@@ -3345,23 +3364,18 @@ void SignalStopsACampaignAndIsNoSuccess(fs::path const& root)
     suite["seeds"]["count"] = EndlessCampaignSeeds;
     suite["episodes"] = EndlessCampaignEpisodes;
     WriteJson(project / "eval" / "endless.json", suite);
-    fs::path const output = root / "signal-campaign.txt";
-    pid_t child = StartRunner({"train", "--updates", "100000", "--fresh", "--until-passed", "endless", "--project",
-            project.string()}, output);
-    Check(child > 0 && WaitForUpdates(project, 1), "a training with an endless campaign starts");
-    std::this_thread::sleep_for(SignalSettle);
-    kill(child, SIGTERM);
-    Outcome const stopped = FinishRunner(child, output);
+    Outcome const stopped = SignalDuringCampaign(project,
+        {"train", "--updates", "100000", "--fresh", "--until-passed", "endless", "--project", project.string()}, SIGTERM);
     Check(stopped.code == 3 && Contains(stopped.output, "Stopped on request during the evaluation at update 1")
             && Contains(stopped.output, "Suite 'endless' did not pass by update 1")
-            && ReadJson(project / "checkpoints" / "generation.json").at("update") == 1,
+            && JournaledUpdates(project) == 1 && ReadJson(project / "checkpoints" / "generation.json").at("update") == 1,
         "a signal stops a campaign at its next step; the run is not reported as passed: " + stopped.output);
 
     // At an update boundary (the suite is not due): the same exit code.
     fs::path const boundary = MakeProject(root / "signal-until-passed", 100.0);
     WriteSuite(boundary, "late", ">= 2", 100000, {}, false);
     fs::path const boundaryOutput = root / "signal-until-passed.txt";
-    child = StartRunner({"train", "--updates", "100000", "--save-every", "100000", "--fresh", "--until-passed", "late",
+    pid_t const child = StartRunner({"train", "--updates", "100000", "--save-every", "100000", "--fresh", "--until-passed", "late",
             "--project", boundary.string()}, boundaryOutput);
     Check(child > 0 && WaitForUpdates(boundary, 2), "a training --until-passed starts");
     kill(child, SIGTERM);
@@ -3385,14 +3399,11 @@ void SetCampaignLength(fs::path const& project, bool endless)
 void InterruptCampaign(fs::path const& project, std::uint64_t update, int signal)
 {
     SetCampaignLength(project, true);
-    fs::path const output = project / "interrupted.txt";
-    pid_t const child = StartRunner({"train", "--until-update", std::to_string(update), "--project", project.string()}, output);
-    Check(child > 0 && WaitForUpdates(project, update), "a training reaches its campaign");
-    std::this_thread::sleep_for(SignalSettle);
-    kill(child, signal);
-    (void)FinishRunner(child, output);
+    SignalDuringCampaign(project, {"train", "--until-update", std::to_string(update), "--project", project.string()}, signal);
     SetCampaignLength(project, false);
-    Check(ReadJson(project / "checkpoints" / "generation.json").at("update") == update && JournaledCampaigns(project).empty(),
+    Json const generation = ReadJson(project / "checkpoints" / "generation.json");
+    Check(JournaledUpdates(project) == update && generation.at("update") == update && JournaledCampaigns(project).empty()
+            && generation.value("pending_campaigns", Json()) == Json::array({"campaign"}),
         "the update is saved and its campaign is not");
 }
 
