@@ -30,9 +30,17 @@ Variant ReadVariant(Json const& value)
     return variant;
 }
 
+/** @brief A whole number of 64 bits: the library would convert any other one, and what is out of range has no conversion. */
+std::uint64_t Count(Json const& value, char const* key)
+{
+    Json const& number = value.at(key);
+    if (!number.is_number_unsigned()) throw std::runtime_error(std::string(key) + " of a trial is not a whole number");
+    return number.get<std::uint64_t>();
+}
+
 std::optional<std::uint64_t> OptionalCount(Json const& value, char const* key)
 {
-    return value.contains(key) ? std::optional<std::uint64_t>(value.at(key).get<std::uint64_t>()) : std::nullopt;
+    return value.contains(key) ? std::optional<std::uint64_t>(Count(value, key)) : std::nullopt;
 }
 
 } // namespace
@@ -78,14 +86,14 @@ TrialOrder ReadTrialOrder(Bytes const& contents)
     if (kind == std::end(KindNames)) throw std::runtime_error("this trial is of no known kind");
     order.kind = static_cast<TrialKind>(kind - std::begin(KindNames));
     order.name = value.at("name").get<std::string>();
-    order.rules.updates = value.at("updates").get<std::uint64_t>();
+    order.rules.updates = Count(value, "updates");
     order.rules.section = value.at("section").get<std::string>();
     order.rules.suite = value.at("suite").get<std::string>();
     order.rules.rankBy = value.at("rank_by").get<std::string>();
-    order.rules.threads = std::max<std::size_t>(value.at("threads").get<std::size_t>(), 1);
+    order.rules.threads = std::max<std::size_t>(static_cast<std::size_t>(Count(value, "threads")), 1);
     order.settings = ReadVariant(value.at("settings"));
     order.weights = ReadVariant(value.at("weights"));
-    order.seed = value.at("seed").get<std::uint64_t>();
+    order.seed = Count(value, "seed");
     return order;
 }
 
@@ -102,7 +110,7 @@ editor::TuneSeedScore ReadTrialScore(Bytes const& contents)
 {
     Json const value = Json::parse(contents.begin(), contents.end());
     editor::TuneSeedScore score;
-    score.seed = value.at("seed").get<std::uint64_t>();
+    score.seed = Count(value, "seed");
     score.meanReturn = value.at("mean_return").get<double>();
     if (value.contains("score")) score.score = value.at("score").get<double>();
     score.stoppedAt = OptionalCount(value, "stopped_at");
