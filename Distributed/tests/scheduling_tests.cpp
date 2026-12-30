@@ -146,6 +146,9 @@ void Shares()
         "equal computers share equally, by ranges that follow each other");
     auto const twice = ShareEnvironments(12, {{1.0, 1, 0.0}, {0.5, 1, 0.0}});
     Check(twice.ranges[0].count == 4 && twice.ranges[1].count == 8, "a computer twice as fast gets twice as much");
+    auto const uneven = ShareEnvironments(7, {{1.0, 2, 0.0}, {1.0, 2, 0.0}});
+    Check(uneven.ranges[0].count == 4 && uneven.seconds == 2.0 && CollectionSeconds({1.0, 2, 0.0}, 3) == 1.5 && CollectionSeconds({1.0, 4, 0.0}, 3) == 1.0,
+        "threads take turns with their environments; one environment takes its whole time");
     auto const slow = ShareEnvironments(4, {{1.0, 4, 0.0}, {1.0, 4, 3.0}});
     Check(slow.ranges[0].count == 4 && slow.ranges[1].count == 0, "a computer that would slow the whole down gets nothing");
     auto const useless = ShareEnvironments(16, {{1.0, 16, 0.0}, {1.0, 16, 0.0}});

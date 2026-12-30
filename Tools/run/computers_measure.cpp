@@ -2,23 +2,17 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "computers_measure.hpp"
 
-#include "collection_training.hpp"
-#include "play_control.hpp"
 #include "ppokit_run_tools.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
-#include <chrono>
-#include <functional>
 #include <iomanip>
 #include <iostream>
-#include <memory>
 #include <sstream>
 #include <vector>
 
 namespace ppokit::tools {
 namespace {
 
-using Clock = std::chrono::steady_clock;
 using Json = nlohmann::ordered_json;
 
 /** @brief A learning that takes more of an update than this leaves little to share. */
@@ -43,70 +37,26 @@ struct UpdateMeasure final
     double Seconds() const noexcept { return collectionSeconds + learningSeconds; }
 };
 
-/** @brief A new training through the code of `train --computers`: the learner of the project, new environments. */
-class MeasuredTraining final
+UpdateMeasure MeasureUpdate(MeasuredTraining& training, TrainingComputers const& computers)
 {
-public:
-    MeasuredTraining(MeasuredProject const& project, TrainingComputers& computers, std::function<bool()> stopping)
-        : project_(project), computers_(computers), stopping_(std::move(stopping)),
-          rollouts_(project.setup, project.trainee, Start(project), [seed = project.seed](std::uint64_t update) { return seed + update; },
-              project.threads, {}, &computers),
-          ledger_(rollouts_.Prepare({}), rollouts_.Count() * project.setup.environment->Info().agentCapacity),
-          observers_(std::make_unique<runtime::ObserverSet>(project.setup.task, std::vector<schema::ObserverSpec>{},
-              project.setup.environment->Info().agentCapacity, project.setup.settings.seed))
+    distributed::TrafficReport const before = computers.Traffic();
+    TimedUpdate const update = training.Update();
+    distributed::TrafficReport const after = computers.Traffic();
+    UpdateWork const& work = training.Work();
+    UpdateMeasure measure;
+    measure.collectionSeconds = work.collectionSeconds;
+    // A collection that was lost and played again counts here: the bench says that it happened.
+    measure.learningSeconds = update.Seconds() - work.collectionSeconds;
+    for (PlayerWork const& player : work.players)
     {
-        // It may have learned from other environments before.
-        project.trainee.RestartEpisode();
+        if (training.IsHere(player)) measure.waitingSeconds = std::max(work.collectionSeconds - player.answerSeconds, 0.0);
+        else measure.networkSeconds = std::max(measure.networkSeconds, player.answerSeconds - player.PlaySeconds());
     }
-
-    UpdateMeasure Update()
-    {
-        distributed::TrafficReport const before = computers_.Traffic();
-        CollectionTimes times;
-        auto const started = Clock::now();
-        rollouts_.Play({project_.setup, project_.trainee, ledger_, nullptr, observers_, observed_, [] {}, [this] {
-            if (stopping_ && stopping_()) throw RunStopped{};
-        }, [](runtime::CurriculumDecision const&) {}}, times);
-        (void)project_.trainee.Update();
-        rollouts_.Learned(project_.trainee.Updates(), {});
-        double const seconds = std::chrono::duration<double>(Clock::now() - started).count();
-        distributed::TrafficReport const after = computers_.Traffic();
-
-        UpdateWork const& work = rollouts_.Work();
-        UpdateMeasure measure;
-        measure.collectionSeconds = work.collectionSeconds;
-        // A collection that was lost and played again counts here: the bench says that it happened.
-        measure.learningSeconds = seconds - work.collectionSeconds;
-        for (PlayerWork const& player : work.players)
-        {
-            if (rollouts_.IsHere(player)) measure.waitingSeconds = std::max(work.collectionSeconds - player.answerSeconds, 0.0);
-            else measure.networkSeconds = std::max(measure.networkSeconds, player.answerSeconds - player.playSeconds);
-        }
-        // The counters of a computer that went away went with it.
-        if (after.sentBytes >= before.sentBytes) measure.sentBytes = static_cast<double>(after.sentBytes - before.sentBytes);
-        if (after.receivedBytes >= before.receivedBytes) measure.receivedBytes = static_cast<double>(after.receivedBytes - before.receivedBytes);
-        return measure;
-    }
-
-private:
-    static CollectionStart Start(MeasuredProject const& project)
-    {
-        CollectionStart start;
-        start.span = {0, project.setup.environments};
-        start.seed = project.seed;
-        start.states.assign(project.setup.environments, std::string());
-        start.stage = project.stage;
-        return start;
-    }
-
-    MeasuredProject const& project_;
-    TrainingComputers& computers_;
-    std::function<bool()> stopping_;
-    MergedRollouts rollouts_;
-    runtime::RewardLedger ledger_;
-    std::unique_ptr<runtime::ObserverSet> observers_;
-    std::size_t observed_ = 0;
-};
+    // The counters of a computer that went away went with it.
+    if (after.sentBytes >= before.sentBytes) measure.sentBytes = static_cast<double>(after.sentBytes - before.sentBytes);
+    if (after.receivedBytes >= before.receivedBytes) measure.receivedBytes = static_cast<double>(after.receivedBytes - before.receivedBytes);
+    return measure;
+}
 
 /** @brief Each figure is the median of the updates: one slow update does not move it. */
 UpdateMeasure MedianUpdate(std::vector<UpdateMeasure> const& updates)
@@ -165,11 +115,11 @@ void BenchComputers(MeasuredProject const& project, std::uint64_t updates, std::
     for (std::size_t used = 1; used == 1 || used <= computers.Ready() + 1; ++used)
     {
         computers.LimitTo(used - 1);
-        MeasuredTraining training(project, computers, listener.stopping);
+        MeasuredTraining training(project, &computers, listener.stopping);
         // The first one also fills the caches and makes the threads.
         (void)training.Update();
         std::vector<UpdateMeasure> measures;
-        while (measures.size() < updates) measures.push_back(training.Update());
+        while (measures.size() < updates) measures.push_back(MeasureUpdate(training, computers));
         UpdateMeasure const measure = MedianUpdate(measures);
         if (used == 1)
         {
@@ -204,7 +154,7 @@ ComputersEstimate EstimateComputers(MeasuredProject const& project, distributed:
 {
     ComputersEstimate estimate;
     TrainingComputers computers(project.setup, project.threads, {}, listener);
-    MeasuredTraining training(project, computers, listener.stopping);
+    MeasuredTraining training(project, &computers, listener.stopping);
     if (computers.Ready() == 0)
     {
         estimate.refused = "No other computer helps. Start ppokit-worker on one and add it with: ppokit-run computers add CODE";
@@ -212,7 +162,8 @@ ComputersEstimate EstimateComputers(MeasuredProject const& project, distributed:
         estimate.computers = computers.Forecast().computers;
         return estimate;
     }
-    double const learning = training.Update().learningSeconds;
+    // The rollout corrects what the short measure said: the forecast is then that of this update.
+    double const learning = MeasureUpdate(training, computers).learningSeconds;
     ComputersForecast const& forecast = computers.Forecast();
     estimate.computers = forecast.computers;
     std::string names;

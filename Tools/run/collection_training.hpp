@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -61,15 +62,20 @@ struct RolloutReaders final
 /** @brief One rollout for which the learner decides at each step: every environment steps, then everything reads them in turn. */
 void PlayWithLearner(TrainingEnvironments& environments, RolloutReaders const& readers, CollectionTimes& times);
 
-/** @brief What a player did in the last rollout. */
+/** @brief What a player did in the last rollout: its threads took turns, so that each worked about as long as the others. */
 struct PlayerWork final
 {
     RolloutPlayer const* player = nullptr;
     std::size_t environments = 0;
-    /** @brief Its slowest thread, playing. */
-    double playSeconds = 0.0;
+    std::size_t threads = 1;
+    /** @brief The time of a thread. */
+    double decideSeconds = 0.0;
+    double environmentSeconds = 0.0;
+    double recordSeconds = 0.0;
     /** @brief From the order to its last answer. */
     double answerSeconds = 0.0;
+
+    double PlaySeconds() const noexcept { return decideSeconds + environmentSeconds + recordSeconds; }
 };
 
 struct UpdateWork final
@@ -90,8 +96,16 @@ public:
         RolloutPlayer* player = nullptr;
         EnvironmentSpan span;
     };
-    /** @brief The speed of a player that plays this many environments, measured now. @throws PlayerLost */
-    using Measure = std::function<PlayingSpeed(RolloutPlayer&, std::size_t environments)>;
+    /** @brief What a player answered to a measure. */
+    struct Measured final
+    {
+        /** @brief One step of one environment, on one thread. */
+        double secondsPerStep = 0.0;
+        /** @brief Why it is lost, if it is. */
+        std::optional<std::string> lost;
+    };
+    /** @brief Measures the players while all of them play their share, at most one environment for each thread. */
+    using Measure = std::function<std::vector<Measured>(std::vector<Share> const&)>;
 
     RolloutHelpers() = default;
     RolloutHelpers(RolloutHelpers const&) = delete;
@@ -153,11 +167,11 @@ public:
     /** @brief Whether this is the work of this program, not that of a helper. */
     bool IsHere(PlayerWork const& work) const noexcept { return work.player == &local_; }
     /** @brief Threads of this program that play. */
-    std::size_t Threads() const { return local_.Spans().size(); }
+    std::size_t Threads() const { return local_.Threads(); }
 
 private:
     CollectionOrder OrderFor(RolloutPlayer const& player);
-    PlayingSpeed Measure(RolloutPlayer& player, std::size_t environments);
+    std::vector<RolloutHelpers::Measured> Measure(std::vector<RolloutHelpers::Share> const& shares);
     /** @brief Shares the environments and makes them from `start_`, until every player is ready. */
     void Distribute();
     void Lose(RolloutPlayer& player, std::string const& reason);

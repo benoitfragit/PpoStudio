@@ -74,7 +74,7 @@ struct Game final
         shape = tools::ShapeOf(setup);
         start.span = {4, 4};
         start.states.assign(4, std::nullopt);
-        order.snapshots = {"one", "two"};
+        order.snapshots = {"one", "two", "three", "four"};
     }
 
     tools::CollectionState State(std::size_t environments = 4) const
@@ -93,7 +93,9 @@ struct Game final
 
     std::vector<Bytes> Rollouts(std::uint64_t number) const
     {
-        return {tools::EncodeWorking(number), tools::Encode(number, Played({4, 2}, shape)), tools::Encode(number, Played({6, 2}, shape))};
+        std::vector<Bytes> answers{tools::EncodeWorking(number)};
+        for (tools::EnvironmentSpan const span : tools::SpansOf(start.span, 2)) answers.push_back(tools::Encode(number, Played(span, shape)));
+        return answers;
     }
 
     /** @brief How a player on two threads loses the computer that answers so. */
@@ -124,10 +126,29 @@ void PlaysASpan(Game const& game)
     tools::RemotePlayer player(game.setup, std::make_shared<ScriptedPlayer>(game.Well(
         [&](tools::CollectionMessageHead head, Bytes const&) { return game.Rollouts(head.number); })), 2, {}, Silence);
     Check(player.Prepare(game.start).states == game.State().states, "the environments are ready there");
-    Check(player.Spans().size() == 2 && player.Spans()[1].first == 6, "one span for each of its threads");
+    Check(player.Threads() == 2 && player.Spans().size() == 4 && player.Spans()[1].first == 5, "two spans for each of its threads");
     auto const parts = player.Collect(game.order, game.nobodyStops);
-    Check(parts.size() == 2 && parts[0].segment == "segment 4" && parts[1].segment == "segment 6", "both spans come back, in order");
-    Check(parts[1].log.rewards == Played({6, 2}, game.shape).log.rewards, "and what they hold");
+    Check(parts.size() == 4 && parts[0].segment == "segment 4" && parts[3].segment == "segment 7", "every span comes back, in order");
+    Check(parts[1].log.rewards == Played({5, 1}, game.shape).log.rewards, "and what they hold");
+}
+
+void CutsASpan()
+{
+    auto const sizes = [](std::size_t environments, std::size_t threads) {
+        std::vector<std::size_t> counts;
+        std::size_t next = 3;
+        for (tools::EnvironmentSpan const span : tools::SpansOf({3, environments}, threads))
+        {
+            Check(span.first == next, "the spans follow each other");
+            next += span.count;
+            counts.push_back(span.count);
+        }
+        Check(next == 3 + environments, "and hold every environment");
+        return counts;
+    };
+    Check(sizes(7, 1) == std::vector<std::size_t>{7}, "one thread plays them all together");
+    Check(sizes(7, 2) == std::vector<std::size_t>{2, 2, 2, 1}, "two threads have something to share");
+    Check(sizes(2, 4) == std::vector<std::size_t>{1, 1} && sizes(0, 4).empty(), "never more spans than environments");
 }
 
 void DropsWhatIsLate(Game const& game)
@@ -152,7 +173,7 @@ void DropsWhatIsLate(Game const& game)
     player.Prepare(game.start);
     Check(player.Collect(game.order, abandoned).empty() && !late.empty(), "a collection that is given up gives nothing");
     Check(player.Prepare(game.start).states.size() == 4, "what comes late for it is dropped");
-    Check(player.Collect(game.order, game.nobodyStops).size() == 2, "and the next one is played");
+    Check(player.Collect(game.order, game.nobodyStops).size() == 4, "and the next one is played");
 }
 
 void LosesWhoAnswersBadly(Game const& game)
@@ -206,6 +227,7 @@ int main()
     fs::remove_all(folder, ignored);
     {
         Game const game(MakeSetup(folder, PPOKIT_REACH_ENVIRONMENT, PPOKIT_SHARED_GRAPH_NETWORK));
+        CutsASpan();
         PlaysASpan(game);
         DropsWhatIsLate(game);
         LosesWhoAnswersBadly(game);

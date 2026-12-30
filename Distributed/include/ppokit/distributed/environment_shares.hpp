@@ -18,7 +18,7 @@ struct ComputerSpeed final
 {
     /** @brief One environment played for the whole rollout, on one thread. */
     double secondsPerEnvironment = 0.0;
-    /** @brief Environments played at the same time. */
+    /** @brief Environments played at the same time. The threads take turns with them, so that they end together. */
     std::size_t threads = 1;
     /** @brief What it costs to use this computer at all: snapshot sent, segment received. 0 for the main computer. */
     double fixedSeconds = 0.0;

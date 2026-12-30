@@ -6,6 +6,7 @@
  */
 #include "collection_training.hpp"
 
+#include "ppokit_run_tools.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -185,15 +186,45 @@ CollectionOrder MergedRollouts::OrderFor(RolloutPlayer const& player)
     return order;
 }
 
-PlayingSpeed MergedRollouts::Measure(RolloutPlayer& player, std::size_t environments)
+std::vector<RolloutHelpers::Measured> MergedRollouts::Measure(std::vector<RolloutHelpers::Share> const& shares)
 {
-    // Long enough for some hundred steps of most games, short enough for nobody to wait.
-    constexpr std::chrono::milliseconds Enough{400};
-    CollectionStart start = start_.Of({0, std::min(environments, Count())});
-    // The untrained pool of a new self-play training is not frozen yet: its matches are played against the script.
-    if (competition && competition->Pool().empty()) start.matches->scripted = 1.0;
-    player.Prepare(start);
-    return player.Measure(OrderFor(player), Enough);
+    // Long enough for some hundred steps of most games, short enough for nobody to wait. Another program may
+    // slow one of the rounds: the middle one counts.
+    constexpr std::size_t Rounds = 3;
+    static constexpr std::chrono::milliseconds Enough{300};
+    std::vector<RolloutHelpers::Measured> measured(shares.size());
+    std::vector<std::vector<double>> seconds(shares.size());
+    std::vector<CollectionOrder> orders(shares.size());
+    // Together, as they will play: what they share, a network or a processor, slows them down as it will.
+    auto const each = [&](std::function<void(std::size_t)> const& job) {
+        RunTogether(shares.size(), 0, [&](std::size_t index) {
+            if (measured[index].lost) return;
+            try
+            {
+                job(index);
+            }
+            catch (PlayerLost const& gone)
+            {
+                measured[index].lost = gone.what();
+            }
+        });
+    };
+    each([&](std::size_t index) {
+        CollectionStart start = start_.Of(shares[index].span);
+        // The untrained pool of a new self-play training is not frozen yet: its matches are played against the script.
+        if (competition && competition->Pool().empty()) start.matches->scripted = 1.0;
+        shares[index].player->Prepare(start);
+    });
+    for (std::size_t index = 0; index < shares.size(); ++index)
+        if (!measured[index].lost) orders[index] = OrderFor(*shares[index].player);
+    for (std::size_t round = 0; round < Rounds; ++round)
+        each([&](std::size_t index) {
+            PlayingSpeed const speed = shares[index].player->Measure(orders[index], Enough);
+            seconds[index].push_back(speed.seconds * static_cast<double>(shares[index].player->Threads()) / static_cast<double>(speed.steps));
+        });
+    for (std::size_t index = 0; index < shares.size(); ++index)
+        if (!measured[index].lost) measured[index].secondsPerStep = Median(std::move(seconds[index]));
+    return measured;
 }
 
 void MergedRollouts::Distribute()
@@ -203,7 +234,7 @@ void MergedRollouts::Distribute()
         shares_ = {{&local_, start_.span}};
         if (helpers_ != nullptr)
             shares_ = helpers_->ShareEnvironments(local_, Count(),
-                [this](RolloutPlayer& player, std::size_t environments) { return Measure(player, environments); });
+                [this](std::vector<RolloutHelpers::Share> const& shares) { return Measure(shares); });
         shares_.erase(std::remove_if(shares_.begin(), shares_.end(), [](auto const& share) { return share.span.count == 0; }), shares_.end());
         if (std::none_of(shares_.begin(), shares_.end(), [this](auto const& share) { return share.player == &local_; }))
             local_.Prepare({{0, 0}, 0, {}, {}, {}, {}, {}});
@@ -338,10 +369,13 @@ bool MergedRollouts::Play(RolloutReaders const& readers, CollectionTimes& times)
         for (CollectedSpan const& part : parts)
         {
             std::copy(part.log.states.begin(), part.log.states.end(), std::back_inserter(states_));
-            times.decide = std::max(times.decide, Duration(part.log.decideSeconds));
-            times.environment = std::max(times.environment, Duration(part.log.environmentSeconds));
-            times.record = std::max(times.record, Duration(part.log.recordSeconds));
             times.environmentSteps += part.log.ends.size();
+        }
+        for (PlayerWork const& work : work_.players)
+        {
+            times.decide = std::max(times.decide, Duration(work.decideSeconds));
+            times.environment = std::max(times.environment, Duration(work.environmentSeconds));
+            times.record = std::max(times.record, Duration(work.recordSeconds));
         }
         return Read(parts, readers);
     }
@@ -365,7 +399,10 @@ std::vector<CollectedSpan> MergedRollouts::Collect(RolloutReaders const& readers
         {
             parts[index] = share.player->Collect(orders[index], abandoned);
             PlayerWork& work = work_.players[index];
-            work = {share.player, share.span.count, 0.0, std::chrono::duration<double>(Clock::now() - started).count()};
+            work.player = share.player;
+            work.environments = share.span.count;
+            work.threads = share.player->Threads();
+            work.answerSeconds = std::chrono::duration<double>(Clock::now() - started).count();
             auto const spans = share.player->Spans();
             if (parts[index].empty()) return;
             if (parts[index].size() != spans.size()) throw PlayerLost("it gave back part of its environments");
@@ -381,7 +418,11 @@ std::vector<CollectedSpan> MergedRollouts::Collect(RolloutReaders const& readers
                     if (share.player == &local_) throw;
                     throw PlayerLost(flaw.what());
                 }
-                work.playSeconds = std::max(work.playSeconds, parts[index][part].log.Seconds());
+                CollectionLog const& log = parts[index][part].log;
+                auto const threads = static_cast<double>(work.threads);
+                work.decideSeconds += log.decideSeconds / threads;
+                work.environmentSeconds += log.environmentSeconds / threads;
+                work.recordSeconds += log.recordSeconds / threads;
             }
         }
         catch (PlayerLost const& gone)

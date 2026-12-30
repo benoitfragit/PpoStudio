@@ -154,7 +154,7 @@ CollectionState RemotePlayer::Change(EncodeOrder&& encode, std::size_t environme
 CollectionState RemotePlayer::Prepare(CollectionStart const& start)
 {
     return OrLost([&] {
-        spans_ = SplitSpan(start.span, threads_);
+        spans_ = SpansOf(start.span, threads_);
         return Change([&](std::uint64_t number) { return Encode(number, start); }, start.span.count);
     });
 }
@@ -222,7 +222,7 @@ PlayingSpeed RemotePlayer::Measure(CollectionOrder const& order, std::chrono::mi
         if (message->size() < MeasuredBytes) throw PlayerLost("its answer is too short");
         message->resize(message->size() - MeasuredBytes);
         PlayingSpeed const speed = ReadSpeed(*message);
-        secondsPerByte_ = std::max(elapsed - speed.seconds, 0.0) / sent;
+        secondsPerByte_ = std::min(secondsPerByte_, std::max(elapsed - speed.seconds, 0.0) / sent);
         return speed;
     });
 }
@@ -289,26 +289,19 @@ std::vector<std::string> TrainingComputers::Welcome(std::vector<Helper> const& p
 void TrainingComputers::MeasureAll(RolloutPlayer& here, std::size_t environments, Measure const& measure)
 {
     double const steps = static_cast<double>(ShapeOf(setup_).steps);
-    if (hereSeconds_ == 0.0)
+    auto const unknown = [this] {
+        return hereSeconds_ == 0.0 || std::any_of(helpers_.begin(), helpers_.end(), [](auto const& one) { return one->playSeconds == 0.0; });
+    };
+    while (!helpers_.empty() && unknown())
     {
-        PlayingSpeed const speed = measure(here, std::min(threads_, environments));
-        hereSeconds_ = speed.seconds / static_cast<double>(speed.steps) * steps;
-    }
-    for (std::size_t index = 0; index < helpers_.size();)
-    {
-        Known& one = *helpers_[index];
-        try
+        std::vector<Share> shares{{&here, {0, std::min(threads_, environments)}}};
+        for (auto const& one : helpers_) shares.push_back({one->player.get(), {0, std::min(one->Threads(setup_), environments)}});
+        std::vector<Measured> const measured = measure(shares);
+        hereSeconds_ = measured.front().secondsPerStep * steps;
+        for (std::size_t index = 1; index < shares.size(); ++index)
         {
-            if (one.playSeconds == 0.0)
-            {
-                PlayingSpeed const speed = measure(*one.player, std::min(one.Threads(setup_), environments));
-                one.playSeconds = speed.seconds / static_cast<double>(speed.steps) * steps;
-            }
-            ++index;
-        }
-        catch (PlayerLost const& gone)
-        {
-            listener_.Say(Lose(*one.player, gone.what()));
+            if (measured[index].lost) listener_.Say(Lose(*shares[index].player, *measured[index].lost));
+            else Of(shares[index].player)->playSeconds = measured[index].secondsPerStep * steps;
         }
     }
 }
@@ -345,7 +338,6 @@ std::vector<RolloutHelpers::Share> TrainingComputers::ShareEnvironments(RolloutP
     std::vector<std::size_t> counts = helpers_.empty() ? std::vector<std::size_t>{environments} : Counts(environments);
     counts.resize(helpers_.size() + 1, 0);
     std::vector<Share> shares{{&here, {0, counts.front()}}};
-    hereEnvironments_ = counts.front();
     forecast_.computers = {{"", "This computer", true, counts.front()}};
     std::string sentence = "This computer plays " + Plural(counts.front(), "environment");
     std::size_t first = counts.front();
@@ -423,8 +415,29 @@ CampaignHelpers* TrainingComputers::Campaigns()
     return campaigns_.get();
 }
 
+TrainingComputers::Known* TrainingComputers::Of(RolloutPlayer const* player) const
+{
+    auto const found = std::find_if(helpers_.begin(), helpers_.end(), [&](auto const& one) { return one->player.get() == player; });
+    return found == helpers_.end() ? nullptr : found->get();
+}
+
+void TrainingComputers::Learn(UpdateWork const& work)
+{
+    for (PlayerWork const& done : work.players)
+    {
+        // The player of this computer is the one that nobody here knows.
+        Known* const helper = Of(done.player);
+        (helper != nullptr ? helper->playSeconds : hereSeconds_) =
+            done.PlaySeconds() * static_cast<double>(done.threads) / static_cast<double>(done.environments);
+    }
+    if (hereSeconds_ > 0.0)
+        forecast_.aloneSeconds = distributed::scheduling::CollectionSeconds({hereSeconds_, threads_, 0.0, 0.0}, setup_.environments);
+    forecast_.sharedSeconds = work.collectionSeconds;
+}
+
 void TrainingComputers::Report(UpdateWork const& work)
 {
+    Learn(work);
     if (!status_.empty()) WriteStatus(work);
     if (lost_.empty()) message_.clear();
 }
@@ -433,10 +446,8 @@ void TrainingComputers::WriteStatus(UpdateWork const& work)
 {
     using Json = nlohmann::ordered_json;
     auto const workOf = [&](RolloutPlayer const* player) {
-        // The player of this computer is the one that nobody here knows.
         auto const found = std::find_if(work.players.begin(), work.players.end(), [&](PlayerWork const& one) {
-            return player != nullptr ? one.player == player
-                                     : std::none_of(helpers_.begin(), helpers_.end(), [&](auto const& known) { return known->player.get() == one.player; });
+            return player != nullptr ? one.player == player : Of(one.player) == nullptr;
         });
         return found == work.players.end() ? PlayerWork{} : *found;
     };
@@ -444,17 +455,15 @@ void TrainingComputers::WriteStatus(UpdateWork const& work)
                            distributed::TrafficReport const& traffic) {
         bool const works = done.environments != 0;
         return Json{{"id", id}, {"name", name}, {"this", here}, {"state", works ? "working" : "idle"}, {"threads", threads},
-            {"environments", done.environments}, {"collect_seconds", done.playSeconds},
-            {"network_seconds", here ? 0.0 : std::max(done.answerSeconds - done.playSeconds, 0.0)},
+            {"environments", done.environments}, {"collect_seconds", done.PlaySeconds()},
+            {"network_seconds", here ? 0.0 : std::max(done.answerSeconds - done.PlaySeconds(), 0.0)},
             {"wait_seconds", works ? std::max(work.collectionSeconds - done.answerSeconds, 0.0) : 0.0}, {"sent_bytes", traffic.sentBytes},
             {"received_bytes", traffic.receivedBytes}, {"latency_ms", static_cast<double>(traffic.latency.count()) / 1000.0}};
     };
     PlayerWork const here = workOf(nullptr);
-    if (here.environments != 0)
-        hereSeconds_ = here.playSeconds / static_cast<double>((here.environments + threads_ - 1) / threads_);
-    double const alone = distributed::scheduling::CollectionSeconds({hereSeconds_, threads_, 0.0, 0.0}, setup_.environments) + work.updateSeconds;
+    double const alone = forecast_.aloneSeconds + work.updateSeconds;
     double const now = work.collectionSeconds + work.updateSeconds;
-    Json status{{"schema", "ppokit.computers-status/1"}, {"update", work.update}, {"speedup", hereSeconds_ > 0.0 && now > 0.0 ? alone / now : 1.0},
+    Json status{{"schema", "ppokit.computers-status/1"}, {"update", work.update}, {"speedup", alone > 0.0 && now > 0.0 ? alone / now : 1.0},
         {"message", message_}, {"computers", Json::array({entry("", "This computer", true, threads_, here, {})})}};
     for (auto const& one : helpers_)
         status["computers"].push_back(entry(one->helper.computer->Description().id, one->helper.Name(), false, one->helper.computer->Threads(),

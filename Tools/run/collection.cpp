@@ -12,6 +12,7 @@
 #include <cmath>
 #include <exception>
 #include <iterator>
+#include <mutex>
 #include <thread>
 #include <utility>
 
@@ -21,6 +22,59 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 double Seconds(Clock::duration duration) { return std::chrono::duration<double>(duration).count(); }
+
+/** @brief A rollout is played in so many turns: the threads end within one of them of each other. */
+constexpr std::size_t TurnsOfRollout = 32;
+
+/** @brief Which collector a free thread plays next. */
+class Turns final
+{
+public:
+    /** @param kept The one that only the caller's thread may play, if any. */
+    Turns(std::vector<std::unique_ptr<RangeCollector>> const& collectors, std::optional<std::size_t> kept)
+        : collectors_(collectors), kept_(kept), free_(collectors.size(), true)
+    {
+    }
+
+    /**
+     * @brief The one that made the fewest steps, taken until GiveBack.
+     * @return Nothing when no work is left for this thread: the others then have one each, and end them.
+     */
+    std::optional<std::size_t> Take(bool caller)
+    {
+        std::lock_guard<std::mutex> const lock(mutex_);
+        std::optional<std::size_t> next;
+        if (over_) return next;
+        // The caller's own comes first: nobody can help with it at the end.
+        if (caller && kept_ && free_[*kept_]) next = kept_;
+        else
+            for (std::size_t index = 0; index < free_.size(); ++index)
+                if (free_[index] && index != kept_ && (!next || collectors_[index]->Steps() < collectors_[*next]->Steps())) next = index;
+        if (next) free_[*next] = false;
+        return next;
+    }
+
+    /** @brief It is not whole yet. */
+    void GiveBack(std::size_t index)
+    {
+        std::lock_guard<std::mutex> const lock(mutex_);
+        free_[index] = true;
+    }
+
+    /** @brief One failed: the rollout is of no use any more. */
+    void End()
+    {
+        std::lock_guard<std::mutex> const lock(mutex_);
+        over_ = true;
+    }
+
+private:
+    std::vector<std::unique_ptr<RangeCollector>> const& collectors_;
+    std::optional<std::size_t> kept_;
+    std::mutex mutex_;
+    std::vector<bool> free_;
+    bool over_ = false;
+};
 
 } // namespace
 
@@ -43,6 +97,8 @@ std::vector<EnvironmentSpan> SplitSpan(EnvironmentSpan span, std::size_t parts)
     }
     return spans;
 }
+
+std::vector<EnvironmentSpan> SpansOf(EnvironmentSpan span, std::size_t threads) { return SplitSpan(span, threads > 1 ? 2 * threads : 1); }
 
 CollectionStart CollectionStart::Of(EnvironmentSpan part) const
 {
@@ -129,42 +185,41 @@ void RangeCollector::Begin(std::string const& snapshot, std::vector<std::string>
     collector_.Load(snapshot);
     if (std::exchange(restarted_, false)) collector_.RestartEpisode();
     if (opponents_) opponents_->SetPool(pool);
+    log_.emplace(span_, shape_);
+    step_ = 0;
 }
 
-std::optional<CollectedSpan> RangeCollector::Collect(std::string const& snapshot, std::vector<std::string> const& pool,
-    std::atomic<bool> const& abandoned, CollectionWatch const* watch)
+bool RangeCollector::Play(std::size_t steps, std::atomic<bool> const& abandoned, CollectionWatch const* watch)
 {
-    Begin(snapshot, pool);
-    CollectedSpan collected{{}, CollectionLog(span_, shape_)};
-    CollectionLog& log = collected.log;
-    for (std::size_t step = 0; !collector_.Full(); ++step)
+    for (std::size_t played = 0; played < steps && !collector_.Full() && !abandoned; ++played)
     {
-        if (abandoned) return std::nullopt;
-        if (step == shape_.steps) throw std::logic_error("the network library collects more steps than training.json says");
+        if (step_ == shape_.steps) throw std::logic_error("the network library collects more steps than training.json says");
         if (watch != nullptr && watch->betweenSteps) watch->betweenSteps();
-        Step(log, watch);
-        Write(log, step);
+        Step(*log_, watch);
+        Write(*log_, step_++);
     }
-    collected.segment = collector_.Segment();
-    log.states = environments_.TrainingStates();
-    if (opponents_) log.matchDraws = opponents_->Draws();
+    return collector_.Full();
+}
+
+CollectedSpan RangeCollector::Finish()
+{
+    CollectedSpan collected{std::string(collector_.Segment()), std::move(log_.value())};
+    log_.reset();
+    step_ = 0;
+    collected.log.states = environments_.TrainingStates();
+    if (opponents_) collected.log.matchDraws = opponents_->Draws();
     return collected;
 }
 
 PlayingSpeed RangeCollector::Measure(std::string const& snapshot, std::vector<std::string> const& pool, std::chrono::milliseconds limit)
 {
+    // The networks know nothing of an episode that a former measure left in progress: it goes on as a new one.
+    restarted_ = true;
     Begin(snapshot, pool);
-    CollectionLog log(span_, {1, shape_.agents, shape_.channels, shape_.metrics});
-    PlayingSpeed speed;
+    std::atomic<bool> const wanted{false};
     auto const started = Clock::now();
-    while (!collector_.Full() && Clock::now() - started < limit)
-    {
-        Step(log, nullptr);
-        Write(log, 0);
-        ++speed.steps;
-    }
-    speed.seconds = Seconds(Clock::now() - started);
-    return speed;
+    while (Clock::now() - started < limit && !Play(1, wanted, nullptr)) {}
+    return {step_ * span_.count, Seconds(Clock::now() - started)};
 }
 
 void RangeCollector::Step(CollectionLog& log, CollectionWatch const* watch)
@@ -283,7 +338,7 @@ LocalPlayer::LocalPlayer(RunSetup const& setup, std::size_t threads, std::filesy
 CollectionState LocalPlayer::Prepare(CollectionStart const& start)
 {
     collectors_.clear();
-    for (EnvironmentSpan const span : SplitSpan(start.span, threads_))
+    for (EnvironmentSpan const span : SpansOf(start.span, threads_))
         collectors_.push_back(std::make_unique<RangeCollector>(setup_, start.Of(span), opponents_));
     return State();
 }
@@ -336,13 +391,35 @@ CollectionState LocalPlayer::SetWeights(std::vector<double> const& weights)
 
 std::vector<CollectedSpan> LocalPlayer::Collect(CollectionOrder const& order, std::atomic<bool> const& abandoned)
 {
+    if (collectors_.empty()) return {};
     // The observers stay on the caller's thread: so does the environment they watch.
-    std::size_t here = 0;
-    for (std::size_t index = 0; index < collectors_.size(); ++index)
-        if (watch_.environment >= collectors_[index]->Span().first) here = index;
+    std::optional<std::size_t> watched;
+    if (watch_.observers != nullptr && watch_.observers->Size() != 0)
+        for (std::size_t index = 0; index < collectors_.size(); ++index)
+            if (watch_.environment >= collectors_[index]->Span().first) watched = index;
+    std::size_t const turn = std::max<std::size_t>(ShapeOf(setup_).steps / TurnsOfRollout, 1);
     std::vector<std::optional<CollectedSpan>> parts(collectors_.size());
-    RunTogether(collectors_.size(), here, [&](std::size_t index) {
-        parts[index] = collectors_[index]->Collect(order.snapshots.at(index), order.pool, abandoned, index == here ? &watch_ : nullptr);
+    // One byte each: a thread writes that of the collector it took.
+    std::vector<std::uint8_t> begun(collectors_.size(), 0);
+    Turns turns(collectors_, watched);
+    RunTogether(Threads(), 0, [&](std::size_t thread) {
+        bool const caller = thread == 0;
+        while (std::optional<std::size_t> const index = turns.Take(caller))
+        {
+            RangeCollector& collector = *collectors_[*index];
+            try
+            {
+                if (std::exchange(begun[*index], std::uint8_t{1}) == 0) collector.Begin(order.snapshots.at(*index), order.pool);
+                if (collector.Play(turn, abandoned, caller ? &watch_ : nullptr)) parts[*index] = collector.Finish();
+                else if (abandoned) return;
+                else turns.GiveBack(*index);
+            }
+            catch (...)
+            {
+                turns.End();
+                throw;
+            }
+        }
     });
     std::vector<CollectedSpan> collected;
     for (auto& part : parts)
@@ -359,10 +436,13 @@ PlayingSpeed LocalPlayer::Measure(CollectionOrder const& order, std::chrono::mil
     RunTogether(collectors_.size(), 0, [&](std::size_t index) {
         speeds[index] = collectors_[index]->Measure(order.snapshots.at(index), order.pool, limit);
     });
-    // A rollout waits for the slowest.
-    return *std::min_element(speeds.begin(), speeds.end(), [](PlayingSpeed const& a, PlayingSpeed const& b) {
-        return static_cast<double>(a.steps) * b.seconds < static_cast<double>(b.steps) * a.seconds;
-    });
+    PlayingSpeed all;
+    for (PlayingSpeed const& speed : speeds)
+    {
+        all.steps += speed.steps;
+        all.seconds += speed.seconds / static_cast<double>(speeds.size());
+    }
+    return all;
 }
 
 } // namespace ppokit::tools

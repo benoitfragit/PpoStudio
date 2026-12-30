@@ -59,7 +59,7 @@ Only `ppokit-run` listens for connections, on the main computer: let it through 
 Without the option, nothing is sent and nothing listens. With it and no computer there, the command says so and works alone.
 Training needs `"random": "per_environment"` in `training.json`, so that the result does not depend on who plays what. PPO and MAPPO only.
 
-At its start a training measures each computer for less than a second, then shares the environments so that the last one ends early; one that
+At its start a training measures the computers for about a second, all playing together as they will, then shares the environments so that the last one ends early; one that
 would only slow the others down gets none. A game that does not declare `parallelInstances` plays on one thread of each computer, and the command
 says so: if its environments share something, the result depends on who plays them.
 
@@ -77,7 +77,7 @@ With `--json`, one line:
 
 `refused` says why this project cannot be shared (its algorithm, no computer), and is empty otherwise. `needs_random_key`: the training needs the
 key above, which only a copy of the project received for the measure. `sentence` says when others would bring nothing: no more environments than
-threads here, or a learning that takes most of the time. It foresees less than a second of playing: `bench --computers` measures whole updates.
+threads here, or a learning that takes most of the time. It plays one update: `bench --computers` measures several, with and without the others.
 
 ## `checkpoints/computers.json`: `ppokit.computers-status/1`
 
