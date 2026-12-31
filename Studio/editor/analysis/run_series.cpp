@@ -6,6 +6,7 @@
  */
 #include "ppokit/editor/run_series.hpp"
 
+#include "learned_stage.hpp"
 #include "ppokit/editor/ppo_help.hpp"
 
 #include <algorithm>
@@ -100,12 +101,17 @@ Series ReturnSeries(runtime::RunLog const& log)
     return curve;
 }
 
-std::vector<ChannelShare> ReturnBreakdown(runtime::RunLog const& log)
+std::vector<ChannelShare> ReturnBreakdown(runtime::RunLog const& journal)
 {
-    auto const latest = std::find_if(log.updates.rbegin(), log.updates.rend(),
-        [](runtime::UpdateRecord const& record) { return record.rewards.episodes != 0; });
+    std::optional<LearnedStage> const learned = WithoutRehearsals(journal);
+    runtime::RunLog const& log = learned ? learned->log : journal;
+    std::vector<runtime::UpdateRecord const*> recent;
+    for (auto record = log.updates.rbegin(); record != log.updates.rend() && recent.size() < HealthWindow; ++record)
+    {
+        if (record->rewards.episodes != 0) recent.push_back(&*record);
+    }
     std::vector<ChannelShare> shares;
-    if (latest == log.updates.rend())
+    if (recent.empty())
     {
         return shares;
     }
@@ -114,7 +120,11 @@ std::vector<ChannelShare> ReturnBreakdown(runtime::RunLog const& log)
     {
         ChannelShare share;
         share.label = log.header.channels[channel].label;
-        share.reward = channel < latest->rewards.channels.size() ? latest->rewards.channels[channel].episodeMean : 0.0;
+        for (runtime::UpdateRecord const* const record : recent)
+        {
+            if (channel < record->rewards.channels.size()) share.reward += record->rewards.channels[channel].episodeMean;
+        }
+        share.reward /= static_cast<double>(recent.size());
         total += std::abs(share.reward);
         shares.push_back(std::move(share));
     }
