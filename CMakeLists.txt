@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 cmake_minimum_required(VERSION 3.21)
-project(PPOStudio VERSION 2.9.0 LANGUAGES C CXX)
+project(PPOStudio VERSION 2.10.0 LANGUAGES C CXX)
 
 option(PPOSTUDIO_BUILD_DESKTOP "Build the desktop programs (ppokit-studio, ppokit-viewer: ImGui, raylib)" ON)
 option(PPOSTUDIO_BUILD_TESTS "Build the unit and integration tests (CTest)" OFF)
