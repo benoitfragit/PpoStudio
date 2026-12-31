@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file
- * @brief ImDrawList painters of the studio icons and the buttons that show them.
+ * @brief The buttons, the tiles and the lines that show an icon.
  */
 #include "studio_icons.hpp"
 
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
+
+#include <imgui_internal.h> // A label drawn as ImGui draws those of its own buttons: the public header does not have it.
 
 #include <algorithm>
 #include <cmath>
@@ -15,140 +17,27 @@
 namespace ppokit::studio {
 namespace {
 
-constexpr float Pi = 3.14159265358979323846F;
 /** @brief Resting glyph color: a quiet blue-white, so that accent colors keep their meaning. */
 constexpr ImU32 GlyphRest = IM_COL32(211, 225, 242, 255);
 /** @brief Icon of a pill button, relative to the frame height. */
 constexpr float PillIconScale = 0.8F;
-
-/** @brief Center, radius and stroke width of one icon. */
-struct Glyph final
-{
-    ImVec2 center;
-    float radius = 0.F;
-    float thickness = 0.F;
-};
-
-ImVec2 At(Glyph const& g, float x, float y) noexcept
-{
-    return ImVec2(g.center.x + x * g.radius, g.center.y + y * g.radius);
-}
-
-void Line(ImDrawList& d, Glyph const& g, float x0, float y0, float x1, float y1, ImU32 c)
-{
-    d.AddLine(At(g, x0, y0), At(g, x1, y1), c, g.thickness);
-}
-
-void PaintOpen(ImDrawList& d, Glyph const& g, ImU32 c)
-{
-    // Folder: a tab on the top left, then the body.
-    ImVec2 const points[] = {At(g, -1.F, 0.8F), At(g, -1.F, -0.75F), At(g, -0.35F, -0.75F), At(g, -0.15F, -0.5F),
-        At(g, 1.F, -0.5F), At(g, 1.F, 0.8F)};
-    d.AddPolyline(points, 6, c, ImDrawFlags_Closed, g.thickness);
-    Line(d, g, -1.F, -0.2F, 1.F, -0.2F, c);
-}
-
-void PaintNew(ImDrawList& d, Glyph const& g, ImU32 c)
-{
-    Line(d, g, -1.F, 0.F, 1.F, 0.F, c);
-    Line(d, g, 0.F, -1.F, 0.F, 1.F, c);
-}
-
-void PaintRecent(ImDrawList& d, Glyph const& g, ImU32 c)
-{
-    d.AddCircle(g.center, g.radius, c, 0, g.thickness);
-    Line(d, g, 0.F, 0.F, 0.F, -0.6F, c);
-    Line(d, g, 0.F, 0.F, 0.45F, 0.F, c);
-}
-
-void PaintBack(ImDrawList& d, Glyph const& g, ImU32 c)
-{
-    Line(d, g, 0.35F, -0.8F, -0.45F, 0.F, c);
-    Line(d, g, -0.45F, 0.F, 0.35F, 0.8F, c);
-}
-
-void PaintTrain(ImDrawList& d, Glyph const& g, ImU32 c)
-{
-    d.AddTriangleFilled(At(g, -0.6F, -0.9F), At(g, 0.9F, 0.F), At(g, -0.6F, 0.9F), c);
-}
-
-void PaintOverview(ImDrawList& d, Glyph const& g, ImU32 c)
-{
-    // The learning loop: a ring with an arrow head.
-    d.PathArcTo(g.center, g.radius * 0.85F, Pi * -0.35F, Pi * 1.35F, 24);
-    d.PathStroke(c, ImDrawFlags_None, g.thickness);
-    ImVec2 const tip = At(g, 0.85F * std::cos(-0.35F * Pi), 0.85F * std::sin(-0.35F * Pi));
-    d.AddTriangleFilled(tip, ImVec2(tip.x - g.radius * 0.55F, tip.y - g.radius * 0.1F),
-        ImVec2(tip.x - g.radius * 0.05F, tip.y + g.radius * 0.5F), c);
-}
-
-void PaintMagnifier(ImDrawList& d, Glyph const& g, ImU32 c, bool plus)
-{
-    ImVec2 const lens = At(g, -0.2F, -0.2F);
-    float const radius = g.radius * 0.7F;
-    d.AddCircle(lens, radius, c, 0, g.thickness);
-    Line(d, g, 0.3F, 0.3F, 0.95F, 0.95F, c);
-    float const arm = radius * 0.5F;
-    d.AddLine(ImVec2(lens.x - arm, lens.y), ImVec2(lens.x + arm, lens.y), c, g.thickness);
-    if (plus)
-    {
-        d.AddLine(ImVec2(lens.x, lens.y - arm), ImVec2(lens.x, lens.y + arm), c, g.thickness);
-    }
-}
-
-void PaintFit(ImDrawList& d, Glyph const& g, ImU32 c)
-{
-    // Four corner brackets around the content.
-    float const corners[4][2] = {{-1.F, -1.F}, {1.F, -1.F}, {1.F, 1.F}, {-1.F, 1.F}};
-    for (auto const& corner : corners)
-    {
-        float const x = corner[0];
-        float const y = corner[1];
-        ImVec2 const bracket[] = {At(g, x, y * 0.45F), At(g, x, y), At(g, x * 0.45F, y)};
-        d.AddPolyline(bracket, 3, c, ImDrawFlags_None, g.thickness);
-    }
-    d.AddRectFilled(At(g, -0.35F, -0.35F), At(g, 0.35F, 0.35F), c, g.radius * 0.08F);
-}
-
-void PaintTurn(ImDrawList& d, Glyph const& g, ImU32 c, float side)
-{
-    // A curved arrow: side -1 for undo (arrow head on the left), +1 for redo.
-    float const start = side < 0.F ? Pi * 1.1F : Pi * -0.1F;
-    float const end = side < 0.F ? Pi * 2.1F : Pi * -1.1F;
-    d.PathArcTo(At(g, 0.F, 0.25F), g.radius * 0.75F, start, end, 20);
-    d.PathStroke(c, ImDrawFlags_None, g.thickness);
-    ImVec2 const tip = At(g, 0.8F * side, 0.05F);
-    d.AddTriangleFilled(ImVec2(tip.x, tip.y - g.radius * 0.5F), ImVec2(tip.x - side * g.radius * 0.45F, tip.y + g.radius * 0.15F),
-        ImVec2(tip.x + side * g.radius * 0.45F, tip.y + g.radius * 0.15F), c);
-}
-
-void PaintRemove(ImDrawList& d, Glyph const& g, ImU32 c)
-{
-    // Trash can: lid, handle, body with two ribs.
-    Line(d, g, -0.95F, -0.6F, 0.95F, -0.6F, c);
-    Line(d, g, -0.3F, -0.6F, -0.3F, -0.9F, c);
-    Line(d, g, -0.3F, -0.9F, 0.3F, -0.9F, c);
-    Line(d, g, 0.3F, -0.9F, 0.3F, -0.6F, c);
-    ImVec2 const body[] = {At(g, -0.7F, -0.6F), At(g, -0.55F, 0.95F), At(g, 0.55F, 0.95F), At(g, 0.7F, -0.6F)};
-    d.AddPolyline(body, 4, c, ImDrawFlags_None, g.thickness);
-    Line(d, g, -0.18F, -0.25F, -0.18F, 0.6F, c);
-    Line(d, g, 0.18F, -0.25F, 0.18F, 0.6F, c);
-}
-
-void PaintLibrary(ImDrawList& d, Glyph const& g, ImU32 c)
-{
-    // A cube: an external component plugged into the network.
-    ImVec2 const outline[] = {At(g, 0.F, -1.F), At(g, 0.9F, -0.5F), At(g, 0.9F, 0.5F), At(g, 0.F, 1.F),
-        At(g, -0.9F, 0.5F), At(g, -0.9F, -0.5F)};
-    d.AddPolyline(outline, 6, c, ImDrawFlags_Closed, g.thickness);
-    Line(d, g, -0.9F, -0.5F, 0.F, 0.F, c);
-    Line(d, g, 0.9F, -0.5F, 0.F, 0.F, c);
-    Line(d, g, 0.F, 0.F, 0.F, 1.F, c);
-}
+/** @brief Rounding of a tile, in font sizes; its icon and the room under it, as shares of its height. */
+constexpr float TileRoundingInEms = 0.6F;
+constexpr float TileIconShare = 0.5F;
+constexpr float TileGapShare = 0.02F;
 
 ImU32 Color(ImVec4 color)
 {
     return ImGui::ColorConvertFloat4ToU32(color);
+}
+
+/** @brief The label of a button, drawn and logged as ImGui does for its own. */
+void DrawLabel(ImVec2 position, ImVec4 color, char const* label, char const* end)
+{
+    if (ImGui::GetCurrentContext()->LogEnabled) ImGui::LogSetNextTextDecoration("[", "]");
+    ImGui::PushStyleColor(ImGuiCol_Text, color);
+    ImGui::RenderText(position, label, end, false);
+    ImGui::PopStyleColor();
 }
 
 /** @brief The shared circle-or-pill hover background of the icon buttons. */
@@ -158,27 +47,6 @@ ImU32 HoverBackground(bool active)
 }
 
 } // namespace
-
-void PaintIcon(ImDrawList& drawList, StudioIcon icon, ImVec2 topLeft, float size, ImU32 color)
-{
-    Glyph const g{ImVec2(topLeft.x + size * 0.5F, topLeft.y + size * 0.5F), size * 0.3F, std::max(1.4F, size * 0.072F)};
-    switch (icon)
-    {
-    case StudioIcon::Open: PaintOpen(drawList, g, color); return;
-    case StudioIcon::New: PaintNew(drawList, g, color); return;
-    case StudioIcon::Recent: PaintRecent(drawList, g, color); return;
-    case StudioIcon::Back: PaintBack(drawList, g, color); return;
-    case StudioIcon::Train: PaintTrain(drawList, g, color); return;
-    case StudioIcon::Overview: PaintOverview(drawList, g, color); return;
-    case StudioIcon::ZoomIn: PaintMagnifier(drawList, g, color, true); return;
-    case StudioIcon::ZoomOut: PaintMagnifier(drawList, g, color, false); return;
-    case StudioIcon::Fit: PaintFit(drawList, g, color); return;
-    case StudioIcon::Undo: PaintTurn(drawList, g, color, -1.F); return;
-    case StudioIcon::Redo: PaintTurn(drawList, g, color, 1.F); return;
-    case StudioIcon::Remove: PaintRemove(drawList, g, color); return;
-    case StudioIcon::Library: PaintLibrary(drawList, g, color); return;
-    }
-}
 
 bool IconButton(char const* id, StudioIcon icon, char const* tooltip, bool enabled)
 {
@@ -256,33 +124,34 @@ bool IconLabelButton(char const* label, StudioIcon icon, char const* tooltip, bo
     }
     ImVec2 const iconCorner(topLeft.x + style.FramePadding.x, topLeft.y + (height - iconSize) * 0.5F);
     PaintIcon(drawList, icon, iconCorner, iconSize, Color(ink));
-    drawList.AddText(ImVec2(iconCorner.x + iconSize + style.ItemInnerSpacing.x, topLeft.y + (height - text.y) * 0.5F),
-        Color(ink), label, labelEnd);
+    DrawLabel(ImVec2(iconCorner.x + iconSize + style.ItemInnerSpacing.x, topLeft.y + (height - text.y) * 0.5F), ink, label, labelEnd);
     ItemTooltip(tooltip);
     return pressed && enabled;
 }
 
-bool IconTile(char const* label, StudioIcon icon, char const* tooltip, float side)
+bool IconTile(char const* label, StudioIcon icon, char const* tooltip, ImVec2 size, bool selected)
 {
-    ImVec2 const topLeft = ImGui::GetCursorScreenPos();
-    bool const pressed = ImGui::InvisibleButton(label, ImVec2(side, side));
-    bool const hovered = ImGui::IsItemHovered();
-    bool const active = ImGui::IsItemActive();
+    // Whole pixels: a border drawn between two of them fades in places.
+    ImVec2 const cursor = ImGui::GetCursorScreenPos();
+    ImVec2 const topLeft(std::floor(cursor.x), std::floor(cursor.y));
+    bool const pressed = ImGui::InvisibleButton(label, size);
+    bool const lit = ImGui::IsItemHovered() || ImGui::IsItemActive() || selected;
     ImDrawList& drawList = *ImGui::GetWindowDrawList();
-    ImVec2 const bottomRight(topLeft.x + side, topLeft.y + side);
-    float const rounding = side * 0.12F;
-    drawList.AddRectFilled(topLeft, bottomRight, Color(hovered ? RaisedSurface : PanelSurface), rounding);
-    if (hovered || active)
-    {
-        drawList.AddRect(topLeft, bottomRight, Color(PrimaryAccent), rounding, ImDrawFlags_None, 1.5F);
-    }
-    float const iconSize = side * 0.46F;
-    ImVec2 const iconCorner(topLeft.x + (side - iconSize) * 0.5F, topLeft.y + side * 0.14F);
-    PaintIcon(drawList, icon, iconCorner, iconSize, hovered ? Color(PrimaryAccent) : GlyphRest);
+    ImVec2 const bottomRight(topLeft.x + std::floor(size.x), topLeft.y + std::floor(size.y));
+    float const rounding = ImGui::GetFontSize() * TileRoundingInEms;
+    drawList.AddRectFilled(topLeft, bottomRight, Color(lit ? RaisedSurface : PanelSurface), rounding);
+    drawList.AddRect(topLeft, bottomRight, Color(lit ? PrimaryAccent : FrameOutline), rounding, ImDrawFlags_None, lit ? 1.5F : 1.F);
+    // The icon and its caption are centred together.
     char const* const labelEnd = VisibleEnd(label);
     ImVec2 const text = ImGui::CalcTextSize(label, labelEnd);
-    drawList.AddText(ImVec2(topLeft.x + (side - text.x) * 0.5F, topLeft.y + side * 0.72F),
-        Color(hovered ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : MutedText), label, labelEnd);
+    float const iconSize = size.y * TileIconShare;
+    float const gap = size.y * TileGapShare;
+    float const top = topLeft.y + (size.y - iconSize - gap - text.y) * 0.5F;
+    PaintIcon(drawList, icon, ImVec2(topLeft.x + (size.x - iconSize) * 0.5F, top), iconSize, lit ? Color(PrimaryAccent) : GlyphRest);
+    drawList.PushClipRect(topLeft, bottomRight, true);
+    DrawLabel(ImVec2(topLeft.x + std::max(0.F, (size.x - text.x) * 0.5F), top + iconSize + gap),
+        ImGui::GetStyleColorVec4(ImGuiCol_Text), label, labelEnd);
+    drawList.PopClipRect();
     ItemTooltip(tooltip);
     return pressed;
 }

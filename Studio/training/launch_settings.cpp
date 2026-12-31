@@ -8,6 +8,7 @@
 #include "ppokit/editor/recent_projects.hpp"
 #include "ppokit/runtime/team_diagnostics.hpp"
 #include "page_keys.hpp"
+#include "studio_icons.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
@@ -38,6 +39,9 @@ constexpr int MinimumHistoryEvery = 1;
 constexpr int MaximumHistoryEvery = 1000000;
 constexpr float HistoryFieldWidthInEms = 6.F;
 constexpr int MaximumProbeEvery = 1000000;
+/** @brief The button that opens the panel, named in the messages that send there. */
+constexpr char OpenerLabel[] = "Launch settings";
+constexpr char PanelId[] = "launch-settings";
 
 void EraseOptions(std::vector<std::string>& args, std::initializer_list<std::string_view> flags, bool withValue)
 {
@@ -231,11 +235,15 @@ std::vector<std::string> LaunchSettings::Arguments(schema::ProjectCommand comman
     return args;
 }
 
+float LaunchSettings::OpenerWidth()
+{
+    return IconLabelButtonWidth(OpenerLabel);
+}
+
 void LaunchSettings::Draw(schema::Project const& project, std::vector<schema::PolicyReference> const& references,
     bool runnerOptions, std::vector<std::filesystem::path> const& programs, std::function<void()> const& computers)
 {
-    if (ImGui::Button("Launch settings...")) ImGui::OpenPopup("Launch settings");
-    ItemTooltip("Choose how the next Train, Evaluate or Play starts.");
+    if (IconLabelButton(OpenerLabel, StudioIcon::Settings, "How the next Train, Evaluate or Play starts.")) ImGui::OpenPopup(PanelId);
 
     // Limit the panel to the viewport; its choices scroll when the screen is small.
     ImVec2 const available = ImGui::GetMainViewport()->WorkSize;
@@ -243,7 +251,7 @@ void LaunchSettings::Draw(schema::Project const& project, std::vector<schema::Po
         ? available.y - 2.F * ImGui::GetFrameHeight() : available.y * 0.8F;
     ImGui::SetNextWindowSizeConstraints(ImVec2(0.F, 0.F),
         ImVec2(std::max(1.F, available.x * 0.9F), std::max(1.F, maxHeight)));
-    if (!ImGui::BeginPopup("Launch settings")) return;
+    if (!ImGui::BeginPopup(PanelId)) return;
     // One frame measures the choices, the next one the panel around them: it is then shown at its size and place.
     if (ImGui::IsWindowAppearing()) ImGui::GetCurrentWindow()->HiddenFramesCannotSkipItems = 2;
     KeepInViewport();
@@ -392,7 +400,7 @@ void LaunchSettings::DrawRunnerOptions(schema::Project const& project,
     competition_.Draw(project, programs);
     if (computers) computers();
     std::size_t const advanced = offerProbes_ || teamSlots_ ? 5 : 4;
-    if (!AdvancedSettingsLink(advanced, advancedShown_)) return;
+    if (!AdvancedSettingsFold(advanced, advancedShown_)) return;
     if (offerProbes_) DrawProbes();
     if (teamSlots_) DrawTeamDiagnostics();
     DrawCollectionThreads();

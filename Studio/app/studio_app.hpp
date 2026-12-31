@@ -12,6 +12,7 @@
 #include "start_view.hpp"
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -46,14 +47,10 @@ public:
 
     /** @brief Opens the project in `folder`; on failure the start screen shows why. */
     bool OpenProject(std::filesystem::path const& folder);
-    /** @brief Creates project `name` in `parent`, with its curriculum switched on or off, and opens it. */
-    bool CreateProject(std::string const& name, std::filesystem::path const& parent, bool enableCurriculum);
-    /**
-     * @brief Creates project `name` in `parent` from the template `projectTemplate` and opens it:
-     *        the files ppokit-new writes with --template (tools::WriteNewProject).
-     */
-    bool CreateProject(std::string const& name, std::filesystem::path const& parent, bool enableCurriculum,
-        std::string const& projectTemplate);
+    /** @brief Creates the project of the "From a template" form and opens it; its form says why it could not. */
+    bool CreateProject(TemplateProject const& asked);
+    /** @brief Creates the project typed in the guide and opens it; the guide says why it could not. */
+    bool CreateProject(GuidedProject const& asked);
 
     /**
      * @brief The one-click demo: opens the Pong project of the projects folder, created when it is
@@ -86,6 +83,13 @@ private:
         Quit,
     };
 
+    /** @brief Opens the project `write` writes and closes its form; the start screen shows what went wrong. */
+    bool OpenWritten(std::function<std::filesystem::path()> const& write);
+    /** @brief Does what was asked on the start screen. */
+    void Do(OpenChoice const& asked) { OpenProject(asked.folder); }
+    void Do(DemoChoice const&) { StartDemo(); }
+    void Do(TemplateProject const& asked) { CreateProject(asked); }
+    void Do(GuidedProject const& asked) { CreateProject(asked); }
     void DrawUnsavedQuestion();
     void Leave();
     void FinishClose(Pending destination);

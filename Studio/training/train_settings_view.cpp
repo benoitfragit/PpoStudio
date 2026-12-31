@@ -206,7 +206,7 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
         }
         if (document_.Improves()) DrawImprovement();
         ImGui::Spacing();
-        if (document_.Algorithm() == nullptr && AdvancedSettingsLink(AdvancedCount(), advancedShown_) && BeginSettings("advanced"))
+        if (document_.Algorithm() == nullptr && AdvancedSettingsFold(AdvancedCount(), advancedShown_) && BeginSettings("advanced"))
         {
             for (std::size_t index = 0; index < core::PpoParameterCount; ++index)
             {
@@ -728,7 +728,7 @@ void TrainSettingsView::DrawOwnSettings(editor::AlgorithmEntry const& algorithm)
         EndSettings();
     }
     ImGui::Spacing();
-    if (document_.Algorithm() == &algorithm && AdvancedSettingsLink(algorithm.count - algorithm.main.size(), advancedShown_)
+    if (document_.Algorithm() == &algorithm && AdvancedSettingsFold(algorithm.count - algorithm.main.size(), advancedShown_)
         && BeginSettings("advanced"))
     {
         for (std::size_t index = 0; index < algorithm.count; ++index)

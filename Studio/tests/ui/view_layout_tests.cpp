@@ -6,7 +6,9 @@
  *        a status line in plain words, settings that say "default" or offer Reset, the link
  *        to the advanced settings, and a sentence with blanks that wraps in a narrow column.
  */
+#include "form_panel.hpp"
 #include "studio_icons.hpp"
+#include "stepper.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
@@ -19,6 +21,7 @@
 #include <iostream>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -301,23 +304,20 @@ void SettingsFitAfterResize()
     }
 }
 
-void AdvancedSettingsHideBehindALink()
+void AdvancedSettingsFoldAndUnfold()
 {
     bool shown = false;
     ImVec2 link{};
     auto const draw = [&]() {
-        studio::AdvancedSettingsLink(8, shown);
+        studio::AdvancedSettingsFold(8, shown);
         link = ImVec2(ImGui::GetWindowPos().x + ImGui::GetStyle().WindowPadding.x + 20.F, ImGui::GetItemRectMin().y + 4.F);
     };
     std::string const hidden = Frame(draw);
-    Check(Has(hidden, "Show 8 advanced settings"), "hidden, the advanced settings are counted");
+    Check(Has(hidden, "Advanced settings") && Has(hidden, "8"), "folded, the advanced settings are named and counted: " + hidden);
     Click(draw, link);
-    Check(shown, "a click on the link shows the advanced settings");
-    std::string const open = Frame(draw);
-    Check(Has(open, "Hide advanced settings"), "shown, the link hides them");
-    bool single = false;
-    Check(Has(Frame([&]() { studio::AdvancedSettingsLink(1, single); }), "Show 1 advanced setting"),
-        "one advanced setting is counted in the singular");
+    Check(shown, "a click on their name shows the advanced settings");
+    Click(draw, link);
+    Check(!shown, "another one folds them again");
 }
 
 void SentenceWithBlanksWraps()
@@ -499,6 +499,106 @@ void TheAccentMarksWhatCanBeClicked()
     Check(!Drawn(studio::PrimaryAccent).IsInverted(), "it has it when there is");
 }
 
+/** @brief One key pressed, then released. */
+void Press(std::function<void()> const& content, ImGuiKey key)
+{
+    ImGui::GetIO().AddKeyEvent(key, true);
+    Frame(content);
+    ImGui::GetIO().AddKeyEvent(key, false);
+    Frame(content);
+}
+
+/** @brief A dialog has its main button on the right; Enter presses it, Escape cancels, and a field takes Escape first. */
+void DialogsAnswerTheSameEverywhere()
+{
+    using studio::FormAnswer;
+    std::string text;
+    char typed[16] = "lander";
+    bool open = false;
+    bool ready = true;
+    FormAnswer answer = FormAnswer::None;
+    std::function<void()> const page = [&]
+    {
+        if (std::exchange(open, false)) studio::OpenDialog("Rename###rename");
+        if (!studio::BeginDialog("Rename###rename")) return;
+        ImGui::InputText("##name", typed, sizeof typed);
+        FormAnswer const given = studio::FormButtons({"Rename", studio::StudioIcon::Check, "Give it this name.", ready}, {"Discard"});
+        if (given != FormAnswer::None)
+        {
+            answer = given;
+            studio::CloseDialog();
+        }
+        studio::EndDialog();
+    };
+    auto const ask = [&]
+    {
+        open = true;
+        answer = FormAnswer::None;
+        for (int frame = 0; frame < 3; ++frame) text = Frame(page);
+    };
+    auto const center = [](FormAnswer button) { return studio::FormButtonCenter(button); };
+
+    ask();
+    Check(Has(text, "Rename") && !Has(text, "###"), "a dialog shows its title, not its identifier: " + text);
+    Check(center(FormAnswer::Other).x < center(FormAnswer::Cancel).x && center(FormAnswer::Cancel).x < center(FormAnswer::Accept).x
+            && center(FormAnswer::Other).y == center(FormAnswer::Accept).y,
+        "its buttons are on one line: the other one on the left, then Cancel and the main one");
+    Click(page, center(FormAnswer::Other));
+    Check(answer == FormAnswer::Other, "the button on the left answers");
+    ask();
+    Press(page, ImGuiKey_Enter);
+    Check(answer == FormAnswer::Accept, "Enter presses the main button");
+    ready = false;
+    ask();
+    Press(page, ImGuiKey_Enter);
+    Check(answer == FormAnswer::None, "not while it is dimmed");
+    Press(page, ImGuiKey_Escape);
+    Check(answer == FormAnswer::Cancel, "Escape cancels");
+    ready = true;
+    ask();
+    ImGuiWindow const* const dialog = ImGui::GetCurrentContext()->OpenPopupStack.back().Window;
+    Click(page, ImVec2(dialog->Pos.x + 40.F, (center(FormAnswer::Accept).y + dialog->Pos.y) * 0.5F));
+    Check(ImGui::GetIO().WantTextInput, "a click in the field gives it the keyboard");
+    Press(page, ImGuiKey_Escape);
+    Check(answer == FormAnswer::None && !ImGui::GetIO().WantTextInput, "Escape leaves the field first");
+    Press(page, ImGuiKey_Escape);
+    Check(answer == FormAnswer::Cancel, "then the dialog");
+}
+
+/** @brief The steps of a form on one line: their names in order, a click on one that can be shown, and why another cannot be yet. */
+void StepsAreNamedAndClicked()
+{
+    std::optional<std::size_t> clicked;
+    ImVec2 first{};
+    ImVec2 last{};
+    float right = 0.F;
+    auto const steps = [&]
+    {
+        // The line of the steps takes the width: the first one starts it, the last one ends it.
+        ImVec2 const corner = ImGui::GetCursorScreenPos();
+        float const inside = ImGui::GetFontSize();
+        right = corner.x + ImGui::GetContentRegionAvail().x;
+        first = ImVec2(corner.x + inside, corner.y + inside * 0.8F);
+        last = ImVec2(right - inside, corner.y + inside * 0.8F);
+        if (auto const step = studio::Stepper({"Name", "Rules", "Players"}, 1, 2)) clicked = step;
+        Check(ImGui::GetCurrentWindow()->DC.CursorMaxPos.x <= right + 1.F, "the steps stay inside their width");
+    };
+    std::string const text = Frame(steps);
+    std::size_t const rules = text.find("Rules");
+    Check(text.find("Name") < rules && rules != std::string::npos && rules < text.find("Players"), "the steps are named, in order: " + text);
+    Check(Has(text, "2") && Has(text, "3") && !Has(text, "1"), "each has its number, or a tick once it is done: " + text);
+    Click(steps, first);
+    Check(clicked == std::optional<std::size_t>(0), "a click on a step that is done asks for it");
+    clicked.reset();
+    Click(steps, last);
+    Check(!clicked, "one that comes later cannot be asked for");
+    ImGui::GetIO().AddMousePosEvent(last.x, last.y);
+    bool told = false;
+    for (int frame = 0; frame < 60 && !told; ++frame) told = Has(Frame(steps), "Finish the steps before it first.");
+    ImGui::GetIO().AddMousePosEvent(-1.F, -1.F);
+    Check(told, "and says why");
+}
+
 int Run()
 {
     IMGUI_CHECKVERSION();
@@ -518,13 +618,15 @@ int Run()
     StatusLineSaysTheStateInPlainWords();
     SettingsSayDefaultOrOfferReset();
     SettingsFitAfterResize();
-    AdvancedSettingsHideBehindALink();
+    AdvancedSettingsFoldAndUnfold();
     SentenceWithBlanksWraps();
     SentenceHoldsBoxesButtonsAndLinks();
     ColumnIsBounded();
     BarsStayInsideTheirWidth();
     TheDotOfATabIsBesideTheHelp();
     DimmedButtonsHaveAnOutline();
+    DialogsAnswerTheSameEverywhere();
+    StepsAreNamedAndClicked();
     // Last: with the colors and the outlines of the studio.
     ImNodes::CreateContext();
     studio::ApplyStudioTheme();

@@ -289,17 +289,6 @@ void WriteActions(CodeWriter& code, TaskSchema const& schema)
     code.Close(";");
 }
 
-/** @brief "wind_kt" -> "windKt": field names of the generated Scenario struct. */
-std::string ToCamelCase(std::string const& identifier)
-{
-    std::string camel = ToPascalCase(identifier);
-    if (!camel.empty())
-    {
-        camel.front() = static_cast<char>(std::tolower(static_cast<unsigned char>(camel.front())));
-    }
-    return camel;
-}
-
 /** @brief C++ type and conversion from a curriculum value (a double) for one parameter. */
 std::string FieldType(ScenarioParameter const& parameter)
 {
@@ -345,7 +334,7 @@ void WriteScenario(CodeWriter& code, TaskSchema const& schema)
         {
             throw SchemaError("scenario." + parameter.name + ": the name is reserved, rename the parameter");
         }
-        if (detail::IsCppKeyword(ToCamelCase(parameter.name)))
+        if (IsCppKeyword(ToCamelCase(parameter.name)))
         {
             throw SchemaError("scenario." + parameter.name + ": '" + ToCamelCase(parameter.name)
                 + "' is a C++ keyword, rename the parameter");
@@ -430,6 +419,30 @@ std::string ToPascalCase(std::string_view identifier)
         }
     }
     return result;
+}
+
+std::string ToCamelCase(std::string_view identifier)
+{
+    std::string camel = ToPascalCase(identifier);
+    if (!camel.empty())
+    {
+        camel.front() = static_cast<char>(std::tolower(static_cast<unsigned char>(camel.front())));
+    }
+    return camel;
+}
+
+bool IsCppKeyword(std::string const& word)
+{
+    static std::set<std::string> const keywords{"alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor",
+        "bool", "break", "case", "catch", "char", "char16_t", "char32_t", "class", "compl", "const", "const_cast",
+        "constexpr", "continue", "decltype", "default", "delete", "do", "double", "dynamic_cast", "else", "enum",
+        "explicit", "export", "extern", "false", "float", "for", "friend", "goto", "if", "inline", "int", "long",
+        "mutable", "namespace", "new", "noexcept", "not", "not_eq", "nullptr", "operator", "or", "or_eq", "private",
+        "protected", "public", "register", "reinterpret_cast", "return", "short", "signed", "sizeof", "static",
+        "static_assert", "static_cast", "struct", "switch", "template", "this", "thread_local", "throw", "true", "try",
+        "typedef", "typeid", "typename", "union", "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while",
+        "xor", "xor_eq"};
+    return keywords.count(word) != 0;
 }
 
 std::string GenerateTaskLayoutHeader(TaskSchema const& schema, std::string_view sourceName)

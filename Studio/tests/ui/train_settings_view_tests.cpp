@@ -393,8 +393,8 @@ int Run()
             Check(panel.find(main) != std::string::npos, std::string("a main setting is shown: ") + main);
         }
         Check(panel.find("How far ahead") == std::string::npos, "the page shows values, not sentences: " + panel);
-        Check(panel.find("Show 18 advanced settings") != std::string::npos && panel.find("learning_rate_schedule") == std::string::npos,
-            "the advanced settings are hidden and counted");
+        Check(panel.find("Advanced settings 18") != std::string::npos && panel.find("learning_rate_schedule") == std::string::npos,
+            "the advanced settings are folded and counted: " + panel);
         Check(panel.find("Clip") == std::string::npos && panel.find("Probe the network blocks") == std::string::npos,
             "hidden, an advanced setting is not drawn");
         Check(panel.find("this PC has ") != std::string::npos, "the environments are compared with the threads of the machine");
@@ -445,8 +445,7 @@ int Run()
         view.SetAdvancedShown(true);
         Frame(view);
         Frame(view, &panel);
-        Check(panel.find("Hide advanced settings") != std::string::npos && panel.find("Probe the network blocks") != std::string::npos
-                && panel.find("lambda 0.95") == std::string::npos,
+        Check(panel.find("Probe the network blocks") != std::string::npos && panel.find("lambda 0.95") == std::string::npos,
             "shown, the advanced settings replace their summary");
         // The end of a schedule is shown once the schedule is on.
         Check(panel.find("Final exploration") == std::string::npos, "a setting the training does not use is not drawn");
@@ -487,7 +486,7 @@ int Run()
         Frame(view);
         Frame(view, &panel);
         Check(view.AdvancedShown() && view.Focused() == std::optional<PpoParameter>(PpoParameter::CriticLearningRate)
-                && panel.find("Hide advanced settings") != std::string::npos,
+                && panel.find("Probe the network blocks") != std::string::npos,
             "an advanced setting asked for opens the advanced settings");
         Check(!view.Dirty(), "showing a setting changes nothing in the file");
         view.SetAdvancedShown(false);

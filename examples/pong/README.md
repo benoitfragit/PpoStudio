@@ -5,7 +5,7 @@ right and top walls. The episode succeeds after 5 returns and fails at the first
 ball. Open `examples/pong/project/` in Studio from the same build. The simulation and
 viewer sources are in `examples/pong/src/`.
 
-The start screen of Studio trains this same game in one click, **Watch an AI learn Pong**: the task,
+The start screen of Studio trains this same game in one click, **Watch an AI learn**: the task,
 the network and the rewards are those of `project/`, and `demo/` holds only what differs, faster PPO
 settings and a stricter validation (every game won).
 

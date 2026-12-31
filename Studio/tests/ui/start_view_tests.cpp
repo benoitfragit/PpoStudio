@@ -2,14 +2,16 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file
- * @brief The "New project" form of the start screen, run headless: it offers the templates
- *        of ppokit-new as cards, a click on a card selects it, and Create writes, through the
- *        studio, exactly the files tools::WriteNewProject writes for that template.
+ * @brief The start screen, run headless. Its tiles share one line. "New project" asks one thing at a time and
+ *        writes the task that was typed; "From a template" offers the templates of ppokit-new as cards, and
+ *        Create writes, through the studio, exactly the files tools::WriteNewProject writes for that template.
  */
 #include "file_dialogs.hpp"
+#include "form_panel.hpp"
 #include "studio_app.hpp"
 #include "studio_theme.hpp"
 
+#include "ppokit/editor/task_draft.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/tools/scaffold.hpp"
 
@@ -18,12 +20,14 @@
 #include <imnodes.h>
 #include <implot.h>
 
+#include <cmath>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -32,6 +36,10 @@ namespace {
 
 namespace fs = std::filesystem;
 using namespace ppokit;
+using studio::FormAnswer;
+using studio::FormButtonCenter;
+using Page = studio::StartView::Page;
+using Step = studio::ProjectGuide::Step;
 
 /** @brief Size of the headless window, in pixels. */
 constexpr float WindowWidth = 1500.F;
@@ -116,26 +124,33 @@ void FormOffersTheTemplates(studio::StudioApp& app)
 {
     std::string text;
     Frame(app, &text);
-    Check(!app.Start().Creating() && app.Start().LastHotspots().cards.empty(),
-        "the start screen opens without the New project form");
-    Click(app, app.Start().LastHotspots().newProject);
-    Check(app.Start().Creating(), "a click on the New project tile opens the form");
+    Check(app.Start().Shown() == Page::Home && app.Start().Template().CardCenters().empty(),
+        "the start screen opens without the form of the templates");
+    Click(app, app.Start().LastHotspots().fromTemplate);
+    Check(app.Start().Shown() == Page::Template, "a click on the From a template tile opens the form");
     Frame(app, &text);
     std::vector<tools::ProjectTemplate> const& templates = tools::ProjectTemplates();
-    Check(app.Start().LastHotspots().cards.size() == templates.size() && templates.size() == 4,
+    Check(app.Start().Template().CardCenters().size() == templates.size() && templates.size() == 4,
         "the form draws one card per template of ppokit-new");
-    Check(app.Start().ChosenTemplate() == tools::DefaultProjectTemplate,
+    Check(app.Start().Template().Chosen() == tools::DefaultProjectTemplate,
         "the default template of ppokit-new is selected until a card is chosen");
     bool inside = true;
-    for (ImVec2 const& card : app.Start().LastHotspots().cards)
+    for (ImVec2 const& card : app.Start().Template().CardCenters())
     {
         inside = inside && card.x > 0.F && card.x < WindowWidth && card.y > 0.F && card.y < WindowHeight;
     }
     Check(inside, "every card is drawn inside the window");
+    for (tools::ProjectTemplate const& known : templates)
+    {
+        app.Start().Template().Choose(known.name);
+        Frame(app, &text);
+        Check(Has(text, known.title) && Has(text, known.teaches), "the form says what " + known.name + " teaches: [" + text + "]");
+    }
+    app.Start().Template().Choose(tools::DefaultProjectTemplate);
 }
 
-/** @brief The form and its Create button are inside a small window, and Create stays there when it is smaller still. */
-void CreateIsAlwaysVisible(studio::StudioApp& app)
+/** @brief The form and its main button are inside a small window, and the button stays there when it is smaller still. */
+void CreateIsAlwaysVisible(studio::StudioApp& app, std::string const& form)
 {
     ImGuiIO& io = ImGui::GetIO();
     // 1366 x 768 at 100 % and at 150 % (as seen by a font of the usual size), then a window made very low.
@@ -145,10 +160,10 @@ void CreateIsAlwaysVisible(studio::StudioApp& app)
         Frame(app);
         Frame(app);
         Frame(app);
-        ImVec2 const create = app.Start().LastHotspots().create;
+        ImVec2 const create = FormButtonCenter(FormAnswer::Accept);
         float const half = ImGui::GetFrameHeight() * 0.5F;
         Check(create.x > 0.F && create.x < size.x && create.y - half > 0.F && create.y + half < size.y,
-            "Create is inside a window of " + std::to_string(static_cast<int>(size.x)) + " x "
+            form + ": Create is inside a window of " + std::to_string(static_cast<int>(size.x)) + " x "
                 + std::to_string(static_cast<int>(size.y)) + ": y " + std::to_string(create.y));
     }
     io.DisplaySize = ImVec2(WindowWidth, WindowHeight);
@@ -161,11 +176,11 @@ void ClickSelectsACard(studio::StudioApp& app)
     std::vector<tools::ProjectTemplate> const& templates = tools::ProjectTemplates();
     for (std::size_t index = templates.size(); index-- > 0;)
     {
-        Click(app, app.Start().LastHotspots().cards[index]);
-        Check(app.Start().ChosenTemplate() == templates[index].name,
+        Click(app, app.Start().Template().CardCenters()[index]);
+        Check(app.Start().Template().Chosen() == templates[index].name,
             "a click on the card '" + templates[index].title + "' selects the template " + templates[index].name);
     }
-    Check(!app.Start().ChooseTemplate("no_such_template") && app.Start().ChosenTemplate() == templates[0].name,
+    Check(!app.Start().Template().Choose("no_such_template") && app.Start().Template().Chosen() == templates[0].name,
         "an unknown template is refused and the selection stays");
 }
 
@@ -181,14 +196,16 @@ void CreateWritesTheTemplate(fs::path const& root, std::string const& templateNa
     fs::create_directories(parent);
     studio::StudioApp app(root / ("recent-" + templateName + ".txt"), {});
     Frame(app);
-    Click(app, app.Start().LastHotspots().newProject);
-    Check(!app.Start().RequestCreate(), templateName + ": Create asks nothing while the form has no name");
+    Click(app, app.Start().LastHotspots().fromTemplate);
+    Click(app, FormButtonCenter(FormAnswer::Accept));
+    Check(!app.Start().Template().Project() && app.Project() == nullptr && app.Start().Shown() == Page::Template,
+        templateName + ": Create asks nothing while the form has no name");
     std::size_t const index =
         static_cast<std::size_t>(tools::FindProjectTemplate(templateName) - tools::ProjectTemplates().data());
-    Click(app, app.Start().LastHotspots().cards[index]);
-    app.Start().FillCreateForm(name, parent);
+    Click(app, app.Start().Template().CardCenters()[index]);
+    app.Start().Template().Fill(name, parent);
     Frame(app);
-    Click(app, app.Start().LastHotspots().create);
+    Click(app, FormButtonCenter(FormAnswer::Accept));
     Frame(app);
     Check(fs::exists(parent / name / "project.json"), templateName + ": a click on Create writes the project");
     if (!fs::exists(parent / name / "project.json"))
@@ -203,7 +220,7 @@ void CreateWritesTheTemplate(fs::path const& root, std::string const& templateNa
     std::string text;
     Frame(app, &text);
     Frame(app, &text);
-    Check(!app.Start().Creating(), templateName + ": the form is closed once the project is created");
+    Check(app.Start().Shown() == Page::Home, templateName + ": the form is closed once the project is created");
 }
 
 /**
@@ -219,23 +236,23 @@ void NameIsShownAndChecked(fs::path const& root)
     auto const kept = FilesOf(parent / "my_game");
     studio::StudioApp app(root / "recent-named.txt", {});
     Frame(app);
-    Click(app, app.Start().LastHotspots().newProject);
+    Click(app, app.Start().LastHotspots().fromTemplate);
     // The form opens with its Name field being edited: a card takes the keyboard from it, as before a paste.
-    Click(app, app.Start().LastHotspots().cards[0]);
+    Click(app, app.Start().Template().CardCenters()[0]);
     std::string text;
 
-    app.Start().FillCreateForm("My Game", parent);
+    app.Start().Template().Fill("My Game", parent);
     Frame(app, &text);
     Check(Has(text, "my_game already exists in this folder"),
         "a name that is taken is said beside the field while it is typed: [" + text + "]");
-    Click(app, app.Start().LastHotspots().create);
-    Check(!app.Start().RequestCreate(), "Create asks nothing for a folder that already exists");
+    Click(app, FormButtonCenter(FormAnswer::Accept));
+    Check(!app.Start().Template().Project(), "Create asks nothing for a folder that already exists");
     Frame(app, &text);
-    Check(app.Start().Creating() && app.Project() == nullptr && Has(text, "my_game already exists in this folder")
+    Check(app.Start().Shown() == Page::Template && app.Project() == nullptr && Has(text, "my_game already exists in this folder")
             && FilesOf(parent / "my_game") == kept,
         "the form stays open with the reason, and the folder is left as it was: [" + text + "]");
     // The dimmed button says what to change.
-    ImGui::GetIO().AddMousePosEvent(app.Start().LastHotspots().create.x, app.Start().LastHotspots().create.y);
+    ImGui::GetIO().AddMousePosEvent(FormButtonCenter(FormAnswer::Accept).x, FormButtonCenter(FormAnswer::Accept).y);
     bool told = false;
     for (int frame = 0; frame < 60 && !told; ++frame)
     {
@@ -246,32 +263,38 @@ void NameIsShownAndChecked(fs::path const& root)
     Check(told, "hovering Create says to choose another name: [" + text + "]");
 
     // Nothing usable in what was typed: the rule, in a few words.
-    app.Start().FillCreateForm("123", parent);
+    app.Start().Template().Fill("123", parent);
     Frame(app, &text);
-    Check(Has(text, "a-z, 0-9 and _ only, a letter first") && !app.Start().RequestCreate(),
+    Check(Has(text, "a-z, 0-9 and _ only, a letter first") && !app.Start().Template().Project(),
         "a name without a letter gets the rule: [" + text + "]");
     // A name that is already one says nothing more.
-    app.Start().FillCreateForm("my_game_2", parent);
+    app.Start().Template().Fill("my_game_2", parent);
     Frame(app, &text);
     Check(!Has(text, "will be named") && !Has(text, "already exists"), "a name written as a folder needs no remark: [" + text + "]");
 
-    app.Start().FillCreateForm("My Game 2", parent);
+    app.Start().Template().Fill("My Game 2", parent);
     Frame(app, &text);
     Check(Has(text, "will be named my_game_2"), "the form shows the name the project will have: [" + text + "]");
-    Click(app, app.Start().LastHotspots().create);
+    Click(app, FormButtonCenter(FormAnswer::Accept));
     Frame(app);
     Check(fs::exists(parent / "my_game_2" / "project.json") && !fs::exists(parent / "My Game 2")
             && NamesLibrariesOf(parent / "my_game_2", "my_game_2"),
         "Create writes the project under the name that was shown");
-    Check(app.Project() != nullptr && !app.Start().Creating(), "and the form closes once the project is open");
+    Check(app.Project() != nullptr && app.Start().Shown() == Page::Home, "and the form closes once the project is open");
+}
+
+/** @brief Types `text` in the field that has the keyboard. */
+void Type(studio::StudioApp& app, std::string const& text)
+{
+    ImGui::GetIO().AddInputCharactersUTF8(text.c_str());
+    Frame(app);
 }
 
 /** @brief Types `text` in the field that has the keyboard, then Enter. */
 void TypeAndEnter(studio::StudioApp& app, std::string const& text)
 {
     ImGuiIO& io = ImGui::GetIO();
-    io.AddInputCharactersUTF8(text.c_str());
-    Frame(app);
+    Type(app, text);
     io.AddKeyEvent(ImGuiKey_Enter, true);
     Frame(app);
     io.AddKeyEvent(ImGuiKey_Enter, false);
@@ -294,19 +317,19 @@ void TildeIsTheHomeFolder(fs::path const& root)
     fs::current_path(elsewhere);
     {
         studio::StudioApp app(root / "recent-home.txt", {});
-        app.Start().OpenCreateForm();
-        app.Start().FillCreateForm("kart", "~/games");
+        app.Start().Show(Page::Template);
+        app.Start().Template().Fill("kart", "~/games");
         Frame(app);
         Frame(app);
-        Click(app, app.Start().LastHotspots().create);
+        Click(app, FormButtonCenter(FormAnswer::Accept));
         Frame(app);
         Check(fs::exists(home / "games" / "kart" / "project.json") && fs::is_empty(elsewhere),
             "Create writes in the home folder the project whose folder is typed ~/games");
         // The folder is taken now: the form says it for the typed path too.
         studio::StudioApp again(root / "recent-home.txt", {});
-        again.Start().OpenCreateForm();
-        again.Start().FillCreateForm("kart", "~/games");
-        Check(!again.Start().RequestCreate(), "a project that exists in the home folder is not created again");
+        again.Start().Show(Page::Template);
+        again.Start().Template().Fill("kart", "~/games");
+        Check(!again.Start().Template().Project(), "a project that exists in the home folder is not created again");
     }
     if (!studio::NativeDialogsAvailable())
     {
@@ -378,26 +401,408 @@ void EnterInTheFolderCreates(fs::path const& root)
 {
     studio::StudioApp app(root / "recent-enter.txt", {});
     Frame(app);
-    Click(app, app.Start().LastHotspots().newProject);
-    Click(app, app.Start().LastHotspots().cards[0]);
-    app.Start().FillCreateForm("kayak", root / "enter");
+    Click(app, app.Start().LastHotspots().fromTemplate);
+    Click(app, app.Start().Template().CardCenters()[0]);
+    app.Start().Template().Fill("kayak", root / "enter");
     Frame(app);
-    Click(app, app.Start().LastHotspots().location);
+    Click(app, app.Start().Template().LocationCenter());
     TypeAndEnter(app, "");
     Check(app.Project() != nullptr && fs::exists(root / "enter" / "kayak" / "project.json"), "Enter in Folder creates the project");
 }
 
-/** @brief The curriculum box of the form reaches the generator. */
-void CurriculumIsPassedOn(fs::path const& root)
+/** @brief A template comes with its curriculum, to be switched on in the project; one that does not exist writes nothing. */
+void TheCurriculumWaitsInTheProject(fs::path const& root)
 {
     studio::StudioApp app(root / "recent-curriculum.txt", {});
-    Check(app.CreateProject("staged", root / "curriculum", true, "pong")
-            && schema::LoadProject(root / "curriculum" / "staged").RunsCommonCurriculum(),
-        "a template created with its curriculum switched on trains with it");
+    fs::path const parent = root / "curriculum";
+    bool const created = app.CreateProject(studio::TemplateProject{"staged", parent, "pong"});
+    Check(created && app.Project() != nullptr, "the project of a template is created and opened");
+    if (!created) return;
+    schema::Project const staged = schema::LoadProject(parent / "staged");
+    Check(!staged.RunsCommonCurriculum() && !staged.externalCurriculum.empty() && fs::exists(parent / "staged" / staged.externalCurriculum),
+        "its curriculum is there and off: the Environment page switches it on");
     studio::StudioApp other(root / "recent-unknown.txt", {});
-    Check(!other.CreateProject("lost", root / "curriculum", false, "no_such_template")
-            && !fs::exists(root / "curriculum" / "lost"),
-        "an unknown template writes nothing and the start screen says why");
+    Check(!other.CreateProject(studio::TemplateProject{"lost", parent, "no_such_template"}) && !fs::exists(parent / "lost"),
+        "an unknown template writes nothing");
+    std::string text;
+    Frame(other, &text);
+    Check(Has(text, "no_such_template"), "and the start screen says why: [" + text + "]");
+}
+
+/** @brief A key pressed in one frame and released in the next. */
+void Press(studio::StudioApp& app, ImGuiKey key)
+{
+    ImGui::GetIO().AddKeyEvent(key, true);
+    Frame(app);
+    ImGui::GetIO().AddKeyEvent(key, false);
+    Frame(app);
+    Frame(app);
+}
+
+/** @brief The tiles are one line of equal cards, whole, whatever the window and with or without the demo. */
+void TilesShareALine(fs::path const& root)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    studio::StudioApp app(root / "recent-tiles.txt", {});
+    for (ImVec2 const size : {ImVec2(1366.F, 768.F), ImVec2(900.F, 600.F)})
+    {
+        io.DisplaySize = size;
+        for (bool const demo : {true, false})
+        {
+            app.Start().OfferDemo(demo);
+            Frame(app);
+            Frame(app);
+            Frame(app);
+            std::vector<ImVec4> const tiles = app.Start().LastHotspots().tiles;
+            std::string const window = std::to_string(static_cast<int>(size.x)) + (demo ? " with the demo" : " without the demo");
+            Check(tiles.size() == (demo ? 4U : 3U), window + ": the tiles are there");
+            if (tiles.size() < 3) return;
+            auto const near = [](float left, float right) { return std::abs(left - right) < 1.F; };
+            ImVec4 const& first = tiles.front();
+            for (std::size_t index = 0; index < tiles.size(); ++index)
+            {
+                ImVec4 const& tile = tiles[index];
+                std::string const name = window + ", tile " + std::to_string(index);
+                Check(near(tile.z - tile.x, first.z - first.x) && near(tile.w - tile.y, first.w - first.y), name + " has the size of the others");
+                Check(near(tile.y, first.y) && (index == 0 || tile.x > tiles[index - 1].z), name + " is on their line, beside them");
+                Check(tile.x > 0.F && tile.z < size.x && tile.y > 0.F && tile.w < size.y, name + " is whole in the window");
+            }
+            // A tile is a whole number of pixels wide: less than one is lost for each.
+            Check(std::abs(first.x - (size.x - tiles.back().z)) < static_cast<float>(tiles.size()), window + ": the line is in the middle: " + std::to_string(first.x) + " and " + std::to_string(size.x - tiles.back().z));
+            Check(ImGui::CalcTextSize("Watch an AI learn").x < first.z - first.x, window + ": the longest name fits in its tile");
+            ImGuiWindow const* const column = Part("start-column");
+            Check(column != nullptr && !column->ScrollbarY, window + ": nothing to scroll");
+        }
+    }
+    io.DisplaySize = ImVec2(WindowWidth, WindowHeight);
+}
+
+/** @brief A row of the guide as it is typed. */
+studio::TaskRows::Row Typed(std::string const& name, std::string const& values = {}, double weight = 1.0)
+{
+    studio::TaskRows::Row row;
+    name.copy(row.name.data(), row.name.size() - 1);
+    values.copy(row.values.data(), row.values.size() - 1);
+    row.weight = weight;
+    return row;
+}
+
+studio::TaskRows::Row Choice(std::string const& name, int choices)
+{
+    studio::TaskRows::Row row = Typed(name);
+    row.head = schema::ActionHead::Categorical;
+    row.choices = choices;
+    return row;
+}
+
+/** @brief Middle of the entry `index` of the list that is open. */
+ImVec2 EntryOfOpenList(int index)
+{
+    ImGuiWindow const& list = *ImGui::GetCurrentContext()->OpenPopupStack.back().Window;
+    float const line = ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y;
+    return ImVec2((list.WorkRect.Min.x + list.WorkRect.Max.x) * 0.5F, list.WorkRect.Min.y + ImGui::GetTextLineHeight() * 0.5F + line * static_cast<float>(index));
+}
+
+int OpenLists()
+{
+    return ImGui::GetCurrentContext()->OpenPopupStack.Size;
+}
+
+/** @brief The guide from the first name to Create, with the keyboard as a user has it, and the project it writes. */
+void TheGuideWritesWhatWasTyped(fs::path const& root)
+{
+    fs::path const parent = root / "guided";
+    fs::create_directories(parent);
+    studio::StudioApp app(root / "recent-guided.txt", {}, studio::StudioFolders{parent, {}});
+    ImGuiIO& io = ImGui::GetIO();
+    std::string text;
+    Frame(app);
+    Click(app, app.Start().LastHotspots().newProject);
+    Frame(app, &text);
+    studio::ProjectGuide& guide = app.Start().Guide();
+    Check(app.Start().Shown() == Page::Guide && guide.Shown() == Step::Project, "a click on the New project tile opens the guide at its first step");
+    std::size_t last = 0;
+    for (char const* const step : {"New project", "Project", "Observations", "Rewards", "Actions"})
+    {
+        std::size_t const place = text.find(step, last);
+        Check(place != std::string::npos, std::string("the guide names its steps in order, ") + step + ": [" + text + "]");
+        last = place == std::string::npos ? last : place;
+    }
+    Check(!Has(text, "nput"), "what the agent sees has one name, Observations: [" + text + "]");
+    Frame(app);
+    Check(io.WantTextInput, "the name is typed first");
+    TypeAndEnter(app, "My Ship");
+    Frame(app);
+    Check(guide.Shown() == Step::Observations, "Enter goes to the observations");
+
+    Type(app, "ship");
+    Press(app, ImGuiKey_Tab);
+    TypeAndEnter(app, "x, y, angle");
+    Frame(app);
+    Type(app, "target");
+    Press(app, ImGuiKey_Tab);
+    Type(app, "x, y");
+    Check(guide.Rows(Step::Observations).Rows().size() == 2 && guide.Rows(Step::Observations).Problem().empty(),
+        "two observations are typed: " + guide.Rows(Step::Observations).Problem());
+    Click(app, FormButtonCenter(FormAnswer::Accept));
+    Check(guide.Shown() == Step::Rewards, "Next goes to the rewards");
+    Frame(app);
+    Type(app, "goal");
+    Click(app, guide.Rows(Step::Rewards).AddCenter());
+    Frame(app);
+    Type(app, "fuel");
+    Press(app, ImGuiKey_Tab);
+    Type(app, "-0.1");
+    Click(app, guide.Rows(Step::Rewards).AddCenter());
+    Check(guide.Rows(Step::Rewards).Rows().size() == 3 && guide.Rows(Step::Rewards).Rows()[1].weight == -0.1,
+        "the button adds a row each time, and the weight is the one typed");
+    Click(app, FormButtonCenter(FormAnswer::Accept));
+    Check(guide.Shown() == Step::Actions, "a row left empty is no obstacle: the actions come last");
+    Frame(app);
+    Type(app, "move");
+    Press(app, ImGuiKey_Tab);
+    TypeAndEnter(app, "thrust, turn");
+    Frame(app);
+    Type(app, "fire");
+
+    // The list of the kinds takes Escape for itself; a kind is one click in it.
+    ImVec2 const kind = guide.Rows(Step::Actions).KindCenter();
+    Click(app, kind);
+    Check(OpenLists() == 1, "a click on Kind opens its list");
+    Press(app, ImGuiKey_Escape);
+    Check(OpenLists() == 0 && app.Start().Shown() == Page::Guide && guide.Shown() == Step::Actions, "Escape closes the list, not the guide");
+    Click(app, kind);
+    if (OpenLists() == 1) Click(app, EntryOfOpenList(1));
+    Check(guide.Rows(Step::Actions).Rows().size() == 2 && guide.Rows(Step::Actions).Rows()[1].head == schema::ActionHead::Bernoulli,
+        "a click in the list chooses On or off");
+    guide.Rows(Step::Actions).Fill({guide.Rows(Step::Actions).Rows()[0], [&guide] {
+        studio::TaskRows::Row row = Typed("fire", "fire");
+        row.head = guide.Rows(Step::Actions).Rows()[1].head;
+        return row;
+    }()});
+
+    // Escape leaves the guide, which still holds everything.
+    Press(app, ImGuiKey_Escape);
+    Check(app.Start().Shown() == Page::Home && fs::is_empty(parent), "Escape goes back to the start and nothing is written");
+    Click(app, app.Start().LastHotspots().newProject);
+    Check(guide.Shown() == Step::Actions && guide.Project().has_value(), "the guide opens again where it was left, with what was typed");
+    Click(app, FormButtonCenter(FormAnswer::Accept));
+    Frame(app);
+
+    fs::path const folder = parent / "my_ship";
+    Check(app.Project() != nullptr && fs::exists(folder / "project.json"), "Create writes the project and opens it");
+    if (app.Project() == nullptr) return;
+    editor::TaskDraft const typed{{{"ship", {"x", "y", "angle"}}, {"target", {"x", "y"}}}, {{"goal", 1.0}, {"fuel", -0.1}},
+        {{"move", schema::ActionHead::Gaussian, {"thrust", "turn"}, 3}, {"fire", schema::ActionHead::Bernoulli, {"fire"}, 3}}};
+    std::string const task = editor::DraftTaskText(typed, "my_ship");
+    tools::WriteTaskProject("my_ship", root / "guided-reference", task);
+    std::map<std::string, std::string> const files = FilesOf(folder);
+    Check(files.at("task.json") == task, "task.json holds what was typed: " + files.at("task.json"));
+    Check(files == FilesOf(root / "guided-reference" / "my_ship"), "the files are those of ppokit-new --task, byte for byte");
+    Check(Has(files.at("README.md"), "`task.cpp`") && files.count("task.cpp") == 1, "its README says which file to fill in");
+    Frame(app, &text);
+    Frame(app, &text);
+    Check(Has(text, "Not built yet") && Has(text, "How to build it"), "the first page says what to do next: [" + text + "]");
+    Check(app.Start().Shown() == Page::Home && guide.Shown() == Step::Project && guide.Place().Name().empty()
+            && guide.Rows(Step::Observations).Rows().size() == 1 && guide.Rows(Step::Observations).Rows()[0].name[0] == '\0',
+        "the next project starts from nothing");
+}
+
+/** @brief What a step says while its rows cannot be used: beside them, on the dimmed button, and the step stays. */
+void Refuses(studio::StudioApp& app, Step step, std::vector<studio::TaskRows::Row> const& rows, std::string const& expected)
+{
+    studio::ProjectGuide& guide = app.Start().Guide();
+    guide.Rows(step).Fill(rows);
+    bool const last = step == Step::Actions;
+    std::string text;
+    Frame(app);
+    Frame(app, &text);
+    Check(guide.Rows(step).Problem() == expected, "expected [" + expected + "], got [" + guide.Rows(step).Problem() + "]");
+    if (!rows.empty()) Check(Has(text, expected), "it is said beside the rows: [" + text + "]");
+    Click(app, FormButtonCenter(FormAnswer::Accept));
+    Check(guide.Shown() == step && app.Project() == nullptr && !guide.Project(), "the button does nothing: " + expected);
+    if (!last) Check(!guide.GoTo(static_cast<Step>(static_cast<std::size_t>(step) + 1)), "nor does the next step: " + expected);
+}
+
+void EachStepSaysWhatItMisses(fs::path const& root)
+{
+    fs::path const parent = root / "refused";
+    fs::create_directories(parent / "taken");
+    std::ofstream(parent / "taken" / "kept.txt") << "a file of the user\n";
+    studio::StudioApp app(root / "recent-refused.txt", {}, studio::StudioFolders{parent, {}});
+    studio::ProjectGuide& guide = app.Start().Guide();
+    app.Start().Show(Page::Guide);
+    Frame(app);
+    Frame(app);
+    Check(guide.Place().Problem() == "Give it a name first." && !guide.GoTo(Step::Observations), "a project has a name first");
+    Click(app, FormButtonCenter(FormAnswer::Accept));
+    Check(guide.Shown() == Step::Project, "Next stays on the name");
+    guide.Place().Fill("taken", parent);
+    Check(guide.Place().Problem() == "Choose another name: this one already exists in the folder." && !guide.GoTo(Step::Observations),
+        "a folder that holds something is not written in");
+    guide.Place().Fill("free", {});
+    Check(guide.Place().Problem() == "Choose a folder first." && !guide.GoTo(Step::Observations), "a project has a folder");
+    guide.Place().Fill("free", parent);
+    Check(guide.GoTo(Step::Observations) && !guide.GoTo(Step::Actions), "a step cannot be jumped over");
+
+    Refuses(app, Step::Observations, {}, "Add an observation first.");
+    Refuses(app, Step::Observations, {Typed("ship")}, "ship: Name its values, such as x, y.");
+    Refuses(app, Step::Observations, {Typed("", "x")}, "Give it a name.");
+    Refuses(app, Step::Observations, {Typed("2nd", "x")}, "2nd: Start the name with a letter.");
+    Refuses(app, Step::Observations, {Typed("ship", "x, 2")}, "ship: Start each value with a letter.");
+    Refuses(app, Step::Observations, {Typed("ship", "x, x")}, "ship: 'x' is there twice.");
+    Refuses(app, Step::Observations, {Typed("ship", "x"), Typed("ship", "y")}, "ship: This name is already used.");
+    Refuses(app, Step::Observations, {Typed("ship", "x"), Typed("target", "x"), Typed("radar", "ship_x")}, "ship: 'ship_x' is already used.");
+    guide.Rows(Step::Observations).Fill({Typed("ship", "x, y")});
+    Check(guide.GoTo(Step::Rewards), "one observation is enough");
+
+    Refuses(app, Step::Rewards, {}, "Add a reward first.");
+    Refuses(app, Step::Rewards, {Typed("goal", {}, std::numeric_limits<double>::quiet_NaN())}, "goal: Type a number.");
+    Refuses(app, Step::Rewards, {Typed("goal"), Typed("Goal")}, "goal: This name is already used.");
+    guide.Rows(Step::Rewards).Fill({Typed("goal")});
+    Check(guide.GoTo(Step::Actions), "one reward is enough");
+
+    Refuses(app, Step::Actions, {}, "Add an action first.");
+    Refuses(app, Step::Actions, {Typed("move")}, "move: Name what it sets, such as x, y.");
+    Refuses(app, Step::Actions, {Choice("gear", 1)}, "gear: Between 2 and 1000 choices.");
+    guide.Rows(Step::Actions).Fill({Choice("gear", 3)});
+    Check(guide.Project().has_value(), "one action completes the project");
+    Check(!fs::exists(parent / "free"), "nothing was written on the way");
+}
+
+/** @brief The guide keeps its place from step to step, and when something went wrong. */
+void StepsKeepTheirPlace(fs::path const& root)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    studio::StudioApp app(root / "recent-steps.txt", {}, studio::StudioFolders{root / "steps", {}});
+    studio::ProjectGuide& guide = app.Start().Guide();
+    app.Start().Show(Page::Guide);
+    guide.Place().Fill("steady", root / "steps");
+    guide.Rows(Step::Observations).Fill({Typed("ship", "x, y")});
+    guide.Rows(Step::Rewards).Fill({Typed("goal"), Typed("fuel"), Typed("time"), Typed("crash")});
+    guide.Rows(Step::Actions).Fill({Typed("move", "x")});
+    for (ImVec2 const size : {ImVec2(1366.F, 768.F), ImVec2(900.F, 600.F)})
+    {
+        io.DisplaySize = size;
+        guide.GoTo(Step::Project);
+        for (int frame = 0; frame < 3; ++frame) Frame(app);
+        float const line = FormButtonCenter(FormAnswer::Cancel).y;
+        for (Step const step : {Step::Observations, Step::Rewards, Step::Actions})
+        {
+            Check(guide.GoTo(step), "a complete step is one click away");
+            for (int frame = 0; frame < 3; ++frame) Frame(app);
+            Check(std::abs(FormButtonCenter(FormAnswer::Cancel).y - line) < 1.F, "the buttons stay where they are at step "
+                + std::to_string(static_cast<int>(step)) + ": " + std::to_string(line) + " then " + std::to_string(FormButtonCenter(FormAnswer::Cancel).y));
+        }
+    }
+    io.DisplaySize = ImVec2(WindowWidth, WindowHeight);
+    for (int frame = 0; frame < 3; ++frame) Frame(app);
+
+    // Said under the form, which does not move.
+    float const before = FormButtonCenter(FormAnswer::Accept).y;
+    app.Start().ShowError("The disk is full.");
+    std::string text;
+    Frame(app, &text);
+    Frame(app, &text);
+    Check(Has(text, "The disk is full.") && std::abs(FormButtonCenter(FormAnswer::Accept).y - before) < 1.F, "a failure is shown and moves nothing: [" + text + "]");
+}
+
+/** @brief A step that is filled in is found as it was left; one more row is there when it is asked for. */
+void AFilledStepIsFoundAsItWas(fs::path const& root)
+{
+    studio::StudioApp app(root / "recent-back.txt", {}, studio::StudioFolders{root / "back", {}});
+    studio::ProjectGuide& guide = app.Start().Guide();
+    studio::TaskRows const& observations = guide.Rows(Step::Observations);
+    app.Start().Show(Page::Guide);
+    guide.Place().Fill("steady", root / "back");
+    guide.Rows(Step::Observations).Fill({Typed("ship", "x, y")});
+    guide.Rows(Step::Rewards).Fill({Typed("goal"), Typed("fuel")});
+    Check(guide.GoTo(Step::Rewards), "the steps are filled in");
+    Frame(app);
+    Frame(app);
+    Click(app, FormButtonCenter(FormAnswer::Other));
+    Frame(app);
+    Check(guide.Shown() == Step::Observations && observations.Rows().size() == 1 && guide.Rows(Step::Rewards).Rows().size() == 2,
+        "Back shows the rows as they were: " + std::to_string(observations.Rows().size()));
+    Click(app, observations.AddCenter());
+    for (int frame = 0; frame < 3; ++frame) Frame(app);
+    Check(observations.Rows().size() == 2 && ImGui::GetIO().WantTextInput, "the button adds a row, ready to be typed in");
+    Click(app, observations.AddCenter());
+    Frame(app);
+    Check(observations.Rows().size() == 2, "while it is empty there is no need for another");
+}
+
+/** @brief Enter goes on from every field: from a name to the values it still misses, then to one more row. */
+void EnterGoesOn(fs::path const& root)
+{
+    studio::StudioApp app(root / "recent-enter-rows.txt", {}, studio::StudioFolders{root / "rows", {}});
+    studio::ProjectGuide& guide = app.Start().Guide();
+    app.Start().Show(Page::Guide);
+    guide.Place().Fill("quick", root / "rows");
+    auto const enter = [&app](std::string const& text) {
+        TypeAndEnter(app, text);
+        Frame(app);
+    };
+    auto const names = [&guide](Step step) {
+        std::string typed;
+        for (studio::TaskRows::Row const& row : guide.Rows(step).Rows()) typed += std::string(row.name.data()) + "=" + row.values.data() + ";";
+        return typed;
+    };
+    guide.GoTo(Step::Observations);
+    for (int frame = 0; frame < 3; ++frame) Frame(app);
+    for (char const* const text : {"ship", "x, y", "target", "x"}) enter(text);
+    Check(names(Step::Observations) == "ship=x, y;target=x;=;", "the observations are typed with Enter alone: " + names(Step::Observations));
+    guide.GoTo(Step::Rewards);
+    for (int frame = 0; frame < 3; ++frame) Frame(app);
+    enter("goal");
+    Type(app, "fuel");
+    Press(app, ImGuiKey_Tab);
+    enter("-2");
+    enter("time");
+    Check(names(Step::Rewards) == "goal=;fuel=;time=;=;" && guide.Rows(Step::Rewards).Rows()[1].weight == -2.0,
+        "so are the rewards, from the name or from the weight: " + names(Step::Rewards));
+    enter("");
+    Check(guide.Rows(Step::Rewards).Rows().size() == 4, "Enter in a row that waits adds none");
+    guide.GoTo(Step::Actions);
+    for (int frame = 0; frame < 3; ++frame) Frame(app);
+    for (char const* const text : {"move", "thrust", "look", "turn"}) enter(text);
+    Check(names(Step::Actions) == "move=thrust;look=turn;=;", "and the actions: " + names(Step::Actions));
+}
+
+/** @brief The kind of an action says what its row needs: a choice has a number of options, the others name what they set. */
+void TheKindSaysWhatTheRowNeeds(fs::path const& root)
+{
+    studio::StudioApp app(root / "recent-kind.txt", {}, studio::StudioFolders{root / "kind", {}});
+    studio::ProjectGuide& guide = app.Start().Guide();
+    studio::TaskRows const& actions = guide.Rows(Step::Actions);
+    app.Start().Show(Page::Guide);
+    guide.Place().Fill("chooser", root / "kind");
+    guide.Rows(Step::Observations).Fill({Typed("ship", "x")});
+    guide.Rows(Step::Rewards).Fill({Typed("goal")});
+    guide.GoTo(Step::Actions);
+    for (int frame = 0; frame < 3; ++frame) Frame(app);
+    Type(app, "gear");
+    auto const choose = [&app, &actions](int kind) {
+        Click(app, actions.KindCenter());
+        if (OpenLists() == 1) Click(app, EntryOfOpenList(kind));
+        Frame(app);
+    };
+    choose(2);
+    Check(actions.Rows()[0].head == schema::ActionHead::Categorical && actions.Problem().empty() && guide.Project().has_value(),
+        "a choice only needs its name: " + actions.Problem());
+    // The number of options is just after the kind, in a field that shows all the digits of the largest one.
+    ImVec2 const number(actions.KindCenter().x + ImGui::GetFontSize() * 5.4F, actions.KindCenter().y);
+    Click(app, ImVec2(number.x + ImGui::CalcTextSize("000").x, number.y));
+    Check(actions.Rows()[0].choices == 3, "the buttons that change the number are not over its digits: " + std::to_string(actions.Rows()[0].choices));
+    Click(app, number);
+    Press(app, ImGuiKey_Backspace);
+    Press(app, ImGuiKey_Delete);
+    Type(app, "1");
+    Check(actions.Rows()[0].choices == 1 && actions.Problem() == "gear: Between 2 and 1000 choices.",
+        "a choice has several options: " + std::to_string(actions.Rows()[0].choices) + " " + actions.Problem());
+    choose(1);
+    Check(actions.Rows()[0].head == schema::ActionHead::Bernoulli && actions.Problem() == "gear: Name what it sets, such as x, y.",
+        "On or off needs the names of its values: " + actions.Problem());
 }
 
 int Run()
@@ -422,9 +827,18 @@ int Run()
     {
         studio::StudioApp app(root / "recent.txt", {});
         FormOffersTheTemplates(app);
-        CreateIsAlwaysVisible(app);
+        CreateIsAlwaysVisible(app, "From a template");
         ClickSelectsACard(app);
+        app.Start().Show(Page::Guide);
+        CreateIsAlwaysVisible(app, "New project");
     }
+    TilesShareALine(root);
+    TheGuideWritesWhatWasTyped(root);
+    EachStepSaysWhatItMisses(root);
+    StepsKeepTheirPlace(root);
+    AFilledStepIsFoundAsItWas(root);
+    EnterGoesOn(root);
+    TheKindSaysWhatTheRowNeeds(root);
     for (tools::ProjectTemplate const& known : tools::ProjectTemplates())
     {
         CreateWritesTheTemplate(root, known.name);
@@ -433,7 +847,7 @@ int Run()
     TildeIsTheHomeFolder(root);
     OpenByItsPath(root);
     EnterInTheFolderCreates(root);
-    CurriculumIsPassedOn(root);
+    TheCurriculumWaitsInTheProject(root);
     fs::remove_all(root, removed);
 
     ImNodes::DestroyContext();

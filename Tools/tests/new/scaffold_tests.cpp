@@ -5,13 +5,16 @@
  * @brief The templates of ppokit-new (tools::WriteNewProject): the list, the default one
  *        that writes what it always wrote, and for each template a project whose files load
  *        (project.json, task.json, network.json, training.json, the evaluation suites) and
- *        carry the project's name everywhere.
+ *        carry the project's name everywhere. Then the project written around a task of one's
+ *        own (tools::WriteTaskProject): the task as it was given, files that fit it, and C++
+ *        with one line to fill in for each thing it names.
  * @details The files of each template are compared byte for byte with tests/scaffold/ by the
- * PPOKitScaffold tests; whether a template learns is measured by real trainings. That the
+ * PPOKitScaffold tests, which also compile them; whether a template learns is measured by real trainings. That the
  * commands build each template from its own folder is checked against an installation by the
  * PPOKitScaffoldBuildsAlone tests.
  */
 #include "ppokit/eval/evaluation.hpp"
+#include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/schema/task_schema.hpp"
 #include "ppokit/schema/train_schema.hpp"
@@ -22,9 +25,11 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -90,6 +95,20 @@ std::size_t LineAt(std::vector<std::string> const& lines, std::string const& lin
     return static_cast<std::size_t>(std::find(lines.begin(), lines.end(), line) - lines.begin());
 }
 
+/** @brief What `write` says when it refuses; empty when it writes. */
+std::string RefusalOf(std::function<void()> const& write)
+{
+    try
+    {
+        write();
+    }
+    catch (std::exception const& error)
+    {
+        return error.what();
+    }
+    return {};
+}
+
 /** @brief The message of the std::invalid_argument WriteNewProject throws; empty when it throws none. */
 std::string Refusal(std::string const& name, fs::path const& into, bool curriculum, std::string const& projectTemplate)
 {
@@ -102,6 +121,28 @@ std::string Refusal(std::string const& name, fs::path const& into, bool curricul
         return error.what();
     }
     return {};
+}
+
+/**
+ * @brief A task with every kind of action and several groups, whose words C++ or the generated code keeps for itself.
+ * @details Its lines end like those of a file typed on Windows, and it does not end with a line.
+ */
+constexpr char OwnTask[] = "{ \"schema\": \"ppokit.task/1\", \"name\": \"lander\", \"namespace\": \"lander_game\",\r\n"
+                           "  \"observation\": { \"ship\": { \"fields\": [\"ship_x\", \"angle\"] }, \"trunk\": { \"fields\": [\"trunk_x\"] },\r\n"
+                           "                   \"value\": { \"fields\": [\"class\", \"int\"] } },\r\n"
+                           "  \"actions\": { \"move\": { \"head\": \"gaussian\", \"names\": [\"thrust\", \"action\"], \"bounds\": [-1, 0.5] },\r\n"
+                           "               \"trunk\": { \"head\": \"gaussian\", \"names\": [\"new\"], \"map\": \"tanh\" },\r\n"
+                           "               \"fire\": { \"head\": \"bernoulli\", \"names\": [\"fire\"] },\r\n"
+                           "               \"features\": { \"head\": \"categorical\", \"names\": [\"gear\"], \"categories\": 4 } },\r\n"
+                           "  \"rewards\": { \"goal\": { \"weight\": 1 }, \"fuel_used\": { \"weight\": -0.1 } },\r\n"
+                           "  \"metrics\": { \"success\": { \"kind\": \"flag\" } } }";
+
+/** @brief How often `part` is in `text`. */
+std::size_t Count(std::string const& text, std::string const& part)
+{
+    std::size_t count = 0;
+    for (std::size_t at = text.find(part); at != std::string::npos; at = text.find(part, at + part.size())) ++count;
+    return count;
 }
 
 void TemplateList()
@@ -169,11 +210,12 @@ void FullDiskLeavesNothing(fs::path const& root)
     std::vector<std::string> said;
     for (std::string const place : {"new", "empty"})
     {
-        for (std::string const kind : {"reach", "pong"})
+        for (std::string const kind : {"reach", "pong", "task"})
         {
             try
             {
-                tools::WriteNewProject("lander", root / place, false, kind);
+                if (kind == "task") tools::WriteTaskProject("lander", root / place, OwnTask);
+                else tools::WriteNewProject("lander", root / place, false, kind);
                 said.push_back(place + " " + kind + ": created");
             }
             catch (std::runtime_error const& error)
@@ -353,7 +395,8 @@ void CheckOneTrainLine(fs::path const& folder, fs::path const& staged, tools::Pr
  * @brief The project builds from its own folder with the two commands, and still through
  *        add_subdirectory: CMakeLists.txt, README.md and .gitignore say the same.
  */
-void CheckBuildsFromItsFolder(fs::path const& folder, std::string const& name, std::string const& what)
+void CheckBuildsFromItsFolder(fs::path const& folder, std::string const& name, std::string const& what,
+    std::string const& sources = "environment.cpp")
 {
     std::map<std::string, std::string> const files = FilesOf(folder);
     std::vector<std::string> const lists = LinesOf(files.at("CMakeLists.txt"));
@@ -361,7 +404,7 @@ void CheckBuildsFromItsFolder(fs::path const& folder, std::string const& name, s
     std::size_t const project = LineAt(lists, "project(" + tools::ProjectTypeName(name) + " LANGUAGES CXX)");
     std::size_t const alone = LineAt(lists, "if (PROJECT_IS_TOP_LEVEL)");
     std::size_t const package = LineAt(lists, "    find_package(PPOStudio CONFIG REQUIRED)");
-    std::size_t const library = LineAt(lists, "add_library(" + name + "_environment SHARED environment.cpp)");
+    std::size_t const library = LineAt(lists, "add_library(" + name + "_environment SHARED " + sources + ")");
     Check(minimum < project && project < alone && alone < package && package < library && library < lists.size(),
         what + ": CMakeLists.txt declares its project, finds the installed PPOStudio of any version when built alone, "
                "then builds the environment");
@@ -394,8 +437,7 @@ void CheckBuildsFromItsFolder(fs::path const& folder, std::string const& name, s
  *        a BEST. Its first criterion is the metric of its first gate, in the direction of that
  *        gate, so that sweeps and tune rank as they did without it.
  */
-void CheckKeepsABest(fs::path const& folder, schema::TaskSchema const& task, tools::ProjectTemplate const& known,
-    std::string const& name, std::string const& what)
+void CheckKeepsABest(fs::path const& folder, schema::TaskSchema const& task, std::string const& validation, std::string const& what)
 {
     std::vector<eval::EvaluationSuite> keeping;
     for (fs::directory_entry const& entry : fs::directory_iterator(folder / "eval"))
@@ -413,7 +455,7 @@ void CheckKeepsABest(fs::path const& folder, schema::TaskSchema const& task, too
     }
     eval::EvaluationSuite const& suite = keeping.front();
     Check(suite.everyUpdates != 0, what + ": the suite that keeps the BEST runs while the project trains");
-    Check(!known.watchable || suite.name == known.ValidationSuite(name),
+    Check(validation.empty() || suite.name == validation,
         what + ": the validation suite keeps the BEST, not " + suite.name);
     Check(!suite.gates.empty() && suite.best.front().metric == suite.gates.front().metric
             && suite.best.front().higher == (suite.gates.front().comparison == eval::Comparison::GreaterOrEqual),
@@ -456,7 +498,7 @@ void TemplateWritesAProject(fs::path const& root, tools::ProjectTemplate const& 
             what + ": " + path + " keeps no placeholder and no carriage return");
     }
     CheckBuildsFromItsFolder(folder, name, what);
-    CheckKeepsABest(folder, task, known, name, what);
+    CheckKeepsABest(folder, task, known.ValidationSuite(name), what);
     if (known.watchable)
     {
         CheckWatchableFiles(folder, what);
@@ -495,6 +537,152 @@ void TeamAndMemoryDeclareWhatTheyTeach(fs::path const& root)
     Check(Has(pongTask, "\"categorical\""), "pong: a categorical action");
 }
 
+/** @brief The heads of a network and the blocks its inputs are joined in, as the learner reads them. */
+void CheckNetworkFits(fs::path const& folder, schema::TaskSchema const& task, std::string const& what)
+{
+    schema::BlockGraphSchema const graph = schema::LoadBlockGraph(folder / "network.json", task);
+    std::set<schema::ActionHead> kinds;
+    for (schema::ActionGroup const& group : task.actions) kinds.insert(group.head);
+    Check(graph.actor.outputs.size() == kinds.size() && graph.critic.outputs.size() == 1,
+        what + ": network.json has one head per kind of action, and a value");
+    for (schema::BlockNetworkSpec const* const network : {&graph.actor, &graph.critic})
+        Check(network->inputs.size() == task.observation.groups.size()
+                && network->blocks.size() == network->inputs.size() + 2 + network->outputs.size(),
+            what + ": each network reads every observation, through one trunk");
+}
+
+/**
+ * @brief The project around a task of one's own: the task byte for byte, files that load and fit it, and in task.cpp
+ *        one line to fill in for each thing it names, in its words.
+ */
+void TaskProjectHoldsTheTask(fs::path const& root)
+{
+    std::string const what = "a task of one's own";
+    fs::path const folder = tools::WriteTaskProject("moon_lander", root, OwnTask);
+    std::map<std::string, std::string> const files = FilesOf(folder);
+    std::string names;
+    for (auto const& [path, text] : files)
+    {
+        names += path + " ";
+        for (char const* const mark : {"@NAME", "@TYPE", "@FIRST", "@ACTIONS", "@REWARDS", "@OBSERVATIONS", "@SOURCES", "@CURRICULUM", "@PREFIX"})
+            Check(!Has(text, mark), what + ": " + path + " keeps no " + mark);
+        Check(path == "task.json" || !Has(text, "\r"), what + ": " + path + " has the same bytes on every system");
+    }
+    Check(names == ".gitignore CMakeLists.txt README.md components/README.md environment.cpp eval/validation.json network.json "
+                   "project.json task.cpp task.hpp task.json training.json ",
+        what + ": the files of the project are " + names);
+    Check(files.at("task.json") == OwnTask, what + ": task.json is the text given, byte for byte");
+
+    schema::Project const project = schema::LoadProject(folder);
+    Check(project.name == "moon_lander" && project.environmentLibrary == "moon_lander_environment" && project.externalCurriculum.empty(),
+        what + ": project.json names the project and its library, and no curriculum");
+    schema::TaskSchema const task = schema::LoadTaskSchema(folder / "task.json");
+    CheckNetworkFits(folder, task, what);
+    Check(files.at("training.json") == FilesOf(tools::WriteNewProject("probe", root, false)).at("training.json"),
+        what + ": it learns with the settings of the default template");
+    CheckKeepsABest(folder, task, "moon_lander_validation", what);
+    CheckBuildsFromItsFolder(folder, "moon_lander", what, "environment.cpp task.cpp");
+
+    std::string const& game = files.at("task.cpp");
+    for (char const* const line : {"    seen[At(Slot::ShipX)] = 0.0F;\n", "    seen[At(Slot::Angle)] = 0.0F;\n",
+             "    seen[At(Slot::TrunkX)] = 0.0F;\n", "    seen[At(Slot::Class)] = 0.0F;\n", "    seen[At(Slot::Int)] = 0.0F;\n",
+             "    rewards[At(Channel::Goal)] = 0.0;\n", "    rewards[At(Channel::FuelUsed)] = 0.0;\n",
+             " float const thrust = std::clamp(action[At(Component::Thrust)], -1.0F, 0.5F);\n",
+             // Words that the function or C++ has already.
+             " float const action_ = std::clamp(action[At(Component::Action)], -1.0F, 0.5F);\n",
+             // "tanh" gives a value within the bounds: nothing to clip.
+             " float const new_ = action[At(Component::New)];\n",
+             " bool const fire = action[At(Component::Fire)] > 0.5F;\n",
+             " int const gear = static_cast<int>(action[At(Component::Gear)]); // 0 to 3\n"})
+        Check(Count(game, line) == 1, what + ": task.cpp has the line" + line + game);
+    Check(Count(game, "Slot::") == 5 && Count(game, "Channel::") == 2 && Count(game, "Component::") == 5,
+        what + ": and one line only for each thing the task names");
+    Check(Has(game, "namespace lander_game {") && Has(game, "void MoonLanderTask::Reset()")
+            && Has(files.at("task.hpp"), "class MoonLanderTask final") && Has(files.at("task.hpp"), "#include \"moon_lander_layout.hpp\"")
+            && Has(files.at("environment.cpp"), "PPOKIT_ENVIRONMENT(MoonLanderEnvironment, TaskLayout::Name,"),
+        what + ": the C++ is named after the project, in the namespace of the task");
+    // The README sends to files that exist, and to the line that trains.
+    for (std::string const& line : LinesOf(files.at("README.md")))
+        if (line.rfind("| `", 0) == 0)
+            Check(files.count(line.substr(3, line.find('`', 3) - 3)) == 1 || line.rfind("| `components/`", 0) == 0
+                    || line.rfind("| `checkpoints/`", 0) == 0,
+                what + ": the README lists a file that is there: " + line);
+    Check(Has(files.at("README.md"), "until you fill in `task.cpp`") && Has(files.at("README.md"), "\nppokit-run train --project .\n"),
+        what + ": the README says which file to fill in and how to train");
+}
+
+/** @brief The smallest tasks and a large one: always a network that fits and a line for each value. */
+void TaskProjectsOfEverySize(fs::path const& root)
+{
+    std::string rays;
+    for (int ray = 0; ray < 300; ++ray) rays += (ray == 0 ? "\"ray" : ", \"ray") + std::to_string(ray) + "\"";
+    struct Case final
+    {
+        std::string name;
+        std::string values;
+        std::string action;
+        std::size_t lines;
+    };
+    for (Case const& example : {Case{"amount", "\"x\"", R"({ "head": "gaussian", "names": ["x"] })", 1},
+             Case{"button", "\"x\"", R"({ "head": "bernoulli", "names": ["x"] })", 1},
+             Case{"choice", "\"x\"", R"({ "head": "categorical", "names": ["x"], "categories": 2 })", 1},
+             Case{"radar", rays, R"({ "head": "bernoulli", "names": ["left", "right"] })", 300}})
+    {
+        // Without "namespace": the layout then has its own, which the C++ must use too.
+        fs::path const folder = tools::WriteTaskProject(example.name, root,
+            R"({ "schema": "ppokit.task/1", "name": ")" + example.name + R"(", "observation": { "seen": { "fields": [)" + example.values
+                + R"(] } }, "actions": { "x": )" + example.action
+                + R"( }, "rewards": { "x": {} }, "metrics": { "success": { "kind": "flag" } } })");
+        CheckNetworkFits(folder, schema::LoadTaskSchema(folder / "task.json"), example.name);
+        std::map<std::string, std::string> const files = FilesOf(folder);
+        Check(Count(files.at("task.cpp"), "seen[At(Slot::") == example.lines, example.name + ": one line for each value the agent sees");
+        Check(Has(files.at("task.hpp"), "namespace ppokit::tasks::" + example.name + " {"), example.name + ": the namespace of the layout");
+    }
+    // A choice may be allowed or not by the observation: all are, until the game says otherwise.
+    fs::path const masked = tools::WriteTaskProject("masked", root, R"({ "schema": "ppokit.task/1", "name": "masked",
+        "observation": { "seen": { "fields": ["x"] }, "allowed": { "fields": ["left", "right"] } },
+        "actions": { "go": { "head": "categorical", "names": ["go"], "categories": 2, "mask": "allowed" } },
+        "rewards": { "goal": {} }, "metrics": { "success": { "kind": "flag" } } })");
+    std::string const game = FilesOf(masked).at("task.cpp");
+    Check(Has(game, "seen[At(Slot::X)] = 0.0F;") && Has(game, "seen[At(Slot::Left)] = 1.0F;") && Has(game, "seen[At(Slot::Right)] = 1.0F;"),
+        "the choices of an empty game are all allowed");
+}
+
+/** @brief What a project cannot be written around is refused in a few words, and nothing is written. */
+void TaskProjectRefusals(fs::path const& root)
+{
+    struct Case final
+    {
+        char const* former;
+        char const* changed;
+        char const* said;
+    };
+    for (Case const& example : {Case{"\"rewards\": {", "\"reward\": {", "task.json: "},
+             Case{"\"angle\"", "\"ShipX\"", "names collide"},
+             Case{"{ \"schema\"", "{ \"agents\": { \"min\": 2, \"max\": 2 }, \"schema\"", "cannot have several agents: start from a template instead"},
+             Case{"\"metrics\"", "\"world\": { \"ball\": { \"size\": 2 } }, \"metrics\"", "cannot have a world"},
+             Case{"\"metrics\"", "\"scenario\": { \"wind\": { \"type\": \"bool\" } }, \"metrics\"", "cannot have scenario parameters"},
+             Case{"{ \"fields\": [\"trunk_x\"] }", "{ \"size\": 3 }", "observation.trunk: name its values"},
+             Case{"\"success\"", "\"landed\"", "metrics: declare whether an episode was won"},
+             Case{"\"flag\"", "\"number\"", "metrics: declare whether an episode was won"}})
+    {
+        std::string task = OwnTask;
+        std::size_t const at = task.find(example.former);
+        Check(at != std::string::npos, std::string("the task has ") + example.former);
+        task.replace(at, std::string(example.former).size(), example.changed);
+        std::string const said = RefusalOf([&] { tools::WriteTaskProject("lander", root, task); });
+        Check(Has(said, example.said), std::string(example.changed) + " is refused: " + said);
+    }
+    Check(Has(RefusalOf([&] { tools::WriteTaskProject("Lander", root, OwnTask); }), "not a valid project name"),
+        "an invalid name is refused, as for a template");
+    Check(!fs::exists(root), "a refused project writes nothing");
+    fs::create_directories(root / "lander");
+    std::ofstream(root / "lander" / "notes.txt") << "mine\n";
+    Check(Has(RefusalOf([&] { tools::WriteTaskProject("lander", root, OwnTask); }), "already exists and is not empty: nothing written")
+            && FilesOf(root / "lander").size() == 1,
+        "a folder that holds something is left as it is");
+}
+
 } // namespace
 
 int main()
@@ -517,6 +705,9 @@ int main()
             TemplateWritesAProject(root, known);
         }
         TeamAndMemoryDeclareWhatTheyTeach(root);
+        TaskProjectHoldsTheTask(root / "own");
+        TaskProjectsOfEverySize(root / "sizes");
+        TaskProjectRefusals(root / "refused_tasks");
     }
     catch (std::exception const& error)
     {

@@ -12,6 +12,7 @@
 #include "page_keys.hpp"
 #include "studio_theme.hpp"
 #include "task_header.hpp"
+#include "top_bar.hpp"
 #include "view_layout.hpp"
 
 #include "ppokit/editor/console_lines.hpp"
@@ -240,24 +241,26 @@ constexpr PageInfo ConsolePages[] = {{Section::Console, "Console", "What the pro
 struct EntryInfo final
 {
     template <std::size_t Count>
-    constexpr EntryInfo(char const* name, PageInfo const (&list)[Count]) : label(name), pages(list), count(Count) {}
+    constexpr EntryInfo(char const* name, StudioIcon picture, PageInfo const (&list)[Count])
+        : label(name), icon(picture), pages(list), count(Count) {}
 
     PageInfo const* begin() const noexcept { return pages; }
     PageInfo const* end() const noexcept { return pages + count; }
 
     char const* label;
+    StudioIcon icon;
     PageInfo const* pages;
     std::size_t count;
 };
 
 /** @brief The menu follows the order of the work. */
 constexpr EntryInfo Entries[] = {
-    {"Overview", OverviewPages},
-    {"Environment", EnvironmentPages},
-    {"Network", NetworkPages},
-    {"Training", TrainingPages},
-    {"Evaluation", EvaluationPages},
-    {"Console", ConsolePages},
+    {"Overview", StudioIcon::Home, OverviewPages},
+    {"Environment", StudioIcon::World, EnvironmentPages},
+    {"Network", StudioIcon::Network, NetworkPages},
+    {"Training", StudioIcon::Curve, TrainingPages},
+    {"Evaluation", StudioIcon::Verdict, EvaluationPages},
+    {"Console", StudioIcon::Console, ConsolePages},
 };
 
 /** @brief Position in the menu of the entry that holds a page. */
@@ -291,10 +294,6 @@ constexpr char TrialCommandWord[] = " sweep ";
 /** @brief Share of the threads of the PC a search trains on at the same time: the studio stays responsive. */
 constexpr std::size_t TuneThreadDivisor = 2;
 
-/** @brief Height of a menu entry, in text lines. */
-constexpr float NavigationEntryLines = 1.7F;
-/** @brief Room left of the text of a menu entry and right of its dot, in text lines. */
-constexpr float NavigationPaddingInLines = 0.7F;
 /** @brief Padding inside the menu, in text lines. */
 constexpr float NavigationInsetInLines = 0.45F;
 /** @brief Padding around the view of a section, in text lines: left and right, then top and bottom. */
@@ -316,10 +315,6 @@ constexpr auto RewardProbeTimeout = std::chrono::seconds(15);
 constexpr std::ptrdiff_t RewardProbeLinesKept = 1000;
 /** @brief Narrowest window the page shares with the player; on a smaller one the player covers a part of it. */
 constexpr float SharedWindowInEms = 72.F;
-/** @brief Diameter of the dot before the state of the run, in font sizes. */
-constexpr float RunStateDotInEms = 0.42F;
-/** @brief Label of the button of the launch settings (launch_settings.cpp), to reserve its width. */
-constexpr char LaunchSettingsLabel[] = "Launch settings...";
 /** @brief Why the viewer cannot open: no observer of the network draws the game. */
 constexpr char NoVisualiserText[] = "This project has no visualiser to show the game.";
 /** @brief Width of the selector of an action's kind, in font sizes. */
@@ -332,19 +327,6 @@ constexpr float WatchedEnvironmentWidthInEms = 6.F;
 constexpr char ActionMapPopup[] = "Change action map";
 /** @brief The maps of a continuous action, in the order of the selector. */
 constexpr char const* ActionMaps[] = {"clip", "tanh", "none"};
-/** @brief The launch buttons of the top bar, in this order. */
-struct CommandButton final
-{
-    schema::ProjectCommand command;
-    char const* label;
-};
-
-constexpr CommandButton CommandButtons[] = {
-    {schema::ProjectCommand::Train, "Train"},
-    {schema::ProjectCommand::Evaluate, "Evaluate"},
-    {schema::ProjectCommand::Inference, "Play"},
-};
-
 char const* Verb(schema::ProjectCommand command) noexcept
 {
     switch (command)
@@ -377,12 +359,6 @@ std::string Elapsed(std::chrono::steady_clock::time_point start)
 {
     double const seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     return editor::FormatDuration(seconds);
-}
-
-/** @brief Width an ordinary button takes for `label`. */
-float ButtonWidth(char const* label)
-{
-    return ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.F;
 }
 
 /** @brief The section whose view shows the part of the project a remark is about. */
@@ -2309,39 +2285,37 @@ ImVec4 ProjectWindow::PlayerPlace() const
 
 void ProjectWindow::DrawTopBar()
 {
-    if (IconButton("back", StudioIcon::Back, "Back to the start screen (unsaved changes must be saved or discarded "
-                                             "first)."))
+    std::vector<TopButton> const buttons = running_ ? RunningButtons() : LaunchButtons();
+    TopBar bar;
+    bar.name = project_.name;
+    bar.folder = project_.root.u8string();
+    bar.message = status_;
+    bar.problem = statusIsError_;
+    if (statusIsError_ && statusOffersFresh_) bar.remedy = "From scratch";
+    bar.state = RunStateText();
+    if (std::optional<editor::LoadedModel> const& model = loadedModel_.Model())
     {
-        closeRequested_ = true;
+        // What the program itself reported: the model really loaded, not the one selected.
+        if (running_) bar.state += " \xC2\xB7 " + model->role + ", update " + model->update;
+        bar.stateHelp = "Agent loaded: " + model->role + ", update " + model->update + "\n" + model->file + "\nSHA-256 " + model->sha256
+            + "\n\nReported by the program after it verified the file.";
     }
-    ImGui::SameLine();
-    ImGui::AlignTextToFramePadding();
-    TitleText(project_.name.c_str());
-    ItemTooltip(project_.root.u8string().c_str());
-    float const nameEnd = ImGui::GetItemRectMax().x;
-
-    std::string const state = RunStateText();
-    bool const running = running_.has_value();
-    float const spacing = ImGui::GetStyle().ItemSpacing.x;
-    float const width = RunStateWidth(state) + spacing + (running ? RunningActionsWidth() : LaunchActionsWidth());
-    // The state and the actions end the line of the project; on a narrow window they go under it.
-    float const available = ImGui::GetContentRegionAvail().x;
-    if (nameEnd + spacing + width <= ImGui::GetCursorScreenPos().x + available)
+    for (TopButton const& button : buttons)
     {
-        ImGui::SameLine(ImGui::GetCursorPosX() + available - width);
+        bar.actions.push_back(button.action);
+        bar.actions.back().tooltip = button.help.c_str();
     }
-    DrawRunState(state);
-    ImGui::SameLine();
-    if (running)
+    if (!running_)
     {
-        DrawRunningActions();
+        bar.last = [this] { launchSettings_.Draw(project_, references_, TrainsWithRunner(), programs_, [this] { DrawComputers(); }); };
+        bar.lastWidth = LaunchSettings::OpenerWidth();
     }
-    else
-    {
-        DrawLaunchActions();
-    }
-    DrawMessages();
-    ImGui::Separator();
+    TopBarClick const click = studio::DrawTopBar(bar);
+    stopButtonCenter_ = running_ ? TopBarActionCenter(buttons.size() - 1) : ImVec2{};
+    DrawRunProblems();
+    if (click.back) closeRequested_ = true;
+    if (click.remedy) Repair(editor::ReadinessFix::StartFresh);
+    if (click.action) buttons[*click.action].press();
 }
 
 std::string ProjectWindow::RunStateText() const
@@ -2373,55 +2347,20 @@ std::string ProjectWindow::RunStateText() const
     return "Idle";
 }
 
-float ProjectWindow::RunStateWidth(std::string const& text) const
-{
-    return ImGui::GetFontSize() * RunStateDotInEms + ImGui::GetStyle().ItemInnerSpacing.x
-        + ImGui::CalcTextSize(text.c_str()).x;
-}
-
-void ProjectWindow::DrawRunState(std::string const& text) const
-{
-    float const diameter = ImGui::GetFontSize() * RunStateDotInEms;
-    float const height = ImGui::GetFrameHeight();
-    ImVec2 const corner = ImGui::GetCursorScreenPos();
-    ImGui::Dummy(ImVec2(diameter, height));
-    // Green while nothing is wrong, whether a program runs or not; the messages under the bar say the rest.
-    ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(corner.x + diameter * 0.5F, corner.y + height * 0.5F),
-        diameter * 0.5F, ImGui::GetColorU32(HealthColor(editor::Health::Good)));
-    ImGui::SameLine(0.F, ImGui::GetStyle().ItemInnerSpacing.x);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(MutedText, "%s", text.c_str());
-}
-
 bool ProjectWindow::Pausable() const noexcept
 {
     return control_ && control_->Connected() && !stopRequested_;
 }
 
-void ProjectWindow::DrawPauseButton()
+ProjectWindow::TopButton ProjectWindow::PauseButton()
 {
     bool const paused = control_->LastState() == ipc::State::Paused;
-    if (ImGui::Button(paused ? "Resume" : "Pause"))
-    {
-        control_->Request(paused ? ipc::Command::Resume : ipc::Command::Pause);
-    }
-    ItemTooltip(paused ? "Continue the run where it paused." : "Hold the run after its current step; nothing is lost.");
-}
-
-float ProjectWindow::LaunchActionsWidth() const
-{
-    float const spacing = ImGui::GetStyle().ItemSpacing.x;
-    float width = ButtonWidth(LaunchSettingsLabel);
-    for (CommandButton const& button : CommandButtons)
-    {
-        bool const primary = button.command == schema::ProjectCommand::Train;
-        width += (primary ? IconLabelButtonWidth(button.label) : ButtonWidth(button.label)) + spacing;
-    }
-    if (Pausable())
-    {
-        width += ButtonWidth("Resume") + spacing;
-    }
-    return width;
+    TopButton button;
+    button.action.label = paused ? "Resume" : "Pause";
+    button.action.icon = paused ? StudioIcon::Train : StudioIcon::Pause;
+    button.help = paused ? "Continue the run where it paused." : "Hold the run after its current step; nothing is lost.";
+    button.press = [this, paused] { control_->Request(paused ? ipc::Command::Resume : ipc::Command::Pause); };
+    return button;
 }
 
 bool ProjectWindow::CanLaunch(schema::ProjectCommand command) const
@@ -2441,73 +2380,45 @@ std::string ProjectWindow::UnreadyText() const
     return text.empty() ? text : "Before training, on the Training page:" + text;
 }
 
-void ProjectWindow::DrawLaunchActions()
+ProjectWindow::TopButton ProjectWindow::LaunchButton(schema::ProjectCommand command)
+{
+    bool const train = command == schema::ProjectCommand::Train;
+    bool const evaluate = command == schema::ProjectCommand::Evaluate;
+    bool const offered = schema::CommandArguments(project_, command).has_value();
+    // A project not built yet starts nothing, a project not trained yet has nothing to evaluate
+    // or to play: the buttons are dimmed and say what to do.
+    bool const notBuilt = train ? notBuilt_ : evaluate ? evaluationNotBuilt_ : playNotBuilt_;
+    std::string const nothing = offered && !notBuilt ? NothingToRun(command) : std::string();
+    std::string const unready = train ? UnreadyText() : std::string();
+    TopButton button;
+    // Train is the only filled button of the window.
+    button.action.label = train ? "Train" : evaluate ? "Evaluate" : "Play";
+    button.action.icon = train ? StudioIcon::Train : evaluate ? StudioIcon::Verdict : StudioIcon::Watch;
+    button.action.emphasized = train;
+    button.action.enabled = CanLaunch(command) && !notBuilt && nothing.empty() && unready.empty();
+    button.press = [this, command] { Launch(command); };
+    if (!offered) button.help = "project.json has no such command.";
+    else if (notBuilt) button.help = NotBuiltTooltip;
+    else if (!nothing.empty()) button.help = nothing;
+    else if (!unready.empty()) button.help = unready;
+    else if (train && dashboard_ && dashboard_->TrainsElsewhere())
+        button.help = "A training already runs in this project, in a terminal or another window.";
+    else button.help = CommandHelp(command) + (train && !trainStart_.empty() ? "\n\n" + trainStart_ : std::string());
+    if (std::string const promise = train && offered ? computers_.Promise() : std::string(); !promise.empty()) button.help += "\n\n" + promise;
+    return button;
+}
+
+std::vector<ProjectWindow::TopButton> ProjectWindow::LaunchButtons()
 {
     // The checkpoint changes on disk (a run from a terminal) and the launch settings in their
     // panel: where Train starts from is read again every second while nothing runs.
-    if (!trainStartReadAt_ || std::chrono::steady_clock::now() - *trainStartReadAt_ >= TrainStartPeriod)
-    {
-        RefreshTrainStart();
-    }
-    if (Pausable())
-    {
-        // A terminal run followed here can be paused; its own terminal stops it.
-        DrawPauseButton();
-        ImGui::SameLine();
-    }
-    for (CommandButton const& button : CommandButtons)
-    {
-        bool const offered = schema::CommandArguments(project_, button.command).has_value();
-        // A project not built yet starts nothing, a project not trained yet has nothing to evaluate
-        // or to play: the buttons are dimmed and say what to do.
-        bool const notBuilt = button.command == schema::ProjectCommand::Train ? notBuilt_
-            : button.command == schema::ProjectCommand::Evaluate ? evaluationNotBuilt_ : playNotBuilt_;
-        std::string const nothing = offered && !notBuilt ? NothingToRun(button.command) : std::string();
-        bool const primary = button.command == schema::ProjectCommand::Train;
-        std::string const unready = primary ? UnreadyText() : std::string();
-        bool const enabled = CanLaunch(button.command) && !notBuilt && nothing.empty() && unready.empty();
-        std::string help = offered ? CommandHelp(button.command) : "project.json has no such command.";
-        if (offered && notBuilt)
-        {
-            help = NotBuiltTooltip;
-        }
-        else if (!nothing.empty())
-        {
-            help = nothing;
-        }
-        else if (primary && !unready.empty())
-        {
-            help = unready;
-        }
-        else if (primary && dashboard_ && dashboard_->TrainsElsewhere())
-        {
-            help = "A training already runs in this project, in a terminal or another window.";
-        }
-        else if (primary && offered && !trainStart_.empty())
-        {
-            help += "\n\n" + trainStart_;
-        }
-        if (std::string const promise = primary && offered ? computers_.Promise() : std::string(); !promise.empty()) help += "\n\n" + promise;
-        bool pressed = false;
-        if (primary)
-        {
-            // The only filled button of the window.
-            pressed = IconLabelButton(button.label, StudioIcon::Train, help.c_str(), enabled, true);
-        }
-        else
-        {
-            ImGui::BeginDisabled(!enabled);
-            pressed = ImGui::Button(button.label);
-            ImGui::EndDisabled();
-            ItemTooltip(help.c_str());
-        }
-        if (pressed)
-        {
-            Launch(button.command);
-        }
-        ImGui::SameLine();
-    }
-    launchSettings_.Draw(project_, references_, TrainsWithRunner(), programs_, [this] { DrawComputers(); });
+    if (!trainStartReadAt_ || std::chrono::steady_clock::now() - *trainStartReadAt_ >= TrainStartPeriod) RefreshTrainStart();
+    std::vector<TopButton> buttons;
+    // A terminal run followed here can be paused; its own terminal stops it.
+    if (Pausable()) buttons.push_back(PauseButton());
+    for (schema::ProjectCommand const command : {schema::ProjectCommand::Train, schema::ProjectCommand::Evaluate, schema::ProjectCommand::Inference})
+        buttons.push_back(LaunchButton(command));
+    return buttons;
 }
 
 bool ProjectWindow::AlgorithmShares() const
@@ -2557,80 +2468,28 @@ std::string ProjectWindow::ShareWithComputers(std::vector<std::string>& argument
     return {};
 }
 
-float ProjectWindow::RunningActionsWidth() const
+std::vector<ProjectWindow::TopButton> ProjectWindow::RunningButtons()
 {
-    float width = ButtonWidth(StopLabel());
-    if (Pausable())
-    {
-        width += ButtonWidth("Resume") + ImGui::GetStyle().ItemSpacing.x;
-    }
-    return width;
+    std::vector<TopButton> buttons;
+    if (Pausable()) buttons.push_back(PauseButton());
+    TopButton stop;
+    stop.action.label = StopLabel();
+    stop.action.icon = StudioIcon::Stop;
+    stop.help = stopRequested_ ? "End the program at once (the last complete checkpoint stays)."
+        : running_ == schema::ProjectCommand::Train ? "Ask training to save a checkpoint and stop after the current update."
+                                                    : "Stop the run and its automatically opened viewer.";
+    stop.press = [this] { StopOrKill(); };
+    buttons.push_back(std::move(stop));
+    return buttons;
 }
 
-void ProjectWindow::DrawRunningActions()
+void ProjectWindow::DrawRunProblems()
 {
-    if (Pausable())
-    {
-        DrawPauseButton();
-        ImGui::SameLine();
-    }
-    char const* stopHelp = "Stop the run and its automatically opened viewer.";
-    if (stopRequested_) stopHelp = "End the program at once (the last complete checkpoint stays).";
-    else if (running_ == schema::ProjectCommand::Train)
-        stopHelp = "Ask training to save a checkpoint and stop after the current update.";
-    bool const pressed = ImGui::Button(StopLabel());
-    ItemTooltip(stopHelp);
-    stopButtonCenter_ = ItemCenter();
-    if (pressed) StopOrKill();
-}
-
-void ProjectWindow::DrawMessages()
-{
-    // The line of the status is kept when there is none, so that a message does not push the page down.
-    if (status_.empty())
-    {
-        ImGui::Dummy(ImVec2(0.F, ImGui::GetTextLineHeight()));
-    }
-    else
-    {
-        ImGui::BeginGroup();
-        if (statusIsError_)
-        {
-            StatusLine(editor::Health::Watch, status_.c_str());
-            if (statusOffersFresh_)
-            {
-                ContinueLine(ImGui::CalcTextSize("From scratch").x + 2.F * ImGui::GetStyle().FramePadding.x);
-                if (ImGui::SmallButton("From scratch")) Repair(editor::ReadinessFix::StartFresh);
-            }
-        }
-        else
-        {
-            MutedWrapped(status_.c_str());
-        }
-        ImGui::EndGroup();
-    }
-    if (control_)
-    {
-        if (!control_->LastError().empty())
-        {
-            StatusLine(editor::Health::Watch, control_->LastError().c_str());
-        }
-        auto const command = control_->LastCommandResult();
-        if (command && command->state == ipc::CommandState::Indeterminate)
-        {
-            StatusLine(editor::Health::Watch, "The run did not confirm the last command.", command->message.c_str());
-        }
-    }
-    if (std::optional<editor::LoadedModel> const& model = loadedModel_.Model())
-    {
-        // What the program itself reported: the model really loaded, not the one selected. On the line
-        // of the status, so that the page does not move.
-        ImGui::SameLine();
-        ImGui::TextColored(FaintText, "%s", ("Model: " + model->role + ", update " + model->update).c_str());
-        std::string const details = "Role " + model->role + "\nFile " + model->file + "\nCheckpoint update " + model->update
-            + "\nSHA-256 " + model->sha256 + "\n\nReported by the program after it verified the file.";
-        ItemTooltip(details.c_str());
-    }
+    if (!control_) return;
+    if (!control_->LastError().empty()) StatusLine(editor::Health::Watch, control_->LastError().c_str());
+    auto const command = control_->LastCommandResult();
+    if (command && command->state == ipc::CommandState::Indeterminate)
+        StatusLine(editor::Health::Watch, "The run did not confirm the last command.", command->message.c_str());
 }
 
 void ProjectWindow::DrawWatchedEnvironment()
@@ -2997,14 +2856,6 @@ void ProjectWindow::StopOrKill()
     RequestStop();
 }
 
-void ProjectWindow::DrawNavigation()
-{
-    for (std::size_t entry = 0; entry < std::size(Entries); ++entry)
-    {
-        DrawNavigationEntry(entry);
-    }
-}
-
 bool ProjectWindow::HasPage(Section section) const
 {
     if (section == Section::Environment) return project_.SettingsFile().has_value();
@@ -3057,52 +2908,33 @@ std::string ProjectWindow::HelpOf(Section section) const
     return help;
 }
 
-/**
- * @brief One entry: its name, a tinted background when one of its pages is shown, and at most
- *        one dot, the most pressing of its pages; the tooltip says what it is about.
- */
-void ProjectWindow::DrawNavigationEntry(std::size_t entry)
+MenuEntry ProjectWindow::MenuEntryOf(std::size_t entry) const
 {
-    char const* const label = Entries[entry].label;
-    float const line = ImGui::GetTextLineHeight();
-    float const height = line * NavigationEntryLines;
-    float const width = ImGui::GetContentRegionAvail().x;
-    ImVec2 const topLeft = ImGui::GetCursorScreenPos();
-    bool const selected = EntryOf(section_) == entry;
-    if (ImGui::InvisibleButton(label, ImVec2(width, height)) && !selected)
-    {
-        Open(PageOfEntry(entry));
-    }
-    bool const hovered = ImGui::IsItemHovered();
-    ImVec2 const bottomRight(topLeft.x + width, topLeft.y + height);
-    ImDrawList& drawList = *ImGui::GetWindowDrawList();
-    if (selected || hovered)
-    {
-        drawList.AddRectFilled(topLeft, bottomRight, ImGui::GetColorU32(RaisedSurface), ImGui::GetStyle().FrameRounding);
-    }
-    drawList.AddText(ImVec2(topLeft.x + line * NavigationPaddingInLines, topLeft.y + (height - line) * 0.5F),
-        selected ? ImGui::GetColorU32(ImGuiCol_Text) : ImGui::GetColorU32(MutedText), label);
-
-    // The marks are listed from the most pressing on; a page without one says nothing.
-    PageMark mark = PageMark::None;
-    std::string help;
+    MenuEntry line;
+    line.label = Entries[entry].label;
+    line.icon = Entries[entry].icon;
+    // One dot at most, the most pressing of its pages; they are listed from the most pressing on.
     for (PageMark const candidate : {PageMark::Problem, PageMark::Live, PageMark::Unsaved, PageMark::None})
     {
         for (Section const page : PagesOfEntry(entry))
         {
             if (MarkOf(page) != candidate) continue;
-            help += (help.empty() ? "" : "\n") + HelpOf(page);
-            mark = candidate;
+            line.help += (line.help.empty() ? "" : "\n") + HelpOf(page);
+            line.mark = candidate;
         }
-        if (!help.empty()) break;
+        if (!line.help.empty()) break;
     }
-    for (PageInfo const& page : Entries[entry])
-    {
-        navigationCenters_[static_cast<std::size_t>(page.section)] = ImVec2(topLeft.x + width * 0.5F, topLeft.y + height * 0.5F);
-    }
-    DrawPageMark(mark, ImVec2(bottomRight.x - line * NavigationPaddingInLines, topLeft.y + height * 0.5F));
-    // A problem must be readable at once: no hover delay.
-    ItemTooltip(help.c_str(), mark == PageMark::Problem ? ImGuiHoveredFlags_None : ImGuiHoveredFlags_DelayShort);
+    return line;
+}
+
+void ProjectWindow::DrawNavigation()
+{
+    std::vector<MenuEntry> entries;
+    for (std::size_t entry = 0; entry < std::size(Entries); ++entry) entries.push_back(MenuEntryOf(entry));
+    std::optional<std::size_t> const clicked = SideMenu(entries, EntryOf(section_));
+    for (std::size_t entry = 0; entry < std::size(Entries); ++entry)
+        for (PageInfo const& page : Entries[entry]) navigationCenters_[static_cast<std::size_t>(page.section)] = SideMenuCenter(entry);
+    if (clicked) Open(PageOfEntry(*clicked));
 }
 
 ProjectWindow::LeaveQuestion ProjectWindow::UnsavedQuestion() const

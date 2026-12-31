@@ -25,6 +25,7 @@
 #pragma once
 
 #include "ppokit/editor/learning_guide.hpp"
+#include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/run_series.hpp"
 #include "ppokit/editor/train_start.hpp"
 #include "ppokit/eval/best_store.hpp"
@@ -48,6 +49,8 @@ struct OverviewFigure final
     std::string value;
     /** @brief What the figure means ("termination rate · update 4200", "Train resumes here"). */
     std::string note;
+    /** @brief Color of the figure: a test that passed or failed. */
+    editor::Health health = editor::Health::Unknown;
 };
 
 /** @brief Where the curriculum of the project stands, on one line. */

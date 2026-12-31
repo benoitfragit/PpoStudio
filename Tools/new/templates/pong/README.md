@@ -1,7 +1,7 @@
 # @NAME@
 
 A PPOStudio project created by `ppokit-new @NAME@ --template pong` (or the "Pong" card of
-"New project" in the studio). It teaches **PPO with a discrete action**: a paddle slides
+"From a template" in the studio). It teaches **PPO with a discrete action**: a paddle slides
 along the bottom of a court and returns a ball that bounces on the walls. It already
 trains, and you can watch it play.
 

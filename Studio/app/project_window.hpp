@@ -23,6 +23,7 @@
 #include "graph_editor_view.hpp"
 #include "overview_view.hpp"
 #include "scenario_view.hpp"
+#include "side_menu.hpp"
 #include "launch_settings.hpp"
 #include "studio_icons.hpp"
 #include "task_dialog.hpp"
@@ -407,18 +408,27 @@ private:
     void DrawActionMapUndo();
     /** @brief Refuses Train for an algorithm the project is not ready for, on the Training page. */
     bool RefuseUnreadyAlgorithm();
-    /** @brief Back and the project on the left; what runs and the run actions on the right. */
+    /** @brief The project, the last message, what runs and the run actions (top_bar.hpp). */
     void DrawTopBar();
     /** @brief "Idle", "Training · 1 h 12 min", "Paused · 3 min"...: what runs, in two or three words. */
     std::string RunStateText() const;
-    /** @brief A dot and the text of RunStateText. */
-    void DrawRunState(std::string const& text) const;
-    /** @brief Width DrawRunState takes for `text`. */
-    float RunStateWidth(std::string const& text) const;
-    /** @brief Train (the only filled button), Evaluate, Play and the launch settings. */
     /** @brief What keeps the algorithm from training, one line per problem; empty when nothing does. */
     std::string UnreadyText() const;
-    void DrawLaunchActions();
+    /** @brief A button of the top bar, its tooltip and what it does. */
+    struct TopButton final
+    {
+        ViewAction action;
+        std::string help;
+        std::function<void()> press;
+    };
+    /** @brief Pause or Resume of a run the studio controls: only while Pausable(). */
+    TopButton PauseButton();
+    /** @brief Train, Evaluate or Play; dimmed, with the reason, when it cannot start. */
+    TopButton LaunchButton(schema::ProjectCommand command);
+    /** @brief What the top bar offers while nothing runs here: Train, Evaluate and Play. */
+    std::vector<TopButton> LaunchButtons();
+    /** @brief What it offers while a program runs: Pause or Resume, then Stop. */
+    std::vector<TopButton> RunningButtons();
     /** @brief The line "Computers" of the launch settings, and what it asks. */
     void DrawComputers();
     /** @brief Whether the algorithm of the project shares its trainings: PPO and MAPPO. */
@@ -428,18 +438,10 @@ private:
      * @return What to add to the status: a training that cannot be shared yet runs here. Empty otherwise.
      */
     std::string ShareWithComputers(std::vector<std::string>& arguments);
-    /** @brief Width of DrawLaunchActions. */
-    float LaunchActionsWidth() const;
-    /** @brief Pause or Resume, then Stop: the actions of a program that runs. */
-    void DrawRunningActions();
-    /** @brief Width of DrawRunningActions. */
-    float RunningActionsWidth() const;
-    /** @brief Pause or Resume of a run the studio controls; nothing without such a run. */
-    void DrawPauseButton();
-    /** @brief Whether DrawPauseButton has a run to pause now. */
+    /** @brief Whether there is a run to pause now. */
     bool Pausable() const noexcept;
-    /** @brief Under the top bar: the last message, a control error, the model the program loaded. */
-    void DrawMessages();
+    /** @brief Under the top bar: what went wrong between the studio and the run. */
+    void DrawRunProblems();
     /** @brief "Stop" until a stop was asked, then "Kill". */
     char const* StopLabel() const noexcept;
     /**
@@ -561,9 +563,10 @@ private:
     void RecordXray(std::string const& suite);
     /** @brief The update at which the training in the console passed the suite it was asked to pass; empty when it did not. */
     std::string GoalReached() const;
+    /** @brief The menu (side_menu.hpp): a line opens the page last shown among its own. */
     void DrawNavigation();
-    /** @brief One line of the menu, by its position: it opens the page last shown among its own. */
-    void DrawNavigationEntry(std::size_t entry);
+    /** @brief One line of the menu, by its position: its name, its icon and the most pressing dot of its pages. */
+    MenuEntry MenuEntryOf(std::size_t entry) const;
     /** @brief The page an entry opens: the last one shown, or the one that suits the project now. */
     Section PageOfEntry(std::size_t entry) const;
     /** @brief Whether the project has something for a page: Settings needs a settings file, Curriculum a curriculum. */

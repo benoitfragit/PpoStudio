@@ -11,7 +11,7 @@ You need Git, CMake 3.21 or newer and a C++17 compiler: the sections below insta
 |---|---|
 | `ppokit-studio` | the desktop application: draw the network, train, watch, evaluate |
 | `ppokit-run` | the same work from a terminal |
-| `ppokit-new` | writes a new project from a template |
+| `ppokit-new` | writes a new project, from a template or from your own `task.json` |
 | `ppokit-viewer` | plays the recorded games |
 
 The first `cmake` line downloads the libraries PPOStudio needs from GitHub: stay connected.
@@ -71,7 +71,7 @@ in each new one, or keep it for good, once:
 ppokit-studio
 ```
 
-Click **Watch an AI learn Pong**. It learns in a few seconds, and then it plays. Nothing else to build.
+Click **Watch an AI learn**. It learns Pong in a few seconds, and then it plays. Nothing else to build.
 
 ## Something goes wrong
 

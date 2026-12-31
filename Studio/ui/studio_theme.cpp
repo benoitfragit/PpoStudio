@@ -40,7 +40,7 @@ constexpr float HelpMarkInEms = 1.F;
 constexpr float HelpMarkTextScale = 0.75F;
 
 /** @brief Rounding of frames, buttons, panels and popups, in pixels. */
-constexpr float SmallRounding = 4.F;
+constexpr float SmallRounding = 6.F;
 
 ImFont* headingFont = nullptr;
 ImFont* monoFont = nullptr;
@@ -374,6 +374,13 @@ void HelpMark(char const* help)
     ImVec2 const text = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.F, "?");
     drawList.AddText(ImGui::GetFont(), size, ImVec2(center.x - text.x * 0.5F, center.y - text.y * 0.5F), color, "?");
     if (help != nullptr) ItemTooltip(help, ImGuiHoveredFlags_None);
+}
+
+void FaintLine(char const* text)
+{
+    ImGui::PushStyleColor(ImGuiCol_Text, FaintText);
+    ImGui::TextUnformatted(text);
+    ImGui::PopStyleColor();
 }
 
 void MutedWrapped(char const* text)

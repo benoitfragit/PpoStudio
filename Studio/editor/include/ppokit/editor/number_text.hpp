@@ -67,10 +67,16 @@ inline std::string NumberAsTyped(double value)
     return GeneralText(value, 10);
 }
 
-/** @brief "71 %" for a share of 0.7097: a whole percentage, by the rounding of printf ("%.0f"). */
+/**
+ * @brief "71 %" for a share of 0.7097: a whole percentage, by the rounding of printf ("%.0f").
+ * @details Never "100 %" of what is not all, nor "0 %" of what is not nothing: 0.997 gives "99 %", 0.002 "< 1 %".
+ */
 inline std::string RoundedPercent(double share)
 {
-    return FixedText(100.0 * share, 0) + " %";
+    std::string const whole = FixedText(100.0 * share, 0);
+    if (share < 1.0 && whole == "100") return "99 %";
+    if (share > 0.0 && whole == "0") return "< 1 %";
+    return whole + " %";
 }
 
 /**

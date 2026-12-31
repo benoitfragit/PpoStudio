@@ -80,6 +80,9 @@ struct LaunchSettings final
     void Draw(schema::Project const& project, std::vector<schema::PolicyReference> const& references,
         bool runnerOptions, std::vector<std::filesystem::path> const& programs = {}, std::function<void()> const& computers = {});
 
+    /** @brief Width of the button Draw starts with, in pixels. */
+    static float OpenerWidth();
+
     /** @brief The policy an evaluation plays against; empty without one. */
     std::string EvaluationOpponent() const { return competition_.Opponent(); }
 

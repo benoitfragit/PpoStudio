@@ -11,9 +11,14 @@ function(ppokit_test_project name template)
     set(project "${CMAKE_CURRENT_BINARY_DIR}/scaffold/${name}")
     set(arguments --template ${template})
     set(test PPOKitScaffold_${template})
+    set(sources "${project}/environment.cpp")
     if(template STREQUAL "reach")
         set(arguments --curriculum)
         set(test PPOKitScaffold)
+    elseif(template STREQUAL "task")
+        # Not a template: the project around a task of one's own, whose game is still empty.
+        set(arguments --task "${reference}/task.json")
+        list(APPEND sources "${project}/task.cpp")
     endif()
 
     # Build the actual generator output. A single rule owns all files, including
@@ -36,25 +41,35 @@ function(ppokit_test_project name template)
     add_test(NAME ${test} COMMAND "${CMAKE_COMMAND}" "-DPROJECT=${project}" "-DREFERENCE=${reference}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CompareScaffold.cmake")
 
-    add_library(${name}_environment SHARED "${project}/environment.cpp")
+    add_library(${name}_environment SHARED ${sources})
     add_dependencies(${name}_environment generate_${name})
     target_link_libraries(${name}_environment PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)
     set_target_properties(${name}_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
     ppokit_bind_task_contract(TARGET ${name}_environment TASK "${reference}/task.json" HEADER ${name}_layout.hpp)
     ppokit_register_program(${name}_environment)
 
-    if(NOT template STREQUAL "reach")
+    if(template STREQUAL "reach")
+        return()
+    endif()
+    set(watchable ON)
+    if(template STREQUAL "task")
+        set(watchable OFF)
+        # Nobody has read these files before their user: they compile without a warning, whatever the task names.
+        if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
+            target_compile_options(${name}_environment PRIVATE -Wall -Wextra -Wshadow -Wconversion -Werror)
+        endif()
+    else()
         add_library(${name}_visualiser MODULE "${project}/visualiser.cpp")
         add_dependencies(${name}_visualiser generate_${name})
         target_link_libraries(${name}_visualiser PRIVATE PPOKit::ComponentSdk PPOKit::Live)
         set_target_properties(${name}_visualiser PROPERTIES CXX_VISIBILITY_PRESET hidden
             VISIBILITY_INLINES_HIDDEN ON PREFIX "")
         ppokit_register_program(${name}_visualiser)
-        add_test(NAME PPOKitScaffoldTrains_${template}
-            COMMAND "${CMAKE_COMMAND}" -DRUNNER=$<TARGET_FILE:ppokit-run>
-                "-DPROJECT=${project}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/scaffold_trains_${template}" -DNAME=${name}
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/SmokeTrainScaffold.cmake")
     endif()
+    add_test(NAME PPOKitScaffoldTrains_${template}
+        COMMAND "${CMAKE_COMMAND}" -DRUNNER=$<TARGET_FILE:ppokit-run> -DWATCHABLE=${watchable}
+            "-DPROJECT=${project}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/scaffold_trains_${template}" -DNAME=${name}
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/SmokeTrainScaffold.cmake")
 endfunction()
 
 set(_ppokit_reach "${CMAKE_CURRENT_BINARY_DIR}/scaffold/reach")
@@ -63,6 +78,7 @@ ppokit_test_project(reach reach)
 ppokit_test_project(pong_template pong)
 ppokit_test_project(team team)
 ppokit_test_project(memory memory)
+ppokit_test_project(ship task)
 
 # What ppokit-new prints after "Created": the lines to copy (CheckNextSteps.cmake).
 add_test(NAME PPOKitNewNextSteps
@@ -82,14 +98,17 @@ if (PROJECT_IS_TOP_LEVEL AND NOT WIN32)
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/InstallBuild.cmake")
     # Alone, because it may link programs other tests run; long enough for the build of what was left out.
     set_tests_properties(PPOKitInstalled PROPERTIES FIXTURES_SETUP ppokit_installed RUN_SERIAL TRUE TIMEOUT 3600)
-    foreach(_template reach pong team memory)
+    foreach(_template reach pong team memory task)
         # reach learns in a second: its test also trains it until it keeps a BEST.
         set(_best)
+        set(_start --template ${_template})
         if (_template STREQUAL "reach")
             set(_best -DBEST_WITHIN=100)
+        elseif (_template STREQUAL "task")
+            set(_start --task "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/scaffold/ship/task.json")
         endif()
         add_test(NAME PPOKitScaffoldBuildsAlone_${_template}
-            COMMAND "${CMAKE_COMMAND}" "-DPREFIX=${_installed}" -DTEMPLATE=${_template}
+            COMMAND "${CMAKE_COMMAND}" "-DPREFIX=${_installed}" -DTEMPLATE=${_template} "-DSTART=${_start}"
                 "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/scaffold_alone_${_template}" -DCONFIG=$<CONFIG>
                 "-DSUFFIX=${CMAKE_SHARED_LIBRARY_SUFFIX}" "-DCOMPILER=${CMAKE_CXX_COMPILER}"
                 "-DFLAGS=${CMAKE_CXX_FLAGS}" ${_best}

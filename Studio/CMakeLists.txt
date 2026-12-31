@@ -11,9 +11,16 @@ endif()
 add_library(ppokit_studio_view STATIC
     app/studio_app.cpp
     app/start_view.cpp
+    app/template_form.cpp
+    app/project_place.cpp
+    app/project_guide.cpp
+    app/task_rows.cpp
     app/pong_demo.cpp
     app/project_window.cpp
+    app/side_menu.cpp
+    app/top_bar.cpp
     app/file_dialogs.cpp
+    views/learning_guide_view.cpp
     views/overview_view.cpp
     views/task_header.cpp
     views/task_dialog.cpp
@@ -35,6 +42,14 @@ add_library(ppokit_studio_view STATIC
     training/tune_panel.cpp
     training/demonstration_panel.cpp
     training/seed_trial_panel.cpp
+    ui/card.cpp
+    ui/form_panel.cpp
+    ui/icon_paint.cpp
+    ui/page_header.cpp
+    ui/segments.cpp
+    ui/sentence.cpp
+    ui/settings_rows.cpp
+    ui/stepper.cpp
     ui/studio_icons.cpp
     ui/studio_theme.cpp
     ui/view_layout.cpp

@@ -25,6 +25,12 @@ namespace ppokit::schema {
  */
 std::string ToPascalCase(std::string_view identifier);
 
+/** @brief Converts it to camelCase, as the fields of the generated code are named ("wind_kt" -> "windKt"). */
+std::string ToCamelCase(std::string_view identifier);
+
+/** @brief True for a word C++17 keeps for itself, alternative operators included ("class", "int", "and"). */
+bool IsCppKeyword(std::string const& word);
+
 /**
  * @brief Generates the layout header of `schema`.
  * @param schema The validated task.
