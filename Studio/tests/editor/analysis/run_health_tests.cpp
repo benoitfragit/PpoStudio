@@ -951,7 +951,12 @@ void GoalNotReached()
     sparse.updates[20].rewards.episodes = 0;
     runtime::RunLog staged = flat;
     for (std::size_t index = 0; index < staged.updates.size(); ++index) staged.updates[index].stage = index < 20 ? "pair" : "trio";
-    for (runtime::RunLog const& log : {sparse, staged})
+    runtime::RunLog idle = flat;
+    for (runtime::UpdateRecord& update : idle.updates) update.ppo.emplace_back("learnable_rows", update.update == 20 ? 0.0 : 300.0);
+    std::string const still = editor::SummariseEndedRun(editor::RunHealth(idle), idle, false).sentence;
+    Check(still == "'pong_validation' at 40 % of 100 %. No agent could act during some of the last 15 updates: train longer.",
+        "a team that could not act in one update has not diverged: " + still);
+    for (runtime::RunLog const& log : {sparse, staged, idle})
     {
         std::string const ended = editor::SummariseEndedRun(editor::RunHealth(log), log, false).sentence;
         std::string const judged = editor::AssistantText(log, {}, nullptr, "").back();

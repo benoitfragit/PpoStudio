@@ -406,6 +406,8 @@ std::string WhyNotJudged(runtime::RunLog const& log, std::string const& ofStage)
     if (std::any_of(first, log.updates.end(), [](auto const& row) { return row.rewards.episodes == 0; }))
         return "No episode ended during some of the last " + span + " updates: train longer, or make the episodes "
                "shorter than an update.";
+    if (std::any_of(first, log.updates.end(), [](auto const& row) { return Sample(row.ppo, "learnable_rows") == 0.0; }))
+        return "No agent could act during some of the last " + span + " updates: train longer.";
     if (std::any_of(log.weightChanges.begin(), log.weightChanges.end(),
             [&](auto const& change) { return change.fromUpdate >= first->update; }))
         return "The reward weights changed during the last " + span + " updates: train longer with these weights.";
