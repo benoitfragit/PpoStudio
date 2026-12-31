@@ -7,6 +7,7 @@
  */
 #include "ppokit/host/agent.hpp"
 #include "ppokit/ipc/control.hpp"
+#include "ppokit/runtime/competition.hpp"
 #include "ppokit/runtime/publication.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/runtime/writer_lock.hpp"
@@ -435,6 +436,46 @@ void TestWaitsForAnInterruptedSave()
     Check(!fs::exists(pending) && fs::exists(generation), "the interrupted save is finished");
 }
 
+/**
+ * @brief A run that starts from nothing takes the whole former run to the archive, with what only ppokit-run adds to it:
+ *        the opponents of a self-play, and the BEST that an early version named after its suite, without a manifest.
+ */
+void TestArchiveOfTheWholeRun()
+{
+    ProjectFolder const folder("ppokit-host-archive");
+    schema::Project const project = folder.Project();
+    fs::path const checkpoints = project.Checkpoints();
+    fs::path const opponents = fs::path("opponents") / runtime::OpponentPoolMarker;
+    fs::path const best = fs::path("best") / "validation_5_0123456789abcdef.ppokit";
+    host::AgentOptions options = folder.Options();
+    options.updates = 1;
+    {
+        host::Agent agent(options);
+        Loop loop(agent);
+        loop.TurnUntil([&] { return !agent.Learning(); }, "the run does not end");
+    }
+    for (char const* const name : {"opponents", "best"}) fs::create_directories(checkpoints / name);
+    Write(checkpoints / opponents, std::string(runtime::MatchmakingSchema) + "\n");
+    Write(checkpoints / best, "the BEST of update 5");
+    Write(checkpoints / "best" / "notes.txt", "mine");
+    fs::create_directory(project.Evaluations());
+    Write(project.Evaluations() / "validation.json",
+        R"({"schema": "ppokit.eval/1", "suite": "validation", "seeds": [7], "episodes": 1})");
+    options.resume = false;
+    {
+        host::Agent const agent(options);
+    }
+    fs::path const archive = fs::directory_iterator(checkpoints / "archive")->path();
+    Check(fs::exists(archive / opponents) && !fs::exists(checkpoints / "opponents"), "the opponents are archived with their run");
+    Check(fs::exists(archive / best) && !fs::exists(checkpoints / best), "a BEST without a manifest is archived with its run");
+    Check(fs::exists(checkpoints / "best" / "notes.txt"), "a file that is not of the run stays");
+
+    // The agent plays no suite: one that cannot be read is no reason to refuse.
+    Write(project.Evaluations() / "damaged.json", "{");
+    host::Agent const agent(options);
+    Check(agent.Learning(), "a damaged suite does not stop the program");
+}
+
 /** @brief Numbers as a French or German program writes them: a decimal comma, digits grouped by three. */
 class CommaNumbers final : public std::numpunct<char>
 {
@@ -646,6 +687,7 @@ int main()
         TestCurriculumIsKeptPaused();
         TestWeightsOfTheJournal();
         TestWaitsForAnInterruptedSave();
+        TestArchiveOfTheWholeRun();
         TestLocaleOfTheProgram();
         TestBounds();
         TestSacCommands();

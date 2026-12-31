@@ -10,7 +10,6 @@
 #include "agent_abi.h"
 
 #include "ppokit/algorithms/registry.hpp"
-#include "ppokit/eval/best_store.hpp"
 #include "ppokit/graph/graph_learner.hpp"
 #include "ppokit/ipc/control.hpp"
 #include "ppokit/runtime/history.hpp"
@@ -95,20 +94,17 @@ schema::TrainingPlan LoadPlan(schema::Project const& project)
     return plan;
 }
 
-/** @brief The files of a run, archived together when another one starts from nothing. */
-std::vector<fs::path> RunFiles(schema::Project const& project)
+/** @brief The suites of eval/, which tell the files of the BEST; none when one cannot be read, since the agent plays none. */
+std::vector<eval::EvaluationSuite> SuitesOf(schema::Project const& project, schema::TaskSchema const& task)
 {
-    fs::path const checkpoints = project.Checkpoints();
-    std::vector<fs::path> files{project.LatestCheckpoint(), project.TrainingPolicy(), project.Journal(),
-        runtime::TrainingStateFolder(checkpoints), checkpoints / "generation.json",
-        runtime::HistoryFolder(checkpoints), checkpoints / runtime::TimelineFolderName};
-    std::vector<fs::path> const best = eval::BestRunFiles(checkpoints, {}, project.TrainingPolicy());
-    files.insert(files.end(), best.begin(), best.end());
-    if (!project.externalCurriculumProgress.empty())
+    try
     {
-        files.push_back(project.root / project.externalCurriculumProgress);
+        return runtime::ProjectSuites(project, task);
     }
-    return files;
+    catch (std::exception const&)
+    {
+        return {};
+    }
 }
 
 /**
@@ -249,7 +245,7 @@ struct EngineAgent final
             }
             return;
         }
-        std::vector<fs::path> const files = RunFiles(project);
+        std::vector<fs::path> const files = runtime::RunFiles(project, SuitesOf(project, task));
         std::optional<fs::path> const archive = runtime::ArchiveRun(project.Checkpoints(), files);
         try
         {
