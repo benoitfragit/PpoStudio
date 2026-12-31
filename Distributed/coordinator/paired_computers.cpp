@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/coordinator/paired_computers.cpp
+ * @file
  * @brief Reading and writing computers.json (ppokit.paired_computers/1).
  */
 #include "ppokit/distributed/paired_computers.hpp"

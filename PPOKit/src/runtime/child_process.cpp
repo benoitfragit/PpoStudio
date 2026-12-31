@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/runtime/child_process.cpp
+ * @file
  * @brief Starting, reading, writing to and ending a program, on Windows and POSIX systems.
  */
 #include "ppokit/runtime/child_process.hpp"

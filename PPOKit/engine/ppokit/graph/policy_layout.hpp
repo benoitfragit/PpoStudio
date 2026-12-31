@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/graph/policy_layout.hpp
+ * @file
  * @brief Where graph inputs and outputs live in the flat observation and action vectors.
  * @details Tasks exchange flat observation and action arrays (the layout of task.json).
  * A PolicyLayout tells a graph learner which slice of the observation feeds each graph

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file agent_tests.cpp
+ * @file
  * @brief An agent inside a loop that is not PPOStudio's: learning, saves, resume, and a
  *        supervisor that pauses and stops the learning while the loop goes on.
  */

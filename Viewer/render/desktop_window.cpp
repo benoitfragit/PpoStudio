@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file desktop_window.cpp
+ * @file
  * @brief The work area and the frame of a window, asked to the GLFW inside raylib.
  */
 #include "desktop_window.hpp"

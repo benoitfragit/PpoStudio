@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/algorithm_catalog.cpp
+ * @file
  * @brief The algorithms offered beside PPO: DQN, SAC and imitation.
  */
 #include "ppokit/editor/algorithm_catalog.hpp"

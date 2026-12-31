@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/runtime/history.cpp
+ * @file
  * @brief Snapshots of the policy along a run: staged folders committed by a rename, thinned
  *        to a bounded, log-like set, with an index that the folders can rebuild.
  */

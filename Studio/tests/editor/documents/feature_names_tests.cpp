@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/editor/feature_names_tests.cpp
+ * @file
  * @brief The names of the values that reach a Select block, followed through the blocks that copy
  *        them, and the edits of the list it keeps.
  */

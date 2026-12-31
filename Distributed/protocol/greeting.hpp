@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/protocol/greeting.hpp
+ * @file
  * @brief What is said in the clear, before the keys: announcements and offers in UDP, then the greetings of a connection.
  * @details Anyone on the network can read and write these. Nothing is decided on them but whom to talk to: who the other
  * computer is, its code proves it next.

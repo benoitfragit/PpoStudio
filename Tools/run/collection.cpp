@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/collection.cpp
+ * @file
  * @brief One rollout, step after step, without its learner; and the threads that share the environments of this program.
  */
 #include "collection.hpp"

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/settings_form.cpp
+ * @file
  * @brief Drawing of a settings form (documented in the header).
  */
 #include "settings_form.hpp"

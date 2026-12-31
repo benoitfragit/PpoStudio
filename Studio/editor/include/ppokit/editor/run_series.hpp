@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/run_series.hpp
+ * @file
  * @brief Curves of a run journal for the studio dashboard: one point per update.
  * @details Pure data, no ImGui: the dashboard plots these series and the tests check them.
  * Missing values (a NaN statistic, a window without completed episode) stay NaN so that

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/potential_shaping.hpp
+ * @file
  * @brief Potential-based reward shaping of the channels task.json marks `"potential": true`.
  * @details For such a channel the environment reports, at each step, the weighted potential
  * w Phi(s') of the state the step reached (its usual weighted channel value). The training

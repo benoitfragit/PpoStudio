@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/support/exact_values.hpp
+ * @file
  * @brief Values that show any change in the order or the form of a computation, and their exact comparison.
  */
 #pragma once

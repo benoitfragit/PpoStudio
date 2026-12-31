@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/heads/action_distribution.hpp
+ * @file
  * @brief The joint distribution of one action vector: Gaussian, Bernoulli and categorical
  *        components side by side, behind one interface for PPO and MAPPO.
  * @details An action vector mixes components of three families:

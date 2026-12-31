@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/pong_demo_tests.cpp
+ * @file
  * @brief The one-click Pong demo of the start screen, headless, with the real ppokit-run: a
  *        click creates the project, trains it and plays its BEST; a second click learns again
  *        and keeps the changes of the user; a folder in use or not writable is explained; a

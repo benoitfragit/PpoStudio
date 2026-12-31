@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/graph_engine_tests.cpp
+ * @file
  * @brief Graph engine: end-to-end gradients of a Blue-like attention actor against finite
  *        differences, fan-out accumulation, masks, shape errors and the Adam optimiser.
  *

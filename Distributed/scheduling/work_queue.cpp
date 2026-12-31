@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/scheduling/work_queue.cpp
+ * @file
  * @brief The items of a job, from hand to hand.
  */
 #include "ppokit/distributed/work_queue.hpp"

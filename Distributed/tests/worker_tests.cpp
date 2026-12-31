@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/tests/worker_tests.cpp
+ * @file
  * @brief What a worker remembers, asks, keeps and shows, without a network nor a program.
  */
 #include "check.hpp"

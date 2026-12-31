@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/start_view_tests.cpp
+ * @file
  * @brief The "New project" form of the start screen, run headless: it offers the templates
  *        of ppokit-new as cards, a click on a card selects it, and Create writes, through the
  *        studio, exactly the files tools::WriteNewProject writes for that template.

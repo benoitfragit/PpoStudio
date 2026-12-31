@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/schema/task_codegen.hpp
+ * @file
  * @brief Generation of the C++ layout header of a task from its validated schema.
  * @details The generated header only contains constants: offsets and sizes of every
  * observation, critic and action group, named slot enums, reward channel names,

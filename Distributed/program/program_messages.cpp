@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/program/program_messages.cpp
+ * @file
  * @brief Keeping the standard output for the messages.
  */
 #include "ppokit/distributed/program_messages.hpp"

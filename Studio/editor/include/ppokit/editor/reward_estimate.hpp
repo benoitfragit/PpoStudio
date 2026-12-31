@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file reward_estimate.hpp
+ * @file
  * @brief What each reward can add up to over one episode, before any training.
  * @details task.json names the rewards and their weights, not how many points the game gives nor
  * when. `ppokit-run rewards --probe` therefore plays the environment at random for a moment and

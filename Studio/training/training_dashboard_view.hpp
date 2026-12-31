@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/training_dashboard_view.hpp
+ * @file
  * @brief ImGui + ImPlot dashboard of a training run, read from its journal (metrics.jsonl).
  * @details A line says whether the run is still training; a summary line says, in plain
  * words, whether it is going well (editor/run_health.hpp). Six tabs:

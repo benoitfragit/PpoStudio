@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/graph_editor_view.hpp
+ * @file
  * @brief ImGui + imnodes view of a block graph: a toolbar, the canvas, one panel on its right
  *        (the blocks to add, or the settings of a block) and a status line.
  * @details The view draws an editor::GraphDocument and turns user gestures into document

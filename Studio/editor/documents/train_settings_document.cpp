@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/train_settings_document.cpp
+ * @file
  * @brief Editing the PPO section of train.json, and the plain-language advice on it.
  */
 #include "ppokit/editor/train_settings_document.hpp"

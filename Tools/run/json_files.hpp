@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/json_files.hpp
+ * @file
  * @brief The files of the commands of ppokit-run, JSON documents above all: replaced whole, or not at all.
  */
 #pragma once

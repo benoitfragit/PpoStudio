@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/tests/check.hpp
+ * @file
  * @brief What the tests of Distributed/ share: a check that counts, a folder, a wait with an end.
  */
 #pragma once

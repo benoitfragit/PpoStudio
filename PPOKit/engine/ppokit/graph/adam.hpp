@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/graph/adam.hpp
+ * @file
  * @brief Adam optimiser over the parameter tensors of a PPOKit graph.
  * @details Moments are allocated once for the tensors given at construction; Step never
  * allocates. The tensor list must stay the same between steps (Graph::Parameters returns

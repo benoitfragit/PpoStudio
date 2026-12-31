@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/schema/project.hpp
+ * @file
  * @brief A PPOKit project: one folder that holds everything of a trained agent.
  * @details
  * @verbatim

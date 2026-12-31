@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/help_tooltip.hpp
+ * @file
  * @brief The help tooltip of the studio views: title, what it does, typical values, advice.
  */
 #pragma once

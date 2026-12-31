@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/environment/python_process.cpp
+ * @file
  * @brief Starting Python and talking to it: two pipes on Windows, a socket pair on POSIX systems.
  */
 #include "python_process.hpp"

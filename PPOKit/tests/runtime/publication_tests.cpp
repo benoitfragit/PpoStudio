@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-/** @file tests/publication_tests.cpp
+/** @file
  * @brief Replay each observable stop point of a two-artifact checkpoint publication.
  */
 #include "ppokit/runtime/publication.hpp"

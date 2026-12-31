@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/run_report.cpp
+ * @file
  * @brief One self-contained HTML page that explains a training run, made from its journal.
  */
 #include "ppokit/editor/run_report.hpp"

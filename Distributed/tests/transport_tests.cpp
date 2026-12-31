@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/tests/transport_tests.cpp
+ * @file
  * @brief Channels between two ends of this program, with someone in the middle who repeats, cuts, changes and freezes.
  */
 #include "check.hpp"

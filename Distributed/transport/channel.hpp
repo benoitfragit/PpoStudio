@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/transport/channel.hpp
+ * @file
  * @brief Whole messages between two computers that proved to each other that they know the same code.
  * @details On the stream, everything is a frame: its size on four bytes, compared with the largest one allowed before
  * anything is read, then its bytes. Two greetings go in the clear (protocol/greeting.hpp), then every frame is a sealed

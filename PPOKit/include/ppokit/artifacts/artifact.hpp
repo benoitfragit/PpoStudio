@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/artifacts/artifact.hpp
+ * @file
  * @brief Versioned artifacts: the identity of the networks a checkpoint was trained with.
  * @details Every PPOKit checkpoint starts with one JSON line (`ppokit.artifact/1`): its
  * kind (training: everything to resume; policy: the actor for inference), the backend,

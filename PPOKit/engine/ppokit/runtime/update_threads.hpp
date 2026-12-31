@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/update_threads.hpp
+ * @file
  * @brief The threads a learner offers to the passes of its updates (ppokit/graph/parallel.hpp).
  * @details A pass is cut into shares (a few per thread) and every thread, the caller's
  * included, takes the next share nobody has taken until none is left. A Run returns when

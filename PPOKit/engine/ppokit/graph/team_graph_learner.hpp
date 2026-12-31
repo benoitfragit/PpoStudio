@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/graph/team_graph_learner.hpp
+ * @file
  * @brief MAPPO team learner of declarative projects: task.json and network.json, no client code.
  * @details One rollout of agentCapacity rows (task.json "agents" max): the shared actor acts
  * for every agent of the episode, the centralized critic reads what network.json's

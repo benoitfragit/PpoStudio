@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/host/this_computer.cpp
+ * @file
  * @brief Asking the system about itself.
  */
 #include "host/this_computer.hpp"

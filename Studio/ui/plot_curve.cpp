@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/plot_curve.cpp
+ * @file
  * @brief Thinning and drawing of the curves of a run.
  */
 #include "plot_curve.hpp"

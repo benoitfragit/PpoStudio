@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/task_actions_tests.cpp
+ * @file
  * @brief Changing the kind of an action of task.json (ppokit/editor/task_actions.hpp): the
  *        group is rewritten for its new head, the rest of the file is kept, the result is a
  *        task ppokit-run accepts, and the task shapes change (former checkpoints no longer fit).

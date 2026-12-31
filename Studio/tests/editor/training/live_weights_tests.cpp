@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/live_weights_tests.cpp
+ * @file
  * @brief Live reward weights: the studio's draft, the request it builds for the control
  *        channel, the run's answer (applied, refused, or meant for another request) and the
  *        weights in force read back from the journal.

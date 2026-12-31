@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file task_header.hpp
+ * @file
  * @brief Actions and result at the top of Environment > Task.
  */
 #pragma once

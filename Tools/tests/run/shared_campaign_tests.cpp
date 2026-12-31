@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/tests/run/shared_campaign_tests.cpp
+ * @file
  * @brief A campaign shared with programs of other computers: the report of one computer, whatever they answer, late, twice,
  *        damaged or not at all; the failure one computer gives; a stop; and messages that are read whole or refused.
  */

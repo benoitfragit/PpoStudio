@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/tests/run/collection_player_tests.cpp
+ * @file
  * @brief A span of environments played by the program of another computer: what it answers late is dropped, and an answer that is
  *        damaged, of others, or that never comes means that the computer is lost. The training itself: tests/collection.py.
  */

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/artifacts/atomic_file.hpp
+ * @file
  * @brief Transactional replacement of a file: write a temporary, then commit it.
  * @details A reader never observes a missing or partially written artifact.
  * The replacement uses the native atomic-replace primitive of the host OS.

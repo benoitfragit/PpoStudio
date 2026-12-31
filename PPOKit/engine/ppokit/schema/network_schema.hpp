@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/schema/network_schema.hpp
+ * @file
  * @brief Actor and critic networks of a task, read from `graph.json`.
  * @details Version 1 is the older format, kept to generate rl_tools types; projects use
  * version 2 (block_graph_schema.hpp). It describes multilayer perceptrons and lets a

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/coordinator/project_files.hpp
+ * @file
  * @brief The files of a folder as another computer is told about them.
  */
 #pragma once

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file reward_probe.cpp
+ * @file
  * @brief Random play that measures the points of each reward (reward_probe.hpp).
  */
 #include "reward_probe.hpp"

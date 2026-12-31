@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/imitation_progress.cpp
+ * @file
  * @brief The demonstrations of a project, and the score of a copy beside its teacher.
  */
 #include "ppokit/editor/imitation_progress.hpp"

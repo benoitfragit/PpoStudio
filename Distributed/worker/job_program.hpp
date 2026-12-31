@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/worker/job_program.hpp
+ * @file
  * @brief The program started for a main computer: its messages go to the channel, its error output is kept.
  */
 #pragma once

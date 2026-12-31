@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/worker/desk.cpp
+ * @file
  * @brief The place and the question.
  */
 #include "worker/desk.hpp"

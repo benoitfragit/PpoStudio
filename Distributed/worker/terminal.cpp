@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/worker/terminal.cpp
+ * @file
  * @brief Lines out, one letter in.
  */
 #include "worker/terminal.hpp"

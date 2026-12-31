@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/core/ppo_parameters.hpp
+ * @file
  * @brief The PPO hyper-parameters a user can set, with their ranges and defaults.
  * @details One catalog read by `train.json` (section "ppo"), the studio editor and the
  * learners, so that a name, a range or a default is written once. The values are kept

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/protection/pairing_code.cpp
+ * @file
  * @brief Writing and reading the code of a worker.
  */
 #include "protection/pairing_code.hpp"

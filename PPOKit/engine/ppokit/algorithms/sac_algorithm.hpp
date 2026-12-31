@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/algorithms/sac_algorithm.hpp
+ * @file
  * @brief SAC for one agent whose actions are continuous.
  * @details T. Haarnoja et al., "Soft Actor-Critic Algorithms and Applications" (arXiv:1812.05905), with the
  * conventions of Stable-Baselines3 2.9.2 (sac.py). The policy draws u = mean + exp(log_std) n, n a unit normal,

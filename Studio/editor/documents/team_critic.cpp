@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/team_critic.cpp
+ * @file
  * @brief Implementation of the choices of a team critic (ppokit/editor/team_critic.hpp).
  */
 #include "ppokit/editor/team_critic.hpp"

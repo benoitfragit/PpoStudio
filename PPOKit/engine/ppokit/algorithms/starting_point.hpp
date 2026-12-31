@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/algorithms/starting_point.hpp
+ * @file
  * @brief What a training that improves a copy starts from (training.json "improve", schema::Improvement).
  * @details The actor of the copy decides, but how much it explores is set again: a copy learned with the squared loss
  * never learned a deviation, and one learned with the likelihood holds that of its teacher, often none.

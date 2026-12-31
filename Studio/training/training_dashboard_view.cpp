@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/training_dashboard_view.cpp
+ * @file
  * @brief Drawing of the run dashboard: its state, its summary line, and the tabs Rewards,
  *        Learning, Probes, Speed, Settings and Compare.
  */

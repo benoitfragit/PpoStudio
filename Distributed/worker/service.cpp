@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/worker/service.cpp
+ * @file
  * @brief One thread announces and hears; each connection has its own.
  */
 #include "worker/service.hpp"

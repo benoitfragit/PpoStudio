@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/program_silence.hpp
+ * @file
  * @brief Tells the program of another computer that hangs from one that works: the computer answers for both.
  */
 #pragma once

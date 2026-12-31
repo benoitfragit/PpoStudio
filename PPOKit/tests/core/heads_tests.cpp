@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/heads_tests.cpp
+ * @file
  * @brief Gaussian head, clipped PPO surrogate and KL estimates: values, gradients and parity with the former formulas.
  */
 #include "ppokit/core/kl.hpp"

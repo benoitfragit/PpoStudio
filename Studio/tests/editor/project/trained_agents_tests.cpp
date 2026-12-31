@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/trained_agents_tests.cpp
+ * @file
  * @brief Whether Evaluate and Play have an agent to load, as ppokit-run chooses it: nothing
  *        before a first training, the BEST only where one was promoted, and no verdict on what
  *        only the program can check (a role of models.json, a custom file).

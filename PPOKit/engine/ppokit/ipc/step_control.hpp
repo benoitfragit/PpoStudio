@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-/** @file step_control.hpp
+/** @file
  * @brief Adapt the local session to standalone collectors and deterministic evaluators.
  */
 #pragma once

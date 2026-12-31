@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/core/observation_normalization_spec.hpp
+ * @file
  * @brief What task.json asks for with "normalize": which observation values, and how.
  * @details The description only. The learner applies it.
  */

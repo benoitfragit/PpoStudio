@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/algorithms/replay_memory.hpp
+ * @file
  * @brief The steps DQN and SAC learn from again, long after they were collected.
  */
 #pragma once

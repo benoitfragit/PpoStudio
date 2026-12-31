@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file editor/project/computers.cpp
+ * @file
  * @brief Reading what ppokit-run says of the other computers, and wording it (ppokit/editor/computers.hpp).
  */
 #include "ppokit/editor/computers.hpp"

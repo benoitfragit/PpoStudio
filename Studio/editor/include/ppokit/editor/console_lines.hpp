@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/console_lines.hpp
+ * @file
  * @brief What a line of the console is about: an evaluation, a warning, good news.
  * @details The studio shows what the launched program writes. The program is not known in
  * advance, so the lines are sorted by the words they use: rules of thumb that say where to

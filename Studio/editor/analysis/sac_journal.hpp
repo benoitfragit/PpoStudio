@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/sac_journal.hpp
+ * @file
  * @brief What the journal of a SAC run tells, shared by the health cards, the report and the assistant.
  */
 #pragma once

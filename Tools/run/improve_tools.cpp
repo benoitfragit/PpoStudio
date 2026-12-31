@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file improve_tools.cpp
+ * @file
  * @brief Implementation of improve_tools.hpp.
  */
 #include "improve_tools.hpp"

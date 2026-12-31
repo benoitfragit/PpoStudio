@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/train_settings_view.hpp
+ * @file
  * @brief ImGui editor of a train.json: the algorithm, its parameters and the probes on the Training page.
  * @details The Training page reads from top to bottom in one column. A status line says
  * whether the values work together, or what to change. Then the five settings that matter
@@ -13,7 +13,7 @@
  * amber; its tooltip keeps the detail. Ctrl+S saves, Ctrl+Z / Ctrl+Y undo and redo.
  *
  * A window that can start programs may add the section "Find good settings" under the status
- * line (ShowTune, studio/tune_panel.hpp): the page then says what the user asked for, a
+ * line (ShowTune, tune_panel.hpp): the page then says what the user asked for, a
  * search or the winner applied, and its owner does it.
  *
  * Needs a current ImGui context, nothing else (the tests run it headless).

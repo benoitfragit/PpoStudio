@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/reward_ledger.hpp
+ * @file
  * @brief Per-channel reward accounting for the run journal and the studio.
  * @details A task reports named reward channels (task.json "rewards") and may bound their weighted sum.
  * The ledger receives the raw value of every channel at every step of every stream (an

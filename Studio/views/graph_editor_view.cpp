@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/graph_editor_view.cpp
+ * @file
  * @brief Drawing and gesture handling of the block graph editor (ImGui + imnodes).
  *
  * imnodes identifies nodes and pins by integers. They are rebuilt every frame from the

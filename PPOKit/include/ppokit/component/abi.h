@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/component/abi.h
+ * @file
  * @brief C ABI of the black-box components a DLL provides to PPOKit graphs.
  * @details Plain C so that any compiler can build a component: no STL, no exception and
  * no shared allocation crosses this boundary. PPOKit owns every buffer (inputs, outputs,

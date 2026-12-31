@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/studio_theme.hpp
+ * @file
  * @brief Look of the PPOKit studio: Segoe UI and a monospace font for figures, dark surfaces
  *        separated by one-pixel lines, small rounding and a single accent (steel blue). Green
  *        says "fine" and amber "look at this"; red only marks a computer that cannot be used. Plus the small widgets

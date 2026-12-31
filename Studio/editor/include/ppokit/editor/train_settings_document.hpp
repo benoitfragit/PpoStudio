@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/train_settings_document.hpp
+ * @file
  * @brief The PPO parameters and probes of a train.json, as the studio edits them (no GUI).
  * @details The document holds the "algorithm" key, the "ppo" and "probes" sections, and that of the algorithm. Every other
  * section is kept exactly as it was. A parameter is either set in the file or

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/actors.hpp
+ * @file
  * @brief Who decides when an episode is played without learning: a saved policy, or the teacher of the game.
  */
 #pragma once

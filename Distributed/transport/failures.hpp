@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/transport/failures.hpp
+ * @file
  * @brief The addresses that fail to prove who they are, which wait longer and longer before they are heard again.
  * @details A code has 80 random bits: nobody finds it by trying. This only keeps a computer that tries, or a program gone
  * wrong, from taking the time of this one.

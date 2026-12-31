@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file learned_stage.hpp
+ * @file
  * @brief The updates of the stage being learned, for a curriculum whose rehearsals make the stages alternate.
  * @details Each stage pays on its own scale, so only updates of one stage compare. A curriculum moves on to new
  * stages and rehearses former ones: the stage that appeared last is the one being learned, as long as it comes back.

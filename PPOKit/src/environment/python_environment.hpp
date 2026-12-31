@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/environment/python_environment.hpp
+ * @file
  * @brief A game written in Python, behind the function table of an environment library.
  * @details project.json names a Python file ("libraries": {"environment": "game.py"}) whose
  * function make() returns a Gymnasium environment, or a PettingZoo parallel environment for a

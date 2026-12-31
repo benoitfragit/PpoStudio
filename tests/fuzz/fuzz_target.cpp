@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/fuzz/fuzz_target.cpp
+ * @file
  * @brief The files the targets start from, and the folder they write in.
  */
 #include "fuzz_target.hpp"

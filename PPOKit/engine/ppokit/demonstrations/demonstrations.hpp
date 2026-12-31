@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/demonstrations/demonstrations.hpp
+ * @file
  * @brief The demonstrations of a project: what a teacher saw and what it did, in text files anyone can write.
  * @details They are the `*.csv` files of the folder `demonstrations/`, read in the order of their names:
  *

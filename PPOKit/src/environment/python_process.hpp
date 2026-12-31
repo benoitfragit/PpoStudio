@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/environment/python_process.hpp
+ * @file
  * @brief A Python program that answers requests on its standard input and output.
  */
 #pragma once

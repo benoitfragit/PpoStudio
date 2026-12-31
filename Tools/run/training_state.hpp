@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/training_state.hpp
+ * @file
  * @brief The training state published with a generation: environments, curriculum, self-play.
  */
 #pragma once

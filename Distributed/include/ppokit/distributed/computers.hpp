@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/include/ppokit/distributed/computers.hpp
+ * @file
  * @brief The computers that help this one, as ppokit-run sees them: no socket, no cipher, no PPO.
  * @details A helping computer does one thing: it runs `ppokit-run` on a project it was sent, and
  * carries messages between that program and this one. What the messages hold (episodes to play,

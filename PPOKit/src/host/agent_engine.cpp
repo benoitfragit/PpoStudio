@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file agent_engine.cpp
+ * @file
  * @brief The run of ppokit-run for one agent, turned inside out: the program calls it, through agent.cpp.
  */
 #include "ppokit/host/agent.hpp"

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/artifacts/random_state.hpp
+ * @file
  * @brief Portable text form of a std::mt19937 state, so a checkpoint resumes on Windows and
  *        on Linux alike.
  * @details The C++ standard defines the text of a Mersenne Twister as its last n = 624

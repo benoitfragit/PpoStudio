@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/process_control.hpp
+ * @file
  * @brief The control of the episodes this process plays: Studio's, when it started them, and the terminal's.
  */
 #pragma once

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/removed_on_stop.hpp
+ * @file
  * @brief A temporary folder that does not outlive a command which Ctrl+C ends at once.
  */
 #pragma once

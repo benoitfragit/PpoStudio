@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/run_log.hpp
+ * @file
  * @brief Run journal (metrics.jsonl): what a training run reports, update after update.
  * @details One JSON object per line (`ppokit.run/1`), appended and flushed as soon as it
  * is known, so that a crash loses nothing and the studio can follow a run while it

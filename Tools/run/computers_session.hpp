@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/computers_session.hpp
+ * @file
  * @brief The computers that help one command of ppokit-run, each with a copy of its project.
  * @details What `--computers` starts with, whatever is shared afterwards:
  *

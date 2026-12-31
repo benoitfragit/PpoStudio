@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/backend/rltools/mlp_probes.hpp
+ * @file
  * @brief Probes on the dense layers of an rl_tools MLP: what each layer outputs, and how
  *        much gradient reaches it, during a PPO update.
  * @details The same statistics as the graph probes (ppokit/graph/probes.hpp), for the

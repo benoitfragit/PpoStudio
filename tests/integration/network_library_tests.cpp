@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/network_library_tests.cpp
+ * @file
  * @brief The network DLL of the reach project (ppokit_add_network_library): its C API gives
  *        exactly what the in-process graph learner gives — same decisions, same updates, same
  *        policy after a save — and reports its errors in words.

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tools/computers_command.hpp
+ * @file
  * @brief `ppokit-run computers`: the computers that help this one, for a person and for Studio.
  */
 #pragma once

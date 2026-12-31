@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/seed_trial_panel.hpp
+ * @file
  * @brief "Try one change on several seeds", a section of the Training page: one setting,
  *        another value for it, a button that trains both on the same seeds, and the verdict.
  * @details The section reads the files of the last trial (ppokit/editor/seed_trial.hpp) and

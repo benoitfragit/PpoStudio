@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/protection/sodium_protection.cpp
+ * @file
  * @brief The only file that includes libsodium (tests/distributed_includes.py checks it).
  * @details keys = BLAKE2b-512(key = the 16 characters of the code,
  *                             label | protocol | main | worker | nonce of main | nonce of worker)

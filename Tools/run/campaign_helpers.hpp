@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/campaign_helpers.hpp
+ * @file
  * @brief Who plays a campaign with this computer; without helpers, PlayCampaign plays it.
  * @details The commands know this interface only: the network stays behind it, and PPOSTUDIO_BUILD_DISTRIBUTED=OFF leaves
  * it without an implementation.

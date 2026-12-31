@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/project_copy.hpp
+ * @file
  * @brief The one copy of a project: that of `sweep`, `tune`, `bench` and `check`, and the one sent to another computer.
  * @details A project may read folders beside its own, its companions: `"companions": ["../Pilot"]`
  * in project.json, or without that key what its JSON files name with "../" (schema/project.hpp).

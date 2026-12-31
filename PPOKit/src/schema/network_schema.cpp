@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/schema/network_schema.cpp
+ * @file
  * @brief Parsing of `graph.json` and generation of the rl_tools network types.
  * @details The generated types are exactly the rl_tools types the examples wrote
  * by hand (StructureSpecification + NeuralNetworkAdam), so a network built from

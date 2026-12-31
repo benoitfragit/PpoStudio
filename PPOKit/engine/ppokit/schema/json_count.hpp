@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/schema/json_count.hpp
+ * @file
  * @brief Reads a count (updates, episodes, bytes, seeds) of a file PPOStudio wrote and anything may have damaged.
  * @details `get<std::uint64_t>()` turns -1 into 18446744073709551615 and converts 1e300, which C++
  *          leaves undefined. Both are refused here with the exception of a value of the wrong

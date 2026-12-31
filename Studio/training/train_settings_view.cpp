@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/train_settings_view.cpp
+ * @file
  * @brief Drawing of the parameter editor of train.json.
  */
 #include "train_settings_view.hpp"

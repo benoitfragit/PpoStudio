@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/computers_panel.cpp
- * @brief Drawing of the computers that share the work (studio/computers_panel.hpp).
+ * @file
+ * @brief Drawing of the computers that share the work (computers_panel.hpp).
  */
 #include "computers_panel.hpp"
 

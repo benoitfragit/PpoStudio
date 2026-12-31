@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/feature_names.cpp
+ * @file
  * @brief Implementation of the names of the values a block receives (ppokit/editor/feature_names.hpp).
  */
 #include "ppokit/editor/feature_names.hpp"

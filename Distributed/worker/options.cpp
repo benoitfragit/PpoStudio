@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/worker/options.cpp
+ * @file
  * @brief Reading the command line.
  */
 #include "worker/options.hpp"

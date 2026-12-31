@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/fuzz/damage.hpp
+ * @file
  * @brief Damages a content: bits, pieces lost, repeated or taken from another one, and values put in the place of others.
  */
 #pragma once

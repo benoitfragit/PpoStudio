@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/settings_layout.hpp
+ * @file
  * @brief How a JSON settings file is laid out as a form: plain values in rows, lists of
  *        similar entries in tables, the rest in groups; plus the curriculum progress said
  *        in plain words.

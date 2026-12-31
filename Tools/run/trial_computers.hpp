@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/trial_computers.hpp
+ * @file
  * @brief `--computers` of sweep and tune: whole trials carried out by serve-trial on the computers of a session.
  */
 #pragma once

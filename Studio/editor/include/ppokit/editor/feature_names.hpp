@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/feature_names.hpp
+ * @file
  * @brief The names task.json gives to the values a block receives, for a choice by name.
  */
 #pragma once

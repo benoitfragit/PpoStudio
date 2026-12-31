@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/network/network_abi.h
+ * @file
  * @brief Stable C API of a network DLL: the networks of one project, for inference and
  *        for training, whatever computes them inside.
  * @details Declarative single-agent tasks share ppokit_graph_network. Native backends

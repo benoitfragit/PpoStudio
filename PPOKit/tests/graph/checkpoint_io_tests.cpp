@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/tests/graph/checkpoint_io_tests.cpp
+ * @file
  * @brief The numbers of a checkpoint: their text, the same as that of a stream with 9 digits, gives back the same floats.
  */
 #include "ppokit/graph/checkpoint_io.hpp"

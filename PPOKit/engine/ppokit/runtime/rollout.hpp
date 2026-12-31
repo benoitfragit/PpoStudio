@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/rollout.hpp
+ * @file
  * @brief On-policy rollout storage: transitions, GAE, advantage normalization, explained variance.
  * @details One PPO update consumes a fixed number of transitions collected with the
  * current policy. The buffer is allocated once, at construction, so collecting a

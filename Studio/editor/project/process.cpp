@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/process.cpp
+ * @file
  * @brief The lines of a program that runs (runtime::ChildProcess starts and ends it).
  */
 #include "ppokit/editor/process.hpp"

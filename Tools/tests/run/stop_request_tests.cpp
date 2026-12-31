@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/stop_request_tests.cpp
+ * @file
  * @brief The graceful stop of ppokit-run: the first signal is a request, the second is not
  *        caught any more, and the request merges with the stop of a control channel.
  */

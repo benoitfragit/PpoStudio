@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-/** @file control.hpp
+/** @file
  * @brief Session-scoped UDP control for a supervised process. Only IPv4 loopback peers are accepted.
  */
 #pragma once

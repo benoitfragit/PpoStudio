@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/fuzz/record_targets.cpp
+ * @file
  * @brief What the programs write and read back: journals, history, frames of the live view, replays and X-rays.
  */
 #include "fuzz_target.hpp"

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/trial_messages.hpp
+ * @file
  * @brief The messages of a trial carried out by another computer.
  * @details
  * @verbatim

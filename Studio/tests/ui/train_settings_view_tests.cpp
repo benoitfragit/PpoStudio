@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/train_settings_view_tests.cpp
+ * @file
  * @brief The PPO settings editor, run headless: every group drawn, with and without
  *        warnings, a save that keeps the other sections, a revert, a new file and an invalid one.
  */

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file improve_tools.hpp
+ * @file
  * @brief From a copy to a training that improves it: the training.json written, and what it replaced, kept.
  */
 #pragma once

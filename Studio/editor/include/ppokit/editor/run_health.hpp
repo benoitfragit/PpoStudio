@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/run_health.hpp
+ * @file
  * @brief "Is my run going well?": a few health cards read from a run journal.
  * @details Each card is one quantity of the latest updates (episode return, explained
  * variance, policy change, clipping, skipped actor steps), its trend over the last ten

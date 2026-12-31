@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/curriculum_tests.cpp
+ * @file
  * @brief The curriculum engine (promotion by episodes, evaluations and updates, rehearsal,
  *        persistence, pauses, validation of rehearsal weights), the scenario parameters of task.json and the generated typed Scenario.
  */

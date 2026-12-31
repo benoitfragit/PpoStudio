@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/run_log_follower.cpp
+ * @file
  * @brief Incremental reading of a run journal (ppokit/editor/run_log_follower.hpp).
  */
 #include "ppokit/editor/run_log_follower.hpp"

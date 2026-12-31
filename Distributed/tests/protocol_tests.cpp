@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/tests/protocol_tests.cpp
+ * @file
  * @brief The messages come back as they were written, and never otherwise; the paths of a project stay inside its folder.
  */
 #include "check.hpp"

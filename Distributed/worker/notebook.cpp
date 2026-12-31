@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/worker/notebook.cpp
+ * @file
  * @brief Reading and writing worker.json.
  */
 #include "worker/notebook.hpp"

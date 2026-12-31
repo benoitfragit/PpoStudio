@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/demonstration_panel.cpp
- * @brief Implementation of the section "Demonstrations" (studio/demonstration_panel.hpp).
+ * @file
+ * @brief Implementation of the section "Demonstrations" (demonstration_panel.hpp).
  */
 #include "demonstration_panel.hpp"
 

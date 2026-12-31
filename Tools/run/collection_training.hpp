@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/collection_training.hpp
+ * @file
  * @brief The rollouts of a training, played step by step with its learner or apart from it, and what reads their steps.
  * @details Without a generator per environment the learner decides at each step (PlayWithLearner). With it the rollout is
  * played by RolloutPlayers, merged, then read back in the order a single program would have played it (MergedRollouts):

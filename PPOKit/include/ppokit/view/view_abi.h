@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/view/view_abi.h
+ * @file
  * @brief Stable C API of a view: what ppokit-viewer loads to show an example's world.
  * @details A Visualiseur DLL holds two halves of one example's visualization:
  * - an observer component (ppokit/component/abi.h, capability "observer") that ppokit-run

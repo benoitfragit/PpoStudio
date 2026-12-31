@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/graph/blocks.hpp
+ * @file
  * @brief Differentiable blocks of PPOKit graphs: dense, entity encoder, masked attention,
  *        masked pooling, concatenation, convolution (along a line, over a grid) and a recurrent
  *        memory (GRU).

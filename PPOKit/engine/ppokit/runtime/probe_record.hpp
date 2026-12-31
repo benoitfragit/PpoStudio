@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/probe_record.hpp
+ * @file
  * @brief What the probes measured on the blocks of a network during one update, as the
  *        run journal stores it (`probes` events).
  */

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/loaded_model.hpp
+ * @file
  * @brief Which model the running evaluation or inference loaded, read from what
  *        ppokit-run prints.
  * @details Before it evaluates or plays, ppokit-run resolves the selected policy (a role of

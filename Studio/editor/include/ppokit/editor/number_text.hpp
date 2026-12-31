@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/number_text.hpp
+ * @file
  * @brief Numbers as text, the same bytes whatever the process locale (LC_NUMERIC).
  * @details `printf("%g")` writes the decimal separator of the locale, so a report generated
  * under a French or German locale would differ from one generated under "C". These helpers

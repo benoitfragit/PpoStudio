@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/run_training_state.hpp
+ * @file
  * @brief The state ppokit-run publishes with each generation of a training
  *        ("ppokit.run-training-state/1"), read by ppokit-run when it resumes and by the Studio
  *        when it says what the next Train will do: one reader for both.

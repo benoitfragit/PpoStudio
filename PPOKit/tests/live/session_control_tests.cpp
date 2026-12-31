@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-/** @file session_control_tests.cpp
+/** @file
  * @brief Loopback protocol isolation and retry tests with an independent wire encoder.
  */
 #include "ppokit/ipc/control.hpp"

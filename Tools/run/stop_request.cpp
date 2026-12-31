@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tools/stop_request.cpp
+ * @file
  * @brief Handlers of the stop signals: a flag on the first signal, the default action after.
  */
 #include "stop_request.hpp"

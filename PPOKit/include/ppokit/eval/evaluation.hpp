@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/eval/evaluation.hpp
+ * @file
  * @brief Evaluation suites (files `eval/<suite>.json`), their results and gates.
  * @details An evaluation replays a frozen policy on seeds that training never uses,
  * and checks gates. Trust a learned behaviour only after such an independent-seed

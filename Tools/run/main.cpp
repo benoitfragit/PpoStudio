@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tools/ppokit_run.cpp
+ * @file
  * @brief ppokit-run: trains, evaluates or plays a project from its two DLLs.
  * @details The project's environment DLL (ppokit/environment/environment_abi.h) simulates
  * the example; its network DLL (ppokit/network/network_abi.h) decides and learns. ppokit-run
@@ -23,7 +23,7 @@
  *
  * Decision X-ray: `eval --replay --xray` and `timeline --xray` record, beside each replay, what
  * the policy saw and had in mind at every frame (ppokit/view/xray.hpp), read from a host-side
- * shadow of the played policy (tools/xray_probe.hpp). The shadow only reads the signals of the
+ * shadow of the played policy (xray_probe.hpp). The shadow only reads the signals of the
  * loop: the replay, the report and every score are the same with and without it. A network
  * library that is not a PPOKit graph backend has no shadow ("X-ray unavailable").
  *

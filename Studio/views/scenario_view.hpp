@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-/** @file scenario_view.hpp
+/** @file
  * @brief Inspection and validated editing of a project's scenario, and the page of the
  *        curriculum ppokit-run executes.
  */

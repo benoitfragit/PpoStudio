@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/tools/policy_export.hpp
+ * @file
  * @brief "Ship your agent": a trained actor written as one self-contained C99 header.
  * @details `ppokit-run export` turns the policy file of a project into a single header in the
  * style of the stb libraries: the declarations always, the implementation under

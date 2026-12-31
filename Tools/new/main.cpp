@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tools/ppokit_new.cpp
+ * @file
  * @brief ppokit-new: creates a PPOStudio project that already trains, to start from.
  * @details
  * @verbatim

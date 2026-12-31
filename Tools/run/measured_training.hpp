@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/measured_training.hpp
+ * @file
  * @brief A training whose rollouts are merged, to time its updates: `bench`, `bench --computers` and `computers estimate`.
  */
 #pragma once

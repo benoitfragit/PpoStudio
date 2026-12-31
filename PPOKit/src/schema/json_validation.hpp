@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/schema/json_validation.hpp
+ * @file
  * @brief Private helpers shared by the task and network schema readers.
  * @details Each helper checks one JSON value and, on failure, raises a SchemaError
  * that names the file and the dotted path of the key, e.g.

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/include/ppokit/distributed/progress_listener.hpp
+ * @file
  * @brief What a main program tells its user, and asks it, while it waits for other computers.
  */
 #pragma once

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/start_view.hpp
+ * @file
  * @brief First screen of the studio: open a project folder, create one, or reopen one of
  *        the folders the user opened before. The studio never searches the disk itself.
  */

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/algorithms/collectors.hpp
+ * @file
  * @brief The collectors of PPO and MAPPO: the algorithm itself, which plays and never updates.
  * @details An algorithm whose rollouts can be shared (Sharing) has a line in the table at the end.
  */

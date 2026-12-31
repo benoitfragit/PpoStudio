@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/algorithm_readiness.cpp
+ * @file
  * @brief The problems of a project for its algorithm, and their repairs.
  */
 #include "ppokit/editor/algorithm_readiness.hpp"

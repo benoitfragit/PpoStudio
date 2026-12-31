@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/collection/team_exchange.hpp
+ * @file
  * @brief The snapshots and the segments of the MAPPO learner of a team (graph::TeamGraphLearner).
  * @details As agent_exchange.hpp, for teams. What the learner can compute again does not travel:
  *

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/coordinator/remote_computer.hpp
+ * @file
  * @brief A worker at the other end of a channel, as a Computer: the same for the network and for the programs of this one.
  */
 #pragma once

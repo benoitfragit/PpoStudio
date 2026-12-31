@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/network_identity_tests.cpp
+ * @file
  * @brief Regression: the fixture networks keep their identity and their arithmetic.
  * @details For every `ppokit.graph/2` network of the repository (tests/fixtures, the reach
  * scaffold, games/pong) the graph hash of its artifact identity is compared with the value

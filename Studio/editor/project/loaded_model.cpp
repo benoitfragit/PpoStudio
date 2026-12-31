@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/loaded_model.cpp
+ * @file
  * @brief Reads the model identity ppokit-run prints (documented in the header).
  */
 #include "ppokit/editor/loaded_model.hpp"

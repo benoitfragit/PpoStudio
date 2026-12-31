@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/eval/evaluator.hpp
+ * @file
  * @brief Runs an evaluation suite with a deterministic policy.
  * @details The task is created per seed by a factory, so that every evaluation episode
  * is reproducible from its seed alone. The policy only needs `Mean(observation)`: it is

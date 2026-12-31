@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/core/gae.hpp
+ * @file
  * @brief Generalized Advantage Estimation (GAE), shared by every PPOKit learner.
  * @details GAE is computed backwards over a trajectory:
  *

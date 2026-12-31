@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/view/frames.hpp
+ * @file
  * @brief The UDP frames a Visualiseur sends after each step, and their reading.
  * @details Header-only, no dependency: a view DLL reads frames without linking anything.
  * A frame describes itself, so a view needs nothing else to read it:

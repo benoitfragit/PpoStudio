@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/play_control.hpp
+ * @file
  * @brief Whether the episodes being played go on: asked before each of their steps.
  */
 #pragma once

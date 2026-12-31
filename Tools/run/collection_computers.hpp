@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/collection_computers.hpp
+ * @file
  * @brief `train --computers`: the environments of a training shared with other computers.
  * @details RemotePlayer plays a span through `ppokit-run serve-collection` on one computer. TrainingComputers finds the computers,
  * measures them, shares the environments, and says who does what: to the user, and to Studio (checkpoints/computers.json).

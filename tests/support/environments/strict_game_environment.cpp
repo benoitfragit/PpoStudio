@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/support/environments/strict_game_environment.cpp
+ * @file
  * @brief A team game of two agents that refuses to be played wrongly, for `ppokit-run rewards --probe`.
  * @details It throws at a masked choice, a brake used off the ground, a throttle out of its bounds, a step
  * without its BeginStep, an episode started before the stage of its curriculum or while learning. It prints a dot

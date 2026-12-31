@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/coordinator/network_computers.cpp
+ * @file
  * @brief Gathering the computers that were added.
  */
 #include "ppokit/distributed/network_computers.hpp"

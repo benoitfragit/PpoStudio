@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/imitation_view_tests.cpp
+ * @file
  * @brief Copying a teacher in the window, headless on a copy of the cart example: nothing to copy yet, a file of
  *        demonstrations that appears, one that cannot be read, and the score of the copy beside its teacher.
  */

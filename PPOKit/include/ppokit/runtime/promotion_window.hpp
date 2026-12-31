@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/runtime/promotion_window.hpp
+ * @file
  * @brief The promotion rule of every curriculum: a window of episodes, then a success rate.
  * @details Shared by the stage curriculum of train.json (ppokit/runtime/curriculum.hpp)
  * and by examples with their own notion of difficulty (FlightControl3D's levels). Each

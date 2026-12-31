@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/view/xray.hpp
+ * @file
  * @brief Decision X-ray files (`ppokit.xray/1`): what a policy saw, the distribution it had,
  *        the action it took, the critic's value and the rewards, step by step.
  * @details ppokit-run records one X-ray beside a replay (ppokit/view/replay.hpp): record i of
  * the X-ray is the decision made in the state replay frame i shows. The file is written by the
- * host-side shadow of the policy (tools/xray_probe.hpp) and read by ppokit-viewer's X-ray
+ * host-side shadow of the policy (xray_probe.hpp) and read by ppokit-viewer's X-ray
  * panel, which therefore loads no network.
  *
  * File format (numbers in the byte order of the machine, like the replays):
@@ -147,7 +147,7 @@ struct XrayHeader final
     std::vector<std::string> rewardChannels;
     /** @brief Groups of the centralized critic input; empty when the critic reads the observation. */
     std::vector<XrayGroup> criticGroups;
-    /** @brief Version 1 limit: the networks have a memory (gru); see tools/xray_probe.hpp. */
+    /** @brief Version 1 limit: the networks have a memory (gru); see xray_probe.hpp. */
     bool recurrent = false;
     /** @brief False when the criticInput values of the rows were not computed (they are zero). */
     bool hasCriticInput = false;

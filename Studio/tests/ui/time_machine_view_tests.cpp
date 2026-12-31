@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/time_machine_view_tests.cpp
+ * @file
  * @brief The Time machine page, run headless: the launch arguments with and without "Keep
  *        learning history", what the page shows for a project without history, with a
  *        history, with a timeline (where it clicked, the points, an outdated timeline, a task

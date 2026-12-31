@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/probes_tests.cpp
+ * @file
  * @brief Network probes: they never change training, they measure every block (present
  *        entities only for sets, every filter of a convolution), the journal keeps them,
  *        and the studio reads them in plain words.

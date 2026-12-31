@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/runtime/run_log.cpp
+ * @file
  * @brief Writing and reading of the run journal (ppokit.run/1, one JSON object per line).
  */
 #include "ppokit/runtime/run_log.hpp"

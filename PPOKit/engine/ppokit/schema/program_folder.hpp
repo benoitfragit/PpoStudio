@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/schema/program_folder.hpp
+ * @file
  * @brief Where the running program is: the others of an installation are beside it.
  */
 #pragma once

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/runtime/observers.cpp
+ * @file
  * @brief Calling the observers of a graph after each environment step.
  */
 #include "ppokit/runtime/observers.hpp"

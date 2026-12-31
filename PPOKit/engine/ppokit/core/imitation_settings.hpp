@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/core/imitation_settings.hpp
+ * @file
  * @brief The parameters of the learning by imitation (ppokit/algorithms/imitation_algorithm.hpp): their catalog and
  *        their values.
  * @details training.json holds them in its "imitation" object; the reading, the ranges and the messages come from

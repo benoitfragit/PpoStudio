@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/graph_document.cpp
+ * @file
  * @brief Editable block graph: lenient reading, operations with undo, live validation.
  */
 #include "ppokit/editor/graph_document.hpp"

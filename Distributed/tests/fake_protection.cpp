@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/tests/fake_protection.cpp
+ * @file
  * @brief Messages in the clear, signed by their place in the session.
  */
 #include "fake_protection.hpp"

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file editor/project/file_texts.cpp
+ * @file
  * @brief What the files of a page hold on disk (ppokit/editor/file_texts.hpp).
  */
 #include "ppokit/editor/file_texts.hpp"

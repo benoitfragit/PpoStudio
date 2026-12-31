@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #pragma once
 /**
- * @file task_edit.hpp
+ * @file
  * @brief An independent draft of one row of the Task page. No references into the open project.
  */
 #include "ppokit/editor/file_texts.hpp"

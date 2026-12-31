@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/evaluation_document.cpp
+ * @file
  * @brief Reading, checking and writing the evaluation suites of a project.
  */
 #include "ppokit/editor/evaluation_document.hpp"

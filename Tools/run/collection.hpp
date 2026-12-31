@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/collection.hpp
+ * @file
  * @brief The rollouts of a training played apart from its learner: by the threads of this program, or by another one.
  * @details With "random": "per_environment" (training.json) the steps of an environment depend on this environment alone.
  * A RangeCollector plays some environments for a whole rollout from a snapshot of the learner, and gives back the segment the

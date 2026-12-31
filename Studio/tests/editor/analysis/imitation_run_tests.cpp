@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/imitation_run_tests.cpp
+ * @file
  * @brief A copy as the studio shows it: its settings, the demonstrations of a project, the journal of a run (one question,
  *        no verdict of an algorithm that plays) and its score beside that of its teacher.
  */

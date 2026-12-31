@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/component_tests.cpp
+ * @file
  * @brief Component DLLs: loading and its messages, manifests and configurations, the
  *        wiring rules of graph.json, values and gradients through a graph (one row and
  *        batches), a learner training with a trainable component, and observers

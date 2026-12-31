@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/include/ppokit/distributed/computer_watch.hpp
+ * @file
  * @brief What a person does with the other computers: see them, add one, measure one.
  */
 #pragma once

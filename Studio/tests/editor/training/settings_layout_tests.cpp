@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/settings_layout_tests.cpp
+ * @file
  * @brief The studio's settings forms: which values become rows, tables or groups, how they
  *        are worded, and the curriculum progress in sentences.
  */

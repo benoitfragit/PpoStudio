@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/graph_blocks_tests.cpp
+ * @file
  * @brief Graph blocks: exact gradients against finite differences, masks and empty sets.
  *
  * Each check uses the scalar loss L = sum_k c_k y_k with fixed random c_k, so that

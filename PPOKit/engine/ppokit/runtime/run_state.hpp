@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/run_state.hpp
+ * @file
  * @brief What a training run keeps beside its checkpoint besides the networks: the
  *        environment's training state (a curriculum, its windows, its random stream), and the
  *        archive of a run that a fresh run replaces (and puts back if it cannot start).

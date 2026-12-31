@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/include/ppokit/distributed/network_computers.hpp
+ * @file
  * @brief The computers of the network that the user added, for a job of ppokit-run.
  */
 #pragma once

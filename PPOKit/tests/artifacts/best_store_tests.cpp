@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/best_store_tests.cpp
+ * @file
  * @brief The BEST store keeps the policy that was evaluated and its training checkpoint under
  *        fixed names, checked by their SHA-256: the manifest commits a promotion, the previous
  *        BEST is kept on any failure, and an interrupted promotion is finished by the next reader.

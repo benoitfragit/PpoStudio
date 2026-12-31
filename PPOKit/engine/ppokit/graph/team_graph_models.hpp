@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/graph/team_graph_models.hpp
+ * @file
  * @brief Actor and critic block graphs for the hosted MAPPO trainer.
  * @details Implements the Models interface of ppokit::runtime::HostedTrainer with PPOKit
  * graphs (ppokit.graph/2): the actor reads the observation and ends in its action heads

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/hosted_trainer.hpp
+ * @file
  * @brief Hosted MAPPO: the client's simulation drives the loop and calls PPOKit each step.
  * @details In the Owned mode PPOKit calls the task (Reset, Step). Here the client keeps its
  * own loop (an ECS, a renderer, synchronized agents) and calls the trainer:

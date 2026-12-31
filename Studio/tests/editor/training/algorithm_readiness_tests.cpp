@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/algorithm_readiness_tests.cpp
+ * @file
  * @brief The choice of an algorithm (ppokit/editor/algorithm_catalog.hpp): SAC in the list, which algorithms
  *        a task refuses, the check of the values together; and what a project lacks for SAC with its repairs
  *        (ppokit/editor/algorithm_readiness.hpp) on the graph and on task.json.

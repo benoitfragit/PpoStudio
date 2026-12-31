@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tools/ppokit_run_tools.hpp
+ * @file
  * @brief The commands of ppokit-run that need no library of the project: `rewards`, `report`, `sweep`,
  *        `export`, `xray-audit`, `xray-shift` and `tune`; and what they share with the others, the copy of a project
  *        (project_copy.hpp) and the file writer.

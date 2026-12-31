@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/overview_view.cpp
+ * @file
  * @brief The Overview: the last training of the project, on one screen.
  */
 #include "overview_view.hpp"

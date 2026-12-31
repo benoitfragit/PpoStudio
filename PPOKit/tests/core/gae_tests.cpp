@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/gae_tests.cpp
+ * @file
  * @brief Semantics and bit-exactness of the shared GAE helpers.
  */
 #include "ppokit/core/gae.hpp"

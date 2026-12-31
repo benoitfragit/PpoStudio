@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/graph_document.hpp
+ * @file
  * @brief Editable block graph behind the network editor: nodes, positions, wires, undo,
  *        and live validation with the same parser as training.
  * @details The document holds what the user draws, valid or not: an unknown block type, an

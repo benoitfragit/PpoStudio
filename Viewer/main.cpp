@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file viewer/main.cpp
+ * @file
  * @brief ppokit-viewer: a window on the world of a run, drawn by an example's Visualiseur view.
  * @details It listens for the frames a Visualiseur observer sends in UDP and hands them to
  * its view, which draws through the viewer. It attaches and detaches at any time: start it

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/run_health_tests.cpp
+ * @file
  * @brief Health cards of a run journal: verdicts, trends, missing data, durations; the
  *        summary line of a run and the questions its PPO statistics answer.
  */

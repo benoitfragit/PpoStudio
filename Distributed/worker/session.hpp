@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/worker/session.hpp
+ * @file
  * @brief What a worker does for one main program, from its introduction to the end of the connection.
  */
 #pragma once

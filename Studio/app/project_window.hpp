@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/project_window.hpp
+ * @file
  * @brief One project open in the studio: a top bar (the project, what runs, Train, Evaluate
  *        and Play, or Pause and Stop while a program runs), a menu in three groups (Set up,
  *        Train, Follow) and the view of the section chosen. Follow holds Run, the Time machine

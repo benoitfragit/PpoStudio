@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/studio_theme.cpp
+ * @file
  * @brief Studio fonts, colors and shared widgets.
  */
 #include "studio_theme.hpp"

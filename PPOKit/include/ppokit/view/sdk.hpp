@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file ppokit/view/sdk.hpp
+ * @file
  * @brief C++ SDK of a Visualiseur DLL: the observer that sends frames, and the views that
  *        draw them in ppokit-viewer.
  * @details The observer half is a component (ppokit/component/sdk.hpp) declared Observer();

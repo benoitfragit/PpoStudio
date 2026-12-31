@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/project_window_tests.cpp
+ * @file
  * @brief The studio on a copy of the reach project, headless: every section draws, the
  *        Overview says where the project stands (and nothing before a first training), the
  *        menu opens the sections, Train / Evaluate / Play start the real program

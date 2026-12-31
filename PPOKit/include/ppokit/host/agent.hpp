@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/host/agent.hpp
+ * @file
  * @brief An agent that learns inside a program that keeps its own loop.
  * @details ppokit-run drives an environment library: it owns the loop. Here the program owns
  * it (a game, a simulator, a robot) and calls the agent once before each step and once after:

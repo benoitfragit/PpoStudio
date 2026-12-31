@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/algorithms/registry.hpp
+ * @file
  * @brief The algorithms training.json can name. Adding one: a class, and a line in a table below.
  * @details Its name and its parameters are declared with the schema of training.json
  * (schema::TrainingAlgorithms, ppokit/schema/train_schema.hpp).

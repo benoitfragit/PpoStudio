@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/transport/channel.cpp
+ * @file
  * @brief The handshake, the records and the signs of life of a channel.
  */
 #include "transport/channel.hpp"

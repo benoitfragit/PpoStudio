@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/live/datagram.hpp
+ * @file
  * @brief UDP datagrams that never block: what a Visualiseur sends, what a viewer receives.
  * @details A lost datagram is not resent: a view shows the last frame it received, and the
  * run never waits for a viewer. Datagrams larger than MaximumSize are not sent.

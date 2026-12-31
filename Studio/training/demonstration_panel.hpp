@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/demonstration_panel.hpp
+ * @file
  * @brief The section "Demonstrations" of the Training page: what the agent copies, and the button that records a teacher.
  * @details Shown while the learning algorithm is imitation. It starts nothing itself: its owner takes the request
  * (TakeRequest) and runs `ppokit-run demonstrate`.

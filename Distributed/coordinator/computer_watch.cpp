@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/coordinator/computer_watch.cpp
+ * @file
  * @brief Seeing, adding and measuring the other computers.
  */
 #include "ppokit/distributed/computer_watch.hpp"

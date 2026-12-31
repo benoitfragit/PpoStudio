@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/overview_view.hpp
+ * @file
  * @brief The Overview answers one question: where does my project stand?
  * @details First the agent: "Last training", with the curve of the mean episode reward when this
  * computer has the journal of the training; "Trained" when the project came with its model but

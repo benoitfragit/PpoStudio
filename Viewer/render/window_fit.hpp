@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file window_fit.hpp
+ * @file
  * @brief Where a new desktop window goes, so that no part of it is off the screen.
  * @details Used by ppokit-studio. Everything is in the pixels of the
  * desktop: the caller has already multiplied the size it wants by the scale of the monitor.

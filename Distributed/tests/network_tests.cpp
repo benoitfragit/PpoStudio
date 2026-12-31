@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/tests/network_tests.cpp
+ * @file
  * @brief Two ppokit-worker and a main program on this computer, over TCP: paired, busy, killed, frozen, back again.
  */
 #include "check.hpp"

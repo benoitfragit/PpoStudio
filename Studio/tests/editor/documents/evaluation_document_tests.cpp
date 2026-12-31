@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file evaluation_document_tests.cpp
+ * @file
  * @brief The files of the evaluation suites: which ones a save writes, renames and removes.
  */
 #include "ppokit/editor/evaluation_document.hpp"

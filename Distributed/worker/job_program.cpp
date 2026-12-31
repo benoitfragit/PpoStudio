@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/worker/job_program.cpp
+ * @file
  * @brief Three pipes, three threads.
  */
 #include "worker/job_program.hpp"

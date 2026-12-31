@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file task_rewards.hpp
+ * @file
  * @brief Changing the reward weights of task.json, and giving the changed ones to the next training.
  * @details The weights are compiled into the environment library, and a resumed training keeps
  * those of its checkpoint: a change of task.json alone does nothing before a rebuild. The Studio

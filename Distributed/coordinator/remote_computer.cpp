@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/coordinator/remote_computer.cpp
+ * @file
  * @brief Sending a project and running programs on a worker.
  */
 #include "coordinator/remote_computer.hpp"

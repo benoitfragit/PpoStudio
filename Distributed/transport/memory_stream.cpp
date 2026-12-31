@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/transport/memory_stream.cpp
+ * @file
  * @brief Two ends of a stream in the memory of this program.
  */
 #include "transport/byte_stream.hpp"

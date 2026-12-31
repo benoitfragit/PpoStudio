@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/timeline_document.cpp
+ * @file
  * @brief Reader of the learning history and of the timelines of a project (documented in the header).
  */
 #include "ppokit/editor/timeline_document.hpp"

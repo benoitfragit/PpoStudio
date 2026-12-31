@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/graph_learner_tests.cpp
+ * @file
  * @brief GraphLearner end to end: task.json + graph.json (ppokit.graph/2) -> built graphs
  *        -> Owned collection -> PPO updates, with Gaussian and Bernoulli heads, and with
  *        convolutions.

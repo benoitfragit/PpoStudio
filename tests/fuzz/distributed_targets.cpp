@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/fuzz/distributed_targets.cpp
+ * @file
  * @brief What another computer sends, true or not, and what is kept about the others.
  */
 #include "fuzz_target.hpp"

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file editor/tests/curriculum_document_tests.cpp
+ * @file
  * @brief The curriculum file edited in the Studio: which values may change, which new values
  *        are taken, what is refused before the file is written, what the progress saved with
  *        a training means for the next Train, and the stage line of the run page.

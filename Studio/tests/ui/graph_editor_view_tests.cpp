@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/graph_editor_view_tests.cpp
+ * @file
  * @brief The imnodes editor view, run headless: real ImGui and imnodes frames without a
  *        renderer. Draws the Blue graph (every block kind but Bernoulli), a broken graph,
  *        both networks, keyboard undo/redo and saving, and types in the number fields of

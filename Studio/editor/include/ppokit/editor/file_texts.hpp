@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #pragma once
 /**
- * @file ppokit/editor/file_texts.hpp
+ * @file
  * @brief What the files of a page hold on disk, to see that another program changed them.
  *
  * A page keeps the texts it read or wrote last. When the files hold something else, it reads

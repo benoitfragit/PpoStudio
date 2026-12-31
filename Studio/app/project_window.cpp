@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/project_window.cpp
+ * @file
  * @brief The window of one open project: top bar, menu, section views.
  */
 #include "project_window.hpp"

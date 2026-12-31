@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/computers_session.hpp
+ * @file
  * @brief The programs `ppokit-run computers ...` the studio starts: the one that watches, those that change something,
  *        and the one that estimates (docs/reference/computers.md).
  * @details Nothing here waits: Poll takes what the programs wrote. They all end with this object. Which computers are

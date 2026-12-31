@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/computers_panel.hpp
+ * @file
  * @brief "Computers" of the launch settings: the computers that share the work, and the window that adds one.
  * @details Alone, it is one line: "This computer", and the button that adds another. With others, one row each opens
  * under the line. The program that watches them runs only while these rows or that window are shown.

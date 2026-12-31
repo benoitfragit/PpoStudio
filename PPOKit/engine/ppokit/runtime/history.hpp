@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/history.hpp
+ * @file
  * @brief The learning history of a run: snapshots of the policy kept along the training, so
  *        that the same episodes can be replayed by the policy of update 0, 10, 100...
  * @details Under the checkpoints folder of a project:

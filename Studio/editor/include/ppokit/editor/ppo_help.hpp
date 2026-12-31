@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/ppo_help.hpp
+ * @file
  * @brief Help texts of the PPO hyper-parameters and training metrics, for the studio.
  * @details One entry per name used in train.json and in the run journal (gamma,
  * approx_kl...): a title, what it does, a typical range and what to look for. The studio

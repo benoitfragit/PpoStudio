@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/tools/policy_export.cpp
+ * @file
  * @brief Generator of the self-contained C99 header of a trained actor (policy_export.hpp).
  * @details The header is assembled from three parts written while the blocks are walked in
  * graph order: the tables (one constant array per parameter tensor), the locals (one buffer

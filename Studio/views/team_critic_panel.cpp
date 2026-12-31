@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/team_critic_panel.cpp
- * @brief Implementation of the "Team critic" panel (studio/team_critic_panel.hpp).
+ * @file
+ * @brief Implementation of the "Team critic" panel (team_critic_panel.hpp).
  */
 #include "team_critic_panel.hpp"
 

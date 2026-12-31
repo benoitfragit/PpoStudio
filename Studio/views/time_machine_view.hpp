@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/time_machine_view.hpp
+ * @file
  * @brief The Time machine page: the same seeded episodes replayed by the policy of update 0,
  *        10, 100..., to watch how the agent learned and where it clicked.
  * @details One column, from top to bottom:

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/program_failure.hpp
+ * @file
  * @brief Why a program the studio started ended with a failure, in plain words.
  * @details An exit code says nothing to a beginner. ppokit-run says why it refuses on its last
  * line that starts with "ppokit-run: "; a program the system ended leaves it in its exit code:

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/runtime/publication.cpp
+ * @file
  * @brief A ready directory is the commit decision. Its contents survive partial installation.
  */
 #include "ppokit/runtime/publication.hpp"

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/input_shift_panel.cpp
- * @brief Implementation of the "Try another input" section (studio/input_shift_panel.hpp).
+ * @file
+ * @brief Implementation of the "Try another input" section (input_shift_panel.hpp).
  */
 #include "input_shift_panel.hpp"
 

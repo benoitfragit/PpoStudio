@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/include/ppokit/distributed/environment_shares.hpp
+ * @file
  * @brief Which environments of a training each computer plays, from what a short measure said of each.
  * @details The learner waits for the slowest computer at each update: the sharing makes the last one end as early as
  * possible. Pure computation, the same everywhere.

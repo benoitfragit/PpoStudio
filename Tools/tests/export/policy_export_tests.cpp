@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/policy_export_tests.cpp
+ * @file
  * @brief Proof of `ppokit-run export` (ppokit/tools/policy_export.hpp): the generated C99
  *        header, compiled by the system C compiler, plays the actions of the network library.
  * @details For each policy (the scaffold reach project: Gaussian; games/pong: categorical;

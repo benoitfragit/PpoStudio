@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/worker/window_win32.cpp
+ * @file
  * @brief The window, with the controls of Windows and nothing else.
  */
 #include "worker/window.hpp"

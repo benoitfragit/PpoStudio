@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/trained_agents.hpp
+ * @file
  * @brief Whether a project has an agent to evaluate or to play, before the program is started.
  * @details ppokit-run refuses to evaluate or play a project that has no policy yet, or no BEST
  * when BEST is asked. The studio knows it beforehand from the files of the project and from the

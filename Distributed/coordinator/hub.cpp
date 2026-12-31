@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/coordinator/hub.cpp
+ * @file
  * @brief Hearing, offering and greeting.
  */
 #include "coordinator/hub.hpp"

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/local/local_computers.cpp
+ * @file
  * @brief Both ends in this program: a thread for each worker, bytes in memory between them.
  */
 #include "ppokit/distributed/local_computers.hpp"

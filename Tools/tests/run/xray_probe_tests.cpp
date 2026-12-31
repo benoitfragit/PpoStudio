@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/xray_probe_tests.cpp
- * @brief The decision X-ray probe (tools/xray_probe.hpp) against the network DLL it shadows.
+ * @file
+ * @brief The decision X-ray probe (xray_probe.hpp) against the network DLL it shadows.
  * @details For PPO (the reach project, the categorical pong project, the switch task with a
  * gru block) and MAPPO (tests/fixtures/team_graph, and team_line_graph with a gru block):
  * the shadow's deterministic action equals the action of ppokit_policy_act /

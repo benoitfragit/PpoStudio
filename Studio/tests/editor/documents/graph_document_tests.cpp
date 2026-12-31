@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/graph_document_tests.cpp
+ * @file
  * @brief Editor model: drawing a network from scratch until it validates, errors located on
  *        nodes, ports and wires, undo/redo, renaming, layout files, lossless round trips, and
  *        component libraries (palette, nodes, settings, validation beside graph.json).

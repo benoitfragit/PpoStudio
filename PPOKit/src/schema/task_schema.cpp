@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/schema/task_schema.cpp
+ * @file
  * @brief Parsing and validation of `task.json`.
  * @details Every error names the file and the dotted path of the faulty key, and says
  * what was expected, because the task file is written by hand by example authors.

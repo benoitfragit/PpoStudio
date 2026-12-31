@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/live_weights.hpp
+ * @file
  * @brief Reward weights edited in the studio and sent to a running training (no GUI).
  * @details The weights in force come from the journal (start weights, then each
  * `weights` event). The user edits a draft; SendLive builds the request

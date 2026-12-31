@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/console_lines_tests.cpp
+ * @file
  * @brief Sorting of the console lines: evaluations, warnings, good news, the studio's own
  *        lines, and the search.
  */

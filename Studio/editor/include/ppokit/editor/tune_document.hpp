@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/tune_document.hpp
+ * @file
  * @brief "Find good settings": the search `ppokit-run tune` makes around the training.json of
  *        a project, the file it leaves (`checkpoints/tune/summary.json`, schema
  *        `ppokit.tune/1`) and the one way its winner is written into training.json.

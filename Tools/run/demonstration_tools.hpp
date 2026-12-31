@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file demonstration_tools.hpp
+ * @file
  * @brief `ppokit-run demonstrations`, and what `demonstrate` and `train` share with it: the files of demonstrations/.
  */
 #pragma once

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/team_graph_learner_tests.cpp
+ * @file
  * @brief The team learner of the shared graph backend: its critic input, its schema section,
  *        and the team ABI of ppokit_graph_network on a declarative project (tests/fixtures/team_graph).
  *

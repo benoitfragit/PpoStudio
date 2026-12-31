@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/evaluation_document.hpp
+ * @file
  * @brief The evaluation suites of a project (eval/<suite>.json), as the studio edits them (no GUI).
  * @details One editable suite per file. A suite is played on a range of seeds (or a list
  * the file already had), a number of episodes per seed, gates on the metrics (the built-in

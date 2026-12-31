@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/curriculum_document.hpp
+ * @file
  * @brief Editing the curriculum file ppokit-run executes ("ppokit.curriculum/1"): what the
  *        Studio may change in it, the checks made before it is written, and what the progress
  *        saved with a training means for the next Train.

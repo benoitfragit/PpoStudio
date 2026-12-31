@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/train_settings_tests.cpp
+ * @file
  * @brief PPO parameters of train.json: the catalog, the "ppo" section and its messages,
  *        the studio document (kept sections, reset, save) and the plain-language advice.
  */

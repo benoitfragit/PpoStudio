@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/algorithms/dqn_algorithm.hpp
+ * @file
  * @brief DQN for one agent that chooses among a few actions.
  * @details V. Mnih et al., "Human-level control through deep reinforcement learning", Nature
  * 518 (2015), with the double targets of H. van Hasselt, A. Guez and D. Silver, "Deep

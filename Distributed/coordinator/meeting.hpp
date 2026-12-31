@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/coordinator/meeting.hpp
+ * @file
  * @brief The computers that were added, meeting this one: what every main program does before it differs.
  */
 #pragma once

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/timeline_document.hpp
+ * @file
  * @brief The training time machine as the Studio reads it: the snapshots a run kept of its
  *        policy (`checkpoints/history/`, read as the trainer reads it) and what `ppokit-run
  *        timeline` made of them for each suite (`checkpoints/timeline/<suite>/timeline.json`).

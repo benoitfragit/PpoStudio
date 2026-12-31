@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/probe_moments.hpp
+ * @file
  * @brief Running statistics of what one network block outputs, shared by every probe
  *        (graph engine, rl_tools MLPs).
  */

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file xray_shift.cpp
+ * @file
  * @brief Replay a verified decision and change a single observed scalar on the same actor.
  */
 #include "xray_shift.hpp"

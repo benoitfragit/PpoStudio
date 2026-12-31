@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/live/datagram.cpp
+ * @file
  * @brief Non-blocking UDP sockets for the Visualiseur frames.
  */
 #include "ppokit/live/datagram.hpp"

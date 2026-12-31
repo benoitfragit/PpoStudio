@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/weight_request.hpp
+ * @file
  * @brief Changing reward weights while a run trains: the request and its answer.
  * @details The studio sends a request on the control channel of the run it supervises
  * (ppokit/ipc/control.hpp). Only the channels to change are listed. At its next update

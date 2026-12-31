@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/shared_campaigns.hpp
+ * @file
  * @brief The seed groups of a campaign shared between this computer and programs that answer campaign_messages.hpp.
  * @details Each thread of this computer takes a group when it is free, and each other computer always holds a little more than its
  * threads play, so that a fast one plays more and nobody waits. The groups of a computer that goes away are played by the others. In

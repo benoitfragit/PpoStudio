@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/graph/parallel.hpp
+ * @file
  * @brief Threads for the passes of an update: the same arithmetic, shared between threads.
  * @details A block of ppokit/graph/blocks.hpp computes a batch row after row, and every
  * number it writes is one chain of additions in a fixed order (the sum of an output over its

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/campaign_player.hpp
+ * @file
  * @brief Plays the campaign of an evaluation suite, on one thread or on several.
  * @details The unit of work is a seed group: one seed of the suite with all its episodes, played
  * on one instance of the environment, and named by its index in the suite. A group gives the same

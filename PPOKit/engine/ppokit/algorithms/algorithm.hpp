@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/algorithms/algorithm.hpp
+ * @file
  * @brief What a learning algorithm is to the rest of PPOStudio.
  * @details The runner, the host library and the Studio collect steps, save, evaluate and show
  * a training without knowing how it learns. An algorithm is a class that implements

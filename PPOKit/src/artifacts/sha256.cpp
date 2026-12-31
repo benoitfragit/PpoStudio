@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/artifacts/sha256.cpp
+ * @file
  * @brief SHA-256 compression function and padding (FIPS 180-4, section 6.2).
  */
 #include "ppokit/artifacts/sha256.hpp"

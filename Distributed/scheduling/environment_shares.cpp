@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/scheduling/environment_shares.cpp
+ * @file
  * @brief Sharing the environments of a training between computers of unequal speeds.
  */
 #include "ppokit/distributed/environment_shares.hpp"

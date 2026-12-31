@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/fuzz/fuzz_tests.cpp
+ * @file
  * @brief Gives each target its sound contents, then damaged ones, always the same: no compiler support is needed.
  * @details PPOKitFuzzTests [--target NAME] [--tries COUNT] [--from NUMBER] [FILE...]
  * A failure names its target and its number: --target NAME --from NUMBER --tries 1 runs it again. FILE...: only these contents,

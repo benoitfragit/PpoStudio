@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/seed_comparison.hpp
+ * @file
  * @brief Whether one training setting beats another over the same training seeds.
  * @details The Wilcoxon signed-rank test (Wilcoxon, "Individual comparisons by ranking
  * methods", Biometrics Bulletin 1(6), 1945), two-sided, with its exact distribution: pairs

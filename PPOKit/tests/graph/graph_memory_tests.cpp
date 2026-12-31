@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/graph_memory_tests.cpp
+ * @file
  * @brief Networks with a memory (gru block): the states a graph carries, the graph learner
  *        that holds them during collection and learns through sequences, checkpoints and
  *        inference.

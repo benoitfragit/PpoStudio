@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/tests/session_tests.cpp
+ * @file
  * @brief A main program and the workers, with real programs, and no network: LocalComputers, then a conversation by hand.
  */
 #include "check.hpp"

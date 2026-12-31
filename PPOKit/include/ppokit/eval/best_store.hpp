@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/eval/best_store.hpp
+ * @file
  * @brief The BEST of a project: `checkpoints/best/<suite>.json`, the policy it evaluated and
  *        the training checkpoint of the same update.
  * @details A campaign that passes every gate of its suite and ranks above the current BEST

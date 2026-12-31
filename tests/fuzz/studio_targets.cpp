@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/fuzz/studio_targets.cpp
+ * @file
  * @brief The documents Studio opens, edits and undoes, and the results of the programs it reads.
  */
 #include "fuzz_target.hpp"

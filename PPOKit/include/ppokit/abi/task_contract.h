@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file task_contract.h
+ * @file
  * @brief Compiled semantic task identity shared by native environment and network modules.
  * @details A separate entry point keeps the existing C info structures binary compatible.
  */

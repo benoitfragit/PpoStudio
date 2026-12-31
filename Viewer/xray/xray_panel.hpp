@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file viewer/xray_panel.hpp
+ * @file
  * @brief The decision X-ray panel of ppokit-viewer: what an agent saw, the distribution it
  *        had, the action it took, the critic's value and the rewards of one replayed step.
  * @details Two layers. BuildXrayPanel is pure: from an X-ray file in memory

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/collection_training.cpp
+ * @file
  * @brief How a training plays its rollouts, and reads them.
  */
 #include "collection_training.hpp"

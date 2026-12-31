@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/environments/reach_environment.cpp
+ * @file
  * @brief The reach task (examples/reach/task.hpp) as an environment DLL for ppokit-run,
  *        written with the environment SDK, plus a world state for the observers (the
  *        position of the agent and of its target) and two episode metrics for the

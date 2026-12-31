@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/environment/python_environment.cpp
+ * @file
  * @brief The C API of an environment, answered by a Python process (python_worker.py).
  */
 #include "python_environment.hpp"

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/history_tests.cpp
+ * @file
  * @brief The learning history of a run: when a snapshot is due, which one thinning removes,
  *        a commit that survives what an interrupted run left, a replacement that is all or
  *        nothing, and an index that the folders rebuild.

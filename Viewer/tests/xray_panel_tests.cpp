@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/xray_panel_tests.cpp
+ * @file
  * @brief The model of the viewer's decision X-ray panel (viewer/xray_panel.cpp), without a
  *        window: rows of the observation, distribution, action, value and rewards, and the
  *        curves with their cursor, on a small file written for the test.
@@ -294,7 +294,7 @@ void CurvesAndCursor()
     viewer::XrayPanelCurve const* const value = FindCurve(model, viewer::XrayValueCurve);
     viewer::XrayPanelCurve const* const returns = FindCurve(model, viewer::XrayReturnCurve);
     viewer::XrayPanelCurve const* const advantage = FindCurve(model, viewer::XrayAdvantageCurve);
-    // Rewards 1, 2, 3 and values 0.5, 1, 1.5 with gamma = lambda = 0.5, as tests/xray_tests.cpp.
+    // Rewards 1, 2, 3 and values 0.5, 1, 1.5 with gamma = lambda = 0.5, as xray_tests.cpp.
     Check(value != nullptr && value->points == std::vector<float>({0.5F, 1.F, 1.5F, 0.F}),
         "curves: V of each frame, and no future after an episode that ended");
     Check(returns != nullptr && returns->points == std::vector<float>({2.75F, 3.5F, 3.F, 0.F}),

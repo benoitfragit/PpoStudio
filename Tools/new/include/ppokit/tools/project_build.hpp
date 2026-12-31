@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/tools/project_build.hpp
+ * @file
  * @brief How a project made by ppokit-new is built: the lines to copy into a terminal.
  * @details One answer for the three programs that give it: ppokit-new prints the lines after
  * "Created", ppokit-run gives them for a project that is not built yet, and the studio shows

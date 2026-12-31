@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/tune_panel_tests.cpp
+ * @file
  * @brief "Find good settings" on the Training page, run headless: what the section shows
  *        before a search, while it runs and after it (a winner, the current settings best,
  *        a search stopped before its end), its two buttons, and the page without the section.

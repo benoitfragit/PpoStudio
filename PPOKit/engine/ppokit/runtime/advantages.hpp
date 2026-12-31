@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/advantages.hpp
+ * @file
  * @brief Advantage normalization and explained variance shared by every PPOKit rollout.
  * @details Rows are any transition type with `advantage`, `value`, `valueTarget` (of type
  * Row::ScalarType) and `learnable`. RolloutBuffer (one trajectory stream) and TeamRollout

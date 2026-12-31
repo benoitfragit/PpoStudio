@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/worker/project_store.cpp
+ * @file
  * @brief Receiving, verifying, keeping and removing projects.
  */
 #include "worker/project_store.hpp"

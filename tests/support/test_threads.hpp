@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/support/test_threads.hpp
+ * @file
  * @brief Threads for the tests of ppokit/graph/parallel.hpp: a new thread per share at each
  *        Run (slow, and enough to prove that sharing a pass changes no bit of it); and
  *        launchers that make the start-up of runtime::UpdateThreads fail.

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/timeline_document_tests.cpp
+ * @file
  * @brief The time machine's reader: the history read as the trainer reads it (a stale index
  *        never trusted), a timeline read strictly (each fault named), a project without them
  *        read as empty, a damaged file reported without hiding the rest, "where it clicked" in

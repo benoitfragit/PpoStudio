@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file demonstration_tools.cpp
+ * @file
  * @brief The files of demonstrations/: writing a recording, telling what they hold.
  */
 #include "demonstration_tools.hpp"

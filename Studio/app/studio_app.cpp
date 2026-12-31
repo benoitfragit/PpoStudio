@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/studio_app.cpp
+ * @file
  * @brief Start screen, project window and the unsaved-changes question.
  */
 #include "studio_app.hpp"

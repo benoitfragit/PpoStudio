@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/evaluation_view_tests.cpp
+ * @file
  * @brief The Evaluation page, run headless: suites read with the task's metrics, added from
  *        the page, edited, refused when ppokit-run would refuse them, saved (and renamed);
  *        results and settings, the rules as sentences, the campaigns of a journal (latest

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/tests/run/opponents_tests.cpp
+ * @file
  * @brief The policies met in self-play stay open between two matches, and play as if each match had opened its own.
  */
 #include "opponents.hpp"

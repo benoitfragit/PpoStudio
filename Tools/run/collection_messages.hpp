@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/collection_messages.hpp
+ * @file
  * @brief The messages between a training and `ppokit-run serve-collection`, which plays some of its environments elsewhere.
  * @details The training gives orders, each with a number; the other program gives every answer the number of its order. A training that
  * gives a collection up sends the next order at once: what comes later for a former number is dropped. An order is answered by

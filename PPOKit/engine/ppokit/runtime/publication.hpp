@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/publication.hpp
+ * @file
  * @brief Recoverable publication of a learner, its policy and their environment state.
  */
 #pragma once

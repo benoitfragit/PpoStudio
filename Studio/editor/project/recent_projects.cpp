@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/recent_projects.cpp
+ * @file
  * @brief The recent project list, one folder per line.
  */
 #include "ppokit/editor/recent_projects.hpp"

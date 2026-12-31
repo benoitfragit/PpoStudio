@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/recent_projects_tests.cpp
+ * @file
  * @brief The studio's recent projects: most recent first, once each, bounded, vanished
  *        folders skipped, forgetting one. A typed path that starts with the home folder.
  */

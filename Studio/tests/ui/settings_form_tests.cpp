@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/settings_form_tests.cpp
+ * @file
  * @brief The settings form, run headless: a file drawn as rows, tables and groups; widgets
  *        only where the owner of the file allows an edit; a click that reaches the owner
  *        with the right value.

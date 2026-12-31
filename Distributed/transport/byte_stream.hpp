@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/transport/byte_stream.hpp
+ * @file
  * @brief Bytes in order between two ends: a TCP connection (network.hpp), or a pair in this program.
  */
 #pragma once

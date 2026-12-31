@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/coordinator/assessment.hpp
+ * @file
  * @brief Whether a computer can help this one, and what its user can do when it cannot.
  */
 #pragma once

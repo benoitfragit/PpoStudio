@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/components/not_a_component.cpp
+ * @file
  * @brief A DLL without the PPOKit entry point, to check the loader's message.
  */
 #include "ppokit/component/abi.h"

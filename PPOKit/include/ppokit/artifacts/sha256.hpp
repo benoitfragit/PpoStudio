@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/artifacts/sha256.hpp
+ * @file
  * @brief SHA-256 digests (FIPS 180-4) of bytes and of files, in lowercase hexadecimal.
  * @details The identity of an artifact by its content: two files with the same digest hold
  * the same bytes. The CI tools record the same digests (Python hashlib.sha256).

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/tests/served_program.cpp
+ * @file
  * @brief Stands for ppokit-run beside ppokit-worker: sends back each message, or does what it asks.
  */
 #include "ppokit/distributed/program_messages.hpp"

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/graph/checkpoint_io.hpp
+ * @file
  * @brief Text sections of a graph checkpoint: parameter tensors, Adam moments, a counter,
  *        and the statistics and schedule state of the optional stabilizations.
  * @details Floats are written with 9 significant digits, enough to read back the same

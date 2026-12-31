@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/collection/byte_stream.hpp
+ * @file
  * @brief Numbers to bytes and back, little-endian on every processor, for bytes that come from another computer.
  * @details The reader never goes past the end and never allocates: whoever fills a buffer knows its
  * size from its own networks, not from the bytes. A number that is not finite is refused where

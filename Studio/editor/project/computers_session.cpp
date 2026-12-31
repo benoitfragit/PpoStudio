@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file editor/project/computers_session.cpp
+ * @file
  * @brief Starting `ppokit-run computers ...` and taking its answers (ppokit/editor/computers_session.hpp).
  */
 #include "ppokit/editor/computers_session.hpp"

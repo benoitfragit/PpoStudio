@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file pong_demo.hpp
+ * @file
  * @brief The one-click demo of the start screen: a Pong project that needs no compiler.
  * @details Its files are those of examples/pong with settings of its own (examples/pong/demo),
  * and its libraries are copies of the ones built with the studio: the folder then trains with

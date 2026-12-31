@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/policy_export_companions.hpp
+ * @file
  * @brief What accompanies an exported header (policy_export.hpp): its test and its report.
  */
 #pragma once

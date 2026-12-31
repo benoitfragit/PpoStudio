@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/graph/graph.hpp
+ * @file
  * @brief Graph engine of PPOKit: nodes wired port to port, forward and backward passes.
  * @details A Graph is a list of nodes in topological order. Every node reads the outputs of
  * earlier nodes (its sources) and owns its own output buffer, so a forward pass is a single

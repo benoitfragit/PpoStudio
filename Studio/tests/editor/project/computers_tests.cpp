@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/computers_tests.cpp
+ * @file
  * @brief The other computers as the studio reads them: the JSON of docs/reference/computers.md, the words made of it, and
  *        the programs started for it, with a ppokit-run that has no network (support/computers_program.cpp).
  */

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file task_rewards.cpp
+ * @file
  * @brief The reward weights of task.json and the ones the next training takes.
  */
 #include "ppokit/editor/task_rewards.hpp"

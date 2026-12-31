@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file desktop_window.hpp
+ * @file
  * @brief The monitor under a raylib window: its work area, which raylib does not give.
  */
 #pragma once

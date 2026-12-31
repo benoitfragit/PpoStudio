@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/graph/probes.hpp
+ * @file
  * @brief Probes on the blocks of a graph: what each block outputs, and how much gradient
  *        reaches it, during an update.
  * @details For every block (inputs excluded) the probes keep the mean, spread, minimum

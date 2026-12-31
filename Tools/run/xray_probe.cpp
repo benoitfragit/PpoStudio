@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tools/xray_probe.cpp
+ * @file
  * @brief The decision X-ray probe: shadow learners of the graph backends and their records.
  */
 #include "xray_probe.hpp"

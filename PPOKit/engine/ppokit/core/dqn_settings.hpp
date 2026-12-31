@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/core/dqn_settings.hpp
+ * @file
  * @brief Parameters of the DQN algorithm: the "dqn" section of training.json.
  */
 #pragma once

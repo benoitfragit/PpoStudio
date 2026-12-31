@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/recent_projects.hpp
+ * @file
  * @brief The project folders the user opened in the studio, most recent first (and only
  *        those: the studio never searches the disk for projects).
  */

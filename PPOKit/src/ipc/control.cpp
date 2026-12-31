@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-/** @file control.cpp
+/** @file
  * @brief Bounded, explicitly serialized control datagrams and a single outstanding command per session.
  */
 #include "ppokit/ipc/control.hpp"

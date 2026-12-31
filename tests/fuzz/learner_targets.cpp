@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/fuzz/learner_targets.cpp
+ * @file
  * @brief Learners given damaged training files, and networks nobody drew.
  */
 #include "fuzz_target.hpp"

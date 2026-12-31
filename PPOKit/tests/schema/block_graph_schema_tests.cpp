@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/block_graph_schema_tests.cpp
+ * @file
  * @brief `ppokit.graph/2`: shape inference on the real Blue and Flight tasks, execution of
  *        the built graphs, and one error message per kind of mistake.
  */

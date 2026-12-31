@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/program_failure.cpp
+ * @file
  * @brief Reads why a program failed from its last refusal and its exit code (documented in the header).
  */
 #include "ppokit/editor/program_failure.hpp"

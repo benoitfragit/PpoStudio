@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/reward_analyzer.cpp
+ * @file
  * @brief Per-channel reward figures and verdicts of a run journal (reward_analyzer.hpp).
  */
 #include "ppokit/editor/reward_analyzer.hpp"

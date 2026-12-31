@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/algorithms/ppo_algorithm.hpp
+ * @file
  * @brief PPO for one agent (ppokit/graph/graph_learner.hpp) as a SingleAgentAlgorithm.
  */
 #pragma once

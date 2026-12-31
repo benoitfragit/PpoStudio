@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/view_layout.hpp
+ * @file
  * @brief The parts every view of the studio is made of: one reading column, a header that
  *        says what the view is for, flat sections, settings with their explanation and their
  *        state, a status line in plain words, and sentences with blanks to fill in.

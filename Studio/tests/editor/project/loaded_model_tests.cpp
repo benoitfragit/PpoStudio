@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/loaded_model_tests.cpp
+ * @file
  * @brief The studio's "model loaded" line: read from ppokit-run's own report, never guessed.
  */
 #include "ppokit/editor/loaded_model.hpp"

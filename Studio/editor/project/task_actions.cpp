@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/task_actions.cpp
+ * @file
  * @brief Changing the kind and the map of the action groups of task.json.
  */
 #include "ppokit/editor/task_actions.hpp"

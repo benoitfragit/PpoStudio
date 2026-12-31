@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/training_lock.hpp
+ * @file
  * @brief Whether a training writes in a project now, whoever started it: ppokit-run says it in
  *        its reports, the Studio on its pages.
  * @details A training keeps the writer lock of its checkpoints folder while it runs

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/select_panel.cpp
- * @brief Implementation of the choice of values by name (studio/select_panel.hpp).
+ * @file
+ * @brief Implementation of the choice of values by name (select_panel.hpp).
  */
 #include "select_panel.hpp"
 

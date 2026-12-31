@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tools/ppokit_run_tools.cpp
+ * @file
  * @brief `ppokit-run rewards` (the reward analyzer of a run journal), `ppokit-run report`
  *        (a run explained in one self-contained HTML page), `ppokit-run sweep` (several
  *        seeds, settings and weight sets trained on copies of a project, then ranked by an

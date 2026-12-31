@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/schema/action_commands.hpp
+ * @file
  * @brief From the action a policy gives to the command its environment receives (task.json "map").
  * @details A learner and its policy files only know the value u their distribution draws. With "clip" and
  * "none" the environment receives u, and clips it itself. With "tanh" the program that plays the policy

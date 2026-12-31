@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/tests/fake_protection.hpp
+ * @file
  * @brief A Protection that hides nothing, so that the tests of the transport do not depend on the cipher.
  * @details Only here: ppokit_test_protection is a library of the tests, and no program names it
  * (tests/distributed_includes.py). It keeps the promises the transport relies on (order, integrity, both ends know the

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/computers_panel_tests.cpp
+ * @file
  * @brief "Computers" of the launch settings, headless, with a ppokit-run that has no network
  *        (tests/support/computers_program.cpp): alone, a computer added by its code, its switch, its details, its removal,
  *        and what is asked of a project that cannot be shared yet.

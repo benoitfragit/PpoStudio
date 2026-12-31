@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/schema/task_codegen.cpp
+ * @file
  * @brief Writes the constants-only C++ layout header of a task.
  * @details The output is deterministic (same schema, same bytes), documented and
  * formatted like hand-written code, because example authors read it to find offsets.

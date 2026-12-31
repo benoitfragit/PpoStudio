@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/tests/run/trial_tests.cpp
+ * @file
  * @brief Who takes which trial, what becomes of one that is given back, the messages of a trial, and its temporary folder.
  * @details tests/shared_work.py carries out real trials.
  */

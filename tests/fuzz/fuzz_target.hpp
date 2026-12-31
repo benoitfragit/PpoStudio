@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/fuzz/fuzz_target.hpp
+ * @file
  * @brief What is given damaged contents: one target per reader of PPOStudio.
  * @details A target reads one content. A std::exception is a clean refusal; anything else (a crash, an
  * endless read, a size nobody checked before asking for the memory, a promise that does not hold) is a defect. The same targets are run by the test

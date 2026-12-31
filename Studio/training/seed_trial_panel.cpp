@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/seed_trial_panel.cpp
- * @brief Implementation of the "Try one change on several seeds" section (studio/seed_trial_panel.hpp).
+ * @file
+ * @brief Implementation of the "Try one change on several seeds" section (seed_trial_panel.hpp).
  */
 #include "seed_trial_panel.hpp"
 

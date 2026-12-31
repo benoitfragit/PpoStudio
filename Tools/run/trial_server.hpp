@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/trial_server.hpp
+ * @file
  * @brief The trials that another computer asks this one to carry out: `ppokit-run serve-trial`.
  */
 #pragma once

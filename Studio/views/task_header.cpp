@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file task_header.cpp
+ * @file
  * @brief The environment check never changes the state of the Train button.
  */
 #include "task_header.hpp"

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/live/socket_platform.hpp
+ * @file
  * @brief Internal: the few socket calls PPOKit uses, for Windows (Winsock) and POSIX.
  */
 #pragma once
