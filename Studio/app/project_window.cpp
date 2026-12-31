@@ -57,10 +57,6 @@ namespace {
 
 /** @brief Width of the menu, in pixels at the studio font size. */
 constexpr float NavigationWidth = 190.F;
-/** @brief Least height of the lines of the Console page, in lines of text. */
-constexpr float MinimumConsoleLines = 8.F;
-/** @brief Width of the search field of the Console page, in font sizes. */
-constexpr float ConsoleSearchWidthInEms = 16.F;
 /** @brief Read-only runs and viewers never need to wait for an optimizer checkpoint. */
 constexpr auto InteractiveStopTimeout = std::chrono::seconds(2);
 /** @brief How often the "where Train starts from" line is read again from the disk. */
@@ -3129,19 +3125,15 @@ void ProjectWindow::OpenCurriculum()
 
 void ProjectWindow::DrawNetwork()
 {
-    ViewHeader("Network", "The blocks that turn what the agent sees into actions.\n"
-                          "Drag from pin to pin to connect. Double-click a block for its settings. Del removes.");
     if (network_)
     {
         network_->Draw();
         if (network_->TakeFileRequest()) TakeNetworkFile();
         return;
     }
+    ViewHeader("Network", "The blocks that turn what the agent sees into actions.");
     // Without a network the first line of the view already says why (DrawSectionIssues).
-    if (!task_)
-    {
-        MutedWrapped("The network needs a valid task.json first.");
-    }
+    if (!task_) EmptyState(StudioIcon::Network, "The network needs a valid task.json first.");
 }
 
 void ProjectWindow::WatchEpisode(std::size_t index)
@@ -4387,120 +4379,13 @@ void ProjectWindow::DrawLastConsoleLine()
 
 void ProjectWindow::FilterConsole(ConsoleFilter filter, std::string const& search)
 {
-    consoleFilter_ = filter;
-    std::snprintf(consoleSearch_.data(), consoleSearch_.size(), "%s", search.c_str());
+    consoleState_.filter = filter;
+    std::snprintf(consoleState_.search.data(), consoleState_.search.size(), "%s", search.c_str());
 }
 
 void ProjectWindow::DrawConsole()
 {
-    // The lines take what is left of the height of the page, under the header of the column.
-    float const bottom = ImGui::GetCursorScreenPos().y + ImGui::GetContentRegionAvail().y;
-    if (BeginViewColumn("console"))
-    {
-        std::string const search = consoleSearch_.data();
-        std::vector<std::size_t> const& shown = console_.Shown(consoleFilter_, search);
-        std::optional<std::size_t> const action = ViewHeader("Console",
-            "Everything the program writes while it trains, evaluates or plays.",
-            {{"Copy", "Copy the lines shown to the clipboard.", !shown.empty()},
-                {"Clear", "Empty the console.", !console_.Lines().empty()}});
-        if (action == std::optional<std::size_t>(0))
-        {
-            std::string text;
-            for (std::size_t const line : shown)
-            {
-                text += console_.Lines()[line] + "\n";
-            }
-            ImGui::SetClipboardText(text.c_str());
-        }
-        else if (action == std::optional<std::size_t>(1))
-        {
-            console_.Clear();
-        }
-        DrawConsoleFilters();
-        float const height = std::max(bottom - ImGui::GetCursorScreenPos().y - ImGui::GetStyle().WindowPadding.y,
-            ImGui::GetTextLineHeightWithSpacing() * MinimumConsoleLines);
-        DrawConsoleLines(height);
-    }
-    EndViewColumn();
-}
-
-void ProjectWindow::DrawConsoleFilters()
-{
-    struct Choice final
-    {
-        ConsoleFilter filter;
-        char const* label;
-        char const* help;
-    };
-    static constexpr Choice Choices[] = {
-        {ConsoleFilter::All, "All", "Every line."},
-        {ConsoleFilter::Evaluations, "Evaluations", "The lines about evaluation campaigns and the BEST policy."},
-        {ConsoleFilter::Warnings, "Warnings", "Warnings, errors, refusals, and a program that ended on a failure."},
-    };
-    std::string const search = consoleSearch_.data();
-    bool first = true;
-    for (Choice const& choice : Choices)
-    {
-        // The count follows the search, so that a tab says what it will show.
-        std::string const label = std::string(choice.label) + " \xC2\xB7 "
-            + std::to_string(console_.Shown(choice.filter, search).size()) + "###console-" + choice.label;
-        if (!first)
-        {
-            ImGui::SameLine(0.F, 0.F);
-        }
-        first = false;
-        if (ToggleChip(label.c_str(), consoleFilter_ == choice.filter, choice.help))
-        {
-            consoleFilter_ = choice.filter;
-        }
-    }
-    ContinueLine(ImGui::GetFontSize() * ConsoleSearchWidthInEms);
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * ConsoleSearchWidthInEms);
-    ImGui::InputTextWithHint("##console-search", "Find in the console\xE2\x80\xA6", consoleSearch_.data(), consoleSearch_.size());
-    ContinueLine(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Follow the end").x);
-    ImGui::Checkbox("Follow the end", &followConsole_);
-    ItemTooltip("Keep the last line in view while the program writes.");
-    ImGui::Spacing();
-}
-
-void ProjectWindow::DrawConsoleLines(float height)
-{
-    // The filters above may have changed what is shown.
-    std::vector<std::size_t> const& shown = console_.Shown(consoleFilter_, consoleSearch_.data());
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, PanelSurface);
-    ImGui::BeginChild("console-lines", ImVec2(0.F, height),
-        ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_HorizontalScrollbar);
-    ImGui::PopStyleColor();
-    if (shown.empty())
-    {
-        MutedWrapped(console_.Lines().empty() ? "Nothing yet: the program writes here once it is started."
-                                      : "No line matches this filter and this search.");
-    }
-    PushMonoFont();
-    ImGuiListClipper clipper;
-    clipper.Begin(static_cast<int>(shown.size()));
-    while (clipper.Step())
-    {
-        for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
-        {
-            std::string const& text = console_.Lines()[shown[static_cast<std::size_t>(row)]];
-            editor::ConsoleLine const sorted = editor::ClassifyConsoleLine(text);
-            // Green for good news, amber for what to look at, muted for the studio's own lines.
-            ImVec4 color = ImGui::GetStyleColorVec4(ImGuiCol_Text);
-            if (sorted.good) color = HealthColor(editor::Health::Good);
-            else if (sorted.warning) color = HealthColor(editor::Health::Watch);
-            else if (sorted.command) color = MutedText;
-            ImGui::PushStyleColor(ImGuiCol_Text, color);
-            ImGui::TextUnformatted(text.c_str());
-            ImGui::PopStyleColor();
-        }
-    }
-    PopMonoFont();
-    if (followConsole_ && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 1.F)
-    {
-        ImGui::SetScrollHereY(1.F);
-    }
-    ImGui::EndChild();
+    if (studio::DrawConsole(console_, consoleState_).clear) console_.Clear();
 }
 
 } // namespace ppokit::studio

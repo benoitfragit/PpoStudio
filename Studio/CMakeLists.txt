@@ -26,7 +26,15 @@ add_library(ppokit_studio_view STATIC
     views/task_dialog.cpp
     views/task_view.cpp
     views/reward_view.cpp
+    views/console_view.cpp
     views/graph_editor_view.cpp
+    views/graph_blocks.cpp
+    views/graph_canvas.cpp
+    views/graph_state_line.cpp
+    views/graph_tool_line.cpp
+    views/panel_rows.cpp
+    views/block_settings.cpp
+    views/blocks_panel.cpp
     views/select_panel.cpp
     views/team_critic_panel.cpp
     views/scenario_view.cpp
@@ -54,6 +62,7 @@ add_library(ppokit_studio_view STATIC
     ui/form_panel.cpp
     ui/icon_paint.cpp
     ui/page_header.cpp
+    ui/search_field.cpp
     ui/segments.cpp
     ui/sentence.cpp
     ui/settings_rows.cpp

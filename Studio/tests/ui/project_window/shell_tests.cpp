@@ -723,7 +723,7 @@ void TypeAWidth(studio::StudioApp& app)
     int const actor = static_cast<int>(editor::Network::Actor);
     for (ImGuiWindow const* window : ImGui::GetCurrentContext()->Windows)
         if (window->Active && std::string(window->Name).find("block-panel") != std::string::npos)
-            field = ImHashStr("Width", 0, ImHashStr(block.c_str(), 0, ImHashData(&actor, sizeof actor, window->ID)));
+            field = ImHashStr("##Width", 0, ImHashStr(block.c_str(), 0, ImHashData(&actor, sizeof actor, window->ID)));
     ImGui::ActivateItemByID(field);
     ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
     Frame(app);
@@ -858,7 +858,7 @@ void EscapeCancelsAndEnterAnswers(std::filesystem::path const& into)
         Check(menuOpen(), "a right click on a block opens its menu");
         Press(window, ImGuiKey_Escape);
         Check(!menuOpen() && network.SettingsNode() == block, "Escape closes the menu of the block, not the settings behind it");
-        ImVec2 const list = FindItem(window, "Activation");
+        ImVec2 const list = FindItem(window, "##Activation");
         Check(list.x > 0.F, "the settings have a list");
         Click(window, list);
         Check(menuOpen(), "the list is open");

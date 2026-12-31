@@ -470,6 +470,30 @@ void ColumnIsBounded()
     Check(columnWidth > 0.F && columnWidth <= studio::ViewColumnWidth, "the reading column is bounded on a wide window");
 }
 
+/** @brief A text that fits is drawn whole wherever it starts, also between two pixels. */
+void ATextThatFitsIsNeverCut()
+{
+    // The points sent to the screen: "..." takes other ones than the letters it replaces.
+    auto const points = [](float start) {
+        int count = 0;
+        for (int frame = 0; frame < 2; ++frame)
+        {
+            Frame([&]() {
+                ImDrawList const& drawList = *ImGui::GetWindowDrawList();
+                ImGui::SetCursorScreenPos(ImVec2(start, 40.F));
+                int const before = drawList.VtxBuffer.Size;
+                studio::TrimmedText("Ready to train.", 400.F, ImVec4(1.F, 1.F, 1.F, 1.F));
+                count = drawList.VtxBuffer.Size - before;
+            });
+        }
+        return count;
+    };
+    int const whole = points(100.F);
+    bool same = whole > 0;
+    for (int step = 1; step < 50; ++step) same = same && points(100.F + static_cast<float>(step) * 0.37F) == whole;
+    Check(same, "a text that fits is drawn whole, wherever it starts");
+}
+
 /** @brief True when every vertex the window drew from `first` on lies between `left` and `right`. */
 bool DrawnWithin(ImDrawList const& drawList, int first, float left, float right)
 {
@@ -774,6 +798,7 @@ int Run()
     SentenceWithBlanksWraps();
     SentenceHoldsBoxesButtonsAndLinks();
     ColumnIsBounded();
+    ATextThatFitsIsNeverCut();
     BarsStayInsideTheirWidth();
     TheDotOfATabIsBesideTheHelp();
     DimmedButtonsHaveAnOutline();

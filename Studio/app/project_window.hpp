@@ -19,6 +19,7 @@
 
 #include "evaluation_view.hpp"
 #include "computers_panel.hpp"
+#include "console_view.hpp"
 #include "export_panel.hpp"
 #include "graph_editor_view.hpp"
 #include "overview_view.hpp"
@@ -678,14 +679,6 @@ private:
      */
     std::filesystem::path VisualiseurLibrary(std::string& problem) const;
     void DrawConsole();
-    /** @brief The tabs All, Evaluations and Warnings with their counts, the search field and "Follow the end". */
-    void DrawConsoleFilters();
-    /**
-     * @brief The lines in a monospaced font: good news in green, warnings in amber.
-     * @param shown Positions of the lines to list.
-     * @param height Height of the list, in pixels.
-     */
-    void DrawConsoleLines(float height);
     /** @brief Opens Curriculum, on the curriculum as it is on disk. */
     void OpenCurriculum();
     /** @brief The parts of the project for the Overview, each named after its page. */
@@ -852,9 +845,8 @@ private:
     std::optional<schema::ProjectCommand> running_;
     std::chrono::steady_clock::time_point started_{};
     bool stopRequested_ = false;
-    bool followConsole_ = true;
-    ConsoleFilter consoleFilter_ = ConsoleFilter::All;
-    std::array<char, 96> consoleSearch_{};
+    /** @brief What the Console page lists, and how. */
+    ConsoleState consoleState_;
     /** @brief The last lines the program wrote (its full history is its journal). */
     editor::ConsoleLog console_{editor::Process::MaximumLines};
     /** @brief The line of console_ that started the last program; a long run pushes it out of the console. */

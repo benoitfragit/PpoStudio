@@ -12,6 +12,7 @@
 #include <imgui_internal.h> // The text cut with an ellipsis: the public header does not have it.
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <string>
 
@@ -84,7 +85,9 @@ void TrimmedText(char const* text, float width, ImVec4 color)
     ImVec2 const size = ImGui::CalcTextSize(text);
     bool const cut = size.x > width;
     // The baseline of a line of buttons is lower than the one of a line of text.
-    ImVec2 const corner(ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().y + ImGui::GetCurrentWindow()->DC.CurrLineTextBaseOffset);
+    // On a whole pixel, as ImGui draws every text: between two, the rounding of its end cut a text that fits.
+    ImVec2 const corner(std::floor(ImGui::GetCursorScreenPos().x),
+        ImGui::GetCursorScreenPos().y + ImGui::GetCurrentWindow()->DC.CurrLineTextBaseOffset);
     ImVec2 const shown(cut ? std::max(width, 1.F) : size.x, size.y);
     ImGui::Dummy(ImVec2(shown.x, corner.y - ImGui::GetCursorScreenPos().y + size.y));
     ImGui::PushStyleColor(ImGuiCol_Text, color);

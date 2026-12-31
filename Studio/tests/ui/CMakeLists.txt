@@ -146,6 +146,10 @@ add_test(NAME PPOKitStudioFormTests COMMAND PPOKitStudioFormTests)
 add_executable(PPOKitStudioLayoutTests view_layout_tests.cpp)
 target_link_libraries(PPOKitStudioLayoutTests PRIVATE ppokit_studio_view)
 add_test(NAME PPOKitStudioLayoutTests COMMAND PPOKitStudioLayoutTests)
+# The Console page, headless, over lines written here.
+add_executable(PPOKitStudioConsoleTests console_view_tests.cpp)
+target_link_libraries(PPOKitStudioConsoleTests PRIVATE ppokit_studio_view)
+add_test(NAME PPOKitStudioConsoleTests COMMAND PPOKitStudioConsoleTests)
 
 # The command line check validates a graph without a window.
 add_test(NAME PPOKitStudioCheckBlueGraph

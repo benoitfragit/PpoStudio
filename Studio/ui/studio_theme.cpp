@@ -189,6 +189,23 @@ void StyleImNodes()
     colors[ImNodesCol_PinHovered] = IM_COL32(255, 255, 255, 255);
     colors[ImNodesCol_BoxSelector] = IM_COL32(109, 183, 255, 40);
     colors[ImNodesCol_BoxSelectorOutline] = IM_COL32(109, 183, 255, 160);
+    // The small map: its blocks lighter than its ground, what is selected in the accent.
+    ImU32 const mapGround = ImGui::ColorConvertFloat4ToU32(PanelSurface);
+    ImU32 const mapLine = ImGui::ColorConvertFloat4ToU32(FrameOutline);
+    ImU32 const mapDetail = ImGui::ColorConvertFloat4ToU32(FaintText);
+    ImU32 const mapSelected = ImGui::ColorConvertFloat4ToU32(PrimaryAccent);
+    colors[ImNodesCol_MiniMapBackground] = mapGround;
+    colors[ImNodesCol_MiniMapBackgroundHovered] = mapGround;
+    colors[ImNodesCol_MiniMapOutline] = mapLine;
+    colors[ImNodesCol_MiniMapOutlineHovered] = mapDetail;
+    colors[ImNodesCol_MiniMapNodeBackground] = mapLine;
+    colors[ImNodesCol_MiniMapNodeBackgroundHovered] = mapDetail;
+    colors[ImNodesCol_MiniMapNodeBackgroundSelected] = mapSelected;
+    colors[ImNodesCol_MiniMapNodeOutline] = mapLine;
+    colors[ImNodesCol_MiniMapLink] = mapDetail;
+    colors[ImNodesCol_MiniMapLinkSelected] = mapSelected;
+    colors[ImNodesCol_MiniMapCanvas] = IM_COL32(86, 102, 126, 24);
+    colors[ImNodesCol_MiniMapCanvasOutline] = mapDetail;
 }
 
 } // namespace

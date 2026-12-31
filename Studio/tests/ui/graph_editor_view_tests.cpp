@@ -354,7 +354,8 @@ ImGuiID NumberFieldId(std::string const& node, char const* label)
         {
             int const network = static_cast<int>(Network::Actor);
             ImGuiID const networkScope = ImHashData(&network, sizeof(network), window->ID);
-            return ImHashStr(label, 0, ImHashStr(node.c_str(), 0, networkScope));
+            // The name of the setting is beside its field: the field has it as an identifier only.
+            return ImHashStr(("##" + std::string(label)).c_str(), 0, ImHashStr(node.c_str(), 0, networkScope));
         }
     }
     return 0;
@@ -817,7 +818,7 @@ void DrawsAndTypesMemory(HeadlessImGui& imgui, schema::TaskSchema const& task)
     Check(view.LastValidation().valid, "a GRU from the palette is drawn valid: " + view.LastValidation().message);
     Check(view.LastValidation().actorLayouts.count(memory) == 1
             && drawn.find("memory of 32 values, cleared at each episode") != std::string::npos
-            && drawn.find("State: memory of 32 values") != std::string::npos,
+            && drawn.find("State memory of 32 values") != std::string::npos,
         "the node and the inspector say what the GRU remembers");
     Check(view.Document().GraphJson() == graph, "drawing a GRU and its setting does not modify the graph");
 
@@ -1306,36 +1307,36 @@ void AddsBlocksFromThePanel(HeadlessImGui& imgui, schema::TaskSchema const& task
     Click(imgui, view, view.LastHotspots().addBlock);
     Check(view.ShownPanel() == studio::GraphEditorView::Panel::Blocks, "+ Add block opens the Blocks panel");
 
-    std::vector<studio::GraphEditorView::OfferedCategory> const families = view.OfferedBlocks();
+    std::vector<studio::OfferedCategory> const families = view.Blocks().Offered();
     std::string titles;
-    for (studio::GraphEditorView::OfferedCategory const& family : families)
+    for (studio::OfferedCategory const& family : families)
     {
         titles += family.title + (family.collapsed ? "- " : " ");
     }
     Check(titles == "Inputs Dense Combine Sets Convolution Memory Outputs Custom- ",
         "the blocks are listed by family, Custom folded: " + titles);
     Check(families[1].blocks == (std::vector<std::string>{"Dense", "MLP", "Layer norm", "Embedding"}), "the Dense family lists the dense blocks");
-    view.SetBlockSearch("conv");
-    std::vector<studio::GraphEditorView::OfferedCategory> const found = view.OfferedBlocks();
+    view.Blocks().SetSearch("conv");
+    std::vector<studio::OfferedCategory> const found = view.Blocks().Offered();
     Check(found.size() == 1 && found[0].title == "Convolution" && found[0].blocks == (std::vector<std::string>{"Conv 1D", "Conv 2D", "Pool 2D"}),
         "the search keeps the blocks that match, whatever the case");
-    view.SetBlockSearch("memory");
-    Check(view.OfferedBlocks().size() == 1 && (view.OfferedBlocks()[0].blocks == std::vector<std::string>{"GRU (memory)", "LSTM (memory)"}),
+    view.Blocks().SetSearch("memory");
+    Check(view.Blocks().Offered().size() == 1 && (view.Blocks().Offered()[0].blocks == std::vector<std::string>{"GRU (memory)", "LSTM (memory)"}),
         "the search also matches a family");
-    view.SetBlockSearch("");
-    view.SetCategoryCollapsed("Sets", true);
+    view.Blocks().SetSearch("");
+    view.Blocks().SetCollapsed("Sets", true);
     imgui.Frame(view);
-    Check(view.OfferedBlocks()[3].collapsed && view.OfferCenter("Masked pool").x == 0.F && view.OfferCenter("MLP").x > 0.F,
+    Check(view.Blocks().Offered()[3].collapsed && view.Blocks().OfferCenter("Masked pool").x == 0.F && view.Blocks().OfferCenter("MLP").x > 0.F,
         "a folded family draws none of its blocks");
     view.ShowNetwork(Network::Observers);
-    Check(view.OfferedBlocks()[0].blocks == std::vector<std::string>{"Input"} && view.OfferedBlocks().size() == 2,
+    Check(view.Blocks().Offered()[0].blocks == std::vector<std::string>{"Input"} && view.Blocks().Offered().size() == 2,
         "the observers are offered inputs and custom blocks only");
     view.ShowNetwork(Network::Actor);
     Settle(imgui, view);
 
     // Dragged from the panel and dropped on the empty canvas: added there.
     ImGuiIO& io = ImGui::GetIO();
-    ImVec2 const source = view.OfferCenter("MLP");
+    ImVec2 const source = view.Blocks().OfferCenter("MLP");
     ImVec2 const target(view.CanvasOrigin().x + 200.F, view.CanvasOrigin().y + 420.F);
     io.AddMousePosEvent(source.x, source.y);
     imgui.Frame(view);
@@ -1428,8 +1429,8 @@ void NavigatesThePanel(HeadlessImGui& imgui, schema::TaskSchema const& task)
     studio::GraphEditorView view(task, Chain(), {});
     Settle(imgui, view);
     Click(imgui, view, view.LastHotspots().addBlock);
-    view.SetBlockSearch("conv");
-    view.SetCategoryCollapsed("Convolution", true);
+    view.Blocks().SetSearch("conv");
+    view.Blocks().SetCollapsed("Convolution", true);
     Settle(imgui, view);
     Check(view.BackLabel().empty(), "the Blocks opened first have nothing to go back to");
 
@@ -1437,7 +1438,7 @@ void NavigatesThePanel(HeadlessImGui& imgui, schema::TaskSchema const& task)
     Check(view.ShownPanel() == Panel::Settings && view.SettingsNode() == "dense_1",
         "a double-click on a block shows its settings in place of the Blocks");
     Check(view.BackLabel() == "Blocks", "Back then returns to the Blocks");
-    Check(imgui.FrameText(view).find("Remove block") != std::string::npos, "the settings of the block are drawn");
+    Check(imgui.FrameText(view).find("Activation") != std::string::npos, "the settings of the block are drawn");
     DoubleClick(imgui, view, view.NodeCenter("dense_2"));
     Check(view.SettingsNode() == "dense_2" && view.BackLabel() == "dense_1", "a second block is one more page: Back names the first");
     DoubleClick(imgui, view, view.NodeCenter("dense_2"));
@@ -1447,10 +1448,10 @@ void NavigatesThePanel(HeadlessImGui& imgui, schema::TaskSchema const& task)
     Check(view.SettingsNode() == "dense_1" && view.BackLabel() == "Blocks", "Back returns to the settings of the first block");
     imgui.Press(view, ImGuiKey_Escape);
     Check(view.ShownPanel() == Panel::Blocks && view.BackLabel().empty(), "Escape does as Back: the Blocks are shown again");
-    std::vector<studio::GraphEditorView::OfferedCategory> const families = view.OfferedBlocks();
+    std::vector<studio::OfferedCategory> const families = view.Blocks().Offered();
     Check(families.size() == 1 && families[0].title == "Convolution", "the Blocks come back with their search");
-    view.SetBlockSearch("");
-    Check(view.OfferedBlocks()[4].collapsed, "and with their folded families");
+    view.Blocks().SetSearch("");
+    Check(view.Blocks().Offered()[4].collapsed, "and with their folded families");
 
     // A block of the history that was removed is skipped.
     view.OpenSettings("dense_1");
@@ -1493,7 +1494,7 @@ void TracksUnsavedChanges(HeadlessImGui& imgui, schema::TaskSchema const& task)
     view.DropBlock("MLP", ImVec2(500.F, 400.F));
     Check(view.Dirty() && view.UnsavedChanges().size() == 2 && view.UnsavedChangesText() == "added GRU (memory), added MLP",
         "each change is listed in plain words: " + view.UnsavedChangesText());
-    Check(imgui.FrameText(view).find("2 unsaved changes.") != std::string::npos, "the status line counts the unsaved changes");
+    Check(imgui.FrameText(view).find("2 unsaved changes") != std::string::npos, "the header counts the unsaved changes");
     imgui.Chord(view, ImGuiKey_S);
     Check(!view.Dirty() && view.UnsavedChanges().empty() && std::filesystem::exists(graphPath), "Ctrl+S saves and clears the list");
     Check(ReadFile(graphPath).find("gru_1") != std::string::npos, "the file holds the blocks added");
@@ -1708,7 +1709,7 @@ void DeletesABlockJustDropped(HeadlessImGui& imgui, schema::TaskSchema const& ta
     Settle(imgui, view);
     Click(imgui, view, view.LastHotspots().addBlock);
     Settle(imgui, view);
-    ImVec2 const source = view.OfferCenter("MLP");
+    ImVec2 const source = view.Blocks().OfferCenter("MLP");
     ImVec2 const target(view.CanvasOrigin().x + 200.F, view.CanvasOrigin().y + 420.F);
     Drag(imgui, view, source, ImVec2(target.x - source.x, target.y - source.y));
     Check(NodeCount(view) == 4, "the block is dropped on the canvas");
@@ -1749,12 +1750,13 @@ ImVec2 PanelTextField(HeadlessImGui& imgui, studio::GraphEditorView& view, int r
         ImVec2 const size = window->Size;
         for (float y = corner.y; y < corner.y + size.y && found.x < 0.F; y += 3.F)
         {
-            io.AddMousePosEvent(corner.x + 40.F, y);
+            // In the column of the values, before the buttons of a number.
+            io.AddMousePosEvent(corner.x + size.x * 0.6F, y);
             imgui.Frame(view);
             bool const text = ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput;
             if (text && !inside && rank-- == 0)
             {
-                found = ImVec2(corner.x + 40.F, y + 6.F);
+                found = ImVec2(corner.x + size.x * 0.6F, y + 6.F);
             }
             inside = text;
         }
@@ -1886,6 +1888,165 @@ ImVec2 ButtonAboveTheCanvas(HeadlessImGui& imgui, studio::GraphEditorView& view,
         }
     }
     return ImVec2(-1.F, -1.F);
+}
+
+/** @brief A double-click at the right end of the canvas, its button held a while: the panel that opens there moves no block, and hides none. */
+void OpeningTheSettingsMovesNothing(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    ImGuiIO& io = ImGui::GetIO();
+    // The last block goes under the place of the panel.
+    float const right = io.DisplaySize.x - 60.F;
+    ImVec2 const from = view.NodeCenter("dense_2");
+    io.AddMousePosEvent(from.x, from.y);
+    imgui.Frame(view);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    imgui.Frame(view);
+    io.AddMousePosEvent(right, from.y);
+    imgui.Frame(view);
+    imgui.Frame(view);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    Settle(imgui, view);
+    ImVec2 const block = view.NodeCenter("dense_2");
+    std::string const layout = view.Document().LayoutJson();
+    io.AddMousePosEvent(block.x, block.y);
+    for (int frame = 0; frame < 60; ++frame) imgui.Frame(view); // long after the drag: this is another click
+    for (bool const down : {true, false, true})
+    {
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+        imgui.Frame(view);
+    }
+    for (int frame = 0; frame < 12; ++frame) imgui.Frame(view);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    Settle(imgui, view);
+    io.AddMousePosEvent(-1.F, -1.F);
+    imgui.Frame(view);
+    Check(view.SettingsNode() == "dense_2", "the double-click opens the settings of the block");
+    Check(view.Document().LayoutJson() == layout, "the panel that opens over the block moves no block of the network");
+    float const canvasRight = view.LastHotspots().close.x - 200.F;
+    Check(view.NodeCenter("dense_2").x < canvasRight && view.NodeCenter("dense_2").y == block.y, "the canvas slides to keep the block in view");
+    view.ClosePanel();
+    view.FitCanvas();
+    Settle(imgui, view);
+    Settle(imgui, view);
+    ImVec2 const first = view.NodeCenter("input_1");
+    DoubleClick(imgui, view, first);
+    Settle(imgui, view);
+    Check(view.SettingsNode() == "input_1" && std::abs(view.NodeCenter("input_1").x - first.x) < 1.F, "it stays where it is when the block is in view");
+}
+
+/** @brief Bottom of the canvas drawn last, in screen pixels. */
+float CanvasBottom()
+{
+    for (ImGuiWindow const* const window : ImGui::GetCurrentContext()->Windows)
+    {
+        std::string const name = window->Name;
+        if (window->WasActive && name.find("/canvas_") != std::string::npos && name.find('/', name.find("/canvas_") + 1) == std::string::npos)
+        {
+            return window->Pos.y + window->Size.y;
+        }
+    }
+    return 0.F;
+}
+
+/** @brief Save is there only with something to save, and the canvas stays where it is whatever the page says under it. */
+void OnlyTheWordsChange(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_studio_state_tests";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    studio::GraphEditorView view(task, Chain(), {folder / "network.json", {}});
+    Settle(imgui, view);
+    ImVec2 const canvas = view.CanvasOrigin();
+    float const bottom = CanvasBottom();
+    ImVec2 const add = view.LastHotspots().addBlock;
+    Check(view.LastHotspots().save.x == 0.F && imgui.FrameText(view).find("Save") == std::string::npos, "nothing to save: no Save");
+    Check(bottom > ImGui::GetIO().DisplaySize.y - 3.F * ImGui::GetFrameHeight(), "the canvas goes down to the bottom of the page");
+    auto const still = [&](std::string const& when) {
+        Settle(imgui, view);
+        ImVec2 const now = view.CanvasOrigin();
+        Check(now.x == canvas.x && now.y == canvas.y && CanvasBottom() == bottom && view.LastHotspots().addBlock.x == add.x,
+            "the canvas and the tools stay in place " + when);
+    };
+    view.OpenSettings("dense_1");
+    still("beside a panel");
+    // The name, then the width.
+    Retype(imgui, view, PanelTextField(imgui, view, 1), "48");
+    still("while a number is typed");
+    Check(view.LastHotspots().save.x > 0.F, "a number being typed can be saved");
+    Click(imgui, view, view.LastHotspots().save);
+    Check(!view.Dirty(), "Save takes it");
+    still("after a save, which the page says");
+    Check(view.LastHotspots().save.x == 0.F, "once saved, Save goes away");
+    view.SelectNode("dense_2");
+    view.RemoveSelection();
+    Check(!view.LastValidation().valid, "a network without output does not train");
+    still("with a problem");
+    view.SetReadOnly("");
+    view.SetEditingAllowed(false);
+    still("while a program runs");
+    std::filesystem::remove_all(folder);
+}
+
+/** @brief A click on a block of the list adds it in the middle of the canvas, beside the one added before. */
+void AddsABlockByAClick(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    Click(imgui, view, view.LastHotspots().addBlock);
+    Settle(imgui, view);
+    std::size_t const nodes = NodeCount(view);
+    std::size_t const wires = WireCount(view);
+    Click(imgui, view, view.Blocks().OfferCenter("Dense"));
+    Click(imgui, view, view.Blocks().OfferCenter("Dense"));
+    Settle(imgui, view);
+    auto const& all = view.Document().At(Network::Actor).nodes;
+    Check(NodeCount(view) == nodes + 2 && WireCount(view) == wires, "each click adds a block and wires nothing");
+    Check(all.size() >= 2 && (all[all.size() - 1].position.x != all[all.size() - 2].position.x), "the second block does not hide the first");
+    view.SetEditingAllowed(false);
+    Click(imgui, view, view.Blocks().OfferCenter("Dense"));
+    Check(NodeCount(view) == nodes + 2, "nothing is added while the network cannot change");
+    view.SetEditingAllowed(true);
+    view.OpenSettings(view.Document().At(Network::Actor).nodes.back().name);
+    Settle(imgui, view);
+    Click(imgui, view, view.LastHotspots().removeBlock);
+    Check(NodeCount(view) == nodes + 1 && view.ShownPanel() == studio::GraphEditorView::Panel::Blocks,
+        "the bin of its settings removes a block, and the panel goes back to the list");
+}
+
+/** @brief The tools stay on one line, one after the other, in a narrow window. */
+void TheToolsFitANarrowWindow(HeadlessImGui& imgui)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 const large = io.DisplaySize;
+    io.DisplaySize = ImVec2(560.F, 460.F); // what 900 x 600 leaves to a page, at the size of this font
+    auto const task = schema::LoadTaskSchema(PPOKIT_TEAM_GRAPH "/task.json");
+    studio::GraphEditorView view(task, editor::GraphDocument::Open(ReadFile(PPOKIT_TEAM_GRAPH "/network.json")), {});
+    view.ShowNetwork(Network::Critic);
+    Settle(imgui, view);
+    studio::GraphEditorView::Hotspots const& places = view.LastHotspots();
+    ImVec2 const zoom = ButtonAboveTheCanvas(imgui, view, "zoom-out");
+    ImVec2 const fit = ButtonAboveTheCanvas(imgui, view, "fit");
+    Check(places.addBlock.x < places.remove.x && places.remove.x < places.teamCritic.x && places.teamCritic.x < zoom.x && zoom.x < fit.x
+            && fit.x < io.DisplaySize.x,
+        "the tools are one after the other: " + std::to_string(places.teamCritic.x) + ", " + std::to_string(zoom.x) + ", " + std::to_string(fit.x));
+    Check(std::abs(places.addBlock.y - places.teamCritic.y) < 1.F && std::abs(zoom.y - places.addBlock.y) < ImGui::GetFrameHeight(), "on the same line");
+    io.DisplaySize = large;
+}
+
+/** @brief A click on a block selects it: at no zoom does it leave something to save. */
+void AClickMovesNoBlock(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    for (int step = 0; step < 12; ++step)
+    {
+        view.ZoomCanvas(0.95F, ImVec2(0.F, 0.F));
+        Settle(imgui, view);
+        for (char const* block : {"input_1", "dense_1", "dense_2"}) Click(imgui, view, view.NodeCenter(block));
+    }
+    Check(!view.Dirty() && view.UnsavedChanges().empty(), "a click on a block moves none, at any zoom: " + view.UnsavedChangesText());
 }
 
 /** @brief The zoom buttons keep the middle of the canvas in place, as the wheel keeps the point under the pointer. */
@@ -2045,8 +2206,8 @@ void ReadsTheHomeFolderOfALibrary(HeadlessImGui& imgui, schema::TaskSchema const
     studio::GraphEditorView view(task, Chain(), {});
     Settle(imgui, view);
     Click(imgui, view, view.LastHotspots().addBlock);
-    for (studio::GraphEditorView::OfferedCategory const& family : view.OfferedBlocks())
-        view.SetCategoryCollapsed(family.title, family.title != "Custom");
+    for (studio::OfferedCategory const& family : view.Blocks().Offered())
+        view.Blocks().SetCollapsed(family.title, family.title != "Custom");
     Settle(imgui, view);
     Click(imgui, view, view.LastHotspots().library);
     imgui.Type(view, "~/games/lib");
@@ -2093,6 +2254,11 @@ int main()
         TakesTheTextOfAFieldLeft(imgui, blue);
         KeepsTheBlockRenamed(imgui, blue);
         MovesTheCanvasWithShift(imgui, blue);
+        OpeningTheSettingsMovesNothing(imgui, blue);
+        OnlyTheWordsChange(imgui, blue);
+        AddsABlockByAClick(imgui, blue);
+        TheToolsFitANarrowWindow(imgui);
+        AClickMovesNoBlock(imgui, blue);
         ZoomsAboutTheMiddle(imgui, blue);
         OpensAtAReadableSize(imgui, blue);
         TitlesAreReadable(imgui, blue);

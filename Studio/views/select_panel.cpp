@@ -6,6 +6,8 @@
  */
 #include "select_panel.hpp"
 
+#include "search_field.hpp"
+#include "studio_icons.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
@@ -87,7 +89,7 @@ std::optional<std::vector<std::size_t>> SelectPanel::DrawKept(std::vector<editor
     std::vector<std::size_t> const& indices)
 {
     std::optional<std::vector<std::size_t>> changed;
-    ImGui::SeparatorText(("Order of the " + std::to_string(indices.size()) + " kept").c_str());
+    if (!Fold(("Order of the " + std::to_string(indices.size()) + " kept###kept").c_str(), nullptr, true)) return changed;
     ImGuiStyle const& style = ImGui::GetStyle();
     BeginRows("kept", indices.size());
     float const button = ImGui::GetFrameHeight();
@@ -126,16 +128,18 @@ std::optional<std::vector<std::size_t>> SelectPanel::DrawKept(std::vector<editor
         ImGui::BeginDisabled(place == 0);
         if (ImGui::ArrowButton("up", ImGuiDir_Up)) changed = editor::MovedFeature(indices, place, place - 1);
         ImGui::EndDisabled();
+        ItemTooltip(place == 0 ? "This value is the first one." : "Move it up.");
         centers_["up " + std::to_string(place)] = ItemCenter();
         ImGui::SameLine(0.F, style.ItemInnerSpacing.x);
         ImGui::BeginDisabled(place + 1 == indices.size());
         if (ImGui::ArrowButton("down", ImGuiDir_Down)) changed = editor::MovedFeature(indices, place, place + 1);
         ImGui::EndDisabled();
+        ItemTooltip(place + 1 == indices.size() ? "This value is the last one." : "Move it down.");
         centers_["down " + std::to_string(place)] = ItemCenter();
         if (cross)
         {
             ImGui::SameLine(0.F, style.ItemInnerSpacing.x);
-            if (ImGui::Button("\xC3\x97###remove", ImVec2(button, 0.F)))
+            if (IconButton("remove", StudioIcon::Close, "Leave this value out."))
             {
                 changed = indices;
                 changed->erase(changed->begin() + static_cast<std::ptrdiff_t>(place));
@@ -152,8 +156,7 @@ std::optional<std::vector<std::size_t>> SelectPanel::DrawOffered(std::vector<edi
     std::vector<std::size_t> const& indices)
 {
     std::optional<std::vector<std::size_t>> changed;
-    ImGui::SetNextItemWidth(-std::numeric_limits<float>::min());
-    ImGui::InputTextWithHint("##find-value", "Search values\xE2\x80\xA6", search_.data(), search_.size());
+    SearchField("##find-value", "Search values\xE2\x80\xA6", search_.data(), search_.size());
     centers_["search"] = ItemCenter();
     std::vector<std::size_t> shown;
     for (std::size_t index = 0; index < names.size(); ++index)
