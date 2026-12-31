@@ -74,18 +74,20 @@ Next:
 See my_ship/README.md for each of these steps.
 ")
 
-# expect_refusal(<arguments> <what is said>): nothing is written.
+# expect_refusal(<arguments> <what is said>): nothing is written, and what is wrong is not lost above the whole usage.
 function(expect_refusal arguments said)
     execute_process(COMMAND "${NEW}" refused ${arguments} WORKING_DIRECTORY "${WORK}"
         RESULT_VARIABLE result OUTPUT_VARIABLE printed ERROR_VARIABLE printed)
     string(FIND "${printed}" "${said}" found)
-    if (result EQUAL 0 OR found EQUAL -1 OR EXISTS "${WORK}/refused")
-        message(FATAL_ERROR "ppokit-new refused ${arguments} (${result}) must say '${said}':\n${printed}")
+    if (result EQUAL 0 OR found EQUAL -1 OR printed MATCHES "Usage:" OR EXISTS "${WORK}/refused")
+        message(FATAL_ERROR "ppokit-new refused ${arguments} (${result}) must say '${said}', without its usage:\n${printed}")
     endif()
 endfunction()
 expect_refusal("--task;${task};--template;pong" "--task starts from your own task: it takes no --template")
 expect_refusal("--task;${task};--curriculum" "--task starts from your own task: it takes no --curriculum")
 expect_refusal("--task" "unknown argument '--task'")
+expect_refusal("--task" "ppokit-new --help")
+expect_refusal("--template;chess" "'chess' is not a template")
 expect_refusal("--task;missing.json" "missing.json: cannot open the file")
 file(WRITE "${WORK}/not_a_task.json" "{}")
 expect_refusal("--task;not_a_task.json" "not_a_task.json: schema: expected")
