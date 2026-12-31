@@ -30,8 +30,6 @@
 namespace ppokit::environment::detail {
 namespace {
 
-/** @brief What a game may take to close before it is ended. */
-constexpr std::chrono::milliseconds ClosingTime{2000};
 #if !defined(_WIN32)
 /** @brief How long an answer is watched for before the thread sleeps until it comes. */
 constexpr int WatchingMicroseconds = 200;
@@ -161,18 +159,21 @@ PythonProcess::PythonProcess(std::filesystem::path const& python, std::string co
     }
 }
 
-void PythonProcess::Leave() noexcept
+bool PythonProcess::Leave(std::chrono::milliseconds moment) noexcept
 {
-    if (requests_ == nullptr) return;
-    Close(requests_);
-    limit_ = std::chrono::steady_clock::now() + ClosingTime;
+    if (requests_ != nullptr)
+    {
+        Close(requests_);
+        limit_ = std::chrono::steady_clock::now() + ClosingTime;
+    }
+    // Once the program has ended, its handle says so at every call.
+    return WaitForSingleObject(process_, static_cast<DWORD>(std::max<long long>(moment.count(), 0))) == WAIT_OBJECT_0;
 }
 
 PythonProcess::~PythonProcess()
 {
-    Leave();
-    auto const rest = std::chrono::duration_cast<std::chrono::milliseconds>(limit_ - std::chrono::steady_clock::now());
-    if (WaitForSingleObject(process_, static_cast<DWORD>(std::max<long long>(rest.count(), 0))) != WAIT_OBJECT_0)
+    Leave(std::chrono::milliseconds(0));
+    if (!Leave(std::chrono::duration_cast<std::chrono::milliseconds>(limit_ - std::chrono::steady_clock::now())))
         TerminateProcess(process_, 1);
     Close(answers_);
     Close(process_);
@@ -263,27 +264,32 @@ PythonProcess::PythonProcess(std::filesystem::path const& python, std::string co
     channel_ = ends[0];
 }
 
-void PythonProcess::Leave() noexcept
+bool PythonProcess::Leave(std::chrono::milliseconds moment) noexcept
 {
-    if (channel_ < 0) return;
-    ::close(channel_);
-    channel_ = -1;
-    limit_ = std::chrono::steady_clock::now() + ClosingTime;
+    if (channel_ >= 0)
+    {
+        ::close(channel_);
+        channel_ = -1;
+        limit_ = std::chrono::steady_clock::now() + ClosingTime;
+    }
+    auto const limit = std::chrono::steady_clock::now() + moment;
+    // POSIX has no wait with a limit for a program: ask again and again.
+    while (process_ >= 0 && ::waitpid(process_, nullptr, WNOHANG) == 0)
+    {
+        if (std::chrono::steady_clock::now() >= limit) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    // The system says it once: from now on, the number may be the one of another program.
+    process_ = -1;
+    return true;
 }
 
 PythonProcess::~PythonProcess()
 {
-    Leave();
-    while (::waitpid(process_, nullptr, WNOHANG) == 0)
-    {
-        if (std::chrono::steady_clock::now() >= limit_)
-        {
-            ::kill(process_, SIGKILL);
-            ::waitpid(process_, nullptr, 0);
-            return;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
+    Leave(std::chrono::milliseconds(0));
+    if (Leave(std::chrono::duration_cast<std::chrono::milliseconds>(limit_ - std::chrono::steady_clock::now()))) return;
+    ::kill(process_, SIGKILL);
+    ::waitpid(process_, nullptr, 0);
 }
 
 bool PythonProcess::Send(void const* data, std::size_t size) noexcept

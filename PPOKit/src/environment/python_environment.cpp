@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -211,10 +212,66 @@ struct Pool final
 {
     std::mutex mutex;
     std::vector<std::unique_ptr<Worker>> idle;
-    /** @brief Those that cannot be used again: told to end, and not waited for yet. */
+    /** @brief Those that were told to end and have not yet. */
     std::vector<std::unique_ptr<Worker>> leaving;
+    /** @brief Until when one of those that are leaving is expected to end. */
+    std::chrono::steady_clock::time_point patience;
     /** @brief The script whose make() has succeeded once in this program. */
     fs::path checked;
+
+    /**
+     * @brief Tells a game to end. The next one is told when it has: they may write the same file when they close.
+     * @details A slow one holds the next for a moment only, and no longer at all once none has ended for ClosingTime.
+     */
+    void Dismiss(std::unique_ptr<Worker> worker) noexcept
+    {
+        constexpr std::chrono::milliseconds Turn{250};
+        if (leaving.empty()) Expect();
+        bool const ended = worker->process.Leave(std::min(Turn, Rest()));
+        if (DropEnded() || ended) Expect();
+        if (ended) return;
+        try
+        {
+            leaving.push_back(std::move(worker));
+        }
+        catch (std::exception const&)
+        {
+            // No memory to remember it: its destructor waits for it here.
+        }
+    }
+
+    /**
+     * @brief Waits for the games that were told to end, and ends those that hang together.
+     * @details They share the processors, so the time of all starts again each time one ends. With the turns of Dismiss, this
+     *          takes 2.25 s for each game at the very most, when each ends just in time, and 4 s in all when none ends.
+     */
+    void Finish() noexcept
+    {
+        while (!leaving.empty())
+        {
+            leaving.front()->process.Leave(Rest());
+            if (!DropEnded()) break;
+            Expect();
+        }
+        leaving.clear();
+    }
+
+private:
+    void Expect() noexcept { patience = std::chrono::steady_clock::now() + PythonProcess::ClosingTime; }
+    std::chrono::milliseconds Rest() const noexcept
+    {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(patience - std::chrono::steady_clock::now());
+    }
+
+    /** @return Whether one of those that were leaving has ended. */
+    bool DropEnded() noexcept
+    {
+        auto const ended = std::remove_if(leaving.begin(), leaving.end(),
+            [](std::unique_ptr<Worker> const& worker) { return worker->process.Leave(std::chrono::milliseconds(0)); });
+        bool const any = ended != leaving.end();
+        leaving.erase(ended, leaving.end());
+        return any;
+    }
 };
 
 Pool& Workers()
@@ -308,12 +365,10 @@ public:
     ~Game()
     {
         if (!worker_) return;
-        bool const usable = !worker_->lost && !worker_->waiting;
-        // Not waited for here: when a training fails, its other games are told to end at the same time.
-        if (!usable) worker_->process.Leave();
         Pool& pool = Workers();
         std::lock_guard<std::mutex> const lock(pool.mutex);
-        (usable ? pool.idle : pool.leaving).push_back(std::move(worker_));
+        if (worker_->lost || worker_->waiting) pool.Dismiss(std::move(worker_));
+        else pool.idle.push_back(std::move(worker_));
     }
 
     void AskReset(std::optional<std::uint32_t> seed)
@@ -639,10 +694,9 @@ void ForgetPythonWorkers(fs::path const& script) noexcept
     std::lock_guard<std::mutex> const lock(pool.mutex);
     auto const others = std::stable_partition(pool.idle.begin(), pool.idle.end(),
         [&script](std::unique_ptr<Worker> const& worker) { return worker->script != script; });
-    // All are told to end before the first one is waited for: together they take the time of the slowest.
-    std::for_each(others, pool.idle.end(), [](std::unique_ptr<Worker> const& worker) { worker->process.Leave(); });
+    std::for_each(others, pool.idle.end(), [&pool](std::unique_ptr<Worker>& worker) { pool.Dismiss(std::move(worker)); });
     pool.idle.erase(others, pool.idle.end());
-    pool.leaving.clear();
+    pool.Finish();
     if (pool.checked == script) pool.checked.clear();
 }
 

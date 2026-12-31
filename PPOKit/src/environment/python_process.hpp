@@ -21,15 +21,18 @@ namespace ppokit::environment::detail {
 class PythonProcess final
 {
 public:
+    /** @brief What a program that was left may take to end before it is ended. */
+    static constexpr std::chrono::milliseconds ClosingTime{2000};
+
     /** @brief Starts `python -c code`. @throws std::runtime_error when it cannot be started. */
     PythonProcess(std::filesystem::path const& python, std::string const& code);
-    /** @brief Leaves, gives the program the rest of its moment to end, then ends it. */
+    /** @brief Leaves, gives the program the rest of its ClosingTime, then ends it. */
     ~PythonProcess();
     PythonProcess(PythonProcess const&) = delete;
     PythonProcess& operator=(PythonProcess const&) = delete;
 
-    /** @brief Closes the channel, without waiting: the program has a moment to end from now. For several to end together. */
-    void Leave() noexcept;
+    /** @brief Closes the channel, the first time, and waits up to `moment` for the program to end. @return True once it has. */
+    bool Leave(std::chrono::milliseconds moment) noexcept;
 
     /** @brief Sends all of `data`. @return False when the program is gone. */
     bool Send(void const* data, std::size_t size) noexcept;
@@ -37,7 +40,7 @@ public:
     bool Receive(void* data, std::size_t size) noexcept;
 
 private:
-    /** @brief When a program that was left has had its moment. */
+    /** @brief When a program that was left has had its ClosingTime. */
     std::chrono::steady_clock::time_point limit_;
 #if defined(_WIN32)
     void* process_ = nullptr;
