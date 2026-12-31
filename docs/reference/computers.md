@@ -94,9 +94,12 @@ Only `ppokit-run` listens for connections, on the main computer: let it through 
 | Command | With `--computers` |
 |---|---|
 | `train` | the environments are shared between this computer and the others; learning stays here |
-| `eval`, and the evaluations of a training | the episodes are shared; the report is the same, byte for byte |
+| `eval`, and the evaluations of a training | the episodes are shared; same report |
 | `sweep`, `tune` | whole trials are shared: `--parallel` at once here, and on each other computer as many as its threads hold; same results, same ranking |
 | `bench` | trains with this computer alone, then with one more each time: collection, learning, network and waiting apart |
+
+"Same" means byte for byte between processors of the same kind. An old one, without FMA nor AVX2, may round `sin` or `exp` differently: the last
+digits of a report then change, and a training takes another course.
 
 Without the option, nothing is sent and nothing listens. With it and no computer there, the command says so and works alone.
 Training needs `"random": "per_environment"` in `training.json`, so that the result does not depend on who plays what. PPO and MAPPO only.

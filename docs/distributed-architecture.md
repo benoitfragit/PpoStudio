@@ -81,7 +81,7 @@ same way. A path that leads further, such as `../../Shared`, is refused with the
 suite, the policy (its bytes and their SHA-256), the opponent, the training state, the stage and the weights, then seeds. A thread
 of this computer takes the next one when it is free. Another computer always holds a little more than its threads play: as many seeds as it finishes
 between two of its answers, which come every 50 ms at most, so that neither a slow network nor long episodes leave a thread waiting. Once no seed is left,
-a free thread plays one that a slower computer has not finished: the first result counts, and only one. Its doubles travel as their bits. The report is therefore that of one computer, byte for byte. A suite that one thread must play alone is
+a free thread plays one that a slower computer has not finished: the first result counts, and only one. Its doubles travel as their bits. The report is therefore that of one computer, byte for byte, between processors of the same kind. A suite that one thread must play alone is
 played here, and the command says why.
 
 **Trials.** A trial of `sweep` or `tune` stays on one computer, which holds the base snapshot. It receives what the trial tries and, for the next
@@ -118,8 +118,9 @@ steps, 3 agents present of 6 and 480 observed values, a segment of everything ta
 The key is for PPO and MAPPO; the other algorithms refuse it. The generators come from the seed, the environment and the update they
 are made at, and are saved with the training. It can be given to a project already trained: its generators are then new.
 
-"The same bits" holds between processes that run the same build. Another build (32 against 64 bits, another compiler or standard
-library) rounds differently: the learner accepts its segments and learns from them, but the weights are not those of one computer.
+"The same bits" holds between processes that run the same build on processors of the same kind. Another build (32 against 64 bits, another
+compiler or standard library) rounds differently, and so does the C library where the processor has no FMA nor AVX2: the learner accepts such
+segments and learns from them, but the weights are not those of one computer.
 
 What the key changes, on one computer as on several, so that both give the same bits:
 

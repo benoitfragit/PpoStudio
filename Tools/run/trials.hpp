@@ -4,8 +4,8 @@
  * @file Tools/run/trials.hpp
  * @brief One trial of `sweep` or `tune`: a copy of the project trained with other settings, then evaluated.
  * @details A trial needs the base snapshot of its sweep and a TrialOrder, nothing else, and writes in its own folder only: it
- * gives the same figures on any computer that holds the snapshot. Which trials are made, and how they are ranked, is the
- * business of ppokit_run_tools.cpp; who carries them out, that of trial_sharing.hpp.
+ * gives the same figures on any computer that holds the snapshot, if its processor is of the same kind. Which trials are made,
+ * and how they are ranked, is the business of ppokit_run_tools.cpp; who carries them out, that of trial_sharing.hpp.
  */
 #pragma once
 

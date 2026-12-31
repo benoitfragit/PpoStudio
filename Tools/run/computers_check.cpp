@@ -438,7 +438,9 @@ private:
     void Compare(std::string const& what, double alone, double shared, bool same, std::string const& files)
     {
         std::string const times = Fixed(alone, 1) + " s alone, " + Fixed(shared, 1) + " s together, " + Fixed(alone / shared, 2) + "x";
-        report_.Conclude(same ? Verdict::Good : Verdict::Problem, what + ": " + (same ? "the same " : "OTHER ") + files + ", " + times);
+        // The C library picks its functions, such as `sin`, by processor: the last bit may then change.
+        std::string const found = same ? "the same " + files : "OTHER " + files + " (normal only between two kinds of processor)";
+        report_.Conclude(same ? Verdict::Good : Verdict::Problem, what + ": " + found + ", " + times);
     }
 
     /** @brief Runs ppokit-run until it ends, or until `goesOn`, called about twenty times a second with its new lines, says no. */
