@@ -491,6 +491,35 @@ void CompletedCurriculumSaysNothingIsLeft(fs::path const& root)
 }
 
 /**
+ * @brief A number of updates given with --until-curriculum ends the training too, whichever comes
+ *        first; alone, --until-curriculum goes on until the last stage is passed.
+ */
+void UpdateLimitWithUntilCurriculum(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "limited-curriculum", 100.0);
+    WriteCurriculum(project, Json::array({UpdateStage("first", 2), UpdateStage("second", 10)}));
+    std::string const at = " --project \"" + project.string() + "\"";
+    auto const updates = [&project] {
+        return ppokit::artifacts::ReadArtifactHeader(project / "checkpoints" / "latest.ppokit").updates;
+    };
+    Outcome const relative = Run("train --until-curriculum --updates 3 --fresh" + at);
+    Check(relative.code == 0 && updates() == 3 && PublishedCurriculum(project).at("stage") == "second"
+            && Contains(relative.output, "update 3/3") && !Contains(relative.output, "curriculum ended the training"),
+        "--updates ends a training that goes on until its curriculum is completed: " + relative.output);
+    Outcome const absolute = Run("train --until-curriculum --until-update 5" + at);
+    Check(absolute.code == 0 && updates() == 5 && Contains(absolute.output, "update 5/5"),
+        "and so does --until-update: " + absolute.output);
+    Outcome const completed = Run("train --until-curriculum --until-update 50" + at);
+    Check(completed.code == 0 && updates() == 12 && Contains(completed.output, "curriculum ended the training at update 12"),
+        "the curriculum still ends it when it is completed first: " + completed.output);
+    // More than the 100 updates of a training that is told nothing.
+    WriteCurriculum(project, Json::array({UpdateStage("first", 2), UpdateStage("second", 103)}));
+    Outcome const alone = Run("train --until-curriculum --fresh" + at);
+    Check(alone.code == 0 && updates() == 105 && Contains(alone.output, "update 104  episodes"),
+        "alone, --until-curriculum has no last update: " + alone.output);
+}
+
+/**
  * @brief A run of one curriculum stage saves the update that passes the stage, whatever passes it and
  *        however far the next checkpoint is: the next run trains the next stage from there.
  */

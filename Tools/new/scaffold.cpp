@@ -753,7 +753,7 @@ std::string ProjectTemplate::TrainCommand(std::string const& project, bool curri
     std::string command = "ppokit-run train --project .";
     if (curriculum)
     {
-        // No --updates: ppokit-run ignores it with --until-curriculum.
+        // No --updates: the last stage ends the training, not a number of updates.
         command += " --until-curriculum";
     }
     else

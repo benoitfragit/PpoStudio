@@ -258,7 +258,7 @@ struct Options final
     double maxSeconds = 0.0;
     /** @brief Override the project's declared common curriculum (legacy Blue files are accepted). */
     fs::path curriculum;
-    /** @brief Continue across stages until the common curriculum reports completion. */
+    /** @brief Continue across stages until the common curriculum reports completion, or the number of updates given with it. */
     bool untilCurriculum = false;
     /**
      * @brief Run without the project curriculum, as the project switch does: a resumed run
@@ -2253,7 +2253,9 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     std::uint64_t const additional = options.updates.value_or(defaultAdditionalUpdates);
     if (!absoluteLimit && additional > std::numeric_limits<std::uint64_t>::max() - startUpdate)
         throw UsageError("requested training update would overflow");
-    std::uint64_t const target = options.untilCurriculum ? std::numeric_limits<std::uint64_t>::max()
+    // Without a number of updates, a training that goes on until its curriculum is completed has no last update.
+    bool const unlimited = options.untilCurriculum && !absoluteLimit && !options.updates;
+    std::uint64_t const target = unlimited ? std::numeric_limits<std::uint64_t>::max()
         : (absoluteLimit ? *absoluteLimit : startUpdate + additional);
     std::uint64_t const saveEvery = options.saveEvery.value_or(setup.profile ? setup.profile->checkpointEvery : defaultSaveInterval);
     // One stop decision for the Studio (control channel) and the terminal (Ctrl+C, SIGTERM). Waiting for the computers can be stopped too.
@@ -2447,7 +2449,9 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     if (nothingLeft)
         std::cout << "The curriculum is completed: nothing is left to train. To train further, change a stage of "
                   << curriculumFile.filename().string() << " or train with --no-curriculum.\n";
-    else if (options.untilCurriculum) std::cout << "Training '" << setup.task.name << "' until the curriculum completes.\n";
+    else if (options.untilCurriculum)
+        std::cout << "Training '" << setup.task.name << "' until the curriculum completes"
+                  << (unlimited ? std::string() : ", up to update " + std::to_string(target) + " at most") << ".\n";
     else std::cout << "Training '" << setup.task.name << "' up to update " << target << ".\n";
     if (!stopSignals) stopSignals.emplace(tools::TrainingStopNotice);
     tools::StopGate<ipc::Worker> stopGate(control);
@@ -2573,8 +2577,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             journal.WriteProbes(probes);
         }
         (void)stopGate.Continue();
-        // A run that ends with its curriculum has no last update to count to.
-        std::cout << "update " << updates << (options.untilCurriculum ? std::string() : "/" + std::to_string(target));
+        std::cout << "update " << updates << (unlimited ? std::string() : "/" + std::to_string(target));
         if (setup.plan.Imitates())
         {
             std::cout << "  loss " << statistics.policyLoss;
