@@ -1974,16 +1974,7 @@ void GraphEditorView::DrawNodeEditing(editor::EditorNode const& node)
         std::string const newName = renameBuffer_.data();
         if (Apply("renamed " + oldName + " to " + newName, [&]() { document_.RenameNode(network_, oldName, newName); }))
         {
-            // The panel follows the block under its new name.
-            for (PanelPage& page : pages_)
-            {
-                if (page.kind == Panel::Settings && page.network == network_ && page.node == oldName)
-                {
-                    page.node = newName;
-                }
-            }
-            std::vector<std::string>& selected = selected_[NetworkIndex(network_)].nodes;
-            std::replace(selected.begin(), selected.end(), oldName, newName);
+            FollowRename(network_, oldName, newName);
         }
         return;
     }
@@ -2756,13 +2747,54 @@ void GraphEditorView::ShowProblem()
     }
 }
 
+void GraphEditorView::FollowRename(Network network, std::string const& from, std::string const& to)
+{
+    for (PanelPage& page : pages_)
+    {
+        if (page.kind == Panel::Settings && page.network == network && page.node == from)
+        {
+            page.node = to;
+        }
+    }
+    Selection& selected = selected_[NetworkIndex(network)];
+    std::replace(selected.nodes.begin(), selected.nodes.end(), from, to);
+    for (editor::EditorEdge& wire : selected.wires)
+    {
+        if (wire.source == from) wire.source = to;
+        if (wire.target == from) wire.target = to;
+    }
+}
+
+void GraphEditorView::StepHistory(void (editor::GraphDocument::*step)())
+{
+    auto const names = [this](Network network) {
+        std::vector<std::string> list;
+        for (editor::EditorNode const& node : document_.At(network).nodes) list.push_back(node.name);
+        return list;
+    };
+    std::array<std::vector<std::string>, NetworkCount> before;
+    for (Network const network : editor::AllNetworks) before[NetworkIndex(network)] = names(network);
+    (document_.*step)();
+    for (Network const network : editor::AllNetworks)
+    {
+        // Only a rename gives one block another name and leaves every other in its place.
+        std::vector<std::string> const& was = before[NetworkIndex(network)];
+        std::vector<std::string> const now = names(network);
+        auto const [from, to] = std::mismatch(was.begin(), was.end(), now.begin(), now.end());
+        if (was.size() == now.size() && from != was.end() && std::equal(from + 1, was.end(), to + 1))
+        {
+            FollowRename(network, *from, *to);
+        }
+    }
+}
+
 void GraphEditorView::UndoChange()
 {
     if (!document_.CanUndo())
     {
         return;
     }
-    document_.Undo();
+    StepHistory(&editor::GraphDocument::Undo);
     message_.clear();
     if (changes_.empty())
     {
@@ -2783,7 +2815,7 @@ void GraphEditorView::RedoChange()
     {
         return;
     }
-    document_.Redo();
+    StepHistory(&editor::GraphDocument::Redo);
     message_.clear();
     if (undoneChanges_.empty())
     {

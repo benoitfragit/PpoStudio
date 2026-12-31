@@ -455,6 +455,10 @@ private:
     /** @brief Undoes or redoes one change, and keeps the list of unsaved changes in step. */
     void UndoChange();
     void RedoChange();
+    /** @brief Undo or Redo of the document; the block it renames stays the one shown and selected. */
+    void StepHistory(void (editor::GraphDocument::*step)());
+    /** @brief The panel and the selection know a block by its name: they follow it under another one. */
+    void FollowRename(editor::Network network, std::string const& from, std::string const& to);
     void TrackDrags();
 
     /**

@@ -1799,6 +1799,29 @@ void TakesTheTextOfAFieldLeft(HeadlessImGui& imgui, schema::TaskSchema const& ta
         "a list typed then a click elsewhere: the block has it: " + select.parameters.dump());
 }
 
+/** @brief A block that an undo or a redo renames is the same block: still selected, with its settings still shown. */
+void KeepsTheBlockRenamed(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    Click(imgui, view, view.NodeCenter("dense_1"));
+    view.OpenSettings("dense_1");
+    Settle(imgui, view);
+    Retype(imgui, view, PanelTextField(imgui, view, 0), "body");
+    imgui.Press(view, ImGuiKey_Enter);
+    Settle(imgui, view);
+    Check(Wired(view, "input_1", "body"), "the block has another name: " + view.UnsavedChangesText());
+    imgui.Chord(view, ImGuiKey_Z);
+    Settle(imgui, view);
+    Check(Wired(view, "input_1", "dense_1") && view.SettingsNode() == "dense_1",
+        "undone, its settings are still shown: '" + view.SettingsNode() + "'");
+    imgui.Chord(view, ImGuiKey_Y);
+    Settle(imgui, view);
+    Check(Wired(view, "input_1", "body") && view.SettingsNode() == "body", "redone too: '" + view.SettingsNode() + "'");
+    imgui.Press(view, ImGuiKey_Delete);
+    Check(NodeCount(view) == 2 && !Wired(view, "input_1", "body"), "and Delete removes it: it is still selected");
+}
+
 /** @brief Without a middle button (a laptop), Shift and a drag of the background move the canvas; the blocks stay where they are saved. */
 void MovesTheCanvasWithShift(HeadlessImGui& imgui, schema::TaskSchema const& task)
 {
@@ -2045,6 +2068,7 @@ int main()
         KeepsTheSelection(imgui, blue);
         DeletesABlockJustDropped(imgui, blue);
         TakesTheTextOfAFieldLeft(imgui, blue);
+        KeepsTheBlockRenamed(imgui, blue);
         MovesTheCanvasWithShift(imgui, blue);
         ZoomsAboutTheMiddle(imgui, blue);
         OpensAtAReadableSize(imgui, blue);
