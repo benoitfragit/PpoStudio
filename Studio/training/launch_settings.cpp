@@ -7,6 +7,7 @@
 
 #include "ppokit/editor/recent_projects.hpp"
 #include "ppokit/runtime/team_diagnostics.hpp"
+#include "page_keys.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
@@ -248,6 +249,8 @@ void LaunchSettings::Draw(schema::Project const& project, std::vector<schema::Po
     KeepInViewport();
     // Escape in the window that adds a computer closes that window, not this panel with it.
     bool const focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows | ImGuiFocusedFlags_NoPopupHierarchy);
+    // In a field it gives the text back first.
+    bool const typing = ImGui::GetIO().WantTextInput;
     TitleText("Launch settings");
     HelpMark("For the launches of this window. Only explicit Save buttons write files.");
     // Done stays in view under the choices.
@@ -263,7 +266,7 @@ void LaunchSettings::Draw(schema::Project const& project, std::vector<schema::Po
     }
     ImGui::EndChild();
     ImGui::Spacing();
-    if (ImGui::Button("Done") || (focused && !ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
+    if (ImGui::Button("Done") || (focused && !typing && CancelPressed()))
         ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }

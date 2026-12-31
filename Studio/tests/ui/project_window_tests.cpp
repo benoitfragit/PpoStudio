@@ -5073,6 +5073,27 @@ void StopTimeoutIsTyped(std::filesystem::path const& folder)
     Frame(host);
 }
 
+/** @brief Escape in a field of the launch settings gives its text back; one more closes the panel, as everywhere. */
+void EscapeLeavesTheFieldFirst(std::filesystem::path const& folder)
+{
+    LaunchSettingsHost host;
+    host.project.root = folder;
+    host.settings.keepHistory = true;
+    int const every = host.settings.historyEvery;
+    Frame(host);
+    Click(host, host.buttonCenter);
+    Frame(host);
+    ImVec2 const field = FirstTextField(host);
+    Check(field.x > 0.F, "the launch settings have a field");
+    Retype(host, field, "25");
+    Check(host.settings.historyEvery == 25, "a number is typed");
+    Press(host, ImGuiKey_Escape);
+    Check(LaunchSettingsHost::Popup() != nullptr && host.settings.historyEvery == every,
+        "Escape gives the number back and keeps the panel: " + std::to_string(host.settings.historyEvery));
+    Press(host, ImGuiKey_Escape);
+    Check(ImGui::GetCurrentContext()->OpenPopupStack.empty(), "one more Escape closes the panel");
+}
+
 /** @brief The first change of a value and its Save move nothing on the Curriculum page: the field under the cursor stays there. */
 void TypingMovesNothing(std::filesystem::path const& folder)
 {
@@ -5251,6 +5272,7 @@ int Run()
     TypingMovesNothing(root / "typing_moves_nothing");
     LaunchPanelKeepsItsButton(folder);
     StopTimeoutIsTyped(folder);
+    EscapeLeavesTheFieldFirst(folder);
     NamesTheUnsavedCurriculum(root / "unsaved_curriculum");
     NoCheckBeforeTheBuild(root / "check_before_build");
 #if defined(PPOKIT_FLIGHT_ENVIRONMENT)
