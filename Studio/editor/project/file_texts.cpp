@@ -6,6 +6,7 @@
  */
 #include "ppokit/editor/file_texts.hpp"
 
+#include <cstdint>
 #include <fstream>
 #include <sstream>
 #include <system_error>
@@ -42,6 +43,15 @@ FileTexts JsonTextsOf(std::filesystem::path const& folder)
         }
     }
     return TextsOnDisk(files);
+}
+
+std::string FileStamp(std::filesystem::path const& file)
+{
+    std::error_code error;
+    auto const written = std::filesystem::last_write_time(file, error);
+    if (error) return "none";
+    std::uintmax_t const size = std::filesystem::file_size(file, error);
+    return std::to_string(written.time_since_epoch().count()) + " " + (error ? std::string("none") : std::to_string(size));
 }
 
 } // namespace ppokit::editor

@@ -34,6 +34,7 @@
 #include <stdexcept>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -68,6 +69,23 @@ void WriteText(fs::path const& file, std::string const& text)
     fs::create_directories(file.parent_path());
     std::ofstream(file, std::ios::binary) << text;
 }
+
+/** @brief Gives files the date they had: Windows counts in steps of 16 ms, so two writes may bear the same one. */
+class KeepDates final
+{
+public:
+    explicit KeepDates(std::vector<fs::path> const& files)
+    {
+        for (fs::path const& file : files) dates_.emplace_back(file, fs::last_write_time(file));
+    }
+    void Restore() const
+    {
+        for (auto const& [file, date] : dates_) fs::last_write_time(file, date);
+    }
+
+private:
+    std::vector<std::pair<fs::path, fs::file_time_type>> dates_;
+};
 
 /** @brief What every snapshot of these tests holds as its policy file. */
 constexpr char KeptPolicy[] = "policy";
@@ -650,6 +668,21 @@ void HistoryThenTimeline(fs::path const& root)
     Check(!page.view.Compared().has_value() || *page.view.Compared() < 4, "the comparison stays within the snapshots");
 }
 
+/** @brief A training started from a terminal keeps a snapshot at once after another: nothing but the files says so. */
+void TwoSnapshotsOfOneDate(fs::path const& root)
+{
+    fs::path const checkpoints = root / "one_date" / "checkpoints";
+    KeepHistory(checkpoints, {0, 5});
+    Page page(checkpoints);
+    std::string text = Frame(page);
+    Check(Has(text, "2 snapshots kept, from update 0 to update 5"), "the page shows the first snapshots: " + text);
+    KeepDates const dates({runtime::HistoryFolder(checkpoints), runtime::HistoryFolder(checkpoints) / runtime::HistoryIndexFile});
+    KeepHistory(checkpoints, {10});
+    dates.Restore();
+    text = Frame(page);
+    Check(Has(text, "3 snapshots kept, from update 0 to update 10"), "a snapshot kept within one step of the clock is seen: " + text);
+}
+
 /** @brief A policy of Pong, and the X-ray of its decisions: paddle_x takes `paddle`, ball_vy is 1 or -1, the rest is 0. */
 void WritePongRecording(schema::Project const& project, fs::path const& policy, fs::path const& file,
     std::vector<float> const& paddle)
@@ -734,7 +767,10 @@ void TryAnotherInput(fs::path const& root)
             "the viewer gets the six options: " + Joined(arguments));
     }
     // The history kept another policy for this update since: the recording is not its own any more.
-    WriteText(runtime::HistorySnapshotFolder(checkpoints, 0) / runtime::HistoryPolicyFile, "another policy");
+    fs::path const kept = runtime::HistorySnapshotFolder(checkpoints, 0) / runtime::HistoryPolicyFile;
+    KeepDates const dates({kept});
+    WriteText(kept, "another policy");
+    dates.Restore();
     text = Frame(page);
     Check(Has(text, "holds another policy"), "a policy that is not the one recorded is refused: " + text);
 
@@ -766,6 +802,7 @@ int Run()
     Models(root);
     EmptyProject(root);
     HistoryThenTimeline(root);
+    TwoSnapshotsOfOneDate(root);
     TryAnotherInput(root);
     fs::remove_all(root);
     ImGui::DestroyContext();

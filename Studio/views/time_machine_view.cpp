@@ -9,6 +9,7 @@
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/editor/file_texts.hpp"
 #include "ppokit/editor/settings_layout.hpp"
 #include "ppokit/editor/number_text.hpp"
 #include "ppokit/runtime/history.hpp"
@@ -186,14 +187,6 @@ bool HasReplay(editor::Timeline const& timeline, std::size_t index)
     return index < timeline.snapshots.size() && !timeline.snapshots[index].replay.empty();
 }
 
-/** @brief Date of a file as a number; 0 when it does not exist. */
-long long FileDate(fs::path const& file)
-{
-    std::error_code error;
-    fs::file_time_type const time = fs::last_write_time(file, error);
-    return error ? 0 : static_cast<long long>(time.time_since_epoch().count());
-}
-
 /** @brief Middle of the item drawn last. */
 ImVec2 LastItemCenter()
 {
@@ -362,14 +355,13 @@ void TimeMachineView::ChooseSuite(std::string const& suite)
 
 std::string TimeMachineView::FilesStamp() const
 {
-    std::string stamp = std::to_string(FileDate(runtime::HistoryFolder(checkpoints_) / runtime::HistoryIndexFile))
-        + " " + std::to_string(FileDate(runtime::HistoryFolder(checkpoints_)));
+    std::string stamp = editor::FileStamp(runtime::HistoryFolder(checkpoints_) / runtime::HistoryIndexFile) + " "
+        + editor::FileStamp(runtime::HistoryFolder(checkpoints_));
     std::error_code error;
     for (fs::directory_iterator entry(checkpoints_ / runtime::TimelineFolderName, error), end; !error && entry != end;
         entry.increment(error))
     {
-        stamp += " " + entry->path().filename().u8string() + ":"
-            + std::to_string(FileDate(entry->path() / runtime::TimelineFile));
+        stamp += " " + entry->path().filename().u8string() + ":" + editor::FileStamp(entry->path() / runtime::TimelineFile);
     }
     return stamp;
 }

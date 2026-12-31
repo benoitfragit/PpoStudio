@@ -9,6 +9,7 @@
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/editor/file_texts.hpp"
 #include "ppokit/editor/number_text.hpp"
 
 #include <algorithm>
@@ -31,14 +32,6 @@ constexpr int RangeDigits = 3;
 std::string Exact(float value)
 {
     return editor::GeneralText(value, std::numeric_limits<float>::max_digits10);
-}
-
-/** @brief The path and the date of a file: another text when the file was written again. */
-std::string Stamp(fs::path const& file)
-{
-    std::error_code error;
-    auto const time = fs::last_write_time(file, error);
-    return file.u8string() + "|" + (error ? std::string("none") : std::to_string(time.time_since_epoch().count())) + "\n";
 }
 
 } // namespace
@@ -74,7 +67,7 @@ tools::ShiftInputs const* InputShiftPanel::Read(
     std::string stamp;
     for (fs::path const& file : {recording, policy, project.Task(), project.Network(), project.Training()})
     {
-        stamp += Stamp(file);
+        stamp += file.u8string() + "|" + editor::FileStamp(file) + "\n";
     }
     Reading& reading = readings_[recording];
     if (reading.stamp == stamp)
