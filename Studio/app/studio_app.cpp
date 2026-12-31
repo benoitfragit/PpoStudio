@@ -152,6 +152,7 @@ void StudioApp::Draw()
     if (!project_)
     {
         start_.Draw();
+        CloseMenuOnEscape();
         if (std::optional<StartChoice> const choice = start_.TakeChoice())
         {
             if (choice->kind == StartChoice::Kind::Open)
@@ -231,7 +232,7 @@ void StudioApp::DrawUnsavedQuestion()
     bool const quitting = pending_ == Pending::Quit;
     bool done = false;
     bool leave = false;
-    if (ImGui::Button("Cancel"))
+    if (ImGui::Button("Cancel") || CancelPressed())
     {
         done = true;
     }
@@ -244,7 +245,9 @@ void StudioApp::DrawUnsavedQuestion()
     }
     ItemTooltip("Leave without writing the changes.");
     ImGui::SameLine();
-    if (AccentButton("Save"))
+    bool const save = AccentButton("Save");
+    ImGui::SetItemDefaultFocus();
+    if (save || (!done && AnswerPressed()))
     {
         done = true;
         leave = project_->SaveAll();

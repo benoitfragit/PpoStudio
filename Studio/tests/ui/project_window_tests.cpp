@@ -4645,6 +4645,123 @@ void ControlSSavesTheCurriculum(std::filesystem::path const& folder)
     Check(ReadText(file) == written, "nothing is written while a program runs");
 }
 
+/** @brief The text of the frame, menus and questions included. */
+std::string Shown(studio::ProjectWindow& window)
+{
+    std::string text;
+    Frame(window, &text);
+    return text;
+}
+
+/** @brief Escape closes the menus, the lists and the questions, and changes nothing; Enter answers a question with its main button. */
+void EscapeCancelsAndEnterAnswers(std::filesystem::path const& into)
+{
+    using Section = studio::ProjectWindow::Section;
+    auto const has = [](std::string const& text, char const* part) { return text.find(part) != std::string::npos; };
+    auto const menuOpen = [] { return ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel); };
+    std::filesystem::path const folder = CopyReach(into);
+    {
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        window.Show(Section::Curriculum);
+        Frame(window);
+        Frame(window);
+        studio::ScenarioView& view = window.Scenario();
+        std::size_t const stages = view.CurriculumStageCount();
+        ImVec2 const more = FindItem(window, "More actions");
+        Click(window, more);
+        Check(has(Shown(window), "Rename"), "the menu of the stage is open");
+        Press(window, ImGuiKey_Escape);
+        Check(!has(Shown(window), "Rename"), "Escape closes the menu of a stage");
+
+        // Its entries, one under the other, from the top of the menu.
+        auto const choose = [&](char const* entry) {
+            Click(window, more);
+            for (ImGuiWindow const* popup : ImGui::GetCurrentContext()->Windows)
+            {
+                if (!popup->Active || (popup->Flags & ImGuiWindowFlags_Popup) == 0) continue;
+                ImGuiID const wanted = ImHashStr(entry, 0, popup->ID);
+                for (float y = popup->Pos.y + 2.F; y < popup->Pos.y + popup->Size.y; y += 4.F)
+                {
+                    ImVec2 const point(popup->Pos.x + popup->Size.x * 0.5F, y);
+                    ImGui::GetIO().AddMousePosEvent(point.x, point.y);
+                    Frame(window);
+                    if (ImGui::GetCurrentContext()->HoveredId != wanted) continue;
+                    Click(window, point);
+                    return;
+                }
+            }
+            Check(false, std::string("the menu has the entry ") + entry);
+        };
+        choose("Rename");
+        Check(has(Shown(window), "Apply name"), "Rename asks for the name");
+        for (char const letter : {'x', 'y'})
+        {
+            ImGui::GetIO().AddInputCharacter(static_cast<unsigned int>(letter));
+            Frame(window);
+        }
+        Press(window, ImGuiKey_Escape);
+        Check(!has(Shown(window), "Apply name") && !window.Unsaved(), "one Escape gives the new name up, even from its field");
+
+        choose("Remove");
+        Check(has(Shown(window), "and its rehearsal weights?"), "Remove asks first");
+        Press(window, ImGuiKey_Escape);
+        Check(!has(Shown(window), "and its rehearsal weights?") && view.CurriculumStageCount() == stages, "Escape keeps the stage");
+        choose("Remove");
+        Press(window, ImGuiKey_Enter);
+        Check(!has(Shown(window), "and its rehearsal weights?") && view.CurriculumStageCount() + 1 == stages, "Enter removes it");
+        view.Reload();
+    }
+    {
+        // On the Network page Escape takes one thing at a time: the menu or the list, then the panel.
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        window.Show(Section::Network);
+        for (int frame = 0; frame < 6; ++frame) Frame(window);
+        studio::GraphEditorView& network = *window.Network();
+        std::string block;
+        for (auto const& node : network.Document().At(editor::Network::Actor).nodes)
+            if (block.empty() && node.parameters.contains("activation")) block = node.name;
+        network.OpenSettings(block);
+        for (int frame = 0; frame < 6; ++frame) Frame(window);
+        ImVec2 const title = network.NodeCenter(block);
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddMousePosEvent(title.x, title.y);
+        Frame(window);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        Frame(window);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        Frame(window);
+        Check(menuOpen(), "a right click on a block opens its menu");
+        Press(window, ImGuiKey_Escape);
+        Check(!menuOpen() && network.SettingsNode() == block, "Escape closes the menu of the block, not the settings behind it");
+        ImVec2 const list = FindItem(window, "Activation");
+        Check(list.x > 0.F, "the settings have a list");
+        Click(window, list);
+        Check(menuOpen(), "the list is open");
+        Press(window, ImGuiKey_Escape);
+        Check(!menuOpen() && network.SettingsNode() == block && !network.Dirty(), "Escape closes the list and chooses nothing");
+        Press(window, ImGuiKey_Escape);
+        Check(network.SettingsNode().empty(), "the next Escape closes the settings");
+    }
+    // The question asked before leaving.
+    studio::StudioApp app(into / "recent.json", {RunnerProgram()});
+    app.OpenProject(folder);
+    Frame(app);
+    Frame(app);
+    std::string const saved = ReadText(folder / "network.json");
+    app.Project()->Network()->DropBlock("MLP", ImVec2(300.F, 420.F));
+    Check(!app.RequestQuit(), "a change to save is asked about");
+    Frame(app);
+    Check(has(AppFrame(app), "[ Discard ]"), "the question is shown");
+    Press(app, ImGuiKey_Escape);
+    Check(!has(AppFrame(app), "[ Discard ]") && !app.QuitConfirmed() && app.Project()->Unsaved() && ReadText(folder / "network.json") == saved,
+        "Escape stays in the project, as Cancel does");
+    Check(!app.RequestQuit(), "asked again");
+    Frame(app);
+    Frame(app);
+    Press(app, ImGuiKey_Enter);
+    Check(app.QuitConfirmed() && ReadText(folder / "network.json").find("mlp_") != std::string::npos, "Enter saves and leaves, as Save does");
+}
+
 int Run()
 {
     ImGui::CreateContext();
@@ -4741,6 +4858,7 @@ int Run()
     LeavingAsksAboutTheNetwork(root / "leaving");
     ClosingTakesTheValueBeingTyped(root / "closing_while_typing");
     ControlSSavesTheCurriculum(root / "control_s");
+    EscapeCancelsAndEnterAnswers(root / "escape_and_enter");
 #if defined(PPOKIT_FLIGHT_ENVIRONMENT)
     FlightScenarioEditing(root / "flight_editor");
 #endif

@@ -60,4 +60,42 @@ bool SavePressed()
     return false;
 }
 
+bool CancelPressed()
+{
+    ImGuiContext const& context = *ImGui::GetCurrentContext();
+    bool const listOpen = context.OpenPopupStack.Size > context.BeginPopupStack.Size;
+    return !listOpen && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+}
+
+bool AnswerPressed()
+{
+    // The key that opened the question does not answer it.
+    if (ImGui::IsWindowAppearing() || ImGui::GetIO().NavVisible)
+    {
+        return false;
+    }
+    return ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
+}
+
+void CloseMenuOnEscape()
+{
+    ImGuiContext const& context = *ImGui::GetCurrentContext();
+    // One key closes one thing: nothing more when the menu that was open is already gone.
+    static int openBefore = 0;
+    int const open = context.OpenPopupStack.Size;
+    bool const same = std::exchange(openBefore, open) == open;
+    bool const navigated = (context.IO.ConfigFlags & ImGuiConfigFlags_NavEnableKeyboard) != 0;
+    // A field of the menu takes the key first: it gives up what was typed.
+    if (open == 0 || !same || navigated || context.IO.WantTextInput || !ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+    {
+        return;
+    }
+    ImGuiWindow const* const top = context.OpenPopupStack.back().Window;
+    if (top != nullptr && (top->Flags & ImGuiWindowFlags_Modal) == 0)
+    {
+        ImGui::ClosePopupToLevel(open - 1, true);
+        openBefore = open - 1;
+    }
+}
+
 } // namespace ppokit::studio

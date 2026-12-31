@@ -3,6 +3,7 @@
 #include "scenario_view.hpp"
 
 #include "ppokit/runtime/curriculum_draft.hpp"
+#include "page_keys.hpp"
 #include "studio_theme.hpp"
 
 #include <algorithm>
@@ -143,9 +144,9 @@ void ScenarioView::DrawStageTools(std::size_t index)
     {
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         bool const enter = ImGui::InputText("Name", stageName_.data(), stageName_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
-        if ((ImGui::Button("Apply name") || enter) && ChangeStage(StageEdit::Rename, index, stageName_.data()))
+        if ((ImGui::Button("Apply name") || enter || AnswerPressed()) && ChangeStage(StageEdit::Rename, index, stageName_.data()))
             ImGui::CloseCurrentPopup();
-        if (Button("Cancel")) ImGui::CloseCurrentPopup();
+        if (Button("Cancel") || CancelPressed()) ImGui::CloseCurrentPopup();
         if (statusIsError_ && !status_.empty()) ImGui::TextWrapped("%s", status_.c_str());
         ImGui::EndPopup();
     }
@@ -155,7 +156,7 @@ void ScenarioView::DrawStageTools(std::size_t index)
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 22.F);
         ImGui::Text("Remove '%s' and its rehearsal weights?", externalPlan_->stages[index].name.c_str());
         ImGui::PopTextWrapPos();
-        if (ImGui::Button("Remove stage"))
+        if (ImGui::Button("Remove stage") || AnswerPressed())
         {
             ChangeStage(StageEdit::Remove, index);
             ImGui::CloseCurrentPopup();

@@ -9,6 +9,7 @@
 #include "assistant_xray.hpp"
 #include "studio_icons.hpp"
 #include "open_file.hpp"
+#include "page_keys.hpp"
 #include "studio_theme.hpp"
 #include "task_header.hpp"
 #include "view_layout.hpp"
@@ -2282,6 +2283,7 @@ void ProjectWindow::Draw()
             && std::filesystem::path(schema::CommandExecutable(project_, schema::ProjectCommand::Inference)).stem() == "ppokit-run";
         if (!exportPanel_->Draw(canSelect ? &launchSettings_ : nullptr, lastOnnxExport_)) exportPanel_.reset();
     }
+    CloseMenuOnEscape();
 }
 
 bool ProjectWindow::PlayerFits() const
@@ -3826,14 +3828,16 @@ void ProjectWindow::DrawActionMapConfirmation()
     if (!CompiledEnvironment().empty()) ImGui::TextWrapped("Rebuild the environment before running the project.");
     DrawTaskModelImpact(project_);
     ImGui::Separator();
-    if (ImGui::Button("Change"))
+    bool const change = ImGui::Button("Change");
+    ImGui::SetItemDefaultFocus();
+    if (change || AnswerPressed())
     {
         ChangeActionMap(actionMapGroups_, actionMap_);
         actionMapSource_.clear();
         ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine();
-    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+    if (ImGui::Button("Cancel") || CancelPressed())
     {
         actionMapSource_.clear();
         ImGui::CloseCurrentPopup();
