@@ -184,10 +184,11 @@ def a_program_that_hangs(shared, folder, project):
     log = folder / "hangs.log"
     with open(log, "w", encoding="utf-8") as output:
         sweep = subprocess.Popen([runner, "sweep", "--project", project, "--spec", folder / "hangs.json", "--computers"],
-                                 env=dict(shared.environment, PPOKIT_COMPUTERS_SILENCE="2"), stdout=output, stderr=subprocess.STDOUT)
+                                 env=dict(shared.environment, PPOKIT_COMPUTERS_SILENCE="3"), stdout=output, stderr=subprocess.STDOUT)
     try:
         await_that(lambda: "on PC-Salon" in log.read_text(encoding="utf-8"), "PC-Salon has a trial")
-        for program in programs(folder / "PC-Salon"):
+        # Its computer says so a little before the program is there.
+        for program in await_that(lambda: programs(folder / "PC-Salon"), "the program of PC-Salon runs"):
             os.kill(program, signal.SIGSTOP)
         code = sweep.wait(timeout=90)
     except subprocess.TimeoutExpired:
@@ -196,7 +197,7 @@ def a_program_that_hangs(shared, folder, project):
         sweep.kill()
         sweep.wait()
     text = log.read_text(encoding="utf-8")
-    check(code == 0 and "PC-Salon carries out no other trial" in text and "it has said nothing for 2 s" in text, text)
+    check(code == 0 and "PC-Salon carries out no other trial" in text and "it has said nothing for 3 s" in text, text)
     check("PC-Bureau carries out no other trial" not in text and "on PC-Bureau" in text, "a trial longer than that is no silence:\n" + text)
     expected, given = results(folder / "alone.sweep"), results(folder / "hangs.sweep")
     check(expected == given and len(given) == 5, "the trials given back give the same results")

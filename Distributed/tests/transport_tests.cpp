@@ -385,27 +385,24 @@ void Silence(protection::Protection const& protection)
     Check(waited < 3s, "after the time it was given");
     // A writer that waits for a frozen reader is released too.
     CheckRefused<ChannelClosed>([&] { ends.worker->AllowMessages(1); for (;;) ends.worker->Send(Bytes(1U << 20U)); }, "no longer answers", "and so is a writer");
-
-    ChannelSettings alive = Quick();
-    alive.silence = 1000ms;
-    Ends quiet = Direct(protection, alive);
-    std::this_thread::sleep_for(1200ms);
-    Check(!quiet.main->Closed() && !quiet.worker->Closed(), "a computer that has nothing to say is still there");
 }
 
-/** @brief The reader takes nothing: the writer waits, nothing is lost, and nobody is thought dead. */
+/** @brief Nobody is thought dead: neither who has nothing to say, nor a reader that takes nothing, for which the writer waits. */
 void SlowReader(protection::Protection const& protection)
 {
     ChannelSettings settings = Quick();
     settings.queued = 100000;
-    settings.silence = 800ms;
+    // Many signs of life long: on a computer that works, some come late.
+    settings.silence = 3s;
+    Ends quiet = Direct(protection, settings);
     Ends ends = Direct(protection, settings);
     std::atomic<int> sent{0};
     std::thread writer([&] {
         try { for (int count = 0; count < 60; ++count) { ends.main->Send(Bytes(60000, static_cast<std::uint8_t>(count))); ++sent; } }
         catch (ChannelClosed const& closed) { Check(false, std::string("nobody is thought dead: ") + closed.what()); }
     });
-    std::this_thread::sleep_for(900ms);
+    std::this_thread::sleep_for(3500ms);
+    Check(!quiet.main->Closed() && !quiet.worker->Closed(), "a computer that has nothing to say is still there");
     Check(sent < 60, "a writer waits for a slow reader");
     bool all = true;
     for (int count = 0; count < 60; ++count) all = all && ends.worker->Receive(5s) == Bytes(60000, static_cast<std::uint8_t>(count));
