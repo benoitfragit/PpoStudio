@@ -8,8 +8,9 @@
  * ones and the m.rate / m.mean of the task's episode metrics), and, optionally, a rhythm
  * during training and the criteria that rank the BEST policy. Each suite is checked by the
  * parser of ppokit-run itself (eval::ParseEvaluationSuite), so the studio never saves a
- * suite that training would refuse. Saving writes eval/<name>.json and removes the file
- * of a suite deleted or renamed in the editor.
+ * suite that training would refuse. Saving writes a suite back into the file it was read
+ * from, whatever its name. A new suite, or one renamed in the editor, goes to
+ * eval/<suite>.json, and the file of a suite deleted or renamed in the editor is removed.
  */
 #pragma once
 
@@ -66,6 +67,15 @@ struct EditableSuite final
     /** @brief Further conditions for the training to be finished (train --until-passed). */
     std::vector<EditableGate> goal;
     std::vector<EditableRank> ranking;
+    /** @brief What the project holds of it: the file in eval/, and the name and the text it has there. */
+    struct OnDisk final
+    {
+        /** @brief Empty for a suite that was never saved. */
+        std::filesystem::path file;
+        std::string name;
+        std::string text;
+    };
+    OnDisk onDisk;
 
     /** @brief The seeds of a campaign. */
     std::vector<std::uint32_t> Seeds() const;
@@ -109,9 +119,10 @@ public:
     /** @brief Whether another program changed, added or removed a suite file since the last load or save. */
     bool ChangedOnDisk() const { return JsonTextsOf(folder_) != onDisk_; }
     /**
-     * @brief Writes every suite and removes the files of the suites that are gone.
-     * @return False, with the reason in `error`, when a suite is invalid, two share a name or
-     *         the files ChangedOnDisk; nothing is written then.
+     * @brief Writes the suites that changed and removes the files of the suites that are gone.
+     * @return False, with the reason in `error`: a suite is invalid, two share a name or the files
+     *         ChangedOnDisk (nothing is written then), or a file cannot be written or removed (the
+     *         next Save goes on).
      */
     bool Save(std::string& error);
     /**
@@ -122,6 +133,8 @@ public:
 
 private:
     void Load();
+    /** @brief The file of each suite: the one it has while it keeps its name, else a free one after its name. */
+    std::vector<std::filesystem::path> FilesToSave() const;
     /** @brief The suites as their file texts, by name, for Dirty. */
     std::vector<std::string> Snapshot() const;
     std::string FreeName(std::string const& stem) const;

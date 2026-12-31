@@ -30,6 +30,11 @@ add_executable(PPOKitCurriculumDocumentTests editor/documents/curriculum_documen
 target_link_libraries(PPOKitCurriculumDocumentTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitCurriculumDocumentTests COMMAND PPOKitCurriculumDocumentTests)
 
+# The files of the evaluation suites: what a save writes, renames and removes.
+add_executable(PPOKitEvaluationDocumentTests editor/documents/evaluation_document_tests.cpp)
+target_link_libraries(PPOKitEvaluationDocumentTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitEvaluationDocumentTests COMMAND PPOKitEvaluationDocumentTests)
+
 add_executable(PPOKitRunSeriesTests editor/analysis/run_series_tests.cpp)
 target_link_libraries(PPOKitRunSeriesTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitRunSeriesTests COMMAND PPOKitRunSeriesTests)
