@@ -211,7 +211,7 @@ constexpr std::size_t NumberTextSize = 64;
 
 /** @brief Title bar of a block the validation points at: a dark amber, readable under light text. */
 constexpr ImU32 FaultColor = IM_COL32(122, 96, 48, 255);
-constexpr ImU32 FaultHoveredColor = IM_COL32(146, 116, 60, 255);
+constexpr ImU32 FaultHoveredColor = IM_COL32(134, 106, 54, 255);
 
 /** @brief Text of a fault, in the amber of "to fix". */
 ImVec4 FaultText() noexcept
@@ -1204,18 +1204,21 @@ void GraphEditorView::DrawNode(std::size_t index)
     ImNodes::BeginNodeTitleBar();
     ImGui::TextUnformatted(node.name.c_str());
     component::ComponentRef const* const component = info == nullptr ? FindComponent(node.type) : nullptr;
+    // Muted text cannot be read on the amber of a fault.
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(faulty ? ImGuiCol_Text : ImGuiCol_TextDisabled));
     if (info != nullptr)
     {
-        ImGui::TextDisabled("%s", info->title);
+        ImGui::TextUnformatted(info->title);
     }
     else if (component != nullptr)
     {
-        ImGui::TextDisabled("component %s", component->Id().c_str());
+        ImGui::Text("component %s", component->Id().c_str());
     }
     else
     {
-        ImGui::TextDisabled("unknown: %s", node.type.c_str());
+        ImGui::Text("unknown: %s", node.type.c_str());
     }
+    ImGui::PopStyleColor();
     ImNodes::EndNodeTitleBar();
     pins_.titles[index] = ItemCenter();
 

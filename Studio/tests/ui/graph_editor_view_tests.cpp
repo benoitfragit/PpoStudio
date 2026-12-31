@@ -8,11 +8,14 @@
  *        the inspector (convolution counts, layers and width, mask fill, log-std bounds).
  */
 #include "graph_editor_view.hpp"
+#include "studio_theme.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <imnodes.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -1866,6 +1869,87 @@ void OpensAtAReadableSize(HeadlessImGui& imgui, schema::TaskSchema const& task)
     Check(view.Zoom() < 0.6F && end.x < ImGui::GetIO().DisplaySize.x, "Fit shows the whole network: " + std::to_string(view.Zoom()));
 }
 
+/** @brief Relative luminance of an opaque color, as WCAG 2 defines it. */
+float Luminance(ImU32 color)
+{
+    auto const linear = [](float value) {
+        return value <= 0.04045F ? value / 12.92F : std::pow((value + 0.055F) / 1.055F, 2.4F);
+    };
+    ImVec4 const channels = ImGui::ColorConvertU32ToFloat4(color);
+    return 0.2126F * linear(channels.x) + 0.7152F * linear(channels.y) + 0.0722F * linear(channels.z);
+}
+
+/** @brief The triangle of `list` that starts at `index` of its indices. */
+std::array<ImDrawVert, 3> TriangleAt(ImDrawList const& list, int index)
+{
+    return {list.VtxBuffer[list.IdxBuffer[index]], list.VtxBuffer[list.IdxBuffer[index + 1]],
+        list.VtxBuffer[list.IdxBuffer[index + 2]]};
+}
+
+/** @brief The color that the first `count` indices of `list` filled under `point`; 0 for none. */
+ImU32 FilledUnder(ImDrawList const& list, int count, ImVec2 point)
+{
+    ImVec2 const solid = ImGui::GetIO().Fonts->TexUvWhitePixel;
+    ImU32 color = 0;
+    for (int index = 0; index < count; index += 3)
+    {
+        auto const [a, b, c] = TriangleAt(list, index);
+        if (a.uv.x == solid.x && a.uv.y == solid.y && ImTriangleContainsPoint(a.pos, b.pos, c.pos, point)) color = a.col;
+    }
+    return color;
+}
+
+/** @brief Lowest contrast (1 to 21) between the title bar under `center` and the letters written on it; 0 without letters. */
+float TitleContrast(ImVec2 center)
+{
+    float lowest = 0.F;
+    for (ImDrawList const* const list : ImGui::GetDrawData()->CmdLists)
+    {
+        ImU32 const title = FilledUnder(*list, list->IdxBuffer.Size, center);
+        for (int index = 0; title != 0 && index < list->IdxBuffer.Size; index += 3)
+        {
+            // Only a letter reads its picture over some height: a line keeps one row of it, a filled shape one point.
+            auto const [a, b, c] = TriangleAt(*list, index);
+            if (a.uv.y == c.uv.y || std::abs(a.pos.y - center.y) > 20.F) continue;
+            if (FilledUnder(*list, index, a.pos) != title) continue;
+            float const letter = Luminance(a.col) + 0.05F;
+            float const behind = Luminance(title) + 0.05F;
+            float const contrast = std::max(letter, behind) / std::min(letter, behind);
+            lowest = lowest == 0.F ? contrast : std::min(lowest, contrast);
+        }
+    }
+    return lowest;
+}
+
+/** @brief The name and the kind of a block are read on its title: selected or not, faulty or not. */
+void TitlesAreReadable(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    constexpr float Readable = 4.5F;
+    ImGuiStyle const plain = ImGui::GetStyle();
+    ImNodesStyle const plainNodes = ImNodes::GetStyle();
+    studio::ApplyStudioTheme();
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    std::string const faulty = view.LastValidation().node;
+    Check(faulty == "input_1", "one of the blocks is to fix: " + view.ValidationText());
+    for (std::string const& name : {std::string("dense_1"), faulty})
+    {
+        std::string const what = name == faulty ? "a block to fix" : "a block";
+        ImVec2 const center = view.NodeCenter(name);
+        float const rest = TitleContrast(center);
+        Check(rest >= Readable, "the title of " + what + " is readable: " + std::to_string(rest));
+        ImGui::GetIO().AddMousePosEvent(center.x, center.y);
+        Settle(imgui, view);
+        float const hovered = TitleContrast(center);
+        Check(hovered >= Readable, "also under the pointer: " + std::to_string(hovered));
+        Click(imgui, view, center);
+        float const selected = TitleContrast(center);
+        Check(selected >= Readable, "also when it is selected: " + std::to_string(selected));
+    }
+    ImGui::GetStyle() = plain;
+    ImNodes::GetStyle() = plainNodes;
+}
+
 } // namespace
 
 #ifdef PPOKIT_TEST_COMPONENTS
@@ -1933,6 +2017,7 @@ int main()
         MovesTheCanvasWithShift(imgui, blue);
         ZoomsAboutTheMiddle(imgui, blue);
         OpensAtAReadableSize(imgui, blue);
+        TitlesAreReadable(imgui, blue);
 #ifdef PPOKIT_TEST_COMPONENTS
         DrawsComponents(imgui);
 #endif

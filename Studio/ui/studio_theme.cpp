@@ -170,8 +170,9 @@ void StyleImNodes()
     colors[ImNodesCol_NodeOutline] = IM_COL32(86, 102, 126, 90);
     colors[ImNodesCol_TitleBar] = IM_COL32(43, 55, 69, 255);
     colors[ImNodesCol_TitleBarHovered] = IM_COL32(55, 70, 86, 255);
+    // Dark enough for the light name and the muted kind written on it.
     colors[ImNodesCol_TitleBarSelected] = ImGui::ColorConvertFloat4ToU32(
-        ImVec4(PrimaryAccent.x * 0.7F, PrimaryAccent.y * 0.7F, PrimaryAccent.z * 0.7F, 1.F));
+        ImVec4(PrimaryAccent.x * 0.4F, PrimaryAccent.y * 0.4F, PrimaryAccent.z * 0.4F, 1.F));
     colors[ImNodesCol_Link] = ImGui::ColorConvertFloat4ToU32(
         ImVec4(PrimaryAccent.x, PrimaryAccent.y, PrimaryAccent.z, 0.75F));
     colors[ImNodesCol_LinkHovered] = ImGui::ColorConvertFloat4ToU32(PrimaryAccent);
