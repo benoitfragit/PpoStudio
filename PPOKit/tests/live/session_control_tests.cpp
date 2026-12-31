@@ -14,6 +14,12 @@
 #include <stdexcept>
 #include <thread>
 
+#if !defined(_WIN32)
+#include <csignal>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 namespace
 {
 using namespace ppokit;
@@ -228,6 +234,47 @@ void CheckPauseWithoutTicks()
         "a destroyed supervisor left the run paused");
     worker.Finish();
 }
+
+#if !defined(_WIN32)
+/**
+ * @brief A computer that sleeps stops the supervisor and the run together: the pause still holds when they wake up.
+ * @details A process that holds both is stopped for longer than the silence that ends a pause.
+ */
+void CheckPauseAcrossSleep()
+{
+    pid_t const asleep = fork();
+    if (asleep == 0)
+    {
+        try
+        {
+            ipc::Supervisor host;
+            ipc::Worker worker(host.Endpoint(), false);
+            Await(host, [&] { return host.Connected(); });
+            host.Request(ipc::Command::Pause);
+            Await(host, [&] { return CommandIs(host, ipc::Command::Pause, ipc::CommandState::Received); });
+            auto continuation = std::async(std::launch::async, [&] { return worker.Continue(); });
+            Await(host, [&] { return CommandIs(host, ipc::Command::Pause, ipc::CommandState::Applied); });
+            std::raise(SIGSTOP);
+            // The run wakes up a little before its supervisor.
+            std::this_thread::sleep_for(200ms);
+            auto const awake = std::chrono::steady_clock::now() + 1s;
+            Await(host, [&] { return std::chrono::steady_clock::now() >= awake; });
+            _exit(continuation.wait_for(0s) == std::future_status::timeout ? 0 : 1);
+        }
+        catch (std::exception const &)
+        {
+            _exit(2);
+        }
+    }
+    int status = 0;
+    Check(asleep > 0 && waitpid(asleep, &status, WUNTRACED) == asleep && WIFSTOPPED(status), "cannot stop the process");
+    std::this_thread::sleep_for(4s);
+    kill(asleep, SIGCONT);
+    Check(waitpid(asleep, &status, 0) == asleep && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+        "a paused run went on after a sleep of the computer");
+}
+#endif
+
 void CheckTerminalError()
 {
     ipc::Supervisor supervisor;
@@ -250,6 +297,9 @@ int main()
         CheckWatchedEnvironment();
         CheckReconnectDuringStates();
         CheckPauseWithoutTicks();
+#if !defined(_WIN32)
+        CheckPauseAcrossSleep();
+#endif
         CheckTerminalError();
     }
     catch (std::exception const &error)

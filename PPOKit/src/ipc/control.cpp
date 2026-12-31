@@ -31,6 +31,8 @@ constexpr auto TickInterval = 10ms;
 constexpr auto Retry = 120ms;
 constexpr auto Heartbeat = 250ms;
 constexpr auto Silence = 3s;
+/** @brief What one turn of the worker adds to a silence at most: a computer that slept woke its supervisor up too. */
+constexpr auto LongestTurn = 1s;
 constexpr auto CommandDeadline = 10s;
 constexpr std::uint32_t Magic = 0x50504B43; // PPKC
 enum class Type : std::uint16_t
@@ -456,7 +458,9 @@ struct Worker::Impl
     std::uint64_t sequence = 0, lastCommand = 0;
     Frame reply;
     bool handshake = false, waitingForWeights = false;
-    Clock::time_point lastSeen{}, lastSend{};
+    /** @brief Time without a word from the supervisor, as Loop() lived it. */
+    Clock::duration silence{};
+    Clock::time_point turn = Clock::now(), lastSend{};
     std::thread thread;
 
     Impl(std::string const &endpoint, bool train)
@@ -487,7 +491,7 @@ struct Worker::Impl
             handshake = true;
         if (!handshake)
             return;
-        lastSeen = Clock::now();
+        silence = {};
         bool const command =
             (frame.type >= Type::Pause && frame.type <= Type::SetRewards) || frame.type == Type::Observe;
         if (!command)
@@ -586,7 +590,9 @@ struct Worker::Impl
         {
             socket.Drain(address.session, [&](std::uint16_t from, Frame const &f) { Read(from, f); });
             auto const now = Clock::now();
-            if (handshake && now - lastSeen >= Silence)
+            silence += std::min<Clock::duration>(now - turn, LongestTurn);
+            turn = now;
+            if (handshake && silence >= Silence)
             {
                 handshake = false;
                 // A detached observer must not leave an autonomous job permanently paused.
