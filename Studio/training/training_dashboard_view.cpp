@@ -382,6 +382,13 @@ std::string TrainingDashboardView::Subtitle() const
     return "Update " + std::to_string(updates) + " \xC2\xB7 trained " + editor::FormatDuration(elapsed);
 }
 
+void TrainingDashboardView::FollowJournal()
+{
+    if (!follow_ || ++framesSinceRefresh_ < FollowInterval) return;
+    framesSinceRefresh_ = 0;
+    Refresh();
+}
+
 std::optional<std::string> TrainingDashboardView::TakeSettingRequest()
 {
     std::optional<std::string> request = std::move(settingRequest_);
@@ -392,11 +399,7 @@ std::optional<std::string> TrainingDashboardView::TakeSettingRequest()
 void TrainingDashboardView::Draw(std::string const& where, std::string const& stage)
 {
     PollSupervisor();
-    if (follow_ && ++framesSinceRefresh_ >= FollowInterval)
-    {
-        framesSinceRefresh_ = 0;
-        Refresh();
-    }
+    FollowJournal();
     std::error_code error;
     if (!log_ && !std::filesystem::exists(path_, error))
     {

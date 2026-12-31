@@ -3119,6 +3119,37 @@ void StopTraining(std::filesystem::path const& folder, std::vector<std::filesyst
         "Stop ends training after an update, with a checkpoint: " + window.Status());
 }
 
+/** @brief A minimised window draws nothing: the end of its run, its journal and a close asked meanwhile are followed all the same. */
+void MinimisedWindow(std::filesystem::path const& folder, std::vector<std::filesystem::path> const& programs)
+{
+    schema::Project project = schema::LoadProject(CopyReach(folder));
+    project.externalCurriculum.clear();
+    schema::SaveProject(project);
+    studio::StudioApp app(folder / "recent.txt", programs);
+    Check(app.OpenProject(folder), "a project opens before the window is minimised");
+    Frame(app);
+    studio::ProjectWindow& window = *app.Project();
+    auto const followUntil = [&](std::function<bool()> const& done) {
+        for (int turn = 0; turn < 6000 && !done(); ++turn)
+        {
+            app.Follow();
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return done();
+    };
+    Check(window.Launch(schema::ProjectCommand::Train), "a short training starts: " + window.Status());
+    Check(followUntil([&] { return ConsoleHas(window, "< exit code 0"); }), "the end of a run is seen without a frame: " + ConsoleText(window));
+    Check(followUntil([&] { return window.Dashboard().Log() != nullptr && window.Dashboard().Log()->updates.size() == 3; }),
+        "its journal is read without a frame");
+
+    window.Launching().budget = studio::LaunchSettings::Budget::Absolute;
+    window.Launching().updates = 1000000;
+    Check(window.Launch(schema::ProjectCommand::Train), "a long training starts: " + window.Status());
+    Check(!app.RequestQuit(), "closing the window waits for the training to save");
+    Check(followUntil([&] { return app.QuitConfirmed(); }) && ConsoleHas(window, "Stopped on request"),
+        "once the training has stopped, the studio closes without a frame: " + ConsoleText(window));
+}
+
 /** @brief Click both buttons without racing the end of a real game. */
 void EnvironmentCheckOnTask()
 {
@@ -4513,6 +4544,7 @@ int Run()
     SupervisedProject(root / "supervised");
     WatchedEnvironment(root / "watched_environment");
     StopTraining(folder, programs);
+    MinimisedWindow(root / "minimised", programs);
     GoalOfTheTraining(root / "goal", programs);
     NothingToPlayBeforeTraining(root / "never_trained", programs);
     AnotherAlgorithm(root / "another_algorithm");

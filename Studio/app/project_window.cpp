@@ -2194,6 +2194,12 @@ ImVec2 ProjectWindow::NavigationEntryCenter(Section section) const noexcept
     return navigationCenters_[static_cast<std::size_t>(section)];
 }
 
+void ProjectWindow::Follow()
+{
+    Poll();
+    if (section_ == Section::Run) dashboard_->FollowJournal();
+}
+
 void ProjectWindow::Draw()
 {
     Poll();

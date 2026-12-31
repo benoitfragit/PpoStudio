@@ -115,6 +115,8 @@ public:
      *         one on screen and shows the error.
      */
     bool Refresh();
+    /** @brief Once per frame, or per turn of a minimised window: refreshes now and then, unless told not to follow. */
+    void FollowJournal();
 
     /** @brief Loaded journal, or null before the run wrote its start event. */
     runtime::RunLog const* Log() const noexcept { return log_ ? &*log_ : nullptr; }

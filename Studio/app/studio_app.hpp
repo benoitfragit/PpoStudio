@@ -39,6 +39,8 @@ public:
     StudioApp(std::filesystem::path recentFile, std::vector<std::filesystem::path> programs, StudioFolders folders = {});
 
     void Draw();
+    /** @brief In place of Draw while the window is minimised: the run of the project goes on, and so does a close asked before. */
+    void Follow();
     /** @brief Where the window is on the desktop: the player of the demo opens over a part of it. */
     void SetDesktopPosition(ImVec2 position) noexcept { desktopPosition_ = position; }
 

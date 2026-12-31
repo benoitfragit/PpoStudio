@@ -28,11 +28,13 @@
 #include <raylib.h>
 #include <rlImGui.h>
 
+#include <chrono>
 #include <cmath>
 #include <exception>
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifndef PPOKIT_PROGRAM_REGISTRY
@@ -47,6 +49,8 @@ namespace {
 /** @brief Size of the window at a display scale of 100 %, when the screen has room for it. */
 constexpr int WindowWidth = 1500;
 constexpr int WindowHeight = 920;
+/** @brief Time between two looks at the run while the window is minimised. */
+constexpr auto MinimisedPeriod = std::chrono::milliseconds(100);
 
 int Check(std::filesystem::path const& taskPath, std::filesystem::path const& networkPath)
 {
@@ -71,7 +75,8 @@ void FitToScreen()
 void OpenWindow()
 {
     // Hidden until it has the size of the screen: the size of the monitor is only known afterwards.
-    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_WINDOW_HIDDEN);
+    // Without ALWAYS_RUN, raylib would block the whole loop while the window is minimised.
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_WINDOW_HIDDEN | FLAG_WINDOW_ALWAYS_RUN);
     InitWindow(WindowWidth, WindowHeight, "PPOStudio");
     FitToScreen();
     ClearWindowState(FLAG_WINDOW_HIDDEN);
@@ -103,6 +108,14 @@ void FrameLoop(ppokit::studio::StudioApp& app)
         {
             app.RequestQuit();
         }
+        if (IsWindowMinimized())
+        {
+            // Nothing is drawn (on Windows such a window has no size), but the run is still followed.
+            app.Follow();
+            std::this_thread::sleep_for(MinimisedPeriod);
+            PollInputEvents();
+            continue;
+        }
         BeginDrawing();
         ClearBackground(Color{7, 10, 16, 255});
         rlImGuiBegin();
@@ -111,8 +124,7 @@ void FrameLoop(ppokit::studio::StudioApp& app)
             ImGuiCond_Always);
         ImGui::Begin("##ppokit-studio", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
         Vector2 const position = GetWindowPosition();
-        // A minimised window is far off the desktop: its last place holds.
-        if (!IsWindowMinimized()) app.SetDesktopPosition(ImVec2{position.x, position.y});
+        app.SetDesktopPosition(ImVec2{position.x, position.y});
         app.Draw();
         ImGui::End();
         rlImGuiEnd();

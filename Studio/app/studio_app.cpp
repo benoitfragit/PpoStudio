@@ -186,6 +186,13 @@ void StudioApp::Draw()
     DrawUnsavedQuestion();
 }
 
+void StudioApp::Follow()
+{
+    if (!project_) return;
+    project_->Follow();
+    if (stopping_ != Pending::None) FinishClose(stopping_);
+}
+
 void StudioApp::DrawUnsavedQuestion()
 {
     if (pending_ == Pending::None)

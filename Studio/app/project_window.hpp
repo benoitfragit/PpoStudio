@@ -111,6 +111,8 @@ public:
     ProjectWindow& operator=(ProjectWindow const&) = delete;
 
     void Draw();
+    /** @brief In place of Draw while the window is minimised: the output and the end of the run, its stop time-out, its journal. */
+    void Follow();
 
     /** @brief Where the window of the studio is on the desktop, for the player to open over a part of it. */
     void SetDesktopPosition(ImVec2 position) noexcept { desktopPosition_ = position; }
