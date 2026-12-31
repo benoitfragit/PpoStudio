@@ -18,6 +18,7 @@
 #include "ppokit/graph/adam.hpp"
 #include "ppokit/graph/blocks.hpp"
 
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -36,32 +37,35 @@ namespace ppokit::graph::checkpoint {
 /** @brief Values of each tensor of a section, in order. */
 using Tensors = std::vector<std::vector<float>>;
 
+/**
+ * @brief Writes the line of a tensor: the number of its values, then each of them.
+ * @details The same bytes as `out << value` with 9 digits, for less than half of the work: a stream asks its locale about each number.
+ */
+inline void WriteValues(std::ostream& out, std::vector<float> const& values)
+{
+    // The longest one has a sign, nine digits, a point and an exponent.
+    std::array<char, 32> number;
+    std::string line = std::to_string(values.size());
+    for (float const value : values)
+    {
+        char const* const end = std::to_chars(number.data(), number.data() + number.size(), static_cast<double>(value),
+            std::chars_format::general, std::numeric_limits<float>::max_digits10).ptr;
+        line += ' ';
+        line.append(static_cast<char const*>(number.data()), end);
+    }
+    out << line << '\n';
+}
+
 inline void WriteTensors(std::ostream& out, char const* label, std::vector<Parameter*> const& parameters)
 {
-    out << label << ' ' << parameters.size() << '\n' << std::setprecision(std::numeric_limits<float>::max_digits10);
-    for (Parameter const* parameter : parameters)
-    {
-        out << parameter->value.size();
-        for (float const value : parameter->value)
-        {
-            out << ' ' << value;
-        }
-        out << '\n';
-    }
+    out << label << ' ' << parameters.size() << '\n';
+    for (Parameter const* parameter : parameters) WriteValues(out, parameter->value);
 }
 
 inline void WriteMoments(std::ostream& out, char const* label, Tensors const& moments)
 {
-    out << label << ' ' << moments.size() << '\n' << std::setprecision(std::numeric_limits<float>::max_digits10);
-    for (std::vector<float> const& tensor : moments)
-    {
-        out << tensor.size();
-        for (float const value : tensor)
-        {
-            out << ' ' << value;
-        }
-        out << '\n';
-    }
+    out << label << ' ' << moments.size() << '\n';
+    for (std::vector<float> const& tensor : moments) WriteValues(out, tensor);
 }
 
 /** @brief The section after the actor in a training checkpoint of DQN; PPO and MAPPO write "critic" there. */
