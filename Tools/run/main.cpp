@@ -1603,6 +1603,129 @@ bool ResumesTraining(RunSetup const& setup, Options const& options)
     return resume;
 }
 
+/** @brief What a training starts from: the checkpoint it resumes, or nothing. */
+struct TrainingStart final
+{
+    bool resume = false;
+    /** @brief Update of the checkpoint; 0 for a new run. */
+    std::uint64_t update = 0;
+    /** @brief The generation of the checkpoint; nothing for one that predates them. */
+    std::optional<runtime::PublishedGeneration> generation;
+    /** @brief The state of that generation. */
+    std::optional<TrainingStateEnvelope> state;
+};
+
+/** @brief Loads the checkpoint of a training that resumes, and says so. */
+TrainingStart LoadStart(RunSetup const& setup, Trainee& trainee, bool resume)
+{
+    TrainingStart start;
+    start.resume = resume;
+    if (resume)
+    {
+        fs::path const checkpoint = setup.project.LatestCheckpoint();
+        start.generation = runtime::VerifyPublication(setup.project);
+        trainee.Load(checkpoint);
+        if (start.generation && start.generation->update != trainee.Updates())
+            throw std::runtime_error("learner update differs from publication");
+        std::cout << "Resuming from " << checkpoint.string() << " at update " << trainee.Updates() << ".\n";
+    }
+    AnnounceFilling(setup, resume);
+    start.update = trainee.Updates();
+    if (start.generation) start.state = DecodeTrainingState(start.generation->state);
+    return start;
+}
+
+/** @brief The curriculum of a training: the one that runs, or the progress of the one that is switched off. */
+struct StartedCurriculum final
+{
+    /** @brief File of the one that runs; empty when none does. */
+    fs::path file;
+    std::optional<runtime::CurriculumEngine> engine;
+    std::optional<PausedCurriculum> paused;
+};
+
+/** @brief The curriculum file a training runs: that of --curriculum, else the project's when it is switched on; empty for none. */
+fs::path CurriculumFile(RunSetup const& setup, Options const& options)
+{
+    fs::path file = options.curriculum;
+    if (!file.empty() && file.is_relative()) file = setup.project.root / file;
+    if (!options.noCurriculum && file.empty() && setup.project.RunsCommonCurriculum())
+        file = setup.project.root / setup.project.externalCurriculum;
+    return file;
+}
+
+/**
+ * @brief The curriculum progress that a training carries while no curriculum runs, and what there is to say of it.
+ * @details Whatever switched it off (project.json, --no-curriculum, a run without the --curriculum FILE of the
+ * former ones), a resumed generation's progress is carried unchanged; only a run that does not resume (--fresh)
+ * forgets it.
+ */
+std::optional<PausedCurriculum> PauseCurriculum(RunSetup const& setup, Options const& options, TrainingStart const& start)
+{
+    std::optional<PausedCurriculum> paused;
+    if (start.state) paused = CurriculumToCarry(*start.state, start.update);
+    // A curriculum that never ran and is switched off in project.json, as in every new
+    // project, has nothing to say: the line is for a choice of this run, or a progress to keep.
+    if (!setup.project.externalCurriculum.empty())
+    {
+        if (options.noCurriculum || paused)
+            std::cout << "Curriculum switched off "
+                      << (options.noCurriculum ? "by --no-curriculum" : "in " + setup.project.Manifest().filename().string())
+                      << ": standard training (its stages are kept).\n";
+    }
+    else if (paused)
+        std::cout << "No curriculum runs: standard training.\n";
+    if (paused)
+        std::cout << "Its progress up to update " << paused->since << " is kept for when it is switched on again.\n";
+    return paused;
+}
+
+/** @brief Puts a curriculum where the training goes on with it: at the progress of the checkpoint, or at the start of a stage. */
+void PlaceCurriculum(runtime::CurriculumEngine& curriculum, runtime::OrchestrationPlan const& plan, Options const& options,
+    TrainingStart const& start)
+{
+    std::string changed;
+    if (start.state && RestoreCurriculumProgress(curriculum, *start.state, start.update, options.restartCurriculum, changed))
+    {
+        if (!options.curriculumStage.empty() && curriculum.StageName() != options.curriculumStage)
+            throw UsageError("--curriculum-stage '" + options.curriculumStage
+                + "' differs from resumed stage '" + curriculum.StageName() + "'");
+        return;
+    }
+    // The stage named; else, for a plan that changed, the stage the training had
+    // reached (the rule the Studio announces, editor::ResumeOfCurriculumState);
+    // else the first one: a new run, or a checkpoint that predates the common state
+    // envelope, which is a baseline and not an in-flight common curriculum.
+    std::optional<std::size_t> stage = 0;
+    if (!options.curriculumStage.empty()) stage = curriculum.StageIndex(options.curriculumStage);
+    else if (!changed.empty()) stage = editor::ResumeOfCurriculumState(plan, *start.state->curriculum).index;
+    if (!stage) throw UsageError("unknown --curriculum-stage '" + options.curriculumStage + "'");
+    curriculum.Restore(*stage, 0, 0, start.update, start.update);
+    if (!changed.empty())
+        std::cout << changed << ": the trained agent is kept and the curriculum starts again at stage '"
+                  << curriculum.StageName() << "'.\n";
+}
+
+/** @brief The curriculum a training runs, where it goes on or starts, or the progress it only carries. */
+StartedCurriculum StartCurriculum(RunSetup const& setup, Options const& options, TrainingStart const& start)
+{
+    StartedCurriculum started;
+    started.file = CurriculumFile(setup, options);
+    if (started.file.empty()) started.paused = PauseCurriculum(setup, options, start);
+    else
+    {
+        runtime::OrchestrationPlan const plan = SelectedCurriculumPlan(runtime::LoadOrchestrationPlan(started.file), options);
+        RequireStagePromotions(plan, setup);
+        started.engine.emplace(plan);
+        PlaceCurriculum(*started.engine, plan, options, start);
+        RequireStageEvaluations(plan, *started.engine, setup, options);
+    }
+    // --restart-curriculum is no such choice: it only says what a curriculum that runs does, and the Studio adds it by itself.
+    if (std::string const option = CurriculumOption(options); !started.engine && !option.empty())
+        throw UsageError(option + " requires a curriculum that is declared and switched on, or --curriculum FILE");
+    return started;
+}
+
 /** @brief How far a training goes, and how often it saves. */
 struct TrainingBudget final
 {
@@ -1737,100 +1860,12 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     RequireEnvironments(setup, *trainee);
     if (setup.plan.randomPerEnvironment) RequireCollectionApart(setup);
     (void)GiveUpdateThreads(*trainee, options);
-    std::optional<runtime::PublishedGeneration> generation;
-    if (resume)
-    {
-        generation = runtime::VerifyPublication(project);
-        trainee->Load(project.LatestCheckpoint());
-        if (generation && generation->update != trainee->Updates())
-            throw std::runtime_error("learner update differs from publication");
-        std::cout << "Resuming from " << project.LatestCheckpoint().string() << " at update " << trainee->Updates()
-                  << ".\n";
-    }
-    AnnounceFilling(setup, resume);
-    auto const startUpdate = trainee->Updates();
-    fs::path curriculumFile = options.curriculum;
-    if (!curriculumFile.empty() && curriculumFile.is_relative()) curriculumFile = project.root / curriculumFile;
-    if (!options.noCurriculum && curriculumFile.empty() && project.RunsCommonCurriculum())
-        curriculumFile = project.root / project.externalCurriculum;
-    // No curriculum runs. Whatever switched it off (project.json, --no-curriculum, a run
-    // without the --curriculum FILE of the former ones), a resumed generation's progress is
-    // carried unchanged; only a run that does not resume (--fresh) forgets it.
-    std::optional<PausedCurriculum> pausedCurriculum;
-    if (curriculumFile.empty())
-    {
-        if (generation) pausedCurriculum = CurriculumToCarry(DecodeTrainingState(generation->state), generation->update);
-        // A curriculum that never ran and is switched off in project.json, as in every new
-        // project, has nothing to say: the line is for a choice of this run, or a progress to keep.
-        if (!project.externalCurriculum.empty())
-        {
-            if (options.noCurriculum || pausedCurriculum)
-                std::cout << "Curriculum switched off "
-                          << (options.noCurriculum ? "by --no-curriculum" : "in " + project.Manifest().filename().string())
-                          << ": standard training (its stages are kept).\n";
-        }
-        else if (pausedCurriculum)
-            std::cout << "No curriculum runs: standard training.\n";
-        if (pausedCurriculum)
-            std::cout << "Its progress up to update " << pausedCurriculum->since
-                      << " is kept for when it is switched on again.\n";
-    }
-    std::optional<runtime::CurriculumEngine> curriculum;
-    if (!curriculumFile.empty())
-    {
-        runtime::OrchestrationPlan const plan = SelectedCurriculumPlan(runtime::LoadOrchestrationPlan(curriculumFile), options);
-        RequireStagePromotions(plan, setup);
-        curriculum.emplace(plan);
-        if (generation)
-        {
-            TrainingStateEnvelope const state = DecodeTrainingState(generation->state);
-            std::string changed;
-            if (RestoreCurriculumProgress(*curriculum, state, startUpdate, options.restartCurriculum, changed))
-            {
-                if (!options.curriculumStage.empty() && curriculum->StageName() != options.curriculumStage)
-                    throw UsageError("--curriculum-stage '" + options.curriculumStage
-                        + "' differs from resumed stage '" + curriculum->StageName() + "'");
-            }
-            else
-            {
-                // The stage named; else, for a plan that changed, the stage the training had
-                // reached (the rule the Studio announces, editor::ResumeOfCurriculumState);
-                // else the first one.
-                std::size_t stage = 0;
-                if (!options.curriculumStage.empty())
-                    stage = curriculum->StageIndex(options.curriculumStage).value_or(curriculum->Stages());
-                else if (!changed.empty())
-                    stage = editor::ResumeOfCurriculumState(plan, *state.curriculum).index;
-                if (stage == curriculum->Stages())
-                    throw UsageError("unknown --curriculum-stage '" + options.curriculumStage + "'");
-                curriculum->Restore(stage, 0, 0, startUpdate, startUpdate);
-                if (!changed.empty())
-                    std::cout << changed << ": the trained agent is kept and the curriculum starts again at stage '"
-                              << curriculum->StageName() << "'.\n";
-            }
-        }
-        else if (resume)
-        {
-            // Historical checkpoints predate the common state envelope. They are a baseline,
-            // not an in-flight common curriculum: attach the plan at its first stage now.
-            std::size_t const stage = options.curriculumStage.empty() ? 0
-                : curriculum->StageIndex(options.curriculumStage).value_or(curriculum->Stages());
-            if (stage == curriculum->Stages())
-                throw UsageError("unknown --curriculum-stage '" + options.curriculumStage + "'");
-            curriculum->Restore(stage, 0, 0, startUpdate, startUpdate);
-        }
-        else if (!options.curriculumStage.empty())
-        {
-            auto const stage = curriculum->StageIndex(options.curriculumStage);
-            if (!stage) throw UsageError("unknown --curriculum-stage '" + options.curriculumStage + "'");
-            curriculum->Restore(*stage, 0, 0, startUpdate, startUpdate);
-        }
-        RequireStageEvaluations(plan, *curriculum, setup, options);
-    }
-    // --restart-curriculum is no such choice: it only says what a curriculum that runs does, and the Studio adds it by itself.
-    if (std::string const option = CurriculumOption(options); !curriculum && !option.empty())
-        throw UsageError(option + " requires a curriculum that is declared and switched on, or --curriculum FILE");
-    TrainingBudget const budget = BudgetOf(setup, options, startUpdate);
+    TrainingStart const start = LoadStart(setup, *trainee, resume);
+    StartedCurriculum started = StartCurriculum(setup, options, start);
+    // Null when no curriculum runs, and when none waits to be switched on again.
+    runtime::CurriculumEngine* const curriculum = started.engine ? &*started.engine : nullptr;
+    PausedCurriculum const* const paused = started.paused ? &*started.paused : nullptr;
+    TrainingBudget const budget = BudgetOf(setup, options, start.update);
     // One stop decision for the Studio (control channel) and the terminal (Ctrl+C, SIGTERM). Waiting for the computers can be stopped too.
     std::optional<tools::StopSignals> stopSignals;
     std::unique_ptr<RolloutHelpers> helpers;
@@ -1849,10 +1884,9 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
                 [control] { return tools::StopGate<ipc::Worker>(control).Stopping(); }});
     }
 #endif
-    std::uint64_t const environmentSeed = EnvironmentSeedAt(setup, startUpdate);
-    std::optional<TrainingStateEnvelope> savedStates;
-    if (generation) savedStates = DecodeTrainingState(generation->state);
-    else if (resume) savedStates = StatesBesideCheckpoint(checkpoints, startUpdate);
+    std::uint64_t const environmentSeed = EnvironmentSeedAt(setup, start.update);
+    std::optional<TrainingStateEnvelope> savedStates = start.state;
+    if (resume && !start.generation) savedStates = StatesBesideCheckpoint(checkpoints, start.update);
     // With a generator per environment the rollouts are played apart from the learner; otherwise it decides at each step.
     std::unique_ptr<TrainingEnvironments> stepped;
     std::unique_ptr<MergedRollouts> merged;
@@ -1860,7 +1894,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     if (setup.plan.randomPerEnvironment)
     {
         merged = std::make_unique<MergedRollouts>(setup, *trainee,
-            StartOfEnvironments(setup, environmentSeed, resume, savedStates, curriculum ? &*curriculum : nullptr),
+            StartOfEnvironments(setup, environmentSeed, resume, savedStates, curriculum),
             [&setup](std::uint64_t update) { return EnvironmentSeedAt(setup, update); }, threads, checkpoints / "opponents", helpers.get());
     }
     else
@@ -1879,9 +1913,9 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     TrainedEnvironments& environments = merged ? static_cast<TrainedEnvironments&>(*merged) : *stepped;
     std::uint64_t updates = trainee->Updates();
     nlohmann::json matchState;
-    if (generation)
+    if (start.generation)
     {
-        auto const state = nlohmann::json::parse(generation->state, nullptr, false);
+        auto const state = nlohmann::json::parse(start.generation->state, nullptr, false);
         // A legacy single-environment state is opaque, even when it happens to contain this key.
         if (state.contains("competition") && state.contains("schema")
             && state.at("schema") == editor::RunTrainingStateSchema)
@@ -1918,7 +1952,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     std::vector<double> restoredWeights;
     // A resumed run keeps the weights it was trained with, but for those --reward-weights names; its journal
     // then records the change (RunLogWriter::Resume).
-    if (generation) restoredWeights = generation->rewardWeights;
+    if (start.generation) restoredWeights = start.generation->rewardWeights;
     else if (resume) restoredWeights = WeightsInForce(journalPath, updates, channels);
     std::vector<double> const formerWeights = restoredWeights;
     if (!options.rewardWeights.empty())
@@ -1973,25 +2007,23 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     // needs it (TrainedEnvironment::needsReset), so a boundary checkpoint retains the stream
     // for the next start.
     std::optional<std::uint64_t> published;
-    if (resume) published = startUpdate;
+    if (resume) published = start.update;
     // The new weights belong to the checkpoint from now on: a run killed before its next save keeps them.
     if (resume && !options.rewardWeights.empty() && restoredWeights != formerWeights)
-        SaveRun(*trainee, project, environments, ledger.Weights(), curriculum ? &*curriculum : nullptr,
-            pausedCurriculum ? &*pausedCurriculum : nullptr, generation ? generation->pendingCampaigns : std::vector<std::string>{});
+        SaveRun(*trainee, project, environments, ledger.Weights(), curriculum, paused, start.generation ? start.generation->pendingCampaigns : std::vector<std::string>{});
     runtime::HistorySettings const history{options.historyEvery,
         static_cast<std::size_t>(options.historyKeep.value_or(runtime::DefaultHistoryKeep))};
     // Every resume drops the snapshots beyond its checkpoint, with or without --history-every.
     if (resume) DropAbandonedSnapshots(checkpoints, updates);
     // The generation a failed update publishes: the one of the last completed update.
-    UpdateBoundary boundary = ReadBoundary(environments, ledger.Weights(), curriculum ? &*curriculum : nullptr,
-        pausedCurriculum ? &*pausedCurriculum : nullptr);
+    UpdateBoundary boundary = ReadBoundary(environments, ledger.Weights(), curriculum, paused);
     // A new run starts its history with its untrained policy. One that resumes a history takes the due snapshot
     // that a run killed right after its save did not take.
     bool const missed = resume && runtime::SnapshotDue(history.every, updates) && fs::exists(runtime::HistoryFolder(checkpoints))
         && !runtime::HistorySnapshotComplete(runtime::HistorySnapshotFolder(checkpoints, updates));
     if (missed || (history.every != 0 && !resume)) SnapshotHistory(*trainee, checkpoints, boundary, history);
-    auto const start = std::chrono::steady_clock::now();
-    auto curriculumStageStarted = start;
+    auto const startedAt = std::chrono::steady_clock::now();
+    auto curriculumStageStarted = startedAt;
     if (!setup.plan.Imitates())
     {
         std::cout << "Training environment seed " << environmentSeed << ", checkpoint every " << budget.saveEvery << ".\n";
@@ -2004,7 +2036,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
                   << " '" << curriculum->StageName() << "'.\n";
     if (nothingLeft)
         std::cout << "The curriculum is completed: nothing is left to train. To train further, change a stage of "
-                  << curriculumFile.filename().string() << " or train with --no-curriculum.\n";
+                  << started.file.filename().string() << " or train with --no-curriculum.\n";
     else if (options.untilCurriculum)
         std::cout << "Training '" << setup.task.name << "' until the curriculum completes"
                   << (budget.unlimited ? std::string() : ", up to update " + std::to_string(budget.target) + " at most") << ".\n";
@@ -2017,7 +2049,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         try
         {
             outcome = RunDueCampaigns(setup, options, updates, due, resumed, environments, *observers, journal, control,
-                curriculum ? &*curriculum : nullptr, pausedCurriculum ? &*pausedCurriculum : nullptr,
+                curriculum, paused,
                 helpers.get());
         }
         catch (RunStopped const&)
@@ -2041,10 +2073,10 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         if (!control) PrintNextSteps(setup, options);
     };
     bool stagePassed = false;
-    if (generation && !generation->pendingCampaigns.empty())
+    if (start.generation && !start.generation->pendingCampaigns.empty())
     {
         // The former run was interrupted between this checkpoint and its evaluations.
-        auto const due = CampaignsToResume(setup.suites, generation->pendingCampaigns);
+        auto const due = CampaignsToResume(setup.suites, start.generation->pendingCampaigns);
         CampaignOutcome outcome;
         if (due.empty()) runtime::SetPendingCampaigns(project, {});
         else std::cout << "Playing the evaluation of update " << updates << " that the former run did not finish." << std::endl;
@@ -2057,7 +2089,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         stagePassed = options.oneCurriculumStage && curriculum && curriculum->Stage() != initialCurriculumStage;
         if (stagePassed) std::cout << "The selected curriculum stage passed at update " << updates << "." << std::endl;
     }
-    RolloutReaders const readers{setup, *trainee, ledger, curriculum ? &*curriculum : nullptr, observers, observed,
+    RolloutReaders const readers{setup, *trainee, ledger, curriculum, observers, observed,
         [&] {
             if (control && environments.Count() > 1)
                 WatchRequestedEnvironment(*control, setup, environments.Count(), observed, observers);
@@ -2076,8 +2108,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             if (published != updates)
             {
                 stopGate.Saving();
-                SaveRun(*trainee, project, environments, ledger.Weights(), curriculum ? &*curriculum : nullptr,
-                    pausedCurriculum ? &*pausedCurriculum : nullptr);
+                SaveRun(*trainee, project, environments, ledger.Weights(), curriculum, paused);
             }
             std::cout << "Stopped on request at update " << updates << "." << std::endl;
             return StoppedExitCode(options, updates);
@@ -2133,7 +2164,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
                           << curriculum->ActiveStageName() << "'." << std::endl;
             }
         }
-        double const elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        double const elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - startedAt).count();
         runtime::RewardSummary const rewards = ledger.Summarize();
         runtime::UpdateRecord record{updates, elapsed, trainee->UpdateMetrics(statistics), rewards, {}, {}};
         record.stage = trainedStage;
@@ -2179,8 +2210,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         bool const snapshotDue = competition && competition->Due(updates);
         if (snapshotDue) competition->Snapshot(updates, snapshot);
         // Read at every update, saved or not: the generation a later failed update publishes.
-        boundary = ReadBoundary(environments, ledger.Weights(), curriculum ? &*curriculum : nullptr,
-            pausedCurriculum ? &*pausedCurriculum : nullptr);
+        boundary = ReadBoundary(environments, ledger.Weights(), curriculum, paused);
         if (snapshotDue || updates % budget.saveEvery == 0 || last || stageDone || stop || campaigns)
         {
             if (stop) stopGate.Saving();
@@ -2206,8 +2236,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             if (published != updates)
             {
                 stopGate.Saving();
-                SaveRun(*trainee, project, environments, ledger.Weights(), curriculum ? &*curriculum : nullptr,
-                    pausedCurriculum ? &*pausedCurriculum : nullptr);
+                SaveRun(*trainee, project, environments, ledger.Weights(), curriculum, paused);
             }
             std::cout << "Stopped on request at update " << updates << ", checkpoint saved." << std::endl;
             return StoppedExitCode(options, updates);
@@ -2247,7 +2276,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             break;
         }
     }
-    return EndTraining(setup, options, updates, curriculum ? &*curriculum : nullptr, nothingLeft, control != nullptr);
+    return EndTraining(setup, options, updates, curriculum, nothingLeft, control != nullptr);
 }
 
 /**
