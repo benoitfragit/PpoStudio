@@ -907,6 +907,7 @@ void ProjectWindow::Report(std::string message, bool error)
 {
     status_ = std::move(message);
     statusIsError_ = error;
+    statusOffersFresh_ = false;
     networkRefusal_.clear();
     fileRefused_ = false;
     curriculumSaid_ = CurriculumSaid::Nothing;
@@ -2598,6 +2599,11 @@ void ProjectWindow::DrawMessages()
         if (statusIsError_)
         {
             StatusLine(editor::Health::Watch, status_.c_str());
+            if (statusOffersFresh_)
+            {
+                ContinueLine(ImGui::CalcTextSize("Start from scratch").x + 2.F * ImGui::GetStyle().FramePadding.x);
+                if (ImGui::SmallButton("Start from scratch")) Repair(editor::ReadinessFix::StartFresh);
+            }
         }
         else
         {
@@ -2965,6 +2971,7 @@ void ProjectWindow::ReportEnd(std::string const& what, int code)
         Report(failure.text, true);
         // Said of a file whose page shows the same problem: the line goes once the file reads again (ReadAgain).
         fileRefused_ = failure.cause == editor::FailureCause::UnreadableFile;
+        statusOffersFresh_ = training && failure.cause == editor::FailureCause::NeedsFreshStart;
     }
 }
 
@@ -3612,7 +3619,8 @@ void ProjectWindow::Repair(editor::ReadinessFix fix)
     if (fix == editor::ReadinessFix::StartFresh)
     {
         launchSettings_.start = LaunchSettings::Start::Fresh;
-        freshForAlgorithm_ = true;
+        // Asked by a training that failed, it is not for another algorithm: choosing the former one again changes nothing.
+        freshForAlgorithm_ = !statusOffersFresh_;
         RefreshTrainStart();
         Report("The next Train starts from scratch. The former agent will be archived.", false);
         return;

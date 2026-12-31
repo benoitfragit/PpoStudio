@@ -39,6 +39,8 @@ enum class FailureCause
     AlreadyTraining,
     /** @brief A file of the project is not valid JSON; `detail` is its name. */
     UnreadableFile,
+    /** @brief What the agent was trained with has changed: only a training from scratch can go on. */
+    NeedsFreshStart,
     /** @brief Ended from outside: SIGKILL (as for a lack of memory), SIGTERM, SIGINT or SIGHUP. */
     Killed,
     /** @brief Ended on a fault of its own: any other signal (a segmentation fault, an abort), a fault code on Windows. */

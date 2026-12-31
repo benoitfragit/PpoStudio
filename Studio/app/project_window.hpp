@@ -940,6 +940,8 @@ private:
     std::array<ImVec2, SectionCount> navigationCenters_{};
     std::string status_;
     bool statusIsError_ = false;
+    /** @brief The status is a training that can only start from scratch: a button beside it asks for that. */
+    bool statusOffersFresh_ = false;
     Section section_ = Section::Overview;
     bool closeRequested_ = false;
     /** @brief Whether the Task view shows its details (file, modules, scenario parameters). */

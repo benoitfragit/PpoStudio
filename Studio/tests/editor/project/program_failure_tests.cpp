@@ -76,6 +76,17 @@ void RefusalsABeginnerMeets()
     Check(broken.cause == FailureCause::UnreadableFile && broken.detail == "training.json"
             && broken.text == "Nothing was started: training.json cannot be read, line 3. Fix the file, then press Train.",
         "a file that is not JSON: its name, its line and what to do, in one line: " + broken.text);
+    // The way out is a button of the studio: the options of the command line are left out.
+    ProgramFailure const changed = ExplainFailure("Train", 1,
+        RunEndedOn("the task changed: start from scratch (--fresh)"), Root);
+    Check(changed.cause == FailureCause::NeedsFreshStart && changed.text == "Train failed: the task changed: start from scratch.",
+        "a training that cannot go on says to start from scratch: " + changed.text);
+    ProgramFailure const unticked = ExplainFailure("Train", 2,
+        RunEndedOn("this agent trains with self-play: turn it on (--competition FILE) or start from scratch (--fresh)"), Root);
+    Check(unticked.cause == FailureCause::NeedsFreshStart
+            && unticked.text == "Train failed: this agent trains with self-play: turn it on or start from scratch.",
+        "without any option: " + unticked.text);
+
     // What is not the name of a button is not pressed.
     ProgramFailure const built = ExplainFailure("The timeline build", 1,
         RunEndedOn("eval/smoke.json: invalid JSON: [json.exception.parse_error.101] parse error at line 1, column 13: x"), Root);

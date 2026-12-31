@@ -110,7 +110,13 @@ with tempfile.TemporaryDirectory() as folder:
         run(first, "eval", "--opponent", "checkpoints/policy.ppokit", "--threads", threads, expected_exit=3)
         reports.append((a / "match_qualification.json").read_bytes())
     check(reports[0] == reports[1] == reports[2], "the threads changed the match report")
-    run(first, "train", "--updates", "1", failure="--competition")
+    # Each refusal ends with the way out: Studio reads it there and offers it.
+    run(first, "train", "--updates", "1",
+        failure="this agent trains with self-play: turn it on (--competition FILE) or start from scratch (--fresh)\n")
+    plain = root / "plain"
+    shutil.copytree(example, plain, ignore=shutil.ignore_patterns("checkpoints"))
+    run(plain, "train", "--updates", "1")
+    train(plain, 1, 1, failure="this agent trained without self-play: start from scratch (--fresh)\n")
     # A bad script must fail before --fresh archives the working generation or opens a new journal.
     saved = {path.relative_to(a): path.read_bytes() for path in a.rglob("*") if path.is_file()}
     config.write_text(json.dumps(dict(settings, scripted=1.0, script="unknown")))
@@ -119,7 +125,8 @@ with tempfile.TemporaryDirectory() as folder:
     check(saved == {path.relative_to(a): path.read_bytes() for path in a.rglob("*") if path.is_file()},
           "rejected script displaced the current run")
     config.write_text(json.dumps(dict(settings, scripted=1.0)))
-    train(first, 1, 1, failure="competition settings")
+    train(first, 1, 1, failure="the self-play settings, the task, the network, the seed or the parallel environments "
+        "changed: start from scratch (--fresh)\n")
     config.write_text(json.dumps(settings))
     path.write_bytes(path.read_bytes() + b"x")
     train(first, 1, 1, failure="opponent policy changed")

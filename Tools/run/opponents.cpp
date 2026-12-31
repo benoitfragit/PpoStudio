@@ -394,7 +394,8 @@ Json Competition::State() const
 void Competition::Restore(Json const& state, std::uint64_t generation)
 {
     if (state.at("schema") != StateSchema || state.at("contract") != contract_)
-        throw std::runtime_error("competition settings, seed, parallelism or project changed since publication");
+        throw std::runtime_error("the self-play settings, the task, the network, the seed or the parallel environments changed: "
+                                 "start from scratch (--fresh)");
     draws_ = Count(state, "starts");
     if (state.contains("environment_starts"))
     {

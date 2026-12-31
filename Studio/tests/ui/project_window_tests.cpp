@@ -3656,6 +3656,34 @@ void FailuresInPlainWords(std::filesystem::path const& root, std::vector<std::fi
     std::ofstream(folder / "eval" / "smoke.json") << kept;
 
 #ifndef _WIN32
+    // A training that can only start from scratch: the message has the button that asks for it.
+    {
+        std::filesystem::path const refusing = root / "refusing";
+        std::filesystem::create_directories(refusing);
+        std::ofstream(refusing / "ppokit-run") << "#!/bin/sh\necho \"$@\"\n"
+            "case \"$*\" in *--fresh*) exit 0;; esac\necho 'ppokit-run: the task changed: start from scratch (--fresh)' >&2\nexit 1\n";
+        std::filesystem::permissions(refusing / "ppokit-run", std::filesystem::perms::owner_all, std::filesystem::perm_options::add);
+        std::filesystem::path const trained = CopyReach(root / "refused");
+        std::filesystem::copy(folder / "checkpoints", trained / "checkpoints", std::filesystem::copy_options::recursive);
+        studio::ProjectWindow refused(trained, {refusing / "ppokit-run"});
+        Check(refused.Launch(Command::Train), "a training of another task starts: " + refused.Status());
+        WaitForProgram(refused);
+        Check(refused.StatusIsError() && refused.Status() == "Train failed: the task changed: start from scratch.",
+            "the status says the way out: " + refused.Status());
+        ImVec2 const fresh = FindItem(refused, "Start from scratch");
+        Check(fresh.x >= 0.F, "and offers it");
+        Click(refused, fresh);
+        Check(refused.Launching().start == studio::LaunchSettings::Start::Fresh
+                && refused.Status() == "The next Train starts from scratch. The former agent will be archived.",
+            "one click asks for it: " + refused.Status());
+        std::string text;
+        Frame(refused, &text);
+        Check(text.find("[ Start from scratch ]") == std::string::npos, "the offer goes with its message: " + text);
+        Check(refused.Launch(Command::Train), "the next Train starts: " + refused.Status());
+        WaitForProgram(refused);
+        Check(ConsoleHas(refused, "--fresh") && !refused.StatusIsError(), "from scratch: " + refused.Status());
+    }
+
     // A program ended from outside, and one that crashes: a shell that sends itself the signal.
     auto const endedBy = [&](char const* signal) {
         std::filesystem::path const own = CopyReach(root / (std::string("ended_by_") + signal));

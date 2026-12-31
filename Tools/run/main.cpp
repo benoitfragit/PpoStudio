@@ -2374,14 +2374,16 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         if (state.contains("competition") && state.contains("schema")
             && state.at("schema") == editor::RunTrainingStateSchema)
         {
-            if (options.competition.empty()) throw UsageError("continue this run with --competition FILE");
+            if (options.competition.empty())
+                throw UsageError("this agent trains with self-play: turn it on (--competition FILE) or start from scratch (--fresh)");
             matchState = state.at("competition");
         }
     }
     if (!options.competition.empty())
     {
         if (setup.plan.Imitates()) throw UsageError("self-play requires a learner that collects episodes");
-        if (resume && matchState.is_null()) throw UsageError("start a separate self-play run with --fresh");
+        if (resume && matchState.is_null())
+            throw UsageError("this agent trained without self-play: start from scratch (--fresh)");
         auto const plan = runtime::LoadCompetition(project.root / options.competition);
         environments.competition = std::make_unique<tools::Competition>(project, *setup.environment, setup.network,
             setup.environments, plan, setup.settings.seed, matchState, updates);
