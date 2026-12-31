@@ -3,8 +3,10 @@
 #pragma once
 
 #include "ppokit/editor/export_session.hpp"
+#include "ppokit/editor/trained_agents.hpp"
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -16,13 +18,16 @@ struct LaunchSettings;
 class ExportPanel final
 {
 public:
+    /** @param agents What the project has to export (ReadTrainedAgents); without it, ppokit-run says what is missing. */
     ExportPanel(schema::Project const& project, std::vector<std::filesystem::path> const& programs,
-        editor::ExportAction action);
+        editor::ExportAction action, std::optional<editor::TrainedAgents> agents = std::nullopt);
     /** @return False once closed. */
     bool Draw(LaunchSettings* settings, std::filesystem::path& lastOnnxExport);
 
 private:
     void Source(std::filesystem::path const& lastOnnxExport);
+    /** @brief Why the agent chosen cannot be exported; empty when it can. */
+    std::string Missing() const;
     void Form(std::filesystem::path const& lastOnnxExport);
     void Result(LaunchSettings* settings);
     void Check();
@@ -30,6 +35,7 @@ private:
     std::filesystem::path root_;
     std::filesystem::path project_;
     std::filesystem::path runner_;
+    std::optional<editor::TrainedAgents> agents_;
     editor::ExportSession job_;
     editor::ExportRequest request_;
     int source_ = 0;

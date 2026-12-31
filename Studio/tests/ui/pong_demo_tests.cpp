@@ -7,6 +7,7 @@
  *        and keeps the changes of the user; a folder in use or not writable is explained; a
  *        folder of the same name that is not the demo is left byte for byte.
  */
+#include "export_panel.hpp"
 #include "pong_demo.hpp"
 #include "ppokit/editor/export_session.hpp"
 #include "studio_app.hpp"
@@ -217,6 +218,71 @@ void CheckPolicyFile(editor::ExportSession& job, fs::path const& project, editor
     Check(!job.Busy(), "policy check completes");
 }
 
+/** @brief Without the agent chosen, an export says so before it starts, and makes no folder for nothing. */
+void NothingToExport(fs::path const& folder)
+{
+    auto const project = schema::LoadProject(folder);
+    bool const had = fs::exists(folder / "export");
+    auto const shown = [&](editor::TrainedAgents agents, char const* choice) {
+        studio::ExportPanel panel(project, {PPOKIT_RUN_PROGRAM}, editor::ExportAction::ExportC99, std::move(agents));
+        fs::path lastOnnx;
+        std::string text;
+        auto const frame = [&] {
+            ImGui::NewFrame();
+            ImGui::LogToBuffer(3);
+            panel.Draw(nullptr, lastOnnx);
+            text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+            ImGui::LogFinish();
+            ImGui::Render();
+        };
+        auto const press = [&](ImGuiID id) {
+            ImGui::ActivateItemByID(id);
+            frame();
+            frame();
+        };
+        frame();
+        frame();
+        ImGuiWindow* const dialog = ImGui::FindWindowByName("Export C99");
+        if (choice != nullptr)
+        {
+            press(dialog->GetID("##source"));
+            press(ImGui::GetCurrentContext()->OpenPopupStack.back().Window->GetID(choice));
+        }
+        std::string const before = text;
+        // With the mouse: a dimmed button does not answer it.
+        ImGuiIO& io = ImGui::GetIO();
+        ImGuiID const button = dialog->GetID("Check compatibility");
+        for (float y = dialog->Pos.y; y < dialog->Pos.y + dialog->Size.y; y += 6.F)
+        {
+            io.AddMousePosEvent(dialog->WorkRect.Min.x + 8.F, y);
+            frame();
+            if (ImGui::GetCurrentContext()->HoveredId == button) break;
+        }
+        for (bool const down : {true, false})
+        {
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+            frame();
+        }
+        io.AddMousePosEvent(-1.F, -1.F);
+        frame();
+        return before + "\n--- " + text;
+    };
+    editor::TrainedAgents agents;
+    std::string const never = shown(agents, nullptr);
+    Check(never.find("Train first.") != std::string::npos && never.find("Check failed") == std::string::npos
+            && never.find("exit 1") == std::string::npos,
+        "a project never trained: " + never);
+    agents.latest = true;
+    std::string const latest = shown(agents, nullptr);
+    Check(latest.find("LATEST uses the last training save.") != std::string::npos && latest.find("Checking") != std::string::npos,
+        "trained, LATEST can be checked: " + latest);
+    std::string const best = shown(agents, "BEST");
+    Check(best.find("No BEST agent yet.") != std::string::npos && best.find("Checking") == std::string::npos,
+        "BEST waits for a passing evaluation: " + best);
+    std::error_code error;
+    if (!had) fs::remove(folder / "export", error);
+}
+
 /** @brief Exercise the export workflow on the trained demo, without another training. */
 void ExportPong(fs::path const& project, fs::path const& destination)
 {
@@ -235,6 +301,7 @@ void ExportPong(fs::path const& project, fs::path const& destination)
     Check(job.Ready() && !fs::exists(header) && !fs::exists(test) && !fs::exists(report),
         "a successful preflight writes no final files: " + job.Log());
     if (request.verify) Check(job.Log().find("0 failed") != std::string::npos, "local self-test: " + job.Log());
+    Check(job.Log().find("Exported ") == std::string::npos, "nothing is said to be exported before it is saved: " + job.Log());
     auto const checked = job.Log();
     std::ofstream(report) << "mine";
     job.Save();
@@ -731,6 +798,7 @@ int Run(fs::path const& root)
         studio::StudioApp app(root / "recent.txt", Programs(), {projects, root / "nowhere"});
         LearnsThenPlays(app, folder, "first click");
         OpenExport(app);
+        NothingToExport(folder);
         ExportPong(folder, root / "export C99");
         OnnxPong(folder);
         OnnxDialogs(app, folder);

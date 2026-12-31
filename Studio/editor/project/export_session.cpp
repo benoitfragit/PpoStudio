@@ -269,8 +269,8 @@ void ExportSession::Poll()
         constexpr std::size_t MaximumLog = 32768;
         for (auto const& line : process_->TakeLines())
         {
-            // The runner saved only a temporary file. The panel shows the final path.
-            if (!onnxProject_.empty() && line.rfind("Saved ", 0) == 0) continue;
+            // The runner wrote only temporary files. The panel shows the final path.
+            if (line.rfind(onnxProject_.empty() ? "Exported " : "Saved ", 0) == 0) continue;
             log_ += Diagnostic(line) + "\n";
             if (log_.size() > MaximumLog) log_.erase(0, log_.size() - MaximumLog);
         }

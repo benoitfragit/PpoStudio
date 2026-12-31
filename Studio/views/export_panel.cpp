@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <utility>
 
 namespace ppokit::studio {
 namespace {
@@ -50,8 +51,10 @@ std::string FreeOnnxName(fs::path const& folder, Action action)
 
 } // namespace
 
-ExportPanel::ExportPanel(schema::Project const& project, std::vector<fs::path> const& programs, Action action)
+ExportPanel::ExportPanel(schema::Project const& project, std::vector<fs::path> const& programs, Action action,
+    std::optional<editor::TrainedAgents> agents)
     : root_(fs::absolute(project.root)), project_(project.manifestName.empty() ? root_ : project.Manifest()),
+      agents_(std::move(agents)),
       destination_((root_ / (action == Action::ImportOnnx ? "import" : "export")).u8string())
 {
     request_.action = action;
@@ -68,6 +71,14 @@ ExportPanel::ExportPanel(schema::Project const& project, std::vector<fs::path> c
             runner_ = program;
             break;
         }
+}
+
+std::string ExportPanel::Missing() const
+{
+    if (request_.action == Action::ImportOnnx || !agents_ || source_ == 2) return {};
+    if (!agents_->latest && agents_->best.empty()) return editor::TrainFirstHelp;
+    if (source_ == 0) return agents_->latest ? "" : editor::TrainFirstHelp;
+    return agents_->best.empty() ? "No BEST agent yet." : "";
 }
 
 void ExportPanel::Source(fs::path const& lastOnnxExport)
@@ -105,6 +116,7 @@ void ExportPanel::Source(fs::path const& lastOnnxExport)
         }
         MutedWrapped("Use an absolute path or a path relative to the project.");
     }
+    else if (auto const missing = Missing(); !missing.empty()) StatusLine(editor::Health::Watch, missing.c_str());
     else if (source_ == 1) MutedWrapped("BEST uses the first saved suite with a best agent, in file name order.");
     else MutedWrapped("LATEST uses the last training save.");
 }
@@ -228,7 +240,9 @@ bool ExportPanel::Draw(LaunchSettings* settings, fs::path& lastOnnxExport)
     ImGui::Separator();
     if (editing)
     {
+        ImGui::BeginDisabled(!Missing().empty());
         if (AccentButton("Check compatibility")) Check();
+        ImGui::EndDisabled();
     }
     else if (job_.Ready())
     {
