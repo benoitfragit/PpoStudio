@@ -10,6 +10,8 @@
 #include "train_settings_view.hpp"
 #include "view_layout.hpp"
 
+#include <imgui_internal.h> // Scrolls the page that holds the column: the public header only scrolls the column.
+
 #include <algorithm>
 #include <cmath>
 
@@ -20,6 +22,8 @@ constexpr float FieldWidthInEms = 12.F;
 constexpr float ProgressBarWidthInEms = 16.F;
 constexpr int MostSeeds = 100;
 constexpr int MostUpdates = 1000000;
+/** @brief Frames before the page knows the height of a form just opened: its column, then the page around it. */
+constexpr int FramesToSettle = 3;
 constexpr char WhatItDoes[] =
     "One training proves little: another seed can say the opposite. This trains the current value and another one on "
     "the same seeds, then says whether the difference is more than luck. Your settings do not change.";
@@ -103,6 +107,7 @@ std::optional<SeedTrialAction> SeedTrialPanel::Draw(TuneContext const& context, 
     if (!open_)
     {
         open_ = ImGui::Button("Try a change...");
+        if (open_) reveal_ = FramesToSettle;
         hotspots_.open = LastItemCenter();
         ItemTooltip(WhatItDoes);
         ImGui::PopID();
@@ -122,6 +127,7 @@ std::optional<SeedTrialAction> SeedTrialPanel::Draw(TuneContext const& context, 
     if (std::find(context.suites.begin(), context.suites.end(), trial_.suite) == context.suites.end())
         trial_.suite = context.suites.empty() ? std::string{} : context.suites.front();
     if (!TimesSuite(context, trial_.suite)) trial_.speed = false;
+    ImVec2 const top = ImGui::GetCursorScreenPos();
     DrawFields(context, offered);
     auto const timed = context.speedSuites.find(trial_.suite);
     trial_.suiteInterval = timed == context.speedSuites.end() ? 0 : timed->second;
@@ -129,6 +135,11 @@ std::optional<SeedTrialAction> SeedTrialPanel::Draw(TuneContext const& context, 
     {
         trial_.firstSeed = result_.unusedSeed;
         action = SeedTrialAction::Start;
+    }
+    if (reveal_ > 0)
+    {
+        --reveal_;
+        ImGui::ScrollToRect(ImGui::GetCurrentWindow(), ImRect(top, ImGui::GetItemRectMax()), ImGuiScrollFlags_KeepVisibleEdgeY);
     }
     ImGui::PopID();
     return action;

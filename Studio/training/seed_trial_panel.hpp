@@ -92,6 +92,8 @@ private:
     /** @brief Whether the fields are shown, and whether a value to try was chosen for the setting. */
     bool open_ = false;
     bool chosen_ = false;
+    /** @brief Frames left to bring the form just opened into view. */
+    int reveal_ = 0;
     Hotspots hotspots_;
 };
 
