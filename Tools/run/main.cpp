@@ -1762,6 +1762,140 @@ TrainingBudget BudgetOf(RunSetup const& setup, Options const& options, std::uint
     return budget;
 }
 
+#if PPOSTUDIO_DISTRIBUTED
+/**
+ * @brief The computers that share a training (--computers).
+ * @param stopSignals Installed here, before they are waited for: that can be stopped too.
+ */
+std::unique_ptr<RolloutHelpers> OpenComputers(RunSetup const& setup, Options const& options, ipc::Worker* control,
+    std::optional<tools::StopSignals>& stopSignals)
+{
+    if (setup.environment->Info().parallelInstances == 0)
+        std::cout << "The environment library " << setup.environment->Path().filename().string()
+                  << " does not declare parallel instances: one thread plays on each computer. Should its environments share something "
+                     "that changes, such as one random generator, the result depends on who plays them.\n";
+    stopSignals.emplace(tools::TrainingStopNotice);
+    return std::make_unique<TrainingComputers>(setup, CollectionThreads(setup, options), setup.project.Checkpoints() / "computers.json",
+        distributed::ProgressListener{[](std::string const& line) { std::cout << line << std::endl; },
+            [control] { return tools::StopGate<ipc::Worker>(control).Stopping(); }});
+}
+#endif
+
+/**
+ * @brief The environments of a training whose learner decides at each step, as they start.
+ * @param saved What they were at; nothing for those that keep the state they read themselves.
+ */
+std::unique_ptr<TrainingEnvironments> OpenSteppedEnvironments(RunSetup const& setup, Options const& options, std::uint64_t seed,
+    bool resumed, std::optional<TrainingStateEnvelope> const& saved, runtime::CurriculumEngine const* curriculum)
+{
+    // "auto" (nothing, or 0) leaves the choice to the run: it takes the threads only if they pay.
+    auto environments = std::make_unique<TrainingEnvironments>(setup, seed, setup.environments, CollectionThreads(setup, options),
+        options.threads.value_or(0) == 0);
+    environments->SetLearning(true);
+    if (saved) environments->RestoreTrainingStates(*saved);
+    // A fresh run: what the environments may have read of an earlier one (a curriculum) goes.
+    // The former run is still in place here (it is archived later): the empty state is
+    // what makes an environment forget it, as the environment ABI says.
+    else if (!resumed) environments->ForgetTrainingStates();
+    if (curriculum) environments->ApplyStage(curriculum->ActiveStageName(), curriculum->StagePayload());
+    return environments;
+}
+
+/**
+ * @brief Refuses a self-play whose script the game does not know.
+ * @details Asked of a disposable instance, so neither the training episodes nor the match draws advance.
+ */
+void RequireScript(RunSetup const& setup, std::string const& script, std::uint64_t environmentSeed, runtime::CurriculumEngine const* curriculum)
+{
+    environment::Environment probe(setup.environment, setup.project.root, environmentSeed);
+    probe.SetLearning(true);
+    probe.RestoreTrainingState({});
+    if (curriculum) probe.ApplyCurriculumStage(curriculum->ActiveStageName(), curriculum->StagePayload());
+    tools::Opponent opponent(*setup.environment, setup.network, setup.project.root);
+    opponent.Begin(probe, environmentSeed, script);
+}
+
+/**
+ * @brief The opponents of a self-play training (--competition), as the checkpoint left them; null without self-play.
+ * @throws UsageError when the agent trained with self-play and goes on without, or the reverse.
+ */
+std::unique_ptr<tools::Competition> OpenCompetition(RunSetup const& setup, Options const& options, TrainingStart const& start,
+    std::uint64_t environmentSeed, runtime::CurriculumEngine const* curriculum)
+{
+    nlohmann::json matches;
+    if (start.generation)
+    {
+        auto const state = nlohmann::json::parse(start.generation->state, nullptr, false);
+        // A legacy single-environment state is opaque, even when it happens to contain this key.
+        if (state.contains("competition") && state.contains("schema")
+            && state.at("schema") == editor::RunTrainingStateSchema)
+        {
+            if (options.competition.empty())
+                throw UsageError("this agent trains with self-play: turn it on (--competition FILE) or start from scratch (--fresh)");
+            matches = state.at("competition");
+        }
+    }
+    if (options.competition.empty()) return nullptr;
+    if (setup.plan.Imitates()) throw UsageError("self-play requires a learner that collects episodes");
+    if (start.resume && matches.is_null())
+        throw UsageError("this agent trained without self-play: start from scratch (--fresh)");
+    auto const plan = runtime::LoadCompetition(setup.project.root / options.competition);
+    auto competition = std::make_unique<tools::Competition>(setup.project, *setup.environment, setup.network,
+        setup.environments, plan, setup.settings.seed, matches, start.update,
+        tools::SparePoliciesWithin(tools::SpareMemory, setup.graphs));
+    // A script name belongs to the game: checked before the previous run is archived.
+    if (!start.resume && plan.scripted > 0) RequireScript(setup, plan.script, environmentSeed, curriculum);
+    return competition;
+}
+
+/** @brief The reward weights the checkpoint was trained with; empty for a new run, which takes those of the environment library. */
+std::vector<double> FormerWeights(RunSetup const& setup, TrainingStart const& start)
+{
+    if (start.generation) return start.generation->rewardWeights;
+    if (start.resume) return WeightsInForce(setup.project.Journal(), start.update, setup.task.rewards.size());
+    return {};
+}
+
+/**
+ * @brief The reward weights a training asks its environments for: the former ones, but for those --reward-weights names.
+ * @param former Empty for those of the environment library.
+ * @param stepped The environments of the run, null when they are played apart from the learner.
+ */
+std::vector<double> AskedWeights(RunSetup const& setup, Options const& options, std::vector<double> former,
+    TrainingEnvironments* stepped, std::uint64_t environmentSeed)
+{
+    if (options.rewardWeights.empty()) return former;
+    if (former.empty() && stepped) former = LibraryWeights(setup, stepped->At(0).environment);
+    else if (former.empty())
+    {
+        environment::Environment probe(setup.environment, setup.project.root, environmentSeed);
+        former = LibraryWeights(setup, probe);
+    }
+    return RequestedWeights(setup, std::move(former), options.rewardWeights);
+}
+
+/**
+ * @brief Opens the journal of a training that everything has accepted.
+ * @details A run that does not resume now takes the place of the former one, which is put back if the journal
+ * cannot be opened.
+ * @param competition The opponents of a self-play, whose first one is the untrained policy; null without.
+ */
+runtime::RunLogWriter OpenJournal(RunSetup const& setup, TrainingStart const& start, runtime::RunHeader const& header,
+    runtime::RewardLedger& ledger, Trainee& trainee, tools::Competition* competition)
+{
+    FormerRunArchive formerRun(setup);
+    if (!start.resume) formerRun.Archive();
+    fs::path const file = setup.project.Journal();
+    runtime::RunLogWriter journal = start.resume ? runtime::RunLogWriter::Resume(file, header, start.update, &ledger)
+                                                 : runtime::RunLogWriter(file, header);
+    if (competition && !start.resume) competition->Start([&](fs::path const& path) { trainee.Save({}, path); });
+    formerRun.Keep();
+    if (auto const& kept = journal.Kept())
+        std::cerr << "The journal of the run could not be continued (" << kept->reason << "): it is kept in "
+                  << kept->file.string() << " and a new one starts.\n";
+    return journal;
+}
+
 /** @brief The first line of the journal: the reward channels with their weights, then what the run trains with. */
 runtime::RunHeader JournalHeader(RunSetup const& setup, Trainee const& trainee, std::vector<double> const& weights,
     std::uint64_t environmentSeed, std::uint64_t saveEvery)
@@ -1848,7 +1982,6 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     RequireTrainOptions(setup, options);
     runtime::WriterLock const writer = HoldTraining(project);
     fs::path const checkpoints = project.Checkpoints();
-    fs::path const journalPath = project.Journal();
     fs::create_directories(checkpoints);
     runtime::RecoverPublication(project);
     eval::RemoveAbandonedBestFiles(checkpoints);
@@ -1872,17 +2005,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     std::error_code noStatus;
     fs::remove(checkpoints / "computers.json", noStatus);
 #if PPOSTUDIO_DISTRIBUTED
-    if (options.computers)
-    {
-        if (setup.environment->Info().parallelInstances == 0)
-            std::cout << "The environment library " << setup.environment->Path().filename().string()
-                      << " does not declare parallel instances: one thread plays on each computer. Should its environments share something "
-                         "that changes, such as one random generator, the result depends on who plays them.\n";
-        stopSignals.emplace(tools::TrainingStopNotice);
-        helpers = std::make_unique<TrainingComputers>(setup, CollectionThreads(setup, options), checkpoints / "computers.json",
-            distributed::ProgressListener{[](std::string const& line) { std::cout << line << std::endl; },
-                [control] { return tools::StopGate<ipc::Worker>(control).Stopping(); }});
-    }
+    if (options.computers) helpers = OpenComputers(setup, options, control, stopSignals);
 #endif
     std::uint64_t const environmentSeed = EnvironmentSeedAt(setup, start.update);
     std::optional<TrainingStateEnvelope> savedStates = start.state;
@@ -1890,83 +2013,23 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     // With a generator per environment the rollouts are played apart from the learner; otherwise it decides at each step.
     std::unique_ptr<TrainingEnvironments> stepped;
     std::unique_ptr<MergedRollouts> merged;
-    std::size_t const threads = CollectionThreads(setup, options);
     if (setup.plan.randomPerEnvironment)
-    {
         merged = std::make_unique<MergedRollouts>(setup, *trainee,
             StartOfEnvironments(setup, environmentSeed, resume, savedStates, curriculum),
-            [&setup](std::uint64_t update) { return EnvironmentSeedAt(setup, update); }, threads, checkpoints / "opponents", helpers.get());
-    }
-    else
-    {
-        // "auto" (nothing, or 0) leaves the choice to the run: it takes the threads only if they pay.
-        stepped = std::make_unique<TrainingEnvironments>(setup, environmentSeed, setup.environments, threads,
-            options.threads.value_or(0) == 0);
-        stepped->SetLearning(true);
-        if (savedStates) stepped->RestoreTrainingStates(*savedStates);
-        // A fresh run: what the environments may have read of an earlier one (a curriculum) goes.
-        // The former run is still in place here (it is archived below): the empty state is
-        // what makes an environment forget it, as the environment ABI says.
-        else if (!resume) stepped->ForgetTrainingStates();
-        if (curriculum) stepped->ApplyStage(curriculum->ActiveStageName(), curriculum->StagePayload());
-    }
+            [&setup](std::uint64_t update) { return EnvironmentSeedAt(setup, update); }, CollectionThreads(setup, options),
+            checkpoints / "opponents", helpers.get());
+    else stepped = OpenSteppedEnvironments(setup, options, environmentSeed, resume, savedStates, curriculum);
     TrainedEnvironments& environments = merged ? static_cast<TrainedEnvironments&>(*merged) : *stepped;
-    std::uint64_t updates = trainee->Updates();
-    nlohmann::json matchState;
-    if (start.generation)
-    {
-        auto const state = nlohmann::json::parse(start.generation->state, nullptr, false);
-        // A legacy single-environment state is opaque, even when it happens to contain this key.
-        if (state.contains("competition") && state.contains("schema")
-            && state.at("schema") == editor::RunTrainingStateSchema)
-        {
-            if (options.competition.empty())
-                throw UsageError("this agent trains with self-play: turn it on (--competition FILE) or start from scratch (--fresh)");
-            matchState = state.at("competition");
-        }
-    }
-    if (!options.competition.empty())
-    {
-        if (setup.plan.Imitates()) throw UsageError("self-play requires a learner that collects episodes");
-        if (resume && matchState.is_null())
-            throw UsageError("this agent trained without self-play: start from scratch (--fresh)");
-        auto const plan = runtime::LoadCompetition(project.root / options.competition);
-        environments.competition = std::make_unique<tools::Competition>(project, *setup.environment, setup.network,
-            setup.environments, plan, setup.settings.seed, matchState, updates,
-            tools::SparePoliciesWithin(tools::SpareMemory, setup.graphs));
-        // A script name belongs to the game. Check it before archiving the previous run,
-        // on a disposable instance so neither the training episodes nor the match draws advance.
-        if (!resume && plan.scripted > 0)
-        {
-            environment::Environment probe(setup.environment, project.root, environmentSeed);
-            probe.SetLearning(true);
-            probe.RestoreTrainingState({});
-            if (curriculum) probe.ApplyCurriculumStage(curriculum->ActiveStageName(), curriculum->StagePayload());
-            tools::Opponent opponent(*setup.environment, setup.network, project.root);
-            opponent.Begin(probe, environmentSeed, plan.script);
-        }
-    }
+    environments.competition = OpenCompetition(setup, options, start, environmentSeed, curriculum);
     auto* const competition = environments.competition.get();
+    std::uint64_t updates = start.update;
     std::size_t const initialCurriculumStage = curriculum ? curriculum->Stage() : 0;
-    std::size_t const channels = setup.task.rewards.size();
-    std::vector<double> restoredWeights;
     // A resumed run keeps the weights it was trained with, but for those --reward-weights names; its journal
     // then records the change (RunLogWriter::Resume).
-    if (start.generation) restoredWeights = start.generation->rewardWeights;
-    else if (resume) restoredWeights = WeightsInForce(journalPath, updates, channels);
-    std::vector<double> const formerWeights = restoredWeights;
-    if (!options.rewardWeights.empty())
-    {
-        if (restoredWeights.empty() && stepped) restoredWeights = LibraryWeights(setup, stepped->At(0).environment);
-        else if (restoredWeights.empty())
-        {
-            environment::Environment probe(setup.environment, project.root, environmentSeed);
-            restoredWeights = LibraryWeights(setup, probe);
-        }
-        restoredWeights = RequestedWeights(setup, std::move(restoredWeights), options.rewardWeights);
-    }
-    auto const weights = merged ? merged->Prepare(restoredWeights) : EffectiveTrainingWeights(*stepped, channels, restoredWeights);
-
+    std::vector<double> const formerWeights = FormerWeights(setup, start);
+    std::vector<double> const askedWeights = AskedWeights(setup, options, formerWeights, stepped.get(), environmentSeed);
+    std::vector<double> const weights =
+        merged ? merged->Prepare(askedWeights) : EffectiveTrainingWeights(*stepped, setup.task.rewards.size(), askedWeights);
     if (setup.plan.improvement.demonstrations) tools::CheckDemonstratedWeights(project, setup.task, weights, resume);
 
     runtime::RunHeader const header = JournalHeader(setup, *trainee, weights, environmentSeed, budget.saveEvery);
@@ -1982,18 +2045,8 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     if (control) control->SetObservableEnvironments(static_cast<std::uint32_t>(environments.Count()));
     // Before the files of the former run move: a stop during this test leaves the project as it is.
     if (setup.plan.Imitates() || setup.plan.improvement.Asked()) ScoreTeacher(setup, resume, control);
-    // Everything that can refuse the run has accepted it: a run that does not resume now takes
-    // the place of the former one, which is put back if the journal cannot be opened.
-    FormerRunArchive formerRun(setup);
-    if (!resume) formerRun.Archive();
-    runtime::RunLogWriter journal = resume ? runtime::RunLogWriter::Resume(journalPath, header, updates, &ledger)
-                                           : runtime::RunLogWriter(journalPath, header);
-    auto const snapshot = [&](fs::path const& path) { trainee->Save({}, path); };
-    if (competition && !resume) competition->Start(snapshot);
-    formerRun.Keep();
-    if (auto const& kept = journal.Kept())
-        std::cerr << "The journal of the run could not be continued (" << kept->reason << "): it is kept in "
-                  << kept->file.string() << " and a new one starts.\n";
+    // Everything that can refuse the run has accepted it.
+    runtime::RunLogWriter journal = OpenJournal(setup, start, header, ledger, *trainee, competition);
     // The Studio reads where the curriculum stands from its status: it is written when the run
     // starts (a new run, a curriculum that starts again) and at each stage it reaches, not only
     // with a checkpoint.
@@ -2009,7 +2062,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     std::optional<std::uint64_t> published;
     if (resume) published = start.update;
     // The new weights belong to the checkpoint from now on: a run killed before its next save keeps them.
-    if (resume && !options.rewardWeights.empty() && restoredWeights != formerWeights)
+    if (resume && !options.rewardWeights.empty() && askedWeights != formerWeights)
         SaveRun(*trainee, project, environments, ledger.Weights(), curriculum, paused, start.generation ? start.generation->pendingCampaigns : std::vector<std::string>{});
     runtime::HistorySettings const history{options.historyEvery,
         static_cast<std::size_t>(options.historyKeep.value_or(runtime::DefaultHistoryKeep))};
@@ -2208,7 +2261,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         std::vector<std::string> const due = DueCampaigns(setup.suites, updates, last);
         bool const campaigns = !stop && !due.empty();
         bool const snapshotDue = competition && competition->Due(updates);
-        if (snapshotDue) competition->Snapshot(updates, snapshot);
+        if (snapshotDue) competition->Snapshot(updates, [&](fs::path const& path) { trainee->Save({}, path); });
         // Read at every update, saved or not: the generation a later failed update publishes.
         boundary = ReadBoundary(environments, ledger.Weights(), curriculum, paused);
         if (snapshotDue || updates % budget.saveEvery == 0 || last || stageDone || stop || campaigns)
