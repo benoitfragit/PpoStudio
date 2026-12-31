@@ -20,6 +20,7 @@
 
 #include "ppokit/editor/imitation_progress.hpp"
 #include "reward_probe.hpp"
+#include "run_options.hpp"
 #include "stop_request.hpp"
 #include "trial_sharing.hpp"
 #include "trials.hpp"
@@ -164,7 +165,7 @@ std::string Value(int argc, char** argv, int& index, std::string const& name)
 {
     if (index + 1 >= argc)
     {
-        throw ToolUsageError(name + " requires a value");
+        throw UsageError(name + " requires a value");
     }
     return argv[++index];
 }
@@ -183,7 +184,7 @@ std::size_t Count(std::string const& text, std::string const& name, bool zero)
     }
     if (used != text.size() || text.empty() || text[0] == '-' || (!zero && value == 0))
     {
-        throw ToolUsageError(name + " requires a " + (zero ? "non-negative" : "positive") + " integer: '" + text + "'");
+        throw UsageError(name + " requires a " + (zero ? "non-negative" : "positive") + " integer: '" + text + "'");
     }
     return static_cast<std::size_t>(value);
 }
@@ -246,15 +247,15 @@ int Rewards(int argc, char** argv)
         else if (argument == "--project") project = Value(argc, argv, index, argument);
         else if (argument == "--journal") journal = Value(argc, argv, index, argument);
         else if (argument == "--last") last = Count(Value(argc, argv, index, argument), argument, false);
-        else throw ToolUsageError("unknown argument '" + argument + "'");
+        else throw UsageError("unknown argument '" + argument + "'");
     }
     if (project.empty() == journal.empty())
     {
-        throw ToolUsageError("rewards reads --project DIR or --journal FILE");
+        throw UsageError("rewards reads --project DIR or --journal FILE");
     }
     if (probe)
     {
-        if (project.empty() || last != 0) throw ToolUsageError("rewards --probe takes --project DIR alone");
+        if (project.empty() || last != 0) throw UsageError("rewards --probe takes --project DIR alone");
         std::string const probed = editor::RewardProbeJson(ProbeRewards(schema::LoadProject(project)));
         // A line of its own, whatever the game printed: the Studio reads it.
         std::cout << '\n' << probed << std::endl;
@@ -291,10 +292,10 @@ int Compare(int argc, char** argv)
         if (argument == "--project") projects.emplace_back(Value(argc, argv, index, argument));
         else if (argument == "--suite" && suite.empty()) suite = Value(argc, argv, index, argument);
         else if (argument == "--html" && !html) html = true;
-        else throw ToolUsageError("unexpected compare argument '" + argument + "'");
+        else throw UsageError("unexpected compare argument '" + argument + "'");
     }
     if (projects.size() != 2 || projects.front().empty() || projects.back().empty())
-        throw ToolUsageError("compare requires --project A --project B");
+        throw UsageError("compare requires --project A --project B");
     auto const a = schema::LoadProject(projects.front());
     auto const b = schema::LoadProject(projects.back());
     for (schema::Project const* const project : {&a, &b}) RequireJournal(*project, "compare");
@@ -337,11 +338,11 @@ int Report(int argc, char** argv)
         if (argument == "--project") project = Value(argc, argv, index, argument);
         else if (argument == "--journal") journal = Value(argc, argv, index, argument);
         else if (argument == "--output") output = Value(argc, argv, index, argument);
-        else throw ToolUsageError("unknown argument '" + argument + "'");
+        else throw UsageError("unknown argument '" + argument + "'");
     }
     if (project.empty() && journal.empty())
     {
-        throw ToolUsageError("report reads --project DIR and/or --journal FILE");
+        throw UsageError("report reads --project DIR and/or --journal FILE");
     }
     editor::RunReportOptions options;
     std::optional<schema::Project> loaded;
@@ -1344,13 +1345,13 @@ TrialJob JobOf(TrialKind kind, TrialRules const& rules, SweepRun const& run)
     return {{kind, rules, *run.settings, *run.weights, run.seed, run.name}, run.folder};
 }
 
-/** @brief Whether this program can use other computers. @throws ToolUsageError when it was built without them. */
+/** @brief Whether this program can use other computers. @throws UsageError when it was built without them. */
 bool AllowComputers()
 {
 #if PPOSTUDIO_DISTRIBUTED
     return true;
 #else
-    throw ToolUsageError("--computers: this PPOStudio was built without the work on several computers");
+    throw UsageError("--computers: this PPOStudio was built without the work on several computers");
 #endif
 }
 
@@ -1383,11 +1384,11 @@ int Sweep(int argc, char** argv)
         else if (argument == "--parallel") parallel = Count(Value(argc, argv, index, argument), argument, false);
         else if (argument == "--resume") resume = true;
         else if (argument == "--computers") computers = AllowComputers();
-        else throw ToolUsageError("unknown argument '" + argument + "'");
+        else throw UsageError("unknown argument '" + argument + "'");
     }
     if (project.empty() || specPath.empty())
     {
-        throw ToolUsageError("sweep requires --project DIR and --spec FILE");
+        throw UsageError("sweep requires --project DIR and --spec FILE");
     }
     project = fs::absolute(project);
     SweepSpec spec = ReadSweep(specPath, project);
@@ -1547,19 +1548,19 @@ TuneOptions ReadTuneOptions(int argc, char** argv)
         else if (argument == "--seeds") options.seeds = Count(Value(argc, argv, index, argument), argument, false);
         else if (argument == "--suite") options.suite = Value(argc, argv, index, argument);
         else if (argument == "--rank-by") options.rankBy = Value(argc, argv, index, argument);
-        else throw ToolUsageError("unknown argument '" + argument + "'");
+        else throw UsageError("unknown argument '" + argument + "'");
     }
     if (options.project.empty())
     {
-        throw ToolUsageError("tune requires --project DIR");
+        throw UsageError("tune requires --project DIR");
     }
     if (options.apply && options.searchOption)
     {
-        throw ToolUsageError("tune --apply writes the winner of the last search: it takes --project DIR alone");
+        throw UsageError("tune --apply writes the winner of the last search: it takes --project DIR alone");
     }
     if (options.seeds < editor::MinimumTuneSeeds)
     {
-        throw ToolUsageError("tune --seeds is at least " + std::to_string(editor::MinimumTuneSeeds)
+        throw UsageError("tune --seeds is at least " + std::to_string(editor::MinimumTuneSeeds)
             + ": with one seed per candidate the noise of the seeds cannot be measured, so no candidate could ever "
               "replace the current settings");
     }
@@ -2050,7 +2051,7 @@ int ExchangePolicy(int argc, char** argv)
     for (int index = 2; index < argc; ++index)
     {
         std::string const argument = argv[index];
-        if (!c99 && !seen.insert(argument).second) throw ToolUsageError("repeated argument " + argument);
+        if (!c99 && !seen.insert(argument).second) throw UsageError("repeated argument " + argument);
         auto const value = [&] { return Value(argc, argv, index, argument); };
         if (argument == "--project") folder = fs::u8path(value());
         else if (argument == "--output") output = fs::u8path(value());
@@ -2058,26 +2059,26 @@ int ExchangePolicy(int argc, char** argv)
         else if (!importing && argument == "--policy") policy = fs::u8path(value());
         else if (!importing && argument == "--model") model = value();
         else if (c99 && argument == "--name") prefix = value();
-        else throw ToolUsageError("unknown argument '" + argument + "'");
+        else throw UsageError("unknown argument '" + argument + "'");
     }
     if (folder.empty() || output.empty() || (importing && input.empty()))
     {
-        if (importing) throw ToolUsageError("import-onnx requires --project DIR --input FILE.onnx --output FILE.ppokit");
-        if (!c99) throw ToolUsageError("export-onnx requires --project DIR --output FILE.onnx");
-        throw ToolUsageError("export requires --project DIR and --output FILE.h");
+        if (importing) throw UsageError("import-onnx requires --project DIR --input FILE.onnx --output FILE.ppokit");
+        if (!c99) throw UsageError("export-onnx requires --project DIR --output FILE.onnx");
+        throw UsageError("export requires --project DIR and --output FILE.h");
     }
     if (!c99)
     {
         std::string const suffix = importing ? ".ppokit" : ".onnx";
         if (!output.has_extension()) output += suffix;
         if (UpperCase(output.extension().u8string()) != UpperCase(suffix))
-            throw ToolUsageError("choose a new " + suffix + " file for --output");
+            throw UsageError("choose a new " + suffix + " file for --output");
         if ((seen.count("--model") && model.empty()) || (seen.count("--policy") && policy.empty()))
-            throw ToolUsageError("choose --model LATEST, --model BEST or --policy FILE");
+            throw UsageError("choose --model LATEST, --model BEST or --policy FILE");
     }
-    if (!model.empty() && !policy.empty()) throw ToolUsageError(command + " takes --model or --policy, not both");
+    if (!model.empty() && !policy.empty()) throw UsageError(command + " takes --model or --policy, not both");
     if (!model.empty() && model != BestRole && model != LatestRole)
-        throw ToolUsageError(command + " --model is BEST or LATEST");
+        throw UsageError(command + " --model is BEST or LATEST");
     schema::Project const project = schema::LoadProject(folder);
     schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
     schema::BlockGraphSchema const graphs = [&project, &task] {
@@ -2158,15 +2159,15 @@ std::map<std::string, std::string> XrayOptions(int argc, char** argv, std::initi
     {
         std::string const name = argv[i];
         if (!values.emplace(name, Value(argc, argv, i, name)).second)
-            throw ToolUsageError("duplicate " + command + " argument: " + name);
+            throw UsageError("duplicate " + command + " argument: " + name);
     }
     for (auto const* name : required)
     {
         if (!values.count(name) || values.at(name).empty())
-            throw ToolUsageError(command + " requires " + name);
+            throw UsageError(command + " requires " + name);
     }
     if (values.size() != required.size() + (optional ? values.count(optional) : 0))
-        throw ToolUsageError("unknown " + command + " argument");
+        throw UsageError("unknown " + command + " argument");
     return values;
 }
 
@@ -2177,7 +2178,7 @@ int XrayAuditCommand(int argc, char** argv)
     arguments.erase(std::remove(arguments.begin() + 2, arguments.end(), std::string("--require-critic-values")),
         arguments.end());
     auto const flags = static_cast<std::size_t>(argc) - arguments.size();
-    if (flags > 1) throw ToolUsageError("duplicate xray-audit argument: --require-critic-values");
+    if (flags > 1) throw UsageError("duplicate xray-audit argument: --require-critic-values");
     bool const requireCriticValues = flags == 1;
     auto const values = XrayOptions(static_cast<int>(arguments.size()), arguments.data(),
         {"--project", "--policy", "--xray-file"}, "--expected-episodes");
@@ -2188,7 +2189,7 @@ int XrayAuditCommand(int argc, char** argv)
         auto const end = text.data() + text.size();
         auto const parsed = std::from_chars(text.data(), end, expected);
         if (parsed.ec != std::errc{} || parsed.ptr != end || expected == 0)
-            throw ToolUsageError("xray-audit requires a positive --expected-episodes count");
+            throw UsageError("xray-audit requires a positive --expected-episodes count");
     }
     auto const project = schema::LoadProject(values.at("--project"));
     auto const result = AuditProjectDecisions(project, values.at("--policy"), values.at("--xray-file"));
@@ -2224,7 +2225,7 @@ int XrayShift(int argc, char** argv)
         auto const end = text.data() + text.size();
         auto const parsed = std::from_chars(text.data(), end, result);
         if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(result))
-            throw ToolUsageError(std::string("invalid xray-shift value for ") + name);
+            throw UsageError(std::string("invalid xray-shift value for ") + name);
     };
     std::size_t record, coordinate;
     float delta, lower, upper;
@@ -2257,14 +2258,14 @@ int Check(int argc, char** argv)
 {
     bool const worker = argc == 5 && std::string_view(argv[4]) == "--worker";
     if ((!worker && argc != 4) || std::string_view(argv[2]) != "--project" || !*argv[3])
-        throw ToolUsageError("check takes --project DIR");
+        throw UsageError("check takes --project DIR");
     fs::path const project = fs::u8path(argv[3]);
     if (worker)
     {
         fs::path const folder = fs::current_path();
         if (!fs::equivalent(folder.parent_path(), fs::temp_directory_path())
             || folder.filename().string().rfind("ppokit.check.", 0) != 0 || !fs::is_empty(folder))
-            throw ToolUsageError("check takes --project DIR");
+            throw UsageError("check takes --project DIR");
         editor::EnvironmentReport report;
         try
         {
@@ -2312,9 +2313,9 @@ int Demonstrations(int argc, char** argv)
     {
         std::string const argument = argv[index];
         if (argument == "--project") project = Value(argc, argv, index, argument);
-        else throw ToolUsageError("unknown argument '" + argument + "'");
+        else throw UsageError("unknown argument '" + argument + "'");
     }
-    if (project.empty()) throw ToolUsageError("demonstrations takes --project DIR");
+    if (project.empty()) throw UsageError("demonstrations takes --project DIR");
     return CheckDemonstrations(schema::LoadProject(project));
 }
 
@@ -2336,8 +2337,6 @@ void RequireBuilt(schema::Project const& project)
     throw std::runtime_error("the project '" + project.name + "' is not built yet: its library " + library
         + " is not beside project.json.\n" + how);
 }
-
-ToolUsageError::ToolUsageError(std::string const& message) : std::runtime_error(message) {}
 
 bool IsTool(int argc, char** argv)
 {

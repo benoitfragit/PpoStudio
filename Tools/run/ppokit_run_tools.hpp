@@ -57,17 +57,10 @@ std::vector<eval::EvaluationSuite> ProjectSuites(schema::Project const& project,
  */
 void RequireOneRanking(schema::Project const& project, std::vector<eval::EvaluationSuite> const& suites);
 
-/** @brief A mistake on the command line of a tool command (exit code 2). */
-class ToolUsageError final : public std::runtime_error
-{
-public:
-    explicit ToolUsageError(std::string const& message);
-};
-
 /** @brief True when argv names a tool command (rewards, report, sweep, export, xray-audit, xray-shift, tune). */
 bool IsTool(int argc, char** argv);
 
-/** @brief Runs the tool command; its exit code. @throws ToolUsageError, std::exception. */
+/** @brief Runs the tool command; its exit code. @throws UsageError (run_options.hpp), std::exception. */
 int RunTool(int argc, char** argv);
 
 void PrintToolUsage(std::ostream& stream);

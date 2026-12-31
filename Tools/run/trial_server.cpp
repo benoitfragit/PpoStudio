@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "trial_server.hpp"
 
-#include "ppokit_run_tools.hpp"
+#include "run_options.hpp"
 #include "trial_messages.hpp"
 #include "ppokit/distributed/folder_transfer.hpp"
 #include "ppokit/distributed/program_messages.hpp"
@@ -181,9 +181,9 @@ int ServeTrials(int argc, char** argv)
         std::string const option = argv[index];
         if (option == "--project") project = fs::u8path(argv[index + 1]);
         else if (option == "--threads") threads = std::max<std::size_t>(std::stoul(argv[index + 1]), 1);
-        else throw ToolUsageError("unknown argument '" + option + "'");
+        else throw UsageError("unknown argument '" + option + "'");
     }
-    if (project.empty()) throw ToolUsageError("serve-trial requires --project DIR");
+    if (project.empty()) throw UsageError("serve-trial requires --project DIR");
     // "<offered>/Game" beside its companions, "<offered>/" alone.
     fs::path const offered = project.parent_path();
     TrialServer server(offered, project.filename().empty() ? offered : project, {SelfPath(argv[0]), threads, nullptr}, voice);

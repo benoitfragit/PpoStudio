@@ -11,7 +11,7 @@ namespace ppokit::tools {
 /**
  * @brief Carries out what the main program asks (trial_messages.hpp) until it is gone, each trial on a thread of its own.
  * @details The main program decides how many run at once. Their folders are in the working folder, and removed once sent back.
- * @return The exit code. @throws ToolUsageError; std::runtime_error for a message that is damaged or not expected.
+ * @return The exit code. @throws UsageError; std::runtime_error for a message that is damaged or not expected.
  */
 int ServeTrials(int argc, char** argv);
 

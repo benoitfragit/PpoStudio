@@ -3825,11 +3825,6 @@ int main(int argc, char** argv)
         std::cerr << "ppokit-run: " << error.what() << "\nEvery command and option: ppokit-run --help\n";
         return 2;
     }
-    catch (tools::ToolUsageError const& error)
-    {
-        std::cerr << "ppokit-run: " << error.what() << "\nEvery command and option: ppokit-run --help\n";
-        return 2;
-    }
     catch (std::exception const& error)
     {
         if (control) control->Fail(error.what());
