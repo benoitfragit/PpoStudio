@@ -48,6 +48,8 @@ class @TYPE@Environment final
 {
 public:
     static constexpr std::size_t MetricCount = 1;
+    /** @brief Two games share nothing, so they may run on two threads. */
+    static constexpr bool ParallelInstances = true;
 
     @TYPE@Environment(std::filesystem::path const& /*project*/, std::uint64_t seed)
         : task_(static_cast<std::uint32_t>(seed)), scenarioRng_(static_cast<std::uint32_t>(seed ^ 0x9e3779b9U))

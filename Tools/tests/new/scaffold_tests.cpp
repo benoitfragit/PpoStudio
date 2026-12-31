@@ -465,6 +465,8 @@ void TemplateWritesAProject(fs::path const& root, tools::ProjectTemplate const& 
             what + ": network.json names the Visualiseur the project builds");
         Check(Has(FilesOf(folder).at("eval/validation.json"), "\"" + known.ValidationSuite(name) + "\""),
             what + ": the validation suite is named after the project");
+        Check(Has(FilesOf(folder).at("environment.cpp"), "static constexpr bool ParallelInstances = true;"),
+            what + ": its games, which share nothing, may run on several threads");
     }
     if (known.hasCurriculum)
     {

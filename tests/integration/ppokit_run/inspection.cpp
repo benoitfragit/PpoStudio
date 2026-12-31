@@ -909,6 +909,12 @@ void DecisionXray(fs::path const& root)
             CheckPongShift(pong, xray);
             CheckPongAudit(pong, xray);
         }
+        // Without a recording, the episodes of a game whose objects share nothing are played on several threads.
+        fs::path const report = pong / "checkpoints" / "evaluation_smoke.json";
+        std::string const expected = ReadText(report);
+        Outcome const threads = Run("eval --suite smoke --threads 4 --project \"" + pong.string() + "\"");
+        Check(threads.code == 0 && !Contains(threads.output, "One thread plays") && ReadText(report) == expected,
+            "pong is evaluated on several threads, with the same report: " + threads.output);
     }
 
     // MAPPO: the team with a centralized critic, in the environment that publishes a world.
