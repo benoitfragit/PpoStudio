@@ -323,7 +323,6 @@ public:
     std::size_t Agents() const noexcept { return rollout_.Agents(); }
     std::size_t TeamSteps() const noexcept { return rollout_.TeamSteps(); }
     std::size_t CollectedTeamSteps() const noexcept { return rollout_.Collected(); }
-    bool HasPendingAction() const noexcept { return pending_; }
     /** @brief True between updates: no team step collected, none pending (safe to save or evaluate). */
     bool AtUpdateBoundary() const noexcept { return !pending_ && rollout_.Collected() == 0; }
     /**
@@ -606,9 +605,6 @@ public:
 
     /** @brief The distribution of the actions, to check one that was drawn elsewhere (CanGive). */
     heads::ActionDistribution<float> const& Distribution() const noexcept { return distribution_; }
-
-    /** @brief Forgets an action without feedback (the simulation was reset mid-step). */
-    void AbortPendingStep() noexcept { pending_ = false; }
 
     /** @brief Rows of the rollout, for a client's diagnostics or tests. */
     Rollout const& RolloutRows() const noexcept { return rollout_; }

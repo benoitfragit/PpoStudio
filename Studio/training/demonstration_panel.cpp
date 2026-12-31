@@ -10,6 +10,8 @@
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
+#include <imgui.h>
+
 #include <algorithm>
 #include <utility>
 
@@ -91,8 +93,6 @@ void DemonstrationPanel::Draw(DemonstrationContext const& context)
     ImGui::BeginDisabled(!context.blocked.empty());
     if (ImGui::Button("Record the teacher")) asked_ = true;
     ImGui::EndDisabled();
-    button_ = {(ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) / 2.F,
-        (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) / 2.F};
     ItemTooltip(context.blocked.empty() ? RecordHelp : context.blocked.c_str());
     if (!context.copied) return;
     ImGui::Spacing();

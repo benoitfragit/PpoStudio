@@ -57,18 +57,12 @@ void ReadsTheReportedIdentity()
     unknownUpdate.Read("SHA-256 abcdef  update unknown  contract x");
     Check(unknownUpdate.Model() && unknownUpdate.Model()->update == "unknown" && unknownUpdate.Model()->role == "CUSTOM",
         "an unknown update is reported as such");
-    Check(ppokit::editor::DescribeLoadedModel(*unknownUpdate.Model())
-            == "CUSTOM, update unknown, SHA-256 abcdef  policy.ppokit",
-        "a short digest is shown whole");
-    Check(ppokit::editor::DescribeLoadedModel(model) == "BEST, update 870, SHA-256 00d13803d680...  policy.ppokit",
-        "the status line names the role, the update, the digest start and the file");
 
     // The BEST of another suite, loaded for a suite that keeps none: the line says whose it is.
     LoadedModelTracker shared;
     shared.Read("Model BEST of 'my_pong_validation'  /p/checkpoints/best/my_pong_validation/policy.ppokit");
     shared.Read("SHA-256 abcdef  update 150  contract x");
-    Check(shared.Model() && shared.Model()->role == "BEST of 'my_pong_validation'"
-            && ppokit::editor::DescribeLoadedModel(*shared.Model()).find("BEST of 'my_pong_validation', update 150") == 0,
+    Check(shared.Model() && shared.Model()->role == "BEST of 'my_pong_validation'" && shared.Model()->update == "150",
         "the BEST of another suite is named with its suite");
 }
 

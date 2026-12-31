@@ -101,8 +101,6 @@ public:
     void Focus(core::PpoParameter parameter);
     /** @brief Focus by the name of the setting, among those of the algorithm chosen; another name changes nothing. */
     void Focus(std::string const& setting);
-    /** @brief The setting of the chosen algorithm marked by Focus, by its position in its catalog. */
-    std::optional<std::size_t> FocusedOwn() const noexcept { return focusedOwn_; }
     /** @brief Tells the page the task, so that the list of algorithms offers only those that can learn it. */
     void SetTask(schema::TaskSchema const& task);
     /** @brief Why an entry of AlgorithmCatalog cannot be chosen for the task; empty when it can. */

@@ -328,16 +328,6 @@ void TitleText(char const* text, float scale)
     ImGui::PopFont();
 }
 
-void Heading(char const* title, char const* description)
-{
-    TitleText(title, HeadingScale);
-    if (description != nullptr && description[0] != '\0')
-    {
-        MutedWrapped(description);
-    }
-    ImGui::Spacing();
-}
-
 bool AccentButton(char const* label)
 {
     // The full accent at rest, as Train: a darker one reads as a button that cannot be clicked.

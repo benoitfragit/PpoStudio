@@ -594,8 +594,6 @@ public:
         parameters.push_back(&encoder_.Layer().Biases());
     }
 
-    EntityEncoder& Encoder() noexcept { return encoder_; }
-
 private:
     std::size_t capacity_;
     std::size_t features_;
@@ -1314,7 +1312,6 @@ public:
 
     /** @brief How Initialize draws the weights (Uniform unless network.json says otherwise). */
     void SetInitialization(graph::Initialization initialization) noexcept { initialization_ = initialization; }
-    graph::Initialization InitializationKind() const noexcept { return initialization_; }
 
     /** @brief Initializes every parameter from one generator, in node order (see Initialization). */
     void Initialize(std::mt19937& rng)

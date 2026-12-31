@@ -57,11 +57,4 @@ private:
     std::optional<LoadedModel> model_;
 };
 
-/**
- * @brief One line for a status bar: "BEST, update 870, SHA-256 00d13803d680... policy.ppokit".
- * @details The file is shown by its name and the digest by its first 12 characters; the
- * full path and digest belong in a tooltip (LoadedModel has them).
- */
-std::string DescribeLoadedModel(LoadedModel const& model);
-
 } // namespace ppokit::editor

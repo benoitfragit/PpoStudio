@@ -69,9 +69,6 @@ void MonoText(char const* text, ImVec4 color);
  */
 void TitleText(char const* text, float scale = 1.F);
 
-/** @brief Title in the heading font, with an optional muted description under it. */
-void Heading(char const* title, char const* description = nullptr);
-
 /** @brief Filled primary button for the main action of a panel. */
 bool AccentButton(char const* label);
 

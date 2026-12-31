@@ -239,14 +239,6 @@ bool AdvancedSettingsLink(std::size_t count, bool& shown);
 void ThinBar(float fraction, float width);
 
 /**
- * @brief A thin horizontal bar with one part filled: where a range sits within its limits.
- * @param from Start of the filled part, from 0 to 1 (clamped).
- * @param to End of the filled part, from 0 to 1 (clamped); a part too short to see is drawn as a tick.
- * @param width Width of the bar, in pixels.
- */
-void RangeBar(float from, float to, float width);
-
-/**
  * @brief A field where a number is typed. A text that is not one number when the field is left
  *        ("0.0.001") puts back the number it held, instead of the part that could be read.
  * @param id ImGui identifier ("##value"); the field is the last ImGui item afterwards.

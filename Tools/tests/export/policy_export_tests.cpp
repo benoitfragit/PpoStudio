@@ -651,7 +651,7 @@ std::string ProveSingle(std::string const& name, fs::path const& projectFolder, 
     tools::PolicyExportFiles const files = tools::ExportPolicy(project.Setup(policyFile, prefix), "policy.h");
     std::string const& header = files.header;
     ProveCompanions(name, folder, prefix, files, compiler);
-    Check(header == tools::ExportPolicyHeader(project.Setup(policyFile, prefix)),
+    Check(header == tools::ExportPolicy(project.Setup(policyFile, prefix), "policy.h").header,
         name + ": the same policy gives the same header, byte for byte");
     Check(Contains(header, "_OBSERVATION_SIZE " + std::to_string(project.task.observation.size) + "\n")
             && Contains(header, "_ACTION_SIZE " + std::to_string(project.task.actionSize) + "\n")
@@ -1261,7 +1261,7 @@ std::string ExportError(tools::PolicyExportSetup const& setup)
 {
     try
     {
-        (void)tools::ExportPolicyHeader(setup);
+        (void)tools::ExportPolicy(setup, "policy.h");
     }
     catch (std::exception const& failure)
     {

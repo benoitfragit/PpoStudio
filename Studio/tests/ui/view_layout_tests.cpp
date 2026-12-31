@@ -423,29 +423,17 @@ bool DrawnWithin(ImDrawList const& drawList, int first, float left, float right)
 void BarsStayInsideTheirWidth()
 {
     bool thin = false;
-    bool range = false;
-    bool single = false;
-    float widths[3] = {};
+    float width = 0.F;
     Frame([&]() {
         ImDrawList const& drawList = *ImGui::GetWindowDrawList();
         float const left = ImGui::GetCursorScreenPos().x;
-        int first = drawList.VtxBuffer.Size;
+        int const first = drawList.VtxBuffer.Size;
         studio::ThinBar(1.7F, 120.F);
-        widths[0] = ImGui::GetItemRectSize().x;
+        width = ImGui::GetItemRectSize().x;
         thin = DrawnWithin(drawList, first, left, left + 120.F);
-        first = drawList.VtxBuffer.Size;
-        studio::RangeBar(0.9F, -0.2F, 80.F);
-        widths[1] = ImGui::GetItemRectSize().x;
-        range = DrawnWithin(drawList, first, left, left + 80.F);
-        first = drawList.VtxBuffer.Size;
-        studio::RangeBar(1.F, 1.F, 60.F);
-        widths[2] = ImGui::GetItemRectSize().x;
-        single = DrawnWithin(drawList, first, left, left + 60.F);
     });
-    Check(widths[0] == 120.F && widths[1] == 80.F && widths[2] == 60.F, "a bar takes the width asked");
+    Check(width == 120.F, "a bar takes the width asked");
     Check(thin, "a share above 1 fills the bar and no more");
-    Check(range, "a range given backwards or past its limits stays inside the bar");
-    Check(single, "a single value at the upper limit is a tick inside the bar");
 }
 
 /** @brief Box around what the last frame drew in `color`, whatever its opacity; inverted when it drew nothing in it. */

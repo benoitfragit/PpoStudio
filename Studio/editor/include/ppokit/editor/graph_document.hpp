@@ -264,7 +264,6 @@ public:
 
     /** @brief Folder of graph.json, where component libraries are looked up. */
     void SetDirectory(std::filesystem::path directory) { directory_ = std::move(directory); }
-    std::filesystem::path const& Directory() const noexcept { return directory_; }
     /** @brief Library references of "components", in file order. */
     std::vector<std::string> const& ComponentReferences() const noexcept { return components_; }
     /** @brief The "team_critic" section of a team (MAPPO) graph, as written; null when absent. */

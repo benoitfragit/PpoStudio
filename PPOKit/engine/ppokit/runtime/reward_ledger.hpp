@@ -305,9 +305,6 @@ public:
         return summary;
     }
 
-    /** @brief Weighted channel sums of the window being collected (the live status shows them). */
-    std::vector<double> const& WindowWeighted() const noexcept { return windowWeighted_; }
-    std::size_t WindowSteps() const noexcept { return windowSteps_; }
     std::size_t WindowEpisodes() const noexcept { return windowEpisodeCount_; }
 
 private:
