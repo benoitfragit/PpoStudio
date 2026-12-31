@@ -577,12 +577,23 @@ void UpdateLimitWithUntilCurriculum(fs::path const& root)
     Check(relative.code == 0 && updates() == 3 && PublishedCurriculum(project).at("stage") == "second"
             && Contains(relative.output, "update 3/3") && !Contains(relative.output, "curriculum ended the training"),
         "--updates ends a training that goes on until its curriculum is completed: " + relative.output);
+    // The run did what it was asked: no failure, but its last lines must not read as a completed curriculum.
+    std::string const unfinished = "The curriculum is not completed: it is at stage 2/2 'second'.";
+    Check(Contains(relative.output, unfinished), "such an end says where the curriculum is: " + relative.output);
     Outcome const absolute = Run("train --until-curriculum --until-update 5" + at);
     Check(absolute.code == 0 && updates() == 5 && Contains(absolute.output, "update 5/5"),
         "and so does --until-update: " + absolute.output);
     Outcome const completed = Run("train --until-curriculum --until-update 50" + at);
-    Check(completed.code == 0 && updates() == 12 && Contains(completed.output, "curriculum ended the training at update 12"),
+    Check(completed.code == 0 && updates() == 12 && Contains(completed.output, "curriculum ended the training at update 12")
+            && !Contains(completed.output, "not completed"),
         "the curriculum still ends it when it is completed first: " + completed.output);
+    WriteCurriculum(project, Json::array({UpdateStage("first", 2), UpdateStage("second", 1000000)}));
+    Outcome const budget = Run("train --until-curriculum --max-seconds 1 --fresh" + at);
+    Check(budget.code == 0 && Contains(budget.output, "Time budget of 1 s spent") && Contains(budget.output, unfinished),
+        "a time budget that ends it is no completed curriculum either: " + budget.output);
+    Outcome const plain = Run("train --updates 1" + at);
+    Check(plain.code == 0 && !Contains(plain.output, "not completed"),
+        "a training that was not asked to complete the curriculum says nothing of it: " + plain.output);
     // More than the 100 updates of a training that is told nothing.
     WriteCurriculum(project, Json::array({UpdateStage("first", 2), UpdateStage("second", 103)}));
     Outcome const alone = Run("train --until-curriculum --fresh" + at);

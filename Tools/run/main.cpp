@@ -2746,6 +2746,10 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         if (!cards.empty() && cards.front().health == editor::Health::Watch) std::cout << cards.front().message << '\n';
         if (score) std::cout << score->Sentence() << " (" << score->metric << " on '" << score->suite << "')\n";
     }
+    // Not a failure: the run ended where it was told to.
+    if (options.untilCurriculum && curriculum && !curriculum->Completed())
+        std::cout << "The curriculum is not completed: it is at stage " << curriculum->Stage() + 1 << "/"
+                  << curriculum->Stages() << " '" << curriculum->StageName() << "'.\n";
     if (!nothingLeft)
         std::cout << "Done. " << project.LatestCheckpoint().string() << " resumes training, "
                   << project.TrainingPolicy().string() << " is the policy.\n";
