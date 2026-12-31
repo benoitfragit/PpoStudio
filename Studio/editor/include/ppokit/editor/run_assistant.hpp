@@ -9,6 +9,7 @@ namespace ppokit::editor {
 struct RunComparison;
 
 // Use the cards and questions of the same snapshot. Empty means no supported lead.
+// With rehearsals, the updates of the stage being learned are judged, as in the card of the return.
 std::vector<std::string> LearningAssistant(runtime::RunLog const& log, std::vector<HealthCard> const& cards,
     std::vector<LearningQuestion> const& questions);
 

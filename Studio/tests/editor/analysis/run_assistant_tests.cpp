@@ -289,6 +289,74 @@ int main()
         expect(other, "Narrow action distribution");
     }
 
+    // Rehearsals: "wide" is being learned and stuck, "narrow" comes back for `block` updates out of three blocks (two when
+    // block is 1). Each stage has its own returns: only those of the stage being learned compare.
+    auto rehearsed = [&](unsigned last, unsigned block) {
+        auto run = narrow;
+        run.updates.clear();
+        run.evaluations.clear();
+        for (unsigned i = 1; i <= last; ++i)
+        {
+            auto row = narrow.updates[i <= 5 ? i - 1 : 39];
+            row.update = i;
+            bool const comesBack = i > 10 && ((i - 11) / block + 1) % (block == 1 ? 2 : 3) == 0;
+            row.stage = i <= 10 || comesBack ? "narrow" : "wide";
+            row.rewards.episodeReturnMean = row.stage == "wide" ? 2 : 50;
+            run.updates.push_back(row);
+            if (i % 5) continue;
+            run.evaluations.push_back(narrow.evaluations.front());
+            run.evaluations.back().update = i;
+        }
+        return run;
+    };
+    auto const screened = [](runtime::RunLog const& run) {
+        return editor::AssistantText(run, editor::LearningAssistant(run, editor::RunHealth(run), editor::LearningQuestions(run)),
+            nullptr, "");
+    };
+    for (unsigned const block : {1U, 5U})
+        for (unsigned last = 80; last < 110; ++last) expect(rehearsed(last, block), "Narrow action distribution");
+    auto const quoted = editor::LearningAssistant(rehearsed(80, 1), editor::RunHealth(rehearsed(80, 1)), {});
+    if (quoted.empty() || quoted.front().find("Mean update return at stage 'wide' 51-59 = 2, 71-79 = 2.") == std::string::npos)
+    {
+        std::cerr << "The updates of the stage being learned are the ones quoted: " << (quoted.empty() ? "none" : quoted.front()) << '\n';
+        ++failures;
+    }
+    // Its returns fall while the rehearsed stage pays the same: seen, though half of the updates say nothing.
+    other = rehearsed(80, 1);
+    other.evaluations.clear();
+    for (auto& row : other.updates)
+        if (row.stage == "wide" && row.update > 70) row.rewards.episodeReturnMean = 1;
+    metric(other, "approx_kl", .09, 1);
+    metric(other, "clip_fraction", .5, 1);
+    expect(other, "Actor learning rate may be too high");
+    // Without a lead it was screened all the same, and says on what.
+    other = rehearsed(80, 1);
+    other.evaluations.clear();
+    if (screened(other)[1].find("No known problem pattern in the last 15 updates of stage 'wide'.") != 0)
+    {
+        std::cerr << "A run with rehearsals is screened: " << screened(other)[1] << '\n';
+        ++failures;
+    }
+    // Too few updates of that stage: the missing ones are counted, and training longer brings them.
+    if (screened(rehearsed(30, 1))[1] != "Cannot judge this run yet. It needs 15 updates of stage 'wide' and this run has 10: train longer.")
+    {
+        std::cerr << "The updates of the stage being learned are counted: " << screened(rehearsed(30, 1))[1] << '\n';
+        ++failures;
+    }
+    // The first time a stage comes back it may as well be a new one: nothing is said that rehearsals make false.
+    other = rehearsed(11, 1);
+    for (unsigned i = 12; i <= 24; ++i)
+    {
+        other.updates.push_back(other.updates[10]);
+        other.updates.back().update = i;
+    }
+    other.updates.back().stage = "narrow";
+    if (screened(other)[1] != "Cannot judge this run yet. The curriculum stage changed during the last 15 updates: train longer.")
+    {
+        std::cerr << "A stage that changed: " << screened(other)[1] << '\n';
+        ++failures;
+    }
+
     // Teams journal the deviation itself; it decides, whatever the entropy.
     other = narrow;
     metric(other, "action_std_mean", .3, 1);

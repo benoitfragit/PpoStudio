@@ -384,6 +384,46 @@ void ReturnsOfAnotherScaleAreNoTrend()
     Check(summary(staged).headline == "Going well.", "within one stage it is");
 }
 
+/** @brief With rehearsals the return is the one of the stage being learned: the others pay on another scale. */
+void RehearsalsAreLeftOut()
+{
+    // "easy" pays 100 and comes back at every other update from the 11th on; "hard" pays `pays(n)` at its n-th update.
+    auto const rehearsed = [](std::size_t updates, auto pays) {
+        return Journal(updates, [&](std::size_t update, runtime::UpdateRecord& record) {
+            bool const hard = update > 10 && update % 2 == 1;
+            record.stage = hard ? "hard" : "easy";
+            record.rewards.episodeReturnMean = hard ? pays((update - 9) / 2) : 100.0;
+        });
+    };
+    using Pays = double (*)(std::size_t);
+    struct Case final
+    {
+        Pays pays;
+        editor::Trend trend;
+        std::string value;
+        std::string message;
+    };
+    std::vector<Case> const cases = {
+        {[](std::size_t n) { return static_cast<double>(n); }, editor::Trend::Up, "18", "Rising over the last 10 updates of stage 'hard'."},
+        {[](std::size_t) { return 3.0; }, editor::Trend::Flat, "3", "Stable over the last 10 updates, at stage 'hard' of the curriculum."},
+        {[](std::size_t n) { return 50.0 - static_cast<double>(n); }, editor::Trend::Down, "32",
+            "Falling over the last 10 updates of stage 'hard': a weight change, or updates that are too large."},
+        {[](std::size_t n) { return (n % 2 == 0 ? 10.0 : 2.0) + (n > 15 ? 0.8 : 0.0); }, editor::Trend::Flat, "7.6",
+            "Varies from update to update, with no clear rise over the last 10 updates of stage 'hard': too few episodes per update, "
+            "or a rise within the noise."}};
+    for (Case const& one : cases)
+        for (std::size_t const updates : {std::size_t{50}, std::size_t{49}})
+        {
+            editor::HealthCard const card = editor::RunHealth(rehearsed(updates, one.pays)).front();
+            Check(card.trend == one.trend && card.stage == "hard" && card.message == one.message && card.value == one.value,
+                "at update " + std::to_string(updates) + " the stage being learned is judged: " + card.value + " " + card.message);
+        }
+    editor::HealthCard const early = editor::RunHealth(rehearsed(30, cases[0].pays)).front();
+    Check(early.trend == editor::Trend::Unknown && early.tooEarly
+            && early.message == "Needs about 15 updates of stage 'hard' to show a trend.",
+        "ten updates of the stage are too few: " + early.message);
+}
+
 /** @brief The summary line: green with nothing to do, the cards to look at, or too early. */
 void Summaries()
 {
@@ -890,6 +930,7 @@ int main()
     EdgeCases();
     Summaries();
     ReturnsOfAnotherScaleAreNoTrend();
+    RehearsalsAreLeftOut();
     Questions();
     ExplorationEvidence();
     Durations();

@@ -10,6 +10,7 @@
 
 #include "ppokit/editor/number_text.hpp"
 
+#include "learned_stage.hpp"
 #include "sac_journal.hpp"
 
 #include "ppokit/core/imitation_settings.hpp"
@@ -290,11 +291,16 @@ bool TooEarlyForTrend(runtime::RunLog const& log)
         && log.updates.back().update < HealthWindow + TrendDistance;
 }
 
-HealthCard ReturnCard(runtime::RunLog const& log)
+HealthCard ReturnCard(runtime::RunLog const& journal)
 {
+    // The returns of a rehearsed stage do not compare with those of the stage being learned.
+    std::optional<LearnedStage> const learned = WithoutRehearsals(journal);
+    runtime::RunLog const& log = learned ? learned->log : journal;
     HealthCard card;
     card.title = "Episode return";
     card.stage = TrainedStage(log);
+    std::string const ofStage = learned ? " of stage '" + card.stage + "'" : "";
+    std::string const span = TrendSpan() + ofStage;
     std::vector<double> const returns = Returns(log);
     std::optional<double> const recent = WindowMean(returns, 0, HealthWindow);
     bool const recentEpisodes = std::any_of(
@@ -338,14 +344,14 @@ HealthCard ReturnCard(runtime::RunLog const& log)
         card.withinNoise = true;
         card.health = Health::Good;
         card.message = std::string("Varies from update to update, with no clear ") + (dip ? "fall" : "rise") + " over the last "
-            + TrendSpan() + ": too few episodes per update, or a " + (dip ? "dip" : "rise") + " within the noise.";
+            + span + ": too few episodes per update, or a " + (dip ? "dip" : "rise") + " within the noise.";
         return card;
     }
     switch (card.trend)
     {
     case Trend::Up:
         card.health = Health::Good;
-        card.message = "Rising over the last " + TrendSpan() + ".";
+        card.message = "Rising over the last " + span + ".";
         break;
     case Trend::Flat:
         card.health = Health::Good;
@@ -355,7 +361,7 @@ HealthCard ReturnCard(runtime::RunLog const& log)
         break;
     case Trend::Down:
         card.health = Health::Watch;
-        card.message = "Falling over the last " + TrendSpan() + ": "
+        card.message = "Falling over the last " + span + ": "
             + (StageChanged(log) ? "the curriculum changed stage (now '" + card.stage + "'), " : "")
             + "a weight change, or updates that are too large"
             // Only the learners that measure it have that card.
@@ -363,9 +369,9 @@ HealthCard ReturnCard(runtime::RunLog const& log)
         break;
     case Trend::Unknown:
         card.health = Health::Unknown;
-        card.tooEarly = TooEarlyForTrend(log);
+        card.tooEarly = learned ? log.updates.size() < HealthWindow + TrendDistance : TooEarlyForTrend(log);
         card.message = card.tooEarly
-            ? "Needs about " + std::to_string(HealthWindow + TrendDistance) + " updates to show a trend."
+            ? "Needs about " + std::to_string(HealthWindow + TrendDistance) + " updates" + ofStage + " to show a trend."
             : "The journal has too little return history to show a trend.";
         break;
     }

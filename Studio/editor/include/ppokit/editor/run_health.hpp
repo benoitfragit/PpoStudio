@@ -57,8 +57,9 @@ struct HealthCard final
     /** @brief The journal has not reached the minimum update count for this comparison. */
     bool tooEarly = false;
     /**
-     * @brief On the episode return: the curriculum stage the last update trained in; empty for
-     *        a run without curriculum, which no sentence then mentions.
+     * @brief On the episode return: the curriculum stage the last update trained in, or the one being learned
+     *        when rehearsals of former stages interrupt it; empty for a run without curriculum, which no
+     *        sentence then mentions.
      */
     std::string stage;
     /** @brief On the episode return: it moved, but no more than it does from update to update (trend is then Flat). */
@@ -72,7 +73,8 @@ inline constexpr std::size_t TrendDistance = 10;
 /**
  * @brief The cards of a run, in display order; quantities the run does not journal have no
  *        card, and the stability card is there only for a run that diverges.
- * @details The return rises or falls only when it moves by more than the noise of the update means.
+ * @details The return rises or falls only when it moves by more than the noise of the update means. With
+ * rehearsals it is the return of the stage being learned: the updates of the others are left out.
  */
 std::vector<HealthCard> RunHealth(runtime::RunLog const& log);
 
