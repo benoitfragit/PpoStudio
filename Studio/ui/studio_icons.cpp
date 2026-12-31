@@ -257,7 +257,7 @@ bool IconLabelButton(char const* label, StudioIcon icon, char const* tooltip, bo
     ImDrawList& drawList = *ImGui::GetWindowDrawList();
     ImVec2 const bottomRight(topLeft.x + width, topLeft.y + height);
     drawList.AddRectFilled(topLeft, bottomRight, Color(fill), style.FrameRounding);
-    if (!primary)
+    if (!primary || !enabled)
     {
         drawList.AddRect(topLeft, bottomRight, Color(FrameOutline), style.FrameRounding);
     }

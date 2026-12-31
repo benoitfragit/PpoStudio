@@ -6,8 +6,9 @@
  *        a status line in plain words, settings that say "default" or offer Reset, the link
  *        to the advanced settings, and a sentence with blanks that wraps in a narrow column.
  */
-#include "view_layout.hpp"
+#include "studio_icons.hpp"
 #include "studio_theme.hpp"
+#include "view_layout.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -64,6 +65,27 @@ std::string Frame(std::function<void()> const& content, float width = 1000.F)
     ImGui::End();
     ImGui::Render();
     return text;
+}
+
+/** @brief Vertices of `color` drawn by a frame of `content`. */
+int Painted(std::function<void()> const& content, ImVec4 color)
+{
+    Frame(content);
+    ImU32 const wanted = ImGui::ColorConvertFloat4ToU32(color);
+    int count = 0;
+    for (ImDrawList const* const list : ImGui::GetDrawData()->CmdLists)
+        for (ImDrawVert const& vertex : list->VtxBuffer) count += vertex.col == wanted ? 1 : 0;
+    return count;
+}
+
+/** @brief A main button that cannot be pressed has no fill: its outline still says that it is a button. */
+void DimmedButtonsHaveAnOutline()
+{
+    auto const button = [](bool enabled, bool primary) {
+        return Painted([=] { studio::IconLabelButton("Train", studio::StudioIcon::Train, "", enabled, primary); }, studio::FrameOutline);
+    };
+    Check(button(false, true) > 0 && button(false, true) == button(false, false), "a dimmed main button is outlined as another button");
+    Check(button(true, true) == 0, "one that can be pressed is a plain block");
 }
 
 /** @brief The text of the frame drawn with the pointer at `point`: its tooltip included. */
@@ -514,6 +536,7 @@ int Run()
     ColumnIsBounded();
     BarsStayInsideTheirWidth();
     TheDotOfATabIsBesideTheHelp();
+    DimmedButtonsHaveAnOutline();
     // Last: with the colors and the outlines of the studio.
     ImNodes::CreateContext();
     studio::ApplyStudioTheme();
