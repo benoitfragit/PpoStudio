@@ -55,6 +55,23 @@ with tempfile.TemporaryDirectory() as folder:
     settings = json.loads(config.read_text())
     settings.update(every=2, keep=3)
     config.write_text(json.dumps(settings))
+    # A start killed while it made the folder of the opponents leaves it empty, or with a marker that is cut.
+    killed = root / "killed"
+    shutil.copytree(first, killed)
+    pool = killed / "checkpoints" / "opponents"
+    for left in (None, "", "ppo"):
+        shutil.rmtree(killed / "checkpoints", ignore_errors=True)
+        pool.mkdir(parents=True)
+        if left is not None:
+            (pool / ".ppokit-pool").write_text(left)
+        train(killed, 1, 1)
+        check(matches(killed)["starts"] == 32 and len(list(pool.glob("*.ppokit"))) == 1, "the new run has no pool")
+    # A folder that holds anything else is not ours.
+    shutil.rmtree(killed / "checkpoints")
+    pool.mkdir(parents=True)
+    (pool / "notes.txt").write_text("mine")
+    train(killed, 1, 1, failure="unmanaged opponents directory")
+    check([path.name for path in pool.iterdir()] == ["notes.txt"], "a refused run touched a foreign folder")
     continuous = root / "continuous"
     shutil.copytree(first, continuous)
     train(continuous, 8, 1)

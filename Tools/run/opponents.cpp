@@ -137,6 +137,17 @@ int Opponent::Result(environment::Environment& game) const
 namespace {
 using Json = nlohmann::json;
 constexpr char StateSchema[] = "ppokit.matchmaking/1";
+/** @brief The file that says that ppokit-run made a folder of opponents. */
+constexpr char MarkerName[] = ".ppokit-pool";
+
+/** @brief Whether a folder holds the marker at most, maybe cut: what a run killed while it made the folder leaves there. */
+bool HoldsNoOpponent(fs::path const& folder)
+{
+    if (!fs::is_directory(fs::symlink_status(folder))) return false;
+    return std::all_of(fs::directory_iterator(folder), fs::directory_iterator(), [](fs::directory_entry const& entry) {
+        return entry.path().filename() == MarkerName && fs::is_regular_file(entry.symlink_status());
+    });
+}
 
 bool DigestName(std::string const& name)
 {
@@ -218,7 +229,9 @@ Competition::Competition(schema::Project const& project, environment::Environmen
     runtime::CompetitionPlan plan, std::uint64_t seed, Json const& state, std::uint64_t generation)
     : folder_(project.Checkpoints() / "opponents"), plan_(std::move(plan)), seed_(seed)
 {
-    if (fs::is_symlink(folder_) || (fs::exists(folder_) && !Managed(folder_)))
+    // Only a new run may take a folder without opponents: a published one needs those it left there.
+    if (fs::is_symlink(folder_)
+        || (fs::exists(folder_) && !Managed(folder_) && !(state.is_null() && HoldsNoOpponent(folder_))))
         throw std::runtime_error("unmanaged opponents directory: move it before using self-play");
     contract_ = artifacts::Sha256Hex(runtime::CompetitionText(plan_) + artifacts::Sha256OfFile(project.Task())
         + artifacts::Sha256OfFile(project.Network()) + std::to_string(seed_) + "/" + std::to_string(count));
@@ -240,7 +253,7 @@ bool Competition::Due(std::uint64_t update) const noexcept
 
 bool Competition::Managed(fs::path const& folder)
 {
-    auto const path = folder / ".ppokit-pool";
+    auto const path = folder / MarkerName;
     if (fs::is_symlink(folder) || !fs::is_regular_file(fs::symlink_status(path))) return false;
     std::ifstream input(path);
     std::string marker;
@@ -249,10 +262,11 @@ bool Competition::Managed(fs::path const& folder)
 
 void Competition::Start(std::function<void(fs::path const&)> const& save)
 {
-    if (!fs::create_directory(folder_)) throw std::runtime_error("opponent directory already exists");
+    if (!fs::create_directory(folder_) && !HoldsNoOpponent(folder_))
+        throw std::runtime_error("opponent directory already exists");
     try
     {
-        std::ofstream marker(folder_ / ".ppokit-pool");
+        std::ofstream marker(folder_ / MarkerName);
         marker << StateSchema << '\n';
         marker.close();
         if (!marker) throw std::runtime_error("could not mark opponent directory");
