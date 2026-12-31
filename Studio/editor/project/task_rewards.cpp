@@ -21,12 +21,47 @@
 #include <iterator>
 #include <stdexcept>
 
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 namespace ppokit::editor {
 namespace {
 
 namespace fs = std::filesystem;
 /** @brief Keeps the keys of task.json in the order of the file. */
 using OrderedJson = nlohmann::ordered_json;
+
+#if !defined(_WIN32)
+// The atomic writer locks the containing directory on POSIX. Locking that directory
+// twice would deadlock, and locking its parent would require listing unrelated projects.
+// Use the task itself for the transaction and verify that it has not been replaced.
+class TaskLock final
+{
+public:
+    explicit TaskLock(fs::path const& path) : fd_(::open(path.c_str(), O_RDONLY | O_CLOEXEC))
+    {
+        if (fd_ < 0) throw std::runtime_error("Cannot open the task for editing. Check the file permissions.");
+        struct stat opened{}, current{};
+        if (::flock(fd_, LOCK_EX | LOCK_NB) != 0 || ::fstat(fd_, &opened) != 0 || ::stat(path.c_str(), &current) != 0
+            || opened.st_dev != current.st_dev || opened.st_ino != current.st_ino)
+        {
+            ::close(fd_);
+            throw std::runtime_error("The task changed on disk or is being saved. Reopen the entry and try again.");
+        }
+    }
+
+    ~TaskLock() { ::close(fd_); }
+    TaskLock(TaskLock const&) = delete;
+    TaskLock& operator=(TaskLock const&) = delete;
+
+private:
+    int fd_;
+};
+#endif
 
 /** @brief The rewards changed in the Studio that no training took yet. */
 fs::path WaitingFile(schema::Project const& project)
@@ -108,8 +143,11 @@ void detail::WriteTaskChange(schema::Project const& project, std::string const& 
 {
     fs::path const file = project.Task();
     auto const task = schema::ParseTaskSchema(after, file.filename().u8string());
+    bool const queueWeight = !pendingWeight.empty()
+        && fs::u8path(schema::CommandExecutable(project, schema::ProjectCommand::Train)).stem() == "ppokit-run";
     if (before == after)
     {
+        if (!queueWeight) return;
         // Pressing Enter can explicitly restore the file weight over a different live weight.
         auto const changes = RewardWeightChanges(project, task, false);
         if (std::none_of(changes.begin(), changes.end(), [&](RewardWeightChange const& change) {
@@ -119,7 +157,11 @@ void detail::WriteTaskChange(schema::Project const& project, std::string const& 
     else if (TaskUsesCppLayout(project)) (void)schema::GenerateTaskLayoutHeader(task, file.filename().u8string());
 
     // Serialize the snapshot check and both replacements between Studio instances.
+#if defined(_WIN32)
     artifacts::detail::ScopedPathLock const lock(fs::canonical(file.parent_path()), "Task");
+#else
+    TaskLock const lock(file);
+#endif
     auto const check = [&] {
         if (ReadText(file) != before)
             throw std::runtime_error("The task changed on disk. Cancel and reopen the entry to edit the latest version.");
@@ -128,7 +170,7 @@ void detail::WriteTaskChange(schema::Project const& project, std::string const& 
     fs::path const waitingFile = WaitingFile(project);
     bool queued = false;
     std::optional<std::string> previous;
-    if (!pendingWeight.empty() && fs::exists(project.LatestCheckpoint()))
+    if (queueWeight && fs::exists(project.LatestCheckpoint()))
     {
         if (fs::exists(waitingFile)) previous = ReadText(waitingFile);
         OrderedJson waiting = previous ? OrderedJson::parse(*previous, nullptr, false) : OrderedJson::array();

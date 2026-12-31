@@ -112,6 +112,13 @@ TaskDialog::TaskDialog(editor::TaskEdit entry, std::string text)
 bool TaskDialog::DrawNames(schema::TaskSchema const& task)
 {
     bool const action = entry_.section == TaskSection::Action;
+    bool const newSet = entry_.isSet && entry_.original.empty();
+    if (newSet && !entry_.presenceField)
+    {
+        auto const present = std::find(entry_.names.begin(), entry_.names.end(), "present");
+        entry_.presenceField = present == entry_.names.end() ? entry_.names.size() - 1
+            : static_cast<std::size_t>(present - entry_.names.begin());
+    }
     ImGui::SeparatorText(action ? "Components" : "Fields");
     bool valid = true;
     std::set<std::string> used;
@@ -139,10 +146,12 @@ bool TaskDialog::DrawNames(schema::TaskSchema const& task)
         TextField("##name", name);
         ImGui::SameLine();
         bool const last = entry_.names.size() == 1;
-        ImGui::BeginDisabled(last);
+        bool const presence = newSet && entry_.presenceField == i;
+        ImGui::BeginDisabled(last || presence);
         if (ImGui::Button("Delete")) removing_ = i;
         ImGui::EndDisabled();
         if (last) ItemTooltip("Keep at least one entry. Add another first.", ImGuiHoveredFlags_AllowWhenDisabled);
+        else if (presence) ItemTooltip("Choose another presence field first.", ImGuiHoveredFlags_AllowWhenDisabled);
         if (!ValidName(name)) valid = false;
         else if (!used.insert(name).second)
         {
@@ -150,6 +159,7 @@ bool TaskDialog::DrawNames(schema::TaskSchema const& task)
             valid = false;
         }
         bool erase = false;
+        if (removing_ == i && presence) removing_.reset();
         if (removing_ == i)
         {
             ImGui::TextWrapped("Remove '%s'? This %s will have one fewer %s.", name.c_str(),
@@ -161,6 +171,11 @@ bool TaskDialog::DrawNames(schema::TaskSchema const& task)
         ImGui::PopID();
         if (erase)
         {
+            if (entry_.presenceField)
+            {
+                if (*entry_.presenceField == i) entry_.presenceField.reset();
+                else if (*entry_.presenceField > i) --*entry_.presenceField;
+            }
             entry_.names.erase(entry_.names.begin() + static_cast<std::ptrdiff_t>(i));
             removing_.reset();
             break;
@@ -171,6 +186,27 @@ bool TaskDialog::DrawNames(schema::TaskSchema const& task)
         entry_.names.push_back(editor::UnusedTaskField(task, entry_));
         focusNew_ = true;
         removing_.reset();
+    }
+    if (newSet)
+    {
+        ImGui::TextUnformatted("Presence field");
+        HelpMark("Choose the value that tells the agent whether an item exists. Use 1 for present and 0 for absent.");
+        ImGui::SetNextItemWidth(-1.F);
+        auto const selected = *entry_.presenceField;
+        if (ImGui::BeginCombo("##presence", entry_.names[selected].c_str()))
+        {
+            for (std::size_t i = 0; i < entry_.names.size(); ++i)
+            {
+                ImGui::PushID(static_cast<int>(i));
+                if (ImGui::Selectable(entry_.names[i].c_str(), i == selected))
+                {
+                    entry_.presenceField = i;
+                    removing_.reset();
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
     }
     return valid && !removing_;
 }
@@ -240,7 +276,11 @@ bool TaskDialog::DrawFields(schema::TaskSchema const& task)
         }
         if (entry_.isSet) valid = NumberInput("Maximum items", capacity_, entry_.capacity, 1) && valid;
         if (entry_.names.empty())
+        {
+            if (entry_.isSet && entry_.original.empty())
+                ImGui::TextWrapped("Include a final value for presence (1 for present, 0 for absent).");
             return NumberInput(entry_.isSet ? "Values per item" : "Number of values", features_, entry_.features, 1) && valid;
+        }
     }
     return DrawNames(task) && valid;
 }

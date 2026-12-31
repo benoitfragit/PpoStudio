@@ -64,6 +64,37 @@ void CheckNames(std::vector<std::string> const& names)
     }
 }
 
+// The parser checks index bounds, but an index that still fits may now refer to another field.
+// Resolve positional references against the original names before changing the list.
+void KeepFieldReferences(Json& group, schema::ObservationGroup const& old, std::vector<std::string> const& names)
+{
+    if (old.featureNames.empty() || old.featureNames == names) return;
+    auto const position = [&](std::size_t index) {
+        auto const& name = old.featureNames.at(index);
+        auto const found = std::find(names.begin(), names.end(), name);
+        if (found == names.end())
+            throw std::runtime_error("Keep the field '" + name + "'. It is used for presence or normalization.");
+        return static_cast<std::size_t>(found - names.begin());
+    };
+    if (old.maskFeature)
+    {
+        auto& mask = group.at("set").at("mask");
+        auto const next = position(*old.maskFeature);
+        if (mask.is_number_unsigned()) mask = next;
+        else if (mask == "last" && next + 1 != names.size())
+        {
+            // A new field follows the flag. Keep the flag even if its name is a reserved mask keyword.
+            if (names[next] == "last" || names[next] == "none") mask = next;
+            else mask = names[next];
+        }
+    }
+    if (group.contains("normalize") && group.at("normalize").contains("exclude"))
+    {
+        for (auto& field : group.at("normalize").at("exclude"))
+            if (field.is_number_unsigned()) field = position(field.get<std::size_t>());
+    }
+}
+
 void UpdateObservation(Json& group, TaskEdit const& edit, schema::TaskSchema const& task)
 {
     auto const* old = edit.original.empty() ? nullptr : &Find(task.observation.groups, edit.original);
@@ -78,12 +109,23 @@ void UpdateObservation(Json& group, TaskEdit const& edit, schema::TaskSchema con
     bool const resized = !old || capacity != old->capacity || count != old->features;
     if (resized && capacity > LargestWidth / count)
         throw std::runtime_error("Reduce the size. Use up to 1048576 values per group.");
+    if (old) KeepFieldReferences(group, *old, edit.names);
     if (edit.isSet) values["capacity"] = capacity;
     if (edit.names.empty()) values[edit.isSet ? "features" : "size"] = count;
     else
     {
         CheckNames(edit.names);
         values["fields"] = edit.names;
+    }
+    if (edit.isSet && !old)
+    {
+        // InputBinder needs a presence flag. Never materialize one on an untouched legacy set.
+        if (edit.presenceField && !edit.names.empty())
+        {
+            if (*edit.presenceField >= count) throw std::runtime_error("Choose a presence field.");
+            values["mask"] = *edit.presenceField;
+        }
+        else values["mask"] = "last";
     }
 }
 
@@ -194,7 +236,8 @@ TaskEdit EditTaskEntry(schema::TaskSchema const& task, TaskSection section, std:
 
 bool TaskUsesCppLayout(schema::Project const& project)
 {
-    return std::filesystem::u8path(project.environmentLibrary).extension() != ".py";
+    return !project.environmentLibrary.empty()
+        && std::filesystem::u8path(project.environmentLibrary).extension() != ".py";
 }
 
 bool ChangesTaskContract(TaskEdit const& edit) noexcept

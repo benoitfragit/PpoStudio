@@ -11,6 +11,7 @@
 #include "ppokit/editor/task_rewards.hpp"
 
 #include "ppokit/runtime/publication.hpp"
+#include "ppokit/graph/policy_layout.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -299,8 +300,8 @@ void PreservesTaskDetails()
     Check(apply(count).at("observation").at(count.name) == Json{{"size", 7}}, "a flat anonymous group uses size");
     count.isSet = true;
     count.capacity = 2;
-    Check(apply(count).at("observation").at(count.name).at("set") == Json{{"capacity", 2}, {"features", 7}},
-        "a repeated anonymous group uses capacity and features");
+    Check(apply(count).at("observation").at(count.name).at("set") == Json{{"capacity", 2}, {"features", 7}, {"mask", "last"}},
+        "a new counted set keeps its capacity and width and uses its last value for presence");
 
     auto control = EditTaskEntry(task, TaskSection::Action, "controls");
     control.names[0] = "power";
@@ -337,6 +338,66 @@ void PreservesTaskDetails()
     auto const saved = ppokit::schema::ParseTaskSchema(WithTaskEdit(Linked, reward), "task.json");
     Check(!ChangesTaskContract(reward) && saved.shapeHash == task.shapeHash && saved.rewards[0].weight == -0.5
             && saved.rewards[0].potential, "a new weight preserves the model contract");
+}
+
+void SetPresenceAndFieldReferences()
+{
+    using namespace ppokit;
+    using namespace ppokit::editor;
+    auto const parse = [](std::string const& text) { return schema::ParseTaskSchema(text, "task.json"); };
+    auto const checkPresence = [](schema::TaskSchema const& task, std::size_t present) {
+        auto const& group = task.observation.groups.back();
+        graph::InputSlice slice;
+        slice.offset = group.offset;
+        slice.shape = graph::Shape::Set(group.capacity, group.features);
+        slice.maskFeature = group.maskFeature;
+        graph::InputBinder binder({slice}, task.observation.size);
+        std::vector<float> values(task.observation.size, 0.F);
+        values[group.offset + present] = 1.F;
+        values[group.offset + 2 * group.features - 1] = present + 1 == group.features ? 0.F : 1.F;
+        auto const flags = binder.Bind(values.data())[0].mask;
+        Check(flags[0] == 1 && flags[1] == 0, "presence must follow the same field on both tracks");
+    };
+
+    auto create = EditTaskEntry(parse(Task), TaskSection::Observation);
+    create.isSet = true;
+    create.capacity = 2;
+    create.names = {"present", "speed"};
+    create.presenceField = 0;
+    checkPresence(parse(WithTaskEdit(Task, create)), 0);
+    create.presenceField.reset();
+    create.names.clear();
+    create.features = 3;
+    checkPresence(parse(WithTaskEdit(Task, create)), 2);
+
+    Json source = Json::parse(Linked);
+    auto& set = source["observation"]["tracks"]["set"];
+    set["fields"] = {"bearing", "speed", "present"};
+    set["mask"] = "last";
+    auto const before = source.dump();
+    auto tracks = EditTaskEntry(parse(before), TaskSection::Observation, "tracks");
+    tracks.names.push_back("distance");
+    checkPresence(parse(WithTaskEdit(before, tracks)), 2);
+    tracks.names = {"bearing", "speed"};
+    Check(Throws([&] { WithTaskEdit(before, tracks); }, "present"), "removing the presence field is refused");
+
+    set["fields"] = {"bearing", "present", "speed", "range"};
+    set["mask"] = 1;
+    source["observation"]["tracks"]["normalize"] = {{"mode", "running"}, {"exclude", {2}}};
+    auto const indexed = source.dump();
+    tracks = EditTaskEntry(parse(indexed), TaskSection::Observation, "tracks");
+    tracks.names.erase(tracks.names.begin());
+    auto const changed = parse(WithTaskEdit(indexed, tracks));
+    checkPresence(changed, 0);
+    auto const& skipped = changed.observation.groups.back().normalization.excluded;
+    Check(skipped.at(1) && !skipped.at(2), "the speed exclusion moves with speed, not range");
+    tracks.names = {"bearing", "present", "range"};
+    Check(Throws([&] { WithTaskEdit(indexed, tracks); }, "speed"), "removing an excluded field is refused");
+
+    set.erase("mask");
+    auto const unmasked = source.dump();
+    auto const untouched = EditTaskEntry(parse(unmasked), TaskSection::Observation, "tracks");
+    Check(WithTaskEdit(unmasked, untouched) == unmasked, "existing maskless sets are not migrated");
 }
 
 void RejectsInvalidTaskEdits()
@@ -407,6 +468,8 @@ void ProtectsTaskOnDisk(fs::path const& folder)
     using namespace ppokit::editor;
     ppokit::schema::Project project;
     project.root = folder;
+    project.program.executable = "ppokit-run";
+    project.program.train.emplace();
     auto const file = project.Task();
     Write(file, Linked);
     auto const task = ppokit::schema::LoadTaskSchema(file);
@@ -451,6 +514,63 @@ void ProtectsTaskOnDisk(fs::path const& folder)
         "only the requested weight waits for resume and existing user files survive");
 }
 
+void CustomGameAndTrainer(fs::path const& folder)
+{
+    using namespace ppokit;
+    schema::Project project;
+    project.root = folder;
+    project.program.executable = "ppokit-run";
+    project.program.train.emplace().executable = "own_trainer";
+    auto doc = Json::parse(Task);
+    doc["observation"]["size"] = {{"fields", {"altitude"}}};
+    Write(project.Task(), doc.dump());
+    Write(project.LatestCheckpoint(), "saved model");
+    editor::SaveActionMap(project, {"controls"}, "tanh");
+    editor::SaveActionKind(project, "gear", {ActionHead::Gaussian});
+    auto const before = Read(project.Task());
+    auto const task = schema::LoadTaskSchema(project.Task());
+    Check(editor::ActionMapOf(before, "controls") == "tanh" && task.actions.at(1).head == ActionHead::Gaussian,
+        "an external game without a native library accepts a group named size");
+    auto reward = editor::EditTaskEntry(task, editor::TaskSection::Reward, "Path");
+    reward.weight = 2.5;
+    editor::SaveTaskEdit(project, before, reward);
+    auto const waiting = project.Checkpoints() / "reward_weights.json";
+    Check(schema::LoadTaskSchema(project.Task()).rewards.at(0).weight == 2.5 && !fs::exists(waiting)
+            && Read(project.LatestCheckpoint()) == "saved model", "an external trainer does not queue a runner weight");
+    Write(waiting, R"(["Crash"])");
+    editor::SaveRewardWeight(project, "Path", 3);
+    Check(Read(waiting) == R"(["Crash"])", "an existing runner queue is also left untouched");
+
+    project.environmentLibrary = "game.py";
+    Check(!editor::TaskUsesCppLayout(project), "a Python game needs no C++ layout");
+    project.environmentLibrary = "runtime/game";
+    Check(Throws([&] { editor::SaveActionMap(project, {"controls"}, "clip"); }, "reserved"),
+        "a native game still checks reserved names");
+}
+
+#if !defined(_WIN32)
+void UnlistedParent(fs::path const& parent)
+{
+    ppokit::schema::Project project;
+    project.root = parent / "game";
+    Write(project.Task(), Task);
+    auto const original = fs::status(parent).permissions();
+    fs::permissions(parent, fs::perms::owner_exec);
+    try
+    {
+        ppokit::editor::SaveRewardWeight(project, "Path", 2);
+    }
+    catch (...)
+    {
+        fs::permissions(parent, original);
+        throw;
+    }
+    fs::permissions(parent, original);
+    Check(ppokit::schema::LoadTaskSchema(project.Task()).rewards.at(0).weight == 2,
+        "writing a game does not require listing its parent directory");
+}
+#endif
+
 /** @brief A weight changed in task.json waits for the next training, which takes it once. */
 void RewardWeightsWaitForATraining(fs::path const& folder)
 {
@@ -458,6 +578,8 @@ void RewardWeightsWaitForATraining(fs::path const& folder)
     fs::create_directories(folder);
     schema::Project project;
     project.root = folder;
+    project.program.executable = "ppokit-run";
+    project.program.train.emplace();
     std::ofstream(project.Task(), std::ios::binary) << R"({"schema": "ppokit.task/1", "name": "game", "namespace": "game",
         "observation": {"ball": {"fields": ["x"]}}, "actions": {"move": {"head": "bernoulli", "names": ["go"]}},
         "rewards": {"Hit": {"label": "Ball returned", "weight": 1.0}, "Miss": {"weight": 0.5}, "Time": {"label": "Time"}}})";
@@ -529,7 +651,12 @@ int main()
         SavesInTheProject(root);
         EditTaskAndReopen(root / "edit");
         PreservesTaskDetails();
+        SetPresenceAndFieldReferences();
         RejectsInvalidTaskEdits();
+        CustomGameAndTrainer(root / "custom");
+#if !defined(_WIN32)
+        UnlistedParent(root / "shared");
+#endif
         ProtectsTaskOnDisk(root / "conflicts");
         RewardWeightsWaitForATraining(root / "rewards");
     }

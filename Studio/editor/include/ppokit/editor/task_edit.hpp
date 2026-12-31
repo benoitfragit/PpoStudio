@@ -8,6 +8,7 @@
 #include "ppokit/editor/task_actions.hpp"
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,8 @@ struct TaskEdit final
     /** Named fields or action components. An unnamed observation has a count instead. */
     std::vector<std::string> names;
     bool isSet = false;
+    /** Presence flag of a new set, defaulting to its last value. */
+    std::optional<std::size_t> presenceField;
     std::size_t capacity = 1;
     std::size_t features = 1;
     ActionKind kind;
@@ -39,7 +42,7 @@ TaskEdit EditTaskEntry(schema::TaskSchema const& task, TaskSection section, std:
 /** @brief A field or component name that is free both in the project and in the current draft. */
 std::string UnusedTaskField(schema::TaskSchema const& task, TaskEdit const& edit);
 
-/** @brief Python environments read task.json directly, without generated C++ names. */
+/** @brief Only a declared native environment uses generated C++ names. */
 bool TaskUsesCppLayout(schema::Project const& project);
 
 /** @brief For a changed draft, labels and weights alone leave the contract intact. */
