@@ -500,6 +500,52 @@ std::string CurriculumOption(Options const& options)
     return {};
 }
 
+/**
+ * @brief Refuses options that miss one another or contradict each other. The first refusal is the one printed.
+ * @throws UsageError saying what to give instead.
+ */
+void RequireCoherentOptions(Options const& options)
+{
+    if (options.project.empty())
+    {
+        throw UsageError("--project DIR is required");
+    }
+    if (options.fresh && options.requireResume) throw UsageError("choose one of --fresh and --resume");
+    if (options.untilUpdate && options.updates)
+    {
+        throw UsageError("--updates and --until-update both say when to stop: give one");
+    }
+    auto const selections = static_cast<int>(options.best) + !options.policy.empty() + !options.model.empty();
+    if (selections > 1) throw UsageError("select one of --best, --policy and --model");
+    if (options.teacher && selections != 0) throw UsageError("--teacher plays the teacher: give no --best, --policy or --model");
+    if (options.teacher && !options.evaluationState.empty())
+        throw UsageError("--environment-state goes with a trained agent: a teacher plays from a new game");
+    if (options.teacher && options.xray) throw UsageError("--xray shows the decisions of a network, and a teacher has none");
+    if (options.command == "transfer" && options.from.empty())
+        throw UsageError("transfer takes --from FILE");
+#if !PPOSTUDIO_DISTRIBUTED
+    if (options.computers) throw UsageError("--computers: this PPOStudio was built without the work on several computers");
+#endif
+    if (options.xray && options.command == "eval" && !options.replay)
+        throw UsageError("--xray goes with --replay: the X-ray is recorded beside the replay");
+    if (!options.reportFile.empty() && (options.suite.empty() || options.replay))
+        throw UsageError("--report-file requires one --suite and no --replay");
+    if (!options.reportFile.empty() && fs::exists(fs::symlink_status(options.reportFile)))
+        throw UsageError("--report-file needs a new file. The existing file is unchanged.");
+    if (options.historyKeep && options.historyEvery == 0)
+        throw UsageError("--history-keep K goes with --history-every N");
+    if (options.historyKeep && *options.historyKeep < runtime::MinimumHistoryKeep)
+        throw UsageError("--history-keep requires at least " + std::to_string(runtime::MinimumHistoryKeep)
+            + ": the first and the newest snapshots are always kept");
+    if (!std::isfinite(options.stepSeconds) || options.stepSeconds <= 0.0 || options.stepSeconds > 86400.0)
+        throw UsageError("--step-seconds must be finite and in (0, 86400]");
+    if (options.noCurriculum && (!options.curriculum.empty() || options.restartCurriculum || !CurriculumOption(options).empty()))
+        throw UsageError("--no-curriculum cannot be combined with curriculum selection");
+    if (options.curriculumThreshold
+        && (*options.curriculumThreshold < 0.0 || *options.curriculumThreshold > 1.0))
+        throw UsageError("--curriculum-threshold must be in [0,1]");
+}
+
 Options ParseOptions(int argc, char** argv)
 {
     Options options;
@@ -736,45 +782,8 @@ Options ParseOptions(int argc, char** argv)
             throw UsageError("unknown argument '" + argument + "'");
         }
     }
-    if (options.project.empty())
-    {
-        throw UsageError("--project DIR is required");
-    }
-    if (options.fresh && options.requireResume) throw UsageError("choose one of --fresh and --resume");
-    if (options.untilUpdate && options.updates)
-    {
-        throw UsageError("--updates and --until-update both say when to stop: give one");
-    }
-    auto const selections = static_cast<int>(options.best) + !options.policy.empty() + !options.model.empty();
-    if (selections > 1) throw UsageError("select one of --best, --policy and --model");
-    if (options.teacher && selections != 0) throw UsageError("--teacher plays the teacher: give no --best, --policy or --model");
-    if (options.teacher && !options.evaluationState.empty())
-        throw UsageError("--environment-state goes with a trained agent: a teacher plays from a new game");
-    if (options.teacher && options.xray) throw UsageError("--xray shows the decisions of a network, and a teacher has none");
+    RequireCoherentOptions(options);
     if (options.model == "BEST") options.best = true;
-    if (options.command == "transfer" && options.from.empty())
-        throw UsageError("transfer takes --from FILE");
-#if !PPOSTUDIO_DISTRIBUTED
-    if (options.computers) throw UsageError("--computers: this PPOStudio was built without the work on several computers");
-#endif
-    if (options.xray && options.command == "eval" && !options.replay)
-        throw UsageError("--xray goes with --replay: the X-ray is recorded beside the replay");
-    if (!options.reportFile.empty() && (options.suite.empty() || options.replay))
-        throw UsageError("--report-file requires one --suite and no --replay");
-    if (!options.reportFile.empty() && fs::exists(fs::symlink_status(options.reportFile)))
-        throw UsageError("--report-file needs a new file. The existing file is unchanged.");
-    if (options.historyKeep && options.historyEvery == 0)
-        throw UsageError("--history-keep K goes with --history-every N");
-    if (options.historyKeep && *options.historyKeep < runtime::MinimumHistoryKeep)
-        throw UsageError("--history-keep requires at least " + std::to_string(runtime::MinimumHistoryKeep)
-            + ": the first and the newest snapshots are always kept");
-    if (!std::isfinite(options.stepSeconds) || options.stepSeconds <= 0.0 || options.stepSeconds > 86400.0)
-        throw UsageError("--step-seconds must be finite and in (0, 86400]");
-    if (options.noCurriculum && (!options.curriculum.empty() || options.restartCurriculum || !CurriculumOption(options).empty()))
-        throw UsageError("--no-curriculum cannot be combined with curriculum selection");
-    if (options.curriculumThreshold
-        && (*options.curriculumThreshold < 0.0 || *options.curriculumThreshold > 1.0))
-        throw UsageError("--curriculum-threshold must be in [0,1]");
     return options;
 }
 
