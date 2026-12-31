@@ -44,7 +44,7 @@ enum class Trend : std::uint8_t
 
 struct HealthCard final
 {
-    /** @brief Short title, e.g. "Episode return". */
+    /** @brief Short title, e.g. "Return per episode". */
     std::string title;
     /** @brief Latest value, formatted for display. */
     std::string value;

@@ -1369,11 +1369,11 @@ void OverviewFigures()
     studio::OverviewFigure const resumes = studio::LatestFigure(checkpoint, editor::TrainStart::Default);
     Check(resumes.value == "4210" && resumes.note == "Train resumes here", "LATEST says where Train resumes");
     // The project itself may ask for it: the launch settings are not named.
-    Check(studio::LatestFigure(checkpoint, editor::TrainStart::Fresh).note == "Train starts over.",
+    Check(studio::LatestFigure(checkpoint, editor::TrainStart::Fresh).note == "Train starts from scratch.",
         "a start from scratch is said, wherever it was chosen");
     Check(studio::LatestFigure(std::nullopt, editor::TrainStart::Default).value == "\xE2\x80\x94", "without checkpoint the figure is a dash");
     Check(studio::LatestFigure(checkpoint, editor::TrainStart::Default, true).note == "Curriculum completed"
-            && studio::LatestFigure(checkpoint, editor::TrainStart::Fresh, true).note.find("starts over") != std::string::npos,
+            && studio::LatestFigure(checkpoint, editor::TrainStart::Fresh, true).note.find("from scratch") != std::string::npos,
         "a completed curriculum leaves nothing to resume: LATEST does not promise it");
 
     // Last evaluation.
@@ -2343,11 +2343,11 @@ void CommonCurriculumEditing(std::filesystem::path const& folder)
             && page.find("The curriculum is completed when 80 % of 30 episodes succeed.") != std::string::npos
             && page.find("{ 30 }") == std::string::npos && page.find("| Start distance | from 0.5 to 1.5 |") != std::string::npos,
         "while a program runs the rule is a plain sentence and nothing can be changed: " + page);
-    Check(page.find("Read-only while a program is running.") != std::string::npos && page.find("process") == std::string::npos,
+    Check(page.find("Read only while a program runs.") != std::string::npos && page.find("process") == std::string::npos,
         "the page says why in plain words: " + page);
     running.view.SetEditingAllowed(false, true);
     Frame(running, &page);
-    Check(page.find("Read-only while training.") != std::string::npos, "and names the training when that is what runs: " + page);
+    Check(page.find("Read only while a program runs.") != std::string::npos, "in the same words during a training: " + page);
 
     // At a narrow width, the stage selector is still usable during a run.
     auto& io = ImGui::GetIO();
@@ -3692,7 +3692,7 @@ void FailuresInPlainWords(std::filesystem::path const& root, std::vector<std::fi
     // A game that draws nothing leaves its score: there was nothing else to see.
     Check(window.Launch(Command::Inference), "Play starts: " + window.Status());
     WaitForProgram(window);
-    Check(!window.StatusIsError() && window.Status().rfind("Play finished: mean return over ", 0) == 0 && window.Status().back() == '.',
+    Check(!window.StatusIsError() && window.Status().rfind("Play finished: return per episode ", 0) == 0 && window.Status().back() == '.',
         "Play without a player ends with the score: " + window.Status());
 
     // A file the user chose that is not there.
@@ -3729,7 +3729,7 @@ void FailuresInPlainWords(std::filesystem::path const& root, std::vector<std::fi
         WaitForProgram(refused);
         Check(refused.StatusIsError() && refused.Status() == "Train failed: the task changed: start from scratch.",
             "the status says the way out: " + refused.Status());
-        ImVec2 const fresh = FindItem(refused, "Start from scratch");
+        ImVec2 const fresh = FindItem(refused, "From scratch");
         Check(fresh.x >= 0.F, "and offers it");
         Click(refused, fresh);
         Check(refused.Launching().start == studio::LaunchSettings::Start::Fresh
@@ -3737,7 +3737,7 @@ void FailuresInPlainWords(std::filesystem::path const& root, std::vector<std::fi
             "one click asks for it: " + refused.Status());
         std::string text;
         Frame(refused, &text);
-        Check(text.find("[ Start from scratch ]") == std::string::npos, "the offer goes with its message: " + text);
+        Check(text.find("[ From scratch ]") == std::string::npos, "the offer goes with its message: " + text);
         Check(refused.Launch(Command::Train), "the next Train starts: " + refused.Status());
         WaitForProgram(refused);
         Check(ConsoleHas(refused, "--fresh") && !refused.StatusIsError(), "from scratch: " + refused.Status());

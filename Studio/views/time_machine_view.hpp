@@ -174,7 +174,7 @@ std::vector<std::string> TimelineArguments(std::filesystem::path const& project,
 std::vector<std::string> ViewerReplayArguments(ReplayRequest const& request);
 
 /**
- * @brief A snapshot in one sentence: "Update 10: mean return 1.06 on 'validation', passed.
+ * @brief A snapshot in one sentence: "Update 10: return per episode 1.06 on 'validation', passed.
  *        Episodes last 62 steps on average."
  */
 std::string DescribeSnapshot(editor::Timeline const& timeline, std::size_t index);

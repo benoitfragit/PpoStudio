@@ -67,9 +67,6 @@ constexpr float PayloadLabelGapInEms = 2.F;
 /** @brief Leave room for both ends of a range and their label beside the stage list. */
 constexpr float StageListWidthInEms = 14.F;
 constexpr float StageDetailWidthInEms = 36.F;
-/** @brief What a locked page says, by what runs. */
-constexpr char ReadOnlyWhileTraining[] = "Read-only while training.";
-constexpr char ReadOnlyWhileRunning[] = "Read-only while a program is running.";
 
 /** @brief Places, from 0, of the stages that differ between two documents of a curriculum of `count` stages. */
 std::vector<std::size_t> ChangedStages(nlohmann::ordered_json const& before, nlohmann::ordered_json const& after, std::size_t count)
@@ -854,7 +851,7 @@ void ScenarioView::DrawEnvironmentSettings()
     }
     if (!editingAllowed_)
     {
-        MutedWrapped(training_ ? ReadOnlyWhileTraining : ReadOnlyWhileRunning);
+        MutedWrapped(ReadOnlyWhileRunning);
     }
 
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * FindWidthInEms);
@@ -1530,7 +1527,7 @@ void ScenarioView::DrawCommonCurriculum()
     else if (reads)
     {
         ImGui::Spacing();
-        if (!editingAllowed_) MutedWrapped(training_ ? ReadOnlyWhileTraining : ReadOnlyWhileRunning);
+        if (!editingAllowed_) MutedWrapped(ReadOnlyWhileRunning);
         DrawCurriculumStages(progress);
         DrawCurriculumRest();
         if (externalPlan_ && !stageRunner_.empty()) DrawStageCheck();

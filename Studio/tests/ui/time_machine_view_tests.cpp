@@ -491,9 +491,9 @@ void Requests(fs::path const& root)
         "--replay-label", "Episode 7", "--replay-start", "0", "--replay-episode", "6"}),
         "Watch passes the original episode index, independently of the selected file");
     Check(studio::DescribeSnapshot(timeline, 2)
-            == "Update 10: mean return 1 on 'validation', passed. Episodes last 62 steps on average.",
+            == "Update 10: return per episode 1 on 'validation', passed. Episodes last 62 steps on average.",
         "a snapshot is told in one sentence: " + studio::DescribeSnapshot(timeline, 2));
-    Check(Has(studio::DescribeSnapshot(timeline, 0), "Update 0 (before any learning): mean return -0.5")
+    Check(Has(studio::DescribeSnapshot(timeline, 0), "Update 0 (before any learning): return per episode -0.5")
             && Has(studio::DescribeSnapshot(timeline, 0), "not passed"),
         "update 0 is the policy before any learning");
     Check(studio::DescribeSnapshot(timeline, 9).empty(), "a snapshot that does not exist has no sentence");
@@ -633,7 +633,7 @@ void HistoryThenTimeline(fs::path const& root)
     Check(page.view.Model().state == TimeMachineModel::State::Ready && Has(text, "It clicked at update 10"),
         "with a timeline the page says where it clicked: " + text);
     Check(page.view.LastHotspots().points.size() == 4, "the strip has one point per snapshot");
-    Check(page.view.Selected() == 2 && Has(text, "Update 10: mean return 1.06 on 'validation', passed."),
+    Check(page.view.Selected() == 2 && Has(text, "Update 10: return per episode 1.06 on 'validation', passed."),
         "the page starts on the snapshot where it clicked: " + text);
     Check(Has(text, "Play") && Has(text, "Compare with") && Has(text, "Flip A/B"), "Play, Compare with and Flip A/B are offered");
     Check(!Has(text, "this timeline does not show"), "an up-to-date timeline has no remark");
@@ -649,7 +649,7 @@ void HistoryThenTimeline(fs::path const& root)
 
     Click(page, page.view.LastHotspots().points[0]);
     text = Frame(page);
-    Check(page.view.Selected() == 0 && Has(text, "Update 0 (before any learning): mean return -0.5"),
+    Check(page.view.Selected() == 0 && Has(text, "Update 0 (before any learning): return per episode -0.5"),
         "a click on a point chooses its snapshot: " + text);
     Click(page, page.view.LastHotspots().play);
     Check(page.asked && page.asked->kind == TimeMachineAction::Kind::Play && page.asked->replay.replays.size() == 4
@@ -662,7 +662,7 @@ void HistoryThenTimeline(fs::path const& root)
     Check(!page.asked.has_value(), "Flip A/B waits for a second snapshot");
     page.view.Compare(3);
     text = Frame(page);
-    Check(Has(text, "B: Update 15: mean return 1.75"), "the snapshot compared with is told too: " + text);
+    Check(Has(text, "B: Update 15: return per episode 1.75"), "the snapshot compared with is told too: " + text);
     Click(page, page.view.LastHotspots().flip);
     Check(page.asked && page.asked->kind == TimeMachineAction::Kind::Play && page.asked->replay.replays.size() == 2
             && page.asked->replay.replays[0].label == "update 0" && page.asked->replay.replays[1].label == "update 15",

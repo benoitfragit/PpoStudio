@@ -318,7 +318,7 @@ std::string TrainSettingsView::HeaderNote() const
 {
     if (!editingAllowed_)
     {
-        return "Read-only while a process is running.";
+        return ReadOnlyWhileRunning;
     }
     if (!std::filesystem::exists(path_))
     {

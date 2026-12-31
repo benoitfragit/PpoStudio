@@ -300,7 +300,7 @@ void StaysInPlaceWhenLocked(fs::path const& root)
     float const before = view.LastHotspots().results.y;
     view.SetEditingAllowed(false);
     auto const locked = Frame(view, nullptr);
-    Check(Has(locked, "Read-only while a process is running.") && view.LastHotspots().results.y == before,
+    Check(Has(locked, "Read only while a program runs.") && view.LastHotspots().results.y == before,
         "the page stays in place: " + std::to_string(before) + " then " + std::to_string(view.LastHotspots().results.y));
 }
 
@@ -735,11 +735,11 @@ int Run()
             std::size_t const start = page.find("BEST update");
             return start == std::string::npos ? page : page.substr(start, page.find('\n', start) - start);
         };
-        Check(!Has(line(promoted), "mean return"), "a suite that does not judge on the return does not show it: " + line(promoted));
+        Check(!Has(line(promoted), "return per episode"), "a suite that does not judge on the return does not show it: " + line(promoted));
         auto& ranked = view.Document().Suite(0).ranking;
         ranked.push_back({"mean_return", true});
         auto const byReturn = Frame(view, &journal);
-        Check(Has(line(byReturn), "mean return 3.5"), "a suite ranked by the return shows it: " + line(byReturn) + " / " + byReturn);
+        Check(Has(line(byReturn), "return per episode 3.5"), "a suite ranked by the return shows it: " + line(byReturn) + " / " + byReturn);
         ranked.pop_back();
         view.SetProject({checkpoints / "policy.ppokit"});
         for (bool const same : {true, false})

@@ -299,7 +299,7 @@ HealthCard ReturnCard(runtime::RunLog const& journal)
     std::optional<LearnedStage> const learned = WithoutRehearsals(journal);
     runtime::RunLog const& log = learned ? learned->log : journal;
     HealthCard card;
-    card.title = "Episode return";
+    card.title = "Return per episode";
     card.stage = TrainedStage(log);
     std::string const ofStage = learned ? " of stage '" + card.stage + "'" : "";
     std::string const span = TrendSpan() + ofStage;
@@ -1139,18 +1139,18 @@ std::optional<LearningQuestion> ExplorationQuestion(runtime::RunLog const& log)
         if (!recent->episodeReturn || !earlier->episodeReturn)
         {
             question.health = Health::Unknown;
-            question.verdict = "Lower entropy, but not enough comparable episode returns in the same update windows.";
+            question.verdict = "Lower entropy, but not enough comparable returns per episode in the same update windows.";
         }
         else if (CompareMeans(*recent->episodeReturn, *earlier->episodeReturn) == Trend::Up
             && IsClear(*recent->episodeReturn - *earlier->episodeReturn, recent->returnError + earlier->returnError, SignificantRise))
         {
             question.health = nearZero ? Health::Unknown : Health::Good;
-            question.verdict = "Lower entropy, while the observed episode return rises.";
+            question.verdict = "Lower entropy, while the observed return per episode rises.";
         }
         else
         {
             question.health = Health::Watch;
-            question.verdict = "Lower entropy and no clear rise in episode return. Check an independent evaluation.";
+            question.verdict = "Lower entropy and no clear rise in return per episode. Check an independent evaluation.";
         }
         break;
     }

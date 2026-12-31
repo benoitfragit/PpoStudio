@@ -232,10 +232,10 @@ std::vector<ImVec2> PointCenters(std::vector<TimeMachinePoint> const& points, Im
     return centers;
 }
 
-/** @brief "update 10: mean return 1.06, passed", the tooltip of a point. */
+/** @brief "update 10: return per episode 1.06, passed", the tooltip of a point. */
 std::string PointTooltip(TimeMachinePoint const& point)
 {
-    return UpdateLabel(point.update) + ": mean return " + Score(point.score) + (point.passed ? ", passed" : ", not passed");
+    return UpdateLabel(point.update) + ": return per episode " + Score(point.score) + (point.passed ? ", passed" : ", not passed");
 }
 
 } // namespace
@@ -333,7 +333,7 @@ std::string DescribeSnapshot(editor::Timeline const& timeline, std::size_t index
     }
     editor::TimelineSnapshot const& snapshot = timeline.snapshots[index];
     std::string text = "Update " + std::to_string(snapshot.update) + (snapshot.update == 0 ? " (before any learning)" : "")
-        + ": mean return " + Score(snapshot.meanReturn) + " on '" + timeline.suite + "', "
+        + ": return per episode " + Score(snapshot.meanReturn) + " on '" + timeline.suite + "', "
         + (snapshot.passed ? "passed" : "not passed") + ".";
     return text + " Episodes last " + Score(snapshot.meanLength) + " steps on average.";
 }

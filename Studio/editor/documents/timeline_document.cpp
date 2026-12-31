@@ -286,16 +286,16 @@ std::string Score(double value)
     return GeneralText(value, ScoreDigits);
 }
 
-/** @brief "(mean return 1.06, up from -0.28 at update 45)", or without the comparison for the first snapshot. */
+/** @brief "(return per episode 1.06, up from -0.28 at update 45)", or without the comparison for the first snapshot. */
 std::string ScoreWithPrevious(Timeline const& timeline, std::size_t index)
 {
     double const score = timeline.snapshots[index].meanReturn;
     std::string const shown = Score(score);
-    if (index == 0) return "mean return " + shown;
+    if (index == 0) return "return per episode " + shown;
     TimelineSnapshot const& previous = timeline.snapshots[index - 1];
     std::string const before = Score(previous.meanReturn);
     // Compared as shown: what the reader sees is two texts.
-    return "mean return " + shown
+    return "return per episode " + shown
         + (shown == before ? ", the same as" : (score > previous.meanReturn ? ", up from " : ", down from ") + before)
         + " at update " + std::to_string(previous.update);
 }
@@ -306,7 +306,7 @@ std::string DescribeFirstPassing(Timeline const& timeline, std::size_t index)
     if (index == 0)
     {
         return "The first snapshot (update " + std::to_string(snapshot.update) + ") already passes '" + timeline.suite
-            + "' (mean return " + Score(snapshot.meanReturn) + "): nothing to see click here.";
+            + "' (return per episode " + Score(snapshot.meanReturn) + "): nothing to see click here.";
     }
     return "It clicked at update " + std::to_string(snapshot.update) + ": the first snapshot that passes '"
         + timeline.suite + "' (" + ScoreWithPrevious(timeline, index) + ").";
@@ -317,7 +317,7 @@ std::string DescribeBiggestJump(Timeline const& timeline, std::size_t index)
     TimelineSnapshot const& before = timeline.snapshots[index - 1];
     TimelineSnapshot const& after = timeline.snapshots[index];
     // Short enough for the line of the page: a sentence that wraps may be cut inside a number, after its dot.
-    return "No snapshot passes '" + timeline.suite + "' yet. Biggest jump of the mean return: "
+    return "No snapshot passes '" + timeline.suite + "' yet. Biggest jump of the return per episode: "
         + Score(before.meanReturn) + " to " + Score(after.meanReturn) + ", updates " + std::to_string(before.update)
         + " to " + std::to_string(after.update) + ".";
 }
@@ -517,7 +517,7 @@ std::string DescribeClick(Timeline const& timeline)
             + "), and it does not pass '" + timeline.suite + "': train longer to see the policy change.";
     }
     return "No snapshot passes '" + timeline.suite
-        + "' yet, and the mean return never rises from one snapshot to the next.";
+        + "' yet, and the return per episode never rises from one snapshot to the next.";
 }
 
 std::optional<TimelineProgress> ReadTimelineProgress(std::vector<std::string> const& lines)

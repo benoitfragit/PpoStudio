@@ -536,7 +536,7 @@ std::vector<HelpEntry> const& RewardViewHelp()
             "Mean contribution of each channel to the reward per step, with its weight: what the agent optimizes.",
             "Compare channels on the same scale.", "A channel that dominates drives the behaviour."},
         {"episode_mean", "Per episode",
-            "Mean weighted sum of each channel per completed episode: its share of the episode return.",
+            "Mean weighted sum of each channel per completed episode: its share of the return per episode.",
             "Follow the return of one episode.", "Empty while no episode has ended in the window."},
         {"cumulative", "Cumulative",
             "Weighted sum of each channel since the start of the run.",

@@ -2605,8 +2605,8 @@ void ProjectWindow::DrawMessages()
             StatusLine(editor::Health::Watch, status_.c_str());
             if (statusOffersFresh_)
             {
-                ContinueLine(ImGui::CalcTextSize("Start from scratch").x + 2.F * ImGui::GetStyle().FramePadding.x);
-                if (ImGui::SmallButton("Start from scratch")) Repair(editor::ReadinessFix::StartFresh);
+                ContinueLine(ImGui::CalcTextSize("From scratch").x + 2.F * ImGui::GetStyle().FramePadding.x);
+                if (ImGui::SmallButton("From scratch")) Repair(editor::ReadinessFix::StartFresh);
             }
         }
         else
@@ -2924,9 +2924,13 @@ std::string ProjectWindow::ScoreOfPlay() const
 {
     if (running_ != schema::ProjectCommand::Inference || viewerForRun_) return {};
     std::vector<std::string> const lines = ConsoleSince("");
+    // "mean return over 5 episodes: 3.2", as ppokit-run writes it.
+    constexpr std::string_view Start = "mean return over ";
     auto const score = std::find_if(lines.rbegin(), lines.rend(),
-        [](std::string const& line) { return line.rfind("mean return over ", 0) == 0; });
-    return score == lines.rend() ? std::string() : ": " + *score;
+        [&](std::string const& line) { return line.rfind(Start, 0) == 0; });
+    std::size_t const value = score == lines.rend() ? std::string::npos : score->rfind(": ");
+    if (value == std::string::npos) return {};
+    return ": return per episode " + score->substr(value + 2) + " over " + score->substr(Start.size(), value - Start.size());
 }
 
 void ProjectWindow::ReportEnd(std::string const& what, int code)
@@ -3189,7 +3193,7 @@ void ProjectWindow::DrawSectionIssues()
                 bool const records = issue.fix == editor::ReadinessFix::RecordTeacher;
                 ImGui::BeginDisabled(ConfigurationLocked() || (records && evaluationNotBuilt_));
                 if (ImGui::SmallButton(records ? "Record the teacher"
-                            : issue.fix == editor::ReadinessFix::StartFresh ? "Start from scratch" : "Fix")) Repair(issue.fix);
+                            : issue.fix == editor::ReadinessFix::StartFresh ? "From scratch" : "Fix")) Repair(issue.fix);
                 ImGui::EndDisabled();
                 if (records && evaluationNotBuilt_) ItemTooltip(NotBuiltTooltip);
             }

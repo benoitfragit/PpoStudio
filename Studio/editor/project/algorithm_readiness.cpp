@@ -219,7 +219,7 @@ std::vector<ReadinessProblem> LaunchProblems(AlgorithmEntry const* algorithm, Ne
             if (next.continues == entry.name) former = entry.label;
         std::string const label = algorithm == nullptr ? "PPO" : algorithm->label;
         problems.push_back({ReadinessFix::StartFresh, "The agent was trained with " + former + ": " + label + " cannot continue it.",
-            "Each algorithm keeps its own notes beside the agent, and cannot read those of another.\n\nStart from scratch makes the "
+            "Each algorithm keeps its own notes beside the agent, and cannot read those of another.\n\nFrom scratch makes the "
             "next Train begin a new agent. The former one is archived, not lost. To continue it, choose " + former + " again."});
     }
     return problems;

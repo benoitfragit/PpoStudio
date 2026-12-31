@@ -473,7 +473,7 @@ bool EvaluationView::DrawHeader(bool canEvaluate, std::string const& whyNot)
     bool const dirty = document_.Dirty();
     if (!editingAllowed_)
     {
-        note = "Read-only while a process is running.";
+        note = ReadOnlyWhileRunning;
     }
     else if (dirty)
     {
@@ -1234,7 +1234,7 @@ void EvaluationView::DrawSavedEvaluation(std::filesystem::path const& file, std:
     if (result.policyRole == "LATEST" && result.update && *result.update < newest) return;
     std::string detail = result.policyRole;
     if (result.update) detail += (detail.empty() ? "" : " \xC2\xB7 ") + ("update " + std::to_string(*result.update));
-    detail += (detail.empty() ? "" : " \xC2\xB7 ") + std::to_string(result.episodeCount) + " episodes \xC2\xB7 mean return "
+    detail += (detail.empty() ? "" : " \xC2\xB7 ") + std::to_string(result.episodeCount) + " episodes \xC2\xB7 return per episode "
         + ValueText(result.report.meanReturn);
     if (result.report.curriculum) detail += " \xC2\xB7 stage " + result.report.curriculum->name;
     RefreshOrigin();
@@ -1371,7 +1371,7 @@ void EvaluationView::DrawBest(editor::EditableSuite const& rules)
     {
         values += " \xC2\xB7 " + all;
     }
-    std::string const meanReturn = "mean return " + ValueText(best_->report.meanReturn);
+    std::string const meanReturn = "return per episode " + ValueText(best_->report.meanReturn);
     if (judged("mean_return"))
     {
         values += " \xC2\xB7 " + meanReturn;

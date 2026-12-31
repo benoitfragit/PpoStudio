@@ -61,7 +61,7 @@ struct ChannelShare final
 
 /**
  * @brief Where the return comes from: the reward of each channel per episode, and its share.
- * @details Read from the updates of the "Episode return" card (RunHealth), so that the rewards add up to its value.
+ * @details Read from the updates of the "Return per episode" card (RunHealth), so that the rewards add up to its value.
  * The shares compare absolute values, so that a penalty weighs as much as a bonus of the same size.
  * @param log A run journal.
  * @return One entry per channel, in header order; empty while no update completed an episode.

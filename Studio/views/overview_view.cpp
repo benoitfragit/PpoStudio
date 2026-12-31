@@ -649,7 +649,7 @@ OverviewFigure LatestFigure(std::optional<editor::TrainCheckpoint> const& checkp
     {
         return {NoFigure, "No checkpoint: Train starts a new training."};
     }
-    char const* const note = start == editor::TrainStart::Fresh ? "Train starts over."
+    char const* const note = start == editor::TrainStart::Fresh ? "Train starts from scratch."
         : curriculumCompleted ? "Curriculum completed" : "Train resumes here";
     return {std::to_string(*checkpoint->update), note};
 }

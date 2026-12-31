@@ -381,7 +381,7 @@ std::string CriticInvestigation(runtime::RunLog const& log, std::vector<HealthCa
         return {};
     }
     std::string html = "<section><h2>Investigating a return drop</h2><div class=\"card watch\">"
-        "<p>Episode return fell. Mean explained variance was negative over the last " + std::to_string(HealthWindow)
+        "<p>Return per episode fell. Mean explained variance was negative over the last " + std::to_string(HealthWindow)
         + " updates.</p><h3>Critic probe at update "
         + std::to_string(probe->update) + "</h3><ul>";
     for (auto const& remark : remarks)

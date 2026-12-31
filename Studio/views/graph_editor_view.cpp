@@ -2665,7 +2665,7 @@ void GraphEditorView::DrawStatus()
     if (ReadOnly())
     {
         std::string const reason =
-            readOnlyReason_.empty() ? std::string("Read only while a program runs.") : "Read only. " + readOnlyReason_;
+            readOnlyReason_.empty() ? std::string(ReadOnlyWhileRunning) : "Read only. " + readOnlyReason_;
         MutedWrapped(reason.c_str());
     }
     if (theirs_ && dirty_ && !ReadOnly())

@@ -448,7 +448,7 @@ private:
      *        with the cause in plain words (Failure).
      */
     void ReportEnd(std::string const& what, int code);
-    /** @brief ": mean return over 5 episodes: 3.2" after a Play that opened no player: there was nothing else to see. */
+    /** @brief ": return per episode 3.2 over 5 episodes" after a Play that opened no player: there was nothing else to see. */
     std::string ScoreOfPlay() const;
     /**
      * @brief Why the program that just ended failed: what ppokit-run wrote last, said for a
@@ -922,7 +922,7 @@ private:
     std::string continuedAlgorithm_;
     /** @brief The next Train follows the common curriculum. */
     bool curriculumRuns_ = false;
-    /** @brief "Start from scratch" was asked because of the algorithm: undone when the former one is chosen again. */
+    /** @brief "From scratch" was asked because of the algorithm: undone when the former one is chosen again. */
     bool freshForAlgorithm_ = false;
     /** @brief The algorithm of the training checkpoint, and the file it was read from. */
     std::string checkpointAlgorithm_;

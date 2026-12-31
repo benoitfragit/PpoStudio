@@ -42,6 +42,8 @@ namespace ppokit::studio {
 
 /** @brief Widest reading column of a view, in pixels at the studio font size. */
 inline constexpr float ViewColumnWidth = 920.F;
+/** @brief What a page says while a program that runs forbids its edits. */
+inline constexpr char ReadOnlyWhileRunning[] = "Read only while a program runs.";
 
 /**
  * @brief Opens the reading column of a view: left-aligned, at most ViewColumnWidth wide.

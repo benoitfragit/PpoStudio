@@ -230,7 +230,7 @@ void StaysInPlaceWhenLocked(std::filesystem::path const& folder)
     view.SetEditingAllowed(false);
     std::string text;
     Frame(view, &text);
-    Check(text.find("Read-only while a process is running.") != std::string::npos && height() == before,
+    Check(text.find("Read only while a program runs.") != std::string::npos && height() == before,
         "the page stays in place: " + std::to_string(before) + " then " + std::to_string(height()));
 }
 

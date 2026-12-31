@@ -316,7 +316,7 @@ void Breakdown()
         for (runtime::ChannelSummary& channel : record.rewards.channels) channel.episodeMean = 0.0;
     Check(editor::ReturnBreakdown(flat)[0].share == 0.0, "breakdown: channels that bring nothing share nothing");
 
-    // The page puts the value of the "Episode return" card above the table: the rewards add up to it.
+    // The page puts the value of the "Return per episode" card above the table: the rewards add up to it.
     runtime::RunLog varied = MakeLog();
     runtime::UpdateRecord const model = varied.updates.front();
     varied.updates.clear();

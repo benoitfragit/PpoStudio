@@ -72,7 +72,7 @@ void HealthyRun()
     });
     auto const cards = editor::RunHealth(log);
     Check(cards.size() == 5, "a run with every statistic has five cards");
-    editor::HealthCard const* const reward = Card(cards, "Episode return");
+    editor::HealthCard const* const reward = Card(cards, "Return per episode");
     Check(reward != nullptr && reward->trend == editor::Trend::Up && reward->health == editor::Health::Good,
         "a rising return is good");
     Check(reward != nullptr && reward->value == "28", "the return shown is the mean of the last 5 updates");
@@ -99,7 +99,7 @@ void ProblemRun()
             {"actor_kl_skips", 3.0}};
     });
     auto const cards = editor::RunHealth(log);
-    Check(Card(cards, "Episode return")->health == editor::Health::Watch, "a falling return is worth a look");
+    Check(Card(cards, "Return per episode")->health == editor::Health::Watch, "a falling return is worth a look");
     Check(Card(cards, "Critic fit")->health == editor::Health::Problem,
         "a negative explained variance is a problem");
     Check(Card(cards, "Policy change")->health == editor::Health::Problem, "a KL above twice the target is a problem");
@@ -123,7 +123,7 @@ void NoiseIsNotAWarning()
         record.rewards.episodeReturnMean = update > 25 ? 1.0 + static_cast<double>(update % 3) : 5.0 - static_cast<double>(update % 5);
     });
     std::vector<editor::HealthCard> const pongCards = editor::RunHealth(pong);
-    editor::HealthCard const* const noisy = Card(pongCards, "Episode return");
+    editor::HealthCard const* const noisy = Card(pongCards, "Return per episode");
     Check(noisy != nullptr && noisy->health == editor::Health::Good && noisy->trend == editor::Trend::Flat
             && noisy->message.find("no clear fall") != std::string::npos,
         "a dip measured on a few episodes per update is no fall: " + (noisy ? noisy->message : std::string()));
@@ -133,7 +133,7 @@ void NoiseIsNotAWarning()
         record.rewards.episodes = 40;
         record.rewards.episodeReturnMean = (update % 2 == 0 ? 10.0 : 2.0) - (update > 25 ? 0.8 : 0.0);
     });
-    Check(Card(editor::RunHealth(spread), "Episode return")->health == editor::Health::Good,
+    Check(Card(editor::RunHealth(spread), "Return per episode")->health == editor::Health::Good,
         "a dip within the spread of the update means is no fall");
 
     // Team: one skipped step out of 48 in the last update is normal.
@@ -238,7 +238,7 @@ void OneVerdictOnTheReturn()
         bool const rises = editor::RunHealth(log).front().trend == editor::Trend::Up;
         editor::LearningQuestion const question = editor::LearningQuestions(log).front();
         Check(rises == (gain > 1.0) && rises == (question.health == editor::Health::Good)
-                && rises == (question.verdict == "Lower entropy, while the observed episode return rises."),
+                && rises == (question.verdict == "Lower entropy, while the observed return per episode rises."),
             "a return " + std::to_string(gain) + " higher: " + editor::RunHealth(log).front().message + " / " + question.verdict);
     }
 }
@@ -253,7 +253,7 @@ void EdgeCases()
     });
     auto const cards = editor::RunHealth(noEpisodes);
     Check(cards.size() == 2, "only the quantities the run journals get a card");
-    Check(Card(cards, "Episode return")->health == editor::Health::Watch, "no finished episode is worth a look");
+    Check(Card(cards, "Return per episode")->health == editor::Health::Watch, "no finished episode is worth a look");
     Check(Card(cards, "Policy change") != nullptr && Card(cards, "Policy change")->metric == "max_approx_kl",
         "Flight's largest KL stands in for the mean KL");
 
@@ -325,7 +325,7 @@ void CurriculumIsNamedOnlyWhenTheRunHasOne(runtime::RunLog const& plateau)
     }
     std::string const fall = "Falling over the last 10 updates: a weight change, or updates that are too large (see the "
                              "policy change).";
-    Check(Message(falling, "Episode return") == fall, "a fall without curriculum: " + Message(falling, "Episode return"));
+    Check(Message(falling, "Return per episode") == fall, "a fall without curriculum: " + Message(falling, "Return per episode"));
     Check(Message(exploding, "Numerical stability").find("the rewards changed scale (a weight change) or the critic is diverging")
             != std::string::npos, "an exploding value loss without curriculum: " + Message(exploding, "Numerical stability"));
     runtime::RunLog dqn = exploding;
@@ -344,15 +344,15 @@ void CurriculumIsNamedOnlyWhenTheRunHasOne(runtime::RunLog const& plateau)
             && cards.front().message == "Stable over the last 10 updates, at stage 'trio' of the curriculum."
             && editor::SummariseRun(cards).sentence == "The return is stable at stage 'trio' of the curriculum and the learning is healthy.",
         "a stable run with a curriculum names its stage: " + cards.front().message + " " + editor::SummariseRun(cards).sentence);
-    Check(Message(staged(falling), "Episode return").find("Falling over the last 10 updates: the curriculum changed stage (now "
-            "'trio'), a weight change, or") == 0, "a fall after a change of stage says so: " + Message(staged(falling), "Episode return"));
+    Check(Message(staged(falling), "Return per episode").find("Falling over the last 10 updates: the curriculum changed stage (now "
+            "'trio'), a weight change, or") == 0, "a fall after a change of stage says so: " + Message(staged(falling), "Return per episode"));
     Check(Message(staged(exploding), "Numerical stability").find("(the curriculum changed stage, a weight change)") != std::string::npos,
         "an exploding value loss after a change of stage says so: " + Message(staged(exploding), "Numerical stability"));
     // The stage did not change within the updates compared: it explains no fall.
     runtime::RunLog settled = falling;
     for (runtime::UpdateRecord& update : settled.updates) update.stage = "trio";
-    Check(Message(settled, "Episode return") == fall,
-        "a fall within one stage is not put on the curriculum: " + Message(settled, "Episode return"));
+    Check(Message(settled, "Return per episode") == fall,
+        "a fall within one stage is not put on the curriculum: " + Message(settled, "Return per episode"));
 }
 
 /** @brief Returns counted with other weights, or at another stage, are not the progress of the agent. */
@@ -647,7 +647,7 @@ void Questions()
     });
     auto const sure = editor::LearningQuestions(narrowing);
     Check(sure.size() == 1 && sure[0].health == editor::Health::Good && sure[0].setting.empty()
-            && sure[0].verdict.find("observed episode return rises") != std::string::npos,
+            && sure[0].verdict.find("observed return per episode rises") != std::string::npos,
         "entropy falling as the return rises is the normal course; only the journaled statistics get a question");
 
     auto const slightly = Journal(30, [](std::size_t, runtime::UpdateRecord& record) {
