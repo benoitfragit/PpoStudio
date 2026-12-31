@@ -38,6 +38,9 @@ public:
     /** @brief The provider authorizes this scalar path, and editing is currently enabled. */
     bool CanEdit(std::string const& pointer) const noexcept;
     bool Dirty() const noexcept { return dirty_ || externalDirty_; }
+    /** @brief Which of the two has unsaved changes: the scenario of the environment, or the curriculum. */
+    bool EnvironmentDirty() const noexcept { return dirty_; }
+    bool CurriculumDirty() const noexcept { return externalDirty_; }
     /** @brief Number of values of the scenario that differ from the file. */
     std::size_t UnsavedScenarioChanges() const;
     /** @brief Text typed in "Find a setting": only the settings whose name or place contains it are listed. */

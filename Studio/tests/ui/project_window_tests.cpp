@@ -4779,6 +4779,30 @@ void TypingMovesNothing(std::filesystem::path const& folder)
         "the fields stay where they were: " + std::to_string(before.y) + " then " + std::to_string(after.y));
 }
 
+/** @brief A curriculum that is not saved is called a curriculum: in the question asked before leaving, and by its own page alone. */
+void NamesTheUnsavedCurriculum(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    auto project = schema::LoadProject(folder);
+    project.settings = "scenario.json";
+    WriteOrderedJson(folder / "scenario.json", {{"speed", 1}});
+    schema::SaveProject(project);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(studio::ProjectWindow::Section::Overview);
+    Check(window.Scenario().SetExternalScalar("/stages/0/promotion/window", std::uint64_t{40}) && window.Unsaved(), "the curriculum is changed");
+    std::vector<std::string> const lines = window.UnsavedQuestion().lines;
+    Check(lines == std::vector<std::string>{"The curriculum has unsaved changes."},
+        "the question names the curriculum: " + (lines.empty() ? std::string("nothing") : lines.front()));
+    Frame(window);
+    // The tooltip of the menu entry speaks of its pages one by one; it waits a little.
+    ImVec2 const entry = window.NavigationEntryCenter(studio::ProjectWindow::Section::Curriculum);
+    ImGui::GetIO().AddMousePosEvent(entry.x, entry.y);
+    std::string menu;
+    for (int frame = 0; frame < 60 && Occurrences(menu, "Unsaved changes.") == 0; ++frame) Frame(window, &menu);
+    ImGui::GetIO().AddMousePosEvent(-1.F, -1.F);
+    Check(Occurrences(menu, "Unsaved changes.") == 1, "one page of the menu entry has unsaved changes, not two: " + menu);
+}
+
 int Run()
 {
     ImGui::CreateContext();
@@ -4877,6 +4901,7 @@ int Run()
     ControlSSavesTheCurriculum(root / "control_s");
     EscapeCancelsAndEnterAnswers(root / "escape_and_enter");
     TypingMovesNothing(root / "typing_moves_nothing");
+    NamesTheUnsavedCurriculum(root / "unsaved_curriculum");
 #if defined(PPOKIT_FLIGHT_ENVIRONMENT)
     FlightScenarioEditing(root / "flight_editor");
 #endif

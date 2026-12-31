@@ -3103,9 +3103,13 @@ ProjectWindow::LeaveQuestion ProjectWindow::UnsavedQuestion() const
         }
     }
     std::size_t const networkLines = question.lines.size();
-    if (scenario_.Dirty())
+    if (scenario_.EnvironmentDirty())
     {
         question.lines.push_back("The scenario settings have unsaved changes.");
+    }
+    if (scenario_.CurriculumDirty())
+    {
+        question.lines.push_back("The curriculum has unsaved changes.");
     }
     if (training_ && training_->Dirty())
     {
@@ -3123,9 +3127,9 @@ ProjectWindow::LeaveQuestion ProjectWindow::UnsavedQuestion() const
 bool ProjectWindow::SectionUnsaved(Section section) const
 {
     if (section == Section::Environment)
-        return scenario_.Dirty();
+        return scenario_.EnvironmentDirty();
     if (section == Section::Curriculum)
-        return scenario_.Dirty();
+        return scenario_.CurriculumDirty();
     if (section == Section::Network)
     {
         return network_ && network_->Dirty();
