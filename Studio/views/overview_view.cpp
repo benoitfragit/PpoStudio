@@ -193,7 +193,8 @@ void DrawFigures(OverviewModel const& model)
         if (model.journal)
         {
             ImGui::TableNextColumn();
-            DrawFigure("Last evaluation", model.evaluation);
+            // The one asked with Evaluate now is on the Evaluation page.
+            DrawFigure("Last evaluation during training", model.evaluation);
         }
         ImGui::EndTable();
     }
@@ -613,7 +614,7 @@ OverviewFigure NoBestFigure(std::vector<std::string> const& bestSuites,
 {
     if (bestSuites.empty())
     {
-        return {NoFigure, "No test keeps one. See Evaluation > Keep as BEST."};
+        return {NoFigure, "No suite keeps one. See Evaluation > Suite settings."};
     }
     std::string names;
     for (std::string const& suite : bestSuites)
@@ -648,7 +649,7 @@ OverviewFigure LatestFigure(std::optional<editor::TrainCheckpoint> const& checkp
     {
         return {NoFigure, "No checkpoint: Train starts a new training."};
     }
-    char const* const note = start == editor::TrainStart::Fresh ? "Train starts over (launch settings)."
+    char const* const note = start == editor::TrainStart::Fresh ? "Train starts over."
         : curriculumCompleted ? "Curriculum completed" : "Train resumes here";
     return {std::to_string(*checkpoint->update), note};
 }
@@ -657,7 +658,7 @@ OverviewFigure EvaluationFigure(runtime::RunLog const& log)
 {
     if (log.evaluations.empty())
     {
-        return {NoFigure, "No evaluation ran during this training."};
+        return {NoFigure, "None ran."};
     }
     runtime::EvaluationRecord const& last = log.evaluations.back();
     return {last.passed ? "passed" : "failed", last.suite + Dot + "update " + std::to_string(last.update)};

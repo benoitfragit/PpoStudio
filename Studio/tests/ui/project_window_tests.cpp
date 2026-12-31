@@ -1335,8 +1335,9 @@ void OverviewFigures()
     checkpoint.update = 4210;
     studio::OverviewFigure const resumes = studio::LatestFigure(checkpoint, editor::TrainStart::Default);
     Check(resumes.value == "4210" && resumes.note == "Train resumes here", "LATEST says where Train resumes");
-    Check(studio::LatestFigure(checkpoint, editor::TrainStart::Fresh).note.find("starts over") != std::string::npos,
-        "a start from scratch chosen in the launch settings is said");
+    // The project itself may ask for it: the launch settings are not named.
+    Check(studio::LatestFigure(checkpoint, editor::TrainStart::Fresh).note == "Train starts over.",
+        "a start from scratch is said, wherever it was chosen");
     Check(studio::LatestFigure(std::nullopt, editor::TrainStart::Default).value == "\xE2\x80\x94", "without checkpoint the figure is a dash");
     Check(studio::LatestFigure(checkpoint, editor::TrainStart::Default, true).note == "Curriculum completed"
             && studio::LatestFigure(checkpoint, editor::TrainStart::Fresh, true).note.find("starts over") != std::string::npos,
@@ -1406,7 +1407,7 @@ void OverviewFigures()
     std::string text;
     Frame(host, &text);
     for (char const* part : {"Last training", "today 06:10", "2 h 04 min", "Open progress", "Mean episode reward", "BEST", "0.875",
-             "LATEST", "4210", "Train resumes here", "Last evaluation", "failed", "Curriculum", "Stage 3 of 6: downwind", "78 % / 92 %"})
+             "LATEST", "4210", "Train resumes here", "Last evaluation during training", "failed", "Curriculum", "Stage 3 of 6: downwind", "78 % / 92 %"})
     {
         Check(text.find(part) != std::string::npos, std::string("the Overview shows: ") + part);
     }
@@ -1457,7 +1458,7 @@ void OverviewFigures()
     runtime::EvaluationRecord passed;
     passed.suite = "team_validation";
     passed.passed = true;
-    Check(studio::NoBestFigure({}, passed).note.find("No test keeps one") != std::string::npos,
+    Check(studio::NoBestFigure({}, passed).note.find("No suite keeps one. See Evaluation > Suite settings.") != std::string::npos,
         "a project whose suites keep no BEST says so, even after a pass");
     Check(studio::NoBestFigure({"team_confirmation"}, passed).note
             == "No BEST yet: 'team_validation' passed but keeps no BEST; a pass of 'team_confirmation' promotes one.",
