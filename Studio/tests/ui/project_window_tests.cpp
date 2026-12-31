@@ -1679,6 +1679,13 @@ void ActionKindEditing(std::filesystem::path const& folder)
                 && InOrder(*tab, {"It is judged on", "Evaluation", "Show details"}),
             "common Task controls remain available from every tab: " + *tab);
 
+    auto const manifest = window.Project().Manifest();
+    auto const savedManifest = ReadText(manifest);
+    std::ofstream(manifest, std::ios::binary) << savedManifest << '\n';
+    Check(!window.ChangeActionMap({"move"}, "none") && window.Status().find("project changed") != std::string::npos
+            && ReadText(window.Project().Task()) == original, "a changed project prevents writing the previous task");
+    std::ofstream(manifest, std::ios::binary) << savedManifest;
+
     Check(!window.ChangeActionKind("flaps", ppokit::editor::ActionKind{schema::ActionHead::Bernoulli})
             && window.Status().find("no action group 'flaps'") != std::string::npos,
         "an unknown action is refused with the reason, and task.json is kept");
@@ -3256,6 +3263,9 @@ void RewardWeightsOnTheTaskPage(std::filesystem::path const& folder, std::vector
             }
             return text;
         };
+        // Confirming an unchanged weight must not adopt a new on-disk order without reloading it.
+        WriteOrderedJson(folder / "task.json", reordered);
+        (void)window.ChangeRewardWeight("Time", 1.0);
         std::string const other = written(reordered);
         Check(other.find("Time spent") < other.find("Progress to the target") && other.find("Seen from the start") == std::string::npos,
             "rewards in another order: the page follows, without the measure of the former task: " + other);
@@ -3517,6 +3527,8 @@ void TaskChangedWhileUnsaved(std::filesystem::path const& into)
     Check(!window.ChangeActionKind("move", editor::ActionKind{schema::ActionHead::Bernoulli})
             && window.Unsaved() && ReadOrderedJson(folder / "task.json") == task,
         "an action change cannot discard unsaved training settings");
+    Check(TaskTab(window, "Observations").find("Save or revert") != std::string::npos,
+        "the task explains the unsaved changes before the user starts a draft");
     for (auto& action : task.at("actions")) action["map"] = already ? "clip" : "tanh";
     WriteOrderedJson(folder / "task.json", task);
     Check(PollUntil(window, [&] { return asksTanh() == already; }, std::chrono::seconds(5)) && window.Unsaved(),

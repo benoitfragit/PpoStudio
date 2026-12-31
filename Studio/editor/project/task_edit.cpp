@@ -64,11 +64,28 @@ void CheckNames(std::vector<std::string> const& names)
     }
 }
 
+bool PerFieldNormalization(Json const& group)
+{
+    if (!group.contains("normalize")) return false;
+    auto const& settings = group.at("normalize");
+    return (settings.contains("center") && settings.at("center").is_array())
+        || (settings.contains("scale") && settings.at("scale").is_array());
+}
+
 // The parser checks index bounds, but an index that still fits may now refer to another field.
 // Resolve positional references against the original names before changing the list.
-void KeepFieldReferences(Json& group, schema::ObservationGroup const& old, std::vector<std::string> const& names)
+void KeepFieldReferences(Json& group, schema::ObservationGroup const& old, std::vector<std::string> const& names,
+    bool replaceMask)
 {
     if (old.featureNames.empty() || old.featureNames == names) return;
+    if (PerFieldNormalization(group))
+    {
+        // Renaming in place is safe. Moving an existing field would silently change its center or scale.
+        std::set<std::string> const previous(old.featureNames.begin(), old.featureNames.end());
+        for (std::size_t i = 0; i < names.size(); ++i)
+            if (names[i] != old.featureNames.at(i) && previous.count(names[i]))
+                throw std::runtime_error("Keep the original field order. Each field has its own normalization settings.");
+    }
     auto const position = [&](std::size_t index) {
         auto const& name = old.featureNames.at(index);
         auto const found = std::find(names.begin(), names.end(), name);
@@ -76,7 +93,7 @@ void KeepFieldReferences(Json& group, schema::ObservationGroup const& old, std::
             throw std::runtime_error("Keep the field '" + name + "'. It is used for presence or normalization.");
         return static_cast<std::size_t>(found - names.begin());
     };
-    if (old.maskFeature)
+    if (old.maskFeature && !replaceMask)
     {
         auto& mask = group.at("set").at("mask");
         auto const next = position(*old.maskFeature);
@@ -109,7 +126,13 @@ void UpdateObservation(Json& group, TaskEdit const& edit, schema::TaskSchema con
     bool const resized = !old || capacity != old->capacity || count != old->features;
     if (resized && capacity > LargestWidth / count)
         throw std::runtime_error("Reduce the size. Use up to 1048576 values per group.");
-    if (old) KeepFieldReferences(group, *old, edit.names);
+    if (old && count != old->features && PerFieldNormalization(group))
+        throw std::runtime_error("Keep the same number of fields. Each field has its own normalization settings.");
+    bool const selected = edit.isSet && !edit.names.empty() && edit.presenceField.has_value();
+    if (selected && *edit.presenceField >= count) throw std::runtime_error("Choose a presence field.");
+    bool const replaceMask = selected && (!old || !old->maskFeature
+        || old->featureNames.at(*old->maskFeature) != edit.names[*edit.presenceField]);
+    if (old) KeepFieldReferences(group, *old, edit.names, replaceMask);
     if (edit.isSet) values["capacity"] = capacity;
     if (edit.names.empty()) values[edit.isSet ? "features" : "size"] = count;
     else
@@ -117,16 +140,8 @@ void UpdateObservation(Json& group, TaskEdit const& edit, schema::TaskSchema con
         CheckNames(edit.names);
         values["fields"] = edit.names;
     }
-    if (edit.isSet && !old)
-    {
-        // InputBinder needs a presence flag. Never materialize one on an untouched legacy set.
-        if (edit.presenceField && !edit.names.empty())
-        {
-            if (*edit.presenceField >= count) throw std::runtime_error("Choose a presence field.");
-            values["mask"] = *edit.presenceField;
-        }
-        else values["mask"] = "last";
-    }
+    if (replaceMask) values["mask"] = *edit.presenceField;
+    else if (edit.isSet && !old) values["mask"] = "last";
 }
 
 void UpdateAction(Json& group, TaskEdit const& edit, schema::TaskSchema const& task)
@@ -161,7 +176,7 @@ void UpdateReward(Json& channel, TaskEdit const& edit)
 {
     if (edit.label.empty()) throw std::runtime_error("Enter a display name for this reward.");
     if (!std::isfinite(edit.weight)) throw std::runtime_error("Enter a finite number for the weight.");
-    if (edit.original.empty() || edit.label != channel.value("label", edit.original)) channel["label"] = edit.label;
+    if (edit.original.empty() || edit.label != channel.value("label", edit.name)) channel["label"] = edit.label;
     if (edit.original.empty() || edit.weight != channel.value("weight", 1.0)) channel["weight"] = edit.weight;
 }
 
@@ -232,6 +247,17 @@ TaskEdit EditTaskEntry(schema::TaskSchema const& task, TaskSection section, std:
         edit.weight = reward.weight;
     }
     return edit;
+}
+
+bool HasPerFieldNormalization(std::string const& text, std::string const& group)
+{
+    return PerFieldNormalization(Json::parse(text).at("observation").at(group));
+}
+
+void CheckTaskProject(schema::Project const& project, FileTexts const& expected)
+{
+    if (TextsOnDisk({project.Manifest()}) != expected)
+        throw std::runtime_error("The project changed on disk. Reopen the task before editing it.");
 }
 
 bool TaskUsesCppLayout(schema::Project const& project)

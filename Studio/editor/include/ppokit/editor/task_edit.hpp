@@ -5,6 +5,7 @@
  * @file task_edit.hpp
  * @brief An independent draft of one row of the Task page. No references into the open project.
  */
+#include "ppokit/editor/file_texts.hpp"
 #include "ppokit/editor/task_actions.hpp"
 
 #include <cstddef>
@@ -25,7 +26,7 @@ struct TaskEdit final
     /** Named fields or action components. An unnamed observation has a count instead. */
     std::vector<std::string> names;
     bool isSet = false;
-    /** Presence flag of a new set, defaulting to its last value. */
+    /** Explicit selection for a named set. Otherwise keep its mask, or use the last field for a new set. */
     std::optional<std::size_t> presenceField;
     std::size_t capacity = 1;
     std::size_t features = 1;
@@ -41,6 +42,12 @@ TaskEdit EditTaskEntry(schema::TaskSchema const& task, TaskSection section, std:
 
 /** @brief A field or component name that is free both in the project and in the current draft. */
 std::string UnusedTaskField(schema::TaskSchema const& task, TaskEdit const& edit);
+
+/** @brief Per-field arrays bind normalization to positions, unlike shared scalar settings. */
+bool HasPerFieldNormalization(std::string const& text, std::string const& group);
+
+/** @brief A different manifest can redirect the task, runner or pending weight file. */
+void CheckTaskProject(schema::Project const& project, FileTexts const& expected);
 
 /** @brief Only a declared native environment uses generated C++ names. */
 bool TaskUsesCppLayout(schema::Project const& project);

@@ -44,6 +44,7 @@
 #include <fstream>
 #include <random>
 #include <optional>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 
@@ -491,8 +492,7 @@ void ProjectWindow::Open()
     {
         try
         {
-            taskOnDisk_ = editor::TextsOnDisk({project_.Task()});
-            task_ = schema::LoadTaskSchema(project_.Task());
+            ReadTaskSnapshot();
             // The training settings read without the task did not know whether it is a team.
             if (training_ && !training_->Dirty()) training_.reset();
         }
@@ -960,14 +960,15 @@ bool ProjectWindow::ChangeRewardWeight(std::string const& channel, double weight
     }
     try
     {
+        CheckTaskWrite();
         editor::SaveRewardWeight(project_, channel, weight, weightBefore_.empty() ? &TaskText() : &weightBefore_);
-        taskOnDisk_ = editor::TextsOnDisk({project_.Task()});
-        taskWrittenAt_ = {};
-        ReadRewardWeights();
+        // Enter on an unchanged weight may have written nothing. Only adopt a matching task.
+        if (!task_ || !SameTaskOnDisk()) readAgainAt_.reset();
         trainStartReadAt_.reset();
     }
     catch (std::exception const& error)
     {
+        readAgainAt_.reset();
         Report(error.what(), true);
         return false;
     }
@@ -3621,12 +3622,25 @@ void ProjectWindow::Repair(editor::ReadinessFix fix)
     Report("Network changed: Save or Train writes it, Ctrl+Z on the Network page undoes it.", false);
 }
 
+void ProjectWindow::ReadTaskSnapshot()
+{
+    auto texts = editor::TextsOnDisk({project_.Task()});
+    if (texts.empty()) throw std::runtime_error("The task file could not be read.");
+    task_ = schema::ParseTaskSchema(texts.begin()->second, project_.Task().filename().u8string());
+    taskOnDisk_ = std::move(texts);
+}
+
+void ProjectWindow::CheckTaskWrite() const
+{
+    if (!projectError_.empty()) throw std::runtime_error("Fix the project file before editing the task.");
+    editor::CheckTaskProject(project_, projectOnDisk_);
+}
+
 void ProjectWindow::TakeTask()
 {
     InvalidateRewardProbe();
     environmentCheck_.Stop();
-    taskOnDisk_ = editor::TextsOnDisk({project_.Task()});
-    task_ = schema::LoadTaskSchema(project_.Task());
+    ReadTaskSnapshot();
     if (network_) network_->SetTask(*task_);
     if (training_) training_->SetTask(*task_);
     overviewReadAt_.reset();
@@ -3711,6 +3725,7 @@ bool ProjectWindow::ChangeActionMap(std::vector<std::string> const& groups, std:
     }
     try
     {
+        CheckTaskWrite();
         NoteCompiledContract();
         std::string before = editor::SaveActionMap(project_, groups, map,
             actionMapSource_.empty() ? &TaskText() : &actionMapSource_);
@@ -3739,6 +3754,7 @@ bool ProjectWindow::UndoActionMap()
     if (ConfigurationLocked() || !CanUndoActionMap()) return false;
     try
     {
+        CheckTaskWrite();
         NoteCompiledContract();
         if (!editor::UndoTaskChange(project_, actionMapBefore_, actionMapAfter_))
         {
@@ -3905,13 +3921,21 @@ void TaskRowName(std::string const& name)
 
 } // namespace
 
+char const* ProjectWindow::TaskEditBlocked() const noexcept
+{
+    if (ConfigurationLocked()) return TaskLocked;
+    if (!projectError_.empty()) return "Fix the project file before editing the task.";
+    if (Unsaved()) return "Save or revert the other changes in this project before editing the task.";
+    return nullptr;
+}
+
 void ProjectWindow::DrawTaskAdd(editor::TaskSection section, char const* label)
 {
-    bool const locked = ConfigurationLocked();
-    ImGui::BeginDisabled(locked);
+    char const* blocked = TaskEditBlocked();
+    ImGui::BeginDisabled(blocked != nullptr);
     if (AccentButton(label)) taskDialog_.emplace(editor::EditTaskEntry(*task_, section), TaskText());
     ImGui::EndDisabled();
-    if (locked) ItemTooltip(TaskLocked);
+    if (blocked) MutedWrapped(blocked);
 }
 
 void ProjectWindow::DrawTaskControls(editor::TaskSection section, std::string const& name, bool last)
@@ -3921,11 +3945,11 @@ void ProjectWindow::DrawTaskControls(editor::TaskSection section, std::string co
         taskScrollTo_ = ImGui::GetCursorScreenPos().y;
         taskSavedRow_.clear();
     }
-    bool const locked = ConfigurationLocked();
+    char const* blocked = TaskEditBlocked();
     ImGui::PushID(name.c_str());
-    ImGui::BeginDisabled(locked);
+    ImGui::BeginDisabled(blocked != nullptr);
     if (ImGui::Button("Edit")) taskDialog_.emplace(editor::EditTaskEntry(*task_, section, name), TaskText());
-    if (locked) ItemTooltip(TaskLocked);
+    if (blocked) ItemTooltip(blocked, ImGuiHoveredFlags_AllowWhenDisabled);
     ImGui::SameLine();
     ImGui::BeginDisabled(last);
     if (ImGui::Button("Delete"))
@@ -3936,16 +3960,15 @@ void ProjectWindow::DrawTaskControls(editor::TaskSection section, std::string co
     }
     ImGui::EndDisabled();
     ImGui::EndDisabled();
-    if (last || locked) ItemTooltip(locked ? TaskLocked : "Keep at least one entry. Add another first.");
+    if (last || blocked)
+        ItemTooltip(blocked ? blocked : "Keep at least one entry. Add another first.", ImGuiHoveredFlags_AllowWhenDisabled);
     ImGui::PopID();
 }
 
 void ProjectWindow::DrawTaskDialog()
 {
     if (!taskDialog_ || !task_) return;
-    char const* blocked = ConfigurationLocked() ? TaskLocked : Unsaved()
-        ? "Save or revert the other changes in this project before editing the task." : nullptr;
-    auto const result = taskDialog_->Draw(project_, *task_, blocked);
+    auto const result = taskDialog_->Draw(project_, *task_, projectOnDisk_, TaskEditBlocked());
     if (result == TaskDialog::Result::Editing) return;
     if (result == TaskDialog::Result::Saved)
     {
@@ -4428,6 +4451,7 @@ void ProjectWindow::DrawTaskDetails()
 void ProjectWindow::DrawActionKinds()
 {
     bool const locked = ConfigurationLocked();
+    char const* blocked = TaskEditBlocked();
     DrawTaskAdd(editor::TaskSection::Action, "+ Add action");
     SectionHeader("The agent controls", CountText(task_->actionSize, "output").c_str());
     float const em = ImGui::GetFontSize();
@@ -4448,7 +4472,7 @@ void ProjectWindow::DrawActionKinds()
             MutedWrapped(ActionComponentsText(group).c_str());
             if (!narrow) ImGui::TableNextColumn();
             ImGui::PushID(group.name.c_str());
-            ImGui::BeginDisabled(locked);
+            ImGui::BeginDisabled(blocked != nullptr);
             ImGui::SetNextItemWidth(em * ActionKindSelectorWidthInEms);
             auto head = group.head;
             if (TaskActionSelector(head))
@@ -4457,9 +4481,11 @@ void ProjectWindow::DrawActionKinds()
                 edit.kind.head = head;
                 taskDialog_.emplace(std::move(edit), TaskText());
             }
-            if (locked) ItemTooltip(TaskLocked);
+            ImGui::EndDisabled();
+            if (blocked) ItemTooltip(blocked, ImGuiHoveredFlags_AllowWhenDisabled);
             if (group.head == schema::ActionHead::Gaussian)
             {
+                ImGui::BeginDisabled(locked);
                 std::string const current = editor::ActionMapOf(TaskText(), group.name);
                 if (narrow) ContinueLine(em * ActionMapSelectorWidthInEms);
                 else ImGui::SameLine();
@@ -4471,8 +4497,8 @@ void ProjectWindow::DrawActionKinds()
                     ImGui::EndCombo();
                 }
                 ItemTooltip(locked ? TaskLocked : "Clip cuts off at the limits, tanh eases into them, none sends the value unchanged.");
+                ImGui::EndDisabled();
             }
-            ImGui::EndDisabled();
             ImGui::PopID();
             if (!narrow) ImGui::TableNextColumn();
             DrawTaskControls(editor::TaskSection::Action, group.name, task_->actions.size() == 1);
@@ -4496,6 +4522,7 @@ bool ProjectWindow::ChangeActionKind(std::string const& group, editor::ActionKin
     }
     try
     {
+        CheckTaskWrite();
         NoteCompiledContract();
         editor::SaveActionKind(project_, group, kind, &TaskText());
     }

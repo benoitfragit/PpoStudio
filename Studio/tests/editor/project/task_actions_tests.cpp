@@ -334,6 +334,10 @@ void PreservesTaskDetails()
     auto const labeled = apply(reward).at("rewards").at("Distance");
     Check(labeled.at("potential") == true && !labeled.contains("weight") && !ChangesTaskContract(reward),
         "a display name preserves implicit weight and potential shaping");
+    auto rename = EditTaskEntry(task, TaskSection::Reward, "Landing");
+    rename.name = "Touchdown";
+    Check(apply(rename).at("rewards").at("Touchdown").value("label", "") == "Landing",
+        "changing only the project ID keeps the display name shown in the editor");
     reward.weight = -0.5;
     auto const saved = ppokit::schema::ParseTaskSchema(WithTaskEdit(Linked, reward), "task.json");
     Check(!ChangesTaskContract(reward) && saved.shapeHash == task.shapeHash && saved.rewards[0].weight == -0.5
@@ -376,6 +380,13 @@ void SetPresenceAndFieldReferences()
     set["mask"] = "last";
     auto const before = source.dump();
     auto tracks = EditTaskEntry(parse(before), TaskSection::Observation, "tracks");
+    auto selected = tracks;
+    selected.presenceField = 2;
+    Check(WithTaskEdit(before, selected) == before, "showing the current presence field preserves the original mask");
+    selected.presenceField = 0;
+    checkPresence(parse(WithTaskEdit(before, selected)), 0);
+    selected.presenceField = selected.names.size();
+    Check(Throws([&] { WithTaskEdit(before, selected); }, "presence"), "an invalid selection is refused");
     tracks.names.push_back("distance");
     checkPresence(parse(WithTaskEdit(before, tracks)), 2);
     tracks.names = {"bearing", "speed"};
@@ -398,6 +409,28 @@ void SetPresenceAndFieldReferences()
     auto const unmasked = source.dump();
     auto const untouched = EditTaskEntry(parse(unmasked), TaskSection::Observation, "tracks");
     Check(WithTaskEdit(unmasked, untouched) == unmasked, "existing maskless sets are not migrated");
+}
+
+void PerFieldNormalization()
+{
+    using namespace ppokit::editor;
+    Json source = Json::parse(Task);
+    auto& settings = source["observation"]["state"]["normalize"];
+    settings = {{"mode", "fixed"}, {"center", {1000, 20}}, {"scale", {100, 2}}};
+    auto const before = source.dump();
+    auto state = EditTaskEntry(ppokit::schema::ParseTaskSchema(before, "task.json"), TaskSection::Observation, "state");
+    state.names = {"v", "range"};
+    Check(Throws([&] { WithTaskEdit(before, state); }, "normalization"),
+        "deleting x and appending range cannot silently give v the settings for x");
+    state.names = {"distance", "v"};
+    Check(Json::parse(WithTaskEdit(before, state)).at("observation").at("state").at("normalize") == settings,
+        "an in-place rename keeps the per-field settings");
+    settings["center"] = 0;
+    state.names.push_back("range");
+    Check(Throws([&] { WithTaskEdit(source.dump(), state); }, "normalization"), "a scale array alone fixes the width");
+    settings["scale"] = 1;
+    Check(Json::parse(WithTaskEdit(source.dump(), state)).at("observation").at("state").at("fields") == Json(state.names),
+        "shared normalization still allows adding a field");
 }
 
 void RejectsInvalidTaskEdits()
@@ -474,6 +507,13 @@ void ProtectsTaskOnDisk(fs::path const& folder)
     Write(file, Linked);
     auto const task = ppokit::schema::LoadTaskSchema(file);
     auto const stamp = fs::last_write_time(file);
+    Write(project.Manifest(), R"({"task":"task.json"})");
+    auto const manifest = TextsOnDisk({project.Manifest()});
+    CheckTaskProject(project, manifest);
+    Write(project.Manifest(), R"({"task":"other.json"})");
+    Check(Throws([&] { CheckTaskProject(project, manifest); }, "project changed") && Read(file) == Linked,
+        "an open editor cannot apply a draft to the previous project");
+    fs::remove(project.Manifest());
     auto edit = EditTaskEntry(task, TaskSection::Reward, "Landing");
     SaveTaskEdit(project, Linked, edit);
     Check(Read(file) == Linked && fs::last_write_time(file) == stamp, "accept without changes does not rewrite task.json");
@@ -652,6 +692,7 @@ int main()
         EditTaskAndReopen(root / "edit");
         PreservesTaskDetails();
         SetPresenceAndFieldReferences();
+        PerFieldNormalization();
         RejectsInvalidTaskEdits();
         CustomGameAndTrainer(root / "custom");
 #if !defined(_WIN32)

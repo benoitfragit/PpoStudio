@@ -107,6 +107,8 @@ TaskDialog::TaskDialog(editor::TaskEdit entry, std::string text)
     title_ = entry_.remove ? "Delete " : entry_.original.empty() ? "Add " : "Edit ";
     title_ += EntryType(entry_.section);
     confirming_ = entry_.remove;
+    fixedFields_ = !entry_.remove && entry_.section == TaskSection::Observation && !entry_.original.empty()
+        && editor::HasPerFieldNormalization(before_, entry_.original);
 }
 
 bool TaskDialog::DrawNames(schema::TaskSchema const& task)
@@ -116,8 +118,8 @@ bool TaskDialog::DrawNames(schema::TaskSchema const& task)
     if (newSet && !entry_.presenceField)
     {
         auto const present = std::find(entry_.names.begin(), entry_.names.end(), "present");
-        entry_.presenceField = present == entry_.names.end() ? entry_.names.size() - 1
-            : static_cast<std::size_t>(present - entry_.names.begin());
+        if (present != entry_.names.end())
+            entry_.presenceField = static_cast<std::size_t>(present - entry_.names.begin());
     }
     ImGui::SeparatorText(action ? "Components" : "Fields");
     bool valid = true;
@@ -146,11 +148,12 @@ bool TaskDialog::DrawNames(schema::TaskSchema const& task)
         TextField("##name", name);
         ImGui::SameLine();
         bool const last = entry_.names.size() == 1;
-        bool const presence = newSet && entry_.presenceField == i;
-        ImGui::BeginDisabled(last || presence);
+        bool const presence = entry_.isSet && entry_.presenceField == i;
+        ImGui::BeginDisabled(fixedFields_ || last || presence);
         if (ImGui::Button("Delete")) removing_ = i;
         ImGui::EndDisabled();
-        if (last) ItemTooltip("Keep at least one entry. Add another first.", ImGuiHoveredFlags_AllowWhenDisabled);
+        if (fixedFields_) ItemTooltip("Keep these fields for per-field normalization.", ImGuiHoveredFlags_AllowWhenDisabled);
+        else if (last) ItemTooltip("Keep at least one entry. Add another first.", ImGuiHoveredFlags_AllowWhenDisabled);
         else if (presence) ItemTooltip("Choose another presence field first.", ImGuiHoveredFlags_AllowWhenDisabled);
         if (!ValidName(name)) valid = false;
         else if (!used.insert(name).second)
@@ -181,20 +184,27 @@ bool TaskDialog::DrawNames(schema::TaskSchema const& task)
             break;
         }
     }
+    ImGui::BeginDisabled(fixedFields_);
     if (ImGui::Button(action ? "+ Add component" : "+ Add field"))
     {
         entry_.names.push_back(editor::UnusedTaskField(task, entry_));
         focusNew_ = true;
         removing_.reset();
     }
-    if (newSet)
+    ImGui::EndDisabled();
+    if (fixedFields_) ImGui::TextWrapped("Each field has its own normalization settings. Keep the same number and order.");
+    if (entry_.isSet)
     {
         ImGui::TextUnformatted("Presence field");
         HelpMark("Choose the value that tells the agent whether an item exists. Use 1 for present and 0 for absent.");
         ImGui::SetNextItemWidth(-1.F);
-        auto const selected = *entry_.presenceField;
-        if (ImGui::BeginCombo("##presence", entry_.names[selected].c_str()))
+        auto const selected = entry_.presenceField;
+        char const* preview = selected ? entry_.names[*selected].c_str()
+            : newSet ? "Choose a field" : "No presence field";
+        if (ImGui::BeginCombo("##presence", preview))
         {
+            if (originallyUnmasked_ && ImGui::Selectable("No presence field", !selected))
+                entry_.presenceField.reset();
             for (std::size_t i = 0; i < entry_.names.size(); ++i)
             {
                 ImGui::PushID(static_cast<int>(i));
@@ -206,6 +216,11 @@ bool TaskDialog::DrawNames(schema::TaskSchema const& task)
                 ImGui::PopID();
             }
             ImGui::EndCombo();
+        }
+        if (newSet && !entry_.presenceField)
+        {
+            Problem("Choose the field that is 1 when an item is present and 0 when absent.");
+            valid = false;
         }
     }
     return valid && !removing_;
@@ -264,7 +279,11 @@ bool TaskDialog::DrawFields(schema::TaskSchema const& task)
     {
         if (entry_.original.empty())
         {
-            ImGui::Checkbox("Repeat for multiple items", &entry_.isSet);
+            if (ImGui::Checkbox("Repeat for multiple items", &entry_.isSet))
+            {
+                entry_.presenceField.reset();
+                removing_.reset();
+            }
             HelpMark("A set of items such as nearby players. Give the maximum number and the fields for one player.");
             bool named = !entry_.names.empty();
             if (ImGui::Checkbox("Name each field", &named))
@@ -279,7 +298,11 @@ bool TaskDialog::DrawFields(schema::TaskSchema const& task)
         {
             if (entry_.isSet && entry_.original.empty())
                 ImGui::TextWrapped("Include a final value for presence (1 for present, 0 for absent).");
-            return NumberInput(entry_.isSet ? "Values per item" : "Number of values", features_, entry_.features, 1) && valid;
+            ImGui::BeginDisabled(fixedFields_);
+            bool const sizeValid = NumberInput(entry_.isSet ? "Values per item" : "Number of values", features_, entry_.features, 1);
+            ImGui::EndDisabled();
+            if (fixedFields_) ImGui::TextWrapped("Keep this size. Each value has its own normalization settings.");
+            return sizeValid && valid;
         }
     }
     return DrawNames(task) && valid;
@@ -320,7 +343,7 @@ void DrawTaskModelImpact(schema::Project const& project)
     }
 }
 
-TaskDialog::Result TaskDialog::Apply(schema::Project const& project)
+TaskDialog::Result TaskDialog::Apply(schema::Project const& project, editor::FileTexts const& projectOnDisk)
 {
     try
     {
@@ -335,6 +358,7 @@ TaskDialog::Result TaskDialog::Apply(schema::Project const& project)
                 return Result::Editing;
             }
         }
+        editor::CheckTaskProject(project, projectOnDisk);
         editor::SaveTaskEdit(project, before_, entry_);
         return Result::Saved;
     }
@@ -346,9 +370,19 @@ TaskDialog::Result TaskDialog::Apply(schema::Project const& project)
     }
 }
 
-TaskDialog::Result TaskDialog::Draw(schema::Project const& project, schema::TaskSchema const& task, char const* blocked)
+TaskDialog::Result TaskDialog::Draw(schema::Project const& project, schema::TaskSchema const& task,
+    editor::FileTexts const& projectOnDisk, char const* blocked)
 {
-    if (std::exchange(opening_, false)) ImGui::OpenPopup(title_.c_str());
+    if (std::exchange(opening_, false))
+    {
+        if (entry_.isSet && !entry_.names.empty() && !entry_.original.empty())
+        {
+            for (auto const& group : task.observation.groups)
+                if (group.name == entry_.original) entry_.presenceField = group.maskFeature;
+            originallyUnmasked_ = !entry_.presenceField;
+        }
+        ImGui::OpenPopup(title_.c_str());
+    }
     ImGuiViewport const& viewport = *ImGui::GetMainViewport();
     float const width = std::min(29.F * ImGui::GetFontSize(), viewport.WorkSize.x * 0.94F);
     ImGui::SetNextWindowSizeConstraints({width, 0.F}, {width, viewport.WorkSize.y * 0.96F});
@@ -375,7 +409,7 @@ TaskDialog::Result TaskDialog::Draw(schema::Project const& project, schema::Task
     Result result = Result::Editing;
     ImGui::BeginDisabled(!valid || blocked);
     if (AccentButton(entry_.remove ? "Delete" : confirming_ ? "Confirm" : "Save"))
-        result = Apply(project);
+        result = Apply(project, projectOnDisk);
     ImGui::EndDisabled();
     if (confirming_ && !entry_.remove)
     {

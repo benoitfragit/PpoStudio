@@ -383,6 +383,9 @@ private:
     bool HasCopy() const;
     /** @brief The text of task.json as last read. */
     std::string const& TaskText() const;
+    /** @brief Parse the very same bytes used to detect conflicting edits. */
+    void ReadTaskSnapshot();
+    void CheckTaskWrite() const;
     /** @brief Takes task.json as the studio just wrote it, without forgetting any page. */
     void TakeTask();
     /** @brief task.json changed outside while other changes wait to be saved: takes it when the network still fits it. */
@@ -633,6 +636,7 @@ private:
     void DrawActionKinds();
     void DrawTaskAdd(editor::TaskSection section, char const* label);
     void DrawTaskControls(editor::TaskSection section, std::string const& name, bool last);
+    char const* TaskEditBlocked() const noexcept;
     void DrawTaskDialog();
     void InvalidateRewardProbe();
     void TaskKeyboard(bool enabled);
