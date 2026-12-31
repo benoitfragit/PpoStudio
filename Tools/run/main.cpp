@@ -2493,8 +2493,11 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     // The generation a failed update publishes: the one of the last completed update.
     UpdateBoundary boundary = ReadBoundary(environments, ledger.Weights(), curriculum ? &*curriculum : nullptr,
         pausedCurriculum ? &*pausedCurriculum : nullptr);
-    // A new run starts its history with its untrained policy.
-    if (history.every != 0 && !resume) SnapshotHistory(*trainee, checkpoints, boundary, history);
+    // A new run starts its history with its untrained policy. One that resumes a history takes the due snapshot
+    // that a run killed right after its save did not take.
+    bool const missed = resume && runtime::SnapshotDue(history.every, updates) && fs::exists(runtime::HistoryFolder(checkpoints))
+        && !runtime::HistorySnapshotComplete(runtime::HistorySnapshotFolder(checkpoints, updates));
+    if (missed || (history.every != 0 && !resume)) SnapshotHistory(*trainee, checkpoints, boundary, history);
     auto const start = std::chrono::steady_clock::now();
     auto curriculumStageStarted = start;
     if (!setup.plan.Imitates())

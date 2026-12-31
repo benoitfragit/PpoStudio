@@ -206,6 +206,7 @@ void FailedUpdateSavesTheLastGoodState(fs::path const& root);
 void FailedTeamUpdateSavesTheLastGoodState(fs::path const& root);
 void FailedUpdatePublishesTheLastUpdate(fs::path const& root);
 void FailedEpisodesNameTheLastCheckpoint(fs::path const& root);
+void ResumeTakesTheMissedSnapshot(fs::path const& root);
 void FailedTeamUpdatePublishesTheLastUpdate(fs::path const& root);
 
 // environments.cpp

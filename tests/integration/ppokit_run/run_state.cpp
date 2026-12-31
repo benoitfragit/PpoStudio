@@ -23,6 +23,7 @@
 
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/sha256.hpp"
+#include "ppokit/runtime/history.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/runtime/writer_lock.hpp"
 
@@ -1087,6 +1088,36 @@ void FailedEpisodesNameTheLastCheckpoint(fs::path const& root)
         Check(Contains(resumed, "Update 4 was not finished: the last checkpoint is the one of update 2."),
             what + "so does a run that resumed and saved nothing itself: " + resumed);
     }
+}
+
+/**
+ * @brief A run killed between the save of an update and its snapshot in the learning history (--history-every): the run
+ *        that resumes there takes the snapshot, the one the killed run would have taken.
+ */
+void ResumeTakesTheMissedSnapshot(fs::path const& root)
+{
+    fs::path const killed = MakeProject(root / "missed-snapshot", 100.0);
+    fs::path const twin = root / "missed-snapshot-twin";
+    WriteCurriculum(killed, Json::array({WatchingStage({{"name", "watched"}, {"payload", Json::object()}})}));
+    std::string const options = " --history-every 2 --save-every 2 --project \"";
+    Outcome const trained = Run("train --fresh --updates 4" + options + killed.string() + "\"");
+    Check(trained.code == 0 && HistoryUpdates(killed) == std::vector<std::uint64_t>{0, 2, 4},
+        "a training keeps its due updates: " + trained.output);
+    fs::copy(killed, twin, fs::copy_options::recursive);
+    fs::path const missed = ppokit::runtime::HistorySnapshotFolder("checkpoints", 4);
+    fs::remove_all(killed / missed);
+
+    Outcome const resumed = Run("train --resume --updates 1" + options + killed.string() + "\"");
+    Check(resumed.code == 0 && HistoryUpdates(killed) == std::vector<std::uint64_t>{0, 2, 4},
+        "the resumed run takes the snapshot of the update it starts from: " + resumed.output);
+    if (!fs::exists(killed / missed)) return;
+    Check(CheckpointWithoutDate(killed / missed / ppokit::runtime::HistoryPolicyFile)
+                == CheckpointWithoutDate(twin / missed / ppokit::runtime::HistoryPolicyFile)
+            && ReadText(killed / missed / ppokit::runtime::HistoryContextFile)
+                == ReadText(twin / missed / ppokit::runtime::HistoryContextFile),
+        "it is the snapshot the killed run would have taken");
+    Outcome const other = Run("train --resume --updates 1" + options + twin.string() + "\"");
+    Check(other.code == 0 && SameRun(killed, twin), "taking it changes nothing of the training: " + other.output);
 }
 
 /** @brief The same for a team (MAPPO), whose learner updates at the step that fills its rollout. */
