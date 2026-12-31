@@ -7,10 +7,18 @@
  */
 #include "stop_request.hpp"
 
+#include <atomic>
+#include <cerrno>
 #include <csignal>
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <thread>
+
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -95,6 +103,47 @@ void IgnoredSignalsStayIgnored()
     Check(std::signal(SIGINT, SIG_DFL) == SIG_IGN, "and ignores it after the run as before");
 }
 
+/** @brief The threads that wait for another computer look for the request while the signal arrives (ThreadSanitizer judges the access). */
+void SeenByEveryThread()
+{
+    StopSignals const signals;
+    std::atomic<bool> looking{false};
+    int seen = 0;
+    std::thread reader(
+        [&looking, &seen]
+        {
+            looking = true;
+            while (!StopSignals::Requested()) std::this_thread::yield();
+            seen = StopSignals::Signal();
+        });
+    while (!looking) std::this_thread::yield();
+    std::raise(SIGINT);
+    reader.join();
+    Check(seen == SIGINT, "a thread that waits sees which signal arrived");
+}
+
+#if !defined(_WIN32)
+/** @brief A signal arrives between a call and the reading of its error. */
+void ErrorOfTheProgramIsKept()
+{
+    // Standard error refuses the notice: it can only be read.
+    int const standardError = dup(STDERR_FILENO);
+    int const readOnly = open("/dev/null", O_RDONLY);
+    dup2(readOnly, STDERR_FILENO);
+    int kept = 0;
+    {
+        StopSignals const signals("Stopping...\n");
+        errno = EAGAIN;
+        std::raise(SIGINT);
+        kept = errno;
+    }
+    dup2(standardError, STDERR_FILENO);
+    close(readOnly);
+    close(standardError);
+    Check(kept == EAGAIN, "the error the program was about to read is still there after the signal");
+}
+#endif
+
 void MergedWithControl()
 {
     StopSignals const signals;
@@ -120,6 +169,10 @@ int main()
     WithoutControl();
     RequestsDoNotOutliveTheirScope();
     IgnoredSignalsStayIgnored();
+    SeenByEveryThread();
+#if !defined(_WIN32)
+    ErrorOfTheProgramIsKept();
+#endif
     MergedWithControl();
     if (failures != 0)
     {

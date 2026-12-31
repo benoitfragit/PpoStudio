@@ -6,6 +6,8 @@
  */
 #include "stop_request.hpp"
 
+#include <atomic>
+#include <cerrno>
 #include <csignal>
 #include <cstddef>
 #include <cstdlib>
@@ -32,8 +34,9 @@ constexpr int StopSignalNumbers[] = {
 
 using Handler = void (*)(int);
 
-/** @brief The first signal received, or 0; the only state a signal handler may portably write. */
-volatile std::sig_atomic_t stopRequested = 0;
+/** @brief The first signal received, or 0. The threads that wait for another computer read it while the handler writes it. */
+std::atomic<int> stopRequested{0};
+static_assert(std::atomic<int>::is_always_lock_free, "a signal handler may only write an atomic without a lock");
 
 /** @brief What stopRequested was when the last StopSignals went. */
 int lastSignal = 0;
@@ -63,10 +66,13 @@ void WriteNotice() noexcept
 
 extern "C" void OnStopSignal(int signal)
 {
+    // The signal may arrive between a call and the reading of its error.
+    int const errorOfTheProgram = errno;
     WriteNotice();
     stopRequested = signal;
     // The next one is not caught: a run that does not reach its boundary can still be ended.
     std::signal(signal, SIG_DFL);
+    errno = errorOfTheProgram;
 }
 
 } // namespace
