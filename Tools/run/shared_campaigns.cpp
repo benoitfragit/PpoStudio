@@ -281,7 +281,7 @@ private:
         std::size_t const given = Lose(index + 1);
         if (!problem.empty())
         {
-            lines_.push_back(helper.computer + " plays no more of this evaluation: " + problem
+            lines_.push_back(helper.computer + " plays no more of this evaluation: " + ReasonOf(helper.computer, problem)
                 + (given == 0 ? "" : " Its " + std::to_string(given) + (given == 1 ? " seed is" : " seeds are") + " played by the others."));
             toSay_.store(true);
         }
@@ -384,11 +384,11 @@ std::vector<CampaignProgram> StartPrograms(ComputersSession& session, distribute
         }
         catch (distributed::ComputerRefused const& refused)
         {
-            listener.Say(helper.Name() + " does not help. " + refused.what());
+            listener.Say(helper.Name() + " does not help: " + ReasonOf(helper.Name(), refused.what()));
         }
         catch (distributed::ComputerLost const& lost)
         {
-            listener.Say(helper.Name() + " does not help. " + lost.what());
+            listener.Say(helper.Name() + " does not help: " + ReasonOf(helper.Name(), lost.what()));
         }
     }
     return programs;

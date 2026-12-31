@@ -40,6 +40,12 @@ struct Helper final
     std::string const& Name() const noexcept { return computer->Description().name; }
 };
 
+/**
+ * @brief `why` as the end of a sentence that names the computer: "PC-1 no longer helps: " + ReasonOf("PC-1", "PC-1: it is gone") is
+ *        "PC-1 no longer helps: it is gone."
+ */
+std::string ReasonOf(std::string const& computer, std::string const& why);
+
 class ComputersSession final
 {
 public:

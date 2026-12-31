@@ -270,11 +270,11 @@ std::vector<std::string> TrainingComputers::Welcome(std::vector<Helper> const& p
         catch (ComputerRefused const& refused)
         {
             excluded_.push_back(helper.computer);
-            listener_.Say(helper.Name() + " does not help. " + refused.what());
+            listener_.Say(helper.Name() + " does not help: " + ReasonOf(helper.Name(), refused.what()));
         }
         catch (ComputerLost const& gone)
         {
-            listener_.Say(helper.Name() + " does not help. " + gone.what());
+            listener_.Say(helper.Name() + " does not help: " + ReasonOf(helper.Name(), gone.what()));
         }
     }
     return names;
@@ -359,10 +359,7 @@ std::string TrainingComputers::Lose(RolloutPlayer& player, std::string const& re
     // Its evaluations use the same program.
     campaigns_.reset();
     helpers_.erase(found);
-    // The network already names the computer it speaks of.
-    std::string const named = description.name + ": ";
-    std::string const why = reason.compare(0, named.size(), named) == 0 ? reason.substr(named.size()) : reason;
-    message_ = description.name + " no longer helps: " + why + ".";
+    message_ = description.name + " no longer helps: " + ReasonOf(description.name, reason);
     if (!listener_.Stopping())
         message_ += " The training goes on from the last completed update without it, with new episodes. It is used again once ppokit-worker connects again.";
     return message_;

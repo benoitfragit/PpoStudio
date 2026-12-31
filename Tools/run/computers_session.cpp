@@ -6,9 +6,19 @@
 
 #include <algorithm>
 #include <future>
+#include <string_view>
 #include <utility>
 
 namespace ppokit::tools {
+
+std::string ReasonOf(std::string const& computer, std::string const& why)
+{
+    std::string const named = computer + ": ";
+    std::string reason = why.compare(0, named.size(), named) == 0 ? why.substr(named.size()) : why;
+    reason.erase(reason.find_last_not_of(" \n") + 1);
+    if (!reason.empty() && std::string_view(".!?").find(reason.back()) == std::string_view::npos) reason += '.';
+    return reason;
+}
 
 ComputersSession::ComputersSession(std::filesystem::path project, distributed::ProgressListener listener)
     : ComputersSession(std::move(project), std::move(listener), nullptr)
@@ -40,11 +50,11 @@ std::optional<Helper> ComputersSession::Prepare(std::shared_ptr<distributed::Com
     }
     catch (distributed::ComputerRefused const& refused)
     {
-        Say(name + " does not help. " + refused.what());
+        Say(name + " does not help: " + ReasonOf(name, refused.what()));
     }
     catch (distributed::ComputerLost const& lost)
     {
-        Say(name + " does not help. " + lost.what());
+        Say(name + " does not help: " + ReasonOf(name, lost.what()));
     }
     return std::nullopt;
 }

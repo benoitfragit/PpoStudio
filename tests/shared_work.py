@@ -115,6 +115,7 @@ def evaluations(shared, folder):
     text = "".join(lines)
     check(process.wait() == 0, text)
     check("PC-Bureau plays no more of this evaluation" in text, "the test killed it too late:\n" + text)
+    check("PC-Bureau: " not in text, "a sentence names it twice:\n" + text)
     check((checkpoints / "evaluation_long.json").read_bytes() == expected_long, "a lost computer changed the report")
 
     report, text = evaluate(*many, report="evaluation_many.json", shared_with=both[:1])
@@ -253,6 +254,7 @@ def trials(shared, folder):
     # 1: the search ended, and no candidate did better than the current settings.
     check(process.wait() in (0, 1) and process.returncode == tune.wait(), text)
     check("PC-Bureau carries out no other trial" in text and "on PC-Salon" in text, text)
+    check("PC-Bureau: " not in text, "a sentence names it twice:\n" + text)
     rungs = [index for index, line in enumerate(lines) if line.lower().startswith("rung ")]
     check(len(rungs) > 1 and any("on PC-Salon" in line for line in lines[rungs[1]:]), "a trial goes on elsewhere from its folder:\n" + text)
     summaries = [without_times(json.loads((project / "checkpoints/tune/summary.json").read_text())) for project in (here, elsewhere)]

@@ -459,6 +459,9 @@ void ComputersOfANetwork(fs::path const& self, fs::path const& worker, fs::path 
             shared += elsewhere.get();
         });
         Check(shared == 2 && waited < 10s, "two commands at once share them, and none waits for the other");
+        said.insert(said.end(), notes.begin(), notes.end());
+        Check(said.size() == 2 && Has({said[0]}, " does not help. It already helps another main program.") && Has({said[1]}, " does not help. It already helps another main program."),
+            "each says why it has one only");
     }
 
     std::string const former = second.Code();

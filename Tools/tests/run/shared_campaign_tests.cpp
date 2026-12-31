@@ -6,6 +6,7 @@
  *        damaged or not at all; the failure one computer gives; a stop; and messages that are read whole or refused.
  */
 #include "campaign_messages.hpp"
+#include "computers_session.hpp"
 #include "reach_campaign.hpp"
 #include "shared_campaigns.hpp"
 #include "ppokit/artifacts/sha256.hpp"
@@ -224,6 +225,14 @@ void BadAnswersAreRefused(SharedFixture& shared)
     Check(slow->over == slow->order->number, "it is told that the rest is of no use");
 }
 
+void AReasonEndsItsSentence()
+{
+    Check(tools::ReasonOf("PC-1", "PC-1: it is gone") == "it is gone." && tools::ReasonOf("PC-1", "PC-10: it is gone.") == "PC-10: it is gone.",
+        "the name is not said again, nor the full stop");
+    Check(tools::ReasonOf("PC-1", "PC-1: it ended. Its last lines:\nno disk\n") == "it ended. Its last lines:\nno disk." && tools::ReasonOf("PC-1", "").empty(),
+        "with the last lines of its program");
+}
+
 void LostComputersChangeNothing(SharedFixture& shared)
 {
     auto const lose = [](tools::PlayedPacket const&) -> std::vector<Bytes> { throw distributed::ComputerLost("PC-Salon was unplugged."); };
@@ -231,6 +240,8 @@ void LostComputersChangeNothing(SharedFixture& shared)
     shared.Add("PC-Bureau", AnswerWell);
     Check(shared.Share() == shared.alone, "a computer lost at once changes nothing");
     Check(shared.left == 1 && Contains(shared.said, "was unplugged.") && Contains(shared.said, "played by the others"), "it is said: " + shared.said);
+    shared.Add("PC-Salon", [](tools::PlayedPacket const&) -> std::vector<Bytes> { throw distributed::ComputerLost("PC-Salon: the connection is closed"); });
+    Check(shared.Share() == shared.alone && Contains(shared.said, "PC-Salon plays no more of this evaluation: the connection is closed. Its "), "in a sentence that names it once: " + shared.said);
     auto turns = std::make_shared<int>(0);
     shared.Add("PC-Salon", [turns, lose](tools::PlayedPacket played) { return ++*turns < 3 ? AnswerWell(std::move(played)) : lose(played); });
     Check(shared.Share() == shared.alone && shared.elsewhere > 0, "a computer lost later changes nothing");
@@ -350,6 +361,7 @@ int main()
     try
     {
         MessagesTravelExactly();
+        AReasonEndsItsSentence();
         Fixture fixture(MakeSetup(root / "reach", PPOKIT_REACH_ENVIRONMENT, PPOKIT_SHARED_GRAPH_NETWORK));
         SharedFixture shared(fixture);
         OthersChangeNothing(shared);

@@ -29,6 +29,15 @@ constexpr std::chrono::milliseconds HeardWithin = 2500ms;
 /** @brief Between two announcements, and more than between the copies of one that came by two networks. */
 constexpr std::chrono::milliseconds NextWord = 500ms;
 
+/** @brief What a computer or its connection says ("it is gone"), as a sentence of its own. */
+std::string Sentence(std::string text)
+{
+    if (text.empty()) return text;
+    if (text.front() >= 'a' && text.front() <= 'z') text.front() = static_cast<char>(text.front() - 'a' + 'A');
+    if (text.back() != '.') text += '.';
+    return text;
+}
+
 } // namespace
 
 struct NetworkComputers::State final
@@ -124,9 +133,9 @@ struct NetworkComputers::State final
         auto const found = coordinator::Assess(&computer, self ? &self->self : nullptr);
         if (found.state != ComputerState::Ready && found.state != ComputerState::Busy) return found.advice;
         for (auto const* const reasons : {&refused, &failed})
-            if (auto const reason = reasons->find(computer.id); reason != reasons->end()) return reason->second;
+            if (auto const reason = reasons->find(computer.id); reason != reasons->end()) return Sentence(reason->second);
         if (found.state == ComputerState::Busy) return "It already helps another main program.";
-        return self->problem.empty() ? "It is there but did not connect: look at its window, and at its firewall." : self->problem;
+        return self->problem.empty() ? "It is there but did not connect: look at its window, and at its firewall." : Sentence(self->problem);
     }
 };
 
