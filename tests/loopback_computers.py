@@ -20,7 +20,8 @@ def await_that(condition, what, seconds=30):
 
 
 # Where each test draws the four ports of its computers. CTest runs several tests at the same time, and none may take the ports of
-# another: Distributed/tests/network_tests.cpp has those from 20000 to 23999. From 32768 on, Linux gives ports to any program.
+# another: in Distributed/tests, network_tests.cpp has those from 20000 to 23999, and transport_tests.cpp those from 32000. From 32768 on,
+# Linux gives ports to any program.
 PORTS = {"collection": range(24000, 26000, 4), "computers_check": range(26000, 28000, 4), "shared_work eval": range(28000, 30000, 4),
          "shared_work trials": range(30000, 32000, 4)}
 

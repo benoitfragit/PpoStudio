@@ -443,12 +443,18 @@ void EmptyRecords(protection::Protection const& protection)
 
 void Tcp()
 {
-    std::uint16_t port = 0;
+    // The first one free for both, below those that the system gives to any program (tests/loopback_computers.py has the others).
+    std::uint16_t port = 32000;
     std::unique_ptr<StreamListener> listener;
-    for (std::uint16_t candidate = 52000; !listener; ++candidate)
+    std::unique_ptr<DatagramSocket> second;
+    while (!second)
     {
-        try { listener = std::make_unique<StreamListener>(candidate, true); port = candidate; }
-        catch (std::runtime_error const&) { if (candidate == 52200) throw; }
+        try
+        {
+            listener = std::make_unique<StreamListener>(port, true);
+            second = std::make_unique<DatagramSocket>(port, true);
+        }
+        catch (std::runtime_error const&) { if (++port == 32200) throw; }
     }
     CheckRefused<std::runtime_error>([&] { StreamListener other(port, true); }, "cannot be used", "a port has one listener");
     Endpoint const here{0x7F000001, port};
@@ -471,16 +477,15 @@ void Tcp()
     CheckRefused<StreamClosed>([&] { Connect(here, 2s); }, "", "nobody answers on a closed port");
 
     DatagramSocket first(0, true);
-    DatagramSocket second(port, true);
     first.Send(Text("hello"), here);
-    auto const received = second.Receive(5s);
+    auto const received = second->Receive(5s);
     Check(received && received->datagram == Text("hello"), "a datagram arrives");
-    second.Send(Text("back"), received->from);
+    second->Send(Text("back"), received->from);
     auto const back = first.Receive(5s);
     Check(back && back->datagram == Text("back") && back->from.port == port, "and can be answered");
     first.Send(Text("x"), {0x7F000001, 1});
     first.Send(Text("still"), here);
-    Check(second.Receive(5s).has_value() && !first.Receive(10ms), "a datagram to nobody breaks nothing");
+    Check(second->Receive(5s).has_value() && !first.Receive(10ms), "a datagram to nobody breaks nothing");
     Check(ParseAddress(" 192.168.1.20 ") == 0xC0A80114U && AddressText(0xC0A80114U) == "192.168.1.20", "an address is read and shown");
     Check(!ParseAddress("192.168.1") && !ParseAddress("pc") && !ParseAddress("") && !ParseAddress("1.2.3.4.5"), "something else is not an address");
 }
