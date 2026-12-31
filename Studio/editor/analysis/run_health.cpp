@@ -388,23 +388,32 @@ std::vector<double> Metric(runtime::RunLog const& log, std::string const& name)
 /** @brief Share the same interpretation in the dashboard and report.
  * A constant prediction bias cancels in the residual variance. The statistic
  * alone cannot diagnose the cause of a poor fit or prescribe a learning rate.
+ * @param verdict A HealthCard, or a LearningQuestion.
  */
-void DescribeCriticFit(double explained, Health& health, std::string& message)
+template<typename Verdict>
+void DescribeCriticFit(double explained, bool young, Verdict& verdict, std::string& message)
 {
-    if (explained < 0.0)
+    if (explained >= LearningCritic)
     {
-        health = Health::Problem;
-        message = "Worse than a constant. Check target scale and value loss.";
+        verdict.health = Health::Good;
+        message = "It tracks some variation. Check for a consistent offset.";
     }
-    else if (explained < LearningCritic)
+    else if (young)
     {
-        health = Health::Watch;
-        message = "Little variation explained. Check whether targets vary.";
+        // Every critic starts there.
+        verdict.health = Health::Unknown;
+        verdict.tooEarly = true;
+        message = "Too early to judge: a critic needs about " + std::to_string(HealthWindow + TrendDistance) + " updates.";
+    }
+    else if (explained < 0.0)
+    {
+        verdict.health = Health::Problem;
+        message = "Worse than a constant. Check target scale and value loss.";
     }
     else
     {
-        health = Health::Good;
-        message = "It tracks some variation. Check for a consistent offset.";
+        verdict.health = Health::Watch;
+        message = "Little variation explained. Check whether targets vary.";
     }
 }
 
@@ -447,7 +456,7 @@ std::optional<HealthCard> ExplainedVarianceCard(runtime::RunLog const& log)
         return card;
     }
     card.trend = TrendOf(values);
-    DescribeCriticFit(*recent, card.health, card.message);
+    DescribeCriticFit(*recent, TooEarlyForTrend(log), card, card.message);
     return card;
 }
 
@@ -1211,7 +1220,7 @@ std::optional<LearningQuestion> CriticQuestion(runtime::RunLog const& log)
     }
     else
     {
-        DescribeCriticFit(*explained, question.health, question.verdict);
+        DescribeCriticFit(*explained, TooEarlyForTrend(log), question, question.verdict);
     }
     return question;
 }

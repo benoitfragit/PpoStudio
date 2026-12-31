@@ -488,6 +488,38 @@ void Summaries()
 }
 
 /** @brief The three questions of Learning: verdict first, the value with its meaning, the setting to change. */
+/** @brief Every critic starts by explaining little: it is no warning while the page asks for more updates. */
+void CriticsAreJudgedWhenTheyHadTime()
+{
+    auto const run = [](std::size_t updates, double fit) {
+        return Journal(updates, [fit](std::size_t update, runtime::UpdateRecord& record) {
+            record.rewards.episodeReturnMean = static_cast<double>(update);
+            record.ppo = {{"explained_variance", fit}};
+        });
+    };
+    for (double const fit : {-0.5, 0.1})
+    {
+        for (std::size_t const updates : {std::size_t{2}, std::size_t{14}})
+        {
+            auto const log = run(updates, fit);
+            auto const cards = editor::RunHealth(log);
+            auto const questions = editor::LearningQuestions(log);
+            editor::RunSummary const summary = editor::SummariseRun(cards);
+            Check(Card(cards, "Critic fit")->health == editor::Health::Unknown && Card(cards, "Critic fit")->tooEarly
+                    && Question(questions, "Does the critic")->health == editor::Health::Unknown
+                    && Question(questions, "Does the critic")->tooEarly,
+                "no verdict on a critic of " + std::to_string(updates) + " updates: " + Card(cards, "Critic fit")->message);
+            Check(summary.headline == "Too early to say." && summary.sentence == "Needs about 15 updates to show a trend.",
+                "and the run has no warning about it: " + summary.headline + " " + summary.sentence);
+        }
+        auto const cards = editor::RunHealth(run(15, fit));
+        Check(Card(cards, "Critic fit")->health == (fit < 0.0 ? editor::Health::Problem : editor::Health::Watch)
+                && Card(cards, "Critic fit")->message.find(fit < 0.0 ? "Worse than a constant." : "Little variation explained.") == 0,
+            "after 15 updates the critic is judged: " + Card(cards, "Critic fit")->message);
+    }
+    Check(Card(editor::RunHealth(run(2, 0.8)), "Critic fit")->health == editor::Health::Good, "a critic that tracks its targets is said to at once");
+}
+
 void Questions()
 {
     auto const healthy = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
@@ -588,9 +620,9 @@ void Questions()
     });
     auto const early = editor::LearningQuestions(young);
     Check(Question(early, "Is it still exploring")->health == editor::Health::Unknown
-            && Question(early, "Does the critic")->health == editor::Health::Watch
-            && Question(early, "Does the critic")->verdict == "Little variation explained. Check whether targets vary.",
+            && Question(early, "Does the critic")->health == editor::Health::Unknown,
         "a young run: no trend for the entropy yet, a critic still learning");
+    CriticsAreJudgedWhenTheyHadTime();
 
     auto const diverged = Journal(6, [](std::size_t, runtime::UpdateRecord& record) {
         record.ppo = {{"approx_kl", std::numeric_limits<double>::quiet_NaN()}};
