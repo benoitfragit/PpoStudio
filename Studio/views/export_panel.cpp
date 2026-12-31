@@ -10,6 +10,8 @@
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/editor/recent_projects.hpp"
+
 #include <imgui.h>
 
 #include <algorithm>
@@ -148,9 +150,9 @@ void ExportPanel::Check()
     try
     {
         request_.source = static_cast<editor::ExportSource>(source_);
-        request_.destination = fs::u8path(destination_);
-        if (request_.action == Action::ImportOnnx) request_.onnx = fs::u8path(input_);
-        else request_.policy = fs::u8path(input_);
+        request_.destination = editor::TypedPath(destination_);
+        if (request_.action == Action::ImportOnnx) request_.onnx = editor::TypedPath(input_);
+        else request_.policy = editor::TypedPath(input_);
         job_.Start(runner_, project_, request_);
     }
     catch (std::exception const& error) { problem_ = error.what(); }

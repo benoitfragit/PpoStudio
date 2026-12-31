@@ -14,6 +14,7 @@
 #include "view_layout.hpp"
 
 #include "ppokit/artifacts/sha256.hpp"
+#include "ppokit/editor/recent_projects.hpp"
 #include "ppokit/runtime/history.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/view/xray.hpp"
@@ -273,6 +274,16 @@ void SelfPlayOptions(fs::path const& root)
     WriteText(project.root / "matches.json", runtime::CompetitionText({}) + "\n");
     Check(Has(activate("Save self-play settings"), "Settings changed on disk"),
         "a file edited externally cannot be overwritten without reloading");
+    if (fs::path const home = editor::DefaultProjectsFolder().parent_path(); !home.empty())
+    {
+        activate("##opponent");
+        ImGui::GetIO().AddInputCharactersUTF8("~/rival.ppokit");
+        CompetitionFrame(project, existingPlan, true);
+        Arguments evaluate{"eval"};
+        existingPlan.Apply(schema::ProjectCommand::Evaluate, evaluate);
+        Check(evaluate == Arguments{"eval", "--opponent", (home / "rival.ppokit").u8string()},
+            "an opponent typed with ~ is in the home folder: " + Joined(evaluate));
+    }
 }
 
 void LaunchArguments()

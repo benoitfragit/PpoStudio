@@ -6,6 +6,7 @@
  *        of ppokit-new as cards, a click on a card selects it, and Create writes, through the
  *        studio, exactly the files tools::WriteNewProject writes for that template.
  */
+#include "file_dialogs.hpp"
 #include "studio_app.hpp"
 #include "studio_theme.hpp"
 
@@ -17,6 +18,7 @@
 #include <imnodes.h>
 #include <implot.h>
 
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -264,6 +266,63 @@ void NameIsShownAndChecked(fs::path const& root)
     Check(app.Project() != nullptr && !app.Start().Creating(), "and the form closes once the project is open");
 }
 
+/** @brief Types `text` in the field that has the keyboard, then Enter. */
+void TypeAndEnter(studio::StudioApp& app, std::string const& text)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddInputCharactersUTF8(text.c_str());
+    Frame(app);
+    io.AddKeyEvent(ImGuiKey_Enter, true);
+    Frame(app);
+    io.AddKeyEvent(ImGuiKey_Enter, false);
+    Frame(app);
+}
+
+/** @brief A path typed with "~" is in the home folder, as in a terminal: never in a folder named "~". */
+void TildeIsTheHomeFolder(fs::path const& root)
+{
+    fs::path const home = root / "home";
+    fs::path const elsewhere = root / "elsewhere";
+    fs::create_directories(home / "games");
+    fs::create_directories(elsewhere);
+#if defined(_WIN32)
+    _wputenv_s(L"USERPROFILE", home.c_str());
+#else
+    ::setenv("HOME", home.c_str(), 1);
+#endif
+    fs::path const before = fs::current_path();
+    fs::current_path(elsewhere);
+    {
+        studio::StudioApp app(root / "recent-home.txt", {});
+        app.Start().OpenCreateForm();
+        app.Start().FillCreateForm("kart", "~/games");
+        Frame(app);
+        Frame(app);
+        Click(app, app.Start().LastHotspots().create);
+        Frame(app);
+        Check(fs::exists(home / "games" / "kart" / "project.json") && fs::is_empty(elsewhere),
+            "Create writes in the home folder the project whose folder is typed ~/games");
+        // The folder is taken now: the form says it for the typed path too.
+        studio::StudioApp again(root / "recent-home.txt", {});
+        again.Start().OpenCreateForm();
+        again.Start().FillCreateForm("kart", "~/games");
+        Check(!again.Start().RequestCreate(), "a project that exists in the home folder is not created again");
+    }
+    if (!studio::NativeDialogsAvailable())
+    {
+        fs::remove(root / "recent-home.txt");
+        tools::WriteNewProject("rally", home / "games", false, "reach");
+        studio::StudioApp app(root / "recent-home.txt", {});
+        Frame(app);
+        Click(app, app.Start().LastHotspots().openProject);
+        Click(app, app.Start().LastHotspots().projectPath);
+        TypeAndEnter(app, "~/games/rally");
+        Check(app.Project() != nullptr && app.Project()->Project().root == home / "games" / "rally",
+            "Open finds the project whose folder is typed ~/games/rally");
+    }
+    fs::current_path(before);
+}
+
 /** @brief The curriculum box of the form reaches the generator. */
 void CurriculumIsPassedOn(fs::path const& root)
 {
@@ -307,6 +366,7 @@ int Run()
         CreateWritesTheTemplate(root, known.name);
     }
     NameIsShownAndChecked(root);
+    TildeIsTheHomeFolder(root);
     CurriculumIsPassedOn(root);
     fs::remove_all(root, removed);
 

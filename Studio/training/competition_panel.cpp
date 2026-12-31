@@ -6,6 +6,7 @@
 #include "studio_theme.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/editor/file_texts.hpp"
+#include "ppokit/editor/recent_projects.hpp"
 #include "ppokit/editor/run_training_state.hpp"
 #include "ppokit/environment/environment_library.hpp"
 #include "ppokit/environment/python_game.hpp"
@@ -114,7 +115,7 @@ void CompetitionPanel::Apply(schema::ProjectCommand command, std::vector<std::st
     {
         if (std::find(args.begin(), args.end(), "--opponent") != args.end())
             throw std::runtime_error("The project already sets an evaluation opponent.");
-        args.insert(args.end(), {"--opponent", opponent_.data()});
+        args.insert(args.end(), {"--opponent", editor::TypedPath(opponent_.data()).u8string()});
     }
     if (command != schema::ProjectCommand::Train) return;
     auto const it = PlanOption(args);

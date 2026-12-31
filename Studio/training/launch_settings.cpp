@@ -5,6 +5,7 @@
  */
 #include "launch_settings.hpp"
 
+#include "ppokit/editor/recent_projects.hpp"
 #include "ppokit/runtime/team_diagnostics.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
@@ -215,7 +216,7 @@ std::vector<std::string> LaunchSettings::Arguments(schema::ProjectCommand comman
         if (policy.role == "CUSTOM")
         {
             if (!policy.customFile.front()) throw std::runtime_error("Choose a custom policy file.");
-            args.insert(args.end(), {"--policy", policy.customFile.data()});
+            args.insert(args.end(), {"--policy", editor::TypedPath(policy.customFile.data()).u8string()});
         }
         else args.insert(args.end(), {"--model", policy.role});
     }

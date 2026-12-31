@@ -22,6 +22,7 @@
 #include <implot.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -427,7 +428,8 @@ void OnnxDialogs(studio::StudioApp& app, fs::path const& project)
     if (!app.Project() || !app.Project()->Evaluation()) return;
     Frame(app);
     Frame(app);
-    auto const convert = [&](ImVec2 button, char const* title, char const* input, fs::path const& output) {
+    auto const convert = [&](ImVec2 button, char const* title, char const* input, fs::path const& output,
+                             char const* folder = nullptr) {
         Click(app, button);
         Frame(app);
         auto* dialog = ImGui::FindWindowByName(title);
@@ -442,6 +444,12 @@ void OnnxDialogs(studio::StudioApp& app, fs::path const& project)
             ImGui::GetIO().AddInputCharactersUTF8(input);
             Frame(app);
             activate("Use last export");
+        }
+        if (folder)
+        {
+            activate("##destination");
+            ImGui::GetIO().AddInputCharactersUTF8(folder);
+            Frame(app);
         }
         activate("Check compatibility");
         auto const limit = std::chrono::steady_clock::now() + std::chrono::seconds(15);
@@ -478,6 +486,16 @@ void OnnxDialogs(studio::StudioApp& app, fs::path const& project)
     Check(convert(ExportFormats(app).exportOnnx, "Export ONNX", nullptr, second)
             && ReadText(first) == "mine" && ReadText(second) == model,
         "a second export proposes a free name and keeps the existing file");
+    fs::path const home = project.parent_path() / "home";
+    fs::create_directories(home);
+#if defined(_WIN32)
+    _wputenv_s(L"USERPROFILE", home.c_str());
+#else
+    ::setenv("HOME", home.c_str(), 1);
+#endif
+    Check(convert(ExportFormats(app).exportOnnx, "Export ONNX", nullptr, home / "models/agent_3.onnx", "~/models")
+            && !fs::exists(project / "~"),
+        "a destination typed with ~ is in the home folder");
 }
 
 /** @brief A Stop during the training is obeyed: the best agent does not start playing. */

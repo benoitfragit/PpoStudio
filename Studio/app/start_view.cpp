@@ -199,8 +199,10 @@ void StartView::DrawActions(float width)
     float const spacing = ImGui::GetStyle().ItemSpacing.x * 2.F;
     float const row = side * 2.F + spacing;
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.F, (width - row) * 0.5F));
-    if (IconTile("Open project", StudioIcon::Open, "Open the folder of a project (the one with project.json).",
-            side))
+    bool const openProject = IconTile("Open project", StudioIcon::Open,
+        "Open the folder of a project (the one with project.json).", side);
+    hotspots_.openProject = LastItemCenter();
+    if (openProject)
     {
         OpenFolder();
     }
@@ -237,12 +239,13 @@ void StartView::DrawOpenByPath(float width)
     ImGui::SetNextItemWidth(-ImGui::GetFontSize() * 5.F);
     bool const entered = ImGui::InputTextWithHint("##project-path", "project folder (the one with project.json)",
         pathBuffer_.data(), pathBuffer_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
+    hotspots_.projectPath = LastItemCenter();
     ImGui::SameLine();
     if ((IconLabelButton("Open", StudioIcon::Open, "Open the project in this folder.", pathBuffer_[0] != '\0', true)
             || entered)
         && pathBuffer_[0] != '\0')
     {
-        choice_ = StartChoice{StartChoice::Kind::Open, std::filesystem::u8path(pathBuffer_.data()), {}};
+        choice_ = StartChoice{StartChoice::Kind::Open, editor::TypedPath(pathBuffer_.data()), {}};
     }
     EndPanel();
 }
@@ -294,7 +297,7 @@ bool StartView::CreateFolderTaken() const
 {
     std::string const name = CreateName();
     return !name.empty() && locationBuffer_[0] != '\0'
-        && tools::ProjectFolderTaken(name, std::filesystem::u8path(locationBuffer_.data()));
+        && tools::ProjectFolderTaken(name, editor::TypedPath(locationBuffer_.data()));
 }
 
 bool StartView::RequestCreate()
@@ -304,7 +307,7 @@ bool StartView::RequestCreate()
     {
         return false;
     }
-    choice_ = StartChoice{StartChoice::Kind::Create, std::filesystem::u8path(locationBuffer_.data()), name,
+    choice_ = StartChoice{StartChoice::Kind::Create, editor::TypedPath(locationBuffer_.data()), name,
         enableCurriculum_ && TemplateAt(template_).hasCurriculum, ChosenTemplate()};
     return true;
 }
@@ -432,7 +435,7 @@ void StartView::DrawCreateFields()
         if (IconButton("browse", StudioIcon::Open, "Choose the folder"))
         {
             if (std::optional<std::filesystem::path> const folder =
-                    PickFolder(std::filesystem::u8path(locationBuffer_.data()), L"Where to create the project"))
+                    PickFolder(editor::TypedPath(locationBuffer_.data()), L"Where to create the project"))
             {
                 CopyInto(locationBuffer_, folder->u8string());
             }

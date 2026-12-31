@@ -3,7 +3,7 @@
 /**
  * @file tests/recent_projects_tests.cpp
  * @brief The studio's recent projects: most recent first, once each, bounded, vanished
- *        folders skipped, forgetting one.
+ *        folders skipped, forgetting one. A typed path that starts with the home folder.
  */
 #include "ppokit/editor/recent_projects.hpp"
 
@@ -78,6 +78,16 @@ int main()
     std::filesystem::path const projects = editor::DefaultProjectsFolder();
     Check(projects.empty() || (projects.is_absolute() && projects.filename() == "PPOStudio"),
         "new projects go in one folder of the home folder, or nowhere without a home");
+
+    std::filesystem::path const home = projects.parent_path();
+    if (!home.empty())
+    {
+        Check(editor::TypedPath("~") == home, "~ is the home folder");
+        Check(editor::TypedPath("~/games/kart") == home / "games" / "kart", "~/games/kart is in the home folder");
+        Check(editor::TypedPath("~//games") == home / "games", "a doubled separator does not start again from the root");
+    }
+    for (std::string const typed : {"", "games", "games/~/kart", "~ana/games", "~games", "/srv/games"})
+        Check(editor::TypedPath(typed).u8string() == typed, "\"" + typed + "\" stays as it was typed");
 
     std::filesystem::remove_all(root, removed);
     if (failures != 0)

@@ -17,6 +17,7 @@
 #include "view_layout.hpp"
 
 #include "ppokit/artifacts/artifact.hpp"
+#include "ppokit/editor/recent_projects.hpp"
 #include "ppokit/editor/tune_document.hpp"
 #include "ppokit/live/datagram.hpp"
 #include "ppokit/runtime/curriculum.hpp"
@@ -209,6 +210,13 @@ void LaunchChoices()
     try { (void)choices.Arguments(Command::Evaluate, {"eval"}); }
     catch (std::runtime_error const&) { rejected = true; }
     Check(rejected, "an empty custom file cannot launch a different policy by accident");
+    if (std::filesystem::path const home = editor::DefaultProjectsFolder().parent_path(); !home.empty())
+    {
+        std::snprintf(choices.evaluation.customFile.data(), choices.evaluation.customFile.size(), "~/agent.ppokit");
+        Check(choices.Arguments(Command::Evaluate, {"eval"})
+                == std::vector<std::string>{"eval", "--policy", (home / "agent.ppokit").u8string()},
+            "a custom file typed with ~ is in the home folder");
+    }
 
     // Collection threads: automatic leaves the command as it is, a number replaces the declared one.
     studio::LaunchSettings threads;

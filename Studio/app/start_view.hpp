@@ -93,6 +93,10 @@ public:
     {
         /** @brief Centre of the button of the demo. */
         ImVec2 demo{-1.F, -1.F};
+        /** @brief Centre of the "Open project" tile. */
+        ImVec2 openProject{-1.F, -1.F};
+        /** @brief Centre of the path field "Open project" shows where there is no folder picker. */
+        ImVec2 projectPath{-1.F, -1.F};
         /** @brief Centre of the "New project" tile. */
         ImVec2 newProject{-1.F, -1.F};
         /** @brief Centre of each template card, in tools::ProjectTemplates() order; empty while the form is closed. */

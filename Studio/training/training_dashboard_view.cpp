@@ -18,6 +18,7 @@
 #include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/algorithm_catalog.hpp"
 #include "ppokit/editor/ppo_help.hpp"
+#include "ppokit/editor/recent_projects.hpp"
 #include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/run_report.hpp"
 #include "ppokit/schema/project.hpp"
@@ -1042,7 +1043,7 @@ void TrainingDashboardView::DrawCompare()
         discardAudit_ = true;
         try
         {
-            auto const project = schema::LoadProject(std::filesystem::u8path(referenceProject_.data()));
+            auto const project = schema::LoadProject(editor::TypedPath(referenceProject_.data()));
             if (!std::filesystem::is_regular_file(project.Journal()))
                 throw std::runtime_error("Reference journal is missing or not a regular file.");
             auto const reference = runtime::LoadRunLog(project.Journal());
