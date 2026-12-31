@@ -84,6 +84,8 @@ void OpenWindow()
     // Escape must not close the studio with unsaved work: only the window button does.
     SetExitKey(KEY_NULL);
     rlImGuiBeginInitImGui();
+    // The windows of Studio have no place to remember: no imgui.ini in the folder it was started from.
+    ImGui::GetIO().IniFilename = nullptr;
     ppokit::studio::LoadStudioFonts(GetWindowScaleDPI().y);
     rlImGuiEndInitImGui();
     ImNodes::CreateContext();
