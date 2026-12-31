@@ -74,19 +74,6 @@ bool IsKlMetric(std::string const& name)
     return name == "approx_kl" || name == "max_approx_kl" || name == "max_sampled_kl";
 }
 
-/** @brief A setting of the journal header, or nothing. */
-std::optional<double> SettingOf(runtime::RunLog const& log, char const* wanted)
-{
-    for (auto const& [name, value] : log.header.settings)
-    {
-        if (name == wanted)
-        {
-            return value;
-        }
-    }
-    return std::nullopt;
-}
-
 /** @brief A reward with its sign, as the breakdown shows it: "+12.1", "-0.4". */
 std::string SignedText(double value)
 {
@@ -1276,7 +1263,7 @@ void TrainingDashboardView::DrawStatistics(std::vector<editor::Series const*> co
             ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
             PlotAccent(*series);
             // A KL of any kind is read against the target of the run.
-            std::optional<double> const target = SettingOf(*log_, "target_kl");
+            std::optional<double> const target = runtime::ValueOf(log_->header.settings, "target_kl");
             if (IsKlMetric(series->name) && target && *target > 0.0)
             {
                 PlotReference(series, *target, "target KL");
@@ -1333,7 +1320,7 @@ void TrainingDashboardView::DrawProbes()
 
 void TrainingDashboardView::DrawNoProbes() const
 {
-    double const every = SettingOf(*log_, "probe_every").value_or(0.0);
+    double const every = runtime::ValueOf(log_->header.settings, "probe_every").value_or(0.0);
     MutedWrapped("No block measurements in this run yet. They show which layers saturate or stop learning.");
     MutedWrapped("To record them, train again after one change. One agent: Launch settings > Probes. "
                  "A team: Training settings > Probe the network blocks, or Launch settings > MAPPO diagnostics.");

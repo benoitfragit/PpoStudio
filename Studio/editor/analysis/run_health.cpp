@@ -65,18 +65,6 @@ constexpr double SignificantRise = 1.5;
 /** @brief Share of the actor steps of the recent updates the KL guard may skip before it is worth a look. */
 constexpr double MeaningfulSkipShare = 0.1;
 
-std::optional<double> Value(runtime::NamedValues const& values, std::string const& name)
-{
-    for (auto const& [key, value] : values)
-    {
-        if (key == name)
-        {
-            return value;
-        }
-    }
-    return std::nullopt;
-}
-
 /** @brief Values of one quantity per update, in update order (only the updates that have it). */
 template<typename Read>
 std::vector<double> Collect(runtime::RunLog const& log, Read read)
@@ -367,7 +355,7 @@ HealthCard ReturnCard(runtime::RunLog const& journal)
             + (StageChanged(log) ? "the curriculum changed stage (now '" + card.stage + "'), " : "")
             + "a weight change, or updates that are too large"
             // Only the learners that measure it have that card.
-            + (JournalValue(log.updates.back().ppo, "approx_kl") ? " (see the policy change)." : ".");
+            + (runtime::ValueOf(log.updates.back().ppo, "approx_kl") ? " (see the policy change)." : ".");
         break;
     case Trend::Unknown:
         card.health = Health::Unknown;
@@ -382,7 +370,7 @@ HealthCard ReturnCard(runtime::RunLog const& journal)
 
 std::vector<double> Metric(runtime::RunLog const& log, std::string const& name)
 {
-    return Collect(log, [&](runtime::UpdateRecord const& update) { return Value(update.ppo, name); });
+    return Collect(log, [&](runtime::UpdateRecord const& update) { return runtime::ValueOf(update.ppo, name); });
 }
 
 /** @brief Share the same interpretation in the dashboard and report.
@@ -488,7 +476,7 @@ std::optional<HealthCard> PolicyChangeCard(runtime::RunLog const& log)
         return card;
     }
     card.trend = TrendOf(values);
-    double const target = Value(log.header.settings, "target_kl").value_or(0.0);
+    double const target = runtime::ValueOf(log.header.settings, "target_kl").value_or(0.0);
     double const limit = target > 0.0 ? target : DefaultKlLimit;
     std::string const reference = target > 0.0 ? "the target KL (" + Format(target) + ")" : "0.05";
     if (*recent > 2.0 * limit)
@@ -553,7 +541,7 @@ std::optional<HealthCard> ClipCard(runtime::RunLog const& log)
 /** @brief A setting of the journal header, or nothing. */
 std::optional<double> HeaderSetting(runtime::RunLog const& log, std::string const& name)
 {
-    return Value(log.header.settings, name);
+    return runtime::ValueOf(log.header.settings, name);
 }
 
 /**
@@ -564,7 +552,7 @@ std::optional<double> ActorStepsPerUpdate(runtime::RunLog const& log)
 {
     std::optional<double> const epochs = HeaderSetting(log, "epochs");
     std::optional<double> const minibatch = HeaderSetting(log, "minibatch");
-    std::optional<double> const rows = Value(log.updates.back().ppo, "learnable_rows");
+    std::optional<double> const rows = runtime::ValueOf(log.updates.back().ppo, "learnable_rows");
     if (!epochs || !minibatch || !rows || *minibatch <= 0.0 || *epochs <= 0.0 || *rows <= 0.0)
     {
         return std::nullopt;
@@ -634,7 +622,7 @@ std::optional<HealthCard> SkipCard(runtime::RunLog const& log)
 /** @brief Whether the run learns its temperature (SAC, "temperature": "automatic"). */
 bool LearnsTemperature(runtime::RunLog const& log)
 {
-    return Value(log.header.settings, "temperature").value_or(1.0) != 0.0;
+    return runtime::ValueOf(log.header.settings, "temperature").value_or(1.0) != 0.0;
 }
 
 /** @brief A learned temperature held at one end over the whole recent window; 0 when it is not. */
@@ -728,7 +716,7 @@ bool WasFiniteBefore(runtime::RunLog const& log, std::string const& name)
 {
     for (std::size_t index = 0; index + 1 < log.updates.size(); ++index)
     {
-        std::optional<double> const value = Value(log.updates[index].ppo, name);
+        std::optional<double> const value = runtime::ValueOf(log.updates[index].ppo, name);
         if (value && std::isfinite(*value))
         {
             return true;
@@ -938,7 +926,7 @@ std::optional<LearningQuestion> PaceQuestion(runtime::RunLog const& log)
     LearningQuestion question;
     question.question = "Is the policy changing at a safe pace?";
     question.technical = kl && clip ? "approximate KL, clip fraction" : kl ? "approximate KL" : "clip fraction";
-    double const target = Value(log.header.settings, "target_kl").value_or(0.0);
+    double const target = runtime::ValueOf(log.header.settings, "target_kl").value_or(0.0);
     double const limit = target > 0.0 ? target : DefaultKlLimit;
     char const* const limitName = target > 0.0 ? "target " : "the usual limit ";
     if (kl)
@@ -1039,9 +1027,9 @@ std::optional<ExplorationWindow> MeasureExplorationWindow(runtime::RunLog const&
     for (auto index = begin; index < end; ++index)
     {
         auto const& update = log.updates[index];
-        auto const sample = Value(update.ppo, "entropy");
+        auto const sample = runtime::ValueOf(update.ppo, "entropy");
         // A MAPPO update without an actor sample can report zero as a placeholder.
-        auto const rows = Value(update.ppo, "learnable_rows");
+        auto const rows = runtime::ValueOf(update.ppo, "learnable_rows");
         if (update.update != firstUpdate + (index - begin) || !sample || !std::isfinite(*sample)
             || (rows && (!std::isfinite(*rows) || *rows <= 0.0)))
         {
@@ -1244,11 +1232,11 @@ HealthCard AgreementCard(runtime::RunLog const& log)
     if (RejectNonFinite(card, recent)) return card;
     card.trend = TrendOf(agreements);
     // Without an episode kept aside there is no such loss, and the agreement was measured on what it learned from.
-    bool const checked = Value(log.updates.back().ppo, "validation_loss").has_value();
+    bool const checked = runtime::ValueOf(log.updates.back().ppo, "validation_loss").has_value();
     double const learned = WindowMean(Metric(log, "imitation_loss"), 0, HealthWindow).value_or(0.0);
     double const kept = WindowMean(Metric(log, "validation_loss"), 0, HealthWindow).value_or(0.0);
     // The likelihood loss can be negative: there a gap says it, one nat for a command e times less likely.
-    bool const likelihood = Value(log.header.settings, "loss").value_or(0.0) == static_cast<double>(core::ImitationLoss::Likelihood);
+    bool const likelihood = runtime::ValueOf(log.header.settings, "loss").value_or(0.0) == static_cast<double>(core::ImitationLoss::Likelihood);
     bool const byHeart = checked && (likelihood ? kept - learned > ByHeartNats : learned > 0.0 && kept > ByHeart * learned);
     if (recent >= GoodAgreement)
     {
@@ -1333,7 +1321,7 @@ bool FillsItsMemory(runtime::RunLog const& log)
 {
     if (!IsSacJournal(log)) return false;
     auto const& last = log.updates.back().ppo;
-    return JournalValue(last, "critic_loss") == 0.0 && JournalValue(last, "action_value_mean") == 0.0;
+    return runtime::ValueOf(last, "critic_loss") == 0.0 && runtime::ValueOf(last, "action_value_mean") == 0.0;
 }
 
 } // namespace
@@ -1402,7 +1390,7 @@ bool HasComparableCriticDrop(runtime::RunLog const& log, std::vector<HealthCard>
         }
         if (index >= log.updates.size() - HealthWindow)
         {
-            auto const fit = Value(update.ppo, "explained_variance");
+            auto const fit = runtime::ValueOf(update.ppo, "explained_variance");
             if (!fit || !std::isfinite(*fit) || *fit > 1.0)
             {
                 return false;

@@ -43,6 +43,9 @@ struct TeamReport; // team_diagnostics.hpp
 /** @brief Named value of a PPO statistic or a hyper-parameter, in stable order. */
 using NamedValues = std::vector<std::pair<std::string, double>>;
 
+/** @brief The value called `name`, or nothing when there is none. */
+std::optional<double> ValueOf(NamedValues const& values, std::string_view name);
+
 /** @brief A reward channel as the journal records it. */
 struct RunChannel final
 {

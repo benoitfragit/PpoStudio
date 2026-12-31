@@ -26,12 +26,6 @@ constexpr double MostPercent = 1000.0;
 /** @brief A gap to the teacher under this share of its score is said to be none. */
 constexpr double SameScore = 0.005;
 
-std::optional<double> Named(runtime::NamedValues const& values, std::string const& name)
-{
-    auto const found = std::find_if(values.begin(), values.end(), [&](auto const& value) { return value.first == name; });
-    return found == values.end() ? std::nullopt : std::optional<double>(found->second);
-}
-
 /** @brief The object of a file; null for one that is missing or is not an object. */
 Json ReadObject(std::filesystem::path const& file)
 {
@@ -123,13 +117,13 @@ std::string DemonstrationStamp(std::filesystem::path const& root)
 
 bool IsImitationJournal(runtime::RunLog const& log)
 {
-    if (!log.updates.empty()) return Named(log.updates.back().ppo, "agreement").has_value();
-    return Named(log.header.settings, "validation_every").has_value();
+    if (!log.updates.empty()) return runtime::ValueOf(log.updates.back().ppo, "agreement").has_value();
+    return runtime::ValueOf(log.header.settings, "validation_every").has_value();
 }
 
 bool IsImprovementJournal(runtime::RunLog const& log)
 {
-    return Named(log.header.settings, "improve_policy").has_value();
+    return runtime::ValueOf(log.header.settings, "improve_policy").has_value();
 }
 
 std::optional<CopyScore> ScoreOfCopy(runtime::RunLog const& log, std::filesystem::path const& evaluations,
@@ -145,7 +139,7 @@ std::optional<CopyScore> ScoreOfCopy(runtime::RunLog const& log, std::filesystem
     score.copy.label = score.improves ? "agent" : "copy";
     for (runtime::EvaluationRecord const& campaign : log.evaluations)
     {
-        std::optional<double> const value = campaign.suite == score.suite ? Named(campaign.metrics, score.metric) : std::nullopt;
+        std::optional<double> const value = campaign.suite == score.suite ? runtime::ValueOf(campaign.metrics, score.metric) : std::nullopt;
         if (!value || !std::isfinite(*value)) continue;
         bool const first = score.copy.values.empty();
         if (first || (score.lowerIsBetter ? *value < score.best : *value > score.best)) score.best = *value;

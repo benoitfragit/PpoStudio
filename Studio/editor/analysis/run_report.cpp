@@ -224,24 +224,12 @@ std::string HelpCaption(std::string_view name)
     return std::string(help->what) + " What good looks like: " + help->typical;
 }
 
-std::optional<double> NamedValue(runtime::NamedValues const& values, std::string_view name)
-{
-    for (auto const& [key, value] : values)
-    {
-        if (key == name)
-        {
-            return value;
-        }
-    }
-    return std::nullopt;
-}
-
 /** @brief Whether a team (MAPPO) learner wrote the journal: its updates carry team-only statistics. */
 bool IsTeamJournal(runtime::RunLog const& log)
 {
     for (runtime::UpdateRecord const& record : log.updates)
     {
-        if (NamedValue(record.ppo, TeamOnlyMetric))
+        if (runtime::ValueOf(record.ppo, TeamOnlyMetric))
         {
             return true;
         }
@@ -296,7 +284,7 @@ std::string HeaderSection(runtime::RunLog const& log, RunReportOptions const& op
         : IsSacJournal(log)
         ? "A SAC run alternates two phases: it collects steps of the environment into its replay memory, then teaches the "
           "actor and two critics from steps drawn in that memory."
-        : NamedValue(last.ppo, DqnOnlyMetric)
+        : runtime::ValueOf(last.ppo, DqnOnlyMetric)
         ? "A DQN run alternates two phases: it collects steps of the environment into its replay memory, then teaches the "
           "network from steps drawn in that memory."
         : "A PPO run alternates two phases: it collects steps of the environment with the current "
@@ -689,7 +677,7 @@ struct TimeTotals final
 /** @brief A value of a timing block, 0 when absent, negative or not finite. */
 double TimingValue(runtime::UpdateRecord const& record, char const* name)
 {
-    double const value = NamedValue(record.timing, name).value_or(0.0);
+    double const value = runtime::ValueOf(record.timing, name).value_or(0.0);
     return std::isfinite(value) && value > 0.0 ? value : 0.0;
 }
 
@@ -710,7 +698,7 @@ TimeTotals SumTimes(runtime::RunLog const& log)
         }
         // The journal's rate counts the steps of the environments, whatever the number of agents in each,
         // over the collection and the update: weighted by that time, it gives the rate of the run.
-        if (NamedValue(record.timing, StepsPerSecond))
+        if (runtime::ValueOf(record.timing, StepsPerSecond))
         {
             double const seconds = TimingValue(record, CollectionSeconds) + TimingValue(record, UpdateSeconds);
             totals.environmentSteps += TimingValue(record, StepsPerSecond) * seconds;

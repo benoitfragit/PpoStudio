@@ -297,6 +297,18 @@ std::filesystem::path KeepAside(std::filesystem::path const& path)
 
 } // namespace
 
+std::optional<double> ValueOf(NamedValues const& values, std::string_view name)
+{
+    for (auto const& [key, value] : values)
+    {
+        if (key == name)
+        {
+            return value;
+        }
+    }
+    return std::nullopt;
+}
+
 NamedValues PpoMetrics(core::UpdateStatistics const& statistics)
 {
     return {{"policy_loss", statistics.policyLoss}, {"value_loss", statistics.valueLoss},
