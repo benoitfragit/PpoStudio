@@ -472,6 +472,7 @@ private:
     {
         message_ = std::move(why);
         refusal_ = true;
+        refusedAt_ = ImGui::GetFrameCount();
     }
     /** @brief Compares the document with what was last saved; a document back to it has nothing unsaved. */
     void RefreshDirty();
@@ -620,6 +621,8 @@ private:
     std::string message_;
     /** @brief message_ says why something was not done: it is drawn in the amber of what is to fix. */
     bool refusal_ = false;
+    /** @brief The frame of the last refusal. */
+    int refusedAt_ = -1;
     /** @brief Why the network cannot be changed; empty when it can. */
     std::string readOnlyReason_;
     bool editingAllowed_ = true;

@@ -1599,6 +1599,18 @@ void SavesFromAField(HeadlessImGui& imgui, schema::TaskSchema const& task)
         "Ctrl+S takes the width being typed and saves it: " + ReadFile(graphPath));
     imgui.Chord(view, ImGuiKey_Z);
     Check(CountOf(view, "dense_1", "width") != 48, "the width typed is one change, undone at once: the field was left");
+
+    // What cannot be taken is not hidden by "Saved".
+    std::string const saved = ReadFile(graphPath);
+    Check(EnterNumberField(imgui, view, "dense_1", "Width"), "the cursor is in the width again");
+    imgui.Type(view, "0");
+    imgui.Chord(view, ImGuiKey_S);
+    std::string const said = imgui.FrameText(view);
+    Check(ReadFile(graphPath) == saved && view.Dirty() && said.find("Width: at least 1") != std::string::npos,
+        "a width refused: nothing is saved and the page still says why: " + said);
+    imgui.Chord(view, ImGuiKey_S);
+    Check(!view.Dirty() && ReadFile(graphPath) != saved && imgui.FrameText(view).find("Saved network.json") != std::string::npos,
+        "asked again, the rest is saved: " + imgui.FrameText(view));
     std::filesystem::remove_all(folder);
 }
 

@@ -2696,8 +2696,9 @@ void GraphEditorView::DrawStatus()
 
 void GraphEditorView::HandleShortcuts()
 {
-    // Also from a field: what is typed there is taken, then saved.
-    if (SavePressed() && !ReadOnly() && !files_.graph.empty())
+    // Also from a field: what is typed there is taken, then saved. What could not be taken is said, and nothing is saved.
+    bool const refused = refusedAt_ == ImGui::GetFrameCount() - 1;
+    if (SavePressed() && !refused && !ReadOnly() && !files_.graph.empty())
     {
         SaveFromPage();
     }
