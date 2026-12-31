@@ -263,8 +263,7 @@ std::string HeaderSection(runtime::RunLog const& log, RunReportOptions const& op
     html += "<p class=\"muted\">Task <strong>" + EscapeHtml(log.header.task) + "</strong>";
     if (!log.header.channels.empty())
     {
-        html += ", " + std::to_string(log.header.channels.size()) + " reward channel"
-            + (log.header.channels.size() == 1 ? "" : "s");
+        html += ", " + CountText(log.header.channels.size(), "reward channel");
     }
     html += ".</p>";
     if (log.updates.empty())

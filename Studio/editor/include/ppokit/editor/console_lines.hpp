@@ -39,14 +39,6 @@ struct ConsoleLine final
  */
 ConsoleLine ClassifyConsoleLine(std::string_view line) noexcept;
 
-/**
- * @brief Whether a line contains a text searched, whatever the case.
- * @param line The line.
- * @param search The text typed in the search field; empty matches every line.
- * @return True when `line` contains `search`.
- */
-bool ConsoleLineContains(std::string_view line, std::string_view search) noexcept;
-
 /** @brief What the console lists: every line, those about evaluations, or the warnings. */
 enum class ConsoleFilter
 {

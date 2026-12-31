@@ -7,6 +7,7 @@
 #include "ppokit/editor/timeline_document.hpp"
 
 #include "ppokit/editor/number_text.hpp"
+#include "ppokit/editor/text_match.hpp"
 #include "ppokit/runtime/history.hpp"
 
 #include <nlohmann/json.hpp>
@@ -320,12 +321,6 @@ std::string DescribeBiggestJump(Timeline const& timeline, std::size_t index)
     return "No snapshot passes '" + timeline.suite + "' yet. Biggest jump of the return per episode: "
         + Score(before.meanReturn) + " to " + Score(after.meanReturn) + ", updates " + std::to_string(before.update)
         + " to " + std::to_string(after.update) + ".";
-}
-
-/** @brief Whether `line` starts with `prefix`. */
-bool StartsWith(std::string const& line, char const* prefix)
-{
-    return line.rfind(prefix, 0) == 0;
 }
 
 /** @brief The suite and its number of snapshots, from "Timeline of 'S': N snapshots, ...". */

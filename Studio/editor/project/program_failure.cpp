@@ -6,6 +6,8 @@
  */
 #include "ppokit/editor/program_failure.hpp"
 
+#include "ppokit/editor/text_match.hpp"
+
 #include <cstddef>
 #include <string_view>
 
@@ -32,11 +34,6 @@ constexpr int LargestOwnExitCode = 128;
 constexpr int LastSignal = 64;
 /** @brief The signals that end a program from outside, by their POSIX numbers: SIGHUP, SIGINT, SIGKILL, SIGTERM. */
 constexpr int OutsideSignals[] = {1, 2, 9, 15};
-
-bool StartsWith(std::string_view text, std::string_view prefix) noexcept
-{
-    return text.substr(0, prefix.size()) == prefix;
-}
 
 void ReplaceAll(std::string& text, std::string const& part, std::string_view replacement)
 {

@@ -9,14 +9,13 @@
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/artifacts/text_file.hpp"
 #include "ppokit/demonstrations/demonstrations.hpp"
+#include "ppokit/editor/number_text.hpp"
 #include "ppokit/schema/train_schema.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
-#include <iomanip>
-#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -43,14 +42,6 @@ Json ValueJson(core::PpoParameterSpec const& spec, double value)
         return Json(static_cast<std::int64_t>(value));
     }
     return Json(value);
-}
-
-/** @brief A number as a user would read it (0.0003, 4096, 0.99). */
-std::string Shown(double value)
-{
-    std::ostringstream text;
-    text << std::setprecision(10) << value;
-    return text.str();
 }
 
 std::string NameOf(PpoParameter parameter)
@@ -511,8 +502,8 @@ void AdviseEnvironments(core::PpoParameterValues const& values, std::vector<PpoA
         return;
     }
     advice.push_back({AdviceLevel::Info, {PpoParameter::Environments, PpoParameter::RolloutSteps},
-        Shown(environments) + " environments step together: each collects " + Shown(rollout / environments)
-            + " of the " + Shown(rollout) + " steps of an update."});
+        NumberAsTyped(environments) + " environments step together: each collects " + NumberAsTyped(rollout / environments)
+            + " of the " + NumberAsTyped(rollout) + " steps of an update."});
 }
 
 } // namespace
@@ -527,7 +518,7 @@ std::vector<PpoAdvice> CheckPpoParameters(core::PpoParameterValues const& values
     if (minibatch > rollout)
     {
         advice.push_back({AdviceLevel::Warning, {PpoParameter::Minibatch, PpoParameter::RolloutSteps},
-            "The minibatch (" + Shown(minibatch) + ") is larger than the rollout (" + Shown(rollout)
+            "The minibatch (" + NumberAsTyped(minibatch) + ") is larger than the rollout (" + NumberAsTyped(rollout)
                 + "): each epoch is a single step on the whole rollout. Lower " + NameOf(PpoParameter::Minibatch)
                 + " or raise " + NameOf(PpoParameter::RolloutSteps) + "."});
     }
@@ -535,8 +526,8 @@ std::vector<PpoAdvice> CheckPpoParameters(core::PpoParameterValues const& values
     {
         double const remainder = std::fmod(rollout, minibatch);
         advice.push_back({AdviceLevel::Warning, {PpoParameter::Minibatch, PpoParameter::RolloutSteps},
-            Shown(rollout) + " steps do not split evenly into minibatches of " + Shown(minibatch)
-                + ": the last one of each epoch has only " + Shown(remainder)
+            NumberAsTyped(rollout) + " steps do not split evenly into minibatches of " + NumberAsTyped(minibatch)
+                + ": the last one of each epoch has only " + NumberAsTyped(remainder)
                 + " samples and a noisier step. A divisor of the rollout is better."});
     }
 
@@ -545,7 +536,7 @@ std::vector<PpoAdvice> CheckPpoParameters(core::PpoParameterValues const& values
     {
         advice.push_back({AdviceLevel::Warning,
             {PpoParameter::Epochs, PpoParameter::Minibatch, PpoParameter::RolloutSteps},
-            Shown(steps) + " optimizer steps per update: updates will be slow and move far from the data. "
+            NumberAsTyped(steps) + " optimizer steps per update: updates will be slow and move far from the data. "
                 "Fewer epochs or a larger minibatch."});
     }
 
@@ -553,14 +544,14 @@ std::vector<PpoAdvice> CheckPpoParameters(core::PpoParameterValues const& values
     if (actorRate > 3e-3)
     {
         advice.push_back({AdviceLevel::Warning, {PpoParameter::ActorLearningRate},
-            "A learning rate of " + Shown(actorRate)
+            "A learning rate of " + NumberAsTyped(actorRate)
                 + " is large for PPO: watch approx_kl, and lower it if the returns collapse."});
     }
     double const criticRate = values[PpoParameter::CriticLearningRate];
     if (criticRate > 1e-2)
     {
         advice.push_back({AdviceLevel::Warning, {PpoParameter::CriticLearningRate},
-            "A critic learning rate of " + Shown(criticRate)
+            "A critic learning rate of " + NumberAsTyped(criticRate)
                 + " is large: the value loss may oscillate instead of decreasing."});
     }
     if (values[PpoParameter::Clip] > 0.4)
@@ -586,12 +577,12 @@ std::vector<PpoAdvice> CheckPpoParameters(core::PpoParameterValues const& values
     {
         double const horizon = 1.0 / (1.0 - gamma);
         advice.push_back({AdviceLevel::Info, {PpoParameter::Gamma},
-            "With gamma = " + Shown(gamma) + ", the policy looks about " + Shown(std::round(horizon))
+            "With gamma = " + NumberAsTyped(gamma) + ", the policy looks about " + NumberAsTyped(std::round(horizon))
                 + " steps ahead: rewards further away count little."});
     }
     advice.push_back({AdviceLevel::Info, {PpoParameter::RolloutSteps, PpoParameter::Minibatch, PpoParameter::Epochs},
-        "Each update collects " + Shown(rollout) + " steps, then makes " + Shown(steps) + " optimizer steps ("
-            + Shown(epochs) + " epochs)."});
+        "Each update collects " + NumberAsTyped(rollout) + " steps, then makes " + NumberAsTyped(steps) + " optimizer steps ("
+            + NumberAsTyped(epochs) + " epochs)."});
     AdviseEnvironments(values, advice);
     return advice;
 }

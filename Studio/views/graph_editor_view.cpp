@@ -19,7 +19,9 @@
 #include "view_layout.hpp"
 
 #include "ppokit/artifacts/atomic_file.hpp"
+#include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/recent_projects.hpp"
+#include "ppokit/editor/text_match.hpp"
 
 #include <imgui.h>
 #include <imnodes.h>
@@ -27,7 +29,6 @@
 #include <algorithm>
 #include <fstream>
 #include <array>
-#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -226,15 +227,6 @@ void Explain(char const* text)
     ImGui::PushStyleColor(ImGuiCol_Text, FaintText);
     ImGui::TextWrapped("%s", text);
     ImGui::PopStyleColor();
-}
-
-/** @brief Whether `text` contains `part`, whatever the case of the letters. */
-bool ContainsIgnoringCase(std::string const& text, std::string const& part)
-{
-    auto const sameLetter = [](char first, char second) {
-        return std::tolower(static_cast<unsigned char>(first)) == std::tolower(static_cast<unsigned char>(second));
-    };
-    return std::search(text.begin(), text.end(), part.begin(), part.end(), sameLetter) != text.end();
 }
 
 /** @brief Distance from `point` to the segment from `start` to `end`. */
@@ -1461,8 +1453,7 @@ void GraphEditorView::RemoveSelection()
     }
     else
     {
-        description = "removed " + std::to_string(names.size()) + " block" + (names.size() == 1 ? "" : "s") + " and "
-            + std::to_string(wires.size()) + " wire" + (wires.size() == 1 ? "" : "s");
+        description = "removed " + editor::CountText(names.size(), "block") + " and " + editor::CountText(wires.size(), "wire");
     }
     // A block goes with its wires (RemoveNode); the whole selection is one undo step.
     Apply(std::move(description), [&]() {
@@ -1666,7 +1657,7 @@ std::vector<GraphEditorView::OfferedCategory> GraphEditorView::OfferedBlocks() c
     std::vector<OfferedCategory> categories;
     for (BlockOffer const& offer : Offers())
     {
-        if (!search.empty() && !ContainsIgnoringCase(offer.title, search) && !ContainsIgnoringCase(offer.category, search))
+        if (!search.empty() && !editor::ContainsIgnoringCase(offer.title, search) && !editor::ContainsIgnoringCase(offer.category, search))
         {
             continue;
         }
@@ -2626,8 +2617,7 @@ void GraphEditorView::DrawStatus()
     std::string unsaved;
     if (dirty_)
     {
-        std::size_t const count = std::max<std::size_t>(1, changes_.size());
-        unsaved = std::to_string(count) + (count == 1 ? " unsaved change." : " unsaved changes.");
+        unsaved = editor::CountText(std::max<std::size_t>(1, changes_.size()), "unsaved change") + ".";
     }
     if (validation_.valid && dirty_)
     {

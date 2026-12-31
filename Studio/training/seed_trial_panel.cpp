@@ -10,6 +10,8 @@
 #include "train_settings_view.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/editor/number_text.hpp"
+
 #include <imgui_internal.h> // Scrolls the page that holds the column: the public header only scrolls the column.
 
 #include <algorithm>
@@ -211,7 +213,7 @@ bool SeedTrialPanel::DrawStart(TuneContext const& context)
     if (!context.runner) blocked = "The trial is made by ppokit-run: this project trains with its own program.";
     else if (!context.idle) blocked = "A program is running: the trial can start when it has ended.";
     else blocked = editor::SeedTrialProblem(trial_);
-    std::string const label = "Try it on " + std::to_string(trial_.seeds) + (trial_.seeds == 1 ? " seed" : " seeds");
+    std::string const label = "Try it on " + editor::CountText(trial_.seeds, "seed");
     ImGui::BeginDisabled(!blocked.empty());
     bool const clicked = AccentButton((label + "###start").c_str());
     ImGui::EndDisabled();

@@ -11,13 +11,14 @@
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/editor/curriculum_document.hpp"
 #include "ppokit/editor/file_texts.hpp"
+#include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/program_failure.hpp"
+#include "ppokit/editor/text_match.hpp"
 #include "ppokit/runtime/curriculum_draft.hpp"
 #include "ppokit/environment/environment_library.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <numeric>
 #include <random>
@@ -131,16 +132,8 @@ std::size_t CountDifferences(Json const& first, Json const& second)
 /** @brief Whether the name or the place of a setting contains the text searched, whatever the case. */
 bool Matches(EditableSetting const& setting, std::string const& wanted)
 {
-    if (wanted.empty())
-    {
-        return true;
-    }
-    auto const contains = [&wanted](std::string const& text) {
-        return std::search(text.begin(), text.end(), wanted.begin(), wanted.end(), [](char first, char second) {
-            return std::tolower(static_cast<unsigned char>(first)) == std::tolower(static_cast<unsigned char>(second));
-        }) != text.end();
-    };
-    return contains(setting.label) || contains(setting.pointer);
+    return wanted.empty() || editor::ContainsIgnoringCase(setting.label, wanted)
+        || editor::ContainsIgnoringCase(setting.pointer, wanted);
 }
 
 /** @brief Show a read-only configuration file as a form, or explain why it could not be read. */
@@ -789,8 +782,7 @@ void ScenarioView::DrawEnvironment()
     if (BeginViewColumn("environment"))
     {
         std::size_t const changes = dirty_ ? std::max<std::size_t>(1, UnsavedScenarioChanges()) : 0;
-        std::string const note = changes == 0 ? std::string()
-            : std::to_string(changes) + (changes == 1 ? " unsaved change" : " unsaved changes");
+        std::string const note = changes == 0 ? std::string() : editor::CountText(changes, "unsaved change");
         bool const savable = provider_ != nullptr && editingAllowed_ && dirty_;
         std::optional<std::size_t> const action = ViewHeader("Environment",
             "What the simulation does in each episode. The environment checks every value before it is saved.",

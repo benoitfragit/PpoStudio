@@ -10,6 +10,8 @@
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/editor/number_text.hpp"
+
 #include <algorithm>
 #include <cstdio>
 #include <iterator>
@@ -59,7 +61,7 @@ void Detail(char const* label)
 
 std::string ThreadsText(std::size_t threads)
 {
-    return threads == 0 ? std::string() : std::to_string(threads) + (threads == 1 ? " thread" : " threads");
+    return threads == 0 ? std::string() : editor::CountText(threads, "thread");
 }
 
 /** @brief Whether the computer answers: it is counted in an estimate, also while that estimate makes it busy. */

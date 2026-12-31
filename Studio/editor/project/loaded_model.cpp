@@ -6,6 +6,8 @@
  */
 #include "ppokit/editor/loaded_model.hpp"
 
+#include "ppokit/editor/text_match.hpp"
+
 #include <cstddef>
 #include <string_view>
 
@@ -17,11 +19,6 @@ constexpr std::string_view DigestPrefix = "SHA-256 ";
 constexpr std::string_view UpdateLabel = "  update ";
 /** @brief ppokit-run separates fields with two spaces, so that a path may hold single ones. */
 constexpr std::string_view FieldSeparator = "  ";
-
-bool StartsWith(std::string_view text, std::string_view prefix) noexcept
-{
-    return text.substr(0, prefix.size()) == prefix;
-}
 
 /** @brief "Model <role>  <file>": the role and the file, or nothing for another line. */
 std::optional<LoadedModel> ReadModelLine(std::string_view line)

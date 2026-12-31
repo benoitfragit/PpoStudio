@@ -6,22 +6,13 @@
  */
 #include "ppokit/editor/console_lines.hpp"
 
+#include "ppokit/editor/text_match.hpp"
+
 #include <algorithm>
-#include <cctype>
 #include <cstddef>
 
 namespace ppokit::editor {
 namespace {
-
-bool SameLetter(char first, char second) noexcept
-{
-    return std::tolower(static_cast<unsigned char>(first)) == std::tolower(static_cast<unsigned char>(second));
-}
-
-bool StartsWith(std::string_view line, std::string_view start) noexcept
-{
-    return line.substr(0, start.size()) == start;
-}
 
 /** @brief True when the studio's end-of-program line reports a failure: "< exit code 3". */
 bool FailedExit(std::string_view line) noexcept
@@ -40,22 +31,17 @@ bool ExplainsFailures(std::string_view line) noexcept
 
 } // namespace
 
-bool ConsoleLineContains(std::string_view line, std::string_view search) noexcept
-{
-    return std::search(line.begin(), line.end(), search.begin(), search.end(), SameLetter) != line.end();
-}
-
 ConsoleLine ClassifyConsoleLine(std::string_view line) noexcept
 {
     ConsoleLine sorted;
     sorted.command = StartsWith(line, "> ") || StartsWith(line, "< ");
     // "BEST" in capitals is the name of the kept policy; "best" in a sentence is not.
-    sorted.evaluation = ConsoleLineContains(line, "evaluation") || line.find("BEST") != std::string_view::npos;
+    sorted.evaluation = ContainsIgnoringCase(line, "evaluation") || line.find("BEST") != std::string_view::npos;
     // The studio prefixes what it reports itself with "! "; programs say it in words.
-    sorted.warning = StartsWith(line, "! ") || FailedExit(line) || ConsoleLineContains(line, "warning")
-        || ConsoleLineContains(line, "error") || ConsoleLineContains(line, "refused")
-        || (ConsoleLineContains(line, "failed") && !ExplainsFailures(line));
-    bool const passed = ConsoleLineContains(line, "passed") && !ConsoleLineContains(line, "not passed");
+    sorted.warning = StartsWith(line, "! ") || FailedExit(line) || ContainsIgnoringCase(line, "warning")
+        || ContainsIgnoringCase(line, "error") || ContainsIgnoringCase(line, "refused")
+        || (ContainsIgnoringCase(line, "failed") && !ExplainsFailures(line));
+    bool const passed = ContainsIgnoringCase(line, "passed") && !ContainsIgnoringCase(line, "not passed");
     sorted.good = !sorted.warning && (line.find("new BEST") != std::string_view::npos || (sorted.evaluation && passed));
     return sorted;
 }
@@ -95,7 +81,7 @@ std::vector<std::size_t> const& ConsoleLog::Shown(ConsoleFilter filter, std::str
     for (; sorted_ < lines_.size(); ++sorted_)
     {
         std::string const& line = lines_[sorted_];
-        if (!ConsoleLineContains(line, search_)) continue;
+        if (!ContainsIgnoringCase(line, search_)) continue;
         ConsoleLine const sorted = ClassifyConsoleLine(line);
         of(ConsoleFilter::All).push_back(sorted_);
         if (sorted.evaluation) of(ConsoleFilter::Evaluations).push_back(sorted_);

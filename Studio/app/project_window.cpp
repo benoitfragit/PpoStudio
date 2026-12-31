@@ -19,6 +19,7 @@
 #include "ppokit/editor/evaluation_replay.hpp"
 #include "ppokit/editor/graph_document.hpp"
 #include "ppokit/editor/learning_guide.hpp"
+#include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/task_actions.hpp"
 #include "ppokit/editor/task_rewards.hpp"
@@ -145,12 +146,6 @@ std::string LiveViewProblem(std::string const& start, std::string const& message
         + ", or change \"port\" in network.json.";
 }
 
-/** @brief A number of things in words: "1 suite", "5 suites". */
-std::string CountText(std::size_t count, char const* thing)
-{
-    return std::to_string(count) + " " + thing + (count == 1 ? "" : "s");
-}
-
 /**
  * @brief The criterion that says best how good the BEST is: the first share ("success.rate"), which reads
  *        at once, else the first criterion. A counter ranked first (a generation) says nothing alone.
@@ -213,12 +208,6 @@ std::string WithoutNotSaved(std::string const& status)
 {
     constexpr std::string_view Start = "Not saved: ";
     return status.rfind(Start, 0) == 0 ? status.substr(Start.size()) : status;
-}
-
-/** @brief The name of a library project.json gives by name or by path. */
-std::string LibraryName(std::string const& library)
-{
-    return std::filesystem::path(library).stem().string();
 }
 
 using Section = ProjectWindow::Section;
@@ -2090,28 +2079,29 @@ std::vector<OverviewPart> ProjectWindow::PartsOfProject() const
         || !schema::FindLibrary(project_, project_.environmentLibrary, programs_).empty();
     if (!project_.environmentLibrary.empty())
     {
-        parts.push_back({"Environment", LibraryName(project_.environmentLibrary) + (built ? "" : ", not built yet"), !built});
+        std::string const library = std::filesystem::path(project_.environmentLibrary).stem().string();
+        parts.push_back({"Environment", library + (built ? "" : ", not built yet"), !built});
     }
     if (task_)
     {
-        parts.push_back({"Task", "sees " + CountText(task_->observation.size, "value") + ", controls "
-                + CountText(task_->actionSize, "output") + ", " + CountText(task_->rewards.size(), "reward"), false});
+        parts.push_back({"Task", "sees " + editor::CountText(task_->observation.size, "value") + ", controls "
+                + editor::CountText(task_->actionSize, "output") + ", " + editor::CountText(task_->rewards.size(), "reward"), false});
     }
     if (network_)
     {
         editor::GraphDocument const& network = network_->Document();
-        parts.push_back({"Network", CountText(network.At(editor::Network::Actor).nodes.size(), "actor block") + ", "
-                + CountText(network.At(editor::Network::Critic).nodes.size(), "critic block"), false});
+        parts.push_back({"Network", editor::CountText(network.At(editor::Network::Actor).nodes.size(), "actor block") + ", "
+                + editor::CountText(network.At(editor::Network::Critic).nodes.size(), "critic block"), false});
     }
     if (project_.RunsCommonCurriculum())
     {
         std::size_t const stages = scenario_.CurriculumStageCount();
-        if (stages > 0) parts.push_back({"Curriculum", CountText(stages, "stage"), false});
+        if (stages > 0) parts.push_back({"Curriculum", editor::CountText(stages, "stage"), false});
     }
     if (evaluation_)
     {
         std::size_t const suites = evaluation_->Document().Suites().size();
-        parts.push_back({"Evaluation", suites == 0 ? "no test yet" : CountText(suites, "test suite"), false});
+        parts.push_back({"Evaluation", suites == 0 ? "no test yet" : editor::CountText(suites, "test suite"), false});
     }
     return parts;
 }
@@ -4057,7 +4047,7 @@ void ProjectWindow::DrawTaskDialog()
 void ProjectWindow::DrawTaskObservation()
 {
     auto const& groups = task_->observation.groups;
-    std::string const count = CountText(task_->observation.size, "value") + " in " + CountText(groups.size(), "group");
+    std::string const count = editor::CountText(task_->observation.size, "value") + " in " + editor::CountText(groups.size(), "group");
     DrawTaskAdd(editor::TaskSection::Observation, "+ Add observation");
     SectionHeader("The agent sees", count.c_str());
     bool const narrow = ImGui::GetContentRegionAvail().x < 30.F * ImGui::GetFontSize();
@@ -4070,7 +4060,7 @@ void ProjectWindow::DrawTaskObservation()
         ImGui::TableNextColumn();
         TaskRowName(group.name);
         std::string const size = group.isSet ? "up to " + std::to_string(group.capacity) + " x " + std::to_string(group.features)
-                                             : CountText(group.features, "value");
+                                             : editor::CountText(group.features, "value");
         ContinueLine(ImGui::CalcTextSize(size.c_str()).x);
         ImGui::TextColored(FaintText, "%s", size.c_str());
         if (group.isSet) ItemTooltip("Maximum number of items and values per item.");
@@ -4318,8 +4308,7 @@ void ProjectWindow::DrawTaskRewards()
         && std::equal(rewardProbe_->channels.begin(), rewardProbe_->channels.end(), task_->rewards.begin(), task_->rewards.end(),
             [](editor::RewardSample const& sample, schema::RewardChannel const& channel) { return sample.name == channel.name; });
     std::size_t const channels = task_->rewards.size();
-    std::string const count = std::to_string(channels) + (channels == 1 ? " channel" : " channels");
-    SectionHeader("It is rewarded for", count.c_str());
+    SectionHeader("It is rewarded for", editor::CountText(channels, "channel").c_str());
     // A program of its own reads its weights where it wants.
     bool const editable = TrainsWithRunner();
     std::string changed;
@@ -4523,7 +4512,7 @@ void ProjectWindow::DrawActionKinds()
     bool const locked = ConfigurationLocked();
     char const* blocked = TaskEditBlocked();
     DrawTaskAdd(editor::TaskSection::Action, "+ Add action");
-    SectionHeader("The agent controls", CountText(task_->actionSize, "output").c_str());
+    SectionHeader("The agent controls", editor::CountText(task_->actionSize, "output").c_str());
     float const em = ImGui::GetFontSize();
     bool const narrow = ImGui::GetContentRegionAvail().x < 38.F * em;
     if (ImGui::BeginTable("actions", narrow ? 1 : 3, ImGuiTableFlags_BordersInnerH))

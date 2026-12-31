@@ -9,8 +9,9 @@
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/editor/text_match.hpp"
+
 #include <algorithm>
-#include <cctype>
 #include <cstdio>
 #include <limits>
 
@@ -23,15 +24,6 @@ constexpr char KeptPayload[] = "PPOKIT_KEPT";
 constexpr float ListRows = 8.F;
 /** @brief Space above and below the text of a row, in pixels: the lists hold many. */
 constexpr float RowPadding = 1.F;
-
-/** @brief Whether `text` contains `part`, whatever the case of the letters. */
-bool Matches(std::string const& text, std::string const& part)
-{
-    auto const sameLetter = [](char first, char second) {
-        return std::tolower(static_cast<unsigned char>(first)) == std::tolower(static_cast<unsigned char>(second));
-    };
-    return std::search(text.begin(), text.end(), part.begin(), part.end(), sameLetter) != text.end();
-}
 
 /** @brief Opens a list of `count` low rows, which scrolls beyond ListRows; closed by EndRows. */
 void BeginRows(char const* id, std::size_t count)
@@ -166,7 +158,7 @@ std::optional<std::vector<std::size_t>> SelectPanel::DrawOffered(std::vector<edi
     std::vector<std::size_t> shown;
     for (std::size_t index = 0; index < names.size(); ++index)
     {
-        if (Matches(names[index].name, search_.data())) shown.push_back(index);
+        if (editor::ContainsIgnoringCase(names[index].name, search_.data())) shown.push_back(index);
     }
     BeginRows("offered", shown.size());
     DrawRowsInView(shown.size(), std::nullopt, [&](std::size_t row) {

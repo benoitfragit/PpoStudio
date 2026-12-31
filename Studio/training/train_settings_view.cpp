@@ -11,6 +11,7 @@
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/ppo_help.hpp"
 
 #include <imgui.h>
@@ -20,9 +21,7 @@
 #include <cmath>
 #include <cstdio>
 #include <exception>
-#include <iomanip>
 #include <optional>
-#include <sstream>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -84,14 +83,6 @@ constexpr float FactorButtonsInEms = 4.F;
 /** @brief Probe interval proposed when the probes are switched on. */
 constexpr std::size_t DefaultProbeEvery = 10;
 
-/** @brief A number as a user would read it (0.0003, 4096, 0.99). */
-std::string Shown(double value)
-{
-    std::ostringstream text;
-    text << std::setprecision(10) << value;
-    return text.str();
-}
-
 /** @brief Whether a parameter does something with the other values: false when its schedule is off. */
 bool UsedWith(PpoParameter parameter, core::PpoParameterValues const& values) noexcept
 {
@@ -133,8 +124,8 @@ std::string Footer(core::PpoParameterSpec const& spec, char const* gesture)
         return std::string("training.json key: ") + spec.name + "\nDefault "
             + spec.choices[static_cast<std::size_t>(spec.defaultValue)] + ", one of: " + choices + "\n" + gesture;
     }
-    return std::string("training.json key: ") + spec.name + "\nDefault " + Shown(spec.defaultValue) + ", range ["
-        + Shown(spec.minimum) + ", " + Shown(spec.maximum) + "]\n" + gesture;
+    return std::string("training.json key: ") + spec.name + "\nDefault " + editor::NumberAsTyped(spec.defaultValue) + ", range ["
+        + editor::NumberAsTyped(spec.minimum) + ", " + editor::NumberAsTyped(spec.maximum) + "]\n" + gesture;
 }
 
 char const* GestureHint(core::PpoParameterSpec const& spec) noexcept
@@ -523,7 +514,7 @@ void TrainSettingsView::DrawRow(PpoParameter parameter)
     if (document_.IsSet(parameter) && document_.Values()[parameter] != spec.defaultValue)
     {
         char const* const choice = core::ChoiceName(parameter, spec.defaultValue);
-        std::string const fallback = "default " + (choice != nullptr ? std::string(choice) : Shown(spec.defaultValue));
+        std::string const fallback = "default " + (choice != nullptr ? std::string(choice) : editor::NumberAsTyped(spec.defaultValue));
         if (SettingState(SettingMark::Changed, fallback.c_str()))
         {
             document_.Reset(parameter);
@@ -752,7 +743,7 @@ void TrainSettingsView::DrawOwnRow(editor::AlgorithmEntry const& algorithm, std:
     }
     bool const changed = document_.OwnIsSet(index) && document_.OwnValue(index) != spec.defaultValue;
     char const* const choice = core::ChoiceName(spec, spec.defaultValue);
-    std::string const fallback = "default " + (choice != nullptr ? std::string(choice) : Shown(spec.defaultValue));
+    std::string const fallback = "default " + (choice != nullptr ? std::string(choice) : editor::NumberAsTyped(spec.defaultValue));
     if (changed ? SettingState(SettingMark::Changed, fallback.c_str()) : SettingState(SettingMark::Default))
     {
         document_.ResetOwn(index);

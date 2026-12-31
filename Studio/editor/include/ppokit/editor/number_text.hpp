@@ -61,4 +61,26 @@ inline std::string FixedText(double value, int decimals)
     return NumberText(value, std::chars_format::fixed, decimals);
 }
 
+/** @brief A number as a person types it in a file: 0.0003, 4096, 0.92 rather than 0.9200000001. */
+inline std::string NumberAsTyped(double value)
+{
+    return GeneralText(value, 10);
+}
+
+/** @brief "71 %" for a share of 0.7097: a whole percentage, by the rounding of printf ("%.0f"). */
+inline std::string RoundedPercent(double share)
+{
+    return FixedText(100.0 * share, 0) + " %";
+}
+
+/**
+ * @brief A number of things in words: "1 suite", "5 suites".
+ * @param count How many.
+ * @param thing The name of one of them, whose plural takes an "s".
+ */
+inline std::string CountText(std::size_t count, char const* thing)
+{
+    return std::to_string(count) + " " + thing + (count == 1 ? "" : "s");
+}
+
 } // namespace ppokit::editor

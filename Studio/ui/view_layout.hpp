@@ -158,6 +158,9 @@ void StatusLine(editor::Health health, char const* sentence, char const* detail 
  */
 void ContinueLine(float width, float gap = -1.F);
 
+/** @brief End of the visible part of an ImGui label: its "##identifier" suffix is not shown. */
+char const* VisibleEnd(char const* label) noexcept;
+
 /** @brief Middle of the item drawn last, in screen coordinates. */
 ImVec2 ItemCenter();
 

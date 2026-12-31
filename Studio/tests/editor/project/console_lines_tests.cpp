@@ -6,6 +6,7 @@
  *        lines, and the search.
  */
 #include "ppokit/editor/console_lines.hpp"
+#include "ppokit/editor/text_match.hpp"
 
 #include <iostream>
 #include <string>
@@ -15,7 +16,7 @@ namespace {
 
 using ppokit::editor::ClassifyConsoleLine;
 using ppokit::editor::ConsoleLine;
-using ppokit::editor::ConsoleLineContains;
+using ppokit::editor::ContainsIgnoringCase;
 
 int failures = 0;
 
@@ -71,10 +72,10 @@ void Sorting()
 
 void Search()
 {
-    Check(ConsoleLineContains("update 4210  return 29.1", ""), "an empty search matches every line");
-    Check(ConsoleLineContains("Evaluation 'validation': passed", "VALIDATION"), "the search ignores the case");
-    Check(!ConsoleLineContains("update 4210", "update 4211"), "a text the line does not hold does not match");
-    Check(!ConsoleLineContains("", "x"), "an empty line holds no text");
+    Check(ContainsIgnoringCase("update 4210  return 29.1", ""), "an empty search matches every line");
+    Check(ContainsIgnoringCase("Evaluation 'validation': passed", "VALIDATION"), "the search ignores the case");
+    Check(!ContainsIgnoringCase("update 4210", "update 4211"), "a text the line does not hold does not match");
+    Check(!ContainsIgnoringCase("", "x"), "an empty line holds no text");
 }
 
 /** @brief What a filter shows, read from the lines themselves. */
@@ -86,7 +87,7 @@ std::vector<std::size_t> Expected(std::vector<std::string> const& lines, ppokit:
     {
         ConsoleLine const sorted = ClassifyConsoleLine(lines[line]);
         bool const kept = filter == ConsoleFilter::All || (filter == ConsoleFilter::Evaluations ? sorted.evaluation : sorted.warning);
-        if (kept && ConsoleLineContains(lines[line], search)) shown.push_back(line);
+        if (kept && ContainsIgnoringCase(lines[line], search)) shown.push_back(line);
     }
     return shown;
 }

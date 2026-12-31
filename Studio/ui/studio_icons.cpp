@@ -7,10 +7,10 @@
 #include "studio_icons.hpp"
 
 #include "studio_theme.hpp"
+#include "view_layout.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 
 namespace ppokit::studio {
 namespace {
@@ -144,13 +144,6 @@ void PaintLibrary(ImDrawList& d, Glyph const& g, ImU32 c)
     Line(d, g, -0.9F, -0.5F, 0.F, 0.F, c);
     Line(d, g, 0.9F, -0.5F, 0.F, 0.F, c);
     Line(d, g, 0.F, 0.F, 0.F, 1.F, c);
-}
-
-/** @brief End of the visible part of an ImGui label: text after "##" is only the identifier. */
-char const* VisibleEnd(char const* label) noexcept
-{
-    char const* const hidden = std::strstr(label, "##");
-    return hidden != nullptr ? hidden : label + std::strlen(label);
 }
 
 ImU32 Color(ImVec4 color)

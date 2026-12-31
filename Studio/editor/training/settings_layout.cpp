@@ -7,6 +7,7 @@
  */
 #include "ppokit/editor/settings_layout.hpp"
 
+#include "ppokit/editor/number_text.hpp"
 #include "ppokit/schema/json_count.hpp"
 
 #include <algorithm>
@@ -41,9 +42,7 @@ std::string NumberText(SettingsJson const& value)
         {
             return value.dump();
         }
-        char text[40];
-        std::snprintf(text, sizeof(text), "%.10g", number);
-        return text;
+        return NumberAsTyped(number);
     }
     return value.dump();
 }
@@ -154,23 +153,13 @@ std::optional<std::string> NamingField(SettingsJson const& collection)
 /** @brief "80" for a share of 0.8: the number of a percentage, as the file gives it (92.5 for 0.925). */
 std::string PercentNumber(double share)
 {
-    char text[32];
-    std::snprintf(text, sizeof(text), "%.10g", share * 100.0);
-    return text;
+    return NumberAsTyped(share * 100.0);
 }
 
 /** @brief "80 %" for a share of 0.8. */
 std::string Percent(double share)
 {
     return PercentNumber(share) + " %";
-}
-
-/** @brief "71 %" for a measured share of 0.7097: rounded to a whole percentage. */
-std::string RoundedPercent(double share)
-{
-    char text[32];
-    std::snprintf(text, sizeof(text), "%.0f %%", share * 100.0);
-    return text;
 }
 
 /** @brief "4 h", "30 min" or "45 s". */

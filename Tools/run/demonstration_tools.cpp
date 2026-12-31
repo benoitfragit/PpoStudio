@@ -8,6 +8,7 @@
 
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
+#include "ppokit/editor/number_text.hpp"
 #include "ppokit/tools/project_build.hpp"
 
 #include <nlohmann/json.hpp>
@@ -28,11 +29,6 @@ namespace {
 constexpr char RecordingSchema[] = "ppokit.demonstrations/1";
 
 fs::path OriginFile(fs::path file) { return file.replace_extension(".json"); }
-
-std::string Counted(std::size_t count, char const* one, char const* several)
-{
-    return std::to_string(count) + " " + (count == 1 ? one : several);
-}
 
 } // namespace
 
@@ -108,8 +104,8 @@ void PrintDemonstrations(std::ostream& stream, demonstrations::Demonstrations co
 {
     for (demonstrations::File const& file : lines.Files())
     {
-        stream << "  " << file.path.filename().string() << ": " << Counted(file.episodes, "episode", "episodes") << ", "
-               << Counted(file.lines, "decision", "decisions");
+        stream << "  " << file.path.filename().string() << ": " << editor::CountText(file.episodes, "episode") << ", "
+               << editor::CountText(file.lines, "decision");
         if (!file.ignored.empty())
         {
             stream << " (columns not used:";
@@ -156,7 +152,7 @@ int CheckDemonstrations(schema::Project const& project)
         return 1;
     }
     demonstrations::Demonstrations const lines = demonstrations::LoadDemonstrations(project.root, task);
-    std::cout << Counted(lines.Episodes().size(), "episode", "episodes") << " to learn from, " << Counted(lines.Lines(), "decision", "decisions")
+    std::cout << editor::CountText(lines.Episodes().size(), "episode") << " to learn from, " << editor::CountText(lines.Lines(), "decision")
               << ":\n";
     PrintDemonstrations(std::cout, lines, task);
     // A file in another unit reads without a fault: its values, side by side with those of the environment, show it.

@@ -58,13 +58,6 @@ std::size_t pageTabShown = 0;
 std::optional<std::size_t> pageTabClicked;
 std::vector<ImVec2> pageTabCenters;
 
-/** @brief End of the visible part of an ImGui label: its "##identifier" suffix is not shown. */
-char const* VisibleEnd(char const* label) noexcept
-{
-    char const* const marker = std::strstr(label, "##");
-    return marker != nullptr ? marker : label + std::strlen(label);
-}
-
 /** @brief Width a button takes for `label`. */
 float ButtonWidth(char const* label)
 {
@@ -280,6 +273,12 @@ void ContinueLine(float width, float gap)
     float const right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
     float const space = gap < 0.F ? ImGui::GetStyle().ItemSpacing.x : gap;
     if (ImGui::GetItemRectMax().x + space + width <= right) ImGui::SameLine(0.F, space);
+}
+
+char const* VisibleEnd(char const* label) noexcept
+{
+    char const* const marker = std::strstr(label, "##");
+    return marker != nullptr ? marker : label + std::strlen(label);
 }
 
 ImVec2 ItemCenter()

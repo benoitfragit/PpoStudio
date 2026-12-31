@@ -6,13 +6,12 @@
  */
 #include "ppokit/editor/probe_series.hpp"
 
+#include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/ppo_help.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <iomanip>
 #include <limits>
-#include <sstream>
 
 namespace ppokit::editor {
 namespace {
@@ -49,18 +48,9 @@ double Value(runtime::BlockProbe const& probe, ProbeStatistic statistic) noexcep
     return Missing;
 }
 
-std::string Percent(double share)
-{
-    std::ostringstream text;
-    text << std::fixed << std::setprecision(0) << share * 100.0 << " %";
-    return text.str();
-}
-
 std::string Shown(double value)
 {
-    std::ostringstream text;
-    text << std::setprecision(3) << value;
-    return text.str();
+    return GeneralText(value, 3);
 }
 
 /** @brief The latest record of `network`, or null. */
@@ -187,12 +177,12 @@ std::vector<ProbeRemark> CheckProbes(runtime::RunLog const& log, std::string con
         }
         if (probe.deadShare > ZeroShareThreshold)
         {
-            remarks.push_back({probe.block, Percent(probe.deadShare) + " of the outputs of '" + probe.block
+            remarks.push_back({probe.block, RoundedPercent(probe.deadShare) + " of the outputs of '" + probe.block
                 + "' are exactly zero."});
         }
         if (HasSaturatedOutputs(probe))
         {
-            remarks.push_back({probe.block, Percent(probe.saturatedShare) + " of the outputs of '" + probe.block
+            remarks.push_back({probe.block, RoundedPercent(probe.saturatedShare) + " of the outputs of '" + probe.block
                 + "' reach |x| >= 0.99 (" + probe.type + "). Compare input ranges across updates."});
         }
         if (probe.deviation < SmallSpread)

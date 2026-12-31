@@ -54,11 +54,6 @@ std::string Score(double value)
     return editor::GeneralText(value, ScoreDigits);
 }
 
-std::string Plural(std::size_t count, char const* one, char const* several)
-{
-    return std::to_string(count) + " " + (count == 1 ? one : several);
-}
-
 std::string UpdateLabel(std::uint64_t update)
 {
     return "update " + std::to_string(update);
@@ -72,7 +67,7 @@ bool Contains(std::vector<std::string> const& names, std::string const& name)
 /** @brief "13 snapshots kept, from update 0 to update 60 (one every 5 updates)". */
 std::string HistorySentence(editor::HistorySummary const& history)
 {
-    std::string text = Plural(history.updates.size(), "snapshot", "snapshots") + " kept";
+    std::string text = editor::CountText(history.updates.size(), "snapshot") + " kept";
     if (history.updates.size() > 1)
     {
         text += ", from update " + std::to_string(history.updates.front()) + " to update "
@@ -84,7 +79,7 @@ std::string HistorySentence(editor::HistorySummary const& history)
     }
     if (history.every > 0)
     {
-        text += " (one every " + Plural(static_cast<std::size_t>(history.every), "update", "updates") + ")";
+        text += " (one every " + editor::CountText(static_cast<std::size_t>(history.every), "update") + ")";
     }
     return text;
 }
@@ -162,8 +157,8 @@ void FillReady(TimeMachineModel& model, editor::TimelineDocument const& document
         model.clickPoint = editor::BiggestJump(timeline);
     }
     model.headline = model.click.empty() ? "The timeline of '" + timeline.suite + "' has no snapshot." : model.click;
-    model.detail = Plural(timeline.snapshots.size(), "snapshot", "snapshots") + " played on '" + timeline.suite + "', "
-        + Plural(static_cast<std::size_t>(timeline.recordedEpisodes), "episode", "episodes") + " recorded for each.";
+    model.detail = editor::CountText(timeline.snapshots.size(), "snapshot") + " played on '" + timeline.suite + "', "
+        + editor::CountText(static_cast<std::size_t>(timeline.recordedEpisodes), "episode") + " recorded for each.";
     if (document.HasHistory())
     {
         model.staleness = editor::CheckTimeline(document.history, timeline, sources);

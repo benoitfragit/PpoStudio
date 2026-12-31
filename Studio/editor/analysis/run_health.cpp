@@ -140,7 +140,7 @@ std::string Format(double value)
 /** @brief A share as a whole percentage ("12 %"); never "nan" nor "inf". */
 std::string WholePercent(double share)
 {
-    return std::isfinite(share) ? FixedText(Percent * share, 0) + " %" : std::string(NotANumber);
+    return std::isfinite(share) ? RoundedPercent(share) : std::string(NotANumber);
 }
 
 /** @brief "10 updates": the distance of the trend comparison, in words. */

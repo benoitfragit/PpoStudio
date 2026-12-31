@@ -8,6 +8,7 @@
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/distributed/environment_shares.hpp"
 #include "ppokit/distributed/paired_computers.hpp"
+#include "ppokit/editor/number_text.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cstdlib>
@@ -46,8 +47,6 @@ std::string ReadFile(std::filesystem::path const& file)
     if (!stream) throw std::runtime_error("cannot read the opponent " + file.u8string());
     return bytes;
 }
-
-std::string Plural(std::size_t count, char const* word) { return std::to_string(count) + " " + word + (count == 1 ? "" : "s"); }
 
 /** @brief The other computer could not do what it was asked, and said why. */
 class OrderFailed final : public std::runtime_error
@@ -333,7 +332,7 @@ std::vector<RolloutHelpers::Share> TrainingComputers::ShareEnvironments(RolloutP
     counts.resize(helpers_.size() + 1, 0);
     std::vector<Share> shares{{&here, {0, counts.front()}}};
     forecast_.computers = {{"", "This computer", true, counts.front()}};
-    std::string sentence = "This computer plays " + Plural(counts.front(), "environment");
+    std::string sentence = "This computer plays " + editor::CountText(counts.front(), "environment");
     std::size_t first = counts.front();
     std::size_t const used = std::min(limit_, helpers_.size());
     for (std::size_t index = 0; index < helpers_.size(); ++index)

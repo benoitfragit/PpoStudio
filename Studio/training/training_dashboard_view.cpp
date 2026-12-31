@@ -1142,12 +1142,12 @@ void TrainingDashboardView::DrawLearning()
         label += "policy loss";
         if (further != 0)
         {
-            label += " and " + std::to_string(further) + " other statistic" + (further == 1 ? "" : "s");
+            label += " and " + editor::CountText(further, "other statistic");
         }
     }
     else
     {
-        label += std::to_string(further) + " other statistic" + (further == 1 ? "" : "s");
+        label += editor::CountText(further, "other statistic");
     }
     ImGui::Spacing();
     if (ImGui::TextLink((label + "###other-statistics").c_str()))

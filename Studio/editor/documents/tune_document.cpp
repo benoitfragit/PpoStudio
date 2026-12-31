@@ -1310,8 +1310,8 @@ std::string FormatTuneLeaderboard(TuneDocument const& document)
     }
     std::ostringstream text;
     text << "Ranked by " << document.rankBy << " on suite '" << document.suite << "' ("
-         << (document.higherIsBetter ? "higher" : "lower") << " is better; mean over " << document.seeds.size()
-         << (document.seeds.size() == 1 ? " seed" : " seeds") << "):\n";
+         << (document.higherIsBetter ? "higher" : "lower") << " is better; mean over "
+         << CountText(document.seeds.size(), "seed") << "):\n";
     char cell[96];
     std::snprintf(cell, sizeof(cell), "  %-4s %-15s", "rank", "candidate");
     text << cell;

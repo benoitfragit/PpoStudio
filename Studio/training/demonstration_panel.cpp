@@ -10,6 +10,8 @@
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/editor/number_text.hpp"
+
 #include <imgui.h>
 
 #include <algorithm>
@@ -35,16 +37,11 @@ constexpr char const* FilesHelp =
     "Every .csv file of the folder demonstrations is learned from: recordings of the teacher, and your own, such as the "
     "log of a machine. One line per decision, with the columns the agent observes and the commands of the teacher.";
 
-std::string Count(std::size_t count, char const* one)
-{
-    return std::to_string(count) + " " + one + (count == 1 ? "" : "s");
-}
-
 } // namespace
 
 std::string DescribeDemonstrations(editor::DemonstrationSummary const& shown)
 {
-    std::string text = Count(shown.episodes, "episode") + ", " + Count(shown.decisions, "decision") + ". ";
+    std::string text = editor::CountText(shown.episodes, "episode") + ", " + editor::CountText(shown.decisions, "decision") + ". ";
     return text + (shown.kept == 0 ? "All are learned from: none is kept aside to check the copy."
         : std::to_string(shown.episodes - shown.kept) + " to learn from, " + std::to_string(shown.kept)
             + " kept aside to check the copy.");
@@ -61,7 +58,7 @@ void DemonstrationPanel::Draw(DemonstrationContext const& context)
         HelpMark(FilesHelp);
         for (demonstrations::File const& file : shown.files)
         {
-            MutedWrapped((file.path.filename().u8string() + ": " + Count(file.episodes, "episode") + ", " + Count(file.lines, "decision")).c_str());
+            MutedWrapped((file.path.filename().u8string() + ": " + editor::CountText(file.episodes, "episode") + ", " + editor::CountText(file.lines, "decision")).c_str());
         }
         if (!shown.neverShown.empty())
         {
